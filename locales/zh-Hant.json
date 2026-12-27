@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "該項目已使用過此加密值，因此未接受該檔案。需要重新加密。",
+    "message": "該項目的這個版本重複使用了該項目已用過的加密值，因此未被接受。伺服器上的版本沒有變更，這個版本仍保留在你的裝置上。",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "上傳失去同步，正在重新對齊。",

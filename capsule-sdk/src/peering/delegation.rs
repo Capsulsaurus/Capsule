@@ -203,7 +203,7 @@ pub enum DelegationError {
 /// - `error.upload.stale_revival`: the asset's chain has moved past the one the manifest
 ///   extends — a conflicting provenance only the origin can rebase.
 /// - `error.upload.nonce_reused`: the asset has used the manifest's nonce prefix for another file,
-///   and only the origin can seal it again.
+///   so the same bytes are refused every time.
 ///
 /// The create-time answers to the conditions finalization answers with `envelope_rejected` are
 /// permanent for the same reason, so a condition is classified the same whichever step meets it:

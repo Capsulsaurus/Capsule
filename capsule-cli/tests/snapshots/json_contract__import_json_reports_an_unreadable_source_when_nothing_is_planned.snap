@@ -19,6 +19,7 @@ status: 8
       "deferred_formats": 0,
       "derivatives": null,
       "error": "failed to hash [SCRATCH]/not-there: No such file or directory (os error 2)",
+      "not_taken": [],
       "path": "[SCRATCH]/not-there",
       "status": "failed"
     }
@@ -26,7 +27,9 @@ status: 8
   "planned": 0,
   "planned_bytes": 0,
   "schema": 1,
-  "sidecars_without_pair": 0
+  "sidecars_without_pair": 0,
+  "text_not_taken": 0,
+  "xmp_not_read": 0
 }
 --- stderr ---
 {"error":{"code":null,"exit_status":8,"kind":"partial","message":"1 file(s) could not be imported."},"schema":1}

@@ -86,6 +86,31 @@ fn an_upload_mid_flight_with_a_rejected_chunk() {
     insta::assert_snapshot!(draw(&b, 10));
 }
 
+/// A transfer held up by the server says so, with the reason and the time left.
+#[test]
+fn an_upload_waiting_for_the_server_says_why_and_how_long() {
+    let mut board = board(vec![
+        (0, created("aa", 4096, 0)),
+        (
+            10,
+            TransferEvent::ServerWaiting {
+                blob: Some("aa".into()),
+                status: 503,
+                code: None,
+                wait_ms: 300_000,
+            },
+        ),
+    ]);
+    board.tick(60_010);
+    let frame = draw(&board, 12);
+    assert!(
+        frame.contains("waiting for the server, 4:00 left. It answered"),
+        "{frame}"
+    );
+    board.tick(300_010);
+    assert!(!draw(&board, 12).contains("waiting for the server"));
+}
+
 #[test]
 fn a_verified_upload_and_a_fetch_of_unknown_size() {
     let b = board(vec![

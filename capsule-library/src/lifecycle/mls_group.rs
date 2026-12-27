@@ -8,7 +8,7 @@
 //! [Where an AMK Comes From]: https://docs/design/cryptography/album-keys/#where-an-amk-comes-from
 
 use capsule_core::crypto::authority::{
-    AdmittedCreates, AlbumAuthority as _, HistoryPolicy, MlsDeviceIdentity, OpenMlsAuthority,
+    AdmittedRecords, AlbumAuthority as _, HistoryPolicy, MlsDeviceIdentity, OpenMlsAuthority,
     OpenMlsAuthorityError,
 };
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
@@ -74,7 +74,7 @@ impl Workspace {
     pub(super) fn advance_group(
         &self,
         album_id: &Uuid,
-        creates: &AdmittedCreates,
+        creates: &AdmittedRecords,
     ) -> Result<OpenedEpoch> {
         let album = self.album(album_id)?;
         let Some(state) = &album.group else {

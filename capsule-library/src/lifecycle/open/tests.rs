@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
 use crate::account::tests::MockP256Signer;
-use crate::lifecycle::FeedCreates;
+use crate::lifecycle::FeedRecords;
 
 /// **The core claim.** An asset imported in one session is fully usable in the next:
 /// its album key comes back from the sealed keystore, so the workspace can re-derive the file
@@ -103,7 +103,7 @@ fn reopened_workspace_writes_into_the_same_album() {
     assert_eq!(ws2.verify(&id1).unwrap(), VerifyOutcome::Accept);
 
     // A rotation still works after a reopen: it needs the persisted admin key.
-    assert_eq!(ws2.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
+    assert_eq!(ws2.rotate_epoch(album, &FeedRecords::default()).unwrap(), 2);
 }
 
 /// The authority — not just the content key — is durable: the admin-signed epoch
@@ -123,7 +123,7 @@ fn reopened_workspace_restores_the_reference_authority_ledger() {
         let mut ws = fast_workspace(lib.path());
         let album = ws.create_album("Trip").unwrap();
         ws.import_asset(album, &img).unwrap();
-        assert_eq!(ws.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
+        assert_eq!(ws.rotate_epoch(album, &FeedRecords::default()).unwrap(), 2);
         let authority = ws.authority(&album).unwrap();
         let pubs: Vec<_> = (1..=2)
             .map(|e| authority.write_tier_pubkey(AmkVersion(e)))
@@ -289,7 +289,7 @@ fn a_backup_recovered_album_is_readable_but_not_writable() {
     // ...as does a rotation, without half-mutating the AMK map.
     let epochs_before = ws2.album(&album).unwrap().amks.len();
     assert!(matches!(
-        ws2.rotate_epoch(album, &FeedCreates::default()),
+        ws2.rotate_epoch(album, &FeedRecords::default()),
         Err(LifecycleError::AlbumReadOnly(_))
     ));
     assert_eq!(ws2.album(&album).unwrap().amks.len(), epochs_before);

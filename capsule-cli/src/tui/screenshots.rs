@@ -542,6 +542,7 @@ fn import_report() -> ImportReport {
         asset_id: None,
         derivatives: None,
         deferred_formats: 0,
+        not_taken: Vec::new(),
         error: error.map(str::to_owned),
     };
     let mut outcomes = Vec::new();

@@ -29,6 +29,7 @@ fn a_run_that_left_something_out_is_partial() {
         action: remote::TrashAction::Delete,
         applied: 0,
         held: 0,
+        local: 0,
         failed: 1,
         outcomes: Vec::new(),
     };

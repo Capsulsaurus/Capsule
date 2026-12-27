@@ -29,6 +29,13 @@
 //! asset's chain in the workspace (the kept chain, after a purge), and a later delivery reads it
 //! from there again, also after a reopen.
 //!
+//! # A record of a closed epoch is signed again
+//!
+//! The server takes nothing below an album's newest epoch. So a delivery of an asset the
+//! workspace holds first signs what the server lacks again when its epoch closed meanwhile
+//! ([`Workspace::sign_unsent_again`]), as the CLI does. A purged asset's records are not signed
+//! again ([#1889](https://github.com/Capsulsaurus/Capsule/issues/1889)).
+//!
 //! # A purge's re-issue goes with the stretch it chains onto
 //!
 //! An early purge appends a shorter-retention `delete` that chains onto the asset's previous
@@ -76,9 +83,11 @@ pub enum FfiLifecycleOpOutcome {
         asset_id: String,
         /// The action the server applied (`delete`, `trash-restore`).
         action: String,
-        /// The feed position the op occupies; on a replay, the one the first application took.
+        /// The feed position the op occupies; on a replay, the one the first application took. 0
+        /// when nothing had to be sent.
         sync_seq: u64,
-        /// Whether the server had applied this record already: a resend whose answer was lost.
+        /// Whether the server had applied this record already: a resend whose answer was lost, or
+        /// a delivery that had nothing left to send.
         replayed: bool,
     },
     /// Nothing was sent: the feed does not list the asset, so its create is not indexed on the
@@ -233,6 +242,25 @@ pub(super) fn judge_own_record(ws: &Workspace, record: &ProvenanceRecord) -> Res
     Ok(())
 }
 
+/// Sign the records of `asset` past `head`, the one the server holds, again where their epoch
+/// closed before they were sent ([`Workspace::sign_unsent_again`]).
+fn sign_unsent_again(
+    ws: &mut Workspace,
+    asset: &Uuid,
+    head: Option<Hash32>,
+) -> Result<(), FfiError> {
+    let Some(head) = head else {
+        return Ok(());
+    };
+    ws.sign_unsent_again(asset, head).map_err(|error| {
+        tracing::warn!(%asset, %error, "ffi: records of a closed epoch could not be signed again; nothing is sent");
+        FfiError::Workspace {
+            detail: format!("signing the records of {asset} again: {error}"),
+        }
+    })?;
+    Ok(())
+}
+
 /// The generated request for `record`, whose canonical bytes are `canonical`: the server-visible
 /// projection of its manifest, every field verbatim, naming the original's ciphertext and no
 /// derivative, and no metadata blob.
@@ -298,6 +326,10 @@ impl FfiSession {
     /// [`FfiLifecycleOpOutcome::NotIndexed`]: the server never sees a lifecycle op for an asset
     /// it has not indexed.
     ///
+    /// A record whose epoch closed before the server had it is refused too, and nothing is sent: the
+    /// workspace signs it again, so it is no longer on the chain, and
+    /// [`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash) sends what took its place.
+    ///
     /// Idempotent: a record the server already applied answers `Applied` with `replayed` set.
     /// A refusal, or a server that could not be reached, is [`FfiLifecycleOpOutcome::Failed`];
     /// a session the server did not accept is [`FfiError::Auth`].
@@ -317,7 +349,9 @@ impl FfiSession {
         server_head: Option<Vec<u8>>,
     ) -> Result<FfiLifecycleOpOutcome, FfiError> {
         let decoded = decode_op_record(&record)?;
+        let listed = server_head.as_deref().and_then(listed_head);
         workspace.with(|ws| {
+            sign_unsent_again(ws, &decoded.manifest.core.file_id, listed)?;
             judge_own_record(ws, &decoded).map_err(|detail| {
                 tracing::warn!(asset_id = %decoded.manifest.core.file_id, %detail, "ffi: a lifecycle op record was refused");
                 FfiError::InvalidArgument { detail }
@@ -432,6 +466,11 @@ impl FfiSession {
     /// [`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and
     /// refuse the restore.
     ///
+    /// Records of a closed epoch among them are signed again first, under the album's current one,
+    /// so [`FfiWorkspace::provenance_head`] may differ afterwards. When that leaves nothing to
+    /// send, as for a delete and the restore that undid it, the answer is `Applied` with
+    /// `replayed` set and a `sync_seq` of 0, naming the head the server holds.
+    ///
     /// Everything is read from the workspace's chain, so a delivery that failed or was held is
     /// retried by calling this again, also after the workspace was reopened. The workspace lock
     /// is held only while the chain is read, never across the network, and every record of
@@ -532,6 +571,25 @@ impl FfiSession {
         let chain_name = source.name();
         let planned: Result<Vec<(ProvenanceRecord, Vec<u8>)>, FfiLifecycleOpOutcome> =
             workspace.with(|ws| {
+                let level = |ws: &Workspace| {
+                    let last = source.read(ws, &asset).ok().and_then(<[_]>::last);
+                    last.filter(|last| head == Some(Some(last.record_hash())))
+                        .cloned()
+                };
+                let was_level = level(ws).is_some();
+                if matches!(source, ChainSource::Held) {
+                    sign_unsent_again(ws, &asset, head.flatten())?;
+                }
+                // A chain that was level before is sent its head again, for an answer that was lost.
+                // One that only became level has nothing new, and its head may be a create.
+                if let (false, Some(last)) = (was_level, level(ws)) {
+                    return Ok(Err(FfiLifecycleOpOutcome::Applied {
+                        asset_id: asset.to_string(),
+                        action: op_envelope(&last.manifest.core).action,
+                        sync_seq: 0,
+                        replayed: true,
+                    }));
+                }
                 let chain = source.read(ws, &asset)?;
                 let stretch = match plan_delivery(chain, head) {
                     HeldDelivery::Held {
@@ -570,7 +628,7 @@ impl FfiSession {
         let stretch = match planned {
             Ok(stretch) => stretch,
             Err(held) => {
-                tracing::info!(%asset, chain = chain_name, outcome = ?held, "ffi: nothing of the asset's chain is sent; its records are held");
+                tracing::info!(%asset, chain = chain_name, outcome = ?held, "ffi: nothing of the asset's chain is sent; its records stay in the workspace");
                 return Ok(held);
             }
         };

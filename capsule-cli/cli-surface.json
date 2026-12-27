@@ -178,6 +178,55 @@
           "name": "default"
         },
         {
+          "about": "List the changes that came too late to be told from forged ones, or admit a photo's",
+          "args": [
+            {
+              "help": "The photo to admit",
+              "id": "admit",
+              "long": "admit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List the changes that came too late to be told from forged ones, or admit a photo's\n\nAn album moves on to new keys now and then. A photo or an edit signed with the old ones that arrives afterwards is held, unless a device you still use made it: a device that was taken off the account could have signed it since. Admitting a photo admits every late change of it, and needs you to be signed in when a sync holds it back.",
+          "name": "late"
+        },
+        {
           "about": "Move photos to another album",
           "args": [
             {
@@ -318,10 +367,10 @@
           "name": "end-account"
         },
         {
-          "about": "Set up recovery for a library: bind it to the signed-in account and store its recovery backup under a new recovery secret",
+          "about": "Set up recovery for a library: tie it to the signed-in account and store the account's recovery backup under a new recovery secret. A library that already holds photos can only be tied to an account that nothing uses yet",
           "args": [
             {
-              "help": "Path to the Capsule library; it must not hold any assets yet",
+              "help": "Path to the Capsule library",
               "id": "library",
               "long": "library",
               "positional": false,
@@ -378,6 +427,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Set up recovery for a library: tie it to the signed-in account and store the account's recovery backup under a new recovery secret. A library that already holds photos can only be tied to an account that nothing uses yet\n\nBefore: create the account for this library with 'capsule auth register', or sign in with 'capsule auth login'. An account that another library set up is refused. One that was registered for this library fits, with photos in it or without.\n\nAfter: keep the secret away from this machine, and run 'capsule push' to back your photos up. On a new machine the secret is what 'capsule auth recover' asks for.",
           "name": "escrow"
         },
         {
@@ -565,6 +615,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Recover the signed-in account onto this machine from its recovery backup\n\nBefore: sign in with 'capsule auth login'. This makes a new library that has your keys and albums, and no photos yet. With --kit, sign in afterwards instead, and run 'capsule push' first, which adds this device to the account.\n\nAfter: 'capsule sync --library' brings your photos into the new library. 'capsule restore' writes only the originals to a folder instead.",
           "name": "recover"
         },
         {
@@ -726,7 +777,7 @@
               "takes_value": false
             },
             {
-              "help": "Read the library passphrase from the next line of stdin instead of prompting",
+              "help": "Read the library passphrase from the next line of stdin instead of prompting. A library that no command has opened yet has none, and takes this one",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",
               "positional": false,
@@ -744,7 +795,7 @@
               "takes_value": false
             }
           ],
-          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.",
+          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.\n\nBefore: make the library with 'capsule library init'. After: set recovery up with 'capsule auth escrow'.",
           "name": "register"
         },
         {
@@ -4458,6 +4509,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new one. Every later command needs the same one.",
           "name": "init"
         },
         {
@@ -6310,7 +6362,7 @@
       "name": "reset"
     },
     {
-      "about": "Download originals from the server and verify them byte for byte",
+      "about": "Download originals from the server into a folder and verify them byte for byte",
       "args": [
         {
           "help": "Path to the Capsule library whose album keys open the originals",
@@ -6379,6 +6431,7 @@
           "takes_value": false
         }
       ],
+      "long_about": "Download originals from the server into a folder and verify them byte for byte\n\nBefore: sign in with 'capsule auth login', and have a library of the account. On a new machine 'capsule auth recover' makes one. After: nothing. The files are complete, and the library is left as it was; 'capsule sync --library' is what fills the library itself.\n\nEach file is named by its asset id and the usual extension of its type, so a '.jpg' comes back as '.jpeg'. For the name a photo was imported under, run 'capsule sync --library' and then 'capsule export', which uses that name where one was recorded.",
       "name": "restore"
     },
     {
@@ -7457,11 +7510,11 @@
       ]
     },
     {
-      "about": "Move assets to the trash or restore them from it, in the library and on the server",
+      "about": "List the trash, move assets to it, restore them from it, or empty it",
       "name": "trash",
       "subcommands": [
         {
-          "about": "Move assets to the trash: sign a delete carrying a retention window and send it to the server. Soft: each asset stays restorable until its window elapses",
+          "about": "Move assets to the trash: sign a delete carrying a retention window and send it to the server. Soft: each asset stays restorable until its window elapses. With no account signed in, it is done in the library alone",
           "args": [
             {
               "help": "Path to the Capsule library",
@@ -7509,7 +7562,7 @@
               "takes_value": false
             },
             {
-              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, or failed with a stable kind and the server's code)",
+              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, held, local when no account is signed in, or failed with a stable kind and the server's code)",
               "id": "json",
               "long": "json",
               "positional": false,
@@ -7521,7 +7574,99 @@
           "name": "delete"
         },
         {
-          "about": "Restore assets from the trash: sign a trash-restore and send it to the server. An asset whose retention window has closed cannot be restored, and is not retried",
+          "about": "Delete everything in the trash for good, from this library. Asks no server",
+          "args": [
+            {
+              "help": "Print what would be deleted, and delete nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Delete without asking, for a script",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Delete everything in the trash for good, from this library. Asks no server.\n\nIt names the number of assets and the space they take, and asks first. What it deletes cannot be restored from this library, whatever is left of its retention window. A snapshot of the file system, or a source file that was cloned at import, can keep the space in use. If the library is on a server, `capsule push` sends the change, and the server frees its own copy once its minimum time has passed.\n\nA photo from a newer version of Capsule is kept.",
+          "name": "empty"
+        },
+        {
+          "about": "List what is in the trash, most recently deleted first, with the space each asset takes. Asks no server",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List what is in the trash, most recently deleted first, with the space each asset takes. Asks no server.\n\nThe size is what purging the asset alone would free: a file that another asset uses too is not counted. With `--json`, `retention_until` is the end of the window the delete signed, and `restorable` says whether it is still open by this computer's clock.",
+          "name": "list"
+        },
+        {
+          "about": "Restore assets from the trash: sign a trash-restore and send it to the server. An asset whose retention window has closed cannot be restored, and is not retried. With no account signed in, it is done in the library alone",
           "args": [
             {
               "help": "Path to the Capsule library",
@@ -7557,7 +7702,7 @@
               "takes_value": false
             },
             {
-              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, or failed with a stable kind such as `retention_elapsed`, the server's code and the retention floor)",
+              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, held, local when no account is signed in, or failed with a stable kind such as `retention_elapsed`, the server's code and the retention floor)",
               "id": "json",
               "long": "json",
               "positional": false,

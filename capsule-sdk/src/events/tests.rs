@@ -212,6 +212,18 @@ fn every_event_round_trips_through_json() {
             offset: 0,
             len: 10,
         },
+        TransferEvent::ServerWaiting {
+            blob: Some(blob()),
+            status: 507,
+            code: Some(error_codes::UPLOAD_STORAGE_FULL.to_owned()),
+            wait_ms: 300_000,
+        },
+        TransferEvent::ServerWaiting {
+            blob: None,
+            status: 503,
+            code: None,
+            wait_ms: 7,
+        },
         TransferEvent::FetchRetried {
             blob: blob(),
             offset: 10,

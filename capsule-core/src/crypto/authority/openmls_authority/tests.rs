@@ -1870,13 +1870,13 @@ fn an_only_member_goes_on_as_the_account_the_server_named() {
     let mut owner =
         OpenMlsAuthority::create_album(founder.identity(), ALBUM, HistoryPolicy::Full).unwrap();
     let named = Device::new(0x9, 0x11, 1);
-    let admitted: AdmittedCreates = [(Uuid::from_u128(5), Hash32([5; 32]))]
+    let admitted: AdmittedRecords = [(Uuid::from_u128(5), Hash32([5; 32]))]
         .into_iter()
         .collect();
     let version = owner.advance_alone(named.user_id, &admitted).unwrap();
     assert_eq!(version, AmkVersion(2));
     assert_eq!(owner.owner(), named.user_id);
-    assert_eq!(owner.admissions.creates_of(1), Some(&admitted));
+    assert_eq!(owner.admissions.records_of(1), Some(&admitted));
 
     // It adds, rotates and is verified as that account, after a restart too.
     let state = owner.export_state().unwrap();

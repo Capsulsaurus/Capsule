@@ -48,6 +48,7 @@ mod import;
 mod info;
 mod integrity;
 mod key_rotation;
+mod late;
 mod locate;
 mod metadata;
 mod mls_group;
@@ -64,6 +65,7 @@ mod reseal;
 mod root_escrow;
 mod rotation;
 mod search;
+mod seen_albums;
 mod sharing;
 mod streamed;
 mod superseded;
@@ -91,6 +93,7 @@ use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
+use capsule_core::exif::LeftOut;
 use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
@@ -101,7 +104,7 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-pub use self::admission::FeedCreates;
+pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
@@ -112,17 +115,18 @@ pub use self::enrollment::{
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
     enrollment_safety_code,
 };
-pub use self::entries::{AddedEntry, PhotoEntry};
+pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
+pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
-    PurgeOutcome, TrashEntry, fetch_staging_name,
+    PurgeOutcome, PurgeSizes, TrashEntry, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
@@ -156,13 +160,13 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
-    /// The album did not take this device's admission of a late create.
+    /// The album did not take this device's admission of a late record.
     #[error(transparent)]
     Admission(#[from] capsule_core::crypto::authority::AdmissionRefused),
     /// The album's MLS group could not be founded, read or moved on.
     #[error(transparent)]
     Group(#[from] capsule_core::crypto::authority::OpenMlsAuthorityError),
-    /// The account's feed holds creates that this device could not verify yet, so closing the
+    /// The account's feed holds records that this device could not verify yet, so closing the
     /// album's epoch could leave out honest ones. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) on the server could not be verified yet"
@@ -174,7 +178,7 @@ pub enum LifecycleError {
         creates: usize,
     },
     /// A newer version wrote photos of this library that this build cannot read, and the feed does
-    /// not hold their creates, so closing the album's epoch could leave them out. Nothing changed.
+    /// not hold their records, so closing the album's epoch could leave them out. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) in this library were made by a newer version of Capsule"
     )]
@@ -290,11 +294,12 @@ pub enum LifecycleError {
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]
     AlbumStore(#[from] AlbumStoreError),
-    /// The album holds AMKs but no write capability — it was recovered from a backup artifact,
-    /// which escrows content keys (read access) but never the write-tier / admin signing keys or
-    /// the admin-signed epoch ledger. Its assets decrypt and re-export; authoring a *new* write
+    /// The album holds AMKs but no write capability: it came without its write-tier or admin
+    /// signing key, or its epoch ledger was refused. Its assets decrypt and re-export; authoring a *new* write
     /// into it needs its authority re-established first.
-    #[error("album {0} is read-only: recovered without write-tier/admin key material")]
+    #[error(
+        "album {0} is read-only: this library has no write keys or no usable epoch ledger of it"
+    )]
     AlbumReadOnly(Uuid),
     /// The ciphertext re-derived from a manifest's recorded `nonce_prefix` does not
     /// content-address to that manifest's `ciphertext_hash` — the library's bytes and its own
@@ -574,8 +579,10 @@ impl StackPlacement {
 ///   without EXIF gets here is the capture time of the photo it is an edit of, floating where
 ///   that is, before the exporter's record.
 /// - [`caption`](Self::caption), [`rating`](Self::rating) and [`tags`](Self::tags) are
-///   **exporter-authoritative** — constructs the file bytes never carried — so they are written
-///   unconditionally, stamped `(now, device_id)` like any other register write.
+///   **exporter-authoritative** — the user typed them there last — so they are written
+///   unconditionally, stamped `(now, device_id)` like any other register write. A caption or
+///   rating [embedded in the file](capsule_core::exif::EmbeddedText) is taken only where the
+///   exporter has none, and embedded keywords are added to the tags.
 ///
 /// Every field left empty writes nothing, so an import carrying no exporter record produces a
 /// sidecar byte-identical to a plain filesystem import's. The provider-specific mapping that
@@ -636,7 +643,7 @@ pub struct SignedImportOptions {
 /// without re-deriving it from the file extension.
 /// [`import_asset`](Workspace::import_asset) keeps returning the bare [`Uuid`] for the many
 /// callers that only need the id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
@@ -647,6 +654,9 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
+    /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
+    /// original keeps it.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// A streamed import: everything the [streaming window](crate::import::execute_streaming) needs
@@ -661,6 +671,8 @@ pub struct StreamedImport {
     pub asset_id: Uuid,
     /// The external Move-mode source path, if any — deleted only on a `durable` verdict.
     pub move_source: Option<PathBuf>,
+    /// What the file's embedded text has and the sidecar does not.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// An offline Capsule workspace over a client library directory.

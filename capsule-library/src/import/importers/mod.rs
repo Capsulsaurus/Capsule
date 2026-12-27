@@ -9,7 +9,7 @@
 //! out-of-band (an accompanying JSON/CSV, an album manifest) is folded into
 //! [`ExtractedMetadata`] **before** planning, under a fixed precedence — embedded EXIF wins over
 //! exporter-side records, **except** for constructs the exporter is authoritative for (album
-//! membership, favorites/rating, and user-typed descriptions the file bytes never carried). The
+//! membership, favorites/rating, and the descriptions the user typed there). The
 //! fold happens at extraction, so the planner's determinism contract holds: a given export yields
 //! the same [`ScanResult`] on every run.
 //!
@@ -124,7 +124,7 @@ pub struct ExtractedMetadata {
     pub gps: Option<GeoPoint>,
     /// Which side [`gps`](Self::gps) came from.
     pub gps_source: FoldSource,
-    /// User-typed description — **exporter-authoritative** (the file bytes never carried it).
+    /// User-typed description — **exporter-authoritative** (it comes before one in the file).
     pub description: Option<String>,
     /// Favorite/starred flag — **exporter-authoritative**.
     pub favorite: bool,
@@ -174,8 +174,8 @@ pub struct ExtractedImport {
     /// Entries, ordered deterministically (sorted by primary path) so a given export yields the
     /// same [`ScanResult`] on every run.
     pub entries: Vec<SourceEntry>,
-    /// The exporter's files that are neither media nor metadata an entry carries: a sidecar that
-    /// pairs with nothing, or that could not be parsed. Sorted by path.
+    /// The exporter's files that no entry carries: a sidecar that pairs with nothing or that could
+    /// not be parsed, and a second copy of a file. Sorted by path.
     pub notes: Vec<(PathBuf, ScanNote)>,
 }
 

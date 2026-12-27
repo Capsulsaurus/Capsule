@@ -19,16 +19,19 @@ use capsule_library::import::{
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
 use capsule_library::lifecycle::{LifecycleError, StreamedImport, Workspace};
 use capsule_sdk::auth::Session;
+use capsule_sdk::events::TransferEvents;
 use capsule_sdk::verify::{CustodyVerifier, HeldRelease, ReleaseCoordinator};
 use serde::Serialize;
 use thiserror::Error;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
+use crate::import_report::TextLeft;
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
 };
+use crate::server_wait;
 use crate::session::SessionStore;
 
 /// Free space a streaming import leaves alone, beyond the file in flight: its derivatives, its
@@ -58,7 +61,8 @@ pub enum StreamFileStatus {
     Retained,
     /// Imported; its upload stopped and the run paused.
     UploadPaused,
-    /// The library already holds these bytes.
+    /// The library already holds these bytes, or the source has them twice. `asset_id` names the
+    /// asset that has them; for a file an export holds twice, `reason` names the other instead.
     Duplicate,
     /// It could not be read or committed.
     Failed,
@@ -77,6 +81,9 @@ pub struct StreamFileOutcome {
     pub asset_id: Option<String>,
     /// Why it was kept, paused or failed.
     pub reason: Option<String>,
+    /// What the file carries and the library did not take, named as in the report of an import
+    /// without `--stream`.
+    pub not_taken: Vec<&'static str>,
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -111,12 +118,16 @@ pub struct StreamImportReport {
     pub released: usize,
     /// Files imported whose local original stays: not confirmed yet, or the upload paused.
     pub retained: usize,
-    /// Files the library already held.
+    /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
+    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    pub text_not_taken: usize,
+    /// Imported files with an XMP packet that was not read, counted as without `--stream`.
+    pub xmp_not_read: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
     /// One entry per source file the run reached, sorted by path.
@@ -141,6 +152,11 @@ impl StreamImportReport {
                         Some(existing_uuid.clone()),
                         None,
                     ),
+                    ImportOutcome::CopySkipped { of } => (
+                        StreamFileStatus::Duplicate,
+                        None,
+                        Some(crate::import_report::copy_of(of)),
+                    ),
                     ImportOutcome::SidecarWithoutPair { ambiguous } => (
                         StreamFileStatus::SidecarWithoutPair,
                         None,
@@ -157,6 +173,7 @@ impl StreamImportReport {
                     status,
                     asset_id,
                     reason,
+                    not_taken: Vec::new(),
                 }
             })
             .collect();
@@ -167,6 +184,7 @@ impl StreamImportReport {
         outcomes.extend(run.outcomes.iter().filter_map(|o| {
             let (status, reason) = match &o.state {
                 StreamedState::Skipped => return None,
+                StreamedState::CopySkipped => (StreamFileStatus::Duplicate, None),
                 StreamedState::Released => (StreamFileStatus::Released, None),
                 StreamedState::Retained(reason) => {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
@@ -181,9 +199,11 @@ impl StreamImportReport {
                 status,
                 asset_id: o.asset_id.map(|id| id.to_string()),
                 reason,
+                not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
             })
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
         let count =
             |wanted: StreamFileStatus| outcomes.iter().filter(|o| o.status == wanted).count();
         Self {
@@ -194,6 +214,8 @@ impl StreamImportReport {
             duplicates: count(StreamFileStatus::Duplicate),
             errors: count(StreamFileStatus::Failed),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
+            text_not_taken: text.not_taken,
+            xmp_not_read: text.not_read,
             paused: run.halted.as_ref().map(StreamPause::from),
             outcomes,
             moved_duplicates: None,
@@ -212,9 +234,9 @@ impl StreamImportReport {
         }
     }
 
-    /// Why the command exits non-zero: the run paused, a file failed, or the sources already
-    /// held were not looked at. A file merely kept is none of them, because the next run
-    /// releases it.
+    /// Why the command exits non-zero: the run paused, a file failed, the sources already held
+    /// were not looked at, or something the run was to release was kept. The next run releases
+    /// what was kept.
     #[must_use]
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(pause) = &self.paused {
@@ -227,9 +249,22 @@ impl StreamImportReport {
         if self.errors > 0 {
             return Some(format!("{} file(s) could not be imported", self.errors));
         }
-        self.moved_duplicates_error
+        if let Some(error) = &self.moved_duplicates_error {
+            return Some(format!(
+                "the sources the library already held were kept, because {error}"
+            ));
+        }
+        let kept = self.retained + self.kept_earlier;
+        if kept > 0 {
+            return Some(format!(
+                "{kept} original(s) were kept on this device, because it could not be confirmed that \
+                 releasing them is safe; the same command tries again"
+            ));
+        }
+        self.moved_duplicates
             .as_ref()
-            .map(|error| format!("the sources the library already held were kept, because {error}"))
+            .filter(|moved| moved.kept > 0)
+            .map(|moved| remote::kept_sources_line(moved.kept))
     }
 }
 
@@ -247,6 +282,13 @@ pub fn summary_line(report: &StreamImportReport) -> String {
             report.released_earlier, report.kept_earlier
         );
     }
+    let text = TextLeft {
+        not_taken: report.text_not_taken,
+        not_read: report.xmp_not_read,
+    };
+    for sentence in text.sentences() {
+        let _ = write!(line, " {sentence}");
+    }
     line
 }
 
@@ -259,6 +301,8 @@ struct ServerLink<'a> {
     session: Session,
     options: PushOptions,
     coordinator: ReleaseCoordinator,
+    /// Where the custody checks publish their waits.
+    events: TransferEvents,
     custody: RefCell<Option<CustodyVerifier>>,
 }
 
@@ -278,6 +322,7 @@ impl AssetUploader for ServerLink<'_> {
             };
             let run = PushRun {
                 assets: Some(vec![imported.asset_id]),
+                tell: Some(server_wait::on_stderr),
                 ..PushRun::default()
             };
             let pushed =
@@ -314,8 +359,14 @@ impl ServerLink<'_> {
         self.custody.replace(None);
         if let Some(asset) = workspace.asset(asset_id) {
             let held = [HeldRelease::for_head(asset)];
-            self.custody
-                .replace(Some(self.coordinator.resolve_custody(&held).await));
+            let (custody, _) = server_wait::watch(
+                &self.remote.sync_endpoint,
+                &self.events,
+                Some(server_wait::on_stderr),
+                self.coordinator.resolve_custody(&held),
+            )
+            .await;
+            self.custody.replace(Some(custody));
         }
     }
 
@@ -414,14 +465,18 @@ async fn stream_with(
     run: &StreamRun<'_>,
     on_event: impl Fn(StreamingEvent),
 ) -> Result<StreamImportReport, StreamImportError> {
-    let verify = remote::storage_verify_client(remote, session.clone());
+    let events = TransferEvents::default_channel();
+    let verify = remote::storage_verify_client(remote, session.clone()).with_events(events.clone());
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let left_over = remote::push_with(
         remote,
         workspace,
         session.clone(),
         run.options,
-        PushRun::default(),
+        PushRun {
+            tell: Some(server_wait::on_stderr),
+            ..PushRun::default()
+        },
     )
     .await?;
     tracing::info!(
@@ -438,6 +493,7 @@ async fn stream_with(
         session: session.clone(),
         options: run.options,
         coordinator: ReleaseCoordinator::new(verify, keys),
+        events,
         custody: RefCell::new(None),
     };
     // First, because they take up the room this run needs.
@@ -462,13 +518,9 @@ async fn stream_with(
     report.released_earlier = released_earlier;
     report.kept_earlier = kept_earlier;
 
-    // A Move source the library already held was never the window's to release.
+    // A Move source whose bytes were already held was never the window's to release.
     if run.config.import_mode == capsule_core::domain::ImportMode::Move {
-        let held: Vec<MovedSource> = crate::import_report::skipped_by_plan(run.plan)
-            .held_sources()
-            .into_iter()
-            .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
-            .collect();
+        let held = held_move_sources(run.plan, &window);
         if !held.is_empty() {
             // The window is done, so its report stands whatever happens here.
             report.note_held_sources(
@@ -485,6 +537,22 @@ async fn stream_with(
         "stream import: finished"
     );
     Ok(report)
+}
+
+/// The sources whose bytes an asset already held when the window reached them: those the library
+/// held before the run, and each second copy of a file the window imported.
+fn held_move_sources(plan: &ImportActionPlan, window: &StreamingReport) -> Vec<MovedSource> {
+    let copies = window
+        .outcomes
+        .iter()
+        .filter(|o| o.state == StreamedState::CopySkipped)
+        .filter_map(|o| Some((o.source_path.clone(), o.asset_id?)));
+    crate::import_report::skipped_by_plan(plan)
+        .held_sources()
+        .into_iter()
+        .chain(copies)
+        .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
+        .collect()
 }
 
 #[cfg(test)]

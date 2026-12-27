@@ -9,7 +9,7 @@ use openmls::prelude::{KeyPackage, LeafNodeIndex, NewSignerBundle, Proposal, Sen
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider as _;
 
-use super::super::admission::AdmittedCreates;
+use super::super::admission::AdmittedRecords;
 use super::context::AlbumContext;
 use super::identity::{self, MlsDeviceIdentity, VerifiedKeyPackage};
 use super::messages::{LeafSignatures, SignedHandshake};
@@ -57,8 +57,8 @@ pub(super) struct StagedEpoch {
     context: AlbumContext,
     /// The signatures of the leaves the commit brings.
     leaves: LeafSignatures,
-    /// The creates it closes the current epoch over. One recorded after this is late.
-    creates: AdmittedCreates,
+    /// The records it closes the current epoch over. One recorded after this is late.
+    records: AdmittedRecords,
     /// The signature key this device's new leaf carries, when the commit replaces it.
     signer: Option<SignatureKeyPair>,
 }
@@ -86,8 +86,8 @@ impl OpenMlsAuthority {
             OpenMlsAuthorityError::Commit(format!("{step}: {e:?}"))
         };
         let write_tier = HybridSigningKey::generate();
-        let creates = self.admissions.open().clone();
-        let closing = creates.closing();
+        let records = self.admissions.open().clone();
+        let closing = records.closing();
         let context = AlbumContext {
             owner: if plan.rebind {
                 self.identity.user_id
@@ -188,7 +188,7 @@ impl OpenMlsAuthority {
             write_tier,
             context,
             leaves,
-            creates,
+            records,
             signer,
         });
         Ok(CommitMessages { commit, welcome })
@@ -211,7 +211,7 @@ impl OpenMlsAuthority {
         self.keep_leaf_signatures(staged.leaves)?;
         let me = self.identity.leaf_identity();
         self.admissions
-            .close(self.ceiling, staged.creates.closing(), staged.creates);
+            .close(self.ceiling, staged.records.closing(), staged.records);
         self.enter_epoch(staged.context, me, Some(staged.write_tier), true)
     }
 

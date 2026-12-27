@@ -17,9 +17,9 @@ Deleting a photo is the one ordinary act that ends in destroyed bytes. It must b
 
 ## Threat
 
-A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore.
+A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore. A thief with a copied device could sign a delete that asks for no time at all.
 
-The length of the window is therefore signed by the user's device, the server counts it from its own receipt of the delete, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
+The length of the window is therefore signed by the user's device, the server counts it from its own receipt of the delete and never under its own minimum, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
 
 ## States
 
@@ -59,19 +59,21 @@ The server holds no keys, so the window travels in the part of the manifest it c
 
 :::rules[Retention window]{complete}
 
-T1. The window is the time from a `delete` manifest's `timestamp` to its `retention_until`, both signed and visible to the server. It starts when the server receives the delete, so a photo deleted offline, or by a device whose clock is wrong, still has its whole window. Each delete states its own, and one that asks for none has its album's (:rule[T2]). A device date ahead of the server's changes nothing.
+T1. The window is the time from a `delete` manifest's `timestamp` to its `retention_until`, both signed and visible to the server. It starts when the server receives the delete, so a photo deleted offline, or by a device whose clock is wrong, still has its whole window. Each delete states its own, and one that asks for none has its album's (:rule[T2]). The server keeps the photo at least as long as :rule[T8] says. A device date ahead of the server's changes nothing.
 
 T2. An album keeps deleted photos for 30 days by default, or for the longer time it was made with. That is fixed when the album is made, signed into its label record ([](/design/organization/#labels)) and told to the server when it is told of the album. The first answer the server is given stands for the album's life, and one under 30 days is kept as 30.
 
 T3. The server refuses a hard purge before the deadline, whatever its configuration, and never purges a delete that carries none.
 
-T4. Only a `trash-restore`, or a signed `delete` of the asset's creator or the album's owner that ends sooner, changes when a purge is due. A delete by anyone else has at least its album's window (:rule[design/authorization#D4]). A checkpoint that replaced a restore counts as it, on a server that had not seen the restore (:rule[design/filesystem/server#U4]).
+T4. Only a `trash-restore`, or a signed `delete` of the asset's creator or the album's owner that ends sooner, changes when a purge is due. A delete by anyone else has at least its album's window (:rule[design/authorization#D4]), and one by anybody has at least the server's minimum from its own receipt (:rule[T8]). A checkpoint that replaced a restore counts as it, on a server that had not seen the restore (:rule[design/filesystem/server#U4]).
 
 T5. A restore before the deadline recovers the asset and appends a record. The delete stays in the chain.
 
 T6. A restore that reaches the server at or after the deadline is refused `409 error.upload.retention_elapsed` and writes nothing, whether or not the purge has run.
 
 T7. A purged asset cannot be restored. A restore that meets a committed purge is refused as in :rule[T6] even if it was accepted in time, and one refused earlier leaves the asset in the trash until the purge.
+
+T8. The server keeps every deleted asset for its own minimum, 7 days unless the operator sets another (`MIN_DELETE_RETENTION_DAYS`), whoever deletes it and whatever window the delete asks for. Whoever copied a device can sign as its owner, so a window the client chooses protects nothing. The owner's other devices see the delete and have that long to restore. Every way to delete meets it in one computation of the deadline. The ledger keeps the minimum that applied to each delete, so a changed setting moves no deadline that is running, and a rebuild reaches the same one. An operator may set it to nothing, for a user who needs the storage back, and the server then warns at every start that it did.
 
 :::
 
@@ -93,7 +95,7 @@ E5. An asset a newer version of Capsule wrote, in the library or in the feed, is
 
 :::rules[Purge]{complete}
 
-P1. A purge before the deadline first appends the signed shorter-retention `delete`, so the server agrees that the purge is due.
+P1. A purge before the deadline first appends the signed shorter-retention `delete`, so the server frees the space as soon as its minimum has passed (:rule[T8]). The device's own copy goes at once. What the server still holds until then can be fetched and restored by another device that has not purged it.
 
 P2. A purge removes the original, the sidecar, every derivative and cache entry, whatever a fetch of the original left decrypted in `.library/fetch/`, and the index row with its stack memberships. The original goes first, so a failure part way leaves the asset in the trash and not its bytes behind a missing row.
 
@@ -102,6 +104,10 @@ P3. The provenance chain stays and is the tombstone, with no second file. A kept
 P4. The workspace reads its tombstones on open, refuses any backup or peer copy of those assets, and resends a purge record whose delivery failed.
 
 P5. A purge is recorded in `.library/purging/` before the first file goes, with the hash of the chain head it purges. The next open finishes a purge the process did not live to finish. A record that names another head is dropped, so it can never purge an asset restored, or deleted again, since. Without it the asset would be in neither the trash nor the tombstones, because a missing original alone proves nothing (:rule[S3]).
+
+P6. Emptying the trash purges what the trash shows, and what a move left behind (:rule[S5]) of a photo that is then nowhere but in the trash. Otherwise emptying would only bring that to light, with the original still on the disk. What a move left of a photo that is live in another album stays. Emptying asks no server. An asset that cannot be purged is reported, and the others go. One whose files cannot be read is reported before anything goes, and is left whole.
+
+P7. The command-line client names the number of assets and the bytes before it empties the trash, and goes on only when the user agrees or said so beforehand. The bytes are those of the files that are gone afterwards: an original that another entry of the photo still names is not counted. A snapshot of the file system, or a source cloned at import, can keep the space in use. The client says so, because it cannot see either.
 
 :::
 
@@ -153,7 +159,7 @@ H5. A purge keeps the held records in its tombstone, and they are sent from ther
 
 H6. A restore made while its delete is held follows the delete in the same delivery.
 
-H7. A held delete has no window running, however long it is held: the window starts when the server receives it (:rule[T1]). The one exception is a delete that asks for no time at all, which a purge signs. A restore of it is never sent, nor is that delete or anything after it, because the server would refuse the restore and purge the asset. The server then keeps the asset live, the library keeps every record, and a later delete of it never reaches the server either, because the chain is linked by hash.
+H7. A held delete has no window running, however long it is held: the window starts when the server receives it (:rule[T1]). The one exception is a delete that asks for no time at all, which a purge signs. A restore of it is never sent, nor is that delete or anything after it, because a server without a minimum (:rule[T8]) would refuse the restore and purge the asset, and the device does not know whether its server has one. The server then keeps the asset live, the library keeps every record, and a later delete of it never reaches the server either, because the chain is linked by hash.
 
 H8. Held delivery never loses a restore: one made while its delete is held is in time whenever the two are sent, and the original stays in the library even when the records cannot be sent.
 
@@ -177,6 +183,7 @@ A session that is already finalizing when the delete aborts it completes, and th
 - :rule[T5]: a restore recovers the asset, and the chain is then create, delete, restore. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_before_retention_until_recovers_the_asset`, `capsule-library/src/lifecycle/upload/tests.rs::a_bundle_carries_the_create_record_after_a_delete_and_a_restore`, `capsule-server/tests/ops.rs::a_delete_then_restore_round_trips_through_the_feed`.
 - :rule[T6]: a late restore has the typed `409` and writes nothing, before the purge and after it. `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`, `capsule-server/src/index/conformance.rs::a_restore_after_the_retention_window_is_refused`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`.
 - :rule[T7]: a restore stamped in time that meets a purged row is refused, and one refused earlier leaves the asset to its purge. `capsule-server/src/index/conformance.rs::a_restore_after_the_retention_window_is_refused`, `capsule-server/src/gc/tests.rs::a_restore_after_the_window_is_refused_and_the_purge_proceeds`. One that lands before the purge does keeps its bytes: `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`.
+- :rule[T8]: nobody goes under the minimum, on either store, through the op route or in a rebuild. `capsule-server/src/index/retention/tests.rs::nobody_goes_under_the_servers_minimum`, `capsule-server/src/index/conformance.rs::nobody_deletes_under_the_servers_minimum`, `capsule-server/tests/ops.rs::a_delete_that_asks_for_no_time_leaves_the_servers_minimum`, `capsule-server/src/ledger/rebuild/tests.rs::a_rebuild_counts_the_servers_minimum_as_the_index_did`, `capsule-server/src/config/tests.rs::a_deleted_photo_is_kept_for_seven_days_unless_the_operator_says_otherwise`, `capsule-server/tests/binary.rs::a_low_minimum_for_deleted_photos_is_warned_of_at_every_start`.
 - :rule[E1]: the deadline is the receipt and the length, and without a readable one nothing expires. `capsule-sdk/src/sync/tests.rs::a_trash_deadline_is_the_receipt_and_the_length`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_waits_for_the_servers_deadline`, `capsule-cli/src/remote/tests.rs::a_trash_run_refuses_locally_what_it_already_knows_without_signing`, `capsule-cli/src/remote/held/tests.rs::a_restore_is_too_late_once_the_servers_window_closed_or_it_purged`.
 - :rule[E2]: expiry is judged at the head of the feed and by the server's clock. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-cli/src/syncstore/tests.rs::a_restore_on_a_later_page_beats_a_deadline_passed_on_the_device_clock`.
 - :rule[E3]: with no drain nothing is expired, however late the device's clock is. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-sdk/src/ffi/tests.rs::ffi_expired_trash_is_gated_on_a_drain_and_judged_by_the_server_clock`.
@@ -187,6 +194,8 @@ A session that is already finalizing when the delete aborts it completes, and th
 - :rule[P3]: the kept chain alone is the tombstone, through a rebuild, and any other lost sidecar is damage. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_purged_asset_stays_gone_after_a_reopen_and_a_rebuild`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
 - :rule[P4]: tombstones are read on open, refuse older copies, and keep the record to send again. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_purge_records_a_tombstone_and_keeps_the_reissue_retrievable_across_a_reopen`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`.
 - :rule[P5]: the next open finishes a purge that was begun, and drops the record of one that names another head. `capsule-library/src/lifecycle/organize/trash/tests.rs::an_interrupted_purge_is_finished_on_the_next_open`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_marker_for_another_chain_head_purges_nothing`. The interruption is an injected failure after the original is removed. A real power cut is not tested.
+- :rule[P6]: what a move left goes with the photo and not before, no server is asked, and one failure stops nothing. `capsule-library/src/lifecycle/organize/trash/tests.rs::emptying_takes_what_a_move_left_only_with_the_photo_itself`, `capsule-cli/tests/json_contract.rs::trash_json_lists_restores_and_empties_without_a_server`, `capsule-cli/src/trash/tests.rs::an_asset_that_cannot_be_purged_leaves_the_run_partial`, `capsule-cli/src/trash/tests.rs::an_asset_that_cannot_be_sized_stops_neither_the_listing_nor_the_others`.
+- :rule[P7]: the bytes named are the bytes freed, a shared original counts with its last entry, and without an answer nothing goes. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_purge_frees_the_bytes_it_was_sized_at`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_original_two_albums_share_is_freed_with_the_second_entry`, `capsule-cli/src/trash/tests.rs::the_question_names_the_count_and_the_bytes`, `capsule-cli/tests/json_contract.rs::trash_json_lists_restores_and_empties_without_a_server`.
 - :rule[R1]: a delete aborts the asset's open sessions and no other's, a push plans nothing of a trashed asset, and a restored one is planned again. `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_trashed_asset_is_skipped_by_a_push`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_live_assets_records_after_its_indexed_create`.
 - :rule[R3]: a delete heard from a peer puts the asset in the trash, where no push plans it. `capsule-library/src/lifecycle/backup/tests.rs::a_delete_heard_from_a_peer_holds_the_asset_in_the_trash`, `capsule-cli/src/remote/tests.rs::a_trashed_asset_is_skipped_by_a_push`.
 - :rule[R4]: the trash keeps the original until the purge, and only confirmed custody releases one earlier. `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_keeps_the_original_until_the_purge`, `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_custody`.

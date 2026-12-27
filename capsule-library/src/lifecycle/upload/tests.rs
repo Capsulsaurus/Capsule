@@ -379,6 +379,7 @@ fn library_with_a_thumbnailed_asset(lib: &TempDir, src: &TempDir) -> (Uuid, Uuid
             common: CommonEncodeOptions {
                 metadata: MetadataEmbedOptions::none(),
                 bit_depth: BitDepth::Eight,
+                c2pa_reserve: None,
             },
             ..PngEncodeConfig::default()
         }),
@@ -403,18 +404,63 @@ fn blobs_per_thumbnailed_asset() -> usize {
         .iter()
         .filter(|tier| tier.max_long_edge().is_none_or(|edge| edge < 512))
         .count()
-        * capsule_core::derivative_format::DerivativeFormat::STILL_DELIVERY_ORDER
+        * DerivativeFormat::STILL_DELIVERY_ORDER
             .iter()
             .filter(|f| f.is_encodable())
             .count()
 }
 
-/// Whether the bundle still ships the thumbnail tier's JXL.
-fn ships_the_thumbnail_jxl(bundle: &UploadBundle) -> bool {
-    bundle
-        .derivatives
-        .iter()
-        .any(|d| d.role == DerivativeRole::Thumbnail && d.format == "image/jxl")
+/// The format this build writes first for a tier, as the bundle and the disk name it.
+struct FirstFormat {
+    /// The manifest's `format`.
+    mime: &'static str,
+    /// The extension of the file on disk.
+    extension: &'static str,
+    /// Where the format's magic starts in a file, and the magic itself.
+    magic: (usize, &'static [u8]),
+}
+
+impl FirstFormat {
+    /// The JXL master where its encoder is linked (`media-linked-codecs`), AVIF otherwise.
+    fn of_this_build() -> Self {
+        if DerivativeFormat::Jxl.is_encodable() {
+            Self {
+                mime: "image/jxl",
+                extension: "jxl",
+                // A bare codestream, not the ISO BMFF container.
+                magic: (0, b"\xFF\x0A"),
+            }
+        } else {
+            Self {
+                mime: "image/avif",
+                extension: "avif",
+                magic: (4, b"ftypavif"),
+            }
+        }
+    }
+
+    /// The thumbnail's file in a bucket's derivatives directory.
+    fn thumbnail_in(&self, derivatives: &Path, asset_id: Uuid) -> PathBuf {
+        derivatives.join(format!(
+            "{}.thumbnail.{}",
+            asset_id.simple(),
+            self.extension
+        ))
+    }
+
+    /// Whether `bytes` carry the format's magic.
+    fn has_magic(&self, bytes: &[u8]) -> bool {
+        let (offset, magic) = self.magic;
+        bytes[offset..].starts_with(magic)
+    }
+
+    /// Whether the bundle still ships the thumbnail tier in this format.
+    fn ships_the_thumbnail(&self, bundle: &UploadBundle) -> bool {
+        bundle
+            .derivatives
+            .iter()
+            .any(|d| d.role == DerivativeRole::Thumbnail && d.format == self.mime)
+    }
 }
 
 /// The derivative round trip, end to end: the plaintext the library holds is **not** what the
@@ -438,19 +484,20 @@ fn derivative_blobs_ship_ciphertext_that_decrypts_to_the_bytes_on_disk() {
         blobs_per_thumbnailed_asset(),
         "every generated (tier, format) pair is shipped"
     );
+    let format = FirstFormat::of_this_build();
     let blob = &bundle.derivatives[0];
-    assert_eq!(blob.format, "image/jxl");
+    assert_eq!(blob.format, format.mime);
     assert_eq!(blob.role, DerivativeRole::Thumbnail);
 
     // The plaintext the local gallery paints, straight off disk.
     let asset = ws.asset(&asset_id).expect("the asset is held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
     let stem = asset_id.simple().to_string();
-    let plaintext = fs::read(dir.join(format!("{stem}.thumbnail.jxl"))).unwrap();
-    assert_eq!(
-        &plaintext[..2],
-        b"\xFF\x0A",
-        "the on-disk derivative is a bare JXL codestream"
+    let plaintext = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
+    assert!(
+        format.has_magic(&plaintext),
+        "the on-disk derivative is a plain {} file",
+        format.mime
     );
 
     assert_ne!(
@@ -502,7 +549,8 @@ fn a_tampered_derivative_is_skipped_rather_than_shipped() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
     let asset = ws.asset(&asset_id).expect("the asset is held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    let path = dir.join(format!("{}.thumbnail.jxl", asset_id.simple()));
+    let format = FirstFormat::of_this_build();
+    let path = format.thumbnail_in(&dir, asset_id);
 
     let mut bytes = fs::read(&path).unwrap();
     let last = bytes.len() - 1;
@@ -511,7 +559,7 @@ fn a_tampered_derivative_is_skipped_rather_than_shipped() {
 
     let bundle = ws.upload_bundle(&asset_id).unwrap();
     assert!(
-        !ships_the_thumbnail_jxl(&bundle),
+        !format.ships_the_thumbnail(&bundle),
         "a derivative that does not match its signed manifest is not uploaded"
     );
     assert_eq!(
@@ -622,7 +670,8 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
     // The bytes on disk stay exactly as the import wrote them; only the manifest's format moves.
     let asset = ws.asset(&asset_id).expect("held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    let plaintext = fs::read(dir.join(format!("{}.thumbnail.jxl", asset_id.simple()))).unwrap();
+    let format = FirstFormat::of_this_build();
+    let plaintext = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
     let album_keys = ws.album(&asset.album_id).unwrap();
     let file_key = ws.file_key(album_keys, 1, &asset_id, &[7, 6, 5, 4, 3, 2, 1]);
     let (_, ciphertext) = capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix(
@@ -643,7 +692,7 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
         &[signed_derivative(
             asset_id,
             DerivativeRole::Thumbnail,
-            "image/jxl",
+            format.mime,
             address,
         )],
     );
@@ -683,11 +732,12 @@ fn a_non_sentinel_manifest_with_no_bytes_is_still_skipped() {
 
     let asset = ws.asset(&asset_id).expect("held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    fs::remove_file(dir.join(format!("{}.thumbnail.jxl", asset_id.simple()))).unwrap();
+    let format = FirstFormat::of_this_build();
+    fs::remove_file(format.thumbnail_in(&dir, asset_id)).unwrap();
 
     let bundle = ws.upload_bundle(&asset_id).unwrap();
     assert!(
-        !ships_the_thumbnail_jxl(&bundle),
+        !format.ships_the_thumbnail(&bundle),
         "a thumbnail manifest whose bytes have gone is not shipped"
     );
     assert_eq!(bundle.derivatives.len(), blobs_per_thumbnailed_asset() - 1);
@@ -695,12 +745,12 @@ fn a_non_sentinel_manifest_with_no_bytes_is_still_skipped() {
 
 /// The `capsule import` acceptance case, at the bundle boundary: the bytes a push would send for
 /// the thumbnail tier are **not** the bytes on disk, and their magic differs — the on-disk file
-/// is a bare JXL codestream (`FF 0A`), the wire blob is STREAM ciphertext.
+/// is a plain JXL or AVIF, whichever this build writes, and the wire blob is STREAM ciphertext.
 ///
 /// The magic check is the cheap, legible version of the round trip above: it is what someone
 /// eyeballing a packet capture would look for.
 #[test]
-fn the_pushed_thumbnail_is_not_the_jxl_on_disk() {
+fn the_pushed_thumbnail_is_not_the_file_on_disk() {
     let lib = TempDir::new().unwrap();
     let src = TempDir::new().unwrap();
     let (_album, asset_id) = library_with_a_thumbnailed_asset(&lib, &src);
@@ -708,15 +758,20 @@ fn the_pushed_thumbnail_is_not_the_jxl_on_disk() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
     let asset = ws.asset(&asset_id).expect("held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    let disk = fs::read(dir.join(format!("{}.thumbnail.jxl", asset_id.simple()))).unwrap();
-    assert_eq!(&disk[..2], b"\xFF\x0A", "on disk: a bare JXL codestream");
+    let format = FirstFormat::of_this_build();
+    let disk = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
+    assert!(
+        format.has_magic(&disk),
+        "on disk: a plain {} file",
+        format.mime
+    );
 
     let mut bundle = ws.upload_bundle(&asset_id).unwrap();
     let blob = bundle.derivatives.remove(0);
-    assert_ne!(
-        &blob.bytes[..2],
-        b"\xFF\x0A",
-        "on the wire: ciphertext, so it does not begin with the JXL magic"
+    assert_eq!(blob.format, format.mime);
+    assert!(
+        !format.has_magic(&blob.bytes),
+        "on the wire: ciphertext, so it does not carry the format's magic"
     );
     assert_ne!(blob.bytes, disk);
 }
@@ -791,10 +846,12 @@ fn two_formats_for_one_role_are_addressed_by_format_not_by_filename_order() {
     let asset = ws.asset(&asset_id).expect("held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
     let stem = asset_id.simple().to_string();
-    let jxl = fs::read(dir.join(format!("{stem}.thumbnail.jxl"))).unwrap();
 
-    // A decoy AVIF for the same role, sorting *before* `.jxl`, with different bytes.
+    // Stand-ins for both, so the case is the same whichever formats this build encodes: the
+    // reader addresses bytes and never decodes them. The AVIF sorts *before* the JXL.
+    let jxl = b"not a real jxl".to_vec();
     let avif = b"not a real avif, and deliberately different".to_vec();
+    fs::write(dir.join(format!("{stem}.thumbnail.jxl")), &jxl).unwrap();
     fs::write(dir.join(format!("{stem}.thumbnail.avif")), &avif).unwrap();
 
     // Both manifests, each addressing its own ciphertext.
@@ -1001,7 +1058,8 @@ fn a_skipped_derivative_ships_no_manifest() {
 
     let asset = ws.asset(&asset_id).expect("held");
     let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    fs::remove_file(dir.join(format!("{}.thumbnail.jxl", asset_id.simple()))).unwrap();
+    let thumbnail = FirstFormat::of_this_build().thumbnail_in(&dir, asset_id);
+    fs::remove_file(thumbnail).unwrap();
 
     let bundle = ws.upload_bundle(&asset_id).unwrap();
     let manifests = shipped_manifests(&bundle);

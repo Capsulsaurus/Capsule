@@ -21,7 +21,8 @@
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::RejectReason;
 use capsule_library::lifecycle::{
-    Adoption, LifecycleError, QuarantineReason, RemoteHead, SyncApplyOutcome, Workspace,
+    Adoption, ClosedEpoch, LifecycleError, QuarantineReason, RemoteHead, SyncApplyOutcome,
+    Workspace,
 };
 use capsule_sdk::fetch::{BlobSource, RangedFetcher};
 use capsule_sdk::sync::{HistoryError, MAX_RECORD_BYTES, fetch_history, history_sources};
@@ -56,6 +57,11 @@ pub struct LibrarySync {
     pub failed: Vec<NotApplied>,
     /// Assets not tried, because the run stopped at the last one of `failed`.
     pub not_tried: usize,
+    /// Closed album epochs whose set of admitted records was put together again.
+    pub epochs_rebuilt: usize,
+    /// Closed album epochs whose set of admitted records this library does not have and could not
+    /// put together from what it holds. It accepts every change of one that is signed.
+    pub epochs_unknown: Vec<ClosedEpoch>,
 }
 
 /// An asset the library was not brought up to date on.
@@ -103,6 +109,13 @@ impl LibrarySync {
             lines.push(format!(
                 "{} photo(s) are not in the library yet; the next sync asks again.",
                 self.waiting.len()
+            ));
+        }
+        if !self.epochs_unknown.is_empty() {
+            lines.push(format!(
+                "This library cannot tell which changes came late in {} earlier key period(s) of its \
+                 albums, because some of what was admitted then is gone. It accepts them.",
+                self.epochs_unknown.len()
             ));
         }
         (lines, self.waiting.iter().map(NotApplied::line).collect())
@@ -159,7 +172,8 @@ fn history_failure(error: &HistoryError) -> AssetRestoreFailure {
 ///
 /// # Errors
 ///
-/// Only a failure of the store. What goes wrong for one asset is in the answer.
+/// Only a failure of the store, or of the library's keystore. What goes wrong for one asset is in the
+/// answer.
 #[instrument(skip_all)]
 pub(crate) async fn apply<B: BlobSource + Sync>(
     db: &LocalDb,
@@ -223,6 +237,9 @@ pub(crate) async fn apply<B: BlobSource + Sync>(
             }
         }
     }
+    let sets = library.rebuild_admitted()?;
+    summary.epochs_rebuilt = sets.rebuilt.len();
+    summary.epochs_unknown = sets.unknown;
     tracing::info!(
         applied = summary.applied,
         originals = summary.originals,

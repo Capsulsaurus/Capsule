@@ -15,6 +15,7 @@ use capsule_core::cbor::to_canonical_vec;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::Action;
 use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::sidecar_v1::CullFlag;
 use capsule_core::sidecar::{Region, SidecarV1, live_region};
 use uuid::Uuid;
 
@@ -49,11 +50,12 @@ pub struct MergedDuplicates {
 pub struct NotTaken {
     /// The duplicate.
     pub asset_id: Uuid,
-    /// What of it was not taken, never empty.
+    /// What of it was not taken, never empty: the caption, the place or the regions, of which a
+    /// photo has one value or one arrangement, so that it cannot have both.
     pub fields: Vec<TextField>,
 }
 
-/// A field of which a photo has one value or one arrangement, so two photos cannot give both.
+/// A field the user writes, in which one entry of a photo can say what another does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextField {
     /// The caption.
@@ -62,6 +64,16 @@ pub enum TextField {
     Place,
     /// The marked regions and their labels.
     Regions,
+    /// The labels.
+    Labels,
+    /// The rating.
+    Rating,
+    /// The corrected capture time.
+    CaptureTime,
+    /// The mark as a keeper or a reject.
+    Cull,
+    /// That the photo is hidden.
+    Hidden,
 }
 
 impl TextField {
@@ -72,6 +84,11 @@ impl TextField {
             Self::Caption => "caption",
             Self::Place => "place",
             Self::Regions => "regions",
+            Self::Labels => "labels",
+            Self::Rating => "rating",
+            Self::CaptureTime => "capture_time",
+            Self::Cull => "cull",
+            Self::Hidden => "hidden",
         }
     }
 }
@@ -303,7 +320,33 @@ fn said(region: &Region) -> (Vec<u8>, BTreeSet<String>) {
     (shape, region.labels.value())
 }
 
-/// The fields in which the user wrote something on `gone` that `kept` does not say.
+/// Every field in which the user wrote something on `gone` that `kept` does not say, where nothing
+/// of `gone` was taken.
+pub(super) fn left_behind(kept: &SidecarV1, gone: &SidecarV1) -> Vec<TextField> {
+    let mut fields = not_said(kept, gone);
+    if !gone.tags_user.value().is_subset(&kept.tags_user.value()) {
+        fields.push(TextField::Labels);
+    }
+    let stars = |sidecar: &SidecarV1| sidecar.rating.get().copied().unwrap_or_default();
+    if stars(gone) > 0 && stars(gone) != stars(kept) {
+        fields.push(TextField::Rating);
+    }
+    let corrected = gone.capture_timestamp_user.get();
+    if corrected.is_some() && corrected != kept.capture_timestamp_user.get() {
+        fields.push(TextField::CaptureTime);
+    }
+    let cull = |sidecar: &SidecarV1| sidecar.cull.get().copied().unwrap_or_default();
+    if cull(gone) != CullFlag::Neutral && cull(gone) != cull(kept) {
+        fields.push(TextField::Cull);
+    }
+    let hidden = |sidecar: &SidecarV1| sidecar.hidden.get().copied().unwrap_or_default();
+    if hidden(gone) && !hidden(kept) {
+        fields.push(TextField::Hidden);
+    }
+    fields
+}
+
+/// The caption, the place and the regions the user wrote on `gone` that `kept` does not say.
 fn not_said(kept: &SidecarV1, gone: &SidecarV1) -> Vec<TextField> {
     let marked = |sidecar: &SidecarV1| -> Vec<_> {
         let live = sidecar.regions.values().filter_map(live_region);

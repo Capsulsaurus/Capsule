@@ -50,6 +50,21 @@ impl SeenEscrow {
     }
 }
 
+/// What `.library/` keeps of the escrow last seen. A file from before a key was kept has neither
+/// key, and then vouches for none.
+#[derive(Debug, Serialize, Deserialize)]
+struct SeenRecord {
+    #[serde(flatten)]
+    escrow: SeenEscrow,
+    /// The recovery key it names, once this device held the escrow itself and not its status alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<RecoveryAnchor>,
+    /// The recovery key the directory named when this device remembered an escrow as its own. Left
+    /// out for one it only saw or stored again from its copy, since that may be an old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    named: Option<RecoveryAnchor>,
+}
+
 /// How the escrow in force compares with the one this device last saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscrowChange {
@@ -162,8 +177,9 @@ impl Workspace {
     /// from the secret the person typed, who so says which one is in force.
     ///
     /// A signature does not say that an escrow is the newest. So one this device knows to be old is
-    /// refused, and so is one the identity key alone signed when the directory names another key and
-    /// this device never saw an escrow: it may be the one that key replaced.
+    /// refused. One the identity key alone signed may be older than the key the directory names, so
+    /// over a named key it is taken in two cases only: it follows an escrow this device held under
+    /// that very key, or this device made and stored it itself and the directory has not moved since.
     ///
     /// # Errors
     ///
@@ -193,7 +209,10 @@ impl Workspace {
         let typed = current_public.as_ref() == Some(&write.recovery.key);
         let signed = match write.authority {
             _ if typed => escrow.confirmed(user_id),
-            RootAuthority::Identity if held.is_some() && self.seen_escrow()?.is_none() => {
+            RootAuthority::Identity
+                if let Some(held) = &held
+                    && !self.follows_named_key(escrow, &held.anchor)? =>
+            {
                 return Err(
                     self.untrusted_escrow("it may be older than the key the directory names")
                 );
@@ -245,6 +264,27 @@ impl Workspace {
         Ok(Some(self.directory.clone()))
     }
 
+    /// Whether what this device last saw shows that `escrow`, which the identity key alone signed, is
+    /// newer than `named`, the recovery key the directory names. An escrow seen in a status only, or
+    /// recorded before its key was kept, shows nothing.
+    fn follows_named_key(&self, escrow: &RootEscrow, named: &RecoveryAnchor) -> Result<bool> {
+        let Some(seen) = self.seen_record()? else {
+            return Ok(false);
+        };
+        // A device remembers what it stored before it names its key. It may stop between the two, and
+        // the key named then is still the one that escrow replaced.
+        let own = seen.escrow == SeenEscrow::of(escrow) && seen.named.as_ref() == Some(named);
+        let follows = own || seen.recovery.as_ref() == Some(named);
+        tracing::debug!(
+            seen_generation = seen.escrow.generation,
+            seen_key_known = seen.recovery.is_some(),
+            own,
+            follows,
+            "an identity-signed recovery backup is held against the one last seen"
+        );
+        Ok(follows)
+    }
+
     pub(super) fn untrusted_escrow(&self, reason: &str) -> LifecycleError {
         tracing::warn!(user_id = %self.account.user_id, reason, "the recovery backup in force is not trusted");
         LifecycleError::UntrustedEscrow(reason.to_owned())
@@ -257,6 +297,10 @@ impl Workspace {
     /// [`LifecycleError::Io`] or [`LifecycleError::Cbor`] when what this device keeps does not
     /// read.
     pub fn seen_escrow(&self) -> Result<Option<SeenEscrow>> {
+        Ok(self.seen_record()?.map(|seen| seen.escrow))
+    }
+
+    fn seen_record(&self) -> Result<Option<SeenRecord>> {
         match fs::read(self.seen_escrow_path()) {
             Ok(bytes) => cbor::from_slice(&bytes)
                 .map(Some)
@@ -289,26 +333,58 @@ impl Workspace {
     /// person has been told of. One that is older than what it replaces is not remembered, so a
     /// server that brought back an old backup keeps being reported.
     ///
+    /// Its recovery key is remembered with it when this device's [copy](Self::recovery_copy) is that
+    /// escrow: `escrow` itself is a status, which is the server's word.
+    ///
     /// # Errors
     ///
-    /// Those of [`compare_escrow`](Self::compare_escrow), and [`LifecycleError::Io`] when it
-    /// cannot be written.
+    /// Those of [`compare_escrow`](Self::compare_escrow) and
+    /// [`recovery_copy`](Self::recovery_copy), and [`LifecycleError::Io`] when it cannot be written.
     pub fn remember_escrow(&self, escrow: &SeenEscrow) -> Result<()> {
-        match self.compare_escrow(escrow)? {
-            EscrowChange::Unchanged | EscrowChange::RolledBack => return Ok(()),
-            EscrowChange::First | EscrowChange::Replaced => {}
+        let change = self.compare_escrow(escrow)?;
+        if change == EscrowChange::RolledBack {
+            return Ok(());
         }
-        self.write_seen_escrow(escrow)
+        let recovery = self
+            .recovery_copy()?
+            .filter(|copy| SeenEscrow::of(&copy.root) == *escrow)
+            .and_then(|copy| copy.root.write)
+            .map(|write| write.recovery);
+        // The same one is written again only to add a key that the record lacks.
+        let known = self
+            .seen_record()?
+            .is_some_and(|seen| seen.recovery.is_some());
+        if change == EscrowChange::Unchanged && (known || recovery.is_none()) {
+            return Ok(());
+        }
+        self.write_seen_escrow(&SeenRecord {
+            escrow: escrow.clone(),
+            recovery,
+            named: None,
+        })
     }
 
     /// Remember an escrow the server took from this device, whatever its generation: after a loss
     /// the slot may go on below what it once held.
     ///
+    /// The key the directory names is remembered with a new one, whose own key is named next. One
+    /// that this device's [copy](Self::recovery_copy) already held is stored again and not new, and
+    /// the directory may name the key that replaced it.
+    ///
     /// # Errors
     ///
-    /// [`LifecycleError::Io`] when it cannot be written.
+    /// Those of [`recovery_copy`](Self::recovery_copy), and [`LifecycleError::Io`] when it cannot be
+    /// written.
     pub fn remember_own_escrow(&self, escrow: &RootEscrow) -> Result<()> {
-        self.write_seen_escrow(&SeenEscrow::of(escrow))
+        let again = self
+            .recovery_copy()?
+            .is_some_and(|copy| copy.root == *escrow);
+        let named = self.directory.core.recovery.as_ref();
+        self.write_seen_escrow(&SeenRecord {
+            escrow: SeenEscrow::of(escrow),
+            recovery: escrow.write.as_ref().map(|write| write.recovery.clone()),
+            named: named.filter(|_| !again).map(|held| held.anchor.clone()),
+        })
     }
 
     /// Take `escrow`, which is in force at a generation below one this device saw, for a new
@@ -359,8 +435,8 @@ impl Workspace {
         Ok(next_generation(at.unwrap_or(0), seen.max(copied)))
     }
 
-    fn write_seen_escrow(&self, escrow: &SeenEscrow) -> Result<()> {
-        let bytes = cbor::to_canonical_vec(escrow)
+    fn write_seen_escrow(&self, record: &SeenRecord) -> Result<()> {
+        let bytes = cbor::to_canonical_vec(record)
             .map_err(|error| LifecycleError::Cbor(error.to_string()))?;
         write_durable(&self.seen_escrow_path(), &bytes)
             .map_err(|error| LifecycleError::Io(error.to_string()))

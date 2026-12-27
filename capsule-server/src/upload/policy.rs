@@ -11,9 +11,9 @@
 //!   constants in [`super::chunk`] where no deployment can move it.
 //! - **Server-tunable** — the accepted protocol window and the client-build cutoff it
 //!   advertises beside it, the per-file ceiling, the closed `content_type` enum, the
-//!   timestamp-drift bound, the chunk-body read pace, and the suggested chunk-size tiers —
-//!   is here, because a self-hosted
-//!   deployment legitimately sets them differently.
+//!   timestamp-drift bound, the least time a deleted asset is kept, the chunk-body read pace, and
+//!   the suggested chunk-size tiers — is here, because a self-hosted deployment legitimately sets
+//!   them differently.
 //!
 //! The protocol window is read by more than the upload surface: [`crate::negotiation`]
 //! advertises it on every response and gates every covered operation against it, from this one
@@ -26,7 +26,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 /// The closed `content_type` enum for the current protocol version (invariant 5).
 ///
@@ -83,6 +83,10 @@ pub const DEFAULT_MIN_CLIENT_BUILD: &str = "0.0.0";
 
 /// Gross-drift sanity bound for the envelope timestamp, in days (invariant 8).
 pub const DEFAULT_DRIFT_DAYS: i64 = 30;
+
+/// The least time a deleted asset is kept, whatever its `delete` asks for: seven days
+/// (design/organization/deletion.md, T8).
+pub const DEFAULT_MIN_DELETE_RETENTION: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// The per-blob ceiling a deployment defaults to, in bytes.
 ///
@@ -187,6 +191,8 @@ pub struct UploadPolicy {
     drift_days: i64,
     /// The per-blob ceiling in bytes (invariant 4's upper half).
     max_file_bytes: u64,
+    /// The least time a deleted asset is kept.
+    min_delete_retention: SignedDuration,
     /// When a chunk body is cut.
     chunk_pace: Arc<dyn ChunkReadPace>,
 }
@@ -203,6 +209,7 @@ impl Default for UploadPolicy {
                 .collect(),
             drift_days: DEFAULT_DRIFT_DAYS,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            min_delete_retention: DEFAULT_MIN_DELETE_RETENTION,
             chunk_pace: Arc::new(ChunkPace::default()),
         }
     }
@@ -237,6 +244,12 @@ impl UploadPolicy {
     /// The per-blob ceiling in bytes.
     pub fn max_file_bytes(&self) -> u64 {
         self.max_file_bytes
+    }
+
+    /// The least time a deleted asset is kept, in whole seconds, as
+    /// [`DeleteTerms`](crate::index::DeleteTerms) records it.
+    pub fn min_delete_retention_secs(&self) -> u64 {
+        u64::try_from(self.min_delete_retention.as_secs()).unwrap_or(0)
     }
 
     /// When a chunk body is cut, read now.
@@ -281,6 +294,13 @@ impl UploadPolicy {
     #[must_use]
     pub fn with_max_file_bytes(mut self, bytes: u64) -> Self {
         self.max_file_bytes = bytes;
+        self
+    }
+
+    /// Replace the least time a deleted asset is kept.
+    #[must_use]
+    pub fn with_min_delete_retention(mut self, least: SignedDuration) -> Self {
+        self.min_delete_retention = least;
         self
     }
 

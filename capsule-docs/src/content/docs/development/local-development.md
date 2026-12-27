@@ -126,7 +126,9 @@ server.
 
 Logs go to **stderr** and stdout is data: `serve` prints `listening on <url>` and operator commands
 print their report. `LOG_FORMAT` is `pretty` in debug builds and `json` in release. `RUST_LOG`
-filters.
+filters. Without it a debug build logs at `debug`. A release build of the server logs at `info`, because its log is the
+record of what it did. One of the CLI logs at `warn`: a person reads what a command prints, and a script the last line
+of stderr.
 
 ### The operator commands
 

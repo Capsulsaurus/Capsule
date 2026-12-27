@@ -1228,7 +1228,7 @@ async fn open_session(
         album: album.clone(),
         owner: owner.clone(),
         protocol_pin: protocol_pin.clone(),
-        owners_delete: false,
+        owners_trash: false,
     };
     // Two actions ride this surface and no others: a write that moves blob bytes is an
     // upload by definition, and `create` and `replace` are the two that do. The dispatch is on

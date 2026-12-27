@@ -9,8 +9,8 @@
 //! [default album]: https://docs/design/organization/#the-default-album
 //! [Cryptography — Keys § Key Chain]: https://docs/design/cryptography/keys/#key-chain
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -140,7 +140,7 @@ impl MasterKey {
         let ct = self
             .cipher(purpose)
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &nonce.into(),
                 Payload {
                     msg: plaintext,
                     aad: &purpose.aad(),
@@ -161,13 +161,12 @@ impl MasterKey {
         purpose: SealPurpose,
         blob: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        if blob.len() < NONCE_LEN {
-            return Err(CryptoError::Malformed("sealed blob shorter than nonce"));
-        }
-        let (nonce, ct) = blob.split_at(NONCE_LEN);
+        let (nonce, ct) = blob
+            .split_first_chunk::<NONCE_LEN>()
+            .ok_or(CryptoError::Malformed("sealed blob shorter than nonce"))?;
         self.cipher(purpose)
             .decrypt(
-                Nonce::from_slice(nonce),
+                nonce.into(),
                 Payload {
                     msg: ct,
                     aad: &purpose.aad(),
@@ -185,7 +184,7 @@ impl MasterKey {
             purpose.context().as_bytes(),
             purpose.label(),
         ));
-        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice()))
+        Aes256Gcm::new((&*key).into())
     }
 }
 

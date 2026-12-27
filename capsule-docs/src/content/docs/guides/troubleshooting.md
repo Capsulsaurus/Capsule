@@ -30,14 +30,16 @@ under `--json` that is a single JSON document, so you can capture each one separ
 RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
 ```
 
-- `RUST_LOG` sets how much is logged. A release build logs at `info` by default and a debug build
-  at `debug`. Use `RUST_LOG=debug` when you reproduce a problem, and `RUST_LOG=trace` only when
-  asked: it is very large.
+- `RUST_LOG` sets how much is logged. By default a release build of the CLI logs only warnings and
+  errors, because its own lines say what it did, and `RUST_LOG=info` adds each step. A release build of
+  the server logs at `info`. A debug build of either logs at `debug`. Use `RUST_LOG=debug` when you
+  reproduce a problem, and `RUST_LOG=trace` only when asked: it is very large.
 - The server's log format is set by `LOG_FORMAT`: `pretty` by default in debug builds, `json` in
   release builds ([](/development/local-development/#logs)).
 - The full-screen TUI (a bare `capsule` in a terminal) cannot log to the screen it draws on, so it
   writes `tui.log` to the CLI's cache directory, which `capsule status` prints as its Cache
-  Directory. The file is overwritten each session, so copy it before you start the TUI again.
+  Directory. `RUST_LOG` sets how much goes in there too. The file is overwritten each session, so copy
+  it before you start the TUI again.
 - `--json` output is the most precise record of what a command did, because it reports each asset's
   outcome. Attach it when a command reports failures. The exit status and the last line of stderr
   say what kind of failure it was ([](/reference/cli/#in-a-script)).
@@ -45,6 +47,9 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
 `capsule status --library ~/Photos.capsule` says whether anything needs you: a sync that is overdue, a
 check of your recovery secret, storage that is filling up, a quarantine, or files that guests sent. It
 names the command that settles each one.
+
+A transfer that says `Waiting for` a server is not stuck. The server answered that it cannot take
+files for now, the line says why and until when, and the transfer goes on by itself.
 
 `capsule diagnostics --ask-server` prints what the client sees of your connection, which uploads wait on
 it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
@@ -135,7 +140,7 @@ could be checked.
   its asset is verified.
 - **Every upload fails with `error.upload.device_not_authorized`.** The library was never tied to your
   account. `capsule auth escrow` does that ([](/guides/user-guide/#set-up)). A library that already holds
-  photos needs an account that holds nothing yet.
+  photos needs an account that holds nothing yet: register one for it with `capsule auth register`.
 - **A sync says that the recovery secret is about to change.** If you did not ask for that, someone has
   a copy of one of your devices. Run `capsule auth recovery --library PATH --cancel` with your
   current recovery secret, and set up a new account if you no longer have it.
@@ -147,6 +152,22 @@ could be checked.
   ([](/guides/user-guide/#check-who-you-share-with)).
 - **The server no longer has your recovery backup.** Sign in again, then run
   `capsule auth recovery --library PATH --restore`. It stores this library's copy.
+- **A sync holds a photo as `not_admitted`.** A device you removed since signed it, and it came after the
+  album had moved on to new keys. `capsule album late --library PATH` shows who signed it and when, and
+  `--admit <asset-id>` lets it in.
+- **A sync says it cannot tell which changes came late.** This library was recovered, and some of what an
+  album held back then is gone for good. Nothing of yours is lost. An edit signed by a device you removed
+  is not held for those earlier keys.
+- **An album can be read and takes no edits.** Capsule does not trust the album's list of keys, and the log
+  says why.
+  - The list ends at an earlier epoch than this library has seen: the keys file was put back from an older
+    copy. Run `capsule sync --library PATH`, and your account's own copy of the album's keys puts it right.
+  - The list does not verify, or is signed under another key: the keys file was damaged or somebody replaced
+    it, and no sync repairs that. Stop using this copy and keep it as it is. Set up a new library from your account on a device you trust
+    ([](/guides/user-guide/#sync-another-machine)).
+  - What this library remembers of its albums could not be read: `.library/albums.seen.cbor` is damaged, and
+    every album is affected. If nobody else had access to the library, move that file out of it. The next
+    command takes each album's list of keys as it finds it, so run `capsule sync --library PATH` after that.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
@@ -166,7 +187,8 @@ deleting can remove the context you need to recover.
    `--signed` keeps the server's signed verdict in the library.
    If the server lost or damaged a photo this library still holds, `capsule push` uploads it again.
 2. Trashed assets stay recoverable for their retention window:
-   `capsule trash restore --library <path> --asset <id>` brings one back
+   `capsule trash list --library <path>` shows them, and
+   `capsule trash restore --library <path> --asset <id>` brings one back, with or without a server
    ([](/guides/user-guide/#delete-safely)).
 3. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 

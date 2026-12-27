@@ -204,6 +204,21 @@ fn custody_steps_fill_the_row_of_the_asset_they_belong_to() {
     assert_eq!((row.uploaded, row.blobs, row.receipts), (3, 3, 3));
 }
 
+/// While the run waits for the server the screen says so, and stops saying it when the run goes on.
+#[test]
+fn a_wait_for_the_server_is_shown_while_it_lasts() {
+    const LINE: &str = "Waiting for https://photos.example.org until 12:05:00.";
+    let mut state = on_push();
+    start(&mut state);
+    progress(
+        &mut state,
+        vec![PushProgress::ServerWait(Some(LINE.to_owned()))],
+    );
+    assert!(draw(&state).contains(LINE), "{}", draw(&state));
+    progress(&mut state, vec![PushProgress::ServerWait(None)]);
+    assert!(!draw(&state).contains(LINE), "{}", draw(&state));
+}
+
 #[test]
 fn a_step_after_its_asset_finished_changes_nothing() {
     let mut screen = running();

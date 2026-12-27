@@ -62,6 +62,19 @@ pub(crate) enum AlbumCommands {
         #[command(flatten)]
         args: AlbumArgs,
     },
+    /// List the changes that came too late to be told from forged ones, or admit a photo's
+    ///
+    /// An album moves on to new keys now and then. A photo or an edit signed with the old ones that
+    /// arrives afterwards is held, unless a device you still use made it: a device that was taken
+    /// off the account could have signed it since. Admitting a photo admits every late change of
+    /// it, and needs you to be signed in when a sync holds it back.
+    Late {
+        /// The photo to admit
+        #[arg(long, value_name = "ASSET_ID")]
+        admit: Option<Uuid>,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
     /// Show the album that new photos go to, or choose one
     ///
     /// The choice is kept on your server and followed by every device after its next sync, so

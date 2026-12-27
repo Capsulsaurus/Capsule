@@ -23,17 +23,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::Signer;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::fetch::{FetchScope, partial_path};
 use capsule_sdk::peering::delta::cut_to_missing;
 use capsule_sdk::peering::{
-    DelegationError, DeltaExport, DirectoryVersions, HandshakeLimiter, LocalLibrary, LocalPeer,
-    Offer, Offering, PeerClient, PeerRestore, PeeringError, PinnedTrust, TrustSource,
-    build_delta_artifact, ingest, pull_over_channel_to, serve,
+    ArtifactSecret, Contents, DelegationError, DeltaExport, DirectoryVersions, HandshakeLimiter,
+    LocalLibrary, LocalPeer, Offer, Offering, PeerClient, PeerRestore, PeeringError, PinnedTrust,
+    TrustSource, build_delta_artifact, ingest, pull_over_channel_to, serve,
 };
 use serde::Serialize;
 use tokio::net::TcpStream;
@@ -191,6 +193,8 @@ pub(crate) async fn offer_over_peer<T: TrustSource>(
     summary.receiver = Some(receiver);
 
     let mut offering = Offering::new();
+    // Removed when the session is over, which is when nobody can ask for it any more.
+    let mut staged = None;
     if let Some(to) = options.to
         && to != receiver
     {
@@ -231,13 +235,20 @@ pub(crate) async fn offer_over_peer<T: TrustSource>(
             source_library_version: CURRENT_LIBRARY_VERSION.to_string(),
             export_timestamp: jiff::Timestamp::now().to_string(),
         };
-        let built = build_delta_artifact(&input, &channel.peer().artifact_secret, local.signer)
-            .and_then(|bytes| {
-                let len = bytes.len() as u64;
-                offering.offer(bytes).map(|address| (address, len))
-            });
+        let staging = staging_of(workspace);
+        let built = stage_artifact(
+            &staging,
+            &input,
+            &channel.peer().artifact_secret,
+            local.signer,
+        )
+        .and_then(|(file, contents)| {
+            let len = contents.len();
+            offering.offer(contents).map(|address| (file, address, len))
+        });
         match built {
-            Ok((address, len)) => {
+            Ok((file, address, len)) => {
+                staged = Some(file);
                 tracing::info!(%address, len, assets = chosen.len(), excluded = summary.excluded, "peer offer: artifact built");
                 summary.artifact = Some(address);
                 summary.bytes = len;
@@ -273,6 +284,7 @@ pub(crate) async fn offer_over_peer<T: TrustSource>(
             ));
         }
     }
+    drop(staged);
     summary
 }
 
@@ -389,9 +401,34 @@ fn library_offer(workspace: &Workspace, cursor: u64) -> Offer {
     Offer::new(workspace.local_heads().into_values().collect(), cursor)
 }
 
-/// An artifact pulled into the library's staging directory. Dropped, it removes the file and
-/// whatever a failed pull left of it: the next session seals another artifact, so neither can be
-/// resumed. A crash leaves them to the scrub every open of the library runs.
+/// Where a library keeps an artifact for the length of a session.
+fn staging_of(workspace: &Workspace) -> PathBuf {
+    workspace.root().join(".library").join("staging")
+}
+
+/// Seal the artifact `input` describes into a file in `staging`, and open it to be served. Each
+/// original goes from the library to that file a chunk at a time.
+fn stage_artifact(
+    staging: &Path,
+    input: &DeltaExport<'_>,
+    secret: &ArtifactSecret,
+    signer: &dyn Signer,
+) -> Result<(StagedArtifact, Contents), PeeringError> {
+    let staged = StagedArtifact::new(staging).map_err(|error| staging_failure(&error))?;
+    let mut file = File::create_new(&staged.0)
+        .map(BufWriter::new)
+        .map_err(|error| staging_failure(&error))?;
+    build_delta_artifact(input, secret, signer, &mut file)?;
+    file.flush().map_err(|error| staging_failure(&error))?;
+    drop(file);
+    let contents = Contents::open(&staged.0).map_err(|error| staging_failure(&error))?;
+    Ok((staged, contents))
+}
+
+/// An artifact in the library's staging directory: one pulled, or one sealed to be offered.
+/// Dropped, it removes the file and whatever a failed pull left of it: the next session seals
+/// another artifact, so neither can be resumed. A crash leaves them to the scrub every open of the
+/// library runs.
 struct StagedArtifact(PathBuf);
 
 impl StagedArtifact {
@@ -410,13 +447,13 @@ impl Drop for StagedArtifact {
             if let Err(error) = fs::remove_file(path)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!(path = %path.display(), %error, "peer pull: a staged artifact was not removed");
+                tracing::warn!(path = %path.display(), %error, "peer: a staged artifact was not removed");
             }
         }
     }
 }
 
-/// A local file that could not take, or give back, a pulled artifact.
+/// A local file that could not take, or give back, an artifact.
 fn staging_failure(error: &std::io::Error) -> PeeringError {
     PeeringError::Transfer(format!("staging the artifact: {error}"))
 }
@@ -424,7 +461,7 @@ fn staging_failure(error: &std::io::Error) -> PeeringError {
 /// What one verified session yielded: the peer, and each artifact it listed, pulled or not.
 struct Pulled {
     peer: Uuid,
-    secret: capsule_sdk::peering::ArtifactSecret,
+    secret: ArtifactSecret,
     artifacts: Vec<(String, Result<StagedArtifact, PeeringError>)>,
 }
 
@@ -447,7 +484,7 @@ pub(crate) async fn receive(
     tombstones.extend(workspace.tombstones());
     let tombstones = &tombstones;
     let offer = library_offer(workspace, cursor);
-    let staging = workspace.root().join(".library").join("staging");
+    let staging = staging_of(workspace);
     let pulled = {
         let local = LocalPeer {
             device_id: workspace.device_id(),

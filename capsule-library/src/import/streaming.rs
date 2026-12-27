@@ -24,10 +24,12 @@
 use std::path::PathBuf;
 
 use capsule_core::domain::{ImportMode, MemberRole};
+use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
+use crate::import::executor::{Held, HeldAssets, RunCopies};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
@@ -119,12 +121,16 @@ pub enum StreamingError {
 /// The per-asset result of one window step, in window order.
 #[derive(Debug)]
 pub struct StreamedOutcome {
-    /// The imported asset's id, when it reached the library (absent for skips / import failures).
+    /// The imported asset's id, when it reached the library, or for a second copy the id of the
+    /// asset this run made of the first (absent for planner skips / import failures).
     pub asset_id: Option<Uuid>,
     /// The source file this outcome is for.
     pub source_path: PathBuf,
     /// What became of it.
     pub state: StreamedState,
+    /// For an imported file, what its embedded caption, keywords and rating have and the sidecar
+    /// does not.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// What became of one file in the streaming window.
@@ -142,6 +148,8 @@ pub enum StreamedState {
     UploadHalted,
     /// A planner skip decision — never imported.
     Skipped,
+    /// Not imported, because this run already imported a file with the same bytes.
+    CopySkipped,
     /// The signed-path import of this member failed.
     ImportFailed(String),
 }
@@ -344,6 +352,7 @@ where
 
     // ── The window ──────────────────────────────────────────────────────────────
     let mut report = StreamingReport::default();
+    let mut copies = RunCopies::new(plan, opts.source);
     for (candidate, decision) in &plan.actions {
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
@@ -352,23 +361,28 @@ where
             });
             break;
         }
-        match decision {
-            ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
-                match stream_candidate(workspace, album_id, candidate, decision, &opts, &on_event)?
-                {
-                    CandidateFlow::Done(outs) => report.outcomes.extend(outs),
-                    CandidateFlow::Halt(reason, outs) => {
-                        report.outcomes.extend(outs);
-                        on_event(StreamingEvent::Halted {
-                            reason: reason.clone(),
-                        });
-                        report.halted = Some(reason);
-                        break;
-                    }
-                }
-            }
-            ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
-                report.outcomes.extend(skipped(candidate, decision));
+        if !decision.imports() && !decision.awaits_earlier_file() {
+            report.outcomes.extend(skipped(candidate, decision));
+            continue;
+        }
+        let flow = stream_candidate(
+            workspace,
+            album_id,
+            candidate,
+            decision,
+            &opts,
+            &mut copies,
+            &on_event,
+        )?;
+        match flow {
+            CandidateFlow::Done(outs) => report.outcomes.extend(outs),
+            CandidateFlow::Halt(reason, outs) => {
+                report.outcomes.extend(outs);
+                on_event(StreamingEvent::Halted {
+                    reason: reason.clone(),
+                });
+                report.halted = Some(reason);
+                break;
             }
         }
     }
@@ -394,6 +408,7 @@ fn skipped(
             asset_id: None,
             source_path,
             state: StreamedState::Skipped,
+            left_out: Vec::new(),
         })
 }
 
@@ -418,6 +433,7 @@ fn stream_candidate<U, V>(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     opts: &StreamingOptions<'_, U, V>,
+    copies: &mut RunCopies<'_>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
 where
@@ -426,7 +442,6 @@ where
 {
     let StreamingOptions {
         config,
-        source,
         uploader,
         verifier,
         ..
@@ -437,10 +452,21 @@ where
     let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
     let mut halted: Option<StreamHalt> = None;
+    let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
-        if decision.holds(path) {
-            continue;
+        match held.find(workspace, copies, decision, path) {
+            Held::Library => continue,
+            Held::Run(asset_id) => {
+                outcomes.push(StreamedOutcome {
+                    asset_id: Some(asset_id),
+                    source_path: path.clone(),
+                    state: StreamedState::CopySkipped,
+                    left_out: Vec::new(),
+                });
+                continue;
+            }
+            Held::No => {}
         }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
@@ -448,7 +474,7 @@ where
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
-        let enrichment = crate::import::executor::member_enrichment(source, path);
+        let enrichment = crate::import::executor::member_enrichment(copies, path);
         let imported = match workspace.import_asset_streaming(
             album_id,
             path,
@@ -462,6 +488,7 @@ where
                     asset_id: None,
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
+                    left_out: Vec::new(),
                 });
                 continue;
             }
@@ -470,6 +497,7 @@ where
             asset_id: imported.asset_id,
             source: path.clone(),
         });
+        copies.imported(decision, path, imported.asset_id);
         imported_members.push((imported.asset_id.to_string(), *role));
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
@@ -480,6 +508,7 @@ where
                 asset_id: Some(imported.asset_id),
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
+                left_out: imported.left_out,
             });
             halted = Some(halt.into());
             break;
@@ -492,6 +521,7 @@ where
             asset_id: Some(imported.asset_id),
             source_path: path.clone(),
             state,
+            left_out: imported.left_out,
         });
     }
 
@@ -508,14 +538,16 @@ where
         )
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
-    crate::import::executor::join_held_members(
-        workspace,
-        candidate,
-        decision,
-        album_id,
-        &imported_members,
-    )
-    .map_err(|e| StreamingError::Db(e.to_string()))?;
+    if stack.is_none() {
+        crate::import::executor::join_held_members(
+            workspace,
+            candidate,
+            &held,
+            album_id,
+            &imported_members,
+        )
+        .map_err(|e| StreamingError::Db(e.to_string()))?;
+    }
 
     Ok(match halted {
         Some(reason) => CandidateFlow::Halt(reason, outcomes),

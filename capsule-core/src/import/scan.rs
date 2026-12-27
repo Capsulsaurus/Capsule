@@ -43,6 +43,9 @@ pub enum ScanNote {
     /// An exporter's metadata sidecar that could not be read or parsed; carries the reason. The
     /// file it stands beside still imports, without the sidecar's metadata.
     UnreadableSidecar(String),
+    /// A second copy of a file of the export, byte for byte the one at this path, which is a
+    /// candidate.
+    CopyOf(PathBuf),
 }
 
 /// Output of Phase 1 (scan).

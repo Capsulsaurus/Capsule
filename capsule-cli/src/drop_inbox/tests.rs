@@ -21,6 +21,33 @@ fn a_file_name_cannot_drive_the_terminal() {
     assert!(line.contains(".jpg"), "{line}");
 }
 
+/// A long wait says who asked for it, until when and why, whether the server gave a code or
+/// nothing at all.
+#[test]
+fn a_long_wait_says_who_until_when_and_why() {
+    let now = "2026-12-26T12:00:00+01:00[Europe/Paris]"
+        .parse()
+        .expect("a time");
+    let told = |error: &GuestError| {
+        waiting_line("https://a.example", Duration::from_secs(45), error, &now)
+    };
+    let code = "error.drop.storage_full";
+    assert_eq!(
+        told(&GuestError::Refused {
+            status: 507,
+            code: Some(code.to_owned())
+        }),
+        format!(
+            "Waiting for https://a.example until 12:00:45. {}",
+            error_message(code)
+        )
+    );
+    assert_eq!(
+        told(&GuestError::Transport("refused".to_owned())),
+        "Waiting for https://a.example until 12:00:45. It did not answer."
+    );
+}
+
 #[test]
 fn a_file_that_does_not_open_says_so() {
     let line = describe_waiting(&waiting(None, false));

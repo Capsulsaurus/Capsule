@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "Für dieses Element wurde dieser Verschlüsselungswert schon verwendet, daher wurde die Datei nicht angenommen. Sie muss neu verschlüsselt werden.",
+    "message": "Diese Version des Elements wiederholt einen Verschlüsselungswert, den das Element schon verwendet hat, daher wurde sie nicht angenommen. Die Version auf dem Server ist unverändert, und diese bleibt auf deinem Gerät.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "Der Upload ist aus dem Takt geraten und richtet sich neu aus.",

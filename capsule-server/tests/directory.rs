@@ -158,6 +158,26 @@ async fn a_non_advancing_version_is_refused_and_leaves_the_stored_document_alone
     );
 }
 
+/// Somebody with the identity key made a full jump, the owner went above it, and then the server
+/// lost the account. The owner's directory is the first one there, and the next one follows it.
+#[tokio::test]
+async fn a_server_that_lost_the_account_takes_its_directory_at_any_version_it_had() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let ik = ik();
+    let first = 1 << 32;
+    for (version, expect) in [
+        (first + 1, StatusCode::CONFLICT),
+        (u64::MAX, StatusCode::CONFLICT),
+        ((1 << 16) + 2, StatusCode::OK),
+        ((1 << 16) + 3, StatusCode::OK),
+        (first, StatusCode::CONFLICT),
+    ] {
+        let document = signed_by(&ik, account(), version);
+        publish(&fixture, &bearer, &ik, document, expect).await;
+    }
+}
+
 /// A strictly advancing version replaces it.
 #[tokio::test]
 async fn an_advancing_version_replaces_the_stored_document() {
@@ -1071,9 +1091,9 @@ async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
 }
 
 /// What the server's own authority says of an ended account's device: in force for nothing, and
-/// still known for the owner's delete.
+/// still known for the owner's delete and restore.
 #[tokio::test]
-async fn an_ended_accounts_device_is_known_for_a_delete_only() {
+async fn an_ended_accounts_device_is_known_for_the_trash_only() {
     use capsule_core::crypto::keys::DeviceEntry;
     use capsule_server::upload::WriteAuthority as _;
 
@@ -1113,8 +1133,8 @@ async fn an_ended_accounts_device_is_known_for_a_delete_only() {
         let writes = authority.device_in_force(&caller, device).await;
         assert_eq!(writes.expect("answers").is_some(), !ended);
         for (named, known) in [(device, true), (Uuid::from_u128(0xD2), false)] {
-            let deletes = authority.device_for_owners_delete(&caller, named).await;
-            assert_eq!(deletes.expect("answers").is_some(), known);
+            let trash = authority.device_for_owners_trash(&caller, named).await;
+            assert_eq!(trash.expect("answers").is_some(), known);
         }
     }
 }

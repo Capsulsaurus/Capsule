@@ -83,7 +83,9 @@ impl std::fmt::Debug for CreateRequest {
 }
 
 /// What a successful `capsule share create` registered.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+///
+/// `Debug` is hand-written so the link's secret never reaches a log line.
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct IssuedShare {
     /// The link's opaque id, lowercase hex — what `capsule share revoke` takes.
     pub opaque_id: String,
@@ -95,6 +97,18 @@ pub struct IssuedShare {
     pub passphrase_protected: bool,
     /// The normalized RFC 3339 expiry, if any.
     pub expires_at: Option<String>,
+}
+
+impl std::fmt::Debug for IssuedShare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedShare")
+            .field("opaque_id", &self.opaque_id)
+            .field("url", &"<redacted>")
+            .field("covered", &self.covered)
+            .field("passphrase_protected", &self.passphrase_protected)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// Everything `capsule share` can fail with.

@@ -54,35 +54,104 @@ fn sources(folder: &std::path::Path, found: &mut Vec<(String, String)>) {
     }
 }
 
-/// The files that turn a value into JSON text themselves, and what for. None of it is a command's
-/// document: a new one goes through this module, which adds the `schema` and decides the status.
-/// A file kept on disk is written as bytes, which is no text to print.
-const WRITES_JSON: &[(&str, &str)] = &[
-    ("output.rs", "the documents"),
-    ("failure.rs", "the failure line, on stderr"),
-    ("export.rs", "`--progress json`, on stderr"),
-    ("stage_log.rs", "the file `--stage-log` names"),
-    ("search.rs", "the predicate a person reads"),
-    ("cli/mod.rs", "the committed command tree"),
-    ("bin/gen_tui_screens.rs", "a build tool"),
+/// The code that turns a value into JSON text itself: the file, the text it does it with, and what
+/// for. None of it is a command's document: a new one goes through this module, which adds the
+/// `schema` and decides the status. The rest of each file is held to the rule. A file kept on disk
+/// is written as bytes, which is no text to print.
+const WRITES_JSON: &[(&str, &str, &str)] = &[
+    (
+        "export.rs",
+        "serde_json::to_string(event)",
+        "`--progress json`, on stderr",
+    ),
+    (
+        "stage_log.rs",
+        "serde_json::to_writer(&mut *out, &event)",
+        "the file `--stage-log` names",
+    ),
+    (
+        "search.rs",
+        "serde_json::to_string_pretty(&report.predicate)",
+        "the predicate a person reads",
+    ),
+    (
+        "cli/mod.rs",
+        "serde_json::to_string_pretty(&command_tree())",
+        "the committed command tree",
+    ),
+    (
+        "bin/gen_tui_screens.rs",
+        "serde_json::to_string(&doc)",
+        "a build tool",
+    ),
+    (
+        "alerts.rs",
+        "serde_json::from_value(serde_json::Value::String(answer.state))",
+        "reads a name, and prints no JSON",
+    ),
 ];
 
-/// Text handed to `print!` or `println!` by `text`, up to the end of each statement.
+/// The files that may do it anywhere: this module, and the failure line on stderr.
+const WHOLE_FILES: &[&str] = &["output.rs", "failure.rs"];
+
+/// Text handed to `print!` or `println!` by `text`: each call up to its last parenthesis.
 fn printed(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices("print")
         .filter(|(at, _)| !text[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
         .map(|(at, _)| &text[at..])
         .filter(|rest| rest.starts_with("print!(") || rest.starts_with("println!("))
         .map(|rest| {
-            rest.split_once(";\n")
-                .map_or(rest, |(statement, _)| statement)
+            let mut open = 0_usize;
+            let end = rest.find(|c| {
+                match c {
+                    '(' => open += 1,
+                    ')' => open = open.saturating_sub(1),
+                    _ => {}
+                }
+                c == ')' && open == 0
+            });
+            statement(&rest[..end.unwrap_or(rest.len())])
         })
 }
 
+fn statement(text: &str) -> &str {
+    text.split_once(";\n").map_or(text, |(first, _)| first)
+}
+
+/// Whether `text` has `word` with no letter, digit or `_` at either side.
+fn names(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|found| found == word)
+}
+
+/// The variables that `text` binds to a JSON value made on the spot.
+fn json_variables(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("let ").filter_map(|(at, _)| {
+        let (pattern, value) = statement(&text[at + 4..]).split_once('=')?;
+        let name = pattern
+            .trim_start_matches("mut ")
+            .split([':', ' '])
+            .next()?;
+        let value = value.trim_start();
+        ["serde_json::json!(", "json!(", "serde_json::to_value("]
+            .iter()
+            .any(|made| value.starts_with(made))
+            .then_some(name)
+    })
+}
+
+/// Whether `text`, a source file, prints JSON around this module. It reads names and no types, so
+/// what gets past it is a value that another file made or an alias hides, in a file that has a
+/// document of its own to print.
 fn writes_json(text: &str) -> bool {
+    let prints_a_document = text.contains("finish(") || text.contains("print_json");
+    let has_a_value = text.contains("json!(") || text.contains("serde_json::Value");
     text.contains("serde_json::to_string")
         || text.contains("serde_json::to_writer")
+        || text.contains("stdout()")
         || printed(text).any(|told| told.contains("json!("))
+        || json_variables(text).any(|name| printed(text).any(|told| names(told, name)))
+        || (!prints_a_document && has_a_value && printed(text).next().is_some())
 }
 
 /// Text printed around this module has no `schema`, and its report decides no exit status.
@@ -94,17 +163,45 @@ fn only_this_module_prints_a_document() {
         &mut found,
     );
     assert!(found.len() > 50, "the sources are read");
+    for (file, allowed, what) in WRITES_JSON {
+        let (_, text) = found
+            .iter_mut()
+            .find(|(name, _)| name == file)
+            .unwrap_or_else(|| panic!("{file} is gone, with {what}"));
+        assert!(text.contains(allowed), "{file} no longer writes {what}");
+        *text = text.replacen(allowed, "", 1);
+    }
     let strays: Vec<_> = found
         .iter()
         // The TUI prints no document.
         .filter(|(name, _)| !name.starts_with("tui/"))
-        .filter(|(name, _)| !WRITES_JSON.iter().any(|(allowed, _)| allowed == name))
-        .filter(|(_, text)| writes_json(text) || text.contains("stdout()"))
+        .filter(|(name, _)| !WHOLE_FILES.contains(&name.as_str()))
+        .filter(|(_, text)| writes_json(text))
         .map(|(name, _)| name)
         .collect();
     assert!(strays.is_empty(), "print through crate::output: {strays:?}");
+}
 
-    assert!(writes_json("println!(\"{}\", serde_json::json!({}));\n"));
-    assert!(writes_json("let a = serde_json::to_string(&b);\n"));
-    assert!(!writes_json("eprintln!(\"{}\", json!({}));\n"));
+#[test]
+fn the_guard_knows_each_way_around_this_module() {
+    for stray in [
+        "println!(\"{}\", serde_json::json!({}));\n",
+        "let a = serde_json::to_string(&b);\n",
+        "let doc = json!({ \"a\": 1 });\nprintln!(\"{doc}\");\n",
+        // Also where the file prints a document of its own as it should.
+        "print_json(&a)?;\nlet mut doc = serde_json::json!({});\nprintln!(\"{}\", doc);\n",
+        "fn tell(doc: &serde_json::Value) {\n    println!(\"{doc}\");\n}\n",
+        "fn doc() -> Value {\n    json!({})\n}\nprintln!(\"{}\", doc());\n",
+        "writeln!(std::io::stdout(), \"{a}\")?;\n",
+    ] {
+        assert!(writes_json(stray), "{stray}");
+    }
+    for fine in [
+        "eprintln!(\"{}\", json!({}));\n",
+        "println!(\"done\");\nprint_json(&Done(json!({})))?;\n",
+        "let doc = json!({});\nprint_json(&Done(doc))?;\nprintln!(\"documented\");\n",
+        "None => println!(\"none\"),\nSome(a) => {\nlet doc = json!({});\nfinish(json, &doc);\n",
+    ] {
+        assert!(!writes_json(fine), "{fine}");
+    }
 }

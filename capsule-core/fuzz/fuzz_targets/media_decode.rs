@@ -7,7 +7,9 @@
 use capsule_core::media::{Decoder, RawshiftDecoder, StillFormat};
 use libfuzzer_sys::fuzz_target;
 
-const EXTENSIONS: [&str; 8] = ["jpg", "png", "jxl", "tif", "gif", "arw", "dng", "avif"];
+const EXTENSIONS: [&str; 13] = [
+    "jpg", "png", "jxl", "tif", "gif", "arw", "dng", "avif", "webp", "ppm", "cr2", "nef", "raf",
+];
 
 fuzz_target!(|data: &[u8]| {
     let Some((&pick, bytes)) = data.split_first() else {

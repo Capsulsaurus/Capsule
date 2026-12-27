@@ -67,6 +67,8 @@ pub enum PushProgress {
     Transfer(TransferEvent),
     /// The run is done with this asset.
     Finished(AssetPushOutcome),
+    /// The run waits for the server, as `capsule push` words it; `None` when it goes on.
+    ServerWait(Option<String>),
     /// The stream's subscriber fell behind and this many transfer events never arrived; the
     /// affected rows catch up when their asset finishes.
     Lagged(u64),
@@ -213,6 +215,8 @@ pub struct PushScreen {
     run_id: u64,
     /// Whether a [`PushEffect::Watch`] is out.
     watching: bool,
+    /// The wait for the server the run is in, in a sentence.
+    server_wait: Option<String>,
     /// Transfer events the stream dropped while the screen fell behind.
     lagged: u64,
     rows: Vec<AssetRow>,
@@ -235,6 +239,7 @@ impl Default for PushScreen {
             resolved: None,
             run_id: 0,
             watching: false,
+            server_wait: None,
             lagged: 0,
             rows: Vec::new(),
             by_asset: HashMap::new(),
@@ -478,6 +483,7 @@ impl PushScreen {
             "push requested"
         );
         self.notice = None;
+        self.server_wait = None;
         self.lagged = 0;
         self.form.clear_secrets();
         self.editing = false;
@@ -516,6 +522,7 @@ impl PushScreen {
                         self.by_blob.insert(blob, index);
                     }
                 }
+                PushProgress::ServerWait(wait) => self.server_wait = wait,
                 PushProgress::Transfer(event) => self.on_transfer(&event),
                 PushProgress::Finished(outcome) => self.apply_outcome(&outcome),
             }
@@ -736,9 +743,15 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &PushScreen, title: &'stati
     lines.push(Line::default());
     match &screen.run {
         None => {}
-        Some(Loadable::Loading) => lines.push(Line::from(
-            "Pushing… each asset is uploaded, checked durable and receipted.".fg(Color::DarkGray),
-        )),
+        Some(Loadable::Loading) => {
+            lines.push(Line::from(
+                "Pushing… each asset is uploaded, checked durable and receipted."
+                    .fg(Color::DarkGray),
+            ));
+            if let Some(wait) = &screen.server_wait {
+                lines.push(Line::from(wait.clone().fg(Color::Yellow)));
+            }
+        }
         Some(Loadable::Ready(summary)) => {
             let colour = if summary.failed_assets == 0 {
                 Color::Green

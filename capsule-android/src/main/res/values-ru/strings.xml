@@ -2106,7 +2106,7 @@
     <string name="error_upload_malformed_request">Запрос на загрузку имеет неверный формат.</string>
     <string name="error_upload_missing_checksum">В запросе на загрузку отсутствовала контрольная сумма целостности.</string>
     <string name="error_upload_missing_offset">В запросе на загрузку отсутствовала метка позиции.</string>
-    <string name="error_upload_nonce_reused">Это значение шифрования уже использовалось для этого элемента, поэтому файл не принят. Его нужно зашифровать заново.</string>
+    <string name="error_upload_nonce_reused">Эта версия элемента повторяет значение шифрования, которое уже использовалось для этого элемента, поэтому она не принята. Версия на сервере не изменилась, а эта остаётся на вашем устройстве.</string>
     <string name="error_upload_offset_mismatch">Загрузка рассинхронизировалась и повторно выравнивается.</string>
     <string name="error_upload_owner_not_permitted">Вы не можете загружать от имени этого пользователя.</string>
     <string name="error_upload_range_conflict">Часть этой загрузки уже передаётся. Возобновление…</string>

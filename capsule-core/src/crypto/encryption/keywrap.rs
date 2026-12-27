@@ -26,8 +26,8 @@
 //! [adopted web-upload drop]: https://docs/design/web-upload/#why-adopt-in-place
 //! [Encryption § Asset Key Derivation]: https://docs/design/cryptography/encryption/#asset-key-derivation
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use uuid::Uuid;
 
 use crate::crypto::CryptoError;
@@ -47,9 +47,9 @@ pub const WRAPPED_FILE_KEY_LEN: usize = WRAP_NONCE_LEN + 32 + 16;
 pub fn seal_file_key(amk: &Amk, file_id: &Uuid, file_key: &[u8; 32]) -> Vec<u8> {
     let wrap_nonce = crate::crypto::rng::random_array::<WRAP_NONCE_LEN>();
     let wrap_key = amk.derive_wrap_key(file_id, &wrap_nonce);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&wrap_key));
+    let cipher = Aes256Gcm::new(&wrap_key.into());
     let ct_and_tag = cipher
-        .encrypt(Nonce::from_slice(&wrap_nonce), file_key.as_slice())
+        .encrypt(&wrap_nonce.into(), file_key.as_slice())
         .expect("AES-256-GCM seal is infallible for a valid key/nonce");
 
     let mut out = Vec::with_capacity(WRAPPED_FILE_KEY_LEN);
@@ -68,11 +68,13 @@ pub fn unseal_file_key(amk: &Amk, file_id: &Uuid, wrapped: &[u8]) -> Result<[u8;
     if wrapped.len() != WRAPPED_FILE_KEY_LEN {
         return Err(CryptoError::Malformed("wrapped file key wrong length"));
     }
-    let (wrap_nonce, ct_and_tag) = wrapped.split_at(WRAP_NONCE_LEN);
+    let (wrap_nonce, ct_and_tag) = wrapped
+        .split_first_chunk::<WRAP_NONCE_LEN>()
+        .expect("the length was checked above");
     let wrap_key = amk.derive_wrap_key(file_id, wrap_nonce);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&wrap_key));
+    let cipher = Aes256Gcm::new(&wrap_key.into());
     let plaintext = cipher
-        .decrypt(Nonce::from_slice(wrap_nonce), ct_and_tag)
+        .decrypt(wrap_nonce.into(), ct_and_tag)
         .map_err(|_| CryptoError::Auth("wrapped file key authentication failed"))?;
     // A valid GCM open of a 32-byte plaintext is exactly 32 bytes; guard defensively.
     let key: [u8; 32] = plaintext

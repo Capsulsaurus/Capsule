@@ -159,6 +159,7 @@ pub fn render_still(
                 ..MetadataEmbedOptions::none()
             },
             bit_depth: BitDepth::Eight,
+            c2pa_reserve: None,
         };
         let options = format
             .options(common)

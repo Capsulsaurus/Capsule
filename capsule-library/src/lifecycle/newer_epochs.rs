@@ -24,6 +24,9 @@ impl Workspace {
     /// ledger has the root this device already trusts. An older one, one that disagrees and one that
     /// does not open leave the album as it is.
     ///
+    /// Either way, the late records of the account's own that this library holds are admitted: a
+    /// push and a sync both come through here.
+    ///
     /// # Errors
     ///
     /// [`LifecycleError::AlbumStore`](super::LifecycleError::AlbumStore) when the keystore cannot be
@@ -33,8 +36,10 @@ impl Workspace {
         let mut store = self.album_store_snapshot()?;
         let mut taken = Vec::new();
         for (album_id, blob) in escrowed {
-            // Bytes this build could not read are kept for one that can.
-            if self.refused_capabilities.contains_key(album_id) {
+            // Bytes this build could not read are kept for one that can. A ledger that was put back
+            // to an earlier epoch is what the escrow brings up again.
+            let refused = self.refused_capabilities.get(album_id);
+            if refused.is_some_and(|refused| !refused.needs_later_epochs()) {
                 continue;
             }
             let Some(held) = store.get(album_id) else {
@@ -57,14 +62,11 @@ impl Workspace {
             store.upsert(newer);
             taken.push(*album_id);
         }
-        if taken.is_empty() {
-            return Ok(taken);
+        if !taken.is_empty() {
+            store.save(&self.root, &self.account)?;
+            self.apply_album_store(&store);
         }
-        store.save(&self.root, &self.account)?;
-        self.apply_album_store(&store);
-        for album_id in &taken {
-            self.admit_held_creates(album_id)?;
-        }
+        self.admit_all_held()?;
         Ok(taken)
     }
 
@@ -94,30 +96,16 @@ impl Workspace {
             return Ok(None);
         }
         // What this device has seen admitted stays known where the escrow left it out.
-        for (epoch, creates) in &own.creates {
+        for (epoch, records) in &own.records {
             ledger
-                .creates
+                .records
                 .entry(*epoch)
-                .or_insert_with(|| creates.clone());
+                .or_insert_with(|| records.clone());
         }
         newer.name.clone_from(&held.name);
         // The group is this device's own. The next rotation finds it behind and lets it go.
         newer.group.clone_from(&held.group);
         Ok(Some(newer))
-    }
-
-    /// Admit the creates of `album_id` this device holds and the epochs closed without.
-    fn admit_held_creates(&mut self, album_id: &Uuid) -> Result<()> {
-        let held: Vec<Uuid> = self
-            .assets
-            .values()
-            .filter(|asset| asset.album_id == *album_id)
-            .map(|asset| asset.asset_id)
-            .collect();
-        for asset_id in &held {
-            self.admit_if_late(asset_id)?;
-        }
-        Ok(())
     }
 }
 

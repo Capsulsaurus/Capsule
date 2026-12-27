@@ -98,6 +98,7 @@ mod reset;
 pub mod restore;
 pub mod search;
 mod server_keys;
+mod server_wait;
 pub mod session;
 pub mod share;
 pub mod show;
@@ -107,6 +108,7 @@ pub mod status;
 pub mod syncapply;
 pub mod syncstore;
 pub mod syncverify;
+mod trash;
 pub mod tui;
 mod two_factor;
 pub mod utils;
@@ -319,6 +321,9 @@ async fn import_streaming(
         println!("{}", import_stream::summary_line(report).green());
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
+            for outcome in moved.outcomes.iter().filter(|o| !o.released) {
+                println!("{}", remote::kept_source_line(outcome).yellow());
+            }
         }
     })
 }
@@ -338,6 +343,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         } => format!("✓ {msg} (original kept; its previews did not decode)").yellow(),
         ImportOutcome::Imported { .. } => format!("✓ {msg}").green(),
         ImportOutcome::DuplicateSkipped { .. } => format!("= {msg} (duplicate)").yellow(),
+        ImportOutcome::CopySkipped { of } => {
+            format!("= {msg} ({})", import_report::copy_of(of)).yellow()
+        }
         ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
@@ -926,6 +934,10 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Trash ─────────────────────────────────────────────────────────
         Commands::Trash { command } => {
             let (library, passphrase_stdin, json, request) = match command {
+                TrashCommands::List { args } => return trash::list(&args),
+                TrashCommands::Empty { dry_run, yes, args } => {
+                    return trash::empty(&args, dry_run, yes);
+                }
                 TrashCommands::Delete {
                     library,
                     asset,
@@ -1413,8 +1425,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 passphrase_stdin,
                 json,
             } => {
-                let ws = open_workspace(&library, passphrase_stdin)?;
-                peer_status(&ws, &ack, json).await?;
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                peer_status(&mut ws, &ack, json).await?;
             }
             PeerCommands::Discard {
                 library,
@@ -2669,14 +2681,48 @@ fn escrow_failed(reason: &str) -> String {
     format!("Recovery setup failed: {reason}")
 }
 
-/// The line `capsule auth escrow` prints for a refusal: the two it names itself (an escrow
-/// already stored, the type-back gate), and the generic failure line wrapping any other reason.
+/// What to do when the account cannot take a library that already holds photos.
+const ESCROW_NEEDS_A_NEW_ACCOUNT: &str = "Run 'capsule auth register' for this library with another \
+                                          email address, then run this again.";
+
+/// What to do when the server knows the library's id from another account.
+const ESCROW_ID_USED: &str = "If you used this library with another account on this server, sign in to \
+                              that one with 'capsule auth login' and run this again. Otherwise make a \
+                              new library with 'capsule library init' and import your photos into it.";
+
+/// What to do when the account belongs to another library.
+const ESCROW_OTHER_LIBRARY: &str = "If another library set the account up, use that library, or run \
+                                    'capsule auth register' for this library with another email \
+                                    address.";
+
+/// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
+/// already stored, one the server lost, the type-back gate), and the generic failure line wrapping
+/// any other reason, with what to do about an account and a library that do not fit together.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
+    use capsule_i18n::error_codes as codes;
+
+    let remedy = match error.error_code() {
+        Some(codes::AUTH_ACCOUNT_IN_USE) => Some(ESCROW_NEEDS_A_NEW_ACCOUNT),
+        Some(codes::AUTH_ACCOUNT_ID_USED) => Some(ESCROW_ID_USED),
+        Some(codes::DIRECTORY_IDENTITY_MISMATCH | codes::DIRECTORY_UNTRUSTED_SIGNATURE) => {
+            Some(ESCROW_OTHER_LIBRARY)
+        }
+        _ => None,
+    };
+    if let Some(remedy) = remedy {
+        return escrow_failed(&format!("{} {remedy}", describe_remote_error(error)));
+    }
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
             "This account already has recovery set up. Run the command again with --replace to \
              store a new recovery secret; the old one stops working seven days later, or at once \
              with --current-secret."
+                .to_owned()
+        }
+        remote::RemoteError::RecoveryBackupLost => {
+            "The server lost this account's recovery backup, so it takes only that backup back and \
+             no new secret. Run 'capsule auth recovery --restore' on each device you have: one that \
+             kept a copy stores it again."
                 .to_owned()
         }
         remote::RemoteError::RecoverySecretNotConfirmed => {
@@ -2747,14 +2793,21 @@ async fn auth_recover(
     )
     .await
     {
-        Ok(workspace) if json => print_json(&RecoverReport {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) if json => print_json(&RecoverReport {
             library,
             user_id: workspace.user_id(),
             device_id: workspace.device_id(),
             album_keys: true,
             key_replacement_unfinished: workspace.key_replacement_unfinished(),
+            account_ended,
         }),
-        Ok(workspace) => {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) => {
             let device = workspace.device_id();
             println!(
                 "{}",
@@ -2766,6 +2819,10 @@ async fn auth_recover(
             );
             if workspace.key_replacement_unfinished() {
                 println!("{}", remote::KEYS_UNFINISHED.yellow());
+            }
+            println!("{}", after_recovery(&path));
+            if account_ended {
+                println!("{}", RECOVERED_AFTER_THE_END.yellow());
             }
             Ok(())
         }
@@ -2782,6 +2839,14 @@ async fn auth_recover(
     }
 }
 
+/// What `capsule auth recover` says once the library at `path` has the account's keys.
+fn after_recovery(path: &str) -> String {
+    format!(
+        "It holds no photos yet. Run 'capsule sync --library {path}' to bring them in, or 'capsule \
+         restore --library {path} --out DIR' to write only the originals to a folder."
+    )
+}
+
 /// What `capsule auth recover --json` prints.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct RecoverReport<'a> {
@@ -2796,7 +2861,14 @@ pub(crate) struct RecoverReport<'a> {
     /// Whether a replacement of the account's keys was cut short and `capsule auth rotate-keys`
     /// has to finish it.
     pub(crate) key_replacement_unfinished: bool,
+    /// Whether the account was ended, so this library is only for taking its photos out. A kit is
+    /// read without a server, which is what would know.
+    pub(crate) account_ended: bool,
 }
+
+const RECOVERED_AFTER_THE_END: &str = "This account was ended, so nothing can be added to it from \
+                                       here. Run 'capsule sync --library', then 'capsule export', \
+                                       and register a new account for the photos.";
 
 /// `capsule auth logout`: revoke the session over the SDK and clear local state.
 ///
@@ -3858,6 +3930,7 @@ async fn push_workspace(
     let run = || remote::PushRun {
         assets: only.clone(),
         delegated: delegated.clone(),
+        tell: Some(server_wait::on_stderr),
         ..remote::PushRun::default()
     };
 
@@ -3955,8 +4028,8 @@ fn push_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// and report every source kept.
 ///
 /// A failure of the whole release (no session, no attestation keys) keeps every source, says
-/// so, and fails the command; a source kept because its asset is not confirmed yet is reported
-/// and does not, since a re-run releases it.
+/// so, and fails the command. A source kept because its asset is not confirmed yet is reported,
+/// and the run is partial: the person asked for it to go, and a re-run releases it.
 async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> Result<()> {
     if moved.is_empty() {
         return Ok(());
@@ -3964,13 +4037,12 @@ async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> 
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     match remote::release_moved_sources(&remote, &store, workspace, moved).await {
-        Ok(summary) => {
-            println!("{}", remote::move_release_line(&summary).green());
+        Ok(summary) => finish(false, &summary, |summary| {
+            println!("{}", remote::move_release_line(summary).green());
             for outcome in summary.outcomes.iter().filter(|o| !o.released) {
                 println!("{}", remote::kept_source_line(outcome).yellow());
             }
-            Ok(())
-        }
+        }),
         Err(error) => {
             let line = format!(
                 "Kept {} source files: the server's custody could not be checked: {error}",
@@ -4171,9 +4243,6 @@ async fn trash_workspace(
     let summary = remote::trash(&remote, &store, workspace, request)
         .await
         .map_err(|error| {
-            if matches!(error, remote::RemoteError::NotAuthenticated) {
-                return not_authenticated();
-            }
             failed(
                 &error,
                 format!("trash failed: {}", describe_remote_error(&error)),
@@ -4850,7 +4919,7 @@ async fn peer_accept(
 }
 
 /// `capsule peer status`: one line per handed-off asset.
-async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Result<()> {
+async fn peer_status(workspace: &mut Workspace, acks: &[PathBuf], json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let state = peer::PeerState::for_device(workspace.device_id())

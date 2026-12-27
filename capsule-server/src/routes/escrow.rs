@@ -42,7 +42,7 @@
 //! | store `200` | the escrow is held; the body says whether it displaced one, or in how many seconds it will |
 //! | store `403 error.auth.credential_stale` | the root slot alone: nobody has presented a credential on this session recently. Checked before the body, so a client can ask with an empty one. The album slots are not gated, because every push writes them |
 //! | store `400 error.escrow.malformed` | empty, past the coarse ceiling, or not a signed record |
-//! | store `403 error.escrow.proof_invalid` | the account's keys did not sign it, or the account has published no directory to know them by |
+//! | store `403 error.escrow.proof_invalid` | the account's keys did not sign it, or the account has published no directory to know them by, or nothing is stored and the directory names another recovery key than the escrow's |
 //! | store `409 error.escrow.generation_conflict` | another device stored first; the body carries the generation in force |
 //! | store `415` | the body is not `application/octet-stream`; [`crate::body`] replaces the framework's uncoded rejection |
 //! | fetch `404 error.escrow.not_stored` | this account has escrowed nothing |
@@ -577,7 +577,7 @@ impl StoreEscrowRejection {
                 stored: at,
                 code: error_codes::ESCROW_GENERATION_CONFLICT.into(),
             },
-            RootReject::Unproven => Self::ProofInvalid {
+            RootReject::NotNamed | RootReject::Unproven => Self::ProofInvalid {
                 code: error_codes::ESCROW_PROOF_INVALID.into(),
             },
         }

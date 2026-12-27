@@ -380,7 +380,7 @@ fn an_epoch_stays_open_over_a_create_only_a_newer_version_reads() {
             wrote.write(&chain, &sidecar);
 
             let mut ws = reopen(&lib);
-            let mut feed = FeedCreates::default();
+            let mut feed = FeedRecords::default();
             let refused = ws.rotate_epoch(album, &feed);
             assert!(
                 matches!(
@@ -393,7 +393,8 @@ fn an_epoch_stays_open_over_a_create_only_a_newer_version_reads() {
             if purged {
                 feed.purged(&id);
             } else {
-                ws.note_feed_create(&mut feed, album, id, &create).unwrap();
+                ws.note_feed_chain(&mut feed, album, id, std::slice::from_ref(&create))
+                    .unwrap();
             }
             assert_eq!(ws.rotate_epoch(album, &feed).unwrap(), 2, "{wrote:?}");
         }

@@ -1723,7 +1723,10 @@ async fn a_checkpoint_is_judged_against_the_records_held() {
 
 /// What a delete of Alice's own is judged with.
 fn alices_terms() -> DeleteTerms {
-    DeleteTerms::by_owner(&OwnerId::new(alice().to_string()))
+    DeleteTerms {
+        min_retention_secs: UploadPolicy::default().min_delete_retention_secs(),
+        ..DeleteTerms::by_owner(&OwnerId::new(alice().to_string()))
+    }
 }
 
 /// Upload the photo of `asset` anew, as the sessions of an ordinary push do for a row the index has

@@ -188,6 +188,13 @@ fn an_entry_made_from_a_third_album_keeps_all_it_says() {
 
     let moved = ws.move_to_album(&asset, family).unwrap();
     assert_eq!((moved.asset_id, moved.created), (in_family, false));
+    assert_eq!(moved.trashed, Some(vec![]), "that entry has the caption");
+    let again = ws.move_to_album(&asset, family).unwrap();
+    assert_eq!(
+        (again.asset_id, again.trashed),
+        (in_family, None),
+        "asked again, it changes nothing"
+    );
     assert_eq!(wrote(&ws, &in_family), before);
     assert!(labelled(&ws, &in_family, "work's").is_some());
     assert_eq!(ws.photo_albums(&asset), [work, family]);
@@ -197,6 +204,38 @@ fn an_entry_made_from_a_third_album_keeps_all_it_says() {
     // An edit of it is there too, and nowhere else.
     ws.set_caption(&asset, "late").unwrap();
     assert_eq!(wrote(&ws, &in_family), before);
+}
+
+/// The album has the photo from elsewhere, and says nothing of what was written on the one that
+/// goes. Each field a user can write is named, and none that the two agree on.
+#[test]
+fn a_move_to_an_entry_from_elsewhere_names_what_that_one_does_not_say() {
+    for agree in [false, true] {
+        let (_lib, mut ws, family, asset) = library();
+        let work = ws.create_album("Work").unwrap();
+        let in_work = ws.add_to_album(&asset, work).unwrap().asset_id;
+        let in_family = ws.add_to_album(&in_work, family).unwrap().asset_id;
+        write_all(&mut ws, &asset);
+        if agree {
+            write_all(&mut ws, &in_family);
+        }
+        let moved = ws.move_to_album(&asset, family).unwrap();
+        assert_eq!(moved.asset_id, in_family);
+        let named = [
+            "caption",
+            "place",
+            "regions",
+            "labels",
+            "rating",
+            "capture_time",
+            "cull",
+            "hidden",
+        ];
+        let fields = moved.trashed.expect("the photo is in the trash");
+        let fields: Vec<_> = fields.iter().map(|field| field.as_str()).collect();
+        assert_eq!(fields, if agree { &[][..] } else { &named[..] });
+        assert!(ws.is_trashed(&asset));
+    }
 }
 
 /// A label or a region taken away and given back is a new one each time, and each reaches the

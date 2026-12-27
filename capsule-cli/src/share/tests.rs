@@ -121,6 +121,22 @@ fn a_request_never_prints_its_link_passphrase() {
     assert!(printed.contains("<redacted>"), "{printed}");
 }
 
+#[test]
+fn an_issued_share_keeps_its_secret_out_of_debug_and_in_the_document() {
+    let issued = IssuedShare {
+        opaque_id: "a5".repeat(16),
+        url: "https://capsule.example/s/a5#v1.the-secret".to_owned(),
+        covered: 3,
+        passphrase_protected: false,
+        expires_at: None,
+    };
+    let printed = format!("{issued:?}");
+    assert!(!printed.contains("the-secret"), "{printed}");
+    assert!(printed.contains(&issued.opaque_id), "{printed}");
+    let document = serde_json::to_value(&issued).expect("a document");
+    assert_eq!(document["url"], issued.url);
+}
+
 /// A fast-cost workspace with one album holding `count` imported assets, in a scratch
 /// directory removed on drop, plus a CLI state that has never signed in: a `create` that
 /// got as far as the session would fail with `NotAuthenticated` and write nothing.

@@ -10,33 +10,21 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aead"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0"
-dependencies = [
- "crypto-common 0.1.7",
- "generic-array",
-]
-
-[[package]]
-name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
 dependencies = [
- "crypto-common 0.2.2",
- "inout 0.2.6",
+ "crypto-common",
+ "inout",
 ]
 
 [[package]]
-name = "aes"
-version = "0.8.4"
+name = "aead-stream"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+checksum = "a901e5bcd15b4a9555a8f17a608d28ef92cf77bc4aa3b4a0c1a3fce1a9cc0bac"
 dependencies = [
- "cfg-if",
- "cipher 0.4.4",
- "cpufeatures 0.2.17",
+ "aead",
 ]
 
 [[package]]
@@ -45,23 +33,10 @@ version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
 dependencies = [
- "cipher 0.5.3",
+ "cipher",
  "cpubits",
- "cpufeatures 0.3.0",
-]
-
-[[package]]
-name = "aes-gcm"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
-dependencies = [
- "aead 0.5.2",
- "aes 0.8.4",
- "cipher 0.4.4",
- "ctr 0.9.2",
- "ghash 0.5.1",
- "subtle",
+ "cpufeatures",
+ "zeroize",
 ]
 
 [[package]]
@@ -70,12 +45,13 @@ version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
 dependencies = [
- "aead 0.6.1",
- "aes 0.9.4",
- "cipher 0.5.3",
- "ctr 0.10.1",
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
  "ctutils",
- "ghash 0.6.0",
+ "ghash",
+ "zeroize",
 ]
 
 [[package]]
@@ -85,6 +61,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
 ]
 
 [[package]]
@@ -113,7 +104,7 @@ checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
 dependencies = [
  "base64ct",
  "blake2",
- "cpufeatures 0.3.0",
+ "cpufeatures",
  "password-hash",
 ]
 
@@ -189,16 +180,7 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
 dependencies = [
- "digest 0.11.3",
-]
-
-[[package]]
-name = "block-buffer"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
-dependencies = [
- "generic-array",
+ "digest",
 ]
 
 [[package]]
@@ -208,6 +190,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdd35008169921d80bc60d3d0ab416eecb028c4cd653352907921d95084790be"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -236,8 +228,8 @@ checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 name = "capsule-core"
 version = "0.1.0"
 dependencies = [
- "aead 0.5.2",
- "aes-gcm 0.10.3",
+ "aead-stream",
+ "aes-gcm",
  "argon2",
  "base64",
  "blahaj",
@@ -246,6 +238,9 @@ dependencies = [
  "ciborium",
  "ed25519-dalek",
  "flate2",
+ "gamut-avif 1.1.0",
+ "gamut-core 2.0.1",
+ "gamut-xmp",
  "geocoordinates",
  "getrandom 0.2.17",
  "getrandom 0.4.2",
@@ -334,9 +329,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cipher 0.5.3",
- "cpufeatures 0.3.0",
- "rand_core 0.10.1",
+ "cipher",
+ "cpufeatures",
+ "rand_core",
 ]
 
 [[package]]
@@ -345,9 +340,9 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
 dependencies = [
- "aead 0.6.1",
+ "aead",
  "chacha20",
- "cipher 0.5.3",
+ "cipher",
  "poly1305",
 ]
 
@@ -386,23 +381,13 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
-dependencies = [
- "crypto-common 0.1.7",
- "inout 0.1.4",
-]
-
-[[package]]
-name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
- "block-buffer 0.12.0",
- "crypto-common 0.2.2",
- "inout 0.2.6",
+ "block-buffer",
+ "crypto-common",
+ "inout",
 ]
 
 [[package]]
@@ -450,15 +435,6 @@ name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
-
-[[package]]
-name = "cpufeatures"
-version = "0.2.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "cpufeatures"
@@ -532,20 +508,9 @@ dependencies = [
  "getrandom 0.4.2",
  "hybrid-array",
  "num-traits",
- "rand_core 0.10.1",
+ "rand_core",
  "subtle",
  "zeroize",
-]
-
-[[package]]
-name = "crypto-common"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
-dependencies = [
- "generic-array",
- "rand_core 0.6.4",
- "typenum",
 ]
 
 [[package]]
@@ -556,16 +521,7 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "getrandom 0.4.2",
  "hybrid-array",
- "rand_core 0.10.1",
-]
-
-[[package]]
-name = "ctr"
-version = "0.9.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
-dependencies = [
- "cipher 0.4.4",
+ "rand_core",
 ]
 
 [[package]]
@@ -574,7 +530,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
 dependencies = [
- "cipher 0.5.3",
+ "cipher",
 ]
 
 [[package]]
@@ -594,11 +550,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.0",
+ "cpufeatures",
  "curve25519-dalek-derive",
- "digest 0.11.3",
+ "digest",
  "fiat-crypto",
- "rand_core 0.10.1",
+ "rand_core",
  "rustc_version",
  "subtle",
  "zeroize",
@@ -628,23 +584,13 @@ dependencies = [
 
 [[package]]
 name = "digest"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
-dependencies = [
- "block-buffer 0.10.4",
- "crypto-common 0.1.7",
-]
-
-[[package]]
-name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.0",
+ "block-buffer",
  "const-oid",
- "crypto-common 0.2.2",
+ "crypto-common",
  "ctutils",
 ]
 
@@ -655,7 +601,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
- "digest 0.11.3",
+ "digest",
  "elliptic-curve",
  "rfc6979",
  "signature",
@@ -680,7 +626,7 @@ checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
- "rand_core 0.10.1",
+ "rand_core",
  "sha2",
  "signature",
  "subtle",
@@ -701,15 +647,15 @@ checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct",
  "crypto-bigint",
- "crypto-common 0.2.2",
- "digest 0.11.3",
+ "crypto-common",
+ "digest",
  "ff",
  "group",
  "hkdf",
  "hybrid-array",
  "pem-rfc7468",
  "pkcs8",
- "rand_core 0.10.1",
+ "rand_core",
  "sec1",
  "subtle",
  "zeroize",
@@ -732,18 +678,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fax"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
-
-[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
 dependencies = [
- "rand_core 0.10.1",
+ "rand_core",
  "subtle",
 ]
 
@@ -776,7 +716,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
 dependencies = [
  "crc32fast",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "zlib-rs",
 ]
 
@@ -798,10 +738,21 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7281f68cb437b34726d4eb788c7a9fab10724c166c4ae5cfda6ff65f7155ae94"
 dependencies = [
- "gamut-bitstream",
- "gamut-color",
+ "gamut-bitstream 0.2.4",
+ "gamut-color 2.0.0",
  "gamut-core 2.0.1",
- "gamut-dsp",
+ "gamut-dsp 2.0.1",
+]
+
+[[package]]
+name = "gamut-av1"
+version = "0.6.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-bitstream 0.3.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
 ]
 
 [[package]]
@@ -810,11 +761,25 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a6df2615bd17e126f3a0b6716430206b97fcf2f9fa0acc2725a5052e9e06b09"
 dependencies = [
- "gamut-av1",
- "gamut-codec-abi",
- "gamut-color",
+ "gamut-av1 0.4.1",
+ "gamut-codec-abi 0.1.2",
+ "gamut-color 2.0.0",
  "gamut-core 2.0.1",
- "gamut-isobmff",
+ "gamut-isobmff 2.0.1",
+]
+
+[[package]]
+name = "gamut-avif"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-av1 0.6.0",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-heif",
+ "gamut-isobmff 4.0.0",
 ]
 
 [[package]]
@@ -827,10 +792,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamut-bitstream"
+version = "0.3.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-core 4.0.0",
+]
+
+[[package]]
 name = "gamut-codec-abi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efd2f0f074ab730775866cc333fe8cac97962db0c6b6b19f491f8b58c39d77ee"
+
+[[package]]
+name = "gamut-codec-abi"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 
 [[package]]
 name = "gamut-color"
@@ -839,6 +817,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fde55ae76aee646990fd4f353574fbcfaf9f37a5f3e54ba0907c7d384936e56a"
 dependencies = [
  "gamut-core 2.0.1",
+]
+
+[[package]]
+name = "gamut-color"
+version = "4.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
 ]
 
 [[package]]
@@ -860,22 +847,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamut-core"
+version = "4.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "gamut-deflate"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33af03360a1b39b1cb0bcd5961af50d0da5c530341a6ac1f5c85c5a5fe6b3b35"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-core 4.0.0",
+ "miniz_oxide",
+]
 
 [[package]]
 name = "gamut-dng"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab77ef628afcec0c690536c44040f484e8c95761a977efc183dfe03e77beee64"
+version = "2.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-core 2.0.1",
+ "gamut-bitstream 0.3.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-deflate",
+ "gamut-exif",
  "gamut-ifd",
- "gamut-jxl 0.3.0",
- "miniz_oxide 0.8.9",
+ "gamut-jpeg",
+ "gamut-jxl",
+ "md-5",
 ]
 
 [[package]]
@@ -885,55 +886,70 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8292008df9a7007fd330a410a98feae1706bd7c45b44f2f5b5aa3a6725f19772"
 
 [[package]]
+name = "gamut-dsp"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+
+[[package]]
 name = "gamut-exif"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9ce8735a1fc71d77b5361f4f126676abab8811cdd3797a6bacdb920cd20f85d"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "thiserror",
 ]
 
 [[package]]
 name = "gamut-heic"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f4d36811d22489afe2be15572022d29ed0ab2d9ac5ab00a89355f0122d9632d"
+version = "0.3.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core 2.0.1",
- "gamut-isobmff",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-heif",
+ "gamut-isobmff 4.0.0",
+]
+
+[[package]]
+name = "gamut-heif"
+version = "0.1.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
+ "gamut-isobmff 4.0.0",
 ]
 
 [[package]]
 name = "gamut-icc"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09916f0aea3f9dbe1c5ac67e0e29956b9af43c8c86a0fbe6b47c597b63fd8cee"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "md-5",
  "thiserror",
 ]
 
 [[package]]
 name = "gamut-ifd"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d3bd47b53d4007db880394ed226de033d992646cfa394768237fed0e429806e"
+version = "4.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
 name = "gamut-iptc"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99b7bb8412adf69f48657d207ff5358750ebe4efe81c2dd7b32091034f354d6b"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
  "gamut-xmp",
  "thiserror",
 ]
@@ -948,44 +964,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamut-isobmff"
+version = "4.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-core 4.0.0",
+]
+
+[[package]]
 name = "gamut-jpeg"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15f8fc170fc64c37d8a17c2c5c2ab7e23de375f01c99cf816e1f3eae7362b3c7"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core 2.0.1",
- "gamut-dsp",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
 ]
 
 [[package]]
 name = "gamut-jxl"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb902868a80069b5896495a66fc3a4ce7e0b85beb8acb008ac5c21f3279b073"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
- "jxl",
-]
-
-[[package]]
-name = "gamut-jxl"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8449465a694deb302f468edee6b5ed0c49587b03add54298bebebbedd7d02622"
-dependencies = [
- "gamut-codec-abi",
- "gamut-core 2.0.1",
+ "brotli-decompressor",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "jxl",
 ]
 
 [[package]]
 name = "gamut-metadata"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "502d8badb1ddfd9bca06fdec9a8e756dbf3eccc5be8274612bb89a20950b19f3"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
+ "gamut-core 4.0.0",
  "gamut-exif",
  "gamut-icc",
  "gamut-iptc",
@@ -995,35 +1010,66 @@ dependencies = [
 
 [[package]]
 name = "gamut-png"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a3d427c3d8d1850296d31e41812fefbd352ba65bd70794e8a849aca7fa76dbf"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-codec-abi",
- "gamut-core 2.0.1",
+ "crc32fast",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
  "gamut-deflate",
- "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "gamut-riff"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-core 4.0.0",
+]
+
+[[package]]
+name = "gamut-tiff"
+version = "2.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-bitstream 0.3.0",
+ "gamut-core 4.0.0",
+ "gamut-deflate",
+ "gamut-exif",
+ "gamut-ifd",
+ "gamut-jpeg",
+]
+
+[[package]]
+name = "gamut-tonemap"
+version = "1.1.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+]
+
+[[package]]
+name = "gamut-webp"
+version = "1.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
+dependencies = [
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
+ "gamut-riff",
 ]
 
 [[package]]
 name = "gamut-xmp"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd39a4ebd0d14800751e3ae64a0c86a07e00b77f3ac564570e0e8987d41945bb"
+version = "3.0.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
  "quick-xml",
  "thiserror",
-]
-
-[[package]]
-name = "generic-array"
-version = "0.14.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
-dependencies = [
- "typenum",
- "version_check",
 ]
 
 [[package]]
@@ -1080,20 +1126,10 @@ dependencies = [
  "js-sys",
  "libc",
  "r-efi 6.0.0",
- "rand_core 0.10.1",
+ "rand_core",
  "wasip2",
  "wasip3",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "ghash"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
-dependencies = [
- "opaque-debug",
- "polyval 0.6.2",
 ]
 
 [[package]]
@@ -1102,7 +1138,8 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
 dependencies = [
- "polyval 0.7.3",
+ "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -1141,7 +1178,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
 dependencies = [
  "ff",
- "rand_core 0.10.1",
+ "rand_core",
  "subtle",
 ]
 
@@ -1276,7 +1313,7 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
- "digest 0.11.3",
+ "digest",
 ]
 
 [[package]]
@@ -1329,7 +1366,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cbff235a1e3534ad9b7903e219ff5be09d0c251d0d956bccb0937a65034f10c7"
 dependencies = [
- "aes-gcm 0.11.1",
+ "aes-gcm",
  "chacha20poly1305",
  "elliptic-curve",
  "hkdf",
@@ -1339,7 +1376,7 @@ dependencies = [
  "p384",
  "rand",
  "rand_chacha",
- "rand_core 0.10.1",
+ "rand_core",
  "sha2",
  "subtle",
  "x25519-dalek",
@@ -1373,15 +1410,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "inout"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
-dependencies = [
- "generic-array",
 ]
 
 [[package]]
@@ -1473,9 +1501,9 @@ dependencies = [
 
 [[package]]
 name = "jxl"
-version = "0.4.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96d1c706ad4b79469f7e713886c1d62b1cef365f38978c5e78d6e44258b18b99"
+checksum = "b8379fc83d79477900c9aed78cb8370a556d834081bebcb771c6010381c4e230"
 dependencies = [
  "array-init",
  "byteorder",
@@ -1489,11 +1517,10 @@ dependencies = [
 
 [[package]]
 name = "jxl_macros"
-version = "0.4.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d67c8b0a177004f4b05f73513c4be845845d2b5b1f93b6db71b5c72a1c9ad748"
+checksum = "eeb27c06a9957bd9c8e65d0aeea0db6a555a9e1c85597e284f8304015c410c87"
 dependencies = [
- "proc-macro-error2",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1501,15 +1528,15 @@ dependencies = [
 
 [[package]]
 name = "jxl_simd"
-version = "0.4.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15d37f283bbcd785c0a1b128a9c1249feb8bdca899fffb0f281a6b183d3c3761"
+checksum = "a645451b4d34b4017caf24110a14eb737e275b5d3d121bc754e67727ee65af0e"
 
 [[package]]
 name = "jxl_transforms"
-version = "0.4.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dcc4291b69be45f42167d1722b286fec0ff8644e75e9e74d4c8db24e7e90bdf"
+checksum = "21c4b7f8957f5ba578b2e28cd5ebbc97dad58a3ad5ff26765da61e8dab8f1cad"
 dependencies = [
  "jxl_simd",
 ]
@@ -1542,7 +1569,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e24a010dd405bd7ed803e5253182815b41bf2e6a80cc3bfc066658e03a198aa"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.0",
+ "cpufeatures",
 ]
 
 [[package]]
@@ -1551,8 +1578,8 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
 dependencies = [
- "crypto-common 0.2.2",
- "rand_core 0.10.1",
+ "crypto-common",
+ "rand_core",
 ]
 
 [[package]]
@@ -1650,7 +1677,7 @@ dependencies = [
  "libcrux-hacl-rs",
  "libcrux-macros",
  "libcrux-sha2",
- "rand_core 0.10.1",
+ "rand_core",
 ]
 
 [[package]]
@@ -1902,12 +1929,12 @@ dependencies = [
 
 [[package]]
 name = "md-5"
-version = "0.10.6"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
- "digest 0.10.7",
+ "digest",
 ]
 
 [[package]]
@@ -1921,15 +1948,6 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
-
-[[package]]
-name = "miniz_oxide"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
-dependencies = [
- "adler2",
-]
 
 [[package]]
 name = "miniz_oxide"
@@ -1948,7 +1966,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "add6b9d92e496f16f4526d68ff29da1483aba4b119baeab8bed3b9e3544a6f3d"
 dependencies = [
  "const-oid",
- "crypto-common 0.2.2",
+ "crypto-common",
  "ctutils",
  "hybrid-array",
  "module-lattice",
@@ -1968,7 +1986,7 @@ dependencies = [
  "kem",
  "module-lattice",
  "pkcs8",
- "rand_core 0.10.1",
+ "rand_core",
  "sha3 0.11.0",
  "zeroize",
 ]
@@ -2047,12 +2065,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "opaque-debug"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
-
-[[package]]
 name = "openmls"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2083,7 +2095,7 @@ dependencies = [
  "openmls_traits",
  "p256",
  "p384",
- "rand_core 0.10.1",
+ "rand_core",
  "serde",
  "tls_codec",
  "zeroize",
@@ -2132,7 +2144,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2de8d769a3eaf9f67dc3dd06f087a39ec2de6ec942894e20a1d3dcbbcd8b3e3c"
 dependencies = [
- "aes-gcm 0.11.1",
+ "aes-gcm",
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.2",
@@ -2146,7 +2158,7 @@ dependencies = [
  "p256",
  "p384",
  "rand_chacha",
- "rand_core 0.10.1",
+ "rand_core",
  "sha2",
  "thiserror",
  "tls_codec",
@@ -2279,20 +2291,8 @@ version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
 dependencies = [
- "cpufeatures 0.3.0",
- "universal-hash 0.6.1",
-]
-
-[[package]]
-name = "polyval"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "opaque-debug",
- "universal-hash 0.5.1",
+ "cpufeatures",
+ "universal-hash",
 ]
 
 [[package]]
@@ -2302,8 +2302,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
 dependencies = [
  "cpubits",
- "cpufeatures 0.3.0",
- "universal-hash 0.6.1",
+ "cpufeatures",
+ "universal-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -2353,9 +2354,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4"
 dependencies = [
  "crypto-bigint",
- "crypto-common 0.2.2",
+ "crypto-common",
  "ff",
- "rand_core 0.10.1",
+ "rand_core",
  "subtle",
  "zeroize",
 ]
@@ -2405,16 +2406,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "quick-error"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
-
-[[package]]
 name = "quick-xml"
-version = "0.40.1"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2474bd2e5029e7ccb6abb2ba48cf2383a333851dedf495901544281590c7da7f"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -2448,7 +2443,7 @@ checksum = "c7f5fa3a058cd35567ef9bfa5e75732bee0f9e4c55fa90477bef2dfcdbc4be80"
 dependencies = [
  "chacha20",
  "getrandom 0.4.2",
- "rand_core 0.10.1",
+ "rand_core",
 ]
 
 [[package]]
@@ -2458,16 +2453,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
 dependencies = [
  "ppv-lite86",
- "rand_core 0.10.1",
-]
-
-[[package]]
-name = "rand_core"
-version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
-dependencies = [
- "getrandom 0.2.17",
+ "rand_core",
 ]
 
 [[package]]
@@ -2479,27 +2465,29 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "rawshift-core"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-color",
- "gamut-core 2.0.1",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
 name = "rawshift-image"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-avif",
- "gamut-core 2.0.1",
+ "gamut-avif 3.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-dng",
  "gamut-exif",
- "gamut-icc",
  "gamut-ifd",
  "gamut-jpeg",
- "gamut-jxl 0.4.0",
+ "gamut-jxl",
  "gamut-metadata",
  "gamut-png",
+ "gamut-tonemap",
+ "gamut-webp",
  "gamut-xmp",
  "gif",
  "rawshift-core",
@@ -2526,15 +2514,17 @@ dependencies = [
  "rawshift-image-webp",
  "rayon",
  "thiserror",
- "tiff",
  "tracing",
+ "zune-core",
+ "zune-ppm",
 ]
 
 [[package]]
 name = "rawshift-image-arw"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-image-core",
  "rawshift-image-ifd",
@@ -2545,11 +2535,12 @@ dependencies = [
 [[package]]
 name = "rawshift-image-avif"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-avif",
- "gamut-core 2.0.1",
- "gamut-isobmff",
+ "gamut-avif 3.0.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
+ "gamut-isobmff 4.0.0",
  "rawshift-image-core",
  "rawshift-image-metadata",
 ]
@@ -2557,9 +2548,11 @@ dependencies = [
 [[package]]
 name = "rawshift-image-core"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-icc",
  "rawshift-core",
  "thiserror",
 ]
@@ -2567,15 +2560,19 @@ dependencies = [
 [[package]]
 name = "rawshift-image-cr2"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-ifd",
  "rawshift-image-core",
+ "rawshift-image-ifd",
+ "rawshift-image-ljpeg",
 ]
 
 [[package]]
 name = "rawshift-image-cr3"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -2583,7 +2580,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-crw"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -2591,7 +2588,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-dng"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "gamut-dng",
  "gamut-ifd",
@@ -2603,7 +2600,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-gif"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "gif",
  "rawshift-image-core",
@@ -2612,11 +2609,12 @@ dependencies = [
 [[package]]
 name = "rawshift-image-heic"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
  "gamut-heic",
- "gamut-isobmff",
+ "gamut-isobmff 4.0.0",
  "rawshift-image-core",
  "rawshift-image-metadata",
 ]
@@ -2624,8 +2622,9 @@ dependencies = [
 [[package]]
 name = "rawshift-image-ifd"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-core",
  "rawshift-image-core",
@@ -2635,9 +2634,9 @@ dependencies = [
 [[package]]
 name = "rawshift-image-jpeg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
  "gamut-jpeg",
  "gamut-xmp",
  "rawshift-image-core",
@@ -2647,17 +2646,17 @@ dependencies = [
 [[package]]
 name = "rawshift-image-jxl"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 2.0.1",
- "gamut-jxl 0.4.0",
+ "gamut-core 4.0.0",
+ "gamut-jxl",
  "rawshift-image-core",
 ]
 
 [[package]]
 name = "rawshift-image-ljpeg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -2665,7 +2664,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-metadata"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "gamut-exif",
  "gamut-icc",
@@ -2678,17 +2677,21 @@ dependencies = [
 [[package]]
 name = "rawshift-image-nef"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-ifd",
  "rawshift-image-core",
+ "rawshift-image-ifd",
+ "rawshift-image-ljpeg",
 ]
 
 [[package]]
 name = "rawshift-image-png"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
  "gamut-png",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -2697,23 +2700,31 @@ dependencies = [
 [[package]]
 name = "rawshift-image-ppm"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "rawshift-image-core",
+ "zune-core",
+ "zune-ppm",
 ]
 
 [[package]]
 name = "rawshift-image-raf"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-ifd",
  "rawshift-image-core",
+ "rawshift-image-ifd",
+ "rawshift-image-ljpeg",
+ "rayon",
+ "tracing",
 ]
 
 [[package]]
 name = "rawshift-image-svg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -2721,18 +2732,25 @@ dependencies = [
 [[package]]
 name = "rawshift-image-tiff"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-tiff",
  "rawshift-image-core",
- "tiff",
+ "rawshift-image-metadata",
+ "tracing",
 ]
 
 [[package]]
 name = "rawshift-image-webp"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=2b508669855cfeced8344f3ec54e6948146c283a#2b508669855cfeced8344f3ec54e6948146c283a"
+source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-metadata",
+ "gamut-webp",
  "rawshift-image-core",
+ "rawshift-image-metadata",
 ]
 
 [[package]]
@@ -2933,8 +2951,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.0",
- "digest 0.11.3",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]
@@ -2943,7 +2961,7 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be176f1a57ce4e3d31c1a166222d9768de5954f811601fb7ca06fc8203905ce1"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "keccak",
 ]
 
@@ -2953,7 +2971,7 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "keccak",
  "sponge-cursor",
 ]
@@ -2964,7 +2982,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "keccak",
  "sponge-cursor",
 ]
@@ -2981,8 +2999,8 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 dependencies = [
- "digest 0.11.3",
- "rand_core 0.10.1",
+ "digest",
+ "rand_core",
 ]
 
 [[package]]
@@ -3064,20 +3082,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.3",
-]
-
-[[package]]
-name = "tiff"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
-dependencies = [
- "fax",
- "flate2",
- "half",
- "quick-error",
- "weezl",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3195,21 +3199,11 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "universal-hash"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea"
-dependencies = [
- "crypto-common 0.1.7",
- "subtle",
-]
-
-[[package]]
-name = "universal-hash"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
 dependencies = [
- "crypto-common 0.2.2",
+ "crypto-common",
  "ctutils",
 ]
 
@@ -3235,12 +3229,6 @@ checksum = "891a3375e8b02e4d8c6f211681910001fdca919f8ab73a3484d2342741cd9c45"
 dependencies = [
  "getrandom 0.4.2",
 ]
-
-[[package]]
-name = "version_check"
-version = "0.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "wasi"
@@ -3491,7 +3479,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
  "curve25519-dalek",
- "rand_core 0.10.1",
+ "rand_core",
  "zeroize",
 ]
 
@@ -3564,10 +3552,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
 
 [[package]]
-name = "zune-jpeg"
-version = "0.5.15"
+name = "zune-ppm"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+checksum = "6fa3b8ca5bfe13b58735c3c8e56442390946e8e0e0ff50e12b9215afd278d422"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "gamut-jxl-sys"
+version = "0.3.0"
+source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"

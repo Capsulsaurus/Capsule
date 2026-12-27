@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "Este elemento ya usó este valor de cifrado, así que no se aceptó el archivo. Hay que cifrarlo de nuevo.",
+    "message": "Esta versión del elemento repite un valor de cifrado que el elemento ya usó, así que no se aceptó. La versión del servidor no ha cambiado y esta se queda en tu dispositivo.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "La subida se desincronizó y se está realineando.",

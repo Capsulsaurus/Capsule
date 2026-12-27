@@ -27,7 +27,10 @@ use tempfile::TempDir;
 mod alerts;
 mod backup;
 mod drops;
+mod ended_account;
 mod library_sync;
+mod move_release;
+mod older_backup;
 mod proxy;
 
 const NEW_PASSPHRASE: &str = "the new device's passphrase";
@@ -297,8 +300,10 @@ async fn recovery_kit_and_new_keys_print_one_document_or_a_reason() {
         refuse(&machine, check(), &wrong, "does not open your backup");
 
         let restore = || with(&["auth", "recovery"], &["--restore"]);
-        let restored = run(&machine, restore(), PASS, &["backup", "albums"]);
+        let fields = ["backup", "backup_effective_in", "albums"];
+        let restored = run(&machine, restore(), PASS, &fields);
         assert_eq!(restored["backup"], false, "nothing was lost");
+        assert_eq!(restored["backup_effective_in"], Value::Null, "{restored}");
         refuse(&stranger, restore(), PASS, "The backup was not stored");
 
         let rotate = || {
@@ -448,19 +453,31 @@ async fn contacts_and_the_end_of_an_account_print_one_document_or_a_reason() {
     let wrong = args(&["contact", "verify"], &[&bob_id, "12345 12345"]);
     let end = args(&["auth", "end-account"], &["--yes"]);
 
+    let Device {
+        workspace,
+        root: _root,
+        session,
+        proposer,
+        proposer_id,
+        user_id,
+        ..
+    } = alice;
+    let album_id = workspace.default_album_id();
+    // The runs below open the library, which one process holds at a time.
+    drop(workspace);
     let refused = (machine.clone(), show.clone());
     off_the_runtime(move || {
         let (machine, show) = refused;
         let show: Vec<_> = show.iter().map(String::as_str).collect();
-        machine.refuses(&show, PASS, "");
+        machine.refuses(&show, PASS, "no device directory published for this user");
     })
     .await;
     let roster = AlbumRoster {
-        album_id: alice.workspace.default_album_id(),
+        album_id,
         roster_version: 1,
         amk_epoch: AmkVersion(1),
-        attested_by_user: alice.user_id,
-        attested_by_device: alice.proposer_id,
+        attested_by_user: user_id,
+        attested_by_device: proposer_id,
         attested_at: jiff::Timestamp::now().to_string(),
         members: vec![RosterMember {
             user_id: bob.user_id,
@@ -469,20 +486,11 @@ async fn contacts_and_the_end_of_an_account_print_one_document_or_a_reason() {
         }],
         unknown: std::collections::BTreeMap::default(),
     };
-    let signed = SignedAlbumRoster::sign(roster, &alice.proposer).expect("the roster signs");
-    AlbumClient::new(AlbumTransport::with_session(
-        alice.session.clone(),
-        server.albums_base(),
-    ))
-    .publish_roster(&signed)
-    .await
-    .expect("the roster is accepted");
-    let Device {
-        workspace,
-        root: _root,
-        ..
-    } = alice;
-    drop(workspace);
+    let signed = SignedAlbumRoster::sign(roster, &proposer).expect("the roster signs");
+    AlbumClient::new(AlbumTransport::with_session(session, server.albums_base()))
+        .publish_roster(&signed)
+        .await
+        .expect("the roster is accepted");
 
     off_the_runtime(move || {
         let fields = ["user_id", "safety_number", "standing"];
@@ -494,7 +502,11 @@ async fn contacts_and_the_end_of_an_account_print_one_document_or_a_reason() {
         assert_eq!(seen["safety_number"], *number, "{seen}");
         assert_eq!(seen["standing"], "unknown", "{seen}");
         let wrong: Vec<_> = wrong.iter().map(String::as_str).collect();
-        machine.refuses(&wrong, PASS, "");
+        machine.refuses(
+            &wrong,
+            PASS,
+            "The numbers differ, so nothing was confirmed.",
+        );
         assert_eq!(look(&verify)["standing"], "verified");
 
         let end: Vec<_> = end.iter().map(String::as_str).collect();
@@ -613,10 +625,18 @@ fn with_library<'a>(command: &[&'a str], root: &'a Path) -> Vec<&'a str> {
 
 /// Set recovery up for the account of the library at `root`, and give its secret.
 fn set_up_recovery(machine: &Machine, root: &Path) -> String {
-    let mut child = machine.spawn(&with_library(&["auth", "escrow"], root));
+    new_secret(machine, root, &["auth", "escrow"], PASS)
+}
+
+/// Run `command`, a form of `auth escrow`, with `stdin_first` before the secret is typed back, and give
+/// that secret.
+fn new_secret(machine: &Machine, root: &Path, command: &[&str], stdin_first: &str) -> String {
+    let mut child = machine.spawn(&with_library(command, root));
     let (mut stdin, mut stdout) = pipes(&mut child);
     let logged = logs(&mut child);
-    stdin.write_all(PASS.as_bytes()).expect("the passphrase");
+    stdin
+        .write_all(stdin_first.as_bytes())
+        .expect("the answers before the secret");
     let shown = event(&mut stdout, "secret", &["event", "recovery_secret"]);
     let secret = shown["recovery_secret"].as_str().expect("a secret");
     writeln!(stdin, "{secret}").expect("the answer");

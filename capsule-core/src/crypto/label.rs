@@ -164,7 +164,8 @@ labels! {
         MlsWriteTier = "capsule write-tier v1",
 
         // Tagged SHA-256.
-        /// The set of creates an epoch of an album admitted.
+        /// The set of records an epoch of an album admitted. An earlier build put creates alone in it,
+        /// and its name stays so that a stored set still has its closing.
         EpochCreates = "capsule epoch creates v1",
         /// The chain over what every earlier epoch of an album admitted.
         ClosingHistory = "capsule closing history v1",

@@ -148,3 +148,157 @@ fn a_taken_value_never_ends_on_top_of_the_entrys_own() {
         assert_eq!(again, apart);
     }
 }
+
+/// Rate `source`, one record later than its last.
+fn rate(source: &mut SidecarV1, stars: u8) {
+    let depth = source.rating.deepest() + 1;
+    source.rating.set(stars, at(depth, THERE));
+}
+
+/// Of the user's rating and the source's the higher stands, and what the source raises it to stays
+/// when the source goes down again: there is no log to find the user's own in.
+#[test]
+fn a_later_rating_of_the_source_never_takes_the_entrys_own_down() {
+    let mut source = source();
+    let mut entry = source.copied_to(ENTRY);
+    entry.rating.set(3, at(2, HERE));
+    let before = entry.clone();
+
+    rate(&mut source, 5);
+    assert!(entry.take_from(&source, 3));
+    assert_eq!(entry.rating.get(), Some(&5));
+    rate(&mut source, 1);
+    entry.take_from(&source, 4);
+    assert_eq!(entry.rating.get(), Some(&5));
+
+    // A device that only ever saw the source's last rating.
+    let mut late = before;
+    late.take_from(&source, 3);
+    assert_eq!(late.rating.get(), Some(&3));
+
+    // What the user writes after that is still the last word.
+    entry.rating.set(2, at(5, HERE));
+    assert!(!entry.take_from(&source, 6));
+    assert_eq!(entry.rating.get(), Some(&2));
+}
+
+/// The user rates the entry while another device takes the source's rating. Whichever record is
+/// accepted first and however the two writes sort, the higher stands, and as the user's own.
+#[test]
+fn a_rating_taken_apart_from_the_entrys_own_does_not_replace_it() {
+    let fork = Fork {
+        shared: 1,
+        accepted: 2,
+        device: HERE,
+    };
+    for user in [Uuid::nil(), HERE, Uuid::max()] {
+        for (own, stands) in [(3, 5), (5, 5)] {
+            let mut source = source();
+            let entry = source.copied_to(ENTRY);
+            let mut rated = entry.clone();
+            rated.rating.set(own, at(2, user));
+            rate(&mut source, 5);
+            let mut took = entry.clone();
+            assert!(took.take_from(&source, 2));
+            rate(&mut source, 1);
+
+            for (accepted, mine) in [(&rated, &took), (&took, &rated)] {
+                let mut merged = accepted.with_unaccepted(mine, fork);
+                assert_eq!(merged.rating.get(), Some(&stands), "{user}: {own}");
+                assert!(merged.deepest_write() <= fork.next());
+                merged.take_from(&source, fork.next() + 1);
+                assert_eq!(merged.rating.get(), Some(&stands), "{user}: {own}");
+            }
+        }
+    }
+}
+
+/// The same for an entry that was already rated before the two histories part, where what the
+/// source raises is not the first value of the entry's own.
+#[test]
+fn a_raised_rating_does_not_replace_a_higher_one_written_apart() {
+    let fork = Fork {
+        shared: 2,
+        accepted: 3,
+        device: HERE,
+    };
+    for user in [Uuid::nil(), HERE, Uuid::max()] {
+        for (before, own, theirs, stands) in [(1, 3, 2, 3), (3, 4, 5, 5), (1, 2, 2, 2)] {
+            let mut source = source();
+            source.rating = LwwLatest::new();
+            let mut entry = source.copied_to(ENTRY);
+            entry.rating.set(before, at(2, HERE));
+            let mut rated = entry.clone();
+            rated.rating.set(own, at(3, user));
+            rate(&mut source, theirs);
+            let mut took = entry.clone();
+            assert!(took.take_from(&source, 3));
+            assert_eq!(took.rating.get(), Some(&theirs));
+
+            for (accepted, mine) in [(&rated, &took), (&took, &rated)] {
+                let merged = accepted.with_unaccepted(mine, fork);
+                let context = format!("{user}: {before}, {own} and {theirs}");
+                assert_eq!(merged.rating.get(), Some(&stands), "{context}");
+                assert!(merged.deepest_write() <= fork.next());
+            }
+        }
+    }
+}
+
+/// Two devices take different ratings of the source over the entry's own. The higher stands, except
+/// over the one of a device that had taken both and whose user lowered it in between.
+#[test]
+fn of_two_raised_ratings_the_one_that_knew_the_other_stands() {
+    let mut source = source();
+    source.rating = LwwLatest::new();
+    let mut entry = source.copied_to(ENTRY);
+    entry.rating.set(1, at(2, HERE));
+    let taking = |entry: &SidecarV1, source: &SidecarV1, depth| {
+        let mut took = entry.clone();
+        assert!(took.take_from(source, depth));
+        took
+    };
+    rate(&mut source, 5);
+    let five = taking(&entry, &source, 3);
+    let mut lowered = five.clone();
+    lowered.rating.set(2, at(4, THERE));
+    rate(&mut source, 3);
+    let three = taking(&entry, &source, 3);
+    let lowered = taking(&lowered, &source, 5);
+    assert_eq!(lowered.rating.get(), Some(&3));
+
+    let merged = |accepted: &SidecarV1, at, mine: &SidecarV1| {
+        let fork = Fork {
+            shared: 2,
+            accepted: at,
+            device: HERE,
+        };
+        accepted.with_unaccepted(mine, fork).rating.get().copied()
+    };
+    assert_eq!(merged(&five, 3, &three), Some(5));
+    assert_eq!(merged(&three, 3, &five), Some(5));
+    assert_eq!(merged(&five, 3, &lowered), Some(3));
+    assert_eq!(merged(&lowered, 5, &five), Some(3));
+}
+
+/// A user who lowers the rating the entry took knew it, so the same rating taken apart on another
+/// device does not come back over theirs.
+#[test]
+fn a_rating_lowered_after_the_source_was_taken_stands() {
+    let mut source = source();
+    let entry = source.copied_to(ENTRY);
+    rate(&mut source, 5);
+    let mut took = entry.clone();
+    assert!(took.take_from(&source, 2));
+    let mut lowered = took.clone();
+    lowered.rating.set(2, at(3, THERE));
+    let fork = |accepted| Fork {
+        shared: 1,
+        accepted,
+        device: HERE,
+    };
+    let merged = lowered.with_unaccepted(&took, fork(3));
+    assert_eq!(merged.rating.get(), Some(&2));
+    let merged = took.with_unaccepted(&lowered, fork(2));
+    assert_eq!(merged.rating.get(), Some(&2));
+}

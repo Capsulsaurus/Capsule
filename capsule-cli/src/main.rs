@@ -8,6 +8,17 @@ use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
+/// What is logged: what `RUST_LOG` asks for when it is set and reads, else the default of the build.
+///
+/// A person runs a release build, and the lines a command prints are what it has to say. So its log
+/// holds only what went wrong, and `RUST_LOG=info` brings back the account of what it did.
+fn log_filter(asked: Option<&str>, debug_build: bool) -> EnvFilter {
+    let default = if debug_build { "debug" } else { "warn" };
+    asked
+        .and_then(|asked| EnvFilter::try_new(asked).ok())
+        .unwrap_or_else(|| EnvFilter::new(default))
+}
+
 fn main() -> ExitCode {
     // A failure prints a sentence (`capsule_cli::run`); this is for a panic.
     if let Err(error) = color_eyre::install() {
@@ -15,15 +26,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let filter_layer = EnvFilter::try_from_default_env()
-        .or_else(|_| {
-            if cfg!(debug_assertions) {
-                EnvFilter::try_new("debug")
-            } else {
-                EnvFilter::try_new("info")
-            }
-        })
-        .expect("built-in log filter directives are valid");
+    let filter_layer = log_filter(
+        std::env::var(EnvFilter::DEFAULT_ENV).ok().as_deref(),
+        cfg!(debug_assertions),
+    );
     // stdout is a data channel: `--json` promises exactly one document there, so every log
     // event goes to stderr, whatever the filter lets through. While the TUI holds the terminal,
     // the layers send events to its log file instead (without colour), so none is drawn over a
@@ -45,3 +51,6 @@ fn main() -> ExitCode {
     drop(runtime);
     ending.report()
 }
+
+#[cfg(test)]
+mod tests;

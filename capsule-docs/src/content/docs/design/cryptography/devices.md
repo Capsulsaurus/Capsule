@@ -93,7 +93,7 @@ The document omits the identity key, because a document that names its own signe
 
 D1. The user's identity key signs the directory. It covers every device entry, including keys a newer writer added.
 
-D2. `directory_version` rises on every change. The server refuses a publish that does not advance it, and one more than 65,536 ahead of the version in force. No account changes its devices that often, so a device that was offline for long still passes. Without the bound, whoever copied the identity key could publish the highest number there is, and the owner could remove no device any more.
+D2. `directory_version` rises on every change. The server refuses a publish that does not advance it, and one more than 65,536 ahead of the version in force. No account changes its devices that often, so a device that was offline for long still passes. Without the bound, whoever copied the identity key could publish the highest number there is, and the owner could remove no device any more. A first directory may have any version up to 2^32, because a server that lost the account takes its directory back at the version it had. A server restored from a backup more than 65,536 versions behind is not helped: it holds a directory, so the bound counts from that one, and it refuses the account's current directory until the operator restores a later backup.
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
@@ -214,7 +214,7 @@ An operator who restores the server from an old backup brings an old directory b
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`, `capsule-library/src/lifecycle/key_rotation/tests.rs::a_directory_that_went_back_is_not_rotated_nor_taken`, and while a device joins `capsule-library/src/lifecycle/enrollment/tests.rs`.
-- The bound on a version's jump: `capsule-server/src/directory/succession/tests.rs::a_version_does_not_jump_out_of_the_owners_reach`.
+- The bound on a version's jump, and the higher one of a first directory: `capsule-server/src/directory/succession/tests.rs::a_version_does_not_jump_out_of_the_owners_reach`, `capsule-server/tests/directory.rs::a_server_that_lost_the_account_takes_its_directory_at_any_version_it_had`.
 - Removing a device: `capsule-e2e/tests/case_20_add_device.rs::e2e_case_20_a_removed_device_adds_nothing_more`.
 - Safety number: `capsule-core/src/crypto/keys/safety_number/tests.rs::the_number_is_pinned`, `capsule-library/src/lifecycle/authors/tests.rs::a_verified_persons_changed_key_is_refused_until_it_is_compared_again`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.

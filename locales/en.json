@@ -8516,8 +8516,8 @@
     "context": "HTTP 400, invariant 9 family: X-Capsule-Offset header missing or unparseable on PATCH."
   },
   "error.upload.nonce_reused": {
-    "message": "This item has already used this encryption value, so the file was not accepted. It must be encrypted again.",
-    "context": "Reported when an upload is finalized: the signed manifest repeats the key epoch and nonce prefix of an earlier version of the same item with a different file. The client encrypts the file again with a fresh random value; the user has nothing to correct."
+    "message": "This version of the item repeats an encryption value the item has already used, so it was not accepted. The version on the server has not changed, and this one stays on your device.",
+    "context": "Reported when an upload is finalized: the signed manifest repeats the key epoch and nonce prefix of an earlier version of the same item with a different file. The client does not encrypt it again; the server keeps the earlier version and the refused one stays on the device that made it."
   },
   "error.upload.offset_mismatch": {
     "message": "The upload got out of sync and is realigning.",

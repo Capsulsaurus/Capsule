@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "Cet élément a déjà utilisé cette valeur de chiffrement, le fichier n'a donc pas été accepté. Il doit être chiffré à nouveau.",
+    "message": "Cette version de l'élément répète une valeur de chiffrement que l'élément a déjà utilisée, elle n'a donc pas été acceptée. La version sur le serveur n'a pas changé, et celle-ci reste sur votre appareil.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "Le téléversement s'est désynchronisé et se réaligne.",

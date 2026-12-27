@@ -8,7 +8,7 @@
 //!    private half),
 //! 3. whether the **AMK content key** for an epoch is *locally held* (to tell a key still
 //!    in flight apart from a forged epoch), and
-//! 4. whether a **create of a closed epoch** was [admitted](Admission).
+//! 4. whether a **record of a closed epoch** was [admitted](Admission).
 //!
 //! Two backends implement this seam:
 //! - [`ReferenceAuthority`] — the album's admin-signed epoch ledger: what a client judges by, and what
@@ -35,7 +35,7 @@ mod openmls_authority;
 
 use admission::Admissions;
 pub use admission::{
-    Admission, AdmissionCore, AdmissionRefused, AdmittedCreates, EpochClosing, SignedAdmission,
+    Admission, AdmissionCore, AdmissionRefused, AdmittedRecords, EpochClosing, SignedAdmission,
 };
 #[cfg(feature = "mls")]
 pub use openmls_authority::{
@@ -74,9 +74,9 @@ pub trait AlbumAuthority {
     /// not forged.
     fn has_amk(&self, epoch: AmkVersion) -> bool;
 
-    /// How the album stands to the create of `asset_id` under `epoch`, whose manifest has the
-    /// [`statement_hash`](crate::crypto::provenance::AssetManifest::statement_hash) `create_hash`.
-    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission;
+    /// How the album stands to the record of `asset_id` under `epoch` whose manifest has this
+    /// [`statement_hash`](crate::crypto::provenance::AssetManifest::statement_hash).
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, statement_hash: &Hash32) -> Admission;
 
     /// Whether the admin-signed attestation chain itself verifies. If this is false, the
     /// authority is untrusted and `verify_asset` must terminal-reject everything — an
@@ -123,13 +123,19 @@ impl Authority {
         }
     }
 
-    /// Take creates as admitted under the current epoch. Whoever closes the epoch records every
-    /// create it has seen first, and so does a member before it takes the commit that closes it.
-    pub fn record_creates(&mut self, creates: impl IntoIterator<Item = (Uuid, Hash32)>) {
-        self.admissions_mut().record(creates);
+    /// Take records as admitted under the current epoch. Whoever closes the epoch takes every
+    /// record it has seen first, and so does a member before it takes the commit that closes it.
+    pub fn record_admitted(&mut self, records: impl IntoIterator<Item = (Uuid, Hash32)>) {
+        self.admissions_mut().record(records);
     }
 
-    /// Take the admission of a late create.
+    /// Take a record this device made again since back out of the current epoch. No other device has
+    /// it, so none could rebuild a set that names it.
+    pub fn withdraw_admitted(&mut self, asset_id: Uuid, statement_hash: Hash32) {
+        self.admissions_mut().withdraw(asset_id, statement_hash);
+    }
+
+    /// Take the admission of a late record.
     ///
     /// # Errors
     ///
@@ -141,21 +147,21 @@ impl Authority {
     ) -> Result<(), AdmissionRefused> {
         admission.verify(self, directory)?;
         let core = &admission.core;
-        tracing::info!(album_id = %core.album_id, asset_id = %core.asset_id, by = %core.device_id, "late create admitted");
+        tracing::info!(album_id = %core.album_id, asset_id = %core.asset_id, by = %core.device_id, "late record admitted");
         self.admissions_mut()
-            .record([(core.asset_id, core.create_hash)]);
+            .record([(core.asset_id, core.statement_hash)]);
         Ok(())
     }
 
-    /// Take the creates of a closed epoch, from anyone. Answers whether they were the ones it was
+    /// Take the records of a closed epoch, from anyone. Answers whether they were the ones it was
     /// closed with. Others are not taken.
-    pub fn learn_creates(&mut self, epoch: AmkVersion, creates: AdmittedCreates) -> bool {
-        self.admissions_mut().learn(epoch.0, creates)
+    pub fn learn_records(&mut self, epoch: AmkVersion, records: AdmittedRecords) -> bool {
+        self.admissions_mut().learn(epoch.0, records)
     }
 
-    /// The creates admitted under the current epoch so far.
+    /// The records admitted under the current epoch so far.
     #[must_use]
-    pub fn open_creates(&self) -> &AdmittedCreates {
+    pub fn open_records(&self) -> &AdmittedRecords {
         match self {
             Authority::Reference(a) => a.admissions.open(),
             #[cfg(feature = "mls")]
@@ -163,13 +169,13 @@ impl Authority {
         }
     }
 
-    /// The creates a closed epoch admitted, when this device holds them.
+    /// The records a closed epoch admitted, when this device holds them.
     #[must_use]
-    pub fn creates_of(&self, epoch: AmkVersion) -> Option<&AdmittedCreates> {
+    pub fn records_of(&self, epoch: AmkVersion) -> Option<&AdmittedRecords> {
         match self {
-            Authority::Reference(a) => a.admissions.creates_of(epoch.0),
+            Authority::Reference(a) => a.admissions.records_of(epoch.0),
             #[cfg(feature = "mls")]
-            Authority::OpenMls(a) => a.admissions.creates_of(epoch.0),
+            Authority::OpenMls(a) => a.admissions.records_of(epoch.0),
         }
     }
 
@@ -228,11 +234,11 @@ impl AlbumAuthority for Authority {
         }
     }
 
-    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, statement_hash: &Hash32) -> Admission {
         match self {
-            Authority::Reference(a) => a.admission(epoch, asset_id, create_hash),
+            Authority::Reference(a) => a.admission(epoch, asset_id, statement_hash),
             #[cfg(feature = "mls")]
-            Authority::OpenMls(a) => a.admission(epoch, asset_id, create_hash),
+            Authority::OpenMls(a) => a.admission(epoch, asset_id, statement_hash),
         }
     }
 

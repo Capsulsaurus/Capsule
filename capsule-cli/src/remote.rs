@@ -69,6 +69,7 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::peering_state::PeeringStateError;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
+use crate::server_wait;
 use crate::session::{SessionError, SessionStore};
 use crate::syncapply::{self, LibrarySync};
 use crate::syncstore::{self, Landing, SyncStoreError, SyncedAssetView, Unverified, Which};
@@ -263,6 +264,10 @@ pub enum RemoteError {
     /// storing another would retire the recovery secret that opens it.
     #[error("this account already has a recovery escrow stored")]
     EscrowAlreadyStored,
+    /// `capsule auth escrow` found no escrow, and the account's directory names a recovery key: the
+    /// server lost it, and takes only a copy of it back.
+    #[error("the server lost this account's recovery backup and takes only a copy of it")]
+    RecoveryBackupLost,
     /// `capsule auth recovery --cancel` found no change that waits.
     #[error("no change to the account's recovery backup is waiting")]
     NoRecoveryChange,
@@ -748,6 +753,15 @@ pub(crate) async fn checkpoint(store: &SessionStore, session: &Session) {
 
 // ─── Recovery (#544) ─────────────────────────────────────────────────────────
 
+/// What [`auth_recover`] made.
+pub struct Recovered {
+    /// The library, as the account on a new device.
+    pub workspace: Workspace,
+    /// Whether the account was ended. The directory does not list this device then, and the server
+    /// takes nothing from it: it is for exporting.
+    pub account_ended: bool,
+}
+
 /// `capsule auth recover`: bootstrap a library on this machine **as the signed-in account**,
 /// from what the server holds and the recovery secret alone.
 ///
@@ -774,7 +788,11 @@ pub(crate) async fn checkpoint(store: &SessionStore, session: &Session) {
 ///    `Workspace::extend_account_directory` and publish it at the stored version + 1. An
 ///    account that never published one gets the new library's own, at version 1.
 ///
-/// Steps 5 and 6 are part of the recovery, not a follow-up: a library missing an album would
+/// An account its owner ended takes no new device, so step 6 is refused. The library stays then,
+/// when the certificate that ended the account is signed by the identity key just recovered: it
+/// opens everything the account holds, so its owner can export it, and nothing it signs is taken.
+///
+/// Steps 5 and 6 are otherwise part of the recovery, not a follow-up: a library missing an album would
 /// mint over it, and a device the directory does not list signs nothing the account's other
 /// devices accept. So a failure in either **removes the library step 4 created** — it holds
 /// nothing but the keys minted for it moments earlier — and returns the error, which leaves the
@@ -798,7 +816,7 @@ pub async fn auth_recover(
     recovery_secret: &str,
     passphrase: &[u8],
     params: Argon2Params,
-) -> Result<Workspace, RemoteError> {
+) -> Result<Recovered, RemoteError> {
     let session = resume_session(remote, store).await?;
     let outcome = recover_with(
         remote,
@@ -841,7 +859,7 @@ async fn recover_with(
     recovery_secret: &str,
     passphrase: &[u8],
     params: Argon2Params,
-) -> Result<Workspace, RemoteError> {
+) -> Result<Recovered, RemoteError> {
     // `sync_endpoint` is the bare server origin, the base every generated operation hangs off.
     let api_root = &remote.sync_endpoint;
     let user_id = account_id(api_root, session.clone()).await?;
@@ -913,7 +931,23 @@ async fn recover_with(
                 tracing::warn!(%error, "recover: the directory does not name the recovery key yet");
             }
             workspace.remember_own_escrow(escrow.escrow())?;
-            Ok(workspace)
+            Ok(Recovered {
+                workspace,
+                account_ended: false,
+            })
+        }
+        Err(RemoteError::Directory(DirectoryError::AccountEnded))
+            if ended_by_its_owner(&directory, &workspace).await =>
+        {
+            tracing::warn!(
+                %user_id,
+                "recover: the account was ended; the library is kept to export from, unlisted"
+            );
+            workspace.remember_own_escrow(escrow.escrow())?;
+            Ok(Recovered {
+                workspace,
+                account_ended: true,
+            })
         }
         Err(error) => {
             tracing::warn!(
@@ -927,6 +961,19 @@ async fn recover_with(
             drop(workspace);
             discard_new_library(library, existed);
             Err(error)
+        }
+    }
+}
+
+/// Whether the server has a certificate that ends this library's account, signed by its own key.
+async fn ended_by_its_owner(directory: &DirectoryClient, workspace: &Workspace) -> bool {
+    let user_id = workspace.user_id();
+    match directory.account_revocation(user_id).await {
+        Ok(Some(certificate)) => certificate.verify(user_id, &workspace.user_ik_public()),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!(%error, "recover: the account's revocation could not be read");
+            false
         }
     }
 }
@@ -1243,6 +1290,8 @@ pub fn approximate_wait(seconds: u64) -> String {
 ///    (`error.upload.device_not_authorized`), so `capsule push` would back nothing up. The
 ///    server refuses here a library whose identity key is not the one the account registered,
 ///    which is why this comes before a secret is shown;
+///    With no escrow stored and a directory that names a recovery key, the server lost the escrow
+///    and takes only a copy of it: [`RemoteError::RecoveryBackupLost`], before a secret is shown;
 /// 5. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 6. wrap the master key under the secret at `tier`, sign it with the sealed identity and store
@@ -1314,6 +1363,11 @@ async fn escrow_with(
         directory_version,
         "escrow: this device is listed in the account's directory"
     );
+    // The server refuses a new secret here, because it could not tell it from an old escrow.
+    if standing.is_none() && names_recovery_key(workspace, None) {
+        tracing::warn!(%user_id, "escrow: refused, the server lost the backup the directory names");
+        return Err(RemoteError::RecoveryBackupLost);
+    }
     // Before the new secret is shown, so that a wrong old one costs nothing.
     let current = match (&standing, replace) {
         (Some(_), Replace::AtOnce { current }) => {
@@ -2048,6 +2102,21 @@ async fn refresh_directory(
     Ok(None)
 }
 
+/// Judge every held entry again after `library` admitted some.
+pub(crate) async fn judge_held_again(
+    remote: &RemoteConfig,
+    session: Session,
+    library: &Workspace,
+    db: &LocalDb,
+) -> Result<(), RemoteError> {
+    let judge = Judge {
+        library: Some(library),
+        chains: &blob_source(remote, session),
+        fetcher: &RangedFetcher::new(ConnectionClass::Unmetered),
+    };
+    judge_again(db, &judge, Which::All).await
+}
+
 /// Judge again what no earlier run verified, now that the library is open.
 async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<(), RemoteError> {
     syncstore::judge_held(db, which, async |claim, head| {
@@ -2420,6 +2489,8 @@ pub struct PushSummary {
     /// The next push tries them again. None while the account has another device, since the schedule
     /// then stands still.
     pub waiting_rotations: Vec<RotationWait>,
+    /// The waits the server asked for during the run, one entry per reason.
+    pub server_waits: Vec<ServerWaits>,
     /// Whether this was a dry run (nothing left the device).
     pub dry_run: bool,
     /// One entry per asset considered, in library order.
@@ -2449,7 +2520,7 @@ impl PushSummary {
             .chain(&self.live_records)
             .filter(|outcome| match outcome.status {
                 TrashStatus::Applied => false,
-                TrashStatus::Failed => true,
+                TrashStatus::Failed | TrashStatus::Local => true,
                 // The other reason withholds the record for good.
                 TrashStatus::Held => outcome
                     .held
@@ -2500,7 +2571,7 @@ pub async fn held_blobs(
 async fn deliver_held_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     assets: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -2515,9 +2586,14 @@ async fn deliver_held_records(
         }
         let trashed = workspace.is_trashed(asset_id);
         let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
+        if matches!(delivered, Delivered::Level) {
+            continue;
+        }
+        // Read once the records are sent: a delete signed again on the way has a new date.
+        let until = workspace.asset(asset_id).and_then(trashed_until);
         let outcome = TrashOutcome {
-            retention_until: trashed.then(|| trashed_until(asset)).flatten(),
-            ..trash_outcome(*asset_id, delivered, trashed_until(asset))
+            retention_until: trashed.then(|| until.clone()).flatten(),
+            ..trash_outcome(*asset_id, delivered, until)
         };
         tracing::info!(%asset_id, trashed, status = ?outcome.status, "push: an asset's held records");
         outcomes.push(outcome);
@@ -2532,7 +2608,7 @@ async fn deliver_held_records(
 async fn deliver_live_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     live: &[Uuid],
 ) -> Vec<TrashOutcome> {
     if live.is_empty() {
@@ -2579,7 +2655,7 @@ async fn deliver_live_records(
 async fn deliver_purged_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     purged: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -2782,7 +2858,7 @@ pub async fn export(
     outcome
 }
 
-fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
+pub(crate) fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
     // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
     HttpBlobSource::new(
         session,
@@ -2914,6 +2990,9 @@ pub struct PushRun<'a> {
     pub delegated: BTreeSet<Uuid>,
     /// The time the rotation schedule is judged at when the run ends; `None` is now.
     pub rotate_at: Option<jiff::Timestamp>,
+    /// Given a line for each wait the server asks for that is worth one. `None` for a caller that
+    /// shows the waits itself, off `events`.
+    pub tell: Option<fn(&str)>,
 }
 
 impl std::fmt::Debug for PushRun<'_> {
@@ -2924,6 +3003,7 @@ impl std::fmt::Debug for PushRun<'_> {
             .field("rotate_at", &self.rotate_at)
             .field("events", &self.events)
             .field("observed", &self.observer.is_some())
+            .field("told", &self.tell.is_some())
             .finish()
     }
 }
@@ -2949,20 +3029,28 @@ pub(crate) async fn push_with(
     workspace: &mut Workspace,
     session: Session,
     options: PushOptions,
-    run: PushRun<'_>,
+    mut run: PushRun<'_>,
 ) -> Result<PushSummary, RemoteError> {
     // Only a run over the whole library knows what the server still lacks.
     let whole = run.assets.is_none() && !options.dry_run;
     let rotate_at = run.rotate_at;
-    let mut summary = push_in_windows(
+    let tell = run.tell;
+    if run.events.subscribe().is_none() {
+        run.events = TransferEvents::default_channel();
+    }
+    let events = run.events.clone();
+    let pushing = push_in_windows(
         remote,
         workspace,
         session.clone(),
         options,
         run,
         LaneWindows::default(),
-    )
-    .await?;
+    );
+    let (pushed, waits) =
+        server_wait::watch(&remote.upload_endpoint, &events, tell, Box::pin(pushing)).await;
+    let mut summary = pushed?;
+    summary.server_waits = waits;
     if whole {
         let now = rotate_at.unwrap_or_else(jiff::Timestamp::now);
         Box::pin(summary.rotate_due_albums(remote, session, workspace, now)).await?;
@@ -4069,11 +4157,16 @@ pub struct TrashRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrashStatus {
-    /// The server applied the op (or had applied it already: see `replayed`).
+    /// The server applied the op (or had applied it already: see `replayed`), or already held the
+    /// asset as the op leaves it, and nothing was sent.
     Applied,
     /// The record is signed in the library and held there, not sent; `held` says why. Not a
     /// failure: a later `capsule trash` or `capsule push` sends it once it may be sent.
     Held,
+    /// The record is signed in the library and no server was asked, because no account is signed in
+    /// here. Not a failure: a library with an account sends it with a later `capsule trash` or
+    /// `capsule push`, and one without has nobody to send it to.
+    Local,
     /// The op was not applied; `error` says why.
     Failed,
 }
@@ -4120,9 +4213,10 @@ pub struct TrashOutcome {
     pub asset_id: String,
     /// Where the asset ended up.
     pub status: TrashStatus,
-    /// The feed position the applied op occupies.
+    /// The feed position the applied op occupies, or `None` when nothing had to be sent.
     pub sync_seq: Option<u64>,
-    /// Whether the server had applied this op already (a resend after a lost answer).
+    /// Whether the server had applied this op already (a resend after a lost answer), or needed
+    /// none.
     pub replayed: bool,
     /// Why the op was not applied, for a [`TrashStatus::Failed`] asset only.
     pub error: Option<TrashFailure>,
@@ -4163,6 +4257,8 @@ pub struct TrashSummary {
     /// Assets whose record is signed and held in the library, not sent; each is in `outcomes`
     /// with why.
     pub held: usize,
+    /// Assets whose record is signed in the library alone, because no account is signed in here.
+    pub local: usize,
     /// Assets whose op was not applied; each is in `outcomes` with its error.
     pub failed: usize,
     /// One entry per asset, in the order given.
@@ -4170,6 +4266,29 @@ pub struct TrashSummary {
 }
 
 impl TrashSummary {
+    /// The summary of a run that has done nothing yet.
+    fn new(action: TrashAction) -> Self {
+        Self {
+            action,
+            applied: 0,
+            held: 0,
+            local: 0,
+            failed: 0,
+            outcomes: Vec::new(),
+        }
+    }
+
+    /// Count `outcome` and add it.
+    fn push(&mut self, outcome: TrashOutcome) {
+        match outcome.status {
+            TrashStatus::Applied => self.applied += 1,
+            TrashStatus::Held => self.held += 1,
+            TrashStatus::Local => self.local += 1,
+            TrashStatus::Failed => self.failed += 1,
+        }
+        self.outcomes.push(outcome);
+    }
+
     /// The assets whose op was not applied.
     pub fn failures(&self) -> impl Iterator<Item = &TrashOutcome> {
         self.outcomes
@@ -4208,10 +4327,13 @@ impl TrashSummary {
 /// restore (nothing is lost, and the original stays in the library), while the server keeps the
 /// asset in the trash.
 ///
+/// **With no stored session it asks no server**: the records are signed in the library, each asset is
+/// [`Local`](TrashStatus::Local), and a restore is judged by the window its delete signs.
+///
 /// # Errors
 ///
-/// [`RemoteError::NotAuthenticated`] with no stored session. Every per-asset failure is an
-/// outcome in the summary, not an error.
+/// When the stored session cannot be read or resumed. Every per-asset failure is an outcome in the
+/// summary, not an error.
 #[instrument(skip(store, workspace), fields(action = ?request.action, assets = request.assets.len()))]
 pub async fn trash(
     remote: &RemoteConfig,
@@ -4219,10 +4341,44 @@ pub async fn trash(
     workspace: &mut Workspace,
     request: &TrashRequest,
 ) -> Result<TrashSummary, RemoteError> {
-    let session = resume_session(remote, store).await?;
+    let session = match resume_session(remote, store).await {
+        Err(RemoteError::NotAuthenticated) => return Ok(trash_in_library(workspace, request)),
+        session => session?,
+    };
     let summary = trash_with(remote, workspace, session.clone(), request).await;
     checkpoint(store, &session).await;
     Ok(summary)
+}
+
+/// The trash run of a library no account is signed in for: the records are signed, and stay here.
+fn trash_in_library(workspace: &mut Workspace, request: &TrashRequest) -> TrashSummary {
+    let mut summary = TrashSummary::new(request.action);
+    for asset_id in distinct(request.assets.clone()) {
+        let now = jiff::Timestamp::now();
+        summary.push(
+            match prepare_trash_op(workspace, &asset_id, request, None, now) {
+                Err(failure) => failed_trash(asset_id, failure),
+                Ok(prepared) => TrashOutcome {
+                    asset_id: asset_id.to_string(),
+                    status: TrashStatus::Local,
+                    sync_seq: None,
+                    replayed: false,
+                    error: None,
+                    retention_until: prepared
+                        .retention_until
+                        .filter(|_| request.action == TrashAction::Delete),
+                    redaction: None,
+                    held: None,
+                },
+            },
+        );
+    }
+    tracing::info!(
+        local = summary.local,
+        failed = summary.failed,
+        "trash: run finished in the library alone; no account is signed in"
+    );
+    summary
 }
 
 /// The trash run itself, over a session somebody else is responsible for persisting.
@@ -4232,13 +4388,7 @@ async fn trash_with(
     session: Session,
     request: &TrashRequest,
 ) -> TrashSummary {
-    let mut summary = TrashSummary {
-        action: request.action,
-        applied: 0,
-        held: 0,
-        failed: 0,
-        outcomes: Vec::new(),
-    };
+    let mut summary = TrashSummary::new(request.action);
     let assets = distinct(request.assets.clone());
     if assets.is_empty() {
         return summary;
@@ -4261,11 +4411,6 @@ async fn trash_with(
         ) {
             Err(failure) => failed_trash(asset_id, failure),
             Ok(prepared) => {
-                // The window a delete actually carries: the sent record's, which a resend
-                // keeps whatever `--retain-days` says.
-                let sent_until = (request.action == TrashAction::Delete)
-                    .then(|| prepared.retention_until.clone())
-                    .flatten();
                 // Redaction first: no further byte of a deleted asset leaves this device, and a
                 // session already finalizing lands before the delete that supersedes it.
                 let redaction = if request.action == TrashAction::Delete {
@@ -4288,19 +4433,21 @@ async fn trash_with(
                         permanent: false,
                     }),
                 };
+                // The window a delete actually carries: the sent record's, which a resend keeps
+                // whatever `--retain-days` says, and which one signed again on the way dates anew.
+                let until = workspace
+                    .asset(&asset_id)
+                    .map_or(prepared.retention_until, trashed_until);
                 TrashOutcome {
-                    retention_until: sent_until,
+                    retention_until: until
+                        .clone()
+                        .filter(|_| request.action == TrashAction::Delete),
                     redaction,
-                    ..trash_outcome(asset_id, delivered, prepared.retention_until)
+                    ..trash_outcome(asset_id, delivered, until)
                 }
             }
         };
-        match outcome.status {
-            TrashStatus::Applied => summary.applied += 1,
-            TrashStatus::Held => summary.held += 1,
-            TrashStatus::Failed => summary.failed += 1,
-        }
-        summary.outcomes.push(outcome);
+        summary.push(outcome);
     }
     tracing::info!(
         applied = summary.applied,
@@ -4338,6 +4485,16 @@ fn trash_outcome(
             status: TrashStatus::Applied,
             sync_seq: Some(applied.sync_seq),
             replayed: applied.replayed,
+            error: None,
+            retention_until: None,
+            redaction: None,
+            held: None,
+        },
+        Delivered::Level => TrashOutcome {
+            asset_id: asset_id.to_string(),
+            status: TrashStatus::Applied,
+            sync_seq: None,
+            replayed: true,
             error: None,
             retention_until: None,
             redaction: None,
@@ -4390,6 +4547,9 @@ pub(crate) async fn server_chains(
 pub(crate) enum Delivered {
     /// Every record sent was applied; the last one's answer.
     Applied(OpApplied),
+    /// Nothing was left to send: once the records of a closed epoch were signed again, the server
+    /// already held the head. A delete and the restore that undid it come to that.
+    Level,
     /// Nothing was sent.
     Held(TrashHold),
     /// A record was not applied; those after it were not sent.
@@ -4403,11 +4563,14 @@ pub(crate) enum Delivered {
 /// the re-issue an early purge appended are sent from the tombstone. A library holding neither
 /// is a failure that is not [`permanent`](OpFailure::permanent): nothing shows the records
 /// cannot be delivered by a later run.
+///
+/// Records this device signed under an epoch that closed before they were sent are signed again
+/// first ([`Workspace::sign_unsent_again`]): the server takes nothing below an album's newest epoch.
 #[instrument(skip(remote, session, workspace, chains))]
 pub(crate) async fn deliver_chain(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     asset_id: &Uuid,
     chains: &held::ServerChains,
 ) -> Delivered {
@@ -4419,6 +4582,29 @@ pub(crate) async fn deliver_chain(
             permanent: true,
         })
     };
+    let level = |workspace: &Workspace| {
+        held::local_chain(workspace, asset_id)
+            .is_some_and(|chain| chains.is_level(asset_id, chain.records))
+    };
+    let was_level = level(workspace);
+    if let Some(Some(head)) = chains.head(asset_id)
+        && let Err(error) = workspace.sign_unsent_again(asset_id, head)
+    {
+        tracing::warn!(%asset_id, %error, "held records: records of a closed epoch could not be signed again; nothing sent");
+        return Delivered::Failed(OpFailure {
+            kind: "library",
+            code: None,
+            message: error.to_string(),
+            permanent: false,
+        });
+    }
+    let workspace: &Workspace = workspace;
+    // A chain that was level before is sent its head again, for the answer that was lost. One that
+    // only became level holds nothing new, and its head may be a create, which is no op.
+    if !was_level && level(workspace) {
+        tracing::info!(%asset_id, "held records: nothing is left to send of the records of a closed epoch");
+        return Delivered::Level;
+    }
     // A purged asset's chain is the one its purge kept, so its held records outlive the purge.
     // A library that holds neither the asset nor its tombstone (one this build could not read,
     // say) has nothing to send now, but the records it owes the server are not shown to be
@@ -4556,8 +4742,13 @@ fn prepare_trash_op(
                         kind: "retention_elapsed",
                         code: Some(capsule_i18n::error_codes::UPLOAD_RETENTION_ELAPSED.to_owned()),
                         message: format!(
-                            "asset {asset_id}'s retention window has closed on the server, so it can \
-                             no longer be restored"
+                            "asset {asset_id}'s retention window has closed{}, so it can no longer \
+                             be restored",
+                            if chains.is_some() {
+                                " on the server"
+                            } else {
+                                ""
+                            }
                         ),
                         permanent: true,
                         retention_until: Some(until),
@@ -4606,12 +4797,20 @@ pub fn trash_line(summary: &TrashSummary) -> String {
         TrashAction::Delete => "moved to the trash",
         TrashAction::TrashRestore => "restored from the trash",
     };
-    let noun = if summary.applied == 1 {
-        "asset"
-    } else {
-        "assets"
+    let assets = |count: usize| {
+        let noun = if count == 1 { "asset" } else { "assets" };
+        format!("{count} {noun}")
     };
-    let mut line = format!("{} {noun} {verb} on the server", summary.applied);
+    // One run asks a server for every asset or for none.
+    let asked = summary.applied + summary.held > 0;
+    let mut line = if summary.local > 0 && !asked {
+        format!(
+            "{} {verb} in the library; no account is signed in, so no server was told",
+            assets(summary.local)
+        )
+    } else {
+        format!("{} {verb} on the server", assets(summary.applied))
+    };
     if summary.held > 0 {
         let _ = write!(
             line,
@@ -4710,7 +4909,8 @@ pub(crate) async fn release_moved_with(
     session: Session,
     moved: &[MovedSource],
 ) -> Result<MoveReleaseSummary, RemoteError> {
-    let verify = storage_verify_client(remote, session);
+    let events = TransferEvents::default_channel();
+    let verify = storage_verify_client(remote, session).with_events(events.clone());
     let attestation_keys = pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, attestation_keys);
     let mut summary = MoveReleaseSummary::default();
@@ -4725,7 +4925,14 @@ pub(crate) async fn release_moved_with(
         .collect();
     for batch in custody_batches(sized, |(_, bytes)| *bytes) {
         let checked = read_back(workspace, batch.into_iter().map(|(m, _)| m));
-        let verifier = coordinator.resolve_custody(&held_releases(&checked)).await;
+        let held = held_releases(&checked);
+        let (verifier, _) = server_wait::watch(
+            &remote.sync_endpoint,
+            &events,
+            Some(server_wait::on_stderr),
+            coordinator.resolve_custody(&held),
+        )
+        .await;
         release_sources(&verifier, checked, &mut summary);
     }
     tracing::info!(
@@ -4815,6 +5022,15 @@ pub fn kept_source_line(outcome: &MoveReleaseOutcome) -> String {
         "kept {}: {}",
         outcome.source,
         outcome.kept_because.unwrap_or("not released")
+    )
+}
+
+/// Why a Move release that kept `count` sources is not a success.
+#[must_use]
+pub fn kept_sources_line(count: usize) -> String {
+    format!(
+        "{count} source file(s) were kept, because it could not be confirmed that deleting them is \
+         safe; the same command tries again"
     )
 }
 
@@ -4926,6 +5142,8 @@ mod rotation;
 
 pub use held::HoldReason;
 pub use rotation::{RotationWait, RotationWaitReason};
+
+pub use crate::server_wait::ServerWaits;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -50,7 +50,7 @@ use capsule_core::crypto::provenance::ProvenanceChain;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PASSWORD, PROTOCOL_VERSION, Server};
-use capsule_library::lifecycle::{FeedCreates, LifecycleError, Workspace, fetch_staging_name};
+use capsule_library::lifecycle::{FeedRecords, LifecycleError, Workspace, fetch_staging_name};
 use capsule_sdk::auth::{AuthClient, Session};
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
@@ -330,7 +330,8 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` completes");
+    .expect("`capsule auth recover` completes")
+    .workspace;
     assert_eq!(recovered.user_id(), a.user_id, "the server's id for A");
     assert_eq!(
         recovered.user_ik_public(),
@@ -710,7 +711,8 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` opens what `capsule auth escrow` stored");
+    .expect("`capsule auth recover` opens what `capsule auth escrow` stored")
+    .workspace;
     assert_eq!(recovered.user_id(), account_id);
     assert_eq!(recovered.user_ik_public(), library.user_ik_public());
     assert_eq!(recovered.default_album_id(), library.default_album_id());
@@ -895,7 +897,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     assert_eq!(pushed.verified_assets, sources.len(), "{pushed:#?}");
     for (epoch, seed) in [(2_u8, 3_u8), (3, 4)] {
         a.workspace
-            .rotate_epoch(trip, &FeedCreates::default())
+            .rotate_epoch(trip, &FeedRecords::default())
             .expect("the album rotates");
         import_into(
             &mut a,
@@ -947,7 +949,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` opens the account with its albums");
+    .expect("`capsule auth recover` opens the account with its albums")
+    .workspace;
     // The listing order is each workspace's own album recency, which B need not share with A at
     // this point; what recovery owes is the same albums under the same names.
     let album_set = |w: &Workspace| w.albums().into_iter().collect::<BTreeSet<_>>();
@@ -1040,7 +1043,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
     let stranded = b.import_asset(trip, &staged).expect("B imports");
     a.workspace
-        .rotate_epoch(trip, &FeedCreates::default())
+        .rotate_epoch(trip, &FeedRecords::default())
         .expect("the album rotates");
     let staged = home_b.path().join("ahead.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
@@ -1062,12 +1065,12 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     // Both then rotate on their own: B's epoch 5 is not A's. The escrow is left as A wrote it, and
     // B's asset in that album is held back rather than sent under a key no recovery could find.
     a.workspace
-        .rotate_epoch(trip, &FeedCreates::default())
+        .rotate_epoch(trip, &FeedRecords::default())
         .expect("A rotates");
     remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("A escrows its epoch");
-    b.rotate_epoch(trip, &FeedCreates::default())
+    b.rotate_epoch(trip, &FeedRecords::default())
         .expect("B rotates on its own");
     let staged = home_b.path().join("diverged.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
@@ -1098,7 +1101,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         FAST_KDF,
     )
     .await
-    .expect("a second recovery opens the account");
+    .expect("a second recovery opens the account")
+    .workspace;
     let a_escrows: BTreeMap<Uuid, Vec<u8>> = a
         .workspace
         .albums()
@@ -1168,7 +1172,8 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
     let root = home.path().join("library");
     let mut b = remote::auth_recover(&remote, &store_b, &root, &shown, PASSPHRASE, FAST_KDF)
         .await
-        .expect("B joins the account");
+        .expect("B joins the account")
+        .workspace;
     let sync_into = async |name: &str, b: &mut Workspace| {
         let db = LocalDb::open(&home.path().join(name)).expect("a sync store");
         remote::sync(&remote, &store_b, &db, Some(b), 10, false, false)
@@ -1199,31 +1204,7 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
     assert_eq!(pushed.rotated_albums, 0, "{pushed:#?}");
     assert!(pushed.waiting_rotations.is_empty(), "{pushed:#?}");
 
-    // The account revokes every device but B.
-    let recovery =
-        RecoveryClient::new(signed_in.clone(), server.base_url()).expect("the API root parses");
-    let escrow = recovery.fetch_escrow().await.expect("the escrow");
-    let secret = &remote::recovery_secret_candidates(&shown)[0];
-    let master = capsule_core::backup::recover_master_key(escrow.blob(), secret)
-        .expect("the recovery secret opens the escrow");
-    let account = Account::open_sealed_identity(
-        &MasterKey::from_bytes(*master),
-        b.user_id(),
-        &b.sealed_identity(),
-    )
-    .expect("the identity key")
-    .key;
-    let mut core = b.device_directory().core.clone();
-    core.directory_version += 1;
-    for device in &mut core.devices {
-        if device.device_id != b.device_id() {
-            device.revoked_at = Some(jiff::Timestamp::now().to_string());
-        }
-    }
-    DirectoryClient::new(signed_in, &server.auth_base())
-        .publish(&core.sign(&account), &b.user_ik_public())
-        .await
-        .expect("the revocation is published");
+    revoke_all_but(&b, &server, signed_in, &shown).await;
 
     let pushed = push_at(31, &mut b).await;
     assert!(pushed.waiting_rotations.is_empty(), "{pushed:#?}");
@@ -1251,6 +1232,128 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
         let written = std::fs::read(path).expect("the restored original reads");
         assert!(written == sources[&outcome.asset_id]);
     }
+}
+
+/// The account revokes every device but `b`, by the recovery secret as it was `shown`.
+async fn revoke_all_but(b: &Workspace, server: &Server, session: Session, shown: &str) {
+    let recovery =
+        RecoveryClient::new(session.clone(), server.base_url()).expect("the API root parses");
+    let escrow = recovery.fetch_escrow().await.expect("the escrow");
+    let secret = &remote::recovery_secret_candidates(shown)[0];
+    let master = capsule_core::backup::recover_master_key(escrow.blob(), secret)
+        .expect("the recovery secret opens the escrow");
+    let account = Account::open_sealed_identity(
+        &MasterKey::from_bytes(*master),
+        b.user_id(),
+        &b.sealed_identity(),
+    )
+    .expect("the identity key")
+    .key;
+    let mut core = b.device_directory().core.clone();
+    core.directory_version += 1;
+    for device in &mut core.devices {
+        if device.device_id != b.device_id() {
+            device.revoked_at = Some(jiff::Timestamp::now().to_string());
+        }
+    }
+    DirectoryClient::new(session, &server.auth_base())
+        .publish(&core.sign(&account), &b.user_ik_public())
+        .await
+        .expect("the revocation is published");
+}
+
+/// #1784: a photo that a device sent and another one closed the epoch without waits for the user
+/// once the first device is revoked. `capsule album late` lists it, admits it by its id, and the
+/// next sync brings it into the library.
+#[tokio::test]
+async fn e2e_case_6_a_late_photo_of_a_revoked_device_waits_for_the_user() {
+    use capsule_cli::album::late::{self, LateError};
+
+    let server = Server::boot().await;
+    let mut a = Device::register(&server, "late-maker").await;
+    let album = a.workspace.default_album_id();
+    let mut sources: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    import_into(&mut a, &mut sources, album, "early.jpg", 1);
+    let home = tempfile::tempdir().expect("the CLI homes");
+    let store_a = SessionStore::new(home.path().join("a.json"));
+    let session = a.session.export().await.expect("a live session exports");
+    store_a.save(&session).expect("the session persists");
+    let remote = RemoteConfig {
+        auth_endpoint: server.auth_base(),
+        sync_endpoint: server.base_url().to_owned(),
+        upload_endpoint: server.upload_base(),
+        albums_endpoint: server.albums_base(),
+    };
+    let mut shown = String::new();
+    let show = |secret: &MintedSecret| {
+        shown = secret.to_hex();
+        true
+    };
+    remote::auth_escrow(
+        &remote,
+        &store_a,
+        &mut a.workspace,
+        Replace::No,
+        DeviceTier::LowRam,
+        show,
+    )
+    .await
+    .expect("the account is escrowed");
+    let push = async |a: &mut Device| {
+        remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
+            .await
+            .expect("A pushes")
+    };
+    push(&mut a).await;
+
+    let store_b = SessionStore::new(home.path().join("b.json"));
+    let signed_in = a.login_again(&server).await;
+    let session = signed_in.export().await.expect("a live session exports");
+    store_b.save(&session).expect("the session persists");
+    let root = home.path().join("library");
+    let mut b = remote::auth_recover(&remote, &store_b, &root, &shown, PASSPHRASE, FAST_KDF)
+        .await
+        .expect("B joins the account")
+        .workspace;
+    let db = LocalDb::open(&home.path().join("b.sqlite")).expect("a sync store");
+    let sync = async |b: &mut Workspace| {
+        remote::sync(&remote, &store_b, &db, Some(b), 10, false, false)
+            .await
+            .expect("B syncs")
+    };
+    sync(&mut b).await;
+
+    // B closes the epoch over what it has read, and A's last photo is on the server by then.
+    let photo = import_into(&mut a, &mut sources, album, "late.jpg", 2);
+    push(&mut a).await;
+    b.rotate_epoch(album, &FeedRecords::default())
+        .expect("B rotates");
+    revoke_all_but(&b, &server, signed_in, &shown).await;
+
+    let seen = sync(&mut b).await;
+    let held: Vec<_> = seen
+        .unverified
+        .iter()
+        .map(|held| &held.reason[..])
+        .collect();
+    assert_eq!(held, ["not_admitted"], "{seen:#?}");
+    let waiting = late::list(&b, &db).await.expect("the store reads");
+    let [late] = &waiting[..] else {
+        panic!("{waiting:#?}");
+    };
+    assert_eq!((late.asset_id, late.album_id), (photo, album));
+    assert!(!late.in_library);
+    assert_eq!(late.records[0].device_id, a.workspace.device_id());
+
+    let admitted = late::admit(&remote, &store_b, &mut b, &db, photo).await;
+    assert_eq!(admitted.expect("the photo is admitted"), 1);
+    assert_eq!(late::list(&b, &db).await.expect("the store reads"), []);
+    let again = late::admit(&remote, &store_b, &mut b, &db, photo).await;
+    assert!(matches!(again, Err(LateError::NothingWaits(id)) if id == photo));
+    let library = sync(&mut b).await.library.expect("a library was open");
+    assert_eq!((library.applied, library.originals), (1, 1), "{library:#?}");
+    let read = b.read_plaintext(&photo).expect("B holds the original");
+    assert!(read == sources[&photo.to_string()]);
 }
 
 /// Import a distinct original seeded by `seed` into `album` on `device`, recording its bytes in

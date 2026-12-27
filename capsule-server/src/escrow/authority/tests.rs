@@ -215,6 +215,40 @@ fn a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward() {
     );
 }
 
+/// The slot is empty, or holds an escrow from before stores were signed, and the directory names a
+/// recovery key. An old escrow is genuine and still refused, as is any new secret the identity key
+/// alone signs, and the owner's copy is then taken.
+#[test]
+fn a_lost_slot_takes_no_escrow_under_a_key_the_directory_does_not_name() {
+    let ik = HybridSigningKey::generate();
+    let (old, now) = (secret(b"old"), secret(b"now"));
+    let mut bare = write(0, &old, Identity, &ik);
+    bare.write = None;
+    let bare = slot(&bare);
+    let judged = |escrow: &RootEscrow, held: Option<&RootSlot>, named: Option<&Secret>| {
+        judge_root(
+            escrow,
+            USER,
+            held,
+            Some(&ik.verifying_key()),
+            named.map(|named| &named.1),
+            NOW,
+        )
+    };
+    for held in [None, Some(&bare)] {
+        for generation in [1, 9] {
+            let replayed = write(generation, &old, Identity, &ik);
+            assert_eq!(
+                judged(&replayed, held, Some(&now)),
+                Err(RootReject::NotNamed)
+            );
+            assert_eq!(judged(&replayed, held, None), Ok(None), "a first setup");
+        }
+        let copy = write(2, &now, Recovery, &old.0);
+        assert_eq!(judged(&copy, held, Some(&now)), Ok(None));
+    }
+}
+
 /// The writer who knows what the slot held goes on from there, and cannot leave the owner without
 /// a next generation.
 #[test]

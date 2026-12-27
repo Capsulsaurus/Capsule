@@ -27,6 +27,8 @@ cargo run -p capsule-cli -- import ./copies-of-photos --library /tmp/capsule-try
 cargo run -p capsule-cli -- library list --library /tmp/capsule-try
 ```
 
+These commands run a debug build, which logs a lot on stderr. `RUST_LOG=warn` in front of one leaves only warnings.
+
 This library is local, and you can back it up to a server later with a new account. To do that, follow steps 2 to 4 of
 [](/guides/user-guide/#set-up).
 

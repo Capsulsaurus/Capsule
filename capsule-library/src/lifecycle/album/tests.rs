@@ -305,7 +305,7 @@ fn epoch_rotation_keeps_old_assets_verifiable_and_backs_up() {
 
     // Import at epoch 1, rotate the album, import at epoch 2.
     let id_a = ws.import_asset(album, &a).unwrap();
-    assert_eq!(ws.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
+    assert_eq!(ws.rotate_epoch(album, &FeedRecords::default()).unwrap(), 2);
     let id_b = ws.import_asset(album, &b).unwrap();
 
     // Each asset recorded the epoch it was written under...
@@ -375,7 +375,7 @@ fn an_album_key_escrow_is_stored_until_it_holds_the_current_state() {
     assert!(plan.to_store.is_empty());
     assert_eq!(plan.current, 2);
 
-    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     assert_eq!(
         ws.plan_album_key_escrows(&escrowed).unwrap().to_store,
         vec![trip],
@@ -411,7 +411,7 @@ fn a_device_behind_or_diverged_from_the_escrow_never_shrinks_it() {
     let dst = TempDir::new().unwrap();
     let mut b = recovered_from(&a, dst.path());
     b.adopt_album_key_escrows(&at_epoch_1).unwrap();
-    a.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    a.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let ahead = escrows_of(&a);
 
     let plan = b.plan_album_key_escrows(&ahead).unwrap();
@@ -426,7 +426,7 @@ fn a_device_behind_or_diverged_from_the_escrow_never_shrinks_it() {
     assert_eq!(plan.current, 1);
 
     // B rotates on its own: epoch 2 under another key. Neither may replace the other.
-    b.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    b.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let plan = b.plan_album_key_escrows(&ahead).unwrap();
     assert!(plan.to_store.is_empty());
     assert_eq!(plan.uncovered, vec![trip]);
@@ -450,7 +450,7 @@ fn a_recovered_library_adopts_every_escrowed_album_before_ensure_album() {
     let default = a.default_album_id();
     a.ensure_album(default, "Imports").unwrap();
     let trip = a.create_album("Trip").unwrap();
-    a.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    a.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let escrowed: Vec<(Uuid, Vec<u8>)> = escrows_of(&a).into_iter().collect();
 
     let dst = TempDir::new().unwrap();
@@ -622,12 +622,12 @@ fn a_refused_authority_survives_every_write_of_the_keystore() {
     // A rotation is refused before it mints keys, which the next write would otherwise persist
     // over the album's own.
     assert!(matches!(
-        ws.rotate_epoch(album, &FeedCreates::default()),
+        ws.rotate_epoch(album, &FeedRecords::default()),
         Err(LifecycleError::NotFound(_))
     ));
     let other = ws.create_album("Another").unwrap();
     assert_eq!(encoded(&on_disk(&ws)), older, "after a create");
-    ws.rotate_epoch(other, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(other, &FeedRecords::default()).unwrap();
     assert_eq!(encoded(&on_disk(&ws)), older, "after a rotation");
 
     ws.rename_album(album, "Lisbon").unwrap();
@@ -719,7 +719,7 @@ fn an_undecodable_seed_survives_every_write_of_the_keystore() {
             ),
             "the healthy seed stays in use"
         );
-        assert!(ws.rotate_epoch(album, &FeedCreates::default()).is_err());
+        assert!(ws.rotate_epoch(album, &FeedRecords::default()).is_err());
         ws.create_album("Another").unwrap();
         let store = AlbumStore::load(&ws.root, &ws.account).unwrap().unwrap();
         assert_eq!(encoded(store.get(&album).unwrap()), older);

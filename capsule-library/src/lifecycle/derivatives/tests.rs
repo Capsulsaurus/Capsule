@@ -28,6 +28,19 @@ fn delivery_formats_encoded() -> usize {
     }
 }
 
+/// The format this build writes first for a tier, and its file extension: the JXL master where
+/// its encoder is linked, AVIF otherwise.
+///
+/// Named here rather than read from the delivery order, so a build that starts writing another
+/// format first fails the tests that use it.
+fn first_format() -> (DerivativeFormat, &'static str) {
+    if DerivativeFormat::Jxl.is_encodable() {
+        (DerivativeFormat::Jxl, "jxl")
+    } else {
+        (DerivativeFormat::Avif, "avif")
+    }
+}
+
 /// Manifests a still larger than the thumbnail cap yields: every generated tier times every
 /// encoded delivery format.
 fn encoded_pairs_per_large_still() -> usize {
@@ -53,6 +66,7 @@ fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
     CommonEncodeOptions {
         metadata,
         bit_depth: BitDepth::Eight,
+        c2pa_reserve: None,
     }
 }
 
@@ -204,14 +218,10 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
     );
 }
 
-/// **Issue #588, through the real import.** With `media-avif-decode` an AVIF original is a
-/// decodable still. Where the host's AV1 decoder decodes it, it imports `Decoded`, with pixel
-/// dimensions, a placeholder and a JXL thumbnail. `rawshift-image` decodes AV1 only through a
-/// hardware decoder (visualcommons/rawshift#78), so on a host with none it imports
-/// `DeferredNoCodec`, and so it does on a VAAPI host, which decodes AV1 Profile 0 only and refuses
-/// this fixture (gamut writes 4:4:4, Profile 1); either way the original is kept and signed.
-/// The source AVIF comes from gamut's encoder because the suite commits no binary fixtures.
-#[cfg(all(feature = "media-avif-decode", feature = "media-linked-codecs"))]
+/// **Issue #588, through the real import.** An AVIF original imports `Decoded` on any host, with
+/// pixel dimensions, a placeholder and a JXL thumbnail. The source AVIF comes from gamut's encoder
+/// because the suite commits no binary fixtures.
+#[cfg(feature = "media-linked-codecs")]
 #[test]
 fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let lib = TempDir::new().unwrap();
@@ -232,10 +242,7 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
     assert_eq!(sidecar.content_type, "image/avif");
     assert!(sidecar.verify(ws.device_directory()));
-    if receipt.derivatives != DerivativeStatus::Decoded {
-        assert_eq!(receipt.derivatives, DerivativeStatus::DeferredNoCodec);
-        return;
-    }
+    assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
     let dimensions = sidecar.dimensions.as_ref().expect("pixel dimensions");
     assert_eq!((dimensions.width, dimensions.height), (512, 384));
     assert!(
@@ -292,7 +299,8 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
     let stem = receipt.asset_id.simple().to_string();
-    let thumb = dir.join(format!("{stem}.thumbnail.jxl"));
+    let (format, extension) = first_format();
+    let thumb = dir.join(format!("{stem}.thumbnail.{extension}"));
     let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
     assert!(thumb.is_file(), "thumbnail bytes at {}", thumb.display());
     assert!(bundle_path.is_file(), "a manifest bundle beside them");
@@ -300,9 +308,9 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     let bytes = fs::read(&thumb).unwrap();
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(&bundle_path).unwrap()).expect("the bundle decodes");
-    // One manifest per generated (tier, format) pair: the thumbnail JXL alone without
-    // `media-linked-codecs`, thumbnail and preview in JXL and AVIF with it. The thumbnail
-    // JXL is first either way.
+    // Without `media-linked-codecs`: the thumbnail AVIF, and the `original` sentinel for a
+    // preview this still already fits. With it: thumbnail and preview, each in JXL then AVIF.
+    // The thumbnail in the build's first format leads either way.
     assert_eq!(manifests.len(), encoded_pairs_per_large_still());
     let core = &manifests[0].core;
     assert_ne!(
@@ -317,13 +325,13 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     assert_eq!(core.source_asset_id, receipt.asset_id);
     assert_eq!(
         verify_derivative_format(&manifests[0]),
-        Ok(Some(DerivativeFormat::Jxl)),
-        "the persisted format is inside the closed set"
+        Ok(Some(format)),
+        "the persisted format is inside the closed set, and the one this build writes"
     );
 
-    // The bytes really are a 256 px JXL.
+    // The bytes really are a 256 px picture of that format.
     let decoded = capsule_core::media::RawshiftDecoder
-        .decode(&bytes, "jxl")
+        .decode(&bytes, extension)
         .expect("the persisted thumbnail decodes");
     assert_eq!((decoded.width(), decoded.height()), (256, 192));
 }
@@ -609,15 +617,16 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
             .expect("the bundle decodes");
     assert_eq!(manifests.len(), encoded_pairs_per_large_still());
     assert_eq!(manifests[0].core.source_asset_id, asset_id);
-    assert_eq!(
-        verify_derivative_format(&manifests[0]),
-        Ok(Some(DerivativeFormat::Jxl))
-    );
+    let (format, extension) = first_format();
+    assert_eq!(verify_derivative_format(&manifests[0]), Ok(Some(format)));
     assert_ne!(
         manifests[0].core.nonce_prefix,
         adopted.manifest.core.nonce_prefix
     );
-    assert!(dir.join(format!("{stem}.thumbnail.jxl")).is_file());
+    assert!(
+        dir.join(format!("{stem}.thumbnail.{extension}")).is_file(),
+        "a {format} thumbnail on disk"
+    );
 
     // The asset still verifies, its index row carries the dimensions, and a push bundle
     // carries the guest's ciphertext byte for byte plus derivatives whose re-derived

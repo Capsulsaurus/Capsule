@@ -6,12 +6,17 @@
 //! record both share, the accepted records follow it, and what this device did since is done
 //! again, in new records, on top of them.
 //!
+//! What this device signed under an epoch that closed before the server was sent it is made again the
+//! same way, on the record the server holds ([`Workspace::sign_unsent_again`]).
+//!
 //! [Merge rules — Register order]: https://docs/design/metadata/merge/#register-order
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
 use capsule_core::sidecar::Fork;
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
+use jiff::Timestamp;
+use uuid::Uuid;
 
 use super::provenance::Deletion;
 use super::sync_apply::{Adoption, RemoteAssetFacts, RemoteHead, SyncApplyOutcome, too_deep};
@@ -50,8 +55,104 @@ impl Workspace {
         if rebased.is_err() {
             tracing::warn!("rebase: a write failed; the held state stands");
             self.assets.insert(facts.asset_id, before);
+            return rebased;
         }
+        self.withdraw_replaced(&facts.asset_id, before.chain.records())?;
         rebased
+    }
+
+    /// Sign this device's records of `asset_id` past `server_head` again under the album's current
+    /// epoch, when one of them was signed under an epoch that closed since. A server takes nothing
+    /// below an album's newest epoch, and another device would hold it for the user, so what the
+    /// server was never sent goes to it as the author's word of today. The edits become one record,
+    /// and a delete or restore another. Answers how many records were signed.
+    ///
+    /// Nothing is signed for an asset this library no longer holds, a head its chain does not hold,
+    /// a record of another device or that replaces the original, or an album this device cannot
+    /// write to. The chain stands then.
+    ///
+    /// # Errors
+    ///
+    /// The failure of the signature or the write. The held chain stands then too.
+    #[tracing::instrument(skip(self))]
+    pub fn sign_unsent_again(&mut self, asset_id: &Uuid, server_head: Hash32) -> Result<usize> {
+        let Some(asset) = self.assets.get(asset_id) else {
+            return Ok(0);
+        };
+        let records = asset.chain.records();
+        let Some(position) = records
+            .iter()
+            .position(|record| record.record_hash() == server_head)
+        else {
+            return Ok(0);
+        };
+        let (kept, unsent) = records.split_at(position + 1);
+        let album = self.album(&asset.album_id)?;
+        let epoch = album.current_epoch;
+        if unsent
+            .iter()
+            .all(|record| record.manifest.core.amk_version.0 >= epoch)
+        {
+            return Ok(0);
+        }
+        if !self.are_own_edits(unsent) || album.write_tier_signer().is_err() {
+            tracing::warn!(
+                epoch,
+                "records of a closed epoch cannot be signed again here; they stand"
+            );
+            return Ok(0);
+        }
+        let chain = ProvenanceChain::of(kept.iter().cloned())
+            .map_err(|e| LifecycleError::Cbor(format!("chain: {e}")))?;
+        let edited = unsent
+            .iter()
+            .any(|record| record.manifest.core.action == Action::MetadataUpdate)
+            .then(|| asset.sidecar.sealed_after(chain.depth()));
+        // The server counts a delete's window from its receipt, so the delete asks for as long as it
+        // did, and not for what is left of it.
+        let window = unsent
+            .iter()
+            .rev()
+            .find_map(|record| record.manifest.core.retention_window());
+        let mut trashing = last_trashing(unsent);
+        if let Some((_, Some(deletion))) = &mut trashing
+            && let Some(until) = window.and_then(|w| Timestamp::now().checked_add(w).ok())
+        {
+            deletion.until = until.to_string();
+        }
+        let before = asset.clone();
+        if let Some(asset) = self.assets.get_mut(asset_id) {
+            asset.chain = chain;
+        }
+        match self.sign_on_head(asset_id, edited, trashing) {
+            Ok(signed) => {
+                tracing::info!(
+                    epoch,
+                    replaced = before.chain.records().len() - position - 1,
+                    signed,
+                    "records of a closed epoch signed again under the current one"
+                );
+                self.withdraw_replaced(asset_id, before.chain.records())?;
+                Ok(signed)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "signing again failed; the held chain stands");
+                self.assets.insert(*asset_id, before);
+                Err(error)
+            }
+        }
+    }
+
+    /// Whether every one of `records` is an edit, delete or restore this device signed.
+    fn are_own_edits(&self, records: &[ProvenanceRecord]) -> bool {
+        records.iter().all(|record| {
+            let core = &record.manifest.core;
+            core.created_by_device == self.account.device.device_id
+                && matches!(
+                    core.action,
+                    Action::MetadataUpdate | Action::Delete | Action::TrashRestore
+                )
+        })
     }
 
     /// Everything [`rebase_held`](Self::rebase_held) needs, checked and without a write; `None`
@@ -78,15 +179,7 @@ impl Workspace {
             return refused("the record names a prior this device does not hold");
         };
         let (kept, own) = records.split_at(shared);
-        let replaceable = own.iter().all(|r| {
-            let core = &r.manifest.core;
-            core.created_by_device == device
-                && matches!(
-                    core.action,
-                    Action::MetadataUpdate | Action::Delete | Action::TrashRestore
-                )
-        });
-        if !replaceable {
+        if !self.are_own_edits(own) {
             return refused("a held record it would replace is not an edit of this device");
         }
         let held_original = records.last().map(|r| r.manifest.core.ciphertext_hash);
@@ -122,18 +215,7 @@ impl Workspace {
         if too_deep(&sidecar, depth).is_some() {
             return refused("the accepted metadata is deeper than its record");
         }
-        let trashing = own
-            .iter()
-            .rev()
-            .map(|r| &r.manifest.core)
-            .find(|core| matches!(core.action, Action::Delete | Action::TrashRestore))
-            .map(|core| {
-                let deletion = core.retention_until.clone().map(|until| Deletion {
-                    until,
-                    departed: core.departed,
-                });
-                (core.action, deletion)
-            });
+        let trashing = last_trashing(own);
         Ok(Some(Accepted {
             fork: Fork {
                 shared: held.chain.depth_of(shared - 1).unwrap_or(0),
@@ -180,23 +262,7 @@ impl Workspace {
             asset.stack = membership.as_ref().map(StackPlacement::from_membership);
         }
 
-        let mut signed = 0u8;
-        if let Some(edited) = edited {
-            let next = self.next_state(&asset_id, Action::MetadataUpdate, None, move |s, _| {
-                *s = edited;
-            })?;
-            self.assets.insert(asset_id, next);
-            signed += 1;
-        }
-        if let Some((action, deletion)) = trashing
-            && asset_is_deleted(&self.assets[&asset_id]) != (action == Action::Delete)
-        {
-            let next = self.next_state(&asset_id, action, deletion, |_, _| {})?;
-            self.assets.insert(asset_id, next);
-            signed += 1;
-        }
-        // Every record in one write: a crash leaves the held chain, or this one whole.
-        self.commit_states(vec![self.assets[&asset_id].clone()])?;
+        let signed = self.sign_on_head(&asset_id, edited, trashing)?;
         tracing::info!(
             shared = fork.shared,
             accepted = fork.accepted,
@@ -208,6 +274,34 @@ impl Workspace {
         } else {
             Adoption::Advanced
         })
+    }
+
+    /// Sign the sidecar `edited` and then `trashing`, where it still changes anything, on the head
+    /// `asset_id` has now, and write the asset. Answers how many records that took.
+    fn sign_on_head(
+        &mut self,
+        asset_id: &Uuid,
+        edited: Option<SidecarV1>,
+        trashing: Option<(Action, Option<Deletion>)>,
+    ) -> Result<usize> {
+        let mut signed = 0;
+        if let Some(edited) = edited {
+            let next = self.next_state(asset_id, Action::MetadataUpdate, None, move |s, _| {
+                *s = edited;
+            })?;
+            self.assets.insert(*asset_id, next);
+            signed += 1;
+        }
+        if let Some((action, deletion)) = trashing
+            && asset_is_deleted(&self.assets[asset_id]) != (action == Action::Delete)
+        {
+            let next = self.next_state(asset_id, action, deletion, |_, _| {})?;
+            self.assets.insert(*asset_id, next);
+            signed += 1;
+        }
+        // Every record in one write: a crash leaves the held chain, or this one whole.
+        self.commit_states(vec![self.assets[asset_id].clone()])?;
+        Ok(signed)
     }
 
     /// [`adopt_remote_history`](Self::adopt_remote_history) of an asset held here whose chain the
@@ -264,5 +358,21 @@ impl Workspace {
     }
 }
 
+/// The last delete or restore in `records`.
+fn last_trashing(records: &[ProvenanceRecord]) -> Option<(Action, Option<Deletion>)> {
+    records
+        .iter()
+        .rev()
+        .map(|record| &record.manifest.core)
+        .find(|core| matches!(core.action, Action::Delete | Action::TrashRestore))
+        .map(|core| {
+            let deletion = core.retention_until.clone().map(|until| Deletion {
+                until,
+                departed: core.departed,
+            });
+            (core.action, deletion)
+        })
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-use std::fs;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
@@ -8,6 +7,10 @@ use capsule_core::import::scan::{ImportCandidate, ScanResult};
 use capsule_core::import::special::SpecialDirectoryStatus;
 use capsule_core::metadata::AssetType;
 use walkdir::WalkDir;
+
+use self::content_identifier::extract_content_identifier;
+
+mod content_identifier;
 
 /// Phase 1 — scan source directories and build a list of `ImportCandidate`s.
 ///
@@ -23,9 +26,12 @@ use walkdir::WalkDir;
 /// reports as a `SkipError` naming the path, so a run that could not see part of its source
 /// says so.
 ///
+/// A path that overlapping sources reach more than once is one file of the result.
+///
 /// Responsibilities:
 /// - Recursive walkdir traversal, skipping special directories (`.git`, DaVinci).
-/// - Live Photo pairing: HEIC with `content_identifier` XMP field + matching `.mov`.
+/// - Live Photo pairing: a HEIC and a `.mov` whose container metadata holds one content
+///   identifier (`content_identifier`, which bounds the read).
 /// - Filename-stem grouping for RAW/JPEG pairs (delegated to `group_by_stem`).
 /// - Standalone files for everything else.
 pub fn scan(
@@ -41,15 +47,15 @@ pub fn scan(
         collect_files(source, &mut all_files, &mut content_id_map, &mut mov_ci_map);
     }
 
+    // Overlapping sources list a path more than once, but it is one file.
+    let mut seen = HashSet::new();
+    all_files.retain(|path| seen.insert(path.clone()));
+
     // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
-    let mut live_photo_heics: Vec<PathBuf> = Vec::new();
-    let mut live_photo_movs: Vec<PathBuf> = Vec::new();
     let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();
 
     for (ci, heic) in &content_id_map {
         if let Some(mov) = mov_ci_map.get(ci) {
-            live_photo_heics.push(heic.clone());
-            live_photo_movs.push(mov.clone());
             live_photo_pairs.push(ImportCandidate {
                 source_paths: vec![heic.clone(), mov.clone()],
                 detected_type: AssetType::Photo,
@@ -65,10 +71,9 @@ pub fn scan(
     }
 
     // Remove paired files from the flat list before stem grouping
-    let paired: Vec<PathBuf> = live_photo_heics
+    let paired: HashSet<&PathBuf> = live_photo_pairs
         .iter()
-        .chain(live_photo_movs.iter())
-        .cloned()
+        .flat_map(|pair| &pair.source_paths)
         .collect();
     let remaining: Vec<PathBuf> = all_files
         .into_iter()
@@ -174,39 +179,6 @@ pub(crate) fn is_os_folder_metadata(path: &Path) -> bool {
         || name.starts_with("._")
         || name.eq_ignore_ascii_case("thumbs.db")
         || name.eq_ignore_ascii_case("desktop.ini")
-}
-
-/// Naive byte-scan for the Apple QuickTime content identifier.
-///
-/// Searches for the ASCII string `com.apple.quicktime.content.identifier`
-/// followed by a null-terminated or length-prefixed ASCII value in the file.
-/// Returns `None` if not found or unreadable.
-fn extract_content_identifier(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    let marker = b"com.apple.quicktime.content.identifier";
-
-    let pos = bytes.windows(marker.len()).position(|w| w == marker)?;
-
-    // Skip past the marker and a few bytes of framing (null + length byte etc.)
-    let after = &bytes[pos + marker.len()..];
-    // Skip up to 32 bytes of framing, looking for a printable ASCII identifier
-    for start in 0..32.min(after.len()) {
-        let ch = after[start];
-        // Identifiers are typically UUID strings (hex + hyphens, 36 bytes)
-        if ch.is_ascii_alphanumeric() || ch == b'-' {
-            let end = after[start..]
-                .iter()
-                .position(|&b| !b.is_ascii_alphanumeric() && b != b'-')
-                .unwrap_or(after.len() - start)
-                + start;
-            let candidate = std::str::from_utf8(&after[start..end]).ok()?;
-            if candidate.len() >= 8 {
-                return Some(candidate.to_string());
-            }
-        }
-    }
-
-    None
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

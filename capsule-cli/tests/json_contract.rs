@@ -137,8 +137,15 @@
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 8 with the same document when one could not be put there.
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `album_move_json_says_that_a_photo_went_to_the_trash_and_what_with_it` — exit 0, one JSON
+//!   document with the status `trashed`, the entry the album had, and the fields it does not say.
 //! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
 //!   names both members and changes neither, and the run then changes both.
+//! - `trash_json_lists_restores_and_empties_without_a_server` — exit 0, one JSON document for each
+//!   of `list`, `restore` and `empty`, with no account signed in; exit 2 and an empty stdout when
+//!   `empty` would have to ask and nobody is there.
+//! - `trash_json_names_an_asset_whose_files_cannot_be_read` — `list` exits 0 with no size for it;
+//!   `empty` exits 8 with its document and deletes nothing of it.
 //! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
 //!   `block`, `unblock` and `blocks` alike. What they do is `e2e_case_26`'s to cover.
 //! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
@@ -1341,6 +1348,68 @@ fn album_move_and_default_json_report_where_photos_are_and_go() {
     assert_eq!(listed[0]["album_id"], album.as_str());
 }
 
+/// With no change waiting the list is empty, and admitting a photo is a usage error that needs no
+/// session.
+#[test]
+fn album_late_json_lists_what_waits_and_refuses_a_photo_with_nothing_late() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let listed = run_json(&scratch, &["album", "late"]);
+    assert_eq!(listed["late"], serde_json::json!([]));
+    let library = scratch.library();
+    let args = [
+        "album",
+        "late",
+        "--admit",
+        &asset,
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let refused = spawn(&scratch, &args, "off");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let last: Value = serde_json::from_str(stderr.lines().last().expect("a line")).expect("JSON");
+    assert_eq!(last["error"]["kind"], "usage");
+}
+
+/// A move to an album that has the photo from elsewhere is told apart from one that changed
+/// nothing, and names what was written on the photo that went to the trash and is not in the album.
+#[test]
+fn album_move_json_says_that_a_photo_went_to_the_trash_and_what_with_it() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let (family, held) = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let family = ws.create_album("Family").expect("an album");
+        let file = scratch.0.join("source/photo-0.jpg");
+        let held = ws.import_asset(family, &file).expect("import it again");
+        let id = asset.parse().expect("an id");
+        ws.set_caption(&id, "Lake").expect("a caption");
+        ws.tag_add(&id, "water").expect("a label");
+        ws.set_rating(&id, 4).expect("a rating");
+        (family.to_string(), held.to_string())
+    };
+    let relocate = ["album", "move", "--album", &family, "--asset", &asset];
+    assert_eq!(
+        run_json(&scratch, &relocate)["assets"],
+        serde_json::json!([{
+            "asset_id": asset,
+            "status": "trashed",
+            "entry": held,
+            "not_taken": ["caption", "labels", "rating"],
+        }])
+    );
+    let again = run_json(&scratch, &relocate);
+    assert_eq!(again["assets"][0]["status"], "already_there");
+    assert_eq!(again["assets"][0]["entry"], held.as_str());
+}
+
 /// A file imported twice is listed with both its copies, and keeping one leaves it in both albums.
 #[test]
 fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
@@ -1419,6 +1488,120 @@ fn stack_json_changes_every_member_and_shows_it_first() {
     assert_eq!(listed(&scratch), 0);
     run_json(&scratch, &["stack", "restore", "--asset", &first]);
     assert_eq!(listed(&scratch), 1);
+}
+
+/// The trash of a library that no account is signed in for: listed with sizes, restored from, and
+/// emptied, with no server to ask.
+#[test]
+fn trash_json_lists_restores_and_empties_without_a_server() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let assets: Vec<String> = {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        ws.asset_ids().iter().map(ToString::to_string).collect()
+    };
+    let listed = |scratch: &Scratch| run_json(scratch, &["trash", "list"]);
+    let empty = listed(&scratch);
+    assert_eq!(empty["bytes"], 0);
+    assert_eq!(empty["assets"], serde_json::json!([]));
+
+    let both = ["--asset", &assets[0], "--asset", &assets[1]];
+    run_json(&scratch, &[&["stack", "trash"][..], &both].concat());
+    let trash = listed(&scratch);
+    let entries = trash["assets"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert!(entry["bytes"].as_u64().unwrap() > 0);
+        assert_eq!(entry["restorable"], true);
+        assert_eq!(entry["newer_version"], false);
+        assert!(entry["retention_until"].is_string());
+        assert!(entry["original_filename"].is_string());
+    }
+
+    let restored = run_json(&scratch, &["trash", "restore", "--asset", &assets[0]]);
+    assert_eq!(restored["local"], 1);
+    assert_eq!(restored["outcomes"][0]["status"], "local");
+    let left = listed(&scratch);
+    assert_eq!(left["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(left["assets"][0]["asset_id"], assets[1].as_str());
+
+    // Nobody can be asked here, so without --yes nothing is deleted.
+    let library = scratch.library();
+    let run_empty = |flags: &[&str]| {
+        let base = ["trash", "empty", "--library", path(&library)];
+        let args = [&base[..], &["--passphrase-stdin"], flags].concat();
+        spawn(&scratch, &args, "off")
+    };
+    let refused = run_empty(&["--json"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    let planned = run_json(&scratch, &["trash", "empty", "--dry-run"]);
+    assert_eq!(planned["applied"], false);
+    assert_eq!(planned["count"], 1);
+    assert_eq!(planned["bytes"], left["bytes"]);
+    assert_eq!(planned["assets"][0]["outcome"], "planned");
+    assert_eq!(listed(&scratch), left);
+    let told = run_empty(&["--dry-run"]);
+    let told = String::from_utf8_lossy(&told.stdout).into_owned();
+    assert!(told.contains("1 asset would be deleted for good"), "{told}");
+    assert!(
+        told.contains("snapshot") && told.contains("cloned"),
+        "{told}"
+    );
+
+    let done = run_json(&scratch, &["trash", "empty", "--yes"]);
+    assert_eq!(done["applied"], true);
+    assert_eq!((&done["count"], &done["failed"]), (&1.into(), &0.into()));
+    assert_eq!(done["bytes"], planned["bytes"]);
+    assert_eq!(done["assets"][0]["outcome"], "purged");
+    assert_eq!(done["assets"][0]["asset_id"], assets[1].as_str());
+    assert_eq!(listed(&scratch), empty);
+    assert_eq!(only_asset(&scratch), assets[0]);
+    let again = run_json(&scratch, &["trash", "empty"]);
+    assert_eq!(
+        (&again["applied"], &again["count"]),
+        (&false.into(), &0.into())
+    );
+}
+
+#[test]
+fn trash_json_names_an_asset_whose_files_cannot_be_read() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    run_json(&scratch, &["stack", "trash", "--asset", &asset]);
+    let library = scratch.library();
+    let original = {
+        let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        ws.original_path(&asset.parse().expect("an id"))
+            .expect("its original")
+    };
+    // A file in the place of the directory cannot be listed, whoever runs the test.
+    let derivatives = original.with_file_name("derivatives");
+    if derivatives.exists() {
+        std::fs::remove_dir_all(&derivatives).expect("remove the derivatives");
+    }
+    std::fs::write(&derivatives, b"").expect("block the directory");
+
+    let listed = run_json(&scratch, &["trash", "list"]);
+    assert_eq!(listed["assets"][0]["asset_id"], asset.as_str());
+    assert!(listed["assets"][0]["bytes"].is_null());
+    assert!(listed["assets"][0]["error"].is_string());
+
+    let args = ["trash", "empty", "--yes", "--library", path(&library)];
+    let args = [&args[..], &["--passphrase-stdin", "--json"]].concat();
+    let out = spawn(&scratch, &args, "off");
+    assert_eq!(out.status.code(), Some(8));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(
+        (&report["count"], &report["failed"]),
+        (&0.into(), &1.into())
+    );
+    assert_eq!(report["assets"][0]["asset_id"], asset.as_str());
+    assert_eq!(report["assets"][0]["outcome"], "failed");
+    assert!(report["assets"][0]["error"].is_string());
+    assert!(original.is_file(), "nothing of it went");
 }
 
 #[test]

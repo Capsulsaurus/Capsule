@@ -19,6 +19,7 @@ status: 0
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
+      "not_taken": [],
       "path": "[SCRATCH]/source/clip.mp4",
       "status": "imported"
     },
@@ -27,6 +28,7 @@ status: 0
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
+      "not_taken": [],
       "path": "[SCRATCH]/source/empty",
       "status": "imported"
     },
@@ -35,6 +37,7 @@ status: 0
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
+      "not_taken": [],
       "path": "[SCRATCH]/source/iphone.heic",
       "status": "imported"
     },
@@ -43,6 +46,7 @@ status: 0
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
+      "not_taken": [],
       "path": "[SCRATCH]/source/scan.pdf",
       "status": "imported"
     }
@@ -50,6 +54,8 @@ status: 0
   "planned": 4,
   "planned_bytes": 65,
   "schema": 1,
-  "sidecars_without_pair": 0
+  "sidecars_without_pair": 0,
+  "text_not_taken": 0,
+  "xmp_not_read": 0
 }
 --- stderr ---

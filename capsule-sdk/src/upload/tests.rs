@@ -15,6 +15,7 @@
 //! disk) — lives in that crate's `tests/sdk_client.rs`, which dev-depends on
 //! `capsule-sdk`.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -2260,6 +2261,87 @@ async fn a_finalization_that_failed_for_now_is_tried_again() {
     }
 }
 
+/// **No wait is silent.** A server with a full disk puts off the create, a chunk, a `HEAD` and the
+/// finalization, then has room again. Each wait is published once as it begins, with the answer
+/// behind it, and the blob lands.
+#[tokio::test(start_paused = true)]
+async fn every_wait_for_the_server_is_published_once() {
+    let full = |retry_after: &str| {
+        MockResponse::api_error(
+            507,
+            "Insufficient Storage",
+            error_codes::UPLOAD_STORAGE_FULL,
+            "no space left",
+        )
+        .header("Retry-After", retry_after)
+    };
+    let seen: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+    let server = MockServer::start(move |req: &MockRequest| {
+        let nth = {
+            let mut seen = seen.lock().unwrap();
+            let count = seen.entry(req.method.clone()).or_default();
+            *count += 1;
+            *count
+        };
+        match (req.method.as_str(), nth) {
+            ("POST", 1) => full("45"),
+            ("POST", _) => created("sess-full", CHUNK_SIZE_256KB),
+            ("PATCH", 1) => full("300"),
+            ("PATCH", _) => MockResponse::new(204, "No Content")
+                .header("X-Capsule-Offset", "8192")
+                .header("X-Capsule-Upload-Status", "waiting_for_processing"),
+            ("HEAD", 1) => MockResponse::new(503, "Busy").header("Retry-After", "2"),
+            ("HEAD", 2) => MockResponse::new(200, "OK")
+                .header("X-Capsule-Offset", "0")
+                .header("X-Capsule-Content-Length", "8192")
+                .header("X-Capsule-Upload-Status", "uploading"),
+            ("HEAD", 3) => {
+                head_at_size("failed_processing", Some(error_codes::UPLOAD_STORAGE_FULL))
+            }
+            ("HEAD", _) => head_at_size("completed", None),
+            other => panic!("unexpected {other:?}"),
+        }
+    })
+    .await;
+    let events = TransferEvents::channel(256);
+    let mut subscriber = events.subscribe().unwrap();
+
+    let request = request(8192);
+    let outcome = server
+        .client()
+        .with_events(events)
+        .upload(&request, &vec![2u8; 8192])
+        .await
+        .expect("the server has room again");
+    assert!(matches!(outcome, UploadOutcome::Completed { .. }));
+
+    let mut waits = Vec::new();
+    while let Ok(event) = subscriber.try_recv() {
+        if let TransferEvent::ServerWaiting {
+            blob,
+            status,
+            code,
+            wait_ms,
+        } = event
+        {
+            assert_eq!(blob.as_ref(), Some(&request.hash));
+            waits.push((status, code, wait_ms));
+        }
+    }
+    let code = Some(error_codes::UPLOAD_STORAGE_FULL.to_owned());
+    assert_eq!(
+        waits[..3],
+        [
+            (507, code.clone(), 45_000),
+            (507, code.clone(), 300_000),
+            (503, None, 2_000),
+        ]
+    );
+    // The finalization names no wait, so the client's own backoff sets it.
+    assert_eq!(waits.len(), 4, "{waits:?}");
+    assert_eq!((waits[3].0, &waits[3].1), (200, &code));
+}
+
 /// A server that never recovers ends the transfer with its own code, inside the budget.
 #[tokio::test]
 async fn a_server_that_keeps_failing_to_store_ends_the_transfer() {
@@ -3699,6 +3781,99 @@ async fn ranges_refused_together_share_one_wait() {
     assert_eq!(methods[..5], ["POST", "PATCH", "PATCH", "PATCH", "PATCH"]);
     assert_eq!(methods[5], "HEAD", "one wait, then one HEAD: {methods:?}");
     assert_eq!(methods[6..10], ["PATCH"; 4], "{methods:?}");
+}
+
+/// The waits for the server that `subscriber` was told of: status, code and milliseconds.
+fn told_waits(
+    subscriber: &mut tokio::sync::broadcast::Receiver<TransferEvent>,
+) -> Vec<(u16, Option<String>, u64)> {
+    std::iter::from_fn(|| subscriber.try_recv().ok())
+        .filter_map(|event| match event {
+            TransferEvent::ServerWaiting {
+                status,
+                code,
+                wait_ms,
+                ..
+            } => Some((status, code, wait_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// R10: a wait that several ranges share is published once, as it begins, with the answer that
+/// asked for the longest and at the length it has. A connection lost first waits as well, and
+/// neither hides the full disk behind it nor sets the time told.
+#[tokio::test]
+async fn a_wait_ranges_share_is_published_at_its_full_length() {
+    let full = |seconds: &'static str| {
+        MockResponse::api_error(
+            507,
+            "Insufficient Storage",
+            error_codes::UPLOAD_STORAGE_FULL,
+            "no space left",
+        )
+        .header("Retry-After", seconds)
+    };
+    for first in [MockResponse::drop_connection(), full("1")] {
+        let size = 2 * C;
+        let grid = Grid::new(
+            size,
+            "chunk=262144, ranges=2",
+            Duration::ZERO,
+            Box::new(move |n, _, _| match n {
+                1 => Some(first.clone()),
+                2 => Some(full("2").after(Duration::from_millis(300))),
+                _ => None,
+            }),
+        );
+        let server = grid_server(&grid).await;
+        let events = TransferEvents::channel(256);
+        let mut subscriber = events.subscribe().unwrap();
+        server
+            .client()
+            .with_ranges_window(2)
+            .with_events(events)
+            .upload(&request(size), &vec![6u8; size as usize])
+            .await
+            .expect("the server has room again");
+
+        let code = Some(error_codes::UPLOAD_STORAGE_FULL.to_owned());
+        assert_eq!(told_waits(&mut subscriber), [(507, code, 2_000)]);
+    }
+}
+
+/// R10: a refusal of one range that names a wait is published like any other.
+#[tokio::test(start_paused = true)]
+async fn the_wait_a_refused_range_names_is_published() {
+    for code in [
+        error_codes::UPLOAD_RANGE_CONFLICT,
+        error_codes::UPLOAD_TOO_FRAGMENTED,
+        error_codes::UPLOAD_TOO_MANY_IN_FLIGHT,
+    ] {
+        let grid = Grid::new(
+            C,
+            "chunk=262144, ranges=1",
+            Duration::ZERO,
+            Box::new(move |n, _, _| {
+                (n == 1).then(|| {
+                    MockResponse::api_error(409, "Conflict", code, "refused")
+                        .header("Retry-After", "20")
+                })
+            }),
+        );
+        let server = grid_server(&grid).await;
+        let events = TransferEvents::channel(256);
+        let mut subscriber = events.subscribe().unwrap();
+        server
+            .client()
+            .with_events(events)
+            .upload(&request(C), &vec![7u8; C as usize])
+            .await
+            .expect("the range is taken the second time");
+
+        let told = told_waits(&mut subscriber);
+        assert_eq!(told, [(409, Some(code.to_owned()), 20_000)]);
+    }
 }
 
 /// **`too_many_in_flight`**: the client waits, then narrows its window to the ranges it still

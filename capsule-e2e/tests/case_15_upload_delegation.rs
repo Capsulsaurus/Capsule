@@ -200,7 +200,7 @@ async fn e2e_case_15_a_delegate_uploads_a_sealed_bundle_and_the_origin_releases_
     let before = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -267,7 +267,7 @@ async fn e2e_case_15_a_delegate_uploads_a_sealed_bundle_and_the_origin_releases_
     let after = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -344,7 +344,7 @@ async fn delete_after_hand_off(edit_first: bool) {
     let held = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -363,7 +363,7 @@ async fn delete_after_hand_off(edit_first: bool) {
     let again = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -403,7 +403,7 @@ async fn delete_after_hand_off(edit_first: bool) {
     let released = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -435,7 +435,7 @@ async fn delete_after_hand_off(edit_first: bool) {
     let after = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -528,7 +528,7 @@ async fn e2e_case_15_peer_delegate_hands_off_over_the_lan_channel_to_peer_accept
     let after = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -714,7 +714,7 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
     let due = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,
@@ -775,7 +775,7 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
     let released = peer::status(
         &remote,
         &cli_a.store,
-        &a.workspace,
+        &mut a.workspace,
         &cli_a.state,
         &cli_a.versions,
         &clock,

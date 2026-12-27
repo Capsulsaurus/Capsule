@@ -1014,6 +1014,99 @@ fn exports_below_one_source_keep_their_own_records_and_albums() {
     }
 }
 
+/// A folder of the user's own that is called `Takeout`, or like one of Google's, is not the export's:
+/// the photo in one part has its record in the other, whichever folder is named as the source.
+#[test]
+fn a_folder_named_as_the_exporters_own_above_the_parts_is_not_the_root() {
+    let [image, json] = theirs("me", "Trip", "a.jpg");
+    let bare = |(path, bytes): &ExportFile| (path.replacen("Takeout/", "", 1), bytes.clone());
+    for (above, parts) in [
+        ("Downloads", [bare(&image), bare(&json)]),
+        ("Takeout", [bare(&image), bare(&json)]),
+        ("Takeout/older/Takeout", [bare(&image), bare(&json)]),
+        ("Takeout", [image.clone(), json.clone()]),
+        ("Google Drive", [image.clone(), json.clone()]),
+        ("Google Drive", [bare(&image), bare(&json)]),
+        ("Google Drive/Takeout", [bare(&image), bare(&json)]),
+        ("Google Drive/Takeout", [image.clone(), json.clone()]),
+        ("Takeout/Google Drive", [bare(&image), bare(&json)]),
+        ("Takeout/Google Drive", [image.clone(), json.clone()]),
+        ("Google Backup", [bare(&image), bare(&json)]),
+        ("Takeout/Google Backup", [image.clone(), json.clone()]),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let above = tmp.path().join(above);
+        for (part, file) in ["part1", "part2"].iter().zip(parts) {
+            tree(&above.join(part), &[file]);
+        }
+        let apart = vec![above.join("part1"), above.join("part2")];
+        for roots in [vec![above.clone()], vec![tmp.path().to_path_buf()], apart] {
+            let (captions, notes) = captions(&roots);
+            let caption = captions["me/Trip/a.jpg"].as_deref();
+            assert_eq!(caption, Some("me/Trip/a.jpg"), "{roots:?}");
+            assert_eq!(notes, [], "{roots:?}");
+        }
+    }
+}
+
+/// `Google Drive` is not the folder of the photos, and the export in it is found from above.
+#[test]
+fn an_export_in_a_google_drive_folder_keeps_its_records() {
+    let tmp = TempDir::new().unwrap();
+    let drive = tmp.path().join("Google Drive");
+    let [image, json] = theirs("me", "Trip", "a.jpg");
+    // Unpacked beside each other, which only the `Takeout` folders show.
+    tree(&drive, &[image]);
+    let second = json.0.replacen("Takeout", "Takeout 2", 1);
+    tree(&drive, &[(second, json.1)]);
+    for root in [tmp.path(), &drive] {
+        let mut layout = Layout::default();
+        let folder = drive.join("Takeout/Google Photos/Trip");
+        let folder = layout.folder(root, &folder);
+        assert_eq!(layout.of(folder).path, Path::new("Google Photos/Trip"));
+        let (captions, notes) = captions(&[root.to_path_buf()]);
+        assert_eq!(captions["me/Trip/a.jpg"].as_deref(), Some("me/Trip/a.jpg"));
+        assert_eq!(notes, []);
+    }
+}
+
+/// An album of the user's that is called like one of the exporter's folders is an album, whichever
+/// folder is named as the source.
+#[test]
+fn an_album_named_as_the_exporters_own_is_not_the_root() {
+    for export in ["Takeout/Google Photos", "part1/Google Photos"] {
+        for album in ["Google Trip", "Google Drive", "Takeout", "Takeout 2"] {
+            let photos = Path::new("/exports").join(export);
+            let folder = photos.join(album);
+            for source in [Path::new("/exports"), &photos, &folder] {
+                let mut layout = Layout::default();
+                let at = layout.folder(source, &folder);
+                let path = Path::new("Google Photos").join(album);
+                assert_eq!(layout.of(at).path, path, "{folder:?} in {source:?}");
+            }
+        }
+    }
+}
+
+/// The limit of rule A3: two people's exports that contradict each other nowhere are taken for parts
+/// of one, so a photo without a record takes the record the other has for that name, unreported. The
+/// migration guide says so, and to import them apart.
+#[test]
+fn exports_that_contradict_each_other_nowhere_are_read_as_one() {
+    let tmp = TempDir::new().unwrap();
+    let anna = theirs("anna", "Trip", "IMG_0001.jpg");
+    let ben = theirs("ben", "Trip", "IMG_0001.jpg");
+    tree(&tmp.path().join("anna"), &anna[..1]);
+    tree(&tmp.path().join("ben"), &ben[1..]);
+    let (taken, notes) = captions(&[tmp.path().to_path_buf()]);
+    let caption = taken["anna/Trip/IMG_0001.jpg"].as_deref();
+    assert_eq!(caption, Some("ben/Trip/IMG_0001.jpg"));
+    assert_eq!(notes, []);
+
+    let (apart, _) = captions(&[tmp.path().join("anna")]);
+    assert_eq!(apart["anna/Trip/IMG_0001.jpg"], None);
+}
+
 #[test]
 fn a_source_named_twice_or_within_another_is_read_once() {
     let tmp = TempDir::new().unwrap();
@@ -1026,21 +1119,93 @@ fn a_source_named_twice_or_within_another_is_read_once() {
 }
 
 #[test]
-fn a_part_downloaded_twice_gives_both_copies_their_record() {
-    let tmp = TempDir::new().unwrap();
+fn a_part_there_twice_gives_each_photo_once() {
+    use capsule_core::crypto::primitives::Argon2Params;
+
+    use crate::import::execute;
+    use crate::import::executor_cancellation::CancellationToken;
+    use crate::import::planner::{ImportConfig, plan};
+    use crate::import::progress::ImportOutcome;
+    use crate::lifecycle::Workspace;
+
     let [image, json] = theirs("me", "2021", "a.jpg");
-    let zip = |name: &str| tmp.path().join(name);
-    zip_part(&zip("takeout-20260101T000000Z-001.zip"), &[&image]);
-    zip_part(&zip("takeout-20260101T000000Z-001 (1).zip"), &[&image]);
-    zip_part(&zip("takeout-20260101T000000Z-002.zip"), &[&json]);
+    let edited = photo("2021", "a-edited.jpg");
+    let part = "takeout-20260101T000000Z-001";
+    let downloaded_again = |root: &Path| {
+        zip_part(&root.join(format!("{part} (1).zip")), &[&image, &edited]);
+    };
+    let extracted_beside = |root: &Path| tree(&root.join(part), &[image.clone(), edited.clone()]);
+    let layouts: [&dyn Fn(&Path); 2] = [&downloaded_again, &extracted_beside];
+    for lay_again in layouts {
+        let src = TempDir::new().unwrap();
+        zip_part(
+            &src.path().join(format!("{part}.zip")),
+            &[&image, &edited, &json],
+        );
+        lay_again(src.path());
+        let extracted = TakeoutAdapter::new()
+            .extract(&[src.path().to_path_buf()])
+            .unwrap();
+        let [entry] = extracted.entries.as_slice() else {
+            panic!("{:?}", extracted.entries);
+        };
+        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
+        assert_eq!(entry.candidate.members.len(), 2, "original and edited");
+        let kept = &entry.candidate.source_paths;
+        assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
+        for (path, note) in &extracted.notes {
+            assert!(
+                matches!(note, ScanNote::CopyOf(of) if kept.contains(of) && !kept.contains(path)),
+                "{note:?}"
+            );
+        }
+
+        let lib = TempDir::new().unwrap();
+        let params = Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", params).unwrap();
+        let default = ws.default_album_id();
+        ws.create_album_with_id(default, "Imports").unwrap();
+        let config = ImportConfig::default();
+        let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+        let cancel = CancellationToken::new();
+        let done = execute(&planned, &mut ws, &config, |_| {}, &cancel).unwrap();
+        assert_eq!(done.imported_count(), 2, "one asset for each file");
+        assert_eq!(done.duplicate_count(), 2);
+        let copies = done.outcomes.iter();
+        let copies = copies.filter(|(_, of)| matches!(of, ImportOutcome::CopySkipped { .. }));
+        assert_eq!(copies.count(), 2, "and the others are reported");
+    }
+}
+
+/// A copy that was damaged on the way is not the photo, however late the first other byte is.
+#[test]
+fn a_copy_that_differs_in_one_late_byte_stays_a_photo_of_its_own() {
+    let tmp = TempDir::new().unwrap();
+    let (path, _) = photo("2021", "a.jpg");
+    let whole = vec![7_u8; 3 << 20];
+    let mut damaged = whole.clone();
+    *damaged.last_mut().unwrap() = 8;
+    let part = |name: &str| {
+        tmp.path()
+            .join(format!("takeout-20260101T000000Z-001{name}.zip"))
+    };
+    for (name, bytes) in [
+        ("", &whole),
+        (" (1)", &damaged),
+        (" (2)", &damaged),
+        (" (3)", &whole),
+    ] {
+        zip_part(&part(name), &[&(path.clone(), bytes.clone())]);
+    }
     let extracted = TakeoutAdapter::new()
         .extract(&[tmp.path().to_path_buf()])
         .unwrap();
-    assert_eq!(extracted.entries.len(), 2);
-    for entry in &extracted.entries {
-        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
-    }
-    assert_eq!(extracted.notes, []);
+    assert_eq!(extracted.entries.len(), 2, "one for each content");
+    assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
 }
 
 /// A photo whose own record is missing takes none that only looks like it.

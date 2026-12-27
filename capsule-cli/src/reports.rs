@@ -70,6 +70,12 @@ impl Report for import_report::ImportReport {
     }
 }
 
+impl Report for remote::MoveReleaseSummary {
+    fn shortfall(&self) -> Option<Failure> {
+        failed_parts(self.kept, remote::kept_sources_line)
+    }
+}
+
 impl Report for import_stream::StreamImportReport {
     fn shortfall(&self) -> Option<Failure> {
         self.failed_run_reason().map(Failure::partial)

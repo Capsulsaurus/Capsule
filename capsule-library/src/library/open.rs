@@ -4,6 +4,7 @@ use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 
 use crate::db::{DatabaseDriver, MigrationError};
 use crate::library::error::LibraryError;
+use crate::library::filesystem::Filesystem;
 use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
 use crate::library::scrub::{scrub_import_staging, startup_scrub};
@@ -12,13 +13,18 @@ use crate::sidecar_io::{read_library_config, read_library_version, write_library
 /// Open an existing Capsule library at `root`.
 ///
 /// Validates the version file, acquires the lock, runs a startup scrub if
-/// needed, and updates `last_opened_at`.
+/// needed, and updates `last_opened_at`. A library on a network filesystem is opened with a
+/// warning in the log.
 pub fn open_library(root: &Path) -> Result<Library, LibraryError> {
-    open_library_at(root, now_secs())
+    open_library_at(root, now_secs(), &Filesystem::of(root))
 }
 
-/// [`open_library`] at `now`, in Unix seconds.
-fn open_library_at(root: &Path, now: i64) -> Result<Library, LibraryError> {
+/// [`open_library`] at `now`, in Unix seconds, on `filesystem`.
+fn open_library_at(
+    root: &Path,
+    now: i64,
+    filesystem: &Filesystem,
+) -> Result<Library, LibraryError> {
     // 1. Read and validate version.
     let version_path = root.join(".library/version.cbor");
     let version = read_library_version(&version_path)
@@ -29,6 +35,17 @@ fn open_library_at(root: &Path, now: i64) -> Result<Library, LibraryError> {
             found: version.version,
             expected: CURRENT_LIBRARY_VERSION,
         });
+    }
+
+    // Before the lock, whose failure this can explain.
+    if let Filesystem::Network(kind) = filesystem {
+        tracing::warn!(
+            root = %root.display(),
+            kind,
+            "this library is on a network filesystem, which does not reliably keep the file locks, \
+             atomic renames and flushes it depends on: open it from one computer at a time, and \
+             move it to a local disk"
+        );
     }
 
     // 2. Acquire lock. Every failure below drops it, which releases it.

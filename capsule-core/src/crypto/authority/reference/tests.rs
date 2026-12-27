@@ -147,7 +147,7 @@ fn tampered_ledger_is_rejected_on_reload() {
     assert!(ReferenceAuthority::from_ledger(&ledger, &BTreeSet::from([1])).is_none());
 }
 
-/// The admin key signs what the epoch before admitted, and the ledger carries the creates beside
+/// The admin key signs what the epoch before admitted, and the ledger carries the records beside
 /// it. Neither can be changed, and neither travels without the other being checked.
 #[test]
 fn a_ledger_carries_what_each_epoch_admitted() {
@@ -159,9 +159,9 @@ fn a_ledger_carries_what_each_epoch_admitted() {
         &w1.verifying_key(),
         true,
     );
-    auth.record_creates([create(1), create(2)]);
+    auth.record_admitted([create(1), create(2)]);
     auth.attest_epoch(&admin, AmkVersion(2), &w2.verifying_key(), true);
-    auth.record_creates([create(3)]);
+    auth.record_admitted([create(3)]);
 
     let held = BTreeSet::from([1, 2]);
     let ledger = auth.to_ledger();
@@ -177,18 +177,55 @@ fn a_ledger_carries_what_each_epoch_admitted() {
     assert_eq!(judge(&ledger, 4), Some(Admission::Late));
 
     let mut without = ledger.clone();
-    without.creates.clear();
+    without.records.clear();
     assert_eq!(judge(&without, 4), Some(Admission::Unknown));
 
     let mut more = ledger.clone();
-    more.creates
+    more.records
         .get_mut(&1)
         .unwrap()
         .insert(create(4).0, create(4).1);
     assert_eq!(judge(&more, 4), None);
     let mut closed_otherwise = more;
-    closed_otherwise.entries[1].closes = Some(closed_otherwise.creates[&1].closing());
+    closed_otherwise.entries[1].closes = Some(closed_otherwise.records[&1].closing());
     assert_eq!(judge(&closed_otherwise, 4), None);
+}
+
+/// The late records of the open epoch count against the budget before any closed epoch's set. They
+/// are kept whole or not at all, and when they alone take more they cost no closed epoch its set.
+#[test]
+fn trimming_counts_the_open_epochs_late_records_first() {
+    let (album, admin, w1, w2) = setup();
+    let record = |n: u8| (Uuid::from_u128(n.into()), Hash32::from_bytes([n; 32]));
+    let trimmed = |open: std::ops::Range<u8>, budget: &dyn Fn(usize, usize) -> usize| {
+        let mut auth = ReferenceAuthority::new(album, admin.verifying_key());
+        for epoch in 1..=3 {
+            let key = if epoch % 2 == 0 { &w2 } else { &w1 };
+            auth.attest_epoch(&admin, AmkVersion(epoch), &key.verifying_key(), true);
+            if epoch < 3 {
+                auth.record_admitted([record(u8::try_from(epoch).unwrap())]);
+            }
+        }
+        auth.record_admitted(open.map(record));
+        let mut ledger = auth.to_ledger();
+        assert_eq!(
+            ledger.records[&1].encoded_len(),
+            ledger.records[&2].encoded_len()
+        );
+        let budget = budget(ledger.open.encoded_len(), ledger.records[&1].encoded_len());
+        ledger.trim_records(budget);
+        let epochs: Vec<u32> = ledger.records.keys().copied().collect();
+        (ledger.open.len(), epochs)
+    };
+    let all = trimmed(10..13, &|open, set| open + 2 * set);
+    assert_eq!(all, (3, vec![1, 2]));
+    let oldest_out = trimmed(10..13, &|open, set| open + 2 * set - 1);
+    assert_eq!(oldest_out, (3, vec![2]), "the open records count first");
+    let only_open = trimmed(10..13, &|open, _| open);
+    assert_eq!(only_open, (3, vec![]));
+    // What three late records take is room for both closed sets.
+    let open_out = trimmed(10..13, &|open, _| open - 1);
+    assert_eq!(open_out, (0, vec![1, 2]), "dropped whole");
 }
 
 proptest! {

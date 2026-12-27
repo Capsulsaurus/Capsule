@@ -120,3 +120,18 @@ async fn a_malformed_id_or_expiry_is_refused_before_any_session_is_needed() {
     );
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
+
+#[test]
+fn a_printed_link_keeps_its_secret_out_of_debug_and_in_the_document() {
+    let issued = IssuedDropLink {
+        opaque_id: "a5".repeat(16),
+        url: "https://capsule.example/u/a5#v1.the-secret".to_owned(),
+        passphrase_protected: true,
+        limits: LinkCaps::default(),
+    };
+    let printed = format!("{issued:?}");
+    assert!(!printed.contains("the-secret"), "{printed}");
+    assert!(printed.contains(&issued.opaque_id), "{printed}");
+    let document = serde_json::to_value(&issued).expect("a document");
+    assert_eq!(document["url"], issued.url);
+}

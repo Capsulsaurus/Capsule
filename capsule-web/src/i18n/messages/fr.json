@@ -2123,7 +2123,7 @@
   "error.upload.malformed_request": "La demande de téléversement est mal formée.",
   "error.upload.missing_checksum": "La demande de téléversement était dépourvue de sa somme de contrôle d'intégrité.",
   "error.upload.missing_offset": "La demande de téléversement était dépourvue de son marqueur de position.",
-  "error.upload.nonce_reused": "Cet élément a déjà utilisé cette valeur de chiffrement, le fichier n'a donc pas été accepté. Il doit être chiffré à nouveau.",
+  "error.upload.nonce_reused": "Cette version de l'élément répète une valeur de chiffrement que l'élément a déjà utilisée, elle n'a donc pas été acceptée. La version sur le serveur n'a pas changé, et celle-ci reste sur votre appareil.",
   "error.upload.offset_mismatch": "Le téléversement s'est désynchronisé et se réaligne.",
   "error.upload.owner_not_permitted": "Vous ne pouvez pas téléverser au nom de cet utilisateur.",
   "error.upload.range_conflict": "Une partie de ce téléversement est déjà en cours d'envoi. Reprise…",

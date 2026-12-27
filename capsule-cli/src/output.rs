@@ -26,7 +26,7 @@ const SCHEMA_MEMBER: &str = "schema";
 ///
 /// When `value` does not serialize, or not to an object: an array or a bare value could never
 /// gain a member later.
-pub(crate) fn document(value: &impl Serialize) -> Result<Value> {
+fn document(value: &impl Serialize) -> Result<Value> {
     let Value::Object(mut members) = serde_json::to_value(value)? else {
         return Err(eyre::eyre!("a --json document must be an object"));
     };

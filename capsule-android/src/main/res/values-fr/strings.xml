@@ -2106,7 +2106,7 @@
     <string name="error_upload_malformed_request">La demande de téléversement est mal formée.</string>
     <string name="error_upload_missing_checksum">La demande de téléversement était dépourvue de sa somme de contrôle d\'intégrité.</string>
     <string name="error_upload_missing_offset">La demande de téléversement était dépourvue de son marqueur de position.</string>
-    <string name="error_upload_nonce_reused">Cet élément a déjà utilisé cette valeur de chiffrement, le fichier n\'a donc pas été accepté. Il doit être chiffré à nouveau.</string>
+    <string name="error_upload_nonce_reused">Cette version de l\'élément répète une valeur de chiffrement que l\'élément a déjà utilisée, elle n\'a donc pas été acceptée. La version sur le serveur n\'a pas changé, et celle-ci reste sur votre appareil.</string>
     <string name="error_upload_offset_mismatch">Le téléversement s\'est désynchronisé et se réaligne.</string>
     <string name="error_upload_owner_not_permitted">Vous ne pouvez pas téléverser au nom de cet utilisateur.</string>
     <string name="error_upload_range_conflict">Une partie de ce téléversement est déjà en cours d\'envoi. Reprise…</string>

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
 use uuid::Uuid;
 
@@ -22,9 +23,16 @@ pub enum ImportOutcome {
         /// thumbnail still reports the AVIF delivery variant and WebP as deferred, and that
         /// count is how the gap shrinks visibly as codecs land rather than silently.
         deferred_formats: u32,
+        /// What the caption, keywords and rating embedded in the file have and the sidecar does
+        /// not. The original keeps it.
+        left_out: Vec<LeftOut>,
     },
     DuplicateSkipped {
         existing_uuid: String,
+    },
+    /// A second copy, in the same source, of the file at this path. Only that one is imported.
+    CopySkipped {
+        of: PathBuf,
     },
     CorruptUnreadable(String),
     CorruptTransfer,
@@ -50,6 +58,7 @@ impl From<&ScanNote> for ImportOutcome {
             ScanNote::UnreadableSidecar(reason) => {
                 Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
             }
+            ScanNote::CopyOf(of) => Self::CopySkipped { of: of.clone() },
         }
     }
 }
@@ -62,7 +71,7 @@ pub enum ImportProgressEvent {
         total_files: u64,
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
-    /// nothing, or that could not be parsed.
+    /// nothing or that could not be parsed, or a second copy of a file.
     SourceNoted {
         path: PathBuf,
         outcome: ImportOutcome,
@@ -179,10 +188,16 @@ impl ImportExecutionSummary {
             .collect()
     }
 
+    /// How many files the library already held, or the source held twice.
     pub fn duplicate_count(&self) -> usize {
         self.outcomes
             .iter()
-            .filter(|(_, o)| matches!(o, ImportOutcome::DuplicateSkipped { .. }))
+            .filter(|(_, o)| {
+                matches!(
+                    o,
+                    ImportOutcome::DuplicateSkipped { .. } | ImportOutcome::CopySkipped { .. }
+                )
+            })
             .count()
     }
 

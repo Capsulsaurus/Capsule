@@ -7,8 +7,9 @@
 //! **resumable** across the flaky-by-nature LAN and **idempotent** — content-addressing turns a
 //! re-fetch of an already-held blob into a no-op.
 //!
-//! A received artifact is not held in memory: it is pulled into a sink or a file, and ingested
-//! from there, each original streamed out of it as it is written.
+//! Neither side holds an artifact in memory. The sender writes it to a file, each original
+//! streamed in, and serves it from there. The receiver pulls it into a sink or a file, and ingests
+//! it from there, each original streamed out as it is written.
 //!
 //! A received artifact is ingested through the **backup restore path** ([`ingest`]) — peering
 //! adds no separate deserialization. Restore re-verifies every ciphertext hash, checks STREAM
@@ -37,7 +38,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::backup::{
-    BackupArtifact, BackupAsset, BackupError, BackupInput, RestoredAsset, export,
+    BackupArtifact, BackupAsset, BackupError, BackupInput, RestoredAsset, export_to,
 };
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{HybridVerifyingKey, Signer};
@@ -79,20 +80,26 @@ pub struct DeltaExport<'a> {
     pub export_timestamp: String,
 }
 
-/// Build a delta-scoped backup artifact: include exactly the sender's assets whose content
-/// address is in `delta`, then export through the ordinary backup path. Assets the receiver
-/// already holds are never in `delta`, so they never enter the artifact — the "only missing
-/// assets transfer" guarantee is structural, decided before a single byte is sealed.
+/// Write a delta-scoped backup artifact to `out` and return its length: include exactly the
+/// sender's assets whose content address is in `delta`, then export through the ordinary backup
+/// path. Assets the receiver already holds are never in `delta`, so they never enter the artifact
+/// — the "only missing assets transfer" guarantee is structural, decided before a single byte is
+/// sealed.
 ///
 /// The receiver's scope is honoured: a receiver whose scope does not eagerly hold originals is
 /// refused with [`PeeringError::OutOfScope`] rather than sent bytes it would not keep; it syncs
 /// from the server, where its scope is served representation by representation.
-#[instrument(skip(export_input, secret, signer), fields(delta = export_input.delta.len()))]
+///
+/// Each original is streamed from its source as it is written, so the sender holds a chunk of one
+/// and never the artifact: `out` is a file, which [`Offering::offer`](super::channel::Offering::offer)
+/// serves by range. After an error it holds a partial artifact, which the caller discards.
+#[instrument(skip(export_input, secret, signer, out), fields(delta = export_input.delta.len()))]
 pub fn build_delta_artifact(
     export_input: &DeltaExport<'_>,
     secret: &ArtifactSecret,
     signer: &dyn Signer,
-) -> Result<Vec<u8>, PeeringError> {
+    out: &mut dyn Write,
+) -> Result<u64, PeeringError> {
     if !export_input
         .scope
         .eager_representations()
@@ -127,7 +134,7 @@ pub fn build_delta_artifact(
         source_library_version: export_input.source_library_version.clone(),
         export_timestamp: export_input.export_timestamp.clone(),
     };
-    Ok(export(&input, secret.as_bytes(), signer)?)
+    Ok(export_to(&input, secret.as_bytes(), signer, out)?)
 }
 
 /// The content address (SHA-256 hex) of an assembled artifact, for the ranged-GET integrity

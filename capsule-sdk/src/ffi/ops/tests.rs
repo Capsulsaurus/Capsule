@@ -900,6 +900,98 @@ async fn a_held_delete_and_its_restore_are_sent_whatever_the_servers_clock() {
     }
 }
 
+/// Move the default album to a new epoch, which closes the one its records are of.
+fn rotate(workspace: &FfiWorkspace) {
+    let album = parse_uuid("album", &workspace.default_album_id().unwrap()).unwrap();
+    let feed = capsule_library::lifecycle::FeedRecords::default();
+    let rotated = workspace.with(|ws| Ok(ws.rotate_albums(&[album], &feed)?));
+    assert_eq!(rotated.unwrap().rotated, [album]);
+}
+
+/// The server takes nothing below an album's newest epoch. A delete whose epoch closed before it
+/// was sent goes out signed under the current one, and the record it replaced is refused here.
+#[tokio::test]
+async fn an_unsent_delete_of_a_closed_epoch_is_signed_again() {
+    let (server, seen) = ops_server(|req| applied(req, 5)).await;
+    let session = login(&server).await;
+    let root = tempfile::TempDir::new().unwrap();
+    let (workspace, asset) = sealed(root.path());
+    let create = create_head(&workspace, &asset);
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    let old = workspace.provenance_head(asset.clone()).unwrap();
+    rotate(&workspace);
+
+    let detail = refused(
+        session
+            .apply_lifecycle_op(
+                server.base_url(),
+                workspace.clone(),
+                old.clone(),
+                Some(create.clone()),
+            )
+            .await,
+    );
+    assert!(detail.contains("chain"), "{detail}");
+    assert!(seen.lock().unwrap().is_empty());
+
+    let outcome = session
+        .deliver_lifecycle_at_hash(
+            server.base_url(),
+            workspace.clone(),
+            asset.clone(),
+            listed(&create),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, FfiLifecycleOpOutcome::Applied { sync_seq: 5, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(sent_actions(&seen), [Action::Delete]);
+    let sent = sent_record(&seen.lock().unwrap()[0]);
+    assert_eq!(sent.manifest.core.amk_version.0, 2);
+    let head = workspace.provenance_head(asset).unwrap();
+    assert_ne!(head, old);
+    assert_eq!(capsule_core::cbor::to_canonical_vec(&sent).unwrap(), head);
+}
+
+/// A delete and the restore that undid it come to nothing once their epoch closed. The server holds
+/// the create, which is no op, so nothing is sent and the asset counts as delivered.
+#[tokio::test]
+async fn a_delete_taken_back_before_its_epoch_closed_sends_nothing() {
+    let (server, seen) = ops_server(|req| applied(req, 5)).await;
+    let session = login(&server).await;
+    let root = tempfile::TempDir::new().unwrap();
+    let (workspace, asset) = sealed(root.path());
+    let create = create_head(&workspace, &asset);
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    workspace.restore_asset(asset.clone()).unwrap();
+    rotate(&workspace);
+
+    let outcome = session
+        .deliver_lifecycle_at_hash(
+            server.base_url(),
+            workspace.clone(),
+            asset.clone(),
+            listed(&create),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        FfiLifecycleOpOutcome::Applied {
+            asset_id: asset.clone(),
+            action: "create".into(),
+            sync_seq: 0,
+            replayed: true,
+        }
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(workspace.provenance_head(asset).unwrap(), create);
+}
+
 /// The verb reads only a chain the workspace still holds: a purged asset is refused as not
 /// found (its kept chain goes through `deliver_purge_at_hash`), and a server clock that is not
 /// a timestamp is refused, before anything is sent.

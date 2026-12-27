@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "Este item já usou este valor de criptografia, então o arquivo não foi aceito. Ele precisa ser criptografado novamente.",
+    "message": "Esta versão do item repete um valor de criptografia que o item já usou, então não foi aceita. A versão no servidor não mudou, e esta permanece no seu dispositivo.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "O envio ficou fora de sincronia e está se realinhando.",

@@ -87,15 +87,15 @@ fn a_seal_opens_only_for_its_own_purpose_and_context() {
 fn the_associated_data_authenticates_the_purpose_and_context() {
     let mk = MasterKey::from_bytes([7; 32]);
     let blob = mk.seal(purpose(), b"secret");
-    let (nonce, ct) = blob.split_at(NONCE_LEN);
+    let (nonce, ct) = blob.split_first_chunk::<NONCE_LEN>().unwrap();
     let sealed_under = |cipher: Aes256Gcm, aad: &[u8]| {
         cipher
-            .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad })
+            .decrypt(nonce.into(), Payload { msg: ct, aad })
             .is_ok()
     };
     assert!(sealed_under(mk.cipher(purpose()), &purpose().aad()));
     assert!(!sealed_under(mk.cipher(purpose()), b""));
-    let bare = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(mk.as_bytes()));
+    let bare = Aes256Gcm::new(mk.as_bytes().into());
     assert!(!sealed_under(bare, &purpose().aad()));
 }
 
@@ -117,6 +117,8 @@ fn key_holding_types_zero_on_drop() {
     zeroes_on_drop::<ed25519_dalek::SigningKey>();
     zeroes_on_drop::<ml_dsa::SigningKey<ml_dsa::MlDsa65>>();
     zeroes_on_drop::<ml_kem::DecapsulationKey<ml_kem::MlKem768>>();
+    // The key schedule of every seal, which `aes-gcm` clears only with its `zeroize` feature.
+    zeroes_on_drop::<Aes256Gcm>();
 }
 
 /// Zeroing overwrites the bytes, not only the marker.

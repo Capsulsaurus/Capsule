@@ -84,7 +84,9 @@ impl TransferTally {
             TransferEvent::FetchRetried { .. } => self.fetch_retries += 1,
             TransferEvent::FetchVerified { .. } => self.fetches_verified += 1,
             TransferEvent::IntegrityRejected { .. } => self.integrity_rejections += 1,
-            TransferEvent::SessionCreated { .. }
+            // A chunk's wait is counted by its retry.
+            TransferEvent::ServerWaiting { .. }
+            | TransferEvent::SessionCreated { .. }
             | TransferEvent::SessionResumed { .. }
             | TransferEvent::ChunkAcked { .. }
             | TransferEvent::Verify { .. }

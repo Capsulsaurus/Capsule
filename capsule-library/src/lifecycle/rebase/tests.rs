@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use capsule_core::crypto::verify_asset::VerifyOutcome;
@@ -11,6 +11,7 @@ use super::super::sync_apply::tests::{
     Pair, Wire, adopted_pair, entry, head_wire, history_of, live_wire,
 };
 use super::*;
+use crate::lifecycle::FeedRecords;
 use crate::lifecycle::import::{WriteFault, with_write_fault};
 
 /// What the server and the two devices do about `wire`, a record `a` had accepted: `b` pulls it.
@@ -352,7 +353,7 @@ fn a_write_deeper_than_its_record_is_quarantined() {
 }
 
 /// Edit `asset` until its chain ends in a checkpoint, with a delete and a restore on the way.
-fn edit_to_a_checkpoint(ws: &mut Workspace, asset: Uuid) {
+pub(in crate::lifecycle) fn edit_to_a_checkpoint(ws: &mut Workspace, asset: Uuid) {
     ws.tag_add(&asset, "first").unwrap();
     ws.soft_delete(&asset, 30).unwrap();
     ws.restore(&asset).unwrap();
@@ -518,4 +519,85 @@ fn a_checkpoint_over_a_held_delete_leaves_the_asset_live() {
         .unwrap()
         .unwrap();
     assert!(!row.is_deleted && row.deleted_at.is_none());
+}
+
+/// `b` edited the photo while `a` rotated the album. The server takes nothing below the new epoch,
+/// so `b` signs its edits again under it, in one record that holds all of them, and `a` takes it.
+#[test]
+fn unsent_edits_of_a_closed_epoch_are_signed_again() {
+    let (mut pair, _) = adopted_pair();
+    let (album, asset) = (pair.album, pair.asset);
+    let server = head(&pair.b, asset).unwrap();
+    pair.b.set_caption(&asset, "Lake").unwrap();
+    pair.b.set_caption(&asset, "Pond").unwrap();
+    pair.b.set_cull(&asset, CullFlag::Pick).unwrap();
+    assert_eq!(pair.b.sign_unsent_again(&asset, server).unwrap(), 0);
+    pair.a.rotate_epoch(album, &FeedRecords::default()).unwrap();
+    let escrow = pair.a.album_key_escrow(&album).unwrap();
+    pair.b
+        .take_newer_epochs(&BTreeMap::from([(album, escrow)]))
+        .unwrap();
+    let open = |ws: &Workspace| ws.authority(&album).unwrap().open_records().len();
+    assert_eq!(open(&pair.b), 3, "admitted as they were first signed");
+
+    assert_eq!(pair.b.sign_unsent_again(&asset, server).unwrap(), 1);
+    assert_eq!(open(&pair.b), 0, "nobody was sent those");
+    let held = pair.b.asset(&asset).unwrap();
+    let last = held.chain.records().last().unwrap();
+    assert_eq!(held.chain.records().len(), 2);
+    assert_eq!(last.prior_provenance_hash, Some(server));
+    assert_eq!(last.manifest.core.amk_version.0, 2);
+    assert!(held.sidecar.deepest_write() <= 2);
+    assert_eq!(caption(&pair.b, asset).as_deref(), Some("Pond"));
+    assert_eq!(pair.b.cull_flag(&asset), CullFlag::Pick);
+    assert_eq!(pair.b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+    assert_eq!(pair.b.sign_unsent_again(&asset, server).unwrap(), 0);
+
+    a_takes_bs_records(&mut pair);
+    assert_eq!(caption(&pair.a, asset).as_deref(), Some("Pond"));
+    assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
+}
+
+/// A delete asks for as long a window as it did, and a delete that was taken back is not sent.
+#[test]
+fn an_unsent_delete_keeps_its_window_when_it_is_signed_again() {
+    for restored in [false, true] {
+        let (mut pair, _) = adopted_pair();
+        let (album, asset) = (pair.album, pair.asset);
+        let server = head(&pair.b, asset).unwrap();
+        pair.b.soft_delete(&asset, 30).unwrap();
+        if restored {
+            pair.b.restore(&asset).unwrap();
+        }
+        pair.b.rotate_epoch(album, &FeedRecords::default()).unwrap();
+        let signed = pair.b.sign_unsent_again(&asset, server).unwrap();
+        assert_eq!(signed, usize::from(!restored));
+        let held = pair.b.asset(&asset).unwrap();
+        assert_eq!(held.chain.records().len(), 1 + signed);
+        let core = &held.chain.records().last().unwrap().manifest.core;
+        // The deadline is taken a moment before the record's own time, as for any delete.
+        let days = core
+            .retention_window()
+            .map(|window| (window.as_secs() + 60) / 86_400);
+        assert_eq!(days, (!restored).then_some(30));
+        assert_eq!(asset_is_deleted(held), !restored);
+    }
+}
+
+/// Another device's record is that device's to sign, and so is a chain the server forked from.
+#[test]
+fn only_the_authors_own_unsent_records_are_signed_again() {
+    let (mut pair, _) = adopted_pair();
+    let (album, asset) = (pair.album, pair.asset);
+    let server = head(&pair.b, asset).unwrap();
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let wire = head_wire(&pair.a, asset);
+    pull(&mut pair, &wire, Some(server));
+    pair.b.set_caption(&asset, "Pond").unwrap();
+    pair.b.rotate_epoch(album, &FeedRecords::default()).unwrap();
+    let before = head(&pair.b, asset);
+    for server in [server, Hash32([9; 32])] {
+        assert_eq!(pair.b.sign_unsent_again(&asset, server).unwrap(), 0);
+        assert_eq!(head(&pair.b, asset), before);
+    }
 }

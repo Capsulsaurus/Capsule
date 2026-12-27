@@ -3685,7 +3685,7 @@ impl AuthorityFacts for TestAuthority {
         }
         let directory = self
             .directory(&authority.uploader)
-            .filter(|_| authority.owners_delete || !self.has_ended(&authority.uploader));
+            .filter(|_| authority.owners_trash || !self.has_ended(&authority.uploader));
         let device = DeviceInForce::judge(directory.as_ref(), authority.device);
         let albums = self.albums();
         let shares = self.shares();

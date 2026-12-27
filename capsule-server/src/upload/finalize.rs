@@ -231,7 +231,7 @@ pub enum FinalizeFailure {
     },
 
     /// The manifest names a second file under an epoch and nonce prefix its asset has already used
-    /// (`upload::nonce`). The client's action is its own: seal again under a fresh prefix.
+    /// (`upload::nonce`). Terminal: the client fails the blob and does not seal it again.
     #[error("the asset has already used this key epoch and nonce prefix for another file")]
     NonceReused,
 
@@ -1693,7 +1693,7 @@ async fn revalidate(
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
-        owners_delete: false,
+        owners_trash: false,
     };
     Ok((envelope, authority))
 }

@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::super::fast_workspace;
 use super::*;
-use crate::lifecycle::FeedCreates;
+use crate::lifecycle::FeedRecords;
 
 fn imported_asset(ws: &mut Workspace, bytes: &[u8]) -> (Uuid, Uuid) {
     let src = TempDir::new().unwrap();
@@ -173,7 +173,7 @@ fn a_link_opens_a_file_whose_record_is_of_a_later_epoch() {
     let photo = src.path().join("photo.jpg");
     std::fs::write(&photo, b"\xFF\xD8\xFF a photo of the album").unwrap();
     let own = ws.import_asset(album, &photo).unwrap();
-    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(album, &FeedRecords::default()).unwrap();
     for asset in [dropped, own] {
         ws.tag_add(&asset, "dusk").unwrap();
     }
@@ -363,7 +363,7 @@ fn a_published_album_link_opens_every_covered_asset() {
         ws.import_asset(album_id, &path).unwrap()
     };
     let before = import(&mut ws, "before.jpg", b"\xFF\xD8\xFF before rotation");
-    ws.rotate_epoch(album_id, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(album_id, &FeedRecords::default()).unwrap();
     let after = import(&mut ws, "after.jpg", b"\xFF\xD8\xFF after rotation");
     let trashed = import(&mut ws, "trashed.jpg", b"\xFF\xD8\xFF in trash");
     ws.soft_delete(&trashed, 30).unwrap();

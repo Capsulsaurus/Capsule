@@ -8,7 +8,7 @@ use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use super::{FeedCreates, LifecycleError, Result, Workspace};
+use super::{FeedRecords, LifecycleError, Result, Workspace};
 
 /// How long an epoch is written under before the schedule closes it.
 pub const ROTATION_INTERVAL: SignedDuration = SignedDuration::from_hours(30 * 24);
@@ -80,7 +80,7 @@ impl Workspace {
         self.persist_albums()
     }
 
-    /// Rotate the albums `due`, each closing its epoch over the creates this library holds and
+    /// Rotate the albums `due`, each closing its epoch over the records this library holds and
     /// those `feed` names.
     ///
     /// Nothing rotates while the account [has another device](Self::has_another_device). An album
@@ -91,7 +91,7 @@ impl Workspace {
     /// [`LifecycleError::AlbumStore`] when the keystore cannot be written. That album stays at its
     /// epoch, and those after it are not tried.
     #[tracing::instrument(skip_all, fields(due = due.len()))]
-    pub fn rotate_albums(&mut self, due: &[Uuid], feed: &FeedCreates) -> Result<Rotations> {
+    pub fn rotate_albums(&mut self, due: &[Uuid], feed: &FeedRecords) -> Result<Rotations> {
         let mut done = Rotations::default();
         if self.has_another_device() {
             tracing::debug!("the account has another device; no album rotates on the schedule");

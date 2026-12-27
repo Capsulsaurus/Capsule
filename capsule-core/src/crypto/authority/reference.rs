@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::AlbumAuthority;
-use super::admission::{Admission, Admissions, AdmittedCreates, EpochClosing};
+use super::admission::{Admission, Admissions, AdmittedRecords, EpochClosing};
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::hash::Hash32;
@@ -61,35 +61,44 @@ pub struct SignedEpochLedger {
     pub ceiling: u32,
     /// One entry per attested epoch.
     pub entries: Vec<LedgerEntry>,
-    /// The creates each closed epoch admitted, for the epochs whose set this device holds. No
+    /// The records each closed epoch admitted, for the epochs whose set this device holds. No
     /// signature covers a set: the closing its successor attests is over it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub creates: BTreeMap<u32, AdmittedCreates>,
-    /// The late creates admitted under the current epoch, each by an admission this device
+    #[serde(
+        rename = "creates",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub records: BTreeMap<u32, AdmittedRecords>,
+    /// The late records admitted under the current epoch, each by an admission this device
     /// verified. The next closing covers them.
-    #[serde(default, skip_serializing_if = "AdmittedCreates::is_empty")]
-    pub open: AdmittedCreates,
+    #[serde(default, skip_serializing_if = "AdmittedRecords::is_empty")]
+    pub open: AdmittedRecords,
 }
 
 impl SignedEpochLedger {
-    /// Leave out the creates of the oldest closed epochs, until what is left takes no more than
-    /// `budget` bytes. Whoever restores the ledger cannot tell a late create of those epochs from
-    /// an admitted one, until it is told the set again.
-    pub fn trim_creates(&mut self, budget: usize) {
-        let mut left = budget;
+    /// Leave out the records of the oldest closed epochs, until what is left takes no more than
+    /// `budget` bytes. Whoever restores the ledger cannot tell a late record of those epochs from
+    /// an admitted one, until it holds the set again. The late records admitted under the open
+    /// epoch count first, and stay out when they alone take more: they wait to be admitted again.
+    pub fn trim_records(&mut self, budget: usize) {
+        if self.open.encoded_len() > budget {
+            tracing::warn!(album_id = %self.album_id, records = self.open.len(), "ledger: the late records admitted since are left out");
+            self.open = AdmittedRecords::default();
+        }
+        let mut left = budget - self.open.encoded_len();
         let mut full = false;
-        let before = self.creates.len();
-        for epoch in self.creates.keys().rev().copied().collect::<Vec<_>>() {
-            let taken = self.creates[&epoch].encoded_len();
+        let before = self.records.len();
+        for epoch in self.records.keys().rev().copied().collect::<Vec<_>>() {
+            let taken = self.records[&epoch].encoded_len();
             full |= taken > left;
             if full {
-                self.creates.remove(&epoch);
+                self.records.remove(&epoch);
             } else {
                 left -= taken;
             }
         }
         if full {
-            tracing::warn!(album_id = %self.album_id, epochs = before - self.creates.len(), "ledger: the creates of the oldest epochs are left out");
+            tracing::warn!(album_id = %self.album_id, epochs = before - self.records.len(), "ledger: the records of the oldest epochs are left out");
         }
     }
 }
@@ -172,7 +181,7 @@ impl ReferenceAuthority {
 
     /// Attest an epoch: bind `(album_id, epoch, write_tier_pub)` with an admin signature and
     /// record whether this epoch's AMK is locally held. Advances the ceiling monotonically. An
-    /// epoch past the ceiling closes the one at it, over the creates recorded so far.
+    /// epoch past the ceiling closes the one at it, over the records taken so far.
     /// The `admin` key's public half must match this authority's `admin_pub`.
     pub fn attest_epoch(
         &mut self,
@@ -226,15 +235,15 @@ impl ReferenceAuthority {
         self
     }
 
-    /// Take creates as admitted under the current epoch, ahead of
+    /// Take records as admitted under the current epoch, ahead of
     /// [`attest_epoch`](Self::attest_epoch) closing it.
-    pub fn record_creates(&mut self, creates: impl IntoIterator<Item = (Uuid, Hash32)>) {
-        self.admissions.record(creates);
+    pub fn record_admitted(&mut self, records: impl IntoIterator<Item = (Uuid, Hash32)>) {
+        self.admissions.record(records);
     }
 
-    /// The creates admitted under the current epoch so far.
+    /// The records admitted under the current epoch so far.
     #[must_use]
-    pub fn open_creates(&self) -> &AdmittedCreates {
+    pub fn open_records(&self) -> &AdmittedRecords {
         self.admissions.open()
     }
 
@@ -264,10 +273,10 @@ impl ReferenceAuthority {
                     unknown: e.unknown.clone(),
                 })
                 .collect(),
-            creates: self
+            records: self
                 .entries
                 .keys()
-                .filter_map(|epoch| Some((*epoch, self.admissions.creates_of(*epoch)?.clone())))
+                .filter_map(|epoch| Some((*epoch, self.admissions.records_of(*epoch)?.clone())))
                 .collect(),
             open: self.admissions.open().clone(),
         }
@@ -276,7 +285,7 @@ impl ReferenceAuthority {
     /// Rebuild an authority from a serialized ledger, **re-verifying the entire admin chain**.
     /// `held_epochs` are the epochs whose AMK content key this device actually holds, restoring
     /// the local-only `amk_present` state. Returns `None` if the admin chain does not verify (a
-    /// tampered, forged, or rewound ledger), or a set of creates is not the one its epoch closed with.
+    /// tampered, forged, or rewound ledger), or a set of records is not the one its epoch closed with.
     pub fn from_ledger(ledger: &SignedEpochLedger, held_epochs: &BTreeSet<u32>) -> Option<Self> {
         let mut epochs: Vec<_> = ledger
             .entries
@@ -288,7 +297,7 @@ impl ReferenceAuthority {
             .windows(2)
             .filter_map(|pair| Some((pair[0].0, pair[1].1?)));
         let admissions =
-            Admissions::from_parts(ledger.open.clone(), closings, ledger.creates.clone())?;
+            Admissions::from_parts(ledger.open.clone(), closings, ledger.records.clone())?;
         let entries = ledger
             .entries
             .iter()
@@ -333,9 +342,9 @@ impl AlbumAuthority for ReferenceAuthority {
         self.entries.get(&epoch.0).is_some_and(|e| e.amk_present)
     }
 
-    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, statement_hash: &Hash32) -> Admission {
         self.admissions
-            .judge(self.ceiling.0, epoch.0, asset_id, create_hash)
+            .judge(self.ceiling.0, epoch.0, asset_id, statement_hash)
     }
 
     fn admin_chain_verifies(&self) -> bool {

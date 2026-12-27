@@ -64,9 +64,9 @@ pub const ALBUM_STORE_FILE: &str = "albums.cbor";
 /// Length of the album id an escrow carries ahead of its seal.
 const ALBUM_ID_LEN: usize = 16;
 
-/// The most bytes the creates of closed epochs take in an escrow, about 5 000 of them. A server
+/// The most bytes the sets of admitted records take in an escrow, about 5 000 records. A server
 /// refuses an escrow of more than 512 KiB, and the keys have to fit whatever the album holds.
-const ESCROWED_CREATES_LEN: usize = 256 * 1024;
+const ESCROWED_RECORDS_LEN: usize = 256 * 1024;
 
 /// How an album key escrow the server holds stands against the album a device holds
 /// ([`PersistedAlbum::escrow_coverage`]). Only [`Superseded`](Self::Superseded) is a state the
@@ -324,8 +324,8 @@ impl PersistedAlbum {
     /// This album's **server-side key escrow**: the album id, then the album's canonical CBOR
     /// sealed under the account master key for that album ([`SealPurpose::AlbumEscrow`]).
     ///
-    /// Every epoch's AMK travels, with the write-tier and admin seeds and the authority, less the oldest sets of admitted creates when they take too much room
-    /// ([`SignedEpochLedger::trim_creates`]) — so a device recovered from the master key alone holds the album as
+    /// Every epoch's AMK travels, with the write-tier and admin seeds and the authority, less the oldest sets of admitted records when they take too much room
+    /// ([`SignedEpochLedger::trim_records`]) — so a device recovered from the master key alone holds the album as
     /// the device that escrowed it did, but for the MLS group, whose secrets are one device's own. It adds no root: only the master key opens it, and the
     /// master key already opens the keystore file this is a slice of. The seal draws a fresh
     /// nonce, so two escrows of one state differ in their bytes;
@@ -434,7 +434,7 @@ impl PersistedAlbum {
         }
     }
 
-    /// Whether `other` holds a write-tier seed, an admin seed, an authority or the creates of a
+    /// Whether `other` holds a write-tier seed, an admin seed, an authority or the records of a
     /// closed epoch that this album does not, so that replacing `other` with this album would drop
     /// it.
     fn lacks_capability_of(&self, other: &Self) -> bool {
@@ -446,9 +446,9 @@ impl PersistedAlbum {
                     Some(PersistedAuthority::Reference(other)),
                     Some(PersistedAuthority::Reference(own)),
                 ) => other
-                    .creates
+                    .records
                     .keys()
-                    .any(|epoch| !own.creates.contains_key(epoch)),
+                    .any(|epoch| !own.records.contains_key(epoch)),
                 _ => false,
             }
     }
@@ -461,7 +461,7 @@ impl PersistedAlbum {
         album.epoch_opened_at = None;
         album.normalize();
         if let Some(PersistedAuthority::Reference(ledger)) = &mut album.authority {
-            ledger.trim_creates(ESCROWED_CREATES_LEN);
+            ledger.trim_records(ESCROWED_RECORDS_LEN);
         }
         cbor::to_canonical_vec(&album)
             .map(Zeroizing::new)

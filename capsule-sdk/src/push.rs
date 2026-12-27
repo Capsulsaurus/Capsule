@@ -1269,6 +1269,9 @@ fn check_receipt(
 /// adopts that blob onto this asset before refusing (#672), indexing it under this asset and
 /// receipting it in this asset's log.
 ///
+/// A question the server cannot answer now is asked again with backoff, and a check that still did
+/// not confirm fails, on which the caller keeps the local copy.
+///
 /// `now_unix` is the client's clock, injected for the receipt's drift bound.
 pub async fn verify_custody(
     client: &StorageVerifyClient,
@@ -1288,8 +1291,9 @@ pub async fn verify_custody(
     .await
 }
 
-/// [`verify_custody`], publishing the verdict ([`TransferEvent::Verify`]) and each verified
-/// receipt ([`TransferEvent::Receipt`]) to `events`.
+/// [`verify_custody`], publishing the verdict ([`TransferEvent::Verify`]), each verified receipt
+/// ([`TransferEvent::Receipt`]) and each wait for the server ([`TransferEvent::ServerWaiting`]) to
+/// `events`.
 #[instrument(skip_all, fields(asset_id = %bundle.asset_id, blobs = report.custody_hashes.len()))]
 pub async fn verify_custody_with_events(
     client: &StorageVerifyClient,
@@ -1299,6 +1303,7 @@ pub async fn verify_custody_with_events(
     now_unix: i64,
     events: &TransferEvents,
 ) -> Result<VerifiedCustody, PushError> {
+    let client = client.clone().with_events(events.clone());
     let asset_id = bundle.asset_id.to_string();
     let blobs = bundle_blobs(bundle);
     let mut declared = Vec::with_capacity(report.custody_hashes.len());
@@ -1321,7 +1326,7 @@ pub async fn verify_custody_with_events(
         asset_id: bundle.asset_id,
         blob_hashes: declared.iter().map(|(_, _, parsed)| *parsed).collect(),
     };
-    let verdict = as_class(RequestClass::Index, client.verify(&[query], false))
+    let verdict = as_class(RequestClass::Index, client.verify_custody(&[query], false))
         .await?
         .into_iter()
         .find(|verdict| verdict.asset_id == bundle.asset_id)
@@ -1356,7 +1361,7 @@ pub async fn verify_custody_with_events(
     tracing::debug!(checked_at = %verdict.checked_at, "push: the server reports the asset durable");
 
     // 2. Accountability.
-    let log = client.fetch_asset_receipts(bundle.asset_id).await?;
+    let log = client.custody_receipts(bundle.asset_id).await?;
     tracing::debug!(
         receipts = log.len(),
         "push: the asset's receipt log fetched"

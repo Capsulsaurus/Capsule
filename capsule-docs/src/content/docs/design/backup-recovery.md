@@ -59,7 +59,8 @@ A server that keeps the escrow and attacks it offline. A stolen session, or a st
 What is not defended today, first:
 
 - **The server can still lose or withhold the escrow**, or serve an old one. No signature stops that. A device that saw a newer one reports it (:rule[E7]) and can store it again (:rule[V1]); a new machine that recovers cannot tell, unless the user has a kit.
-- **A lost escrow has no lock.** The 7 days protect an escrow that is in place. Once the server lost it, whoever holds the identity key can store one under a secret of their own at once, as before the first setup. No device names its key without the old one's word or an escrow of its own to compare with, and each reports the change.
+- **A lost escrow comes back only from a copy.** The 7 days protect an escrow that is in place. Once the server lost it, nothing there tells an old escrow from a new secret, since the identity key signed both. So the server takes neither (:rule[V6]), and somebody with a fresh sign-in, an old escrow they saved and no key cannot keep the owner's copy out. The cost falls on an account no device of which kept the current escrow: it can set up recovery on that server no more. A recovery kit still opens it on a new device, but does not refill the slot. While a device or a kit is left, its owner moves the photos to a new account.
+- **An older slot under a replaced secret can still be in the way.** A server may hold the escrow from before the secret was replaced. When its directory went back too, as after a restore of its whole database, the device refuses that directory (:rule[design/cryptography/devices#D4]) and stores nothing. When the server has the directory that names the new key, a copy one generation above it follows it, at once or after the wait. `--restore` says how long the wait is, and running it again does not start it again. A copy further above is refused, and `--restore` says so, until the operator restores a later backup.
 - **Album slots are as strong as the weakest device.** A stolen device that is not revoked can store an album escrow that opens nothing. Another device that holds the album stores it again at its next push, and until then a recovery misses that album.
 - **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
 - **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
@@ -134,7 +135,7 @@ V4. Recovery accepts the kit in place of a server. The printed part alone restor
 
 V5. The client remembers the kit it wrote last. The recovery check says when that one is out of date, because an album or an epoch was added since or the recovery secret changed.
 
-V6. A server that has no escrow for an account takes one of any generation up to 2^32, if the recovery key the account's directory names signed it. It also takes such a copy over an older escrow under the same key, which a server restored from its own backup has. Any other store over an escrow must be the next generation. The bound keeps a hostile client from using up the numbers, and a copy never takes the place of a later escrow or of one under another key.
+V6. A server that has no escrow for an account takes one of any generation up to 2^32, if the recovery key the account's directory names signed it. While the directory names one, no other escrow fills the slot, not even one the identity key signed: it may be an old one that somebody saved. An account whose directory names none is at its first setup, and the identity key is enough. It also takes such a copy over an older escrow under the same key, which a server restored from its own backup has. Any other store over an escrow must be the next generation. The bound keeps a hostile client from using up the numbers, and a copy never takes the place of a later escrow or of one under another key.
 
 :::
 
@@ -190,7 +191,7 @@ C5. Export is deterministic once opened: sorted entries and normalized headers, 
 
 C6. Only format 3 is read. Any other is refused by name, and an unknown suite is refused. Optional entries are additive: a reader that does not know one verifies and skips it.
 
-C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An MLS album exports none.
+C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An older ledger than the library has seen gives the album's keys and photos and is not put in force (:rule[design/cryptography/write-authorization#A4]). An MLS album exports none.
 
 C8. Receipts, attestations and key pins are restored byte for byte, so a restored library keeps its evidence and does not trust whatever key the server next publishes. Pinned histories that each hold a key the other lacks refuse the restore before anything is written.
 
@@ -228,7 +229,7 @@ B4. A revoked exporter is accepted and reported. No time is compared, so backdat
 
 B5. Each asset's ciphertext is hashed and decrypted, and every record of its chain verifies in order against the account's device directory and the album's authority. An asset that fails is named, not written, and never stops the others. A peer's artifact is held to the same. For an album the library has never seen, the only authority is the one the artifact carries, so there the device signatures are the independent proof.
 
-B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
+B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record that came after its epoch closed (:rule[design/cryptography/write-authorization#C3]) is restored when a device that is not revoked made the file, because that device showed the photo with it, and it still waits for the user. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
 
 B7. A dry run makes every check the restore makes and writes nothing. Its report gives each asset one outcome, the same one the restore then gives it.
 
@@ -346,7 +347,8 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 | Recovery secret lost                        | The verification check                                                               | [](#on-repeated-failure-guided-re-wrap), while a device remains |
 | Artifact missing an album key               | Refused at export (:rule[B2]); a restore names the assets it cannot open (:rule[B5]) | Export again                                                    |
 | Escrow overwritten through a stolen session | :rule[E4] refuses it                                                                 | None needed                                                     |
-| Escrow or album slot lost by the server     | A sync; :rule[V1]                                                                    | `capsule auth recovery --restore` on any device                 |
+| An old escrow sent into a lost slot         | :rule[V6] refuses it                                                                 | None needed                                                     |
+| Escrow or album slot lost by the server     | A sync; :rule[V1]                                                                    | `capsule auth recovery --restore` on a device with a copy       |
 | Escrow replaced by a compromised device     | :rule[E5] delays and announces it                                                    | Cancel with the recovery secret                                 |
 | Album slot replaced by a compromised device | Nothing at the store; the next push finds it short (:rule[K2])                       | Escrow again from a device holding the album                    |
 | Only backup made by a since-revoked device  | :rule[B5], per asset                                                                 | Restores                                                        |
@@ -359,13 +361,14 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Commands: `capsule-cli/tests/with_server/backup.rs::a_backup_is_written_checked_and_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_export_takes_only_the_recovery_secret_in_force`, `capsule-library/src/lifecycle/backup/tests.rs::a_check_counts_what_a_restore_would_add_and_adds_nothing`.
+- :rule[B6]: `capsule-library/src/lifecycle/backup/tests.rs::a_backup_with_a_late_record_restores_and_the_record_still_waits`.
 - :rule[B7]: `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`.
 - :rule[B9]: `capsule-library/src/lifecycle/backup/tests.rs::a_photo_set_aside_is_named_with_how_its_history_differs`, `capsule-library/src/lifecycle/backup/tests.rs::a_checkpoint_past_the_other_head_is_later_and_no_conflict`.
 - :rule[B11]: `capsule-library/src/lifecycle/backup/tests.rs::a_restored_photo_keeps_its_metadata_and_its_folder`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_a_newer_version_wrote_is_refused`, `capsule-cli/tests/with_server/backup.rs::a_photo_restored_without_its_metadata_is_named_and_is_a_failure`.
 - :rule[Q4]: `capsule-cli/tests/with_server/alerts.rs::status_raises_each_condition_and_exits_nine`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
 - Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/tests.rs::a_mistyped_new_secret_leaves_the_old_escrow_alone`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
-- Recovery kit and copies: `capsule-core/src/backup/kit/tests.rs`, `capsule-library/src/lifecycle/recovery_copy/tests.rs`, `capsule-server/src/escrow/authority/tests.rs::a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward`, `capsule-server/tests/escrow.rs::a_server_that_lost_the_account_takes_its_directory_and_then_its_escrow`, `capsule-e2e/tests/case_21_recovery_kit.rs`.
+- Recovery kit and copies: `capsule-core/src/backup/kit/tests.rs`, `capsule-library/src/lifecycle/recovery_copy/tests.rs`, `capsule-server/src/escrow/authority/tests.rs::a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward`, `capsule-server/src/escrow/authority/tests.rs::a_lost_slot_takes_no_escrow_under_a_key_the_directory_does_not_name`, `capsule-server/tests/escrow.rs::an_old_escrow_does_not_fill_a_slot_the_server_lost`, `capsule-server/tests/escrow.rs::a_server_that_lost_the_account_takes_its_directory_and_then_its_escrow`, `capsule-cli/tests/with_server/older_backup.rs`, `capsule-e2e/tests/case_21_recovery_kit.rs`.
 - End to end, in `capsule-e2e/tests`: a backup restored onto a fresh device, a server restored from its own backup, and every original compared byte for byte.
 - Not tested: an artifact larger than memory, and a real person typing a secret written down months ago.
 

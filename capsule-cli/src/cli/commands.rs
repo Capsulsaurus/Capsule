@@ -5,6 +5,8 @@ use capsule_core::domain::{GeoBox, GeoDisc};
 use clap::{Args, Subcommand, ValueEnum};
 use uuid::Uuid;
 
+use super::AlbumArgs;
+
 /// The trinary culling flag as a command-line value (`--filter pick`). Maps onto
 /// `capsule_core`'s `CullFlag`; kept separate so the argument surface owns its own spelling.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,7 +176,15 @@ pub(crate) enum Commands {
         #[command(flatten)]
         path: PathArgs,
     },
-    /// Download originals from the server and verify them byte for byte
+    /// Download originals from the server into a folder and verify them byte for byte
+    ///
+    /// Before: sign in with 'capsule auth login', and have a library of the account. On a new
+    /// machine 'capsule auth recover' makes one. After: nothing. The files are complete, and the
+    /// library is left as it was; 'capsule sync --library' is what fills the library itself.
+    ///
+    /// Each file is named by its asset id and the usual extension of its type, so a '.jpg' comes
+    /// back as '.jpeg'. For the name a photo was imported under, run 'capsule sync --library' and
+    /// then 'capsule export', which uses that name where one was recorded.
     Restore {
         /// Path to the Capsule library whose album keys open the originals
         #[arg(long, value_name = "PATH")]
@@ -258,7 +268,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Move assets to the trash or restore them from it, in the library and on the server
+    /// List the trash, move assets to it, restore them from it, or empty it
     Trash {
         #[command(subcommand)]
         command: TrashCommands,
@@ -536,8 +546,38 @@ pub(crate) enum Commands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum TrashCommands {
+    /// List what is in the trash, most recently deleted first, with the space each asset takes.
+    /// Asks no server.
+    ///
+    /// The size is what purging the asset alone would free: a file that another asset uses too is
+    /// not counted. With `--json`, `retention_until` is the end of the window the delete signed, and
+    /// `restorable` says whether it is still open by this computer's clock.
+    List {
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Delete everything in the trash for good, from this library. Asks no server.
+    ///
+    /// It names the number of assets and the space they take, and asks first. What it deletes cannot
+    /// be restored from this library, whatever is left of its retention window. A snapshot of the
+    /// file system, or a source file that was cloned at import, can keep the space in use. If the
+    /// library is on a server, `capsule push` sends the change, and the server frees its own copy
+    /// once its minimum time has passed.
+    ///
+    /// A photo from a newer version of Capsule is kept.
+    Empty {
+        /// Print what would be deleted, and delete nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete without asking, for a script
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
     /// Move assets to the trash: sign a delete carrying a retention window and send it to the
-    /// server. Soft: each asset stays restorable until its window elapses
+    /// server. Soft: each asset stays restorable until its window elapses. With no account signed
+    /// in, it is done in the library alone
     Delete {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -556,12 +596,14 @@ pub(crate) enum TrashCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: the totals and each asset's outcome
-        /// (applied, or failed with a stable kind and the server's code)
+        /// (applied, held, local when no account is signed in, or failed with a stable kind and the
+        /// server's code)
         #[arg(long)]
         json: bool,
     },
     /// Restore assets from the trash: sign a trash-restore and send it to the server. An asset
-    /// whose retention window has closed cannot be restored, and is not retried
+    /// whose retention window has closed cannot be restored, and is not retried. With no account
+    /// signed in, it is done in the library alone
     Restore {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -574,8 +616,8 @@ pub(crate) enum TrashCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: the totals and each asset's outcome
-        /// (applied, or failed with a stable kind such as `retention_elapsed`, the server's
-        /// code and the retention floor)
+        /// (applied, held, local when no account is signed in, or failed with a stable kind such as
+        /// `retention_elapsed`, the server's code and the retention floor)
         #[arg(long)]
         json: bool,
     },
@@ -848,6 +890,10 @@ pub(crate) enum PlacesCommands {
 #[derive(Subcommand, Debug)]
 pub(crate) enum LibraryCommands {
     /// Create a new Capsule library
+    ///
+    /// This asks for no passphrase. The first command that opens the library's keys, such as
+    /// 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new
+    /// one. Every later command needs the same one.
     Init {
         /// Directory for the new library
         path: PathBuf,
@@ -2028,6 +2074,9 @@ pub(crate) enum AuthCommands {
     ///
     /// The library's identity key signs the registration, and the account belongs to that key
     /// from then on. Keep the library: until recovery is set up, nothing else holds the key.
+    ///
+    /// Before: make the library with 'capsule library init'. After: set recovery up with 'capsule
+    /// auth escrow'.
     Register {
         /// Path to the Capsule library the account is for
         #[arg(long, value_name = "PATH")]
@@ -2039,7 +2088,8 @@ pub(crate) enum AuthCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         password_stdin: bool,
-        /// Read the library passphrase from the next line of stdin instead of prompting
+        /// Read the library passphrase from the next line of stdin instead of prompting. A library
+        /// that no command has opened yet has none, and takes this one
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the outcome as one JSON document on stdout; prompts and progress go to stderr
@@ -2079,10 +2129,18 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Set up recovery for a library: bind it to the signed-in account and store its recovery
-    /// backup under a new recovery secret
+    /// Set up recovery for a library: tie it to the signed-in account and store the account's
+    /// recovery backup under a new recovery secret. A library that already holds photos can only be
+    /// tied to an account that nothing uses yet
+    ///
+    /// Before: create the account for this library with 'capsule auth register', or sign in with
+    /// 'capsule auth login'. An account that another library set up is refused. One that was
+    /// registered for this library fits, with photos in it or without.
+    ///
+    /// After: keep the secret away from this machine, and run 'capsule push' to back your photos
+    /// up. On a new machine the secret is what 'capsule auth recover' asks for.
     Escrow {
-        /// Path to the Capsule library; it must not hold any assets yet
+        /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
         /// Read the library passphrase from stdin instead of prompting
@@ -2198,6 +2256,13 @@ pub(crate) enum AuthCommands {
         json: bool,
     },
     /// Recover the signed-in account onto this machine from its recovery backup
+    ///
+    /// Before: sign in with 'capsule auth login'. This makes a new library that has your keys and
+    /// albums, and no photos yet. With --kit, sign in afterwards instead, and run 'capsule push'
+    /// first, which adds this device to the account.
+    ///
+    /// After: 'capsule sync --library' brings your photos into the new library. 'capsule restore'
+    /// writes only the originals to a folder instead.
     Recover {
         /// Directory for the recovered library; it must not hold a library yet
         #[arg(long, value_name = "PATH")]

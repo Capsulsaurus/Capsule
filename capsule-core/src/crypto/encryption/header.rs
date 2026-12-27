@@ -10,8 +10,8 @@
 //!
 //! [Cryptography — Encryption § Blob Header]: https://docs/design/cryptography/encryption/#blob-header
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
@@ -108,7 +108,7 @@ impl BlobCipher {
             aad: &self.header,
         };
         self.aead
-            .encrypt(Nonce::from_slice(nonce), payload)
+            .encrypt(nonce.into(), payload)
             .expect("AES-256-GCM seals any message a blob holds")
     }
 
@@ -118,7 +118,7 @@ impl BlobCipher {
             msg: sealed,
             aad: &self.header,
         };
-        self.aead.decrypt(Nonce::from_slice(nonce), payload).ok()
+        self.aead.decrypt(nonce.into(), payload).ok()
     }
 }
 
@@ -261,7 +261,7 @@ impl BlobHeader {
             Label::BlobAead,
         ));
         Ok(BlobCipher {
-            aead: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice())),
+            aead: Aes256Gcm::new((&*key).into()),
             header: self.to_bytes(),
             commitment: self.commitment,
         })
