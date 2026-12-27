@@ -17,8 +17,10 @@
 //! sidecars left by pre-signed-path libraries. The pure planner (`import::planner`) is unchanged:
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
@@ -28,7 +30,10 @@ use uuid::Uuid;
 use crate::db::rows::{AssetStackRow, StackMemberRow};
 use crate::import::enrichment::{SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
-use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
+use crate::import::importers::ExtractedMetadata;
+use crate::import::planner::{
+    Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo,
+};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
 use crate::lifecycle::{LifecycleError, SidecarEnrichment, SignedImportOptions, Workspace};
 
@@ -150,6 +155,7 @@ pub(crate) fn execute_batched(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
+    let mut copies = RunCopies::new(plan, source);
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -178,15 +184,24 @@ pub(crate) fn execute_batched(
                     primary_path,
                 });
 
-                let outcomes = match decision {
-                    ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
-                        enriched_candidates +=
-                            u64::from(source.get(candidate.primary_path().as_path()).is_some());
-                        execute_candidate(candidate, decision, workspace, config, album_id, source)?
-                    }
-                    ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
-                        decision.settled_outcomes(candidate)
-                    }
+                let outcomes = if decision.imports() || decision.awaits_earlier_file() {
+                    let outcomes = execute_candidate(
+                        candidate,
+                        decision,
+                        workspace,
+                        config,
+                        album_id,
+                        &mut copies,
+                    )?;
+                    // One that turned out to be only copies carried nothing into the library.
+                    let imported = outcomes
+                        .iter()
+                        .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
+                    enriched_candidates +=
+                        u64::from(imported && copies.folded(candidate.primary_path()).is_some());
+                    outcomes
+                } else {
+                    decision.settled_outcomes(candidate)
                 };
 
                 on_event(ImportProgressEvent::CandidateCompleted {
@@ -274,11 +289,8 @@ fn in_catalog_batch<T>(
 /// this executor and the [streaming window](crate::import::streaming) so a *streamed*
 /// third-party import writes exactly what a bulk one does. A path the index does not cover, or a record that folds to nothing, yields
 /// [`None`] — the untouched write path.
-pub(crate) fn member_enrichment(
-    source: &SourceMetadataIndex,
-    path: &Path,
-) -> Option<SidecarEnrichment> {
-    source.get(path).and_then(|folded| {
+pub(crate) fn member_enrichment(copies: &RunCopies<'_>, path: &Path) -> Option<SidecarEnrichment> {
+    copies.folded(path).and_then(|folded| {
         // The fold decision itself, per member, so a surprising capture time or location in
         // a sidecar can be traced back to the side it came from. User content (the
         // description text, the album titles) stays out: sizes and counts are enough.
@@ -292,21 +304,117 @@ pub(crate) fn member_enrichment(
             albums = folded.albums.len(),
             "import: exporter metadata folded for member"
         );
-        sidecar_enrichment(folded)
+        sidecar_enrichment(&folded)
     })
+}
+
+/// What identical files of a run share: the asset one of them became, and the exporter's records.
+///
+/// An export holds a photo once for each album it is in, and only the copy in an album's folder
+/// says so. One copy is imported, so it takes what the records of the others add.
+pub(crate) struct RunCopies<'a> {
+    /// The asset each first file with copies became, or the copy imported in its place did.
+    assets: HashMap<&'a Path, Option<Uuid>>,
+    source: &'a SourceMetadataIndex,
+    /// The first of each set of identical files, with the set in the order of the plan.
+    sets: HashMap<&'a Path, Vec<&'a Path>>,
+    /// The first file of the set each other copy is in.
+    first_of: HashMap<&'a Path, &'a Path>,
+}
+
+impl<'a> RunCopies<'a> {
+    pub(crate) fn new(plan: &'a ImportActionPlan, source: &'a SourceMetadataIndex) -> Self {
+        let mut sets: HashMap<&Path, Vec<&Path>> = HashMap::new();
+        let mut first_of = HashMap::new();
+        let mut assets = HashMap::new();
+        for member in plan.actions.iter().flat_map(|(_, d)| d.held()) {
+            let Holder::EarlierFile { path: first, .. } = &member.by else {
+                continue;
+            };
+            assets.insert(first.as_path(), None);
+            if !source.is_empty() {
+                sets.entry(first)
+                    .or_insert_with(|| vec![first])
+                    .push(&member.path);
+                first_of.insert(member.path.as_path(), first.as_path());
+            }
+        }
+        Self {
+            assets,
+            source,
+            sets,
+            first_of,
+        }
+    }
+
+    /// Note that this run imported the member `path` of a candidate as `asset`. A copy imported in
+    /// place of an earlier file stands for that file from here on.
+    pub(crate) fn imported(&mut self, decision: &ImportDecision, path: &Path, asset: Uuid) {
+        let first = match decision.holder(path) {
+            Some(Holder::EarlierFile { path: first, .. }) => first,
+            _ => path,
+        };
+        if let Some(became) = self.assets.get_mut(first) {
+            *became = Some(asset);
+        }
+    }
+
+    /// The asset the file `first` became in this run, if its original has the bytes of `hash`. The
+    /// file may have changed since the plan.
+    fn asset_of(&self, workspace: &Workspace, first: &Path, hash: &Hash32) -> Option<Uuid> {
+        let id = self.assets.get(first).copied().flatten()?;
+        (workspace.asset(&id)?.sidecar.hash == *hash).then_some(id)
+    }
+
+    /// The record of `path`, filled in from those of its copies: every album any is in, a
+    /// favourite if any is one, and of the rest what the file's own record does not have.
+    fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
+        let mut folded = self.source.get(path).cloned();
+        let first = self.first_of.get(path).copied().unwrap_or(path);
+        let copies = self.sets.get(first).into_iter().flatten();
+        for record in copies
+            .filter(|copy| **copy != path)
+            .filter_map(|copy| self.source.get(copy))
+        {
+            let Some(own) = &mut folded else {
+                folded = Some(record.clone());
+                continue;
+            };
+            own.albums.extend(record.albums.iter().cloned());
+            own.albums.sort();
+            own.albums.dedup();
+            own.favorite |= record.favorite;
+            if own.taken_time.is_none() {
+                own.taken_time.clone_from(&record.taken_time);
+                own.taken_time_source = record.taken_time_source;
+            }
+            if own.gps.is_none() {
+                own.gps = record.gps;
+                own.gps_source = record.gps_source;
+            }
+            if own.description.is_none() {
+                own.description.clone_from(&record.description);
+            }
+            if own.original_filename.is_none() {
+                own.original_filename.clone_from(&record.original_filename);
+            }
+        }
+        folded
+    }
 }
 
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
-/// Import every member of `candidate` the library does not hold through the signed path, then
-/// persist its stack grouping (if any), the members already held included. Move-mode source release and stack placement are handled inside the signed import.
+/// Import every member of `candidate` that is not held through the signed path, then persist its
+/// stack grouping (if any), the members already held included. A copy of an earlier file of the
+/// plan is held only if that file became an asset with the same bytes, and is imported if not. Move-mode source release and stack placement are handled inside the signed import.
 fn execute_candidate(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     workspace: &mut Workspace,
     config: &ImportConfig,
     album_id: Uuid,
-    source: &SourceMetadataIndex,
+    copies: &mut RunCopies<'_>,
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
@@ -314,14 +422,25 @@ fn execute_candidate(
 
     let mut outcomes = decision.settled_outcomes(candidate);
     let mut imported: Vec<(String, MemberRole)> = Vec::new();
+    let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
-        if decision.holds(path) {
-            continue;
+        match held.find(workspace, copies, decision, path) {
+            Held::Library => continue,
+            Held::Run(asset_id) => {
+                outcomes.push((
+                    path.clone(),
+                    ImportOutcome::DuplicateSkipped {
+                        existing_uuid: asset_id.to_string(),
+                    },
+                ));
+                continue;
+            }
+            Held::No => {}
         }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = stack_membership(stack, *role, is_primary, seq);
-        let enrichment = member_enrichment(source, path);
+        let enrichment = member_enrichment(copies, path);
         // A Move source is never deleted on the local commit: until the server holds the asset
         // it may be the only other copy (invariant 7). The caller releases it through
         // `Workspace::release_move_source` once the server's custody clears the gate, using the
@@ -335,6 +454,7 @@ fn execute_candidate(
 
         match workspace.import_asset_with(album_id, path, &opts) {
             Ok(receipt) => {
+                copies.imported(decision, path, receipt.asset_id);
                 imported.push((receipt.asset_id.to_string(), *role));
                 outcomes.push((
                     path.clone(),
@@ -355,9 +475,79 @@ fn execute_candidate(
     {
         persist_stack(workspace, candidate, &stack_id.to_string(), &imported)?;
     }
-    join_held_members(workspace, candidate, decision, album_id, &imported)?;
+    if stack.is_none() {
+        join_held_members(workspace, candidate, &held, album_id, &imported)?;
+    }
 
     Ok(outcomes)
+}
+
+/// The assets that already hold members of one candidate, as its execution learns of them. Shared
+/// with the [streaming executor](crate::import::streaming).
+pub(crate) struct HeldAssets {
+    by_path: Vec<(PathBuf, String)>,
+    /// Whether this run imported one of them.
+    from_run: bool,
+}
+
+/// Whether, and since when, a member is held.
+pub(crate) enum Held {
+    /// The library held it when the plan was made, so the plan has settled it.
+    Library,
+    /// This run imported the file it is a copy of, as the asset with this id.
+    Run(Uuid),
+    /// It is to be imported.
+    No,
+}
+
+impl HeldAssets {
+    pub(crate) fn new(decision: &ImportDecision) -> Self {
+        let settled = decision.held().iter().filter_map(|h| match &h.by {
+            Holder::Asset(id) => Some((h.path.clone(), id.clone())),
+            Holder::EarlierFile { .. } => None,
+        });
+        Self {
+            by_path: settled.collect(),
+            from_run: false,
+        }
+    }
+
+    /// Whether the member `path` is held now.
+    ///
+    /// A copy of an earlier file is held by the asset that very file became, not by any asset with
+    /// the same bytes, because many photos can have equal sidecars. That file's import may have
+    /// failed, or it may have changed since the plan. Either way no copy is reported as held while
+    /// the library does not have its bytes.
+    pub(crate) fn find(
+        &mut self,
+        workspace: &Workspace,
+        copies: &RunCopies<'_>,
+        decision: &ImportDecision,
+        path: &Path,
+    ) -> Held {
+        let (earlier, hash) = match decision.holder(path) {
+            None => return Held::No,
+            Some(Holder::Asset(_)) => return Held::Library,
+            Some(Holder::EarlierFile { path, hash }) => (path, hash),
+        };
+        let Some(asset_id) = copies.asset_of(workspace, earlier, hash) else {
+            tracing::info!(
+                path = %path.display(),
+                earlier = %earlier.display(),
+                "import: the copy to be imported was not; importing this one in its place"
+            );
+            return Held::No;
+        };
+        tracing::debug!(
+            path = %path.display(),
+            earlier = %earlier.display(),
+            %asset_id,
+            "import: a second copy; this run has imported these bytes"
+        );
+        self.by_path.push((path.to_owned(), asset_id.to_string()));
+        self.from_run = true;
+        Held::Run(asset_id)
+    }
 }
 
 /// The stack an import mints for `candidate`: one per multi-file candidate none of whose members
@@ -373,11 +563,13 @@ pub(crate) fn new_stack(
         .map(|st| (Uuid::now_v7(), st))
 }
 
-/// Stack the members just `imported` with the members of `candidate` the library already held.
+/// Stack the members just `imported` with the members of `candidate` that were already `held`.
+/// Where this run imported those too, from other folders, they are stacked although nothing is new.
 ///
 /// The held members' own stack is joined when they are in one; otherwise a stack is formed of
 /// them all. Only live members in the import's own album take part, because a stack never spans
-/// two albums. The representative's register is written first, so a failure part way leaves a
+/// two albums. A sidecar or an empty file that is in a stack does not take part either: the same
+/// bytes stand beside many photos, and must not put one photo behind another. The representative's register is written first, so a failure part way leaves a
 /// member too visible, never hidden behind nothing. A refused write is logged and the files stay
 /// imported.
 ///
@@ -387,16 +579,14 @@ pub(crate) fn new_stack(
 pub(crate) fn join_held_members(
     workspace: &mut Workspace,
     candidate: &ImportCandidate,
-    decision: &ImportDecision,
+    held: &HeldAssets,
     album_id: Uuid,
     imported: &[(String, MemberRole)],
 ) -> Result<(), ExecError> {
-    let (Some(stack_type), ImportDecision::ImportMissing { held }) =
-        (candidate.stack_type, decision)
-    else {
+    let Some(stack_type) = candidate.stack_type else {
         return Ok(());
     };
-    if imported.is_empty() {
+    if imported.is_empty() && !held.from_run {
         return Ok(());
     }
     let membership_of = |ws: &Workspace, id: &Uuid| {
@@ -405,22 +595,36 @@ pub(crate) fn join_held_members(
             .and_then(Option::as_ref)
             .cloned()
     };
-    // The held members that can take part, then the new ones.
+    // The held members that can take part, then the new ones, each asset once.
+    let mut seen = std::collections::HashSet::new();
     let members: Vec<(Uuid, MemberRole)> = candidate
         .members
         .iter()
         .filter_map(|(path, role)| {
-            let held = held.iter().find(|h| h.path == *path)?;
-            let id = Uuid::parse_str(&held.existing_uuid).ok()?;
+            let (_, id) = held.by_path.iter().find(|(held, _)| held == path)?;
+            let id = Uuid::parse_str(id).ok()?;
             let asset = workspace.asset(&id)?;
-            (asset.album_id == album_id && !workspace.is_trashed(&id)).then_some((id, *role))
+            let says_which_photo = identifies_photo(*role, &asset.sidecar.hash);
+            (asset.album_id == album_id
+                && !workspace.is_trashed(&id)
+                && (says_which_photo || membership_of(workspace, &id).is_none()))
+            .then_some((id, *role))
         })
         .chain(
             imported
                 .iter()
                 .filter_map(|(id, role)| Some((Uuid::parse_str(id).ok()?, *role))),
         )
+        .filter(|(id, _)| seen.insert(*id))
         .collect();
+    // Copies of a stack that is whole leave nothing to write. What follows reads every asset of the
+    // library, which a backup folder of pairs must not do for each of them.
+    if members
+        .iter()
+        .all(|(id, _)| membership_of(workspace, id).is_some())
+    {
+        return Ok(());
+    }
     let existing: std::collections::BTreeSet<Uuid> = members
         .iter()
         .filter_map(|(id, _)| membership_of(workspace, id).map(|m| m.stack_id))

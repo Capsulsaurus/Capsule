@@ -218,9 +218,10 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     line
 }
 
-/// The outcomes a plan decided without executing anything: each duplicate, each file it
-/// could not read and each exporter sidecar the source read reports, exactly as the executor would have reported them. A run with nothing to
-/// import reports from this, so an all-unreadable source still names every file it lost.
+/// The outcomes a plan decided without executing anything: each file the library already holds,
+/// each file it could not read and each exporter sidecar the source read reports, exactly as the executor would have reported them. A run with nothing to
+/// import reports from this, so an all-unreadable source still names every file it lost. A copy of
+/// a file the plan does import is not here, because its outcome waits for that import.
 #[must_use]
 pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
     let noted = plan

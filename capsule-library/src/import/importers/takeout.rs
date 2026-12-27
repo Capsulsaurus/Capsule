@@ -738,8 +738,9 @@ impl ExportWalk {
     }
 
     /// Each copy whose bytes are all those of an earlier file it is a copy of, with that file. The
-    /// planner asks the library only, which holds neither of them yet, so both would be imported.
-    /// One that differs in any byte, or that cannot be read, is a photo of its own.
+    /// planner finds identical files too, but not that these are one file of the export, there
+    /// twice. Left out here, the report names that file, and `--force`, which imports every copy
+    /// the planner is given, does not import the export twice. One that differs in any byte, or that cannot be read, is a photo of its own.
     fn same_bytes(&self, copy_of: &[Option<usize>]) -> BTreeMap<usize, usize> {
         let digest = |i: usize| {
             let read = SourceFile::open(&self.media[i].path).and_then(hash_reader);
