@@ -84,12 +84,11 @@
 //! The eager reader decodes more than the raw image and keeps all of it: every IFD that locates
 //! strips or tiles is decoded at `width * height * SamplesPerPixel` `u16` samples, and the walk
 //! records what that adds up to ([`IfdWalk::decode_pixels`], summed over every such IFD, and
-//! [`IfdWalk::max_samples_per_pixel`]). Two of its compressions also allocate past any stated
-//! size before checking one, so the walk records them too: a Deflate chunk inflates with no
-//! output bound ([`IfdWalk::deflate`]), and a lossless-JPEG chunk is allocated at its own SOF3
-//! header's size, which the walk reads from each chunk and compares with the strip or tile it
-//! fills ([`IfdWalk::ljpeg_overrun`]). The walk refuses none of these itself; the DNG budget in
-//! `decode` does, and the gaps are upstream's to close (visualcommons/rawshift#82).
+//! [`IfdWalk::max_samples_per_pixel`]). A lossless-JPEG chunk is also allocated at its own SOF3
+//! header's size before that is checked, so the walk reads the size from each chunk and compares it
+//! with the strip or tile it fills ([`IfdWalk::ljpeg_overrun`]). The walk refuses none of these
+//! itself; the DNG budget in `decode` does, and the gap is upstream's to close
+//! (visualcommons/rawshift#82).
 //!
 //! # The scan budget
 //!
@@ -185,9 +184,6 @@ const TAG_TILE_BYTE_COUNTS: u16 = 0x0145;
 
 /// `Compression` 7: JPEG, which for a DNG image is lossless JPEG (ITU-T T.81 process 14, SOF3).
 pub(super) const COMPRESSION_JPEG: u64 = 7;
-
-/// `Compression` 8: Deflate (zlib).
-pub(super) const COMPRESSION_DEFLATE: u64 = 8;
 
 /// `SubIFDs`: a list of child IFD offsets.
 const TAG_SUB_IFDS: u16 = 0x014A;
@@ -529,10 +525,6 @@ pub(super) struct IfdWalk {
     /// where one leaves it out, as the reader defaults it), `0` where there is none. The reader
     /// allocates that many `u16` samples a pixel.
     pub max_samples_per_pixel: u64,
-    /// Whether any IFD counted in [`Self::decode_pixels`] is Deflate-compressed. gamut's reader
-    /// inflates each Deflate chunk with no bound on its output before it checks the chunk's
-    /// size, so the size of what one inflates to cannot be known without inflating it.
-    pub deflate: bool,
     /// The first lossless-JPEG chunk whose SOF3 header states more samples than its strip or
     /// tile holds, in an IFD counted in [`Self::decode_pixels`]. gamut's reader allocates each
     /// chunk at its own header's `width * height * components` (up to 65535 x 65535 x 4) and
@@ -1025,8 +1017,8 @@ impl ImageEntries {
 }
 
 /// Add what gamut's eager DNG reader decodes from one IFD stating a `width` by `length` image to
-/// the walk: [`IfdWalk::decode_pixels`], [`IfdWalk::max_samples_per_pixel`],
-/// [`IfdWalk::deflate`] and [`IfdWalk::ljpeg_overrun`].
+/// the walk: [`IfdWalk::decode_pixels`], [`IfdWalk::max_samples_per_pixel`] and
+/// [`IfdWalk::ljpeg_overrun`].
 ///
 /// The reader decodes every IFD that locates strips or tiles, the raw image and each sub-image
 /// alike (gamut-dng's `decode_image_data`): it sizes the image at `width * height *
@@ -1072,7 +1064,6 @@ fn account_image(
     walk.decode_pixels = walk.decode_pixels.saturating_add(pixels);
 
     match image.compression.unwrap_or(1) {
-        COMPRESSION_DEFLATE => walk.deflate = true,
         COMPRESSION_JPEG if walk.ljpeg_overrun.is_none() => {
             // A chunk is a tile, or a strip of `RowsPerStrip` rows (the last one shorter). A
             // layout the reader refuses before decoding (no tile size, zero rows a strip) has

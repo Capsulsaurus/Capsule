@@ -27,7 +27,13 @@ native = ["mls", "media"]
 # is what keeps the mobile cross-builds working — see the dependency's own comment for why WebP
 # is not among them. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
 # placeholder must not depend on which client imported the photo.
-media = ["dep:rawshift-image", "dep:flate2", "dep:gamut-xmp", "dep:quick-xml"]
+media = [
+    "dep:rawshift-image",
+    "dep:flate2",
+    "dep:gamut-avif",
+    "dep:gamut-core",
+    "dep:gamut-xmp",
+]
 # `media-linked-codecs` adds the one still **encoder** that links native code, and is therefore
 # **opt-in and never in `default`** (issue #437). `default` (via `native`) is what the mobile FFI
 # and every `rust-cross` target build, so keeping it out of it is what keeps those builds pure
@@ -42,27 +48,21 @@ media = ["dep:rawshift-image", "dep:flate2", "dep:gamut-xmp", "dep:quick-xml"]
 #   attribution-only.
 #
 # With it on, a preview keeps the source resolution (`media::DerivativeTier::max_long_edge`). The AVIF
-# delivery variant needs no feature: `avif-encode` below is gamut's pure-Rust AV1 encoder.
+# delivery variant needs no feature: `gamut-avif` below is a pure-Rust AV1 encoder.
 #
 # HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
 # decoder libde265 are both LGPL-3.0, which .claude/rules/dependencies.md and `deny.toml` exclude
-# outright (issue #588; design/licensing.md). AVIF decode is its own feature,
-# `media-avif-decode`, below.
+# outright (issue #588; design/licensing.md).
 media-linked-codecs = ["media", "rawshift-image/jxl-encode"]
-# `media-avif-decode` adds the AVIF still **decoder** (issue #588): `rawshift-image`'s
-# `avif-decode`, which parses the container, metadata and grids through pure-Rust `gamut-avif`,
-# and `hw`, which plugs the AV1 codestream into a hardware decoder where the target has one
-# (VAAPI on linux-gnu, dlopened at run time and never linked; VideoToolbox and MediaCodec are
-# unimplemented upstream, so elsewhere it compiles a stub). No system library is needed to build
-# or to run: on a host with no hardware AV1 decoder an AVIF's pixel decode reports
-# `HwDecoderUnavailable`, which `media::decode` defers like a missing codec, until upstream
-# gains a software AV1 fallback (visualcommons/rawshift#78). Nor does `rawshift-image` take a
-# frame-size limit for the AV1 decoder (visualcommons/rawshift#79), so an AVIF is budgeted by its
-# `ispe` box before decode and by its decoded frame after it. **Opt-in and never in
-# `default`**: `default` is what the mobile FFI and every `rust-cross` target build, and those
-# targets have no hardware backend upstream yet, so the feature would add the dependency and
-# decode nothing there. `capsule-cli` enables it on every target.
-media-avif-decode = ["media", "rawshift-image/avif-decode", "rawshift-image/hw"]
+# `media-avif-decode` offers an AVIF's AV1 codestream to the host's hardware decoder before the
+# software one (issue #588): `rawshift-image`'s `hw`, which is VAAPI on linux-gnu, dlopened at run
+# time and never linked. VideoToolbox and MediaCodec are unimplemented upstream, so elsewhere it
+# compiles a stub. Every `media` build decodes AVIF in pure Rust; this adds the codestreams the
+# software decoder refuses (film grain, intra block copy) where the hardware reads them. **Opt-in
+# and never in `default`**, which the mobile FFI and every `rust-cross` target build: it runs a
+# decoder outside this program on a file, which `StillFormat::needs_platform_decoder` guards.
+# `capsule-cli` enables it on every target.
+media-avif-decode = ["media", "rawshift-image/hw"]
 # `mls` links the live OpenMLS group backend (`crypto::authority::OpenMlsAuthority`)
 # pinned to the X-Wing PQ ciphersuite `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`
 # (`0x004D`) via its formally-verified libcrux provider. Implied by `native` so the default
@@ -124,10 +124,7 @@ kamadak-exif = "0.6"
 # The caption, keywords and rating in a file's XMP packet (`exif::embedded`). Rawshift hands the
 # packet out as bytes and parses none of it; this is the parser it links itself, at the version it
 # pins, so it adds no crate. Bump the two together. `xmp-toolkit` was refused: it builds C++.
-gamut-xmp = { version = "1.0.0", optional = true }
-# The tokenizer inside `gamut-xmp`, at its version. Named only to bound a packet's nesting and
-# attributes before `gamut-xmp`, which bounds neither, parses it. Remove once it does.
-quick-xml = { version = "0.40.1", optional = true, default-features = false }
+gamut-xmp = { version = "3.0.0", optional = true }
 # GPS tag values to a validated fix, and the BD-09 → GCJ-02 fold on entry (issue #986). The tags
 # are still read by kamadak-exif (later Rawshift); geocoordinates does only the conversion.
 # Also the cell grid, boxes and geodesic distance of `domain::location` (issue #987).
@@ -146,23 +143,20 @@ libm = "0.2.16"
 # - `jxl-decode`    — jxl-rs through `gamut-jxl`. `image/jxl` is the tier table's committed
 #                     *master* format, but its only encoder is libjxl, the opt-in
 #                     `media-linked-codecs` feature above.
-# - `avif-encode`   — the AVIF delivery variant, through gamut's AV1 intra encoder: the one
-#                     derivative encoder in every `media` build, so the mobile FFI writes AVIF
-#                     thumbnails.
-# - `tiff-decode` / `gif-decode` — the `tiff` and `gif` crates, which upstream keeps as
-#                     exceptions to its gamut migration. No encoder needed.
-# - `arw-decode` / `dng-decode` — the two RAW families upstream calls `raw-stabilizing` (issue
-#                     #589), decoded through `RawFile::open(..).process(..)` over gamut's IFD
-#                     parser, rawshift's lossless-JPEG decoder (ARW) and `gamut-dng` (DNG).
-#                     **Decode only**: the `arw` / `dng` umbrellas would add `dng-encode`, which
-#                     nothing a user does needs and which the fixtures do not use either.
+# - `avif-decode` / `webp-decode` / `tiff-decode` — the other gamut decoders.
+# - `gif-decode` / `ppm-decode` — the `gif` crate (MIT or Apache-2.0) and `zune-ppm` (MIT,
+#                     Apache-2.0 or Zlib), which upstream keeps as exceptions to its gamut
+#                     migration. No encoder needed.
+# - `arw-` / `cr2-` / `dng-` / `nef-` / `raf-decode` — the RAW families upstream reads the pixels
+#                     of, through `RawFile::open(..).process(..)`. **Decode only**: the `arw` / `dng`
+#                     umbrellas would add `dng-encode`, which nothing a user does needs and which
+#                     the fixtures do not use either.
 #
-# Also absent: `webp` (now pure-Rust gamut and buildable for aarch64; enabling it is its own
-# change), `heic` (refused by licence policy; upstream's decoder also needs a hardware HEVC
-# decoder), AVIF *decode* (the opt-in `media-avif-decode` feature above), lossy JXL by default
-# (`media-linked-codecs`), `svg`, and the other five RAW families (`raw-incomplete`: CR2, CR3,
-# CRW, NEF, RAF). Each is a typed `media::MediaError::UnsupportedFormat` today rather than a
-# silent gap. Absent from wasm32.
+# Also absent: the `webp` umbrella (its encoder is its own change), `heic` (refused by licence
+# policy; upstream's decoder also needs a hardware HEVC decoder), lossy JXL by default
+# (`media-linked-codecs`), `svg`, and `cr3-decode` / `crw-decode`, which read metadata and no
+# pixels. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
+# Absent from wasm32.
 #
 # Video is absent too. It waits on `rawshift-video`, which is still an unimplemented
 # placeholder, and Capsule links no video codec of its own (design/licensing.md, "The video
@@ -171,12 +165,26 @@ rawshift-image = { workspace = true, features = [
     "jpeg",
     "png",
     "jxl-decode",
-    "avif-encode",
     "tiff-decode",
     "gif-decode",
+    "avif-decode",
+    "webp-decode",
+    "ppm-decode",
     "arw-decode",
+    "cr2-decode",
     "dng-decode",
+    "nef-decode",
+    "raf-decode",
 ], optional = true }
+# The AVIF delivery variant's encoder, the one derivative encoder in every `media` build, so the
+# mobile FFI writes AVIF thumbnails. Transitional, and not rawshift's `avif-encode`: at the pinned
+# revision that takes about 60 times as long, and rawshift passes no speed setting on (issue #1924).
+# This is the release an earlier rawshift pin linked, so what it writes did not change. It never sees
+# a file from outside, only pixels. When #1924 is solved, remove both lines and turn on `avif-encode`.
+# The versions are exact: another one may be slow or write other bytes. `[patch.crates-io]` does not
+# reach them, because its gamut crates are later major versions.
+gamut-avif = { version = "=1.1.0", optional = true }
+gamut-core = { version = "2.0.1", optional = true }
 # The deflated colour profile of an exported PNG (`media::rendition`), which `rawshift-image` cannot
 # write yet. On its default pure-Rust backend; already in the lock file.
 flate2 = { version = "1.1.10", optional = true }
@@ -300,5 +308,5 @@ ring = { workspace = true }
 # The encoder the fixtures need and the shipping graph does not. Cargo unifies features per
 # build, so a `cargo build` without `media-linked-codecs` links decode only. `jxl` adds libjxl (cmake and a
 # C++ toolchain) for the JXL fixtures, since it is upstream's only JXL encoder; a workspace build
-# links it anyway through `capsule-cli`'s `media-linked-codecs`.
-rawshift-image = { workspace = true, features = ["jxl"] }
+# links it anyway through `capsule-cli`'s `media-linked-codecs`. `avif-encode` makes the AVIF fixtures.
+rawshift-image = { workspace = true, features = ["jxl", "avif-encode"] }

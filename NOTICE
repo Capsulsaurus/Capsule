@@ -212,6 +212,9 @@ and from the upstream repository named in its own package metadata; the
 rawshift crates (rawshift-core, rawshift-hwdec, rawshift-image and its
 rawshift-image-* format crates) are taken unmodified from
 https://github.com/visualcommons/rawshift at the revision pinned in Cargo.toml.
+The gamut codecs under them (MIT OR Apache-2.0) are likewise unmodified, from
+https://github.com/visualcommons/gamut at the revision pinned there. The AVIF
+encoder is an earlier gamut release, from crates.io.
 
   base64urlsafedata, colored, hpke-rs, hpke-rs-crypto, hpke-rs-libcrux,
   hpke-rs-rust-crypto, option-ext, rawshift-core, rawshift-image, uniffi,

@@ -164,7 +164,7 @@ fn a_hostile_packet_is_left_out_and_named() {
     let deep = 9_000;
     let nested = format!("{}{}", "<a>".repeat(deep), "</a>".repeat(deep));
     let hidden = format!("<!-- <?xpacket ?>{nested}<?xpacket --><a/>");
-    let wide: Vec<String> = (0..=MAX_ATTRIBUTES).map(|n| format!(" a{n}=''")).collect();
+    let wide: Vec<String> = (0..5_000).map(|n| format!(" a{n}=''")).collect();
     let wide = wide.concat();
     let exif = exif_segment(&tiff(vec![image_description(b"By EXIF\0")]));
     for packet in [

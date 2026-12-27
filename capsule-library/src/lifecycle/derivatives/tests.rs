@@ -53,6 +53,7 @@ fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
     CommonEncodeOptions {
         metadata,
         bit_depth: BitDepth::Eight,
+        c2pa_reserve: None,
     }
 }
 
@@ -204,14 +205,10 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
     );
 }
 
-/// **Issue #588, through the real import.** With `media-avif-decode` an AVIF original is a
-/// decodable still. Where the host's AV1 decoder decodes it, it imports `Decoded`, with pixel
-/// dimensions, a placeholder and a JXL thumbnail. `rawshift-image` decodes AV1 only through a
-/// hardware decoder (visualcommons/rawshift#78), so on a host with none it imports
-/// `DeferredNoCodec`, and so it does on a VAAPI host, which decodes AV1 Profile 0 only and refuses
-/// this fixture (gamut writes 4:4:4, Profile 1); either way the original is kept and signed.
-/// The source AVIF comes from gamut's encoder because the suite commits no binary fixtures.
-#[cfg(all(feature = "media-avif-decode", feature = "media-linked-codecs"))]
+/// **Issue #588, through the real import.** An AVIF original imports `Decoded` on any host, with
+/// pixel dimensions, a placeholder and a JXL thumbnail. The source AVIF comes from gamut's encoder
+/// because the suite commits no binary fixtures.
+#[cfg(feature = "media-linked-codecs")]
 #[test]
 fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let lib = TempDir::new().unwrap();
@@ -232,10 +229,7 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
     assert_eq!(sidecar.content_type, "image/avif");
     assert!(sidecar.verify(ws.device_directory()));
-    if receipt.derivatives != DerivativeStatus::Decoded {
-        assert_eq!(receipt.derivatives, DerivativeStatus::DeferredNoCodec);
-        return;
-    }
+    assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
     let dimensions = sidecar.dimensions.as_ref().expect("pixel dimensions");
     assert_eq!((dimensions.width, dimensions.height), (512, 384));
     assert!(
