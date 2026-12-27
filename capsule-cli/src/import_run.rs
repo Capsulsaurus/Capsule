@@ -17,13 +17,13 @@ use capsule_library::lifecycle::Workspace;
 use eyre::{Result, eyre};
 
 use crate::cli::ImportProviderArg;
-use crate::import_report::{self, ImportReport};
+use crate::import_report::ImportReport;
 
 /// Import `paths`, read as `provider`'s export (or as plain files and folders), into
 /// `workspace`, copying every source, and report every file's outcome.
 ///
 /// A run with nothing new to import reports the plan's own skips (duplicates, unreadable
-/// sources), exactly as `capsule import --json` does, and writes nothing.
+/// sources), exactly as `capsule import --json` does, and adds only the run's record to the library.
 ///
 /// # Errors
 ///
@@ -69,21 +69,16 @@ pub(crate) fn import_scanned(
         errors = counts.errors,
         "import: planned"
     );
-    let report = if counts.to_import == 0 {
-        let skipped = import_report::skipped_by_plan(&plan_result);
-        ImportReport::new(candidates, files, counts, &skipped)
-    } else {
-        let summary = execute_with_source_metadata(
-            &plan_result,
-            workspace,
-            &config,
-            source_metadata,
-            |_| {},
-            &CancellationToken::new(),
-        )
-        .map_err(|e| eyre!("The import failed: {e}"))?;
-        ImportReport::new(candidates, files, counts, &summary)
-    };
+    let summary = execute_with_source_metadata(
+        &plan_result,
+        workspace,
+        &config,
+        source_metadata,
+        |_| {},
+        &CancellationToken::new(),
+    )
+    .map_err(|e| eyre!("The import failed: {e}"))?;
+    let report = ImportReport::new(candidates, files, counts, &summary);
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,

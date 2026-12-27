@@ -43,6 +43,10 @@
 //!   document naming the unreadable source as a failed file and counting it as an error.
 //! - `import_json_under_debug_logging_keeps_stdout_one_document` — under `RUST_LOG=debug`,
 //!   stdout still parses as one JSON document and the debug events are on stderr.
+//! - `imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset` — exit 0, one JSON document
+//!   for each of `list`, `show`, `find` and `paths`, duplicates included; exit 2 for a run there is
+//!   not; exit 8 with the document when a newer version wrote a run's record.
+//! - `import_json_skips_an_unchanged_file_unread_only_when_told_to` — `--skip-unchanged`.
 //! - `import_json_with_push_is_a_usage_error` — the parser's exit status 2.
 //! - `cache_budget_json_reports_the_default_plan` — exit 0, one JSON document: the desktop
 //!   class (`unmetered`) and the 2 GiB default base budget.
@@ -653,6 +657,101 @@ fn import_json_under_debug_logging_keeps_stdout_one_document() {
         stderr.contains("DEBUG"),
         "no debug event reached stderr, so the case proved nothing:\n{stderr}"
     );
+}
+
+/// What a run did is asked of a later process: from a path to its asset, from an asset to every
+/// path that had its bytes, and by the run's id.
+#[test]
+fn imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let photo = scratch.0.join("source/photo-0.jpg");
+    let folder = scratch.0.join("Rome 2004");
+    std::fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join("again.jpg");
+    std::fs::copy(&photo, &copy).unwrap();
+    run_json(&scratch, &["import", path(&folder)]);
+    let asset = only_asset(&scratch);
+
+    let listed = run_json(&scratch, &["imports", "list"]);
+    let runs = listed["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0]["counts"], json!({ "imported": 1 }));
+    assert_eq!(runs[1]["counts"], json!({ "duplicate": 1 }));
+    assert_eq!(runs[1]["state"], "completed");
+    assert_eq!(runs[1]["mode"], "copy");
+    assert_eq!(listed["unread"], json!([]));
+
+    let second = runs[1]["run_id"].as_str().unwrap();
+    let shown = run_json(&scratch, &["imports", "show", second]);
+    assert_eq!(shown["run_id"], second);
+    assert_eq!(shown["files"][0]["path"], path(&copy));
+
+    // The source may be gone by the time anyone asks.
+    std::fs::remove_file(&copy).unwrap();
+    let found = run_json(&scratch, &["imports", "find", path(&copy)]);
+    let files = found["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["asset_id"], asset.as_str());
+    assert_eq!(files[0]["asset_state"], "present");
+    assert_eq!(files[0]["outcome"], "duplicate");
+    assert_eq!(files[0]["run_id"], second);
+    assert!(files[0]["size"].as_u64().unwrap() > 0);
+    assert!(files[0]["modified"].is_string());
+
+    run_json(&scratch, &["stack", "trash", "--asset", &asset]);
+    let named = run_json(&scratch, &["imports", "paths", &asset]);
+    let files = named["files"].as_array().unwrap();
+    let paths: Vec<_> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, [path(&photo), path(&copy)]);
+    assert_eq!(files[0]["asset_state"], "trashed");
+
+    let none = run_json(&scratch, &["imports", "find", "/not/imported.jpg"]);
+    assert_eq!(none["files"], json!([]));
+
+    let library = scratch.library();
+    let end = ["--library", path(&library), "--passphrase-stdin", "--json"];
+    let unknown = "01900000-0000-7000-8000-000000000000";
+    let out = spawn(
+        &scratch,
+        &[&["imports", "show", unknown][..], &end].concat(),
+        "off",
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+
+    // A record this version cannot read may hold the answer, so the command says so.
+    let record = library.join(format!(".library/imports/{unknown}.jsonl"));
+    std::fs::write(record, "{\"event\":\"run\",\"format\":2}\n").unwrap();
+    let out = spawn(
+        &scratch,
+        &[&["imports", "find", path(&copy)][..], &end].concat(),
+        "off",
+    );
+    assert_eq!(out.status.code(), Some(8));
+    let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(document["files"].as_array().unwrap().len(), 1);
+    assert_eq!(document["unread"][0]["run_id"], unknown);
+}
+
+/// The file has other bytes behind the same size and time, which only a run that reads it sees.
+#[test]
+fn import_json_skips_an_unchanged_file_unread_only_when_told_to() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let photo = scratch.0.join("source/photo-0.jpg");
+    let stamp = std::fs::metadata(&photo).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&photo).unwrap();
+    bytes[8] ^= 1;
+    std::fs::write(&photo, bytes).unwrap();
+    let file = std::fs::File::options().write(true).open(&photo).unwrap();
+    file.set_modified(stamp).unwrap();
+
+    let skipped = run_json(&scratch, &["import", path(&photo), "--skip-unchanged"]);
+    assert_eq!(skipped["duplicates"], 1);
+    assert_eq!(skipped["imported"], 0);
+    let read = run_json(&scratch, &["import", path(&photo)]);
+    assert_eq!(read["imported"], 1);
 }
 
 #[test]

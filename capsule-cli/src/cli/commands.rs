@@ -104,6 +104,11 @@ pub(crate) enum Commands {
         /// Re-import files even if they already exist (duplicate override)
         #[arg(long)]
         force: bool,
+        /// Do not read a file again that an earlier import read, if its size and modification time
+        /// are the same. A re-run is then much faster, but a file whose content changed while both
+        /// stayed the same is reported as a duplicate and not imported
+        #[arg(long, conflicts_with = "force")]
+        skip_unchanged: bool,
         /// Read the library passphrase from stdin instead of prompting, so imports
         /// work in scripts and CI where there is no terminal.
         #[arg(long)]
@@ -131,6 +136,11 @@ pub(crate) enum Commands {
         /// with `--push`; run `capsule push --json` for the push report
         #[arg(long, conflicts_with = "push")]
         json: bool,
+    },
+    /// See what earlier imports did: which file became which photo. Asks no server
+    Imports {
+        #[command(subcommand)]
+        command: ImportsCommands,
     },
     /// Find cameras on the network, import straight from one over PTP/IP, and manage the
     /// identity cameras pair with
@@ -541,6 +551,44 @@ pub(crate) enum Commands {
         /// `outcome` (`removed`, `absent`, `kept` or `failed`) and the `error`
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// Every one reads the record this library keeps of its imports. The record is on this computer
+/// alone: it is never uploaded, and `capsule backup` leaves it out.
+#[derive(Subcommand, Debug)]
+pub(crate) enum ImportsCommands {
+    /// List the import runs, oldest first, with how many files had each outcome
+    List {
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Show one run and every file it came to
+    Show {
+        /// The run, as `capsule imports list` names it
+        #[arg(value_name = "RUN_ID")]
+        run: Uuid,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Find the asset a source file became, in every run that came to it.
+    ///
+    /// The path is compared as it was recorded: absolute, and with no link followed. The file need
+    /// not be there any more.
+    Find {
+        /// Where the file was when it was imported. Repeatable
+        #[arg(required = true, value_name = "PATH", num_args = 1..)]
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Find every source file that had the bytes of an asset, duplicates included
+    Paths {
+        /// The asset. Repeatable
+        #[arg(required = true, value_name = "ASSET_ID", num_args = 1..)]
+        assets: Vec<Uuid>,
+        #[command(flatten)]
+        args: AlbumArgs,
     },
 }
 
