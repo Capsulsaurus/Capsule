@@ -190,8 +190,12 @@ pub(crate) fn map_folders(
     albums: &[(Uuid, String)],
 ) -> Result<Option<FolderAlbums>> {
     let map = || {
-        FolderAlbums::new(scan, sources, albums)
-            .map_err(|error| usage(format!("Nothing was imported: {error}.")))
+        FolderAlbums::new(scan, sources, albums).map_err(|error| {
+            usage(format!(
+                "Nothing was imported: {error}. Rename the folder, or leave it out with \
+                     --exclude and import it by itself into an album you pick with --album."
+            ))
+        })
     };
     asked.then(map).transpose()
 }

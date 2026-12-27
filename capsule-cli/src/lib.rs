@@ -286,7 +286,7 @@ fn folder_report(
 
 /// Print which album each folder went into.
 fn print_folders(report: Option<&FolderReport>) {
-    for line in report.map(FolderReport::lines).unwrap_or_default() {
+    for line in report.map_or_default(FolderReport::lines) {
         println!("{line}");
     }
 }

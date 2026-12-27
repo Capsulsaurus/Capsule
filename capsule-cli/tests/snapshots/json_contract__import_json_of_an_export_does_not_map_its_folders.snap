@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"import\", path(&scratch.0), \"--library\", path(&scratch.library()),\n\"--provider\", \"takeout\", \"--folders-as-albums\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: the argument '--provider <PROVIDER>' cannot be used with '--folders-as-albums'\n\nUsage: capsule import --library <PATH> --provider <PROVIDER> --json <PATH>...\n\nFor more information, try '--help'."},"schema":1}

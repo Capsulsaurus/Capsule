@@ -53,6 +53,13 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
   left out is named, and so is a link to a folder, which an import does not follow.
+- `--folders-as-albums` puts each folder right below the source into an album of its name, and makes the
+  album if there is none. Name the folder that holds them all: `capsule import /mnt/photos --library ./photos
+  --folders-as-albums`. A deeper folder goes with its top folder, and files in no folder go into your default
+  album or the one `--album` names. If two albums have a folder's name, nothing is imported: rename the
+  folder, or leave it out with `--exclude` and import it by itself with `--album`. A photo that lies in two folders, or that you already have, stays in one album, and the report counts it.
+- `--flag pick` marks every photo the import adds, for folders you have culled before. Photos you already
+  have keep their mark.
 - `capsule imports find <file> --library ./photos` says which photo a file became, and
   `capsule imports paths <asset id>` every place a photo was imported from, so its old folder is not lost.
   `capsule imports list` lists the imports, those that were interrupted included. This record stays in

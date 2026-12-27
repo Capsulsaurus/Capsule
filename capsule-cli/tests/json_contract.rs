@@ -51,6 +51,7 @@
 //! - `import_json_with_a_pattern_that_is_no_glob_is_a_usage_error` — exit 2, and no library is
 //!   opened.
 //! - `import_json_with_push_is_a_usage_error` — the parser's exit status 2.
+//! - `import_json_of_an_export_does_not_map_its_folders` — the parser's exit status 2.
 //! - `cache_budget_json_reports_the_default_plan` — exit 0, one JSON document: the desktop
 //!   class (`unmetered`) and the 2 GiB default base budget.
 //! - `cache_budget_json_reports_a_stored_setting` — a `--set` base budget persists into a later
@@ -793,6 +794,25 @@ fn import_json_with_a_pattern_that_is_no_glob_is_a_usage_error() {
             path(&scratch.library()),
             "--exclude",
             "[a",
+            "--json",
+        ],
+    ));
+}
+
+/// The albums of an export are labels, and its folders are the exporter's.
+#[test]
+fn import_json_of_an_export_does_not_map_its_folders() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "import",
+            path(&scratch.0),
+            "--library",
+            path(&scratch.library()),
+            "--provider",
+            "takeout",
+            "--folders-as-albums",
             "--json",
         ],
     ));

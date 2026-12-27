@@ -15,8 +15,7 @@ use crate::lifecycle::{LifecycleError, Workspace};
 pub enum FolderAlbumError {
     /// The library has more than one album of the folder's name.
     #[error(
-        "the folder {} fits {} albums named {name:?}, and nothing says which; rename all but one \
-         ({})",
+        "the folder {} fits {} albums named {name:?}, and nothing says which is meant: {}",
         .folder.display(),
         .albums.len(),
         .albums.iter().map(Uuid::to_string).collect::<Vec<_>>().join(", ")
