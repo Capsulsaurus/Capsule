@@ -163,7 +163,7 @@ S4. An edit of several members is staged and committed as one ([](/design/filesy
 
 S5. Import detects a RAW with the JPEG of the same name, and attaches an XMP sidecar. Every type can be stacked by hand.
 
-S6 (planned #1299). Import also detects a Live Photo, by the platform's pairing identifier or a motion photo's embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)). Today only the Google Takeout importer stacks an edited copy, as a custom stack.
+S6 (planned #1299). Import also detects a motion photo, by its embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)). Today only the Google Takeout importer stacks an edited copy, as a custom stack. A Live Photo kept as two files is already detected, as :rule[design/import/pipeline#S7] says.
 
 :::
 
