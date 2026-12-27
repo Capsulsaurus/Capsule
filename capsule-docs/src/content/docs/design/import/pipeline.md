@@ -104,13 +104,13 @@ F1. Each folder right below a source gives its files the container album of its 
 
 F2. The name follows the label rule ([](/design/organization/#labels)), and case counts. An album of that name is used, and two folders of one name share it. Where the library has several albums of the name, the import refuses before it imports anything, and names the folder and the albums. It also refuses a folder whose name no album can have.
 
-F3. A new album is made with the first file that goes into it, so a folder that brings nothing makes none. Its name is on disk with its keys, so a run after a cut finds it and makes no second. If an album cannot be made, the files that needed it are reported as failed, and the rest are imported.
+F3. A new album is made with the first file that goes into it, once that file has been read whole, so a folder that brings nothing, or whose files cannot be read, makes none. Its name is on disk with its keys, so a run after a cut finds it and makes no second. If an album cannot be made, the files that needed it are reported as failed, and the rest are imported.
 
-F4. A photo in two folders is one asset, in the album of the copy that :rule[P2] imports, and a photo the library holds stays in the album it is in. The report counts the duplicates that are not in the album of their folder, and names the asset of each. The user can add it to the other album ([](/design/organization/#several-albums)).
+F4. A photo in two folders is one asset, in the album of the copy that :rule[P2] imports, and a photo the library holds stays in the album it is in. The report counts the duplicates that are not in the album of their folder, and names the asset of each. The user can add it to the other album ([](/design/organization/#several-albums)). Files that :rule[P3] makes one stack are stacked in the album this run put them in, whichever folder shows that they belong together. A stack never spans two albums.
 
 F5. A culling flag for the run is part of the record that creates each asset, a sidecar file and each member of a stack included, so a cut leaves no asset without it. An asset the library already holds is not changed.
 
-F6. The dry run and the report of the import list each folder with its album, whether the album is new, and how many files go in. They agree, but for the id of a new album, which a dry run cannot know.
+F6. The dry run and the report of the import list each folder with its album, whether the album is new, and how many files go in. They agree, but for the id of a new album, or of the default album in a library with no account yet, which a dry run cannot know.
 
 F7. An exporter's folders are not mapped. Its albums are labels ([](#third-party-importers)).
 

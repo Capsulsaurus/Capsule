@@ -8,8 +8,6 @@ use capsule_core::sidecar::{LabelError, normalize_label};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::lifecycle::{LifecycleError, Workspace};
-
 /// Why the folders of a source cannot be given albums. Nothing has been imported.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum FolderAlbumError {
@@ -157,8 +155,9 @@ pub(crate) struct Destinations<'a> {
     /// The album of every file that no folder gives one.
     loose: Uuid,
     folders: Option<&'a FolderAlbums>,
-    /// The albums this run made, by name.
-    made: HashMap<&'a str, Uuid>,
+    /// The id of each album the library did not have, by name. The first file that is imported
+    /// into one makes it.
+    new: HashMap<&'a str, Uuid>,
 }
 
 impl<'a> Destinations<'a> {
@@ -166,48 +165,20 @@ impl<'a> Destinations<'a> {
         Self {
             loose,
             folders,
-            made: HashMap::new(),
+            new: HashMap::new(),
         }
     }
 
-    fn folder_album(&self, candidate: &ImportCandidate) -> Option<&'a FolderAlbum> {
-        self.folders?.of(candidate).map(|(_, album)| album)
-    }
-
-    /// The album of `candidate`, if it exists.
-    pub(crate) fn existing(&self, candidate: &ImportCandidate) -> Option<Uuid> {
-        match self.folder_album(candidate) {
-            None => Some(self.loose),
-            Some(folder) => folder
-                .album
-                .or_else(|| self.made.get(folder.name.as_str()).copied()),
-        }
-    }
-
-    /// The album of `candidate`, made now if the library has none of its folder's name.
-    pub(crate) fn ensure(
-        &mut self,
-        workspace: &mut Workspace,
-        candidate: &ImportCandidate,
-    ) -> Result<Uuid, LifecycleError> {
-        if let Some(album) = self.existing(candidate) {
-            return Ok(album);
-        }
-        let Some(folder) = self.folder_album(candidate) else {
-            return Ok(self.loose);
+    /// The album of `candidate`, and the name to make it under where the library had none.
+    pub(crate) fn of(&mut self, candidate: &ImportCandidate) -> (Uuid, Option<String>) {
+        let Some((_, folder)) = self.folders.and_then(|folders| folders.of(candidate)) else {
+            return (self.loose, None);
         };
-        let album = Uuid::now_v7();
-        if let Err(error) = workspace.create_album_with_id(album, &folder.name) {
-            if !workspace.has_album(&album) {
-                return Err(error);
-            }
-            // It has its keys and its name on disk, and only its label record is missing, which
-            // the next edit of it writes. Making it again would leave two albums of one name.
-            tracing::warn!(album_id = %album, %error, "import: the album has no label record yet");
+        if let Some(album) = folder.album {
+            return (album, None);
         }
-        tracing::info!(album_id = %album, "import: an album made for a folder");
-        self.made.insert(&folder.name, album);
-        Ok(album)
+        let album = self.new.entry(&folder.name).or_insert_with(Uuid::now_v7);
+        (*album, Some(folder.name.clone()))
     }
 }
 

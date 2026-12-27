@@ -515,24 +515,7 @@ where
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
         let enrichment = crate::import::executor::member_enrichment(copies, path);
-        let album_id = match destinations.ensure(workspace, candidate) {
-            Ok(album_id) => album_id,
-            Err(e) => {
-                let reason = crate::import::executor::no_album(&e);
-                record.skipped(
-                    path,
-                    plan.seen(path),
-                    &ImportOutcome::CorruptUnreadable(reason.clone()),
-                );
-                outcomes.push(StreamedOutcome {
-                    asset_id: None,
-                    source_path: path.clone(),
-                    state: StreamedState::ImportFailed(reason),
-                    left_out: Vec::new(),
-                });
-                continue;
-            }
-        };
+        let (album_id, new_album) = destinations.of(candidate);
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, asset_id) {
@@ -555,6 +538,7 @@ where
                 stack: membership,
                 enrichment,
                 cull: config.cull,
+                new_album,
             },
         ) {
             Ok(i) => i,
@@ -615,17 +599,9 @@ where
         )
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
-    if stack.is_none()
-        && let Some(album_id) = destinations.existing(candidate)
-    {
-        crate::import::executor::join_held_members(
-            workspace,
-            candidate,
-            &held,
-            album_id,
-            &imported_members,
-        )
-        .map_err(|e| StreamingError::Db(e.to_string()))?;
+    if stack.is_none() {
+        crate::import::executor::join_held_members(workspace, candidate, &held, &imported_members)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
 
     Ok(match halted {

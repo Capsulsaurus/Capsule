@@ -637,6 +637,10 @@ pub struct SignedImportOptions {
     /// The culling flag the asset starts with, in the signed sidecar of its create.
     /// [`CullFlag::Neutral`] leaves the register wire-absent.
     pub cull: CullFlag,
+    /// The name to make the album of the import under, where the library has no album of that id
+    /// yet. It is made once the file has been read whole, so a file that cannot be read makes none.
+    /// `None` refuses an album the library does not have.
+    pub new_album: Option<String>,
 }
 
 /// What one signed import produced: the asset's id plus whether derivatives could be generated

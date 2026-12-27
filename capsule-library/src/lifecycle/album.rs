@@ -184,11 +184,24 @@ impl Workspace {
         name: &str,
         retention_secs: Option<u64>,
     ) -> Result<Uuid> {
+        self.stage_album(album_id, name)?;
+        self.keep_staged_album(album_id)?;
+        self.write_first_album_doc(album_id, retention_secs)?;
+        tracing::info!(
+            "album created: group founded, AMK_v1 exported, epoch attested, keystore persisted"
+        );
+        Ok(album_id)
+    }
+
+    /// Make the keys of a new album in memory only. Until
+    /// [`keep_staged_album`](Self::keep_staged_album) stores them, the caller must not write the
+    /// keystore for anything else, and [`drop_staged_album`](Self::drop_staged_album) leaves no
+    /// trace of the album.
+    pub(super) fn stage_album(&mut self, album_id: Uuid, name: &str) -> Result<()> {
         if self.albums.contains_key(&album_id) {
             return Err(LifecycleError::AlbumExists(album_id));
         }
         let name = normalize_label(name)?;
-        let name = name.as_str();
         let OpenedEpoch {
             amk,
             write_tier,
@@ -209,7 +222,7 @@ impl Workspace {
             album_id,
             AlbumKeys {
                 album_id,
-                name: name.to_string(),
+                name,
                 amks: BTreeMap::from([(1, *amk.as_bytes())]),
                 write_tier: Some(write_tier),
                 admin: Some(admin),
@@ -218,24 +231,35 @@ impl Workspace {
                 epoch_opened_at: Some(Timestamp::now().as_second()),
             },
         );
-        if let Err(error) = self.persist_albums() {
-            // Left here, the next write of the keystore would store an album nobody was given,
-            // beside the one that a second attempt makes.
-            self.albums.remove(&album_id);
-            self.authorities.remove(&album_id);
-            return Err(error);
-        }
-        // The album's label record, carrying the name so a restored or newly joined device sees
-        // it rather than `Recovered album`.
+        Ok(())
+    }
+
+    /// Store the keys of a staged album, or drop it.
+    pub(super) fn keep_staged_album(&mut self, album_id: Uuid) -> Result<()> {
+        // Left in memory after a failure, the next write of the keystore would store an album
+        // nobody was given, beside the one that a second attempt makes.
+        self.persist_albums()
+            .inspect_err(|_| self.drop_staged_album(&album_id))
+    }
+
+    /// Forget an album whose keys were never stored.
+    pub(super) fn drop_staged_album(&mut self, album_id: &Uuid) {
+        self.albums.remove(album_id);
+        self.authorities.remove(album_id);
+    }
+
+    /// Write a new album's label record, carrying the name so a restored or newly joined device
+    /// sees it rather than `Recovered album`.
+    pub(super) fn write_first_album_doc(
+        &mut self,
+        album_id: Uuid,
+        retention_secs: Option<u64>,
+    ) -> Result<()> {
+        let name = self.album(&album_id)?.name.clone();
         let mut doc = AlbumDocV1::new(album_id);
-        doc.name
-            .set(name.to_string(), self.document_stamp(doc.version));
+        doc.name.set(name, self.document_stamp(doc.version));
         doc.retention_secs = retention_secs;
-        self.store_album_doc(doc)?;
-        tracing::info!(
-            "album created: group founded, AMK_v1 exported, epoch attested, keystore persisted"
-        );
-        Ok(album_id)
+        self.store_album_doc(doc)
     }
 
     /// Resolve `album_id` to the album this workspace already holds, or create it under `name`.

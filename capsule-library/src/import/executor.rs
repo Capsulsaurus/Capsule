@@ -477,22 +477,14 @@ fn execute_candidate(
         // it may be the only other copy (invariant 7). The caller releases it through
         // `Workspace::release_move_source` once the server's custody clears the gate, using the
         // asset id each `Imported` outcome carries.
+        let (album_id, new_album) = destinations.of(candidate);
         let opts = SignedImportOptions {
             move_source,
             defer_source_release: true,
             stack: membership,
             enrichment,
             cull: config.cull,
-        };
-
-        let album_id = match destinations.ensure(workspace, candidate) {
-            Ok(album_id) => album_id,
-            Err(e) => {
-                let outcome = ImportOutcome::CorruptUnreadable(no_album(&e));
-                record.skipped(path, plan.seen(path), &outcome);
-                outcomes.push((path.clone(), outcome));
-                continue;
-            }
+            new_album,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -533,10 +525,8 @@ fn execute_candidate(
     {
         persist_stack(workspace, candidate, &stack_id.to_string(), &imported)?;
     }
-    if stack.is_none()
-        && let Some(album_id) = destinations.existing(candidate)
-    {
-        join_held_members(workspace, candidate, &held, album_id, &imported)?;
+    if stack.is_none() {
+        join_held_members(workspace, candidate, &held, &imported)?;
     }
 
     Ok(outcomes)
@@ -546,8 +536,8 @@ fn execute_candidate(
 /// with the [streaming executor](crate::import::streaming).
 pub(crate) struct HeldAssets {
     by_path: Vec<(PathBuf, String)>,
-    /// Whether this run imported one of them.
-    from_run: bool,
+    /// Those of them that this run imported.
+    from_run: Vec<Uuid>,
 }
 
 /// Whether, and since when, a member is held.
@@ -568,7 +558,7 @@ impl HeldAssets {
         });
         Self {
             by_path: settled.collect(),
-            from_run: false,
+            from_run: Vec::new(),
         }
     }
 
@@ -605,7 +595,7 @@ impl HeldAssets {
             "import: a second copy; this run has imported these bytes"
         );
         self.by_path.push((path.to_owned(), asset_id.to_string()));
-        self.from_run = true;
+        self.from_run.push(asset_id);
         Held::Run(asset_id)
     }
 }
@@ -625,9 +615,11 @@ pub(crate) fn new_stack(
 
 /// Stack the members just `imported` with the members of `candidate` that were already `held`.
 /// Where this run imported those too, from other folders, they are stacked although nothing is new.
+/// With folders as albums, that may be in another album than the one `candidate` goes into, so each
+/// album this run put a member in gets its own stack.
 ///
 /// The held members' own stack is joined when they are in one; otherwise a stack is formed of
-/// them all. Only live members in the import's own album take part, because a stack never spans
+/// them all. Only live members of one album take part, because a stack never spans
 /// two albums. A sidecar or an empty file that is in a stack does not take part either: the same
 /// bytes stand beside many photos, and must not put one photo behind another. The representative's register is written first, so a failure part way leaves a
 /// member too visible, never hidden behind nothing. A refused write is logged and the files stay
@@ -640,15 +632,36 @@ pub(crate) fn join_held_members(
     workspace: &mut Workspace,
     candidate: &ImportCandidate,
     held: &HeldAssets,
-    album_id: Uuid,
     imported: &[(String, MemberRole)],
 ) -> Result<(), ExecError> {
     let Some(stack_type) = candidate.stack_type else {
         return Ok(());
     };
-    if imported.is_empty() && !held.from_run {
-        return Ok(());
+    let imported: Vec<(Uuid, MemberRole)> = imported
+        .iter()
+        .filter_map(|(id, role)| Some((Uuid::parse_str(id).ok()?, *role)))
+        .collect();
+    let albums: std::collections::BTreeSet<Uuid> = imported
+        .iter()
+        .map(|(id, _)| id)
+        .chain(&held.from_run)
+        .filter_map(|id| Some(workspace.asset(id)?.album_id))
+        .collect();
+    for album_id in albums {
+        join_in_album(workspace, candidate, stack_type, held, album_id, &imported)?;
     }
+    Ok(())
+}
+
+/// [`join_held_members`] for the members that are in `album_id`.
+fn join_in_album(
+    workspace: &mut Workspace,
+    candidate: &ImportCandidate,
+    stack_type: StackType,
+    held: &HeldAssets,
+    album_id: Uuid,
+    imported: &[(Uuid, MemberRole)],
+) -> Result<(), ExecError> {
     let membership_of = |ws: &Workspace, id: &Uuid| {
         ws.asset(id)
             .and_then(|a| a.sidecar.stack_membership.get())
@@ -670,11 +683,11 @@ pub(crate) fn join_held_members(
                 && (says_which_photo || membership_of(workspace, &id).is_none()))
             .then_some((id, *role))
         })
-        .chain(
-            imported
-                .iter()
-                .filter_map(|(id, role)| Some((Uuid::parse_str(id).ok()?, *role))),
-        )
+        .chain(imported.iter().copied().filter(|(id, _)| {
+            workspace
+                .asset(id)
+                .is_some_and(|asset| asset.album_id == album_id)
+        }))
         .filter(|(id, _)| seen.insert(*id))
         .collect();
     // Copies of a stack that is whole leave nothing to write. What follows reads every asset of the
@@ -865,12 +878,6 @@ fn insert_members(
 /// Why a file whose line in the run's record could not be written is not imported.
 pub(crate) fn unrecorded(error: &std::io::Error) -> String {
     format!("not imported: the record of this import could not be written: {error}")
-}
-
-/// Why a file whose folder's album could not be made is not imported.
-pub(crate) fn no_album(error: &LifecycleError) -> String {
-    tracing::error!(%error, "import: the album of a folder could not be made");
-    format!("not imported: the album of its folder could not be made: {error}")
 }
 
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the
