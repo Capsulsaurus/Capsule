@@ -7510,11 +7510,11 @@
       ]
     },
     {
-      "about": "Move assets to the trash or restore them from it, in the library and on the server",
+      "about": "List the trash, move assets to it, restore them from it, or empty it",
       "name": "trash",
       "subcommands": [
         {
-          "about": "Move assets to the trash: sign a delete carrying a retention window and send it to the server. Soft: each asset stays restorable until its window elapses",
+          "about": "Move assets to the trash: sign a delete carrying a retention window and send it to the server. Soft: each asset stays restorable until its window elapses. With no account signed in, it is done in the library alone",
           "args": [
             {
               "help": "Path to the Capsule library",
@@ -7562,7 +7562,7 @@
               "takes_value": false
             },
             {
-              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, or failed with a stable kind and the server's code)",
+              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, held, local when no account is signed in, or failed with a stable kind and the server's code)",
               "id": "json",
               "long": "json",
               "positional": false,
@@ -7574,7 +7574,99 @@
           "name": "delete"
         },
         {
-          "about": "Restore assets from the trash: sign a trash-restore and send it to the server. An asset whose retention window has closed cannot be restored, and is not retried",
+          "about": "Delete everything in the trash for good, from this library. Asks no server",
+          "args": [
+            {
+              "help": "Print what would be deleted, and delete nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Delete without asking, for a script",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Delete everything in the trash for good, from this library. Asks no server.\n\nIt names the number of assets and the space they take, and asks first. What it deletes cannot be restored from this library, whatever is left of its retention window. A snapshot of the file system, or a source file that was cloned at import, can keep the space in use. If the library is on a server, `capsule push` sends the change, and the server frees its own copy once its minimum time has passed.\n\nA photo from a newer version of Capsule is kept.",
+          "name": "empty"
+        },
+        {
+          "about": "List what is in the trash, most recently deleted first, with the space each asset takes. Asks no server",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List what is in the trash, most recently deleted first, with the space each asset takes. Asks no server.\n\nThe size is what purging the asset alone would free: a file that another asset uses too is not counted. With `--json`, `retention_until` is the end of the window the delete signed, and `restorable` says whether it is still open by this computer's clock.",
+          "name": "list"
+        },
+        {
+          "about": "Restore assets from the trash: sign a trash-restore and send it to the server. An asset whose retention window has closed cannot be restored, and is not retried. With no account signed in, it is done in the library alone",
           "args": [
             {
               "help": "Path to the Capsule library",
@@ -7610,7 +7702,7 @@
               "takes_value": false
             },
             {
-              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, or failed with a stable kind such as `retention_elapsed`, the server's code and the retention floor)",
+              "help": "Print the run as one JSON document on stdout: the totals and each asset's outcome (applied, held, local when no account is signed in, or failed with a stable kind such as `retention_elapsed`, the server's code and the retention floor)",
               "id": "json",
               "long": "json",
               "positional": false,

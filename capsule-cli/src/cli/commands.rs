@@ -5,6 +5,8 @@ use capsule_core::domain::{GeoBox, GeoDisc};
 use clap::{Args, Subcommand, ValueEnum};
 use uuid::Uuid;
 
+use super::AlbumArgs;
+
 /// The trinary culling flag as a command-line value (`--filter pick`). Maps onto
 /// `capsule_core`'s `CullFlag`; kept separate so the argument surface owns its own spelling.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +268,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Move assets to the trash or restore them from it, in the library and on the server
+    /// List the trash, move assets to it, restore them from it, or empty it
     Trash {
         #[command(subcommand)]
         command: TrashCommands,
@@ -544,8 +546,38 @@ pub(crate) enum Commands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum TrashCommands {
+    /// List what is in the trash, most recently deleted first, with the space each asset takes.
+    /// Asks no server.
+    ///
+    /// The size is what purging the asset alone would free: a file that another asset uses too is
+    /// not counted. With `--json`, `retention_until` is the end of the window the delete signed, and
+    /// `restorable` says whether it is still open by this computer's clock.
+    List {
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Delete everything in the trash for good, from this library. Asks no server.
+    ///
+    /// It names the number of assets and the space they take, and asks first. What it deletes cannot
+    /// be restored from this library, whatever is left of its retention window. A snapshot of the
+    /// file system, or a source file that was cloned at import, can keep the space in use. If the
+    /// library is on a server, `capsule push` sends the change, and the server frees its own copy
+    /// once its minimum time has passed.
+    ///
+    /// A photo from a newer version of Capsule is kept.
+    Empty {
+        /// Print what would be deleted, and delete nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete without asking, for a script
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
     /// Move assets to the trash: sign a delete carrying a retention window and send it to the
-    /// server. Soft: each asset stays restorable until its window elapses
+    /// server. Soft: each asset stays restorable until its window elapses. With no account signed
+    /// in, it is done in the library alone
     Delete {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -564,12 +596,14 @@ pub(crate) enum TrashCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: the totals and each asset's outcome
-        /// (applied, or failed with a stable kind and the server's code)
+        /// (applied, held, local when no account is signed in, or failed with a stable kind and the
+        /// server's code)
         #[arg(long)]
         json: bool,
     },
     /// Restore assets from the trash: sign a trash-restore and send it to the server. An asset
-    /// whose retention window has closed cannot be restored, and is not retried
+    /// whose retention window has closed cannot be restored, and is not retried. With no account
+    /// signed in, it is done in the library alone
     Restore {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -582,8 +616,8 @@ pub(crate) enum TrashCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: the totals and each asset's outcome
-        /// (applied, or failed with a stable kind such as `retention_elapsed`, the server's
-        /// code and the retention floor)
+        /// (applied, held, local when no account is signed in, or failed with a stable kind such as
+        /// `retention_elapsed`, the server's code and the retention floor)
         #[arg(long)]
         json: bool,
     },

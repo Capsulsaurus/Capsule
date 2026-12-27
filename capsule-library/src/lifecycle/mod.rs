@@ -126,7 +126,7 @@ pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
-    PurgeOutcome, TrashEntry, fetch_staging_name,
+    PurgeOutcome, PurgeSizes, TrashEntry, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};

@@ -2520,7 +2520,7 @@ impl PushSummary {
             .chain(&self.live_records)
             .filter(|outcome| match outcome.status {
                 TrashStatus::Applied => false,
-                TrashStatus::Failed => true,
+                TrashStatus::Failed | TrashStatus::Local => true,
                 // The other reason withholds the record for good.
                 TrashStatus::Held => outcome
                     .held
@@ -4163,6 +4163,10 @@ pub enum TrashStatus {
     /// The record is signed in the library and held there, not sent; `held` says why. Not a
     /// failure: a later `capsule trash` or `capsule push` sends it once it may be sent.
     Held,
+    /// The record is signed in the library and no server was asked, because no account is signed in
+    /// here. Not a failure: a library with an account sends it with a later `capsule trash` or
+    /// `capsule push`, and one without has nobody to send it to.
+    Local,
     /// The op was not applied; `error` says why.
     Failed,
 }
@@ -4253,6 +4257,8 @@ pub struct TrashSummary {
     /// Assets whose record is signed and held in the library, not sent; each is in `outcomes`
     /// with why.
     pub held: usize,
+    /// Assets whose record is signed in the library alone, because no account is signed in here.
+    pub local: usize,
     /// Assets whose op was not applied; each is in `outcomes` with its error.
     pub failed: usize,
     /// One entry per asset, in the order given.
@@ -4260,6 +4266,29 @@ pub struct TrashSummary {
 }
 
 impl TrashSummary {
+    /// The summary of a run that has done nothing yet.
+    fn new(action: TrashAction) -> Self {
+        Self {
+            action,
+            applied: 0,
+            held: 0,
+            local: 0,
+            failed: 0,
+            outcomes: Vec::new(),
+        }
+    }
+
+    /// Count `outcome` and add it.
+    fn push(&mut self, outcome: TrashOutcome) {
+        match outcome.status {
+            TrashStatus::Applied => self.applied += 1,
+            TrashStatus::Held => self.held += 1,
+            TrashStatus::Local => self.local += 1,
+            TrashStatus::Failed => self.failed += 1,
+        }
+        self.outcomes.push(outcome);
+    }
+
     /// The assets whose op was not applied.
     pub fn failures(&self) -> impl Iterator<Item = &TrashOutcome> {
         self.outcomes
@@ -4298,10 +4327,13 @@ impl TrashSummary {
 /// restore (nothing is lost, and the original stays in the library), while the server keeps the
 /// asset in the trash.
 ///
+/// **With no stored session it asks no server**: the records are signed in the library, each asset is
+/// [`Local`](TrashStatus::Local), and a restore is judged by the window its delete signs.
+///
 /// # Errors
 ///
-/// [`RemoteError::NotAuthenticated`] with no stored session. Every per-asset failure is an
-/// outcome in the summary, not an error.
+/// When the stored session cannot be read or resumed. Every per-asset failure is an outcome in the
+/// summary, not an error.
 #[instrument(skip(store, workspace), fields(action = ?request.action, assets = request.assets.len()))]
 pub async fn trash(
     remote: &RemoteConfig,
@@ -4309,10 +4341,44 @@ pub async fn trash(
     workspace: &mut Workspace,
     request: &TrashRequest,
 ) -> Result<TrashSummary, RemoteError> {
-    let session = resume_session(remote, store).await?;
+    let session = match resume_session(remote, store).await {
+        Err(RemoteError::NotAuthenticated) => return Ok(trash_in_library(workspace, request)),
+        session => session?,
+    };
     let summary = trash_with(remote, workspace, session.clone(), request).await;
     checkpoint(store, &session).await;
     Ok(summary)
+}
+
+/// The trash run of a library no account is signed in for: the records are signed, and stay here.
+fn trash_in_library(workspace: &mut Workspace, request: &TrashRequest) -> TrashSummary {
+    let mut summary = TrashSummary::new(request.action);
+    for asset_id in distinct(request.assets.clone()) {
+        let now = jiff::Timestamp::now();
+        summary.push(
+            match prepare_trash_op(workspace, &asset_id, request, None, now) {
+                Err(failure) => failed_trash(asset_id, failure),
+                Ok(prepared) => TrashOutcome {
+                    asset_id: asset_id.to_string(),
+                    status: TrashStatus::Local,
+                    sync_seq: None,
+                    replayed: false,
+                    error: None,
+                    retention_until: prepared
+                        .retention_until
+                        .filter(|_| request.action == TrashAction::Delete),
+                    redaction: None,
+                    held: None,
+                },
+            },
+        );
+    }
+    tracing::info!(
+        local = summary.local,
+        failed = summary.failed,
+        "trash: run finished in the library alone; no account is signed in"
+    );
+    summary
 }
 
 /// The trash run itself, over a session somebody else is responsible for persisting.
@@ -4322,13 +4388,7 @@ async fn trash_with(
     session: Session,
     request: &TrashRequest,
 ) -> TrashSummary {
-    let mut summary = TrashSummary {
-        action: request.action,
-        applied: 0,
-        held: 0,
-        failed: 0,
-        outcomes: Vec::new(),
-    };
+    let mut summary = TrashSummary::new(request.action);
     let assets = distinct(request.assets.clone());
     if assets.is_empty() {
         return summary;
@@ -4387,12 +4447,7 @@ async fn trash_with(
                 }
             }
         };
-        match outcome.status {
-            TrashStatus::Applied => summary.applied += 1,
-            TrashStatus::Held => summary.held += 1,
-            TrashStatus::Failed => summary.failed += 1,
-        }
-        summary.outcomes.push(outcome);
+        summary.push(outcome);
     }
     tracing::info!(
         applied = summary.applied,
@@ -4687,8 +4742,13 @@ fn prepare_trash_op(
                         kind: "retention_elapsed",
                         code: Some(capsule_i18n::error_codes::UPLOAD_RETENTION_ELAPSED.to_owned()),
                         message: format!(
-                            "asset {asset_id}'s retention window has closed on the server, so it can \
-                             no longer be restored"
+                            "asset {asset_id}'s retention window has closed{}, so it can no longer \
+                             be restored",
+                            if chains.is_some() {
+                                " on the server"
+                            } else {
+                                ""
+                            }
                         ),
                         permanent: true,
                         retention_until: Some(until),
@@ -4737,12 +4797,20 @@ pub fn trash_line(summary: &TrashSummary) -> String {
         TrashAction::Delete => "moved to the trash",
         TrashAction::TrashRestore => "restored from the trash",
     };
-    let noun = if summary.applied == 1 {
-        "asset"
-    } else {
-        "assets"
+    let assets = |count: usize| {
+        let noun = if count == 1 { "asset" } else { "assets" };
+        format!("{count} {noun}")
     };
-    let mut line = format!("{} {noun} {verb} on the server", summary.applied);
+    // One run asks a server for every asset or for none.
+    let asked = summary.applied + summary.held > 0;
+    let mut line = if summary.local > 0 && !asked {
+        format!(
+            "{} {verb} in the library; no account is signed in, so no server was told",
+            assets(summary.local)
+        )
+    } else {
+        format!("{} {verb} on the server", assets(summary.applied))
+    };
     if summary.held > 0 {
         let _ = write!(
             line,
