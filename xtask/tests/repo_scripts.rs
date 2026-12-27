@@ -329,7 +329,12 @@ fn an_unsigned_author_is_refused_and_told_how_to_sign() {
 
 #[test]
 fn the_owner_and_the_bots_need_no_signature() {
-    for author in ["justin13888", "dependabot[bot]", "github-actions[bot]"] {
+    for author in [
+        "justin13888",
+        "dependabot[bot]",
+        "github-actions[bot]",
+        "capsule-release[bot]",
+    ] {
         assert_eq!(Github::new(author).check().0, Some(0), "{author}");
     }
 }

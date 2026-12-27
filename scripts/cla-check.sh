@@ -21,7 +21,7 @@
 set -euo pipefail
 
 readonly FILE=.github/cla/signatures.md
-readonly EXEMPT=(justin13888 'dependabot[bot]' 'github-actions[bot]')
+readonly EXEMPT=(justin13888 'dependabot[bot]' 'github-actions[bot]' 'capsule-release[bot]')
 readonly HOW="https://github.com/Capsulsaurus/Capsule/blob/master/$FILE"
 
 [ $# -eq 2 ] || { echo "usage: scripts/cla-check.sh OWNER/REPO PULL_NUMBER" >&2; exit 2; }
