@@ -8,6 +8,19 @@ pub enum LibraryError {
     #[error("directory is not empty")]
     DirectoryNotEmpty,
 
+    /// A library was to be created on a network filesystem. Nothing was written.
+    #[error(
+        "{} is on a network filesystem ({kind}), which does not reliably keep the file locks, \
+         atomic renames and flushes a library depends on. Create the library on a local disk; \
+         photos can still be imported from a network one",
+        root.display()
+    )]
+    NetworkFilesystem {
+        root: std::path::PathBuf,
+        /// The filesystem's type, as the operating system names it.
+        kind: String,
+    },
+
     #[error("corrupt or missing version file: {0}")]
     CorruptVersion(String),
 
