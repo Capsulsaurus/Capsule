@@ -2,6 +2,7 @@ pub(crate) mod attestations;
 pub(crate) mod auth_gate;
 pub(crate) mod cache;
 pub(crate) mod error;
+pub(crate) mod filesystem;
 pub(crate) mod init;
 pub(crate) mod key_pins;
 #[allow(clippy::module_inception)]

@@ -68,7 +68,7 @@ fn test_init_lock_released_on_drop() {
 fn lose(root: &Path) -> Result<Library, LibraryError> {
     let made = root.with_extension("made");
     fs::rename(root, &made).unwrap();
-    init_with(root, "loser", |root| {
+    init_with(root, "loser", Filesystem::Unidentified, |root| {
         fs::rename(&made, root).unwrap();
         make_skeleton(root)
     })
@@ -79,7 +79,7 @@ fn lose(root: &Path) -> Result<Library, LibraryError> {
 fn a_failure_before_the_lock_is_held_removes_nothing() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
-    let failed = init_with(&root, "loser", |root| {
+    let failed = init_with(&root, "loser", Filesystem::Unidentified, |root| {
         init_library(root, "winner")?.close()?;
         Err(LibraryError::Io(std::io::Error::other("a full disk")))
     });
@@ -93,7 +93,7 @@ fn a_failure_before_the_lock_is_held_removes_nothing() {
 fn a_failure_under_the_lock_removes_what_was_made() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
-    let failed = init_with(&root, "unlucky", |root| {
+    let failed = init_with(&root, "unlucky", Filesystem::Unidentified, |root| {
         make_skeleton(root)?;
         // Where the database goes.
         fs::create_dir(root.join("index/library.sqlite")).map_err(LibraryError::Io)
@@ -113,4 +113,38 @@ fn losing_the_race_to_create_a_library_leaves_the_winners_alone() {
     assert!(matches!(lose(&root), Err(LibraryError::AlreadyExists(_))));
     let library = crate::library::open_library(&root).unwrap();
     assert_eq!(library.config().library_name, "winner");
+}
+
+/// Refused before anything is written, and whether or not the root is there.
+#[test]
+fn a_library_is_not_created_on_a_network_filesystem() {
+    let tmp = TempDir::new().unwrap();
+    let absent = tmp.path().join("lib");
+    for root in [absent.as_path(), tmp.path()] {
+        let refused = init_with(
+            root,
+            "remote",
+            Filesystem::Network("cifs".to_owned()),
+            make_skeleton,
+        );
+        let Err(error @ LibraryError::NetworkFilesystem { .. }) = refused else {
+            panic!("expected NetworkFilesystem");
+        };
+        let message = error.to_string();
+        assert!(message.contains(&root.display().to_string()), "{message}");
+        assert!(message.contains("network filesystem (cifs)"), "{message}");
+    }
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_library_is_created_on_any_other_filesystem_and_on_one_nobody_identified() {
+    let tmp = TempDir::new().unwrap();
+    for (name, filesystem) in [
+        ("local", Filesystem::Other("ext4".to_owned())),
+        ("unknown", Filesystem::Unidentified),
+    ] {
+        init_with(&tmp.path().join(name), name, filesystem, make_skeleton)
+            .expect("nothing says this is a network filesystem");
+    }
 }
