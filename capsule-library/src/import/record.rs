@@ -243,6 +243,8 @@ pub(crate) struct RunRecorder {
     run_id: Uuid,
     /// The last write failed and may have left half a line.
     torn: bool,
+    /// What became of a file could not be written.
+    unsettled: bool,
 }
 
 impl RunRecorder {
@@ -273,6 +275,7 @@ impl RunRecorder {
             file,
             run_id,
             torn: false,
+            unsettled: false,
         })
     }
 
@@ -281,12 +284,28 @@ impl RunRecorder {
     /// # Errors
     ///
     /// The line could not be written. The file must not be imported then, or a kill would leave an
-    /// asset whose source nothing names.
+    /// asset whose source nothing names. That it failed is recorded, if anything can be.
     pub(crate) fn importing(&mut self, path: &Path, asset_id: Uuid) -> io::Result<()> {
         // Looked at before the import reads the bytes, so that a change during it shows later.
         let source = SourceText::of(path, SourceStat::of(path).ok());
-        self.append(&Line::Importing { source, asset_id })?;
-        self.file.sync_data()
+        let line = Line::Importing {
+            source: source.clone(),
+            asset_id,
+        };
+        if let Err(error) = self.append(&line) {
+            self.note(&Line::File {
+                source,
+                outcome: RecordedOutcome::Failed,
+                asset_id: None,
+                sha256: None,
+                copy_of: None,
+                reason: Some(error.to_string()),
+            });
+            return Err(error);
+        }
+        self.file
+            .sync_data()
+            .inspect_err(|error| self.failed(asset_id, error.to_string()))
     }
 
     /// Say that the file last begun as `asset_id` is in the library, with these bytes.
@@ -347,7 +366,14 @@ impl RunRecorder {
     }
 
     /// Close the record.
+    ///
+    /// Where what became of a file could not be written it stays open, so that the next open
+    /// settles that file from the library.
     pub(crate) fn end(mut self, state: RunState) {
+        if self.unsettled {
+            tracing::warn!(run_id = %self.run_id, "import record: left for the next open to settle");
+            return;
+        }
         self.note(&Line::Ended {
             at: Timestamp::now(),
             state,
@@ -363,6 +389,7 @@ impl RunRecorder {
     fn note(&mut self, line: &Line) {
         if let Err(error) = self.append(line) {
             tracing::error!(run_id = %self.run_id, %error, "import record: a line was not written");
+            self.unsettled |= matches!(line, Line::Settled { .. });
         }
     }
 

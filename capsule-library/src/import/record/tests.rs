@@ -187,6 +187,22 @@ fn a_file_that_cannot_be_recorded_is_not_imported() {
     assert_agrees(&ws);
 }
 
+/// The import stands, and the record is not closed over the question: the next open answers it.
+#[test]
+fn an_outcome_that_could_not_be_written_is_settled_by_the_next_open() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(src.path().join("a.jpg"), b"one").unwrap();
+    let mut ws = create(lib.path());
+    // The second line of the file.
+    FAILS_IN.set(Some(1));
+    import(&mut ws, src.path());
+    assert_eq!(ws.asset_ids().len(), 1);
+    assert_eq!(runs(lib.path())[0].state, RunState::Running);
+
+    drop(ws);
+    assert_agrees(&reopen(lib.path()));
+}
+
 /// No entry of a backup is the record, or holds a path from it. The path is long enough that no
 /// entry has it by chance.
 #[test]

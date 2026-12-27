@@ -518,13 +518,10 @@ where
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, asset_id) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
-            let reason = crate::import::executor::unrecorded(&e);
-            let outcome = ImportOutcome::CorruptUnreadable(reason.clone());
-            record.skipped(path, plan.seen(path), &outcome);
             outcomes.push(StreamedOutcome {
                 asset_id: None,
                 source_path: path.clone(),
-                state: StreamedState::ImportFailed(reason),
+                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
                 left_out: Vec::new(),
             });
             continue;

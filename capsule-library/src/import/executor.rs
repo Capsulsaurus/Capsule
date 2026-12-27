@@ -486,9 +486,10 @@ fn execute_candidate(
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, asset_id) {
             tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
-            let outcome = ImportOutcome::CorruptUnreadable(unrecorded(&e));
-            record.skipped(path, plan.seen(path), &outcome);
-            outcomes.push((path.clone(), outcome));
+            outcomes.push((
+                path.clone(),
+                ImportOutcome::CorruptUnreadable(unrecorded(&e)),
+            ));
             continue;
         }
 
