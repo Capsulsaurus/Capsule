@@ -60,6 +60,13 @@ own_state() {
     done
 }
 
+# Makes the profile the guests' container runs under, or refuses a host whose packaged one is unfamiliar.
+guest_seccomp() {
+    local packaged=/usr/share/containers/seccomp.json
+    python3 -I "$root/capsule-sandbox/seccomp.py" "$packaged" "$state/build/seccomp.json" \
+        || fail 12 seccomp_unfamiliar "$packaged does not hold exactly one AF_VSOCK rule in a known form, so no guest could be reached"
+}
+
 [ "$(id -u)" -ne 0 ] || fail 10 runs_as_root "the sandbox refuses to run as root"
 state="${CAPSULE_SANDBOX_DIR:-}"
 if [ "$verb" != context ]; then
@@ -68,8 +75,11 @@ if [ "$verb" != context ]; then
         "$(realpath "$root")"/*) fail 11 state_in_repository "CAPSULE_SANDBOX_DIR is inside the repository" ;;
     esac
     own_state
-    [ -w /dev/kvm ] || fail 12 no_kvm "/dev/kvm is missing or not writable"
     type -P podman >/dev/null || fail 12 no_podman "podman is not installed"
+    # The two verbs that start guests. Here and not where the container is started: a scenario builds
+    # its revisions before that, which takes many minutes, and this takes no time.
+    case "$verb" in up | scenario) guest_seccomp ;; esac
+    [ -w /dev/kvm ] || fail 12 no_kvm "/dev/kvm is missing or not writable"
 fi
 
 log="$state/build/last.log"
@@ -126,10 +136,6 @@ build_revision() {
 }
 
 ready() {
-    local packaged=/usr/share/containers/seccomp.json
-    # First, since it takes no time and the images and the tool take many minutes.
-    python3 -I "$root/capsule-sandbox/seccomp.py" "$packaged" "$state/build/seccomp.json" \
-        || fail 12 seccomp_unfamiliar "$packaged does not hold exactly one AF_VSOCK rule in a known form, so no guest could be reached"
     [ -f "$state/build/guest.tar" ] || build_images
     [ -x "$state/tool/capsule-sandbox" ] || build_tool
 }

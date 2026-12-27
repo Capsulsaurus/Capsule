@@ -1,29 +1,80 @@
 //! What the host script does before any container starts: it takes only a directory of its own, and
 //! follows no link in it (development/sandbox, rules B4 and I8). It takes one rule out of podman's
-//! seccomp profile, and no other. These need neither KVM nor podman.
+//! seccomp profile, and no other, and refuses a host where it cannot before anything is built. These
+//! need neither KVM nor podman.
 
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
-/// The exit code and the reason of `mise run sandbox -- status` on a state directory.
-fn status(state: &Path) -> (i32, String) {
-    let output = Command::new(concat!(
+/// The host script, on a state directory.
+fn sandbox(state: &Path) -> Command {
+    let mut task = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../mise-tasks/sandbox"
-    ))
-    .arg("status")
-    .env("CAPSULE_SANDBOX_DIR", state)
-    .output()
-    .expect("the task starts");
+    ));
+    task.env("CAPSULE_SANDBOX_DIR", state);
+    task
+}
+
+/// The exit code and the reason that a command of the host script gives.
+fn outcome(task: &mut Command) -> (i32, String) {
+    let output = task.output().expect("the task starts");
     let document: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
     let reason = document["error"]["reason"].as_str().unwrap_or_default();
     (output.status.code().unwrap_or(-1), reason.to_owned())
+}
+
+/// The exit code and the reason of `mise run sandbox -- status` on a state directory.
+fn status(state: &Path) -> (i32, String) {
+    outcome(sandbox(state).arg("status"))
+}
+
+/// Runs a verb where the packaged profile is unfamiliar. It has to say so, and to have called podman
+/// for nothing: every build and every start is podman's.
+fn is_refused_before_anything_is_built(words: &[&str]) {
+    let dir = tempfile::tempdir().expect("a directory for the programs");
+    let (bin, state) = (dir.path().join("bin"), dir.path().join("state"));
+    fs::create_dir(&bin).expect("the programs' directory is made");
+    // Each notes how it was called, and fails.
+    for program in ["podman", "python3"] {
+        let (stub, calls) = (bin.join(program), dir.path().join(program));
+        let text = format!("#!/bin/sh\necho \"$@\" >>'{}'\nexit 1\n", calls.display());
+        fs::write(&stub, text).expect("the stub is written");
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("it can be run");
+    }
+    let path = std::env::var("PATH").expect("there is a PATH");
+    let mut task = sandbox(&state);
+    task.args(words)
+        .env("PATH", format!("{}:{path}", bin.display()));
+
+    assert_eq!(outcome(&mut task), (12, "seccomp_unfamiliar".to_owned()));
+    let asked = fs::read_to_string(dir.path().join("python3")).expect("python3 was called");
+    assert!(asked.contains("/capsule-sandbox/seccomp.py "), "{asked}");
+    let podman = fs::read_to_string(dir.path().join("podman")).unwrap_or_default();
+    assert_eq!(podman, "", "podman was called");
+    let builds = fs::read_dir(state.join("builds")).expect("the state directory was made");
+    assert_eq!(builds.count(), 0, "a build was begun");
+}
+
+#[test]
+fn up_refuses_an_unfamiliar_seccomp_profile_before_anything_is_built() {
+    is_refused_before_anything_is_built(&["up"]);
+}
+
+#[test]
+fn a_scenario_refuses_an_unfamiliar_seccomp_profile_before_its_revision_is_built() {
+    is_refused_before_anything_is_built(&["scenario", "hostile-server"]);
+}
+
+#[test]
+fn a_scenario_refuses_an_unfamiliar_seccomp_profile_before_either_revision_is_built() {
+    is_refused_before_anything_is_built(&["scenario", "upgrade", "--previous", "HEAD"]);
 }
 
 #[test]
