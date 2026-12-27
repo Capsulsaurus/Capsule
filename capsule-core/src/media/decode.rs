@@ -58,17 +58,19 @@
 //!   [`MediaError::UnsupportedFormat`] — `DeferredNoCodec`, backfillable when upstream grows the
 //!   decoder — rather than [`MediaError::Decode`], which would report a known gap as a broken file.
 //!
-//! The processing options are upstream's defaults (the file's or the camera database's colour
-//! matrix, the default tone curve) with two exceptions.
+//! The processing options are upstream's defaults (the default tone curve among them) with two
+//! exceptions.
 //!
 //! - **The demosaic** is the light one for the sensor's pattern: bilinear for Bayer, `Fast` for
 //!   X-Trans. `DemosaicMethod::Auto` picks AMaZE for Bayer, which holds nine full-frame `f32`/`i32`
 //!   planes alongside the raw and RGB buffers, about 44 bytes a pixel, which on a 61 Mpx frame is
 //!   ~2.7 GB on a phone; bilinear holds none. Every frame this module produces feeds a downscaled
 //!   derivative or the LQIP, where the edge artefacts do not survive the resample.
-//! - **The as-shot white balance** is left out where a camera matrix is applied. That matrix is the
-//!   inverse of the DNG `ColorMatrix`, which takes the sensor's own values to a neutral white.
-//!   Upstream applies the balance first as well, so the two together turn a photo magenta.
+//! - **The colour** starts from the matrix upstream would pick, the file's or its camera
+//!   database's, but Capsule scales it. Upstream applies the as-shot balance and then the plain
+//!   inverse of the DNG `ColorMatrix`, which expects values that are not balanced, so a photo comes
+//!   out magenta. The scaled matrix takes balanced values, so white is white in any light and in a
+//!   clipped highlight (`balanced_color`).
 //!
 //! # Two lossy edges, both deliberate and both asserted
 //!
@@ -500,8 +502,8 @@ pub(super) fn decode_error(
 type OpenRaw<'a> = RawFile<Cursor<&'a [u8]>>;
 
 /// The options a RAW decode runs with: upstream's defaults, except the two the module docs give
-/// reasons for. The demosaic is the light one for the sensor's pattern, and the white balance is
-/// left out where a camera matrix is applied, because that matrix already does it.
+/// reasons for. The demosaic is the light one for the sensor's pattern, and the white balance and
+/// the camera matrix are the pair [`balanced_color`] gives.
 fn raw_processing_options(raw: &OpenRaw<'_>) -> ProcessingOptions {
     let demosaic = match raw {
         RawFile::Raf(raf) if raf.metadata().is_some_and(|m| m.xtrans_pattern.is_some()) => {
@@ -510,18 +512,73 @@ fn raw_processing_options(raw: &OpenRaw<'_>) -> ProcessingOptions {
         _ => DemosaicMethod::Bayer(BayerAlgorithm::Bilinear),
     };
     let options = ProcessingOptions::new().demosaic(demosaic);
-    // The matrix `process` will pick, in its order.
+    // The matrix `process` would pick, in its order.
     let metadata = raw.metadata();
     let color = &metadata.dng_color;
     let matrix = color.color_matrix_2.or(color.color_matrix_1).or_else(|| {
-        let known = find_camera_calibration(&metadata.camera.model)?;
+        let model = &metadata.camera.model;
+        if model.is_empty() {
+            return None;
+        }
+        let known = find_camera_calibration(model)?;
         known.color_matrix_2.or(known.color_matrix_1)
     });
-    if matrix.as_ref().and_then(compute_camera_to_srgb).is_some() {
-        options.white_balance(1.0, 1.0, 1.0)
-    } else {
-        options
+    let Some(((r, g, b), matrix)) =
+        matrix.and_then(|matrix| balanced_color(&matrix, color.as_shot_neutral))
+    else {
+        return options;
+    };
+    tracing::debug!(r, g, b, "media: balancing a RAW to its as-shot neutral");
+    options.white_balance(r, g, b).color_matrix(matrix)
+}
+
+/// D65 white in CIE XYZ, which is white in sRGB.
+const D65_XYZ: [f64; 3] = [0.950_47, 1.0, 1.088_83];
+
+/// The white balance and the camera-to-sRGB matrix that take `as_shot_neutral`, the camera's own
+/// values for white under the light of the scene, to white.
+///
+/// `xyz_to_camera` is a DNG `ColorMatrix`. Its inverse alone takes only D65 white to white, so it
+/// is not a balance for any other light, and it takes a clipped highlight (all channels full) to
+/// magenta. So the balance brings the scene's white to equal channels, and the matrix is scaled to
+/// take equal channels to white. The smallest gain is 1, so a sample that is full stays full, and
+/// upstream clamps there: a clipped highlight is white. A file that states no neutral is balanced
+/// for D65.
+///
+/// `None` when the matrix has no inverse or gives a white no camera records; `process` then does
+/// what it does by default.
+pub(super) fn balanced_color(
+    xyz_to_camera: &[f64; 9],
+    as_shot_neutral: Option<[f64; 3]>,
+) -> Option<((f32, f32, f32), [f32; 9])> {
+    let usable = |v: &[f64; 3]| v.iter().all(|c| c.is_finite() && *c > 0.0);
+    let to_srgb = compute_camera_to_srgb(xyz_to_camera)?;
+    let camera_white: [f64; 3] = std::array::from_fn(|row| {
+        (0..3)
+            .map(|col| xyz_to_camera[row * 3 + col] * D65_XYZ[col])
+            .sum()
+    });
+    if !usable(&camera_white) {
+        return None;
     }
+
+    // Each row is divided by its sum, which is 1 already but for the matrix's own rounding.
+    let mut matrix = [0.0_f32; 9];
+    for (out, row) in matrix.chunks_exact_mut(3).zip(to_srgb.chunks_exact(3)) {
+        let scaled: [f64; 3] = std::array::from_fn(|i| f64::from(row[i]) * camera_white[i]);
+        let sum: f64 = scaled.iter().sum();
+        if !sum.is_finite() || sum <= 0.0 {
+            return None;
+        }
+        for (value, scaled) in out.iter_mut().zip(scaled) {
+            *value = (scaled / sum) as f32;
+        }
+    }
+
+    let neutral = as_shot_neutral.filter(usable).unwrap_or(camera_white);
+    let brightest = neutral.iter().copied().fold(0.0, f64::max);
+    let [r, g, b] = neutral.map(|c| (brightest / c) as f32);
+    Some(((r, g, b), matrix))
 }
 
 /// What a RAW file's own metadata claims about the buffers decoding it will allocate.

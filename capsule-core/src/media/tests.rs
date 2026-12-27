@@ -37,8 +37,8 @@ use rawshift_image::formats::export::{
 use uuid::Uuid;
 
 use super::decode::{
-    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_error,
-    decode_frame, decode_guarded, decode_standard, embedded_preview_within,
+    Decoder, RawshiftDecoder, balanced_color, check_decoded_budget, decode_embedded_preview,
+    decode_error, decode_frame, decode_guarded, decode_standard, embedded_preview_within,
     extract_embedded_preview, probe_raw,
 };
 #[cfg(feature = "media-linked-codecs")]
@@ -1965,41 +1965,112 @@ fn a_raw_orientation_is_applied_exactly_once() {
     }
 }
 
-/// A camera sees white as anything but equal parts, and its matrix is what makes it grey again. The
-/// as-shot white balance must not be applied as well: both together turn a photo magenta.
-#[test]
-fn a_neutral_scene_from_a_real_camera_profile_is_grey() {
-    // XYZ to the camera, of the shape a real body has, and D65 white through it: its red and blue
-    // sites collect less than half and three quarters of what its green ones do.
-    let matrix = [
-        (7460, 10000),
-        (-2365, 10000),
-        (-588, 10000),
-        (-5687, 10000),
-        (13442, 10000),
-        (2474, 10000),
-        (-624, 10000),
-        (1156, 10000),
-        (6584, 10000),
-    ];
-    let white = [0.4086, 1.0730, 0.7734];
+/// XYZ to the camera, of the shape a real body has: Sony's ILCE-7M4 under D65.
+const REAL_CAMERA_MATRIX: [(i32, i32); 9] = [
+    (7460, 10000),
+    (-2365, 10000),
+    (-588, 10000),
+    (-5687, 10000),
+    (13442, 10000),
+    (2474, 10000),
+    (-624, 10000),
+    (1156, 10000),
+    (6584, 10000),
+];
+
+/// What a camera with [`REAL_CAMERA_MATRIX`] records of D65 white.
+const REAL_CAMERA_DAYLIGHT: [f64; 3] = [0.4086, 1.0730, 0.7734];
+
+/// Tungsten white as the same camera records it: more red than in daylight, and less blue.
+const REAL_CAMERA_TUNGSTEN: [f64; 3] = [0.72, 1.0, 0.36];
+
+/// The decoded picture of a flat scene: `scene` on the red, green and blue sites of a camera with
+/// [`REAL_CAMERA_MATRIX`], whose file states `neutral` as its white.
+fn real_camera_scene(scene: [u16; 3], neutral: [f64; 3]) -> RgbaImage {
     let (width, height) = (16u32, 8u32);
     let samples: Vec<u16> = (0..width * height)
-        .map(|i| {
-            let site = (i / width % 2 + i % width % 2) as usize;
-            (white[site] * 20_000.0) as u16
-        })
+        .map(|i| scene[(i / width % 2 + i % width % 2) as usize])
         .collect();
     let dng = dng_cfa(width, height, &samples, |e| {
-        set_entry(e, IfdEntry::srationals(TiffTag::ColorMatrix1, &matrix));
-        let neutral = white.map(|v| ((v / white[1] * 10_000.0) as u32, 10_000));
+        set_entry(
+            e,
+            IfdEntry::srationals(TiffTag::ColorMatrix1, &REAL_CAMERA_MATRIX),
+        );
+        let brightest = neutral.iter().copied().fold(0.0, f64::max);
+        let neutral = neutral.map(|v| ((v / brightest * 10_000.0) as u32, 10_000));
         set_entry(e, IfdEntry::rationals(TiffTag::AsShotNeutral, &neutral));
     });
-    let decoded = RawshiftDecoder.decode(&dng, "dng").expect("decode");
-    for px in decoded.image.rgba.as_chunks::<4>().0 {
+    RawshiftDecoder.decode(&dng, "dng").expect("decode").image
+}
+
+/// White is grey in the light the photo was taken in, not only in the one the camera's matrix was
+/// measured in.
+#[test]
+fn a_neutral_scene_from_a_real_camera_is_grey_in_any_light() {
+    for light in [REAL_CAMERA_DAYLIGHT, REAL_CAMERA_TUNGSTEN] {
+        let image = real_camera_scene(light.map(|v| (v * 20_000.0) as u16), light);
+        for px in image.rgba.as_chunks::<4>().0 {
+            assert!(
+                px[0].abs_diff(px[1]) <= 2 && px[1].abs_diff(px[2]) <= 2,
+                "white recorded as {light:?} came out as {px:?}"
+            );
+            assert!((40..=220).contains(&px[1]), "it is a mid grey: {px:?}");
+        }
+    }
+}
+
+/// A highlight that fills every channel of the sensor holds no colour, so it is white.
+#[test]
+fn a_clipped_highlight_from_a_real_camera_is_white() {
+    for neutral in [REAL_CAMERA_DAYLIGHT, REAL_CAMERA_TUNGSTEN] {
+        let image = real_camera_scene([u16::MAX; 3], neutral);
+        for px in image.rgba.as_chunks::<4>().0 {
+            assert!(
+                px[..3].iter().all(|v| *v >= 250),
+                "full channels under {neutral:?} came out as {px:?}"
+            );
+        }
+    }
+}
+
+/// A file that states no usable white is taken to be in daylight, and a matrix that cannot be used is
+/// left to upstream.
+#[test]
+fn a_raw_without_a_stated_white_is_balanced_for_daylight() {
+    let matrix = REAL_CAMERA_MATRIX.map(|(n, d)| f64::from(n) / f64::from(d));
+    let brightest = REAL_CAMERA_DAYLIGHT[1];
+    for neutral in [None, Some([0.0, 1.0, 0.5]), Some([f64::NAN, 1.0, 0.5])] {
+        let ((r, g, b), to_srgb) = balanced_color(&matrix, neutral).expect("a balance");
+        for (gain, white) in [r, g, b].into_iter().zip(REAL_CAMERA_DAYLIGHT) {
+            assert!(
+                (f64::from(gain) - brightest / white).abs() < 0.01,
+                "{neutral:?}: {gain}"
+            );
+        }
+        for row in to_srgb.as_chunks::<3>().0 {
+            assert!((row.iter().sum::<f32>() - 1.0).abs() < 1e-5, "{to_srgb:?}");
+        }
+    }
+
+    let neutral = Some(REAL_CAMERA_DAYLIGHT);
+    assert_eq!(balanced_color(&[0.0; 9], neutral), None, "no inverse");
+    assert_eq!(
+        balanced_color(&matrix.map(|v| -v), neutral),
+        None,
+        "a white below zero"
+    );
+}
+
+/// The balance does not wash colour out: a red scene stays red in both lights.
+#[test]
+fn a_red_scene_from_a_real_camera_stays_red() {
+    for light in [REAL_CAMERA_DAYLIGHT, REAL_CAMERA_TUNGSTEN] {
+        let scene = [light[0] * 30_000.0, light[1] * 9_000.0, light[2] * 9_000.0];
+        let image = real_camera_scene(scene.map(|v| v as u16), light);
+        let px = image.rgba.as_chunks::<4>().0[0];
         assert!(
-            px[0].abs_diff(px[1]) <= 8 && px[1].abs_diff(px[2]) <= 8,
-            "white came out as {px:?}"
+            px[0] > px[1].saturating_add(40) && px[0] > px[2].saturating_add(40),
+            "a red scene under {light:?} came out as {px:?}"
         );
     }
 }
