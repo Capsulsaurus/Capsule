@@ -29,13 +29,21 @@ fn a_component_is_a_name_every_file_system_takes() {
     assert_eq!(long.len(), LONGEST - LONGEST % 3);
 }
 
+#[test]
+fn a_long_device_name_is_within_the_limit_and_a_name_already() {
+    let name = component(&format!("nul.{}", "a".repeat(300))).unwrap();
+    assert_eq!(name, format!("nul_.{}", "a".repeat(LONGEST - 5)));
+    assert_eq!(component(&name), Some(name));
+}
+
 proptest! {
     #[test]
-    fn no_text_leaves_its_folder(text in "\\PC{0,40}|[./\\\\: a]{0,12}|(nul|COM1|aux) ?[.a]{0,3}|[. \u{2000}\u{3000}a]{0,6}") {
+    fn no_text_leaves_its_folder(text in "\\PC{0,40}|[./\\\\: a]{0,12}|(nul|COM1|aux) ?[.a]{0,3}|[. \u{2000}\u{3000}a]{0,6}|(nul|COM1|aux) {0,2}[.][. a\u{E9}]{200,230}|nul {210,220}[.a]{1,4}") {
         if let Some(name) = component(&text) {
             prop_assert!(!name.contains(['/', '\\', ':']));
             prop_assert!(!name.starts_with('.') && !name.ends_with(|c: char| c == '.' || c.is_whitespace()));
             prop_assert!(!is_device(&name));
+            prop_assert!(name.len() <= LONGEST);
             // It is a name already.
             prop_assert_eq!(component(&name), Some(name));
         }
