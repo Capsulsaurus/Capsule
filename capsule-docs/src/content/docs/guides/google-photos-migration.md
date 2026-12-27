@@ -62,6 +62,9 @@ You are prompted for the library passphrase (a new path is initialized with it).
 scans, reports what is new, duplicate or unsupported, then copies each original in, verifying its
 hash.
 
+- Add `--dry-run` to see what would be imported without importing it, and `--exclude '*.mp4'` to leave files
+  out. The report names each one. Do not leave out one of the numbered parts: the run stops, because a part
+  can hold the captions and dates of photos in the others.
 - Without `--provider takeout`, the Takeout JSON is ignored: originals import, but albums,
   favorites, captions and JSON-only times and locations do not.
 - `--move` is refused for an archive, because a file cannot be deleted out of one. Do not use it on

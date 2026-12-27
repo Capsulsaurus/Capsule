@@ -399,6 +399,44 @@ fn video_derivatives_deferred(status: DerivativeStatus, content_type: &str) -> D
     }
 }
 
+/// What an import can say of a file before it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileOutlook {
+    /// Its size in bytes.
+    pub(crate) bytes: u64,
+    /// Whether the file itself holds a capture time.
+    pub(crate) dated: bool,
+    /// Whether it is a picture or a video in a format this build has no codec for.
+    pub(crate) previews_deferred: bool,
+}
+
+/// Look at `src` as [`commit_signed_create`](Workspace::commit_signed_create) will, without
+/// decoding a pixel. A file of a format this build decodes can still turn out to be damaged, or of
+/// a variant it does not decode; only the import finds that.
+pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
+    let ext = source_extension(src);
+    let mut source = SourceFile::open(src)?;
+    let bytes = source.len()?;
+    let status = match StillFormat::detect(&read_head(&mut source)?, &ext) {
+        Some(format) if format.is_decodable() => DerivativeStatus::Decoded,
+        Some(_) => DerivativeStatus::DeferredNoCodec,
+        None => {
+            video_derivatives_deferred(DerivativeStatus::NotAKnownStill, &content_type_for(&ext))
+        }
+    };
+    Ok(FileOutlook {
+        bytes,
+        dated: resolve_timezone(&scan_exif(src, bytes)).is_some(),
+        previews_deferred: status == DerivativeStatus::DeferredNoCodec,
+    })
+}
+
+/// The lowercase extension an import files `src` under.
+fn source_extension(src: &Path) -> String {
+    src.extension()
+        .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase())
+}
+
 fn asset_type_for(content_type: &str) -> String {
     if content_type.starts_with("video/") {
         "video"
@@ -1034,9 +1072,7 @@ impl Workspace {
         let opts = req.opts;
         let read_err = |e: io::Error| LifecycleError::Io(format!("read {}: {e}", src.display()));
         self.stage(asset_id, ImportStage::Processing);
-        let ext = src
-            .extension()
-            .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase());
+        let ext = source_extension(src);
 
         // **Bounded memory, whatever the file's size.** The original is never read whole for
         // its own sake: it is hashed, encrypted and copied into the library in one streamed

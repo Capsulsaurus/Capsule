@@ -85,6 +85,18 @@ pub enum AdapterError {
         /// The number of the missing one.
         part: String,
     },
+    /// The user left out one part of an export and not the others.
+    #[error(
+        "part {part} of {export} was left out by an exclusion, and it may hold the captions, times \
+         and places of the photos in the others. Exclude the files you do not want and not the \
+         part, or extract the parts you want and import that folder"
+    )]
+    ExcludedPart {
+        /// The export, as its archives name it.
+        export: String,
+        /// The number of the part that was left out.
+        part: String,
+    },
 }
 
 /// Which side a folded field was ultimately taken from, per the precedence rule.

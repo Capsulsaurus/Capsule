@@ -1,0 +1,386 @@
+//! `capsule import --dry-run`: the source read and the plan of an import, and what executing it
+//! would do to each file, with nothing imported.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use capsule_core::domain::ImportMode;
+use capsule_library::db::DatabaseDriver;
+use capsule_library::import::{
+    Exclusions, FileForecast, ImportConfig, ImportExecutionSummary, ImportRecords, KnownSources,
+    PlanCounts, foresee, plan,
+};
+use capsule_library::library::{Library, open_library};
+use capsule_library::lifecycle::{LifecycleError, Workspace};
+use colored::Colorize as _;
+use eyre::{Result, eyre};
+use serde::Serialize;
+use uuid::Uuid;
+
+use super::{FileImportStatus, file_outcome};
+use crate::cli::ImportProviderArg;
+use crate::failure::{failed, usage};
+use crate::human_bytes;
+use crate::output::finish;
+
+/// What one file would become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DryRunStatus {
+    /// It would be imported.
+    WouldImport,
+    /// It would not, for the reason an import reports by the same name.
+    #[serde(untagged)]
+    Not(FileImportStatus),
+}
+
+/// One source file's line of the report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DryRunFile {
+    /// The source path.
+    pub path: String,
+    /// What it would become.
+    pub status: DryRunStatus,
+    /// For a duplicate, the asset that holds the file already.
+    pub asset_id: Option<String>,
+    /// For a file that would be imported, its size.
+    pub bytes: Option<u64>,
+    /// For a file that would be imported, whether anything says when it was taken.
+    pub dated: Option<bool>,
+    /// For a file that would be imported, whether its previews wait for a codec.
+    pub derivatives_deferred: Option<bool>,
+    /// For one that would not, why.
+    pub error: Option<String>,
+}
+
+/// How many files would be imported of one extension or folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Tally {
+    /// The extension in lower case, empty for files without one, or the folder.
+    pub name: String,
+    /// The files that would be imported.
+    pub files: usize,
+    /// Their size.
+    pub bytes: u64,
+}
+
+/// What an import would do. A count that [`ImportReport`](super::ImportReport) has too has the
+/// same name and is the same number, except that a file can turn out not to decode only when it is
+/// decoded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct DryRunReport {
+    /// Always true, so that this document is not taken for an import's.
+    pub dry_run: bool,
+    /// Candidates the scan found (a RAW+JPEG pair is one candidate of two files).
+    pub candidates: usize,
+    /// Source files the scan found.
+    pub files: usize,
+    /// Candidates the plan chose to import.
+    pub planned: usize,
+    /// Source bytes the plan chose to import.
+    pub planned_bytes: u64,
+    /// Files that would be imported: `imported` in the report of the import.
+    pub would_import: usize,
+    /// Files the library already holds, or that the source holds twice.
+    pub duplicates: usize,
+    /// Files that could not be read.
+    pub errors: usize,
+    /// Exporter metadata sidecars that describe no file of the export.
+    pub sidecars_without_pair: usize,
+    /// Files `--exclude` leaves out. `files` does not count them.
+    pub excluded: usize,
+    /// Symbolic links to folders, which are not followed.
+    pub links_not_followed: usize,
+    /// Files that would be imported in a format this build has no codec for.
+    pub derivatives_deferred: usize,
+    /// Files that would be imported and say nowhere when they were taken, so that they would get
+    /// the time of the import.
+    pub undated: usize,
+    /// The files that would be imported by extension, the most bytes first.
+    pub by_extension: Vec<Tally>,
+    /// The same by the folder they are in.
+    pub by_folder: Vec<Tally>,
+    /// One entry per source file, sorted by path.
+    pub outcomes: Vec<DryRunFile>,
+}
+
+impl DryRunReport {
+    /// The report of `forecast`, for a plan of `counts` over `candidates` candidates of `files`
+    /// files.
+    fn new(
+        candidates: usize,
+        files: usize,
+        counts: &PlanCounts,
+        forecast: Vec<(PathBuf, FileForecast)>,
+    ) -> Self {
+        let mut report = Self {
+            dry_run: true,
+            candidates,
+            files,
+            planned: counts.to_import,
+            planned_bytes: counts.total_size,
+            ..Self::default()
+        };
+        let mut by_extension = BTreeMap::new();
+        let mut by_folder = BTreeMap::new();
+        let mut skipped = ImportExecutionSummary::default();
+        for (path, file) in forecast {
+            report.outcomes.push(match file {
+                FileForecast::Import {
+                    bytes,
+                    dated,
+                    previews_deferred,
+                } => {
+                    report.would_import += 1;
+                    report.undated += usize::from(!dated);
+                    report.derivatives_deferred += usize::from(previews_deferred);
+                    let extension = path.extension().unwrap_or_default();
+                    let folder = path.parent().unwrap_or_else(|| Path::new(""));
+                    add(
+                        &mut by_extension,
+                        extension.to_string_lossy().to_lowercase(),
+                        bytes,
+                    );
+                    add(&mut by_folder, folder.display().to_string(), bytes);
+                    DryRunFile {
+                        path: path.display().to_string(),
+                        status: DryRunStatus::WouldImport,
+                        asset_id: None,
+                        bytes: Some(bytes),
+                        dated: Some(dated),
+                        derivatives_deferred: Some(previews_deferred),
+                        error: None,
+                    }
+                }
+                FileForecast::Skip(outcome) => {
+                    let line = file_outcome(&path, &outcome);
+                    skipped.outcomes.push((path, outcome));
+                    DryRunFile {
+                        path: line.path,
+                        status: DryRunStatus::Not(line.status),
+                        asset_id: line.asset_id,
+                        bytes: None,
+                        dated: None,
+                        derivatives_deferred: None,
+                        error: line.error,
+                    }
+                }
+            });
+        }
+        report.outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        report.duplicates = skipped.duplicate_count();
+        report.errors = skipped.error_count();
+        report.sidecars_without_pair = skipped.sidecar_without_pair_count();
+        report.excluded = skipped.excluded_count();
+        report.links_not_followed = skipped.link_not_followed_count();
+        report.by_extension = largest_first(by_extension);
+        report.by_folder = largest_first(by_folder);
+        report
+    }
+
+    /// The report as lines: each file that would not be imported, then the totals.
+    fn render(&self) -> String {
+        let mut out = String::new();
+        for file in &self.outcomes {
+            let why = match file.status {
+                DryRunStatus::WouldImport => continue,
+                DryRunStatus::Not(FileImportStatus::Duplicate) => "duplicate",
+                DryRunStatus::Not(FileImportStatus::Excluded) => "left out by --exclude",
+                DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
+                DryRunStatus::Not(_) => "not imported",
+            };
+            let _ = write!(out, "- {} ({why}", file.path);
+            if let Some(error) = &file.error {
+                let _ = write!(out, ": {error}");
+            }
+            out.push_str(")\n");
+        }
+        for (title, tallies) in [
+            ("By extension:", &self.by_extension),
+            ("By folder:", &self.by_folder),
+        ] {
+            if tallies.is_empty() {
+                continue;
+            }
+            let _ = writeln!(out, "{title}");
+            for tally in tallies {
+                let name = match tally.name.as_str() {
+                    "" => "(none)",
+                    name => name,
+                };
+                let size = human_bytes(tally.bytes);
+                let _ = writeln!(out, "  {name}: {} file(s), {size}", tally.files);
+            }
+        }
+        let _ = write!(
+            out,
+            "Would import {} file(s), {}. {} duplicate(s), {} unreadable.",
+            self.would_import,
+            human_bytes(self.planned_bytes),
+            self.duplicates,
+            self.errors
+        );
+        for sentence in super::set_aside(self.excluded, self.links_not_followed) {
+            let _ = write!(out, " {sentence}");
+        }
+        for (count, sentence) in [
+            (
+                self.sidecars_without_pair,
+                "metadata sidecar(s) with no file to pair.",
+            ),
+            (
+                self.undated,
+                "without a date, which would get the time of the import.",
+            ),
+            (
+                self.derivatives_deferred,
+                "without previews until a build has their codec.",
+            ),
+        ] {
+            if count > 0 {
+                let _ = write!(out, " {count} {sentence}");
+            }
+        }
+        out.push_str(" Nothing was imported.\n");
+        out
+    }
+}
+
+fn add(tallies: &mut BTreeMap<String, Tally>, name: String, bytes: u64) {
+    let tally = tallies.entry(name).or_default();
+    tally.files += 1;
+    tally.bytes += bytes;
+}
+
+fn largest_first(tallies: BTreeMap<String, Tally>) -> Vec<Tally> {
+    let named = tallies
+        .into_iter()
+        .map(|(name, tally)| Tally { name, ..tally });
+    let mut tallies: Vec<Tally> = named.collect();
+    // Stable, so that equal sizes stay in the order of their names.
+    tallies.sort_by_key(|tally| std::cmp::Reverse(tally.bytes));
+    tallies
+}
+
+/// What `capsule import --dry-run` was asked.
+#[derive(Debug)]
+pub(crate) struct Request {
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) provider: Option<ImportProviderArg>,
+    pub(crate) exclusions: Exclusions,
+    pub(crate) library: PathBuf,
+    pub(crate) album: Option<Uuid>,
+    pub(crate) r#move: bool,
+    pub(crate) force: bool,
+    pub(crate) skip_unchanged: bool,
+    pub(crate) passphrase_stdin: bool,
+    pub(crate) json: bool,
+}
+
+/// The library a dry run compares with.
+enum Opened {
+    /// One that has been used.
+    Used(Box<Workspace>),
+    /// One that has no account yet and so holds nothing. The first command that opens it whole
+    /// gives it one, under the passphrase it is handed, which is not for a dry run to do.
+    New(Box<Library>),
+}
+
+impl Opened {
+    fn open(root: &Path, passphrase_stdin: bool) -> Result<Self> {
+        let failed_to_open =
+            |e: &LifecycleError| failed(e, format!("Failed to open the library: {e}"));
+        if !root.join(".library").join("account.cbor").exists() {
+            let library = open_library(root).map_err(|e| failed_to_open(&e.into()))?;
+            tracing::debug!("import dry run: the library has no account yet; none is made");
+            return Ok(Self::New(Box::new(library)));
+        }
+        let passphrase = crate::read_password(
+            passphrase_stdin.then_some("--passphrase-stdin"),
+            "Library passphrase".to_string(),
+        )?;
+        let ws = crate::open_as_it_is(root, &passphrase).map_err(|e| failed_to_open(&e))?;
+        crate::warn_unanchored(&ws);
+        Ok(Self::Used(Box::new(ws)))
+    }
+
+    fn db(&self) -> &DatabaseDriver {
+        match self {
+            Self::Used(ws) => ws.db(),
+            Self::New(library) => &library.db,
+        }
+    }
+
+    /// Whether an import could go into `album`. The derived default album is made by the first
+    /// import that needs it.
+    fn takes(&self, album: &Uuid) -> bool {
+        match self {
+            Self::Used(ws) => ws.has_album(album) || ws.default_album_id() == *album,
+            Self::New(_) => false,
+        }
+    }
+}
+
+/// Run `capsule import --dry-run`.
+///
+/// # Errors
+///
+/// What stops an import before its first file: the library cannot be opened or has no such album,
+/// or the sources cannot be read or planned.
+#[tracing::instrument(skip_all, fields(sources = request.paths.len(), provider = ?request.provider))]
+pub(crate) fn run(request: Request) -> Result<()> {
+    let library = Opened::open(&request.library, request.passphrase_stdin)?;
+    if let Some(album) = request.album.filter(|album| !library.takes(album)) {
+        return Err(usage(format!("This library has no album {album}.")));
+    }
+    let (scan, source) = crate::read_import_source(
+        request.provider,
+        &request.paths,
+        &request.exclusions,
+        !request.json,
+    )?;
+    let config = ImportConfig {
+        import_mode: if request.r#move {
+            ImportMode::Move
+        } else {
+            ImportMode::Copy
+        },
+        force_reimport_duplicates: request.force,
+        known: if request.skip_unchanged {
+            ImportRecords::of(&request.library)
+                .known_sources()
+                .map_err(|e| eyre!("Reading the record of earlier imports failed: {e}"))?
+        } else {
+            KnownSources::default()
+        },
+        ..ImportConfig::default()
+    };
+    let mut plan =
+        plan(&scan, library.db(), &config).map_err(|e| eyre!("Planning the import failed: {e}"))?;
+    let tight = plan
+        .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
+        .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
+    if tight && plan.counts.to_import > 0 {
+        eprintln!("{}", crate::stream_offer_line().yellow());
+    }
+    let report = DryRunReport::new(
+        scan.candidates.len(),
+        scan.total_files(),
+        &plan.counts,
+        foresee(&plan, &source),
+    );
+    tracing::info!(
+        would_import = report.would_import,
+        duplicates = report.duplicates,
+        errors = report.errors,
+        excluded = report.excluded,
+        "import dry run: finished"
+    );
+    finish(request.json, &report, |report| {
+        print!("{}", report.render());
+    })
+}
+
+#[cfg(test)]
+mod tests;

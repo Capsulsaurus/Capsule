@@ -644,3 +644,32 @@ fn a_run_killed_at_any_stage_agrees_with_the_library_after_the_next_open() {
         }
     }
 }
+
+/// What the run left out is in its record by name, so a photo that is missing later has a reason.
+#[cfg(unix)]
+#[test]
+fn an_excluded_file_and_a_link_to_a_folder_are_recorded() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let elsewhere = TempDir::new().unwrap();
+    fs::write(src.path().join("a.jpg"), b"photo").unwrap();
+    fs::write(src.path().join("a.mov"), b"video").unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), src.path().join("link")).unwrap();
+    let mut ws = create(lib.path());
+    let exclusions = crate::import::Exclusions::new(&["*.mov"]).unwrap();
+    let scan =
+        crate::import::scan_paths_excluding(&[src.path().to_path_buf()], &exclusions).unwrap();
+    let config = ImportConfig::default();
+    let plan = plan(&scan, ws.db(), &config).unwrap();
+    execute(&plan, &mut ws, &config, |_| {}, &CancellationToken::new()).unwrap();
+
+    let run = runs(lib.path()).remove(0);
+    assert_eq!(run.files.len(), 3);
+    assert_eq!(outcome_of(&run, "a.jpg").0, RecordedOutcome::Imported);
+    assert_eq!(outcome_of(&run, "a.mov"), (RecordedOutcome::Excluded, None));
+    assert_eq!(
+        outcome_of(&run, "link"),
+        (RecordedOutcome::LinkNotFollowed, None)
+    );
+    let excluded = run.files.iter().find(|f| f.path.ends_with("a.mov"));
+    assert_eq!(excluded.unwrap().size, Some(5));
+}
