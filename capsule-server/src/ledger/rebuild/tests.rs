@@ -1178,6 +1178,20 @@ async fn a_rebuild_counts_the_servers_minimum_as_the_index_did() {
         .await
         .expect("a pass");
     assert_eq!(rows(&empty).await, original);
+
+    // The same delete uploaded again is judged by what it signs, which knows no minimum. That does not
+    // bring the purge forward: the latest end that any of its entries gives counts.
+    let delete = original[0].chain_head.expect("a head");
+    let custody = custody_entry(&id, "again", BlobRole::Provenance, (delete, 1));
+    server.append(&alice, custody).await;
+    server.append(&alice, indexed_entry(&id, "again", 9)).await;
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    let rebuilt = rows(&empty).await;
+    assert_eq!(rebuilt[0].state, AssetState::Tombstoned);
+    assert_eq!(rebuilt[0].retention_until, Some(due));
 }
 
 /// The window of a delete by somebody who neither made the asset nor owns the album is the
