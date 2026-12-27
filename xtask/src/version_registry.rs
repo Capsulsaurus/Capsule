@@ -495,6 +495,13 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Import record",
+        declared: "{FORMAT}, on the first line of each run's file",
+        constants: &[("FORMAT", "capsule-library/src/import/record.rs")],
+        bump: "Line format change",
+        class: "R",
+    },
+    Row {
         scheme: "Quarantine note",
         declared: "{NOTE_VERSION}",
         constants: &[("NOTE_VERSION", "capsule-library/src/lifecycle/integrity.rs")],
