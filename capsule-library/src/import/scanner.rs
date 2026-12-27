@@ -26,6 +26,8 @@ mod content_identifier;
 /// reports as a `SkipError` naming the path, so a run that could not see part of its source
 /// says so.
 ///
+/// A path that overlapping sources reach more than once is one file of the result.
+///
 /// Responsibilities:
 /// - Recursive walkdir traversal, skipping special directories (`.git`, DaVinci).
 /// - Live Photo pairing: a HEIC and a `.mov` whose container metadata holds one content
@@ -44,6 +46,10 @@ pub fn scan(
     for source in source_paths {
         collect_files(source, &mut all_files, &mut content_id_map, &mut mov_ci_map);
     }
+
+    // Overlapping sources list a path more than once, but it is one file.
+    let mut seen = HashSet::new();
+    all_files.retain(|path| seen.insert(path.clone()));
 
     // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
     let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();

@@ -61,8 +61,8 @@ pub enum StreamFileStatus {
     Retained,
     /// Imported; its upload stopped and the run paused.
     UploadPaused,
-    /// The library already holds these bytes, or the source has them twice; `reason` then names the
-    /// file that stands for both.
+    /// The library already holds these bytes, or the source has them twice. `asset_id` names the
+    /// asset that has them; for a file an export holds twice, `reason` names the other instead.
     Duplicate,
     /// It could not be read or committed.
     Failed,
@@ -118,7 +118,7 @@ pub struct StreamImportReport {
     pub released: usize,
     /// Files imported whose local original stays: not confirmed yet, or the upload paused.
     pub retained: usize,
-    /// Files the library already held.
+    /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
@@ -184,6 +184,7 @@ impl StreamImportReport {
         outcomes.extend(run.outcomes.iter().filter_map(|o| {
             let (status, reason) = match &o.state {
                 StreamedState::Skipped => return None,
+                StreamedState::CopySkipped => (StreamFileStatus::Duplicate, None),
                 StreamedState::Released => (StreamFileStatus::Released, None),
                 StreamedState::Retained(reason) => {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
@@ -517,13 +518,9 @@ async fn stream_with(
     report.released_earlier = released_earlier;
     report.kept_earlier = kept_earlier;
 
-    // A Move source the library already held was never the window's to release.
+    // A Move source whose bytes were already held was never the window's to release.
     if run.config.import_mode == capsule_core::domain::ImportMode::Move {
-        let held: Vec<MovedSource> = crate::import_report::skipped_by_plan(run.plan)
-            .held_sources()
-            .into_iter()
-            .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
-            .collect();
+        let held = held_move_sources(run.plan, &window);
         if !held.is_empty() {
             // The window is done, so its report stands whatever happens here.
             report.note_held_sources(
@@ -540,6 +537,22 @@ async fn stream_with(
         "stream import: finished"
     );
     Ok(report)
+}
+
+/// The sources whose bytes an asset already held when the window reached them: those the library
+/// held before the run, and each second copy of a file the window imported.
+fn held_move_sources(plan: &ImportActionPlan, window: &StreamingReport) -> Vec<MovedSource> {
+    let copies = window
+        .outcomes
+        .iter()
+        .filter(|o| o.state == StreamedState::CopySkipped)
+        .filter_map(|o| Some((o.source_path.clone(), o.asset_id?)));
+    crate::import_report::skipped_by_plan(plan)
+        .held_sources()
+        .into_iter()
+        .chain(copies)
+        .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
+        .collect()
 }
 
 #[cfg(test)]

@@ -819,3 +819,57 @@ fn a_streamed_import_the_index_does_not_cover_is_unenriched() {
         "no exporter record and no EXIF means no fix at all"
     );
 }
+
+/// The window imports and uploads identical files once, and each other copy names the asset. When
+/// the first cannot be imported, the next one is.
+#[test]
+fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
+    for first_fails in [false, true] {
+        let src = TempDir::new().unwrap();
+        let lib = TempDir::new().unwrap();
+        for name in ["1.jpg", "2.jpg", "3.jpg"] {
+            fs::write(src.path().join(name), b"one photo").unwrap();
+        }
+        let mut ws = signed_workspace(lib.path());
+        let config = ImportConfig::default();
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        if first_fails {
+            fs::remove_file(planned.actions[0].0.primary_path()).unwrap();
+        }
+        let report = execute_streaming(
+            &planned,
+            &mut ws,
+            StreamingOptions {
+                config: &config,
+                source: &SourceMetadataIndex::empty(),
+                uploader: &OkUploader,
+                verifier: &MockVerifier {
+                    durable: true,
+                    receipt: true,
+                },
+                headroom_margin: 0,
+                cancel: &CancellationToken::new(),
+            },
+            noop_event,
+        )
+        .unwrap();
+
+        let ids = ws.asset_ids();
+        assert_eq!(ids.len(), 1);
+        let mut outcomes = report.outcomes.iter();
+        if first_fails {
+            let failed = &outcomes.next().unwrap().state;
+            assert!(
+                matches!(failed, StreamedState::ImportFailed(_)),
+                "{failed:?}"
+            );
+        }
+        let rest: Vec<_> = outcomes.map(|o| (&o.state, o.asset_id)).collect();
+        assert_eq!(rest[0], (&StreamedState::Released, Some(ids[0])));
+        assert_eq!(rest.len(), if first_fails { 2 } else { 3 });
+        for copy in &rest[1..] {
+            assert_eq!(*copy, (&StreamedState::CopySkipped, Some(ids[0])));
+        }
+    }
+}
