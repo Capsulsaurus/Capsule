@@ -62,6 +62,7 @@ fn png() -> Vec<u8> {
             common: CommonEncodeOptions {
                 metadata: MetadataEmbedOptions::none(),
                 bit_depth: BitDepth::Eight,
+                c2pa_reserve: None,
             },
             ..PngEncodeConfig::default()
         }),

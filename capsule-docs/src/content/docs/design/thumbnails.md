@@ -24,7 +24,7 @@ A crafted file can make a decoder allocate without limit, recurse without end or
 
 ## Media Is Rawshift's
 
-Decoding, RAW development, resizing and encoding come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)).
+Decoding, RAW development, resizing and encoding come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)). It also writes AVIF with an earlier release of the encoder Rawshift uses, because the current one takes minutes for a photo ([#1924](https://github.com/Capsulsaurus/Capsule/issues/1924)).
 
 :::rules[What media support decides]{complete}
 
@@ -82,15 +82,38 @@ B2. Before a RAW file is opened, the walk bounds nesting to 16 levels, each valu
 
 B3. A file whose first directory states `DNGVersion` gets the DNG bounds whatever its extension: black-level pattern, bad-pixel lists, samples per pixel, stated image and tile sizes, each lossless-JPEG chunk's own header, and the pixels of every image the reader decodes, taken together.
 
-B4. A DNG compressed with Deflate is deferred, because the reader inflates it without an output bound.
+B4. A compressed chunk of a DNG inflates to no more than the strip or tile it fills, so a small file cannot unpack into a large allocation.
 
-B5. An AVIF that the host has no hardware decoder for, or whose decoder refuses its profile, is deferred. Upstream decodes AV1 in hardware only and does not bound the coded frame ([rawshift#78](https://github.com/visualcommons/rawshift/issues/78), [#79](https://github.com/visualcommons/rawshift/issues/79)).
+B5. A file in a readable format that uses a variant upstream has no decoder for is deferred like a missing codec, never reported as broken. AVIF is decoded in software. A build may offer it to the host's hardware decoder first, as the CLI does. Such a build leaves a guest's AVIF undecoded, so it is stored without a thumbnail, because no decoder outside the program may read a guest's file and upstream cannot leave the hardware out for one file.
 
 B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static artifact may not link (:rule[design/licensing#L1]).
 
 :::
 
-Decoding covers JPEG, PNG, JXL, TIFF, GIF, ARW and DNG in every build, and AVIF in the CLI. WebP and the other RAW families are recognised and deferred.
+### Formats Read
+
+Every build reads the same formats, all in Rust. The one exception is an AVIF from a guest (:rule[B5]). **Preview** says whether an import makes a thumbnail and a preview. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
+
+| Format       | Media type                | Preview | Limits                                                           |
+| ------------ | ------------------------- | ------- | ---------------------------------------------------------------- |
+| JPEG         | `image/jpeg`              | Yes     |                                                                  |
+| PNG          | `image/png`               | Yes     | Transparency is flattened                                        |
+| WebP         | `image/webp`              | Yes     | Transparency is flattened                                        |
+| JPEG XL      | `image/jxl`               | Yes     |                                                                  |
+| TIFF         | `image/tiff`              | Yes     |                                                                  |
+| GIF          | `image/gif`               | Yes     | The first frame                                                  |
+| Netpbm       | `image/x-portable-anymap` | Yes     | Binary files only                                                |
+| AVIF         | `image/avif`              | Yes     | Film grain and intra block copy need a hardware decoder          |
+| HEIC         | `image/heic`              | No      | Refused by licence (:rule[B6])                                   |
+| Sony ARW     | `image/x-sony-arw`        | Yes     |                                                                  |
+| Adobe DNG    | `image/x-adobe-dng`       | Yes     |                                                                  |
+| Canon CR2    | `image/x-canon-cr2`       | Yes     | Colours are off, the masked border shows, sRAW and mRAW deferred |
+| Canon CR3    | `image/x-canon-cr3`       | No      | Upstream has no decoder                                          |
+| Canon CRW    | `image/x-canon-crw`       | No      | Upstream has no decoder                                          |
+| Nikon NEF    | `image/x-nikon-nef`       | Yes     | Colours are off, high efficiency deferred                        |
+| Fujifilm RAF | `image/x-fuji-raf`        | Yes     | Colours are off, compressed Bayer files deferred                 |
+
+Colours are off where upstream does not yet read the camera's white balance and black level from the file ([rawshift#176](https://github.com/visualcommons/rawshift/issues/176)). Such a preview shows what the photo is, not how it looks.
 
 ### Video Previews
 
@@ -120,7 +143,7 @@ R3. It is a derivative: counted in quota, droppable and rebuildable, and it neve
 
 ### Embedded Previews
 
-A RAW file usually carries a JPEG rendered by the camera, whichever its format designates. Showing it costs no development of the RAW.
+A RAW file usually carries a JPEG rendered by the camera, whichever its format designates. Showing it costs no development of the RAW. Upstream does not yet find the one that a CR2 or a NEF from a camera carries, so for those two there is none.
 
 :::rules[Embedded previews]{complete}
 
@@ -166,7 +189,8 @@ D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `
 
 - Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`, `capsule-library/src/lifecycle/upload/tests.rs::the_original_sentinel_is_never_shipped`, `capsule-sdk/src/fetch/tests.rs::an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch`, `a_received_original_marker_is_refused_before_fetching`, `capsule-core/src/derivative_format/tests.rs::a_video_format_is_a_previews_and_a_segment_has_no_manifest`, and the app build's preview, in a build without the linked codecs, `capsule-core/src/media/tests.rs::every_build_makes_a_preview`.
 - Every file kept: `capsule-library/src/lifecycle/derivatives/tests.rs::an_undecodable_original_still_imports_with_the_reason_recorded`, `capsule-library/src/lifecycle/derivatives/tests.rs::a_codec_panic_is_caught_and_the_import_still_commits`.
-- Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`.
+- Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`, `capsule-core/src/media/tests.rs::the_budget_reaches_the_avif_and_tiff_decoders`. :rule[B4]: `capsule-core/src/media/tests.rs::a_deflate_bomb_stops_at_the_size_of_its_strip`. :rule[B5]: `capsule-core/src/media/tests.rs::only_a_gap_upstream_names_defers`, `capsule-core/src/media/tests.rs::an_unsupported_raw_variant_defers`, `capsule-core/src/media/tests.rs::only_avif_needs_the_platforms_decoder`.
+- Formats read: `capsule-core/src/media/tests.rs::the_published_format_table_is_what_this_build_does`. :rule[B6]: the same.
 - Metadata: `capsule-core/src/media/tests.rs::a_thumbnail_carries_no_exif_and_no_gps`.
 - Placeholder: `capsule-core/src/lqip/tests.rs::encode_is_exactly_thirty_two_bytes`, `capsule-core/src/lqip/tests.rs::render_falls_back_on_an_unrecognized_version`.
 - Quarantine: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved`.

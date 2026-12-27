@@ -39,8 +39,7 @@ pub enum DerivativeFormat {
     /// every build, through gamut's pure-Rust AV1 intra encoder.
     Avif,
     /// **WebP** — the last-resort delivery fallback. Not encodable in this build: the crate's
-    /// WebP encoder is not enabled — see `media::StillFormat::WebP`, which cannot be linked from
-    /// here because `media` is feature-gated and this module is not.
+    /// WebP encoder is not enabled.
     WebP,
     /// **MP4** — a whole video preview in one blob. No build writes one yet.
     Mp4,
@@ -240,9 +239,9 @@ pub enum DerivativeStatus {
     /// which point derivatives can be backfilled from the stored original. Counted by the import
     /// summary's deferred-derivative count.
     ///
-    /// What reaches here today: HEIC (refused by licence policy), WebP and the RAW families
-    /// whose decoders are not enabled, AVIF without `media-avif-decode` or on a host with no
-    /// AV1 decoder for its profile, and every video, whose derivatives no build generates yet.
+    /// What reaches here today: HEIC (refused by licence policy), the RAW families upstream has
+    /// no decoder for, a variant of a decodable format it has none for, and every video, whose
+    /// derivatives no build generates yet.
     DeferredNoCodec,
     /// **A real problem.** The format *is* one this build can decode, but these particular
     /// bytes did not decode — truncation, corruption, or a decoder bug. The original is still

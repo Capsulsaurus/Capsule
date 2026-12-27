@@ -7,8 +7,7 @@
 //! [Metadata — Embedded Text]: https://docs/design/metadata/#embedded-text
 
 use exif::{Context, Exif, In, Tag, Value};
-use gamut_xmp::{WellKnownNs, XmpArray, XmpItem, XmpMeta, XmpPacket, XmpValue};
-use quick_xml::events::{BytesStart, Event};
+use gamut_xmp::{WellKnownNs, XmpArray, XmpItem, XmpMeta, XmpValue};
 use rawshift_image::formats::{StandardFormat, read_standard_image_metadata};
 
 use crate::media::guarded;
@@ -16,14 +15,6 @@ use crate::sidecar::{MAX_CAPTION_BYTES, normalize_label};
 
 /// The largest XMP packet that is parsed. One in a JPEG segment is below 64 KiB.
 const MAX_PACKET_BYTES: usize = 1 << 20;
-
-/// How deep the elements of a packet may nest. The fields read here are six deep, and the parser
-/// recurses once for each level.
-const MAX_PACKET_DEPTH: usize = 64;
-
-/// The most attributes an element of a packet may have. The parser compares each with all before
-/// it. A photo editor writes its settings as a few hundred.
-const MAX_ATTRIBUTES: usize = 1024;
 
 /// The tag of a TIFF, and of the RAW formats made of one, that holds the XMP packet.
 const XMP_TAG: Tag = Tag(Context::Tiff, 700);
@@ -143,53 +134,14 @@ fn parse(packet: &[u8]) -> Option<XmpMeta> {
         tracing::debug!(size = packet.len(), "exif: XMP packet too large; left out");
         return None;
     }
-    let read = XmpPacket::scan(packet).map(|packet| {
-        // Asked before the parser runs, which a hostile packet would hold up or crash.
-        is_bounded(&packet.body).then(|| packet.parse())
-    });
-    match read {
-        Ok(Some(Ok(meta))) => Some(meta),
-        Ok(None) => {
-            tracing::debug!("exif: XMP packet malformed or over a bound; left out");
-            None
-        }
-        Ok(Some(Err(error))) | Err(error) => {
+    // The parser refuses hostile nesting and repeated names itself, in time linear in the packet.
+    match XmpMeta::parse(packet) {
+        Ok(meta) => Some(meta),
+        Err(error) => {
             tracing::debug!(%error, "exif: XMP packet does not parse; left out");
             None
         }
     }
-}
-
-/// Whether no element of `xml` is nested deeper than [`MAX_PACKET_DEPTH`] or has more than
-/// [`MAX_ATTRIBUTES`]. It is read by the tokenizer the parser itself uses, so the two cannot differ
-/// on what an element is.
-fn is_bounded(xml: &str) -> bool {
-    let mut reader = quick_xml::Reader::from_str(xml);
-    let mut depth = 0_usize;
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(element)) => {
-                depth += 1;
-                if has_too_many(&element) {
-                    return false;
-                }
-            }
-            Ok(Event::Empty(element)) if has_too_many(&element) => return false,
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) => return true,
-            Ok(_) => {}
-            Err(_) => return false,
-        }
-        if depth > MAX_PACKET_DEPTH {
-            return false;
-        }
-    }
-}
-
-fn has_too_many(element: &BytesStart<'_>) -> bool {
-    let mut attributes = element.attributes();
-    let attributes = attributes.with_checks(false);
-    attributes.take(MAX_ATTRIBUTES + 1).count() > MAX_ATTRIBUTES
 }
 
 fn read_xmp(meta: &XmpMeta, found: &mut EmbeddedText) {

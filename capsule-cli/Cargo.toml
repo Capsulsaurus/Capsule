@@ -32,11 +32,9 @@ path = "src/lib.rs"
 # takes the native-code encoder the mobile FFI deliberately does not. Building it needs cmake and
 # a C++17 compiler.
 #
-# `media-avif-decode`: AVIF stills decode (issue #588), so an AVIF original gets its dimensions,
-# placeholder and thumbnail instead of a no-codec deferral, on a host with a hardware AV1 decoder
-# (VAAPI on Linux today). It needs no system library to build or run, so it is on for every
-# target; where no AV1 decoder is present an AVIF original is still recognised and deferred with
-# a typed no-codec status, never silently skipped.
+# `media-avif-decode`: an AVIF still goes to the host's hardware AV1 decoder first (VAAPI on Linux
+# today), which reads the few the software decoder does not (issue #588). It needs no system
+# library to build or run, so it is on for every target.
 capsule-core = { path = "../capsule-core", features = [
     "media-linked-codecs",
     "media-avif-decode",

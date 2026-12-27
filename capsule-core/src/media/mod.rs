@@ -37,29 +37,27 @@
 //! [`UnsupportedFormat`](crate::media::MediaError::UnsupportedFormat) or a recorded per-format
 //! deferral — never a silent absence, and never a panic.
 //!
-//! **Decode** covers JPEG, PNG, JXL, TIFF and GIF, the ARW and DNG RAW families (issue #589,
-//! through `rawshift-image`'s RAW pipeline rather than its standard-image one; see
-//! `media::decode`), plus AVIF under the opt-in `media-avif-decode` feature, which the CLI
-//! enables (issue #588). AVIF goes through gamut's container parser and decodes its AV1
-//! codestream only where a hardware decoder is present (VAAPI on Linux today); elsewhere an
-//! AVIF defers like a missing codec until upstream gains a software AV1 fallback
-//! (visualcommons/rawshift#78). An ARW or DNG variant upstream has no decoder for — Sony's
-//! lossy compressed ARW — defers the same way. **Encode** writes the AVIF variant through
-//! gamut's pure-Rust AV1 encoder in every build. The opt-in `media-linked-codecs` feature, which
-//! the CLI enables and the mobile FFI does not, adds the **lossy** JXL master (libjxl) and
-//! previews at source resolution; without it both tiers are AVIF alone, the preview is held to
-//! 3072 px, and the JXL master is a recorded deferral.
+//! **Decode** covers JPEG, PNG, WebP, JXL, TIFF, GIF, Netpbm and AVIF, and the RAW families ARW,
+//! CR2, DNG, NEF and RAF through `rawshift-image`'s RAW pipeline rather than its standard-image one
+//! (see `media::decode`). All of it is pure Rust and in every build. A variant upstream has no
+//! decoder for, such as an AVIF with film grain or a high-efficiency NEF, defers like a missing
+//! codec. The opt-in `media-avif-decode` feature, which the CLI enables, offers an AVIF to a
+//! hardware decoder first where the host has one (VAAPI on Linux today).
+//!
+//! **Encode** writes the AVIF variant through gamut's pure-Rust AV1 encoder in every build. The
+//! opt-in `media-linked-codecs` feature, which the CLI enables and the mobile FFI does not, adds the
+//! **lossy** JXL master (libjxl) and previews at source resolution; without it both tiers are AVIF
+//! alone, the preview is held to 3072 px, and the JXL master is a recorded deferral.
 //!
 //! **Embedded previews** ([`extract_embedded_preview`])
 //! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same
 //! IFD walk and pixel budget, and never developed, uploaded or signed. They are a stand-in on
 //! the render ladder until an encoded tier exists, not a derivative.
 //!
-//! HEIC, WebP and the other five RAW families (CR2, CR3, CRW, NEF, RAF) — and AVIF without
-//! `media-avif-decode` — sniff correctly and refuse to decode. HEIC is refused by decision: libheif and libde265 are LGPL-3.0 and excluded
-//! by policy (`rawshift-image`'s gamut HEIC decoder needs a hardware HEVC decoder besides, and
-//! is not enabled). **WebP is not enabled**: `rawshift-image`'s WebP is now pure-Rust gamut and
-//! compiles everywhere, but enabling it is its own change.
+//! HEIC, CR3 and CRW sniff correctly and refuse to decode. HEIC is refused by decision: libheif and
+//! libde265 are LGPL-3.0 and excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a
+//! hardware HEVC decoder besides, and is not enabled). `rawshift-image` reads the metadata of a CR3
+//! and a CRW and not their pixels. WebP **encode** is not enabled.
 //!
 //! [`rawshift-image`]: https://docs.rs/rawshift-image
 

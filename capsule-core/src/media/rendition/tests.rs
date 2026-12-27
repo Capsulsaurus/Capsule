@@ -35,6 +35,7 @@ fn source(format: RenditionFormat, orientation: u16) -> Vec<u8> {
             ..MetadataEmbedOptions::all()
         },
         bit_depth: BitDepth::Eight,
+        c2pa_reserve: None,
     };
     let options = format.options(common).unwrap();
     let made = encode_rgb_image_to_vec(&widen(&frame).unwrap(), &metadata, &options).unwrap();
@@ -217,6 +218,7 @@ fn a_grey_profile_is_not_put_into_an_rgb_rendition() {
         &png.options(CommonEncodeOptions {
             metadata: MetadataEmbedOptions::none(),
             bit_depth: BitDepth::Eight,
+            c2pa_reserve: None,
         })
         .unwrap(),
     )
