@@ -795,6 +795,8 @@ impl ExportWalk {
         let excluded = self.media.iter().filter(|m| m.excluded);
         notes.extend(excluded.map(|m| (m.path.clone(), ScanNote::Excluded)));
         notes.sort_by(|a, b| a.0.cmp(&b.0));
+        // Overlapping sources meet a link or an archive that is left out more than once.
+        notes.dedup();
         ExtractedImport { entries, notes }
     }
 

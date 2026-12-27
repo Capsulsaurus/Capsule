@@ -1549,6 +1549,7 @@ fn an_excluded_archive_is_not_opened() {
     for roots in [
         vec![dir.path().to_path_buf()],
         vec![photo.clone(), archive.clone()],
+        vec![dir.path().to_path_buf(), archive.clone()],
     ] {
         let import = excluding("*.zip", &roots);
         assert_eq!(primaries(&import), [&photo]);
