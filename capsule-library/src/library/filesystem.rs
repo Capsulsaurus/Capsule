@@ -22,7 +22,6 @@ const NETWORK_TYPES: &[&str] = &[
     "cifs",
     "coda",
     "curlftpfs",
-    "davfs",
     "ftp",
     "gcsfuse",
     "glusterfs",
@@ -41,6 +40,11 @@ const NETWORK_TYPES: &[&str] = &[
     "sshfs",
     "webdav",
 ];
+
+/// The types of a FUSE filesystem that did not say which one it is: the kernel's name on Linux, and
+/// macFUSE's, now and formerly.
+#[cfg(any(unix, test))]
+const UNNAMED_FUSE_TYPES: &[&str] = &["fuse", "macfuse", "osxfuse"];
 
 /// What the probe learned of the filesystem that holds a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,29 +80,47 @@ impl Filesystem {
         filesystem
     }
 
-    /// Classify a type as Linux or an Apple platform names it.
+    /// Classify a mount by its type and its source, as Linux or an Apple platform names them.
+    ///
+    /// The source counts only where the type says no more than FUSE, as for davfs2 on Linux and for
+    /// everything macFUSE mounts. A local filesystem's source can hold a colon too: mergerfs joins
+    /// its branches with one.
     #[cfg(any(unix, test))]
-    fn from_type(name: &str) -> Self {
+    fn from_mount(name: &str, source: &str) -> Self {
         let bare = name.strip_prefix("fuse.").unwrap_or(name);
         if NETWORK_TYPES.contains(&bare) {
             Self::Network(name.to_owned())
+        } else if UNNAMED_FUSE_TYPES.contains(&name) {
+            // A colon before any slash is a URL's scheme (`https://host/`) or a remote's name
+            // (`user@host:/photos`, `remote:photos`).
+            if source
+                .split('/')
+                .next()
+                .is_some_and(|start| start.contains(':'))
+            {
+                Self::Network(name.to_owned())
+            } else {
+                Self::Unidentified
+            }
         } else {
             Self::Other(name.to_owned())
         }
     }
 }
 
-/// The type of the filesystem mounted from device `major:minor`, in the text of
+/// The type and the source of the filesystem mounted from device `major:minor`, in the text of
 /// `/proc/self/mountinfo` (`proc_pid_mountinfo(5)`).
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-fn mounted_type(mountinfo: &str, major: u32, minor: u32) -> Option<&str> {
+fn mount_of(mountinfo: &str, major: u32, minor: u32) -> Option<(&str, &str)> {
     let device = format!("{major}:{minor}");
     mountinfo.lines().find_map(|line| {
         // A variable number of optional fields ends at a lone hyphen. Spaces in paths are escaped.
-        let (mount, source) = line.split_once(" - ")?;
-        (mount.split(' ').nth(2)? == device)
-            .then(|| source.split(' ').next())
-            .flatten()
+        let (mount, filesystem) = line.split_once(" - ")?;
+        if mount.split(' ').nth(2)? != device {
+            return None;
+        }
+        let mut fields = filesystem.split(' ');
+        Some((fields.next()?, fields.next().unwrap_or_default()))
     })
 }
 
@@ -108,18 +130,21 @@ mod platform {
     use std::os::unix::fs::MetadataExt as _;
     use std::path::Path;
 
-    use super::{Filesystem, mounted_type};
+    use super::{Filesystem, mount_of};
 
     /// The mount table and not `statfs(2)`, whose number is the same for every FUSE filesystem. A
     /// btrfs subvolume has a device number the table does not list, and stays unidentified.
     pub(super) fn identify(path: &Path) -> io::Result<Filesystem> {
         let device = std::fs::metadata(path)?.dev();
         let table = std::fs::read("/proc/self/mountinfo")?;
-        // A mount point need not be UTF-8; the fields read here are ASCII.
+        // A mount point or a source need not be UTF-8; what is compared here is ASCII.
         let table = String::from_utf8_lossy(&table);
         let (major, minor) = (rustix::fs::major(device), rustix::fs::minor(device));
-        Ok(mounted_type(&table, major, minor)
-            .map_or(Filesystem::Unidentified, Filesystem::from_type))
+        Ok(
+            mount_of(&table, major, minor).map_or(Filesystem::Unidentified, |(name, source)| {
+                Filesystem::from_mount(name, source)
+            }),
+        )
     }
 }
 
@@ -130,16 +155,22 @@ mod platform {
 
     use super::Filesystem;
 
-    /// `statfs(2)`, which names the type on Apple platforms.
+    /// `statfs(2)`, which names the type and the source on Apple platforms.
     pub(super) fn identify(path: &Path) -> io::Result<Filesystem> {
         let stat = rustix::fs::statfs(path)?;
-        let name: String = stat
-            .f_fstypename
+        Ok(Filesystem::from_mount(
+            &text(&stat.f_fstypename),
+            &text(&stat.f_mntfromname),
+        ))
+    }
+
+    /// A NUL-terminated field. Only its ASCII letters are compared.
+    fn text(field: &[std::ffi::c_char]) -> String {
+        field
             .iter()
             .map(|&unit| char::from(unit as u8))
             .take_while(|&letter| letter != '\0')
-            .collect();
-        Ok(Filesystem::from_type(&name))
+            .collect()
     }
 }
 
