@@ -645,6 +645,45 @@ fn a_stage_log_times_each_stage_and_names_no_file() {
     assert_eq!(std::fs::read_to_string(&log).expect("the log"), text);
 }
 
+/// Two copies of one photo in the sources are one asset, whatever they are called. The report
+/// names the asset for both paths, and the plan counts the photo's bytes once.
+#[test]
+fn a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first() {
+    let fx = fixture();
+    let backup = fx.source.join("backup");
+    std::fs::create_dir(&backup).expect("create the backup folder");
+    std::fs::write(backup.join("renamed.jpg"), &fx.image).expect("write the copy");
+    let library = path(&fx.library);
+    let args = ["import", path(&fx.source), "--library", library];
+    let out = fx.run(
+        &[&args[..], &["--passphrase-stdin", "--json"]].concat(),
+        true,
+    );
+    let report: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+
+    assert_eq!(
+        (&report["files"], &report["planned"]),
+        (&2.into(), &1.into())
+    );
+    assert_eq!(report["planned_bytes"], fx.image.len());
+    assert_eq!(
+        (&report["imported"], &report["duplicates"]),
+        (&1.into(), &1.into())
+    );
+    let (_, asset_id) = sole_asset_on_disk(&fx.library);
+    let mut lines: Vec<_> = report["outcomes"]
+        .as_array()
+        .expect("outcomes")
+        .iter()
+        .map(|line| {
+            assert_eq!(line["asset_id"], asset_id.to_string());
+            line["status"].as_str().expect("a status")
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["duplicate", "imported"]);
+}
+
 /// `--stream` needs the server before it admits a file: with no session the command fails, says
 /// why, and imports nothing. `--json` leaves stdout empty, and the flags that contradict it are
 /// refused as usage errors.
