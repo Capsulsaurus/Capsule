@@ -17,8 +17,8 @@ ciphertext and holds no key that opens it.
 > [!WARNING]
 > **Alpha. Do not keep your photos here yet.** Nothing is released, and stored formats will still change.
 > Work is limited to the cryptography and storage core until it survives repeated adversarial testing, upgrades
-> included. The native apps, image rendering and AI features are designed, partly built, and wait behind it.
-> Capsule has had no independent security audit.
+> included. The Apple, Android and web apps and AI features are designed, partly built, and wait behind it.
+> An app for Linux is decided and not started. Capsule has had no independent security audit.
 
 ## What is being built
 

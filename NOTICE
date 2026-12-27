@@ -201,6 +201,33 @@ The OFL applies to the font files only; it does not extend to the documents
 that use them.
 
 --------------------------------------------------------------------------------
+GTK 4 and libadwaita — GNU Library / Lesser General Public License
+--------------------------------------------------------------------------------
+
+This section applies to the Linux desktop app, `capsule-desktop`, and to no
+other artifact: not the `capsule` CLI, the server, or the mobile and web
+clients.
+
+The app uses GTK 4 (LGPL-2.0-or-later and LGPL-2.1-or-later) and libadwaita
+(LGPL-2.1-or-later), and through them the system libraries they load, among them
+GLib, Pango and GdkPixbuf, which are under the LGPL too. The libraries and their
+use are covered by those licenses:
+
+  <https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html>
+  <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html>
+
+The app links them dynamically and uses the copies installed on your system.
+Capsule neither modifies nor distributes them. You may replace any of them with
+an interface-compatible version you have modified, and the app will use it.
+Whatever terms you received the app under, you may modify it for your own use
+and reverse engineer it to debug such modifications.
+
+Their source is available from your distribution and from the upstream projects:
+
+  <https://gitlab.gnome.org/GNOME/gtk>
+  <https://gitlab.gnome.org/GNOME/libadwaita>
+
+--------------------------------------------------------------------------------
 Mozilla Public License 2.0 components
 --------------------------------------------------------------------------------
 
