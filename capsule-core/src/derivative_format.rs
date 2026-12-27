@@ -173,14 +173,23 @@ pub fn is_original_marker(manifest: &DerivativeManifest) -> bool {
 /// The long edge of a thumbnail, in pixels.
 pub const THUMBNAIL_LONG_EDGE: u32 = 256;
 
+/// The long edge of a still preview, in pixels. Zooming past it reads the original.
+pub const PREVIEW_LONG_EDGE: u32 = 3072;
+
 /// Whether an original of these dimensions, as its signed sidecar states them, is `role`'s tier
 /// already, so that no derivative of that role is made or missing.
 ///
-/// Only a thumbnail has a cap. A still preview keeps the source's resolution and is always made.
+/// The preview's cap is the still one, so ask it of a still alone: a video's preview is never the
+/// original.
 #[must_use]
 pub const fn original_satisfies(role: DerivativeRole, width: u32, height: u32) -> bool {
     let long_edge = if width > height { width } else { height };
-    matches!(role, DerivativeRole::Thumbnail) && 0 < long_edge && long_edge <= THUMBNAIL_LONG_EDGE
+    let cap = match role {
+        DerivativeRole::Thumbnail => THUMBNAIL_LONG_EDGE,
+        DerivativeRole::Preview => PREVIEW_LONG_EDGE,
+        DerivativeRole::Embedding => return false,
+    };
+    0 < long_edge && long_edge <= cap
 }
 
 /// The closed-set check over the `(role, format)` pair a derivative **blob** declares — the

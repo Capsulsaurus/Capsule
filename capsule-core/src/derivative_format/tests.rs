@@ -124,16 +124,22 @@ fn a_video_format_is_a_previews_and_a_segment_has_no_manifest() {
     }
 }
 
-/// The tier an original already is follows from its dimensions, and only a thumbnail has a cap.
+/// The tier an original already is follows from its dimensions.
 #[test]
-fn an_original_within_the_cap_is_its_own_thumbnail() {
+fn an_original_within_the_cap_is_its_own_tier() {
     let thumbnail = |w, h| original_satisfies(DerivativeRole::Thumbnail, w, h);
     assert!(thumbnail(256, 256));
     assert!(thumbnail(1, 256));
     assert!(!thumbnail(257, 1));
     assert!(!thumbnail(1, 257));
     assert!(!thumbnail(0, 0), "no dimensions say nothing");
-    assert!(!original_satisfies(DerivativeRole::Preview, 8, 8));
+    let preview = |w, h| original_satisfies(DerivativeRole::Preview, w, h);
+    assert!(preview(3072, 2048));
+    assert!(preview(1, 3072));
+    assert!(!preview(3073, 1));
+    assert!(!preview(1, 3073));
+    assert!(!preview(0, 0), "no dimensions say nothing");
+    assert!(!original_satisfies(DerivativeRole::Embedding, 8, 8));
     assert_eq!(
         verify_blob_format(DerivativeRole::Thumbnail, "original"),
         Err("original".to_owned())

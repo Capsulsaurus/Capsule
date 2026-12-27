@@ -46,7 +46,7 @@ use super::derivative::jxl_distance;
 use super::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratorStanding,
     STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode,
-    generate_still_derivatives, still_generator, still_standing,
+    generate_still_derivatives, generate_with, still_generator, still_standing,
 };
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
@@ -3887,11 +3887,9 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
     // The gap is per (tier, format), recorded rather than collapsed. WebP is deferred in every
     // build (its codec is not enabled), while JXL is deferred where `media-linked-codecs` is off,
     // since libjxl is its only encoder.
+    // The original fits the preview tier, which therefore defers nothing.
     let expected_deferred = if cfg!(feature = "media-linked-codecs") {
-        vec![
-            (DerivativeTier::Thumbnail, DerivativeFormat::WebP),
-            (DerivativeTier::Preview, DerivativeFormat::WebP),
-        ]
+        vec![(DerivativeTier::Thumbnail, DerivativeFormat::WebP)]
     } else {
         vec![
             (DerivativeTier::Thumbnail, DerivativeFormat::Jxl),
@@ -4013,11 +4011,11 @@ fn the_jxl_distance_follows_libjxls_quality_mapping() {
 }
 
 /// With `media-linked-codecs` the JXL master joins the AVIF delivery variant, each real bytes of
-/// the tier's size, and the preview tier is generated at source resolution in both formats.
+/// the tier's size, and the preview tier is held to its cap in both formats.
 #[cfg(feature = "media-linked-codecs")]
 #[test]
 fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
-    let frame = gradient(512, 384);
+    let frame = gradient(3200, 64);
     let original = png_bytes(&frame);
     let result = generate(&frame, &original);
 
@@ -4059,12 +4057,12 @@ fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
             .expect("the AVIF header probes");
         let size = (probe.size.width(), probe.size.height());
         match avif.tier {
-            DerivativeTier::Thumbnail => assert_eq!(size, (256, 192)),
-            DerivativeTier::Preview => assert_eq!(size, (512, 384), "source resolution"),
+            DerivativeTier::Thumbnail => assert_eq!(size, (256, 5)),
+            DerivativeTier::Preview => assert_eq!(size, (3072, 61)),
         }
     }
 
-    // The JXL preview keeps the source resolution and decodes.
+    // The JXL preview has the same size and decodes.
     let preview = result
         .generated
         .iter()
@@ -4073,7 +4071,7 @@ fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
     let back = RawshiftDecoder
         .decode(&preview.bytes, "jxl")
         .expect("the preview decodes");
-    assert_eq!((back.width(), back.height()), (512, 384));
+    assert_eq!((back.width(), back.height()), (3072, 61));
 
     // Each role is its own chain: the AVIF of a tier chains to that tier's JXL.
     for pair in result.generated.as_chunks::<2>().0 {
@@ -4085,58 +4083,65 @@ fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
     }
 }
 
-/// One encoder refusing one `(tier, format)` costs that pair alone. An AV1 frame edge cannot
-/// exceed 65536 px, which the decode budget admits — a wide panorama — so the source-resolution
-/// preview AVIF fails while every other pair, the thumbnail JXL included, still ships; the
-/// refused pair is recorded as a deferral beside WebP rather than failing the whole call.
-#[cfg(feature = "media-linked-codecs")]
+/// One encoder refusing one `(tier, format)`, or panicking on it, costs that pair alone: every other
+/// one still ships, and the lost pair is recorded as a deferral beside those with no encoder. Only
+/// a call in which every encode fails is an error.
 #[test]
 fn a_refused_encode_defers_its_pair_and_keeps_the_rest() {
-    const WIDE: u32 = 65_536 + 64;
-    let decoded = super::DecodedImage {
-        image: RgbaImage {
-            width: WIDE,
-            height: 2,
-            rgba: [0x40, 0x80, 0xC0, 0xFF].repeat(WIDE as usize * 2),
-        },
-        gamut: Gamut::Srgb,
-        orientation_applied: 1,
-        format: StillFormat::Png,
-    };
+    let frame = gradient(3200, 64);
+    let decoded = RawshiftDecoder
+        .decode(&png_bytes(&frame), "png")
+        .expect("the fixture decodes");
     let (device, write_tier) = signers();
     let seal = sealer(Uuid::from_u128(0xBA));
     let heads = no_prior_heads();
     let ctx = context(&device, &write_tier, &seal, &heads, Uuid::from_u128(0xBA));
-    let result = generate_still_derivatives(&decoded, DerivativeTier::GENERATED, &ctx)
-        .expect("a single refused pair does not fail the call");
-
-    let pairs: Vec<(DerivativeTier, DerivativeFormat)> = result
-        .generated
+    let refusal = |format| MediaError::Encode {
+        format,
+        detail: "refused by the test".into(),
+    };
+    let lost = (DerivativeTier::Preview, DerivativeFormat::Avif);
+    let encodable = |(_, format): &(DerivativeTier, DerivativeFormat)| {
+        expected_encoded_formats().contains(format)
+    };
+    let all: Vec<_> = DerivativeTier::GENERATED
         .iter()
-        .map(|d| (d.tier, d.format))
+        .flat_map(|tier| DerivativeFormat::STILL_DELIVERY_ORDER.map(|format| (*tier, format)))
         .collect();
-    assert_eq!(
-        pairs,
-        vec![
-            (DerivativeTier::Thumbnail, DerivativeFormat::Jxl),
-            (DerivativeTier::Thumbnail, DerivativeFormat::Avif),
-            (DerivativeTier::Preview, DerivativeFormat::Jxl),
-        ],
-        "every pair but the source-resolution AVIF is generated"
-    );
-    assert_eq!(
-        result.deferred,
-        vec![
-            (DerivativeTier::Thumbnail, DerivativeFormat::WebP),
-            (DerivativeTier::Preview, DerivativeFormat::Avif),
-            (DerivativeTier::Preview, DerivativeFormat::WebP),
-        ],
-        "the refused pair is a recorded deferral, in delivery order"
-    );
-    assert_eq!(
-        StillFormat::from_bytes(&result.generated[0].bytes),
-        Some(StillFormat::Jxl),
-        "the thumbnail JXL is real bytes"
+
+    for panics in [false, true] {
+        let result = generate_with(
+            &decoded,
+            DerivativeTier::GENERATED,
+            &ctx,
+            |_, format, tier| {
+                if (tier, format) != lost {
+                    return Ok(vec![1]);
+                }
+                assert!(!panics, "the encoder panics");
+                Err(refusal(format))
+            },
+        )
+        .expect("a single lost pair does not fail the call");
+        let made: Vec<_> = result
+            .generated
+            .iter()
+            .map(|d| (d.tier, d.format))
+            .collect();
+        let kept = |pair: &_| encodable(pair) && *pair != lost;
+        let expected: Vec<_> = all.iter().copied().filter(|pair| kept(pair)).collect();
+        assert_eq!(made, expected, "every other pair is generated");
+        let expected: Vec<_> = all.iter().copied().filter(|pair| !kept(pair)).collect();
+        assert_eq!(result.deferred, expected, "in delivery order");
+    }
+
+    let none = generate_with(&decoded, DerivativeTier::GENERATED, &ctx, |_, format, _| {
+        Err(refusal(format))
+    });
+    let first = expected_encoded_formats()[0];
+    assert!(
+        matches!(none, Err(MediaError::Encode { format, .. }) if format == first),
+        "the first refusal is reported"
     );
 }
 
@@ -4148,9 +4153,6 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
     let original = png_bytes(&frame);
     let result = generate(&frame, &original);
 
-    // The thumbnail tier caps the long edge in every build. The preview does only in the app
-    // build; with `media-linked-codecs` it is a lossy re-encode at source resolution whatever
-    // the source's size.
     let thumbnails: Vec<_> = result
         .generated
         .iter()
@@ -4175,11 +4177,8 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
         "and the original's prefix, so the reference selects the same key"
     );
     assert!(
-        !result
-            .deferred
-            .iter()
-            .any(|(tier, _)| *tier == DerivativeTier::Thumbnail),
-        "nothing was deferred: the tier is satisfied by the original, not by a missing encoder"
+        result.deferred.is_empty(),
+        "nothing was deferred: each tier is satisfied by the original, not by a missing encoder"
     );
     let previews: Vec<DerivativeFormat> = result
         .generated
@@ -4187,15 +4186,7 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
         .filter(|d| d.tier == DerivativeTier::Preview)
         .map(|d| d.format)
         .collect();
-    if cfg!(feature = "media-linked-codecs") {
-        assert_eq!(
-            previews,
-            expected_encoded_formats(),
-            "no sentinel for the preview"
-        );
-    } else {
-        assert_eq!(previews, [DerivativeFormat::Original]);
-    }
+    assert_eq!(previews, [DerivativeFormat::Original]);
     assert_eq!(DerivativeFormat::Original.extension(), None);
 }
 
@@ -4317,7 +4308,6 @@ fn each_tier_starts_its_own_role_chain() {
         );
     }
 
-    // The preview keeps the source resolution where the JXL master is linked.
     let previewed = both
         .generated
         .iter()
@@ -4325,12 +4315,7 @@ fn each_tier_starts_its_own_role_chain() {
         .expect("a preview was generated");
     let probe = rawshift_image::formats::probe_standard_image(&previewed.bytes)
         .expect("the preview probes");
-    let expected = if cfg!(feature = "media-linked-codecs") {
-        (3200, 64)
-    } else {
-        (3072, 61)
-    };
-    assert_eq!((probe.size.width(), probe.size.height()), expected);
+    assert_eq!((probe.size.width(), probe.size.height()), (3072, 61));
 }
 
 /// Two derivatives of one asset get **distinct** nonce prefixes, and therefore distinct keys and
@@ -4391,7 +4376,8 @@ fn two_derivatives_of_one_asset_never_share_a_nonce_prefix() {
 /// it does carry the fix. Capsule's derivative does not.
 #[test]
 fn a_thumbnail_carries_no_exif_and_no_gps() {
-    let frame = gradient(512, 384);
+    // Over both caps, so that every tier has bytes to inspect.
+    let frame = gradient(3200, 64);
     let located_metadata = located();
     let source = jpeg_bytes(&frame, Some(&located_metadata));
 
@@ -4431,20 +4417,10 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
     )
     .expect("generation");
     // Every encoded derivative, in every format and tier this build produces — the AVIF variant
-    // and the preview included, not only the first JXL. The app build's preview of so small a
-    // source is the sentinel, which has no bytes.
-    let encoded: Vec<_> = result
-        .generated
-        .iter()
-        .filter(|d| d.format != DerivativeFormat::Original)
-        .collect();
-    let expected = if cfg!(feature = "media-linked-codecs") {
-        4
-    } else {
-        1
-    };
-    assert_eq!(encoded.len(), expected);
-    for derivative in encoded {
+    // and the preview included, not only the first JXL.
+    let expected = DerivativeTier::GENERATED.len() * expected_encoded_formats().len();
+    assert_eq!(result.generated.len(), expected);
+    for derivative in &result.generated {
         let (tier, format) = (derivative.tier, derivative.format);
         let bytes = &derivative.bytes;
         assert!(
@@ -4531,11 +4507,14 @@ fn the_closed_format_set_round_trips_and_admits_nothing_else() {
     assert!(!DerivativeFormat::WebP.is_encodable());
 }
 
-/// Every build makes a preview. The app build, which encodes AVIF alone, holds it to 3072 px, and
-/// takes the original for one that is no larger.
+/// Every build makes a preview in each format it encodes, holds it to 3072 px, and takes the original
+/// for one that is no larger.
 #[test]
 fn every_build_makes_a_preview() {
-    for (width, preview) in [(3200u32, 3072u32), (3072, 3072)] {
+    for (width, formats) in [
+        (3073u32, expected_encoded_formats()),
+        (3072, vec![DerivativeFormat::Original]),
+    ] {
         let frame = gradient(width, 64);
         let result = generate(&frame, &png_bytes(&frame));
         let previews: Vec<_> = result
@@ -4543,16 +4522,15 @@ fn every_build_makes_a_preview() {
             .iter()
             .filter(|d| d.tier == DerivativeTier::Preview)
             .collect();
-        let formats: Vec<_> = previews.iter().map(|d| d.format).collect();
-        if cfg!(feature = "media-linked-codecs") {
-            assert_eq!(formats, [DerivativeFormat::Jxl, DerivativeFormat::Avif]);
-        } else if width > preview {
-            assert_eq!(formats, [DerivativeFormat::Avif]);
-            let probe = rawshift_image::formats::probe_standard_image(&previews[0].bytes)
+        let made: Vec<_> = previews.iter().map(|d| d.format).collect();
+        assert_eq!(made, formats, "{width}");
+        for preview in previews
+            .iter()
+            .filter(|d| d.format != DerivativeFormat::Original)
+        {
+            let probe = rawshift_image::formats::probe_standard_image(&preview.bytes)
                 .expect("the preview probes");
-            assert_eq!((probe.size.width(), probe.size.height()), (3072, 61));
-        } else {
-            assert_eq!(formats, [DerivativeFormat::Original]);
+            assert_eq!(probe.size.width(), 3072, "{}", preview.format);
         }
     }
 }
@@ -4879,8 +4857,6 @@ fn textured(width: u32, height: u32) -> RgbaImage {
 /// AVIF comes from integer code, so its bytes are compared. libjxl picks its code by the processor,
 /// so a JXL is held to its length within one part in a hundred and to its picture's average within
 /// one level.
-///
-/// The app build makes the capped preview and the other one does not, but both check its bytes.
 #[test]
 fn each_derivative_is_its_golden() {
     let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
@@ -4894,13 +4870,8 @@ fn each_derivative_is_its_golden() {
             "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
             0,
         ),
-        (2, DerivativeTier::Preview, DerivativeFormat::Avif, 2) => (
-            32_604,
-            "3e4eff549f5ea503265215143de336124b3a935c40ffb1da4135b28602f883af",
-            0,
-        ),
         (2, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
-        (2, DerivativeTier::Preview, DerivativeFormat::Jxl, 1) => (10_935, "", 15_938),
+        (2, DerivativeTier::Preview, DerivativeFormat::Jxl, 2) => (113_785, "", 15_925),
         other => panic!("{other:?} has no golden: record one"),
     };
     let mean = |image: &RgbaImage| {
@@ -4917,30 +4888,21 @@ fn each_derivative_is_its_golden() {
         }
     };
 
-    let wide = textured(3200, 200);
-    let (preview, avif) = (DerivativeTier::Preview, DerivativeFormat::Avif);
-    let capped = encode(&downscale_rgba8(&wide, 3072), avif, preview).expect("it encodes");
-    check_avif(preview, 1, &capped);
-    if preview.max_long_edge().is_some() {
-        let made = generate(&wide, &png_bytes(&wide)).generated;
-        let made = made
-            .iter()
-            .find(|it| (it.tier, it.format) == (preview, avif));
-        let made = made.expect("a source over the cap has a preview");
-        assert_eq!(made.bytes, capped, "the preview is held to 3072 px");
-        let params = made.manifest.core.generator.map(|it| it.params);
-        assert_eq!(params, Some(1));
+    // Each tier from the frame its values were recorded from.
+    let mut made = Vec::new();
+    for (tier, width) in [
+        (DerivativeTier::Thumbnail, 320),
+        (DerivativeTier::Preview, 3200),
+    ] {
+        let frame = textured(width, 200);
+        let mut tiers = generate(&frame, &png_bytes(&frame)).generated;
+        tiers.retain(|it| it.tier == tier);
+        let formats: Vec<_> = tiers.iter().map(|it| it.format).collect();
+        assert_eq!(formats, expected_encoded_formats(), "{tier}");
+        made.extend(tiers);
     }
-
-    let frame = textured(320, 200);
-    let made = generate(&frame, &png_bytes(&frame)).generated;
-    assert!(!made.is_empty());
     let mut pictures = Vec::new();
-    // A tier the source is within the cap of is the `original` marker, which has no bytes.
-    for derivative in made
-        .iter()
-        .filter(|it| it.format != DerivativeFormat::Original)
-    {
+    for derivative in &made {
         let (tier, format) = (derivative.tier, derivative.format);
         let core = &derivative.manifest.core;
         let generator = core.generator.expect("it names its generator");
@@ -4964,29 +4926,40 @@ fn each_derivative_is_its_golden() {
     assert!(changed.is_empty(), "the output changed: {changed:#?}");
 }
 
-/// A build replaces only what it knows to be older. What it does not list may be newer.
+/// Earlier builds made previews at the source's resolution. They show more than one made now, so
+/// they are never offered for replacement, whichever of a format's rows has the higher number.
 #[test]
 fn a_preview_at_full_resolution_is_never_outdated_by_a_capped_one() {
-    // Over the app build's cap, so that both builds encode a preview of it.
     let wide = gradient(3200, 64);
     let made = generate(&wide, &png_bytes(&wide));
-    let preview = made.generated.iter().find(|derivative| {
-        derivative.tier == DerivativeTier::Preview && derivative.format == DerivativeFormat::Avif
-    });
-    let mut core = preview.expect("an AVIF preview").manifest.core.clone();
-    let own = core.generator.expect("it names its generator");
-    let is_capped = DerivativeTier::Preview.max_long_edge().is_some();
-    assert_eq!(own.params, if is_capped { 1 } else { 2 });
-    core.generator = Some(Generator {
-        params: 3 - own.params,
-        ..own
-    });
-    let expected = if is_capped {
-        GeneratorStanding::Unknown
-    } else {
-        GeneratorStanding::Outdated
-    };
-    assert_eq!(still_standing(&core), Some(expected));
+    let previews = made
+        .generated
+        .iter()
+        .filter(|it| it.tier == DerivativeTier::Preview);
+    let mut formats = Vec::new();
+    for preview in previews {
+        let (capped, source_size) = match preview.format {
+            DerivativeFormat::Jxl => (2, 1),
+            DerivativeFormat::Avif => (1, 2),
+            other => panic!("no preview is made as {other}"),
+        };
+        let mut core = preview.manifest.core.clone();
+        let own = core.generator.expect("it names its generator");
+        assert_eq!(own.params, capped, "{}", preview.format);
+        core.generator = Some(Generator {
+            params: source_size,
+            ..own
+        });
+        let standing = still_standing(&core);
+        assert_eq!(
+            standing,
+            Some(GeneratorStanding::Unknown),
+            "{}",
+            preview.format
+        );
+        formats.push(preview.format);
+    }
+    assert_eq!(formats, expected_encoded_formats());
 }
 
 #[test]
@@ -5046,8 +5019,10 @@ fn only_avif_needs_the_platforms_decoder() {
     }
 }
 
-/// What the app build's preview costs, printed and never asserted: a machine under load is no
-/// judge. The frame is noisy on purpose, so an idle flat one does not flatter the encoder.
+/// What the thumbnail and the preview of a 24 megapixel photo cost, and what the preview would at the
+/// source's resolution, printed and never asserted: a machine under load is no judge. The three take
+/// turns, so that a change in load falls on each. The frame is noisy on purpose, so an idle flat one
+/// does not flatter the encoder.
 ///
 /// ```sh
 /// cargo test --release -p capsule-core --lib -- --ignored --nocapture measures_an_avif_preview
@@ -5064,26 +5039,38 @@ fn measures_an_avif_preview() {
     let decoded = RawshiftDecoder
         .decode(&jpeg_bytes(&frame, None), "jpg")
         .expect("the source decodes");
-    for tiers in [
-        &[DerivativeTier::Thumbnail][..],
-        &[DerivativeTier::Thumbnail, DerivativeTier::Preview][..],
-    ] {
-        let device = HybridSigningKey::from_seed64(&[1; 64]);
-        let seal = sealer(Uuid::from_u128(0xBB));
-        let heads = no_prior_heads();
-        let ctx = context(&device, &device, &seal, &heads, Uuid::from_u128(0xBB));
-        let mut times = Vec::new();
-        let mut bytes = 0;
-        for _ in 0..5 {
+    let encode_all = |frame: &RgbaImage, tier| -> usize {
+        expected_encoded_formats()
+            .into_iter()
+            .map(|format| encode(frame, format, tier).expect("encodes").len())
+            .sum()
+    };
+    let capped = |tier: DerivativeTier| {
+        let cap = tier.max_long_edge().expect("the tier has a cap");
+        encode_all(&downscale_rgba8(&decoded.image, cap), tier)
+    };
+    let cases: [(&str, &dyn Fn() -> usize); 3] = [
+        ("thumbnail", &|| capped(DerivativeTier::Thumbnail)),
+        ("preview", &|| capped(DerivativeTier::Preview)),
+        ("preview at source size", &|| {
+            encode_all(&decoded.image, DerivativeTier::Preview)
+        }),
+    ];
+    let mut times = [const { Vec::new() }; 3];
+    let mut bytes = [0; 3];
+    for _ in 0..20 {
+        for (at, (_, run)) in cases.iter().enumerate() {
             let started = std::time::Instant::now();
-            let made = generate_still_derivatives(&decoded, tiers, &ctx).expect("generates");
-            times.push(started.elapsed());
-            bytes = made.generated.iter().map(|d| d.bytes.len()).sum();
+            bytes[at] = run();
+            times[at].push(started.elapsed());
         }
+    }
+    for (at, (name, _)) in cases.iter().enumerate() {
+        let times = &mut times[at];
         times.sort_unstable();
         println!(
-            "{tiers:?}: median {:?}, slowest {:?}, {bytes} bytes",
-            times[2], times[4]
+            "{name}: fastest {:?}, median {:?}, p95 {:?}, slowest {:?}, {} bytes",
+            times[0], times[10], times[18], times[19], bytes[at]
         );
     }
 }

@@ -1000,8 +1000,8 @@ async fn corrupt_after_resync_is_reported_as_corrupt() {
     ));
 }
 
-/// **A small original is its own thumbnail.** The sidecar's dimensions say so, and no request is
-/// made. A thumbnail the feed does list is opened all the same, and a preview is never the original.
+/// **A small original is its own thumbnail**, and a larger one its own preview. The sidecar's
+/// dimensions say so, and no request is made. A thumbnail the feed does list is opened all the same.
 #[tokio::test]
 async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
     let small = AssetBlobs {
@@ -1024,16 +1024,26 @@ async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
         ..AssetBlobs::default()
     };
     assert_eq!(open_thumbnail(&source, &large, &no_keys()).await, missing);
-    let preview = open_representation(
-        &source,
-        &small,
-        Representation::Preview,
-        &BTreeSet::from([Representation::Lqip]),
-        &no_keys(),
-        async || {},
-    )
-    .await;
-    assert_eq!(preview, missing);
+    let preview_at = async |width| {
+        let asset = AssetBlobs {
+            dimensions: Some((width, 8)),
+            ..AssetBlobs::default()
+        };
+        open_representation(
+            &source,
+            &asset,
+            Representation::Preview,
+            &BTreeSet::from([Representation::Lqip]),
+            &no_keys(),
+            async || {},
+        )
+        .await
+    };
+    let satisfied = FetchResolution::ReferencesOriginal {
+        representation: Representation::Preview,
+    };
+    assert_eq!(preview_at(3072).await, satisfied);
+    assert_eq!(preview_at(3073).await, missing);
 
     let sealed = seal(&album_key(), b"a thumbnail all the same");
     let listed = AssetBlobs {
