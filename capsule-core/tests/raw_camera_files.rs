@@ -1,22 +1,23 @@
-//! Real camera RAW files through the import path's decode (issue #1324's acceptance: "a real DNG
-//! and ARW still thumbnail").
+//! Real camera RAW files through the import path's decode: one of each RAW family the build reads
+//! still thumbnails (issue #1324).
 //!
 //! The pre-open bounds in `capsule_core::media` refuse a RAW whose directories, values, strips and
 //! tiles exceed twice its length, or which follows more than 256 SubIFD, EXIF and GPS pointer
 //! elements. The unit fixtures prove each refusal on synthetic 16x8 files; only a file a camera
 //! wrote proves the limits leave room for a real one. Camera files are tens of MB and carry their
-//! makers' licences, so none is committed: this case reads one DNG and one ARW from the paths in
-//! `CAPSULE_TEST_DNG` and `CAPSULE_TEST_ARW` and is ignored unless asked for:
+//! makers' licences, so none is committed: this case reads one of each from the paths in
+//! `CAPSULE_TEST_ARW`, `CAPSULE_TEST_CR2`, `CAPSULE_TEST_DNG`, `CAPSULE_TEST_NEF` and
+//! `CAPSULE_TEST_RAF` and is ignored unless asked for:
 //!
 //! ```sh
-//! CAPSULE_TEST_DNG=/path/to/camera.dng CAPSULE_TEST_ARW=/path/to/camera.arw \
-//!   cargo test -p capsule-core --test raw_camera_files -- --ignored
+//! CAPSULE_TEST_DNG=/path/to/camera.dng … \
+//!   cargo test --release -p capsule-core --test raw_camera_files -- --ignored
 //! ```
 //!
 //! For each file it runs what the import path runs before a thumbnail is encoded: probe, the
 //! guarded full decode, the downscale to the thumbnail tier's long edge, and the embedded-preview
-//! read and decode. A file whose raw image uses a variant the reader has no codec for (an ARW in
-//! Sony's lossy compression, 32767) defers its full decode as `UnsupportedFormat`, and then its
+//! read and decode. A file whose raw image uses a variant the reader has no codec for (a CR2 in
+//! Canon's reduced sRAW size) defers its full decode as `UnsupportedFormat`, and then its
 //! embedded preview must thumbnail instead; a pre-open refusal (`MediaError::Decode`) fails.
 //! Run with `--nocapture` to see which path each file took.
 
@@ -98,9 +99,11 @@ fn assert_thumbnails(var: &str, ext: &str, format: StillFormat) {
 }
 
 #[test]
-#[ignore = "needs camera files: CAPSULE_TEST_DNG=… CAPSULE_TEST_ARW=… cargo test -p capsule-core \
-            --test raw_camera_files -- --ignored"]
-fn a_camera_dng_and_arw_reach_a_thumbnail() {
-    assert_thumbnails("CAPSULE_TEST_DNG", "dng", StillFormat::Dng);
+#[ignore = "needs camera files: see the CAPSULE_TEST_* variables above"]
+fn a_camera_file_of_each_raw_family_reaches_a_thumbnail() {
     assert_thumbnails("CAPSULE_TEST_ARW", "arw", StillFormat::Arw);
+    assert_thumbnails("CAPSULE_TEST_CR2", "cr2", StillFormat::Cr2);
+    assert_thumbnails("CAPSULE_TEST_DNG", "dng", StillFormat::Dng);
+    assert_thumbnails("CAPSULE_TEST_NEF", "nef", StillFormat::Nef);
+    assert_thumbnails("CAPSULE_TEST_RAF", "raf", StillFormat::Raf);
 }
