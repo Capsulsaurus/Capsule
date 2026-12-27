@@ -44,7 +44,7 @@ fn an_asset_a_newer_version_wrote_is_kept() {
     let dir = TempDir::new().unwrap();
     let (mut ws, assets) = trashed(&dir, 2);
     ws.hold_newer([assets[1]]);
-    let listed = listing(&ws, Timestamp::now()).unwrap();
+    let listed = listing(&ws, Timestamp::UNIX_EPOCH).unwrap();
     let newer = |asset: Uuid| {
         let listed = listed.assets.iter().find(|entry| entry.asset_id == asset);
         listed.unwrap().newer_version
@@ -113,7 +113,11 @@ fn a_listing_judges_the_window_at_the_time_it_is_given() {
     let (ws, assets) = trashed(&dir, 1);
     let until = ws.trash_entry(&assets[0]).unwrap().retention_until.unwrap();
     for (now, restorable, words) in [
-        (Timestamp::now(), true, "can be restored until"),
+        (
+            until - jiff::SignedDuration::from_secs(1),
+            true,
+            "can be restored until",
+        ),
         (until, false, "could be restored until"),
     ] {
         let listing = listing(&ws, now).unwrap();
