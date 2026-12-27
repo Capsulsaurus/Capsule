@@ -187,7 +187,8 @@ deleting can remove the context you need to recover.
    `--signed` keeps the server's signed verdict in the library.
    If the server lost or damaged a photo this library still holds, `capsule push` uploads it again.
 2. Trashed assets stay recoverable for their retention window:
-   `capsule trash restore --library <path> --asset <id>` brings one back
+   `capsule trash list --library <path>` shows them, and
+   `capsule trash restore --library <path> --asset <id>` brings one back, with or without a server
    ([](/guides/user-guide/#delete-safely)).
 3. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 

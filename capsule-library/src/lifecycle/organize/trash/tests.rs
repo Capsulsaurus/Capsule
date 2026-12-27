@@ -806,3 +806,146 @@ fn a_delete_without_a_window_has_the_albums() {
         assert!(off < SignedDuration::from_secs(5), "{asked:?}: {window}");
     }
 }
+
+/// The bytes of every file in the library that a purge may remove, each file once.
+#[cfg(unix)]
+fn bytes_held(ws: &Workspace) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut inodes = BTreeMap::new();
+    let mut dirs = vec![ws.root().to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if !name.ends_with(".provenance.cbor") && !name.contains("sqlite") {
+                let meta = fs::metadata(&path).unwrap();
+                inodes.insert(meta.ino(), meta.len());
+            }
+        }
+    }
+    inodes.values().sum()
+}
+
+/// The size of each asset, all of which could be read.
+#[cfg(unix)]
+fn read_sizes(sizes: &PurgeSizes) -> Vec<u64> {
+    sizes
+        .each
+        .iter()
+        .map(|size| *size.as_ref().unwrap())
+        .collect()
+}
+
+/// The size told before a purge is what the purge then frees: the original, its derivatives, what a
+/// fetch left and the original an edit displaced, and nothing of the other asset's.
+#[cfg(unix)]
+#[test]
+fn a_purge_frees_the_bytes_it_was_sized_at() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 2);
+    let shard = media_dir(ws.root(), ws.asset(&ids[0]).unwrap().capture_utc);
+    let staging = ws.fetch_dir().join(FETCH_STAGING_DIR);
+    fs::create_dir_all(shard.join("derivatives")).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for id in &ids {
+        let preview = format!("derivatives/{}.preview.avif", id.simple());
+        fs::write(shard.join(preview), vec![1; 700]).unwrap();
+        fs::write(staging.join(fetch_staging_name(id, "00")), vec![2; 900]).unwrap();
+        ws.soft_delete(id, 30).unwrap();
+    }
+    let asset = ws.asset(&ids[0]).unwrap().clone();
+    ws.hold_superseded(&asset).unwrap().expect("held");
+
+    let sizes = ws.purge_sizes(&ids);
+    let each = read_sizes(&sizes);
+    assert!(each.iter().all(|bytes| *bytes > 1600));
+    let before = bytes_held(&ws);
+    let again = ws.purge_sizes(&ids);
+    assert_eq!(
+        (read_sizes(&again), again.total),
+        (each.clone(), sizes.total),
+        "sizing changes nothing"
+    );
+    ws.purge(&ids[0]).unwrap();
+    // The displaced original is a second name of the original, so together they are one file, whose
+    // names go in the one purge.
+    assert_eq!(before - bytes_held(&ws), each[0]);
+    ws.purge(&ids[1]).unwrap();
+    assert_eq!(before - bytes_held(&ws), sizes.total);
+}
+
+/// An original that an entry in another album names too is freed only with the last of them.
+#[cfg(unix)]
+#[test]
+fn an_original_two_albums_share_is_freed_with_the_second_entry() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 1);
+    let original = fs::metadata(ws.original_path(&ids[0]).unwrap())
+        .unwrap()
+        .len();
+    let family = ws.create_album("Family").unwrap();
+    let entry = ws.add_to_album(&ids[0], family).unwrap().asset_id;
+    let both = [ids[0], entry];
+
+    for id in &both {
+        ws.soft_delete(id, 30).unwrap();
+    }
+    let sizes = ws.purge_sizes(&both);
+    let each = read_sizes(&sizes);
+    assert_eq!(sizes.total, each.iter().sum::<u64>() + original);
+    let held = bytes_held(&ws);
+    ws.purge(&ids[0]).unwrap();
+    assert_eq!(held - bytes_held(&ws), each[0]);
+    ws.purge(&entry).unwrap();
+    assert_eq!(held - bytes_held(&ws), sizes.total);
+}
+
+/// An asset that cannot be sized says so in its own place, and the total is that of the others.
+#[test]
+fn an_asset_that_cannot_be_sized_leaves_the_others_sized() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (ws, ids) = library(&lib, &src, 1);
+    let sizes = ws.purge_sizes(&[Uuid::nil(), ids[0]]);
+    assert!(matches!(sizes.each[0], Err(LifecycleError::NotFound(_))));
+    assert_eq!(sizes.each[1].as_ref().ok(), Some(&sizes.total));
+    assert!(sizes.total > 0);
+
+    let shard = media_dir(ws.root(), ws.asset(&ids[0]).unwrap().capture_utc);
+    let derivatives = shard.join("derivatives");
+    if derivatives.exists() {
+        fs::remove_dir_all(&derivatives).unwrap();
+    }
+    fs::write(&derivatives, "not a directory").unwrap();
+    let sizes = ws.purge_sizes(&ids);
+    assert!(matches!(sizes.each[0], Err(LifecycleError::Io(_))));
+    assert_eq!(sizes.total, 0);
+}
+
+/// Emptying takes what a move left behind once the photo is nowhere but in the trash, and leaves it
+/// while the photo is live in another album.
+#[test]
+fn emptying_takes_what_a_move_left_only_with_the_photo_itself() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 1);
+    let family = ws.create_album("Family").unwrap();
+    let entry = ws.move_to_album(&ids[0], family).unwrap().asset_id;
+    assert!(ws.trash_to_empty().is_empty(), "the photo is live");
+
+    ws.soft_delete(&entry, 30).unwrap();
+    assert_eq!(ids_of(&ws.trash_listing()), [entry]);
+    let doomed: BTreeSet<Uuid> = ids_of(&ws.trash_to_empty()).into_iter().collect();
+    assert_eq!(doomed, BTreeSet::from([ids[0], entry]));
+
+    ws.hold_newer([entry]);
+    assert!(
+        ws.trash_to_empty().is_empty(),
+        "what a newer version wrote may be the photo's restore"
+    );
+    ws.hold_newer([]);
+    for id in &doomed {
+        ws.purge(id).unwrap();
+    }
+    assert!(ws.trash().is_empty());
+}
