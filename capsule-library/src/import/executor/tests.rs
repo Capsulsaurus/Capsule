@@ -652,6 +652,43 @@ fn write_files(dir: &Path, files: &[(&str, &[u8])]) {
     }
 }
 
+/// Date the files of each folder of `folders` so that a plan takes the folders in that order.
+fn plan_in_order(dir: &Path, folders: &[&str]) {
+    use std::time::{Duration, SystemTime};
+
+    for (age, folder) in (0..).zip(folders) {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1000 - age);
+        for entry in fs::read_dir(dir.join(folder)).unwrap() {
+            let file = fs::File::options().write(true).open(entry.unwrap().path());
+            file.unwrap().set_modified(at).unwrap();
+        }
+    }
+}
+
+/// Plan `src`, delete the files `gone`, then execute the plan.
+fn import_without(ws: &mut Workspace, src: &Path, gone: &[&str]) -> ImportExecutionSummary {
+    let config = ImportConfig::default();
+    let planned = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
+    for name in gone {
+        fs::remove_file(src.join(name)).unwrap();
+    }
+    execute(&planned, ws, &config, noop_event, &CancellationToken::new()).unwrap()
+}
+
+/// The asset the source file `path` became, and the one it is reported as a duplicate of.
+fn became(summary: &ImportExecutionSummary, path: &Path) -> (Option<Uuid>, Option<Uuid>) {
+    let mut lines = summary.outcomes.iter().filter(|(of, _)| of == path);
+    let (_, outcome) = lines.next().expect("the file is reported");
+    assert!(lines.next().is_none(), "{} once", path.display());
+    match outcome {
+        ImportOutcome::Imported { asset_id, .. } => (Some(*asset_id), None),
+        ImportOutcome::DuplicateSkipped { existing_uuid } => {
+            (None, Some(existing_uuid.parse().unwrap()))
+        }
+        _ => (None, None),
+    }
+}
+
 /// The file the run imported and the asset it became, then each duplicate and the asset it names.
 fn one_import_and_its_copies(summary: &ImportExecutionSummary) -> (PathBuf, Uuid, Vec<PathBuf>) {
     let mut imported = None;
@@ -744,8 +781,6 @@ fn shown_and_held(ws: &Workspace) -> (usize, usize) {
 /// is planned first, the run makes one stack of the two.
 #[test]
 fn a_pair_and_its_copies_become_one_stack() {
-    use std::time::{Duration, SystemTime};
-
     let (jpeg, raw): (&[u8], &[u8]) = (b"the jpeg", b"the raw");
     let layouts: [&[(&str, &[u8])]; 3] = [
         // A copy of the whole folder.
@@ -770,13 +805,7 @@ fn a_pair_and_its_copies_become_one_stack() {
             let src = TempDir::new().unwrap();
             let lib_dir = TempDir::new().unwrap();
             write_files(src.path(), files);
-            for (name, _) in files {
-                let newest = name.starts_with("x/") == x_first;
-                let at =
-                    SystemTime::UNIX_EPOCH + Duration::from_secs(if newest { 200 } else { 100 });
-                let file = fs::File::options().write(true).open(src.path().join(name));
-                file.unwrap().set_modified(at).unwrap();
-            }
+            plan_in_order(src.path(), if x_first { &["x", "y"] } else { &["y", "x"] });
             let mut ws = signed_workspace(lib_dir.path());
             let summary = import_all(&mut ws, src.path());
             assert_eq!(summary.imported_count(), 2, "{files:?}");
@@ -913,4 +942,195 @@ fn a_photo_in_several_albums_keeps_every_album() {
         sidecar.caption.get().map(String::as_str),
         Some("At the lake")
     );
+}
+
+/// Where the first folder's JPEG, or its whole pair, cannot be imported, the copies of the second
+/// folder are, and the pair is still one stack.
+#[test]
+fn a_pair_whose_first_copy_fails_is_still_one_stack() {
+    let gone: [&[&str]; 3] = [&["x/a.jpg"], &["x/a.arw"], &["x/a.jpg", "x/a.arw"]];
+    for gone in gone {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let (jpeg, raw): (&[u8], &[u8]) = (b"the jpeg", b"the raw");
+        let files = [
+            ("x/a.jpg", jpeg),
+            ("x/a.arw", raw),
+            ("y/a.jpg", jpeg),
+            ("y/a.arw", raw),
+        ];
+        write_files(src.path(), &files);
+        plan_in_order(src.path(), &["x", "y"]);
+        let mut ws = signed_workspace(lib_dir.path());
+        let summary = import_without(&mut ws, src.path(), gone);
+        assert_eq!(summary.imported_count(), 2, "{gone:?}");
+        assert_eq!(summary.error_count(), gone.len());
+        assert_eq!(summary.duplicate_count(), 2 - gone.len());
+        assert_eq!(shown_and_held(&ws), (1, 2), "{gone:?}");
+        let shown = &ws.db().query_timeline(0, 10).unwrap()[0];
+        let jpeg = capsule_core::crypto::hash::hash_bytes(jpeg).to_hex();
+        assert_eq!(shown.hash_sha256, jpeg, "the JPEG stands for the pair");
+    }
+}
+
+/// A backup that holds only the RAW of a pair and its sidecar holds copies of both, whichever
+/// folder is planned first.
+#[test]
+fn a_sidecar_beside_either_file_of_a_pair_is_a_copy() {
+    for order in [["x", "y"], ["y", "x"]] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let (raw, xmp): (&[u8], &[u8]) = (b"the raw", b"<edits/>");
+        let files = [
+            ("x/a.jpg", b"the jpeg".as_slice()),
+            ("x/a.arw", raw),
+            ("x/a.xmp", xmp),
+            ("y/a.arw", raw),
+            ("y/a.xmp", xmp),
+        ];
+        write_files(src.path(), &files);
+        plan_in_order(src.path(), &order);
+        let mut ws = signed_workspace(lib_dir.path());
+        let summary = import_all(&mut ws, src.path());
+        assert_eq!(summary.duplicate_count(), 2, "{order:?}");
+        assert_eq!(shown_and_held(&ws), (1, 3), "{order:?}");
+    }
+}
+
+/// Of three equal sidecars, the one beside a copy of the second photo is a copy of that photo's,
+/// not of the first photo's. When the second photo's own fails, the copy is imported in its place.
+#[test]
+fn a_copy_of_a_sidecar_names_the_one_beside_the_same_photo() {
+    for gone in [&[][..], &["q/q.xmp"][..]] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let (jpeg, raw, xmp): (&[u8], &[u8], &[u8]) = (b"q jpeg", b"q raw", b"<preset/>");
+        let files = [
+            ("p/p.arw", b"p raw".as_slice()),
+            ("p/p.xmp", xmp),
+            ("q/q.jpg", jpeg),
+            ("q/q.arw", raw),
+            ("q/q.xmp", xmp),
+            ("z/q.jpg", jpeg),
+            ("z/q.arw", raw),
+            ("z/q.xmp", xmp),
+            ("zz/q.arw", raw),
+            ("zz/q.xmp", xmp),
+        ];
+        write_files(src.path(), &files);
+        plan_in_order(src.path(), &["p", "q", "z", "zz"]);
+        let mut ws = signed_workspace(lib_dir.path());
+        let summary = import_without(&mut ws, src.path(), gone);
+        let of = |name: &str| became(&summary, &src.path().join(name));
+
+        let first = if gone.is_empty() {
+            "q/q.xmp"
+        } else {
+            "z/q.xmp"
+        };
+        let (own, _) = of(first);
+        let own = own.expect("the photo's own sidecar was imported");
+        if gone.is_empty() {
+            assert_eq!(of("z/q.xmp"), (None, Some(own)));
+        }
+        assert_eq!(of("zz/q.xmp"), (None, Some(own)), "{gone:?}");
+
+        let stack = |id: Uuid| {
+            let register = ws.asset(&id).unwrap().sidecar.stack_membership.get();
+            register.and_then(Option::as_ref).map(|m| m.stack_id)
+        };
+        let photo = of("q/q.jpg").0.unwrap();
+        assert!(stack(photo).is_some());
+        assert_eq!(stack(own), stack(photo), "{gone:?}");
+        let other = of("p/p.xmp").0.unwrap();
+        assert_eq!(stack(other), None, "the first photo keeps its own");
+        assert_eq!(ws.asset_ids().len(), 5);
+    }
+}
+
+/// The copy that is imported takes each field it lacks from the first copy that has it, whether
+/// the export has an empty record of it or none.
+#[test]
+fn a_copy_without_a_record_takes_what_the_others_have() {
+    use capsule_core::import::group::group_by_stem;
+
+    use crate::exif::ResolvedCapture;
+    use crate::import::importers::{ExtractedImport, FoldSource, GeoPoint, SourceEntry};
+
+    let taken = |at: i64| {
+        Some(ResolvedCapture::outside(
+            jiff::Timestamp::from_second(at).unwrap(),
+        ))
+    };
+    for has_record in [false, true] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let files: [(&str, &[u8]); 3] = [
+            ("1/short.jpg", b"it"),
+            ("2/a.jpg", b"it"),
+            ("3/a.jpg", b"it"),
+        ];
+        write_files(src.path(), &files);
+        plan_in_order(src.path(), &["1", "2", "3"]);
+        let entry = |name: &str, metadata: ExtractedMetadata| SourceEntry {
+            candidate: group_by_stem(&[src.path().join(name)]).remove(0),
+            metadata,
+        };
+        let mut entries = vec![
+            entry(
+                "2/a.jpg",
+                ExtractedMetadata {
+                    taken_time: taken(1_609_502_400),
+                    taken_time_source: FoldSource::Exporter,
+                    ..ExtractedMetadata::default()
+                },
+            ),
+            entry(
+                "3/a.jpg",
+                ExtractedMetadata {
+                    taken_time: taken(1_000_000_000),
+                    taken_time_source: FoldSource::Exporter,
+                    gps: Some(GeoPoint {
+                        lat: 21.3,
+                        lon: -157.8,
+                    }),
+                    gps_source: FoldSource::Exporter,
+                    original_filename: Some("The long name.jpg".to_owned()),
+                    ..ExtractedMetadata::default()
+                },
+            ),
+        ];
+        if has_record {
+            entries.push(entry("1/short.jpg", ExtractedMetadata::default()));
+        }
+        let index = SourceMetadataIndex::from_extracted(&ExtractedImport {
+            entries,
+            ..Default::default()
+        });
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig::default();
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        let token = CancellationToken::new();
+        let summary =
+            execute_with_source_metadata(&planned, &mut ws, &config, &index, noop_event, &token)
+                .unwrap();
+        let (path, asset, _) = one_import_and_its_copies(&summary);
+        assert_eq!(path, src.path().join("1/short.jpg"));
+        let sidecar = &ws.asset(&asset).unwrap().sidecar;
+        assert_eq!(
+            sidecar
+                .capture_timestamp
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_second(),
+            1_609_502_400,
+            "the first record that has a time"
+        );
+        assert_eq!(sidecar.gps.as_ref().map(|gps| gps.lat), Some(21.3));
+        assert_eq!(
+            sidecar.original_filename.as_deref(),
+            Some("The long name.jpg")
+        );
+    }
 }

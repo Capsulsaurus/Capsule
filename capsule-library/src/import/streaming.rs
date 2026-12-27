@@ -29,7 +29,7 @@ use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::executor::{CopyRecords, Held, HeldAssets};
+use crate::import::executor::{Held, HeldAssets, RunCopies};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
@@ -352,7 +352,7 @@ where
 
     // ── The window ──────────────────────────────────────────────────────────────
     let mut report = StreamingReport::default();
-    let records = CopyRecords::new(plan, opts.source);
+    let mut copies = RunCopies::new(plan, opts.source);
     for (candidate, decision) in &plan.actions {
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
@@ -366,7 +366,13 @@ where
             continue;
         }
         let flow = stream_candidate(
-            workspace, album_id, candidate, decision, &opts, &records, &on_event,
+            workspace,
+            album_id,
+            candidate,
+            decision,
+            &opts,
+            &mut copies,
+            &on_event,
         )?;
         match flow {
             CandidateFlow::Done(outs) => report.outcomes.extend(outs),
@@ -427,7 +433,7 @@ fn stream_candidate<U, V>(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     opts: &StreamingOptions<'_, U, V>,
-    records: &CopyRecords<'_>,
+    copies: &mut RunCopies<'_>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
 where
@@ -449,14 +455,11 @@ where
     let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
-        match held
-            .find(workspace, decision, path)
-            .map_err(|e| StreamingError::Db(e.to_string()))?
-        {
+        match held.find(workspace, copies, decision, path) {
             Held::Library => continue,
-            Held::Run(existing) => {
+            Held::Run(asset_id) => {
                 outcomes.push(StreamedOutcome {
-                    asset_id: Uuid::parse_str(&existing).ok(),
+                    asset_id: Some(asset_id),
                     source_path: path.clone(),
                     state: StreamedState::CopySkipped,
                     left_out: Vec::new(),
@@ -471,7 +474,7 @@ where
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
-        let enrichment = crate::import::executor::member_enrichment(records, path);
+        let enrichment = crate::import::executor::member_enrichment(copies, path);
         let imported = match workspace.import_asset_streaming(
             album_id,
             path,
@@ -494,6 +497,7 @@ where
             asset_id: imported.asset_id,
             source: path.clone(),
         });
+        copies.imported(decision, path, imported.asset_id);
         imported_members.push((imported.asset_id.to_string(), *role));
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no

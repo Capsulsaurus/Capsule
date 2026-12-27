@@ -1,6 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes, hash_reader};
@@ -291,9 +290,8 @@ impl ImportActionPlan {
 /// The candidates run in the order `import_priority` gives, whatever order the scan listed them
 /// in. A Move of anything inside an archive is refused whole ([`MoveFromArchive`]).
 /// SHA-256-hashes every member of each candidate and checks the DB and the files planned before it
-/// for duplicates, so of identical files the first in that order is the one imported. A path the
-/// scan lists twice, as overlapping sources make it do, is one file. Returns an `ImportActionPlan`
-/// with per-candidate decisions.
+/// for duplicates, so of identical files the first in that order is the one imported. Returns
+/// an `ImportActionPlan` with per-candidate decisions.
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -320,25 +318,21 @@ pub fn plan(
     let mut ordered: Vec<&ImportCandidate> = scan.candidates.iter().collect();
     ordered.sort_by_cached_key(|c| import_priority(c));
 
-    let mut seen = HashSet::new();
     let mut planned = PlannedFiles::new();
     for candidate in ordered {
-        let Some(candidate) = without_seen_paths(candidate, &mut seen) else {
-            continue;
-        };
-        let decision = decide(&candidate, db, config, &mut planned)?;
+        let decision = decide(candidate, db, config, &mut planned)?;
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
                 // total_size accumulates only what will actually be imported.
                 counts.total_size = counts
                     .total_size
-                    .saturating_add(import_size(&candidate, &decision));
+                    .saturating_add(import_size(candidate, &decision));
             }
             ImportDecision::SkipDuplicate { .. } => counts.duplicates += 1,
             ImportDecision::SkipError(_) => counts.errors += 1,
         }
-        actions.push((candidate, decision));
+        actions.push((candidate.clone(), decision));
     }
 
     Ok(ImportActionPlan {
@@ -380,21 +374,8 @@ pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision
         .sum()
 }
 
-/// `candidate` without the members whose path the plan already has, or `None` when none is left.
-fn without_seen_paths(
-    candidate: &ImportCandidate,
-    seen: &mut HashSet<PathBuf>,
-) -> Option<ImportCandidate> {
-    let mut candidate = candidate.clone();
-    candidate
-        .members
-        .retain(|(path, _)| seen.insert(path.clone()));
-    candidate.source_paths = candidate.members.iter().map(|(p, _)| p.clone()).collect();
-    (!candidate.members.is_empty()).then_some(candidate)
-}
-
 /// The files the plan imports, by the hash of their bytes and, for a file whose bytes do not say
-/// which photo it is of, by the hash of that photo ([`photo_of`]).
+/// which photo it is of, by the hash of each file beside it that does ([`copy_keys`]).
 type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
 
 /// Whether the bytes of a member say which photo it is of. A metadata sidecar's do not, because
@@ -404,16 +385,16 @@ pub(crate) fn identifies_photo(role: MemberRole, hash: &Hash32) -> bool {
     role != MemberRole::Sidecar && *hash != hash_bytes(b"")
 }
 
-/// The photo of a candidate: the hash of its primary file, or of the first other member that
-/// identifies one.
-fn photo_of(members: &[(&PathBuf, MemberRole, Hash32)]) -> Option<Hash32> {
-    let mut photos = members
-        .iter()
-        .filter(|(_, role, hash)| identifies_photo(*role, hash));
-    let primary = photos
-        .clone()
-        .find(|(_, role, _)| *role == MemberRole::Primary);
-    primary.or_else(|| photos.next()).map(|(_, _, hash)| *hash)
+/// Every key a member has in [`PlannedFiles`]. Two members are copies when they share one.
+///
+/// `photos` are the hashes of the members of its candidate that identify a photo. One in common is
+/// enough, because a folder may hold only the RAW of a pair that another holds whole.
+fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<(Hash32, Option<Hash32>)> {
+    if photos.is_empty() || identifies_photo(role, &hash) {
+        vec![(hash, None)]
+    } else {
+        photos.iter().map(|photo| (hash, Some(*photo))).collect()
+    }
 }
 
 /// Decide one candidate by comparing every member's bytes with what the library holds and with
@@ -455,7 +436,11 @@ fn decide(
         return Ok(ImportDecision::Import);
     }
 
-    let photo = photo_of(&hashed);
+    let photos: Vec<Hash32> = hashed
+        .iter()
+        .filter(|(_, role, hash)| identifies_photo(*role, hash))
+        .map(|(_, _, hash)| *hash)
+        .collect();
     let mut held = Vec::new();
     for (path, role, hash) in hashed {
         if let Some(existing) = db.find_by_hash(&hash.to_hex())? {
@@ -465,29 +450,28 @@ fn decide(
             });
             continue;
         }
-        let beside = photo.filter(|_| !identifies_photo(role, &hash));
-        match planned.entry((hash, beside)) {
-            Entry::Occupied(earlier) => {
-                tracing::debug!(
-                    path = %path.display(),
-                    earlier = %earlier.get().display(),
-                    "import plan: a file has the bytes of one planned before it"
-                );
-                held.push(HeldMember {
-                    path: path.clone(),
-                    by: Holder::EarlierFile {
-                        path: earlier.get().clone(),
-                        hash,
-                    },
-                });
-            }
-            Entry::Vacant(slot) => {
-                slot.insert(path.clone());
-                if beside.is_some() {
-                    // The same bytes on their own are a copy of this one.
-                    planned.entry((hash, None)).or_insert_with(|| path.clone());
-                }
-            }
+        let mut keys = copy_keys(role, hash, &photos);
+        let earlier = keys.iter().find_map(|key| planned.get(key)).cloned();
+        if let Some(earlier) = &earlier {
+            tracing::debug!(
+                path = %path.display(),
+                earlier = %earlier.display(),
+                "import plan: a file has the bytes of one planned before it"
+            );
+            held.push(HeldMember {
+                path: path.clone(),
+                by: Holder::EarlierFile {
+                    path: earlier.clone(),
+                    hash,
+                },
+            });
+        } else {
+            // The same bytes on their own are a copy of this one.
+            keys.push((hash, None));
+        }
+        let first = earlier.as_ref().unwrap_or(path);
+        for key in keys {
+            planned.entry(key).or_insert_with(|| first.clone());
         }
     }
 

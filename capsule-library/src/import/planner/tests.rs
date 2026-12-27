@@ -445,7 +445,7 @@ fn force_imports_each_copy() {
 }
 
 /// A folder named beside its parent is read twice, but each of its files is one file and no copy
-/// of itself.
+/// of itself, in the scan's totals as in the plan.
 #[test]
 fn a_path_from_overlapping_sources_is_one_file() {
     let tmp = TempDir::new().unwrap();
@@ -455,6 +455,7 @@ fn a_path_from_overlapping_sources_is_one_file() {
     fs::write(inner.join("a.arw"), b"raw").unwrap();
     fs::write(inner.join("b.jpg"), b"other").unwrap();
     let scanned = scan(&[tmp.path().to_path_buf(), inner]).unwrap();
+    assert_eq!((scanned.candidates.len(), scanned.total_files()), (2, 3));
     let plan = plan(&scanned, &make_db(), &ImportConfig::default()).unwrap();
     assert_eq!((plan.counts.to_import, plan.counts.duplicates), (2, 0));
     assert_eq!(plan.counts.total_size, 12);
