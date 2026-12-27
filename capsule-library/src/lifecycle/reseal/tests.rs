@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
+use crate::lifecycle::derivatives::tests::png;
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
 use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
 
@@ -29,45 +30,6 @@ fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {
     let album = ws.create_album("Trip").unwrap();
     let asset = ws.import_asset(album, &img).unwrap();
     (ws, album, asset)
-}
-
-/// A 512x384 PNG — large enough to earn a real thumbnail, built here because the repository
-/// carries no binary fixtures.
-fn png() -> Vec<u8> {
-    use rawshift_image::core::metadata::ImageMetadata;
-    use rawshift_image::core::{BitDepth, MetadataEmbedOptions};
-    use rawshift_image::formats::encode_rgb_image_to_vec;
-    use rawshift_image::formats::export::{CommonEncodeOptions, EncodeOptions, PngEncodeConfig};
-
-    let (w, h) = (512u32, 384u32);
-    let mut data = Vec::with_capacity((w * h * 3) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            data.push(((x * 255 / w) as u16) * 257);
-            data.push(((y * 255 / h) as u16) * 257);
-            data.push((((x + y) * 255 / (w + h)) as u16) * 257);
-        }
-    }
-    let frame = rawshift_image::core::RgbImage::with_color(
-        w,
-        h,
-        data,
-        rawshift_image::core::ColorDescription::SRGB,
-    )
-    .expect("the fixture frame has non-zero dimensions");
-    encode_rgb_image_to_vec(
-        &frame,
-        &ImageMetadata::default(),
-        &EncodeOptions::Png(PngEncodeConfig {
-            common: CommonEncodeOptions {
-                metadata: MetadataEmbedOptions::none(),
-                bit_depth: BitDepth::Eight,
-                c2pa_reserve: None,
-            },
-            ..PngEncodeConfig::default()
-        }),
-    )
-    .expect("the fixture PNG encodes")
 }
 
 fn head_core(ws: &Workspace, asset: &Uuid) -> ManifestCore {
@@ -225,7 +187,7 @@ fn derivatives_are_regenerated_at_the_new_epoch_without_reusing_a_prefix() {
     let lib = TempDir::new().unwrap();
     let src = TempDir::new().unwrap();
     let img = src.path().join("photo.png");
-    fs::write(&img, png()).unwrap();
+    fs::write(&img, png(512, 384)).unwrap();
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     let asset = ws.import_asset(album, &img).unwrap();

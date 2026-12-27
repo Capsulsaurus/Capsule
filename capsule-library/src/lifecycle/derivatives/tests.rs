@@ -3,12 +3,9 @@ use capsule_core::crypto::provenance::DerivativeManifest;
 use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
 use capsule_core::media::Decoder as _;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
-use rawshift_image::core::metadata::{ImageInfo, ImageMetadata};
-use rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage};
-use rawshift_image::formats::encode_rgb_image_to_vec;
-use rawshift_image::formats::export::{
-    CommonEncodeOptions, EncodeOptions, JpegEncodeConfig, PngEncodeConfig,
-};
+use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
+use gamut_jpeg::JpegEncoder;
+use gamut_png::PngEncoder;
 use tempfile::TempDir;
 
 use super::super::{DerivativeStatus, SignedImportOptions, Workspace, fast_workspace};
@@ -47,66 +44,42 @@ fn manifests_per_midsize_still() -> usize {
     delivery_formats_encoded() + 1
 }
 
-/// A deterministic RGB gradient, `width` x `height`, as interleaved RGB `u16`.
-fn frame(width: u32, height: u32) -> RgbImage {
+/// A deterministic RGB gradient, `width` x `height`, encoded with one of gamut's encoders.
+fn encoded(encoder: &impl EncodeImage<Rgb8>, width: u32, height: u32) -> Vec<u8> {
     let (w, h) = (width as usize, height as usize);
     let mut data = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
-            data.push(((x * 255 / w) as u16) * 257);
-            data.push(((y * 255 / h) as u16) * 257);
-            data.push((((x + y) * 255 / (w + h)) as u16) * 257);
+            data.push((x * 255 / w) as u8);
+            data.push((y * 255 / h) as u8);
+            data.push(((x + y) * 255 / (w + h)) as u8);
         }
     }
-    RgbImage::with_color(width, height, data, ColorDescription::SRGB)
-        .expect("a fixture frame has non-zero dimensions")
-}
-
-fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
-    CommonEncodeOptions {
-        metadata,
-        bit_depth: BitDepth::Eight,
-        c2pa_reserve: None,
-    }
+    let size = Dimensions::new(width, height).expect("a fixture frame has non-zero dimensions");
+    let image = ImageRef::<Rgb8>::new(&data, size).expect("the samples fill the frame");
+    let mut bytes = Vec::new();
+    encoder
+        .encode_image(image, &mut bytes)
+        .expect("the fixture encodes");
+    bytes
 }
 
 /// A JPEG carrying an EXIF orientation tag, so the decode path has a transform to apply and
 /// the sidecar's dimensions have to disagree with the stored ones.
 pub(in crate::lifecycle) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8> {
-    let metadata = ImageMetadata {
-        image: ImageInfo {
-            orientation,
-            ..ImageInfo::default()
-        },
-        ..ImageMetadata::default()
-    };
-    let embed = MetadataEmbedOptions {
-        embed_exif: orientation.is_some(),
-        embed_icc: false,
-        embed_xmp: false,
-    };
-    encode_rgb_image_to_vec(
-        &frame(width, height),
-        &metadata,
-        &EncodeOptions::Jpeg(JpegEncodeConfig {
-            common: common(embed),
-            quality: 90,
-            ..JpegEncodeConfig::default()
-        }),
-    )
-    .expect("the fixture JPEG encodes")
+    let mut encoder = JpegEncoder::new().with_quality(90);
+    if let Some(orientation) = orientation {
+        // A TIFF header, then a directory of one entry: tag 0x0112, one SHORT.
+        let mut exif = b"II\x2A\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        exif.extend(u32::from(orientation).to_le_bytes());
+        exif.extend([0; 4]);
+        encoder = encoder.with_exif(&exif);
+    }
+    encoded(&encoder, width, height)
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
-    encode_rgb_image_to_vec(
-        &frame(width, height),
-        &ImageMetadata::default(),
-        &EncodeOptions::Png(PngEncodeConfig {
-            common: common(MetadataEmbedOptions::none()),
-            ..PngEncodeConfig::default()
-        }),
-    )
-    .expect("the fixture PNG encodes")
+pub(in crate::lifecycle) fn png(width: u32, height: u32) -> Vec<u8> {
+    encoded(&PngEncoder::new(), width, height)
 }
 
 /// A workspace with fast Argon2 params and its default album created.
@@ -229,16 +202,7 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let src = TempDir::new().unwrap();
     let (mut ws, album) = workspace(lib.path());
 
-    let avif = encode_rgb_image_to_vec(
-        &frame(512, 384),
-        &ImageMetadata::default(),
-        &EncodeOptions::Avif(rawshift_image::formats::export::AvifEncodeConfig {
-            common: common(MetadataEmbedOptions::none()),
-            lossless: false,
-            quality: 90,
-        }),
-    )
-    .expect("the fixture AVIF encodes");
+    let avif = encoded(&gamut_avif::AvifEncoder::lossy(90), 512, 384);
     let receipt = import(&mut ws, album, src.path(), "photo.avif", &avif);
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
     assert_eq!(sidecar.content_type, "image/avif");

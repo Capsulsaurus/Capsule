@@ -3,8 +3,7 @@
 //! SSoT for the tiers and the formats: [Thumbnails and Previews](https://docs/design/thumbnails/).
 //! This module owns the Capsule-side half — sizing, the closed enum, and building + signing a
 //! [`DerivativeManifest`] through the same two-signature path assets use
-//! ([`DerivativeCore::sign`]) — while `rawshift-image` owns the byte encode, except AVIF's, which
-//! calls gamut directly (`encode_avif`).
+//! ([`DerivativeCore::sign`]) — while the gamut crates own the byte encode.
 //!
 //! # The closed format set, and where it is enforced
 //!
@@ -43,15 +42,15 @@
 //! | `media` alone (mobile FFI, cross targets) | thumbnail, preview at 3072 px | AVIF (gamut) |
 //!
 //! The AVIF encoder is gamut's pure-Rust AV1 intra encoder, so every `media` build writes the
-//! AVIF variant at the tier's quality. The only JPEG XL encoder `rawshift-image` has is libjxl,
-//! a C++ build, so without the feature the JXL master is not written at all and is recorded as a
-//! deferral until upstream has a pure-Rust JXL encoder (visualcommons/rawshift#80).
+//! AVIF variant at the tier's quality. The only JPEG XL encoder gamut has is libjxl, a C++ build,
+//! so without the feature the JXL master is not written at all and is recorded as a deferral until
+//! gamut has a pure-Rust JXL encoder.
 //!
 //! Every build holds the preview to 3072 px on its long edge: the encoders' time grows with the
 //! pixels, an import pays it for every photo, and zooming further reads the original.
 //!
 //! WebP — the table's last-resort delivery variant — is **not enabled in either build**:
-//! `rawshift-image`'s WebP encoder is pure-Rust gamut, but turning it on is its own change. Each
+//! gamut's WebP encoder is pure Rust, but turning it on is its own change. Each
 //! missing pair is recorded as a per-`(tier, format)` deferral on
 //! [`StillDerivatives::deferred`] and warned once, so the gap is countable rather than
 //! invisible.
@@ -63,15 +62,8 @@ use std::collections::HashMap;
 use std::fmt;
 
 use gamut_avif::AvifEncoder;
-use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
+use gamut_core_2::{Dimensions, EncodeImage, ImageRef, Rgb8};
 use uuid::Uuid;
-#[cfg(feature = "media-linked-codecs")]
-use {
-    rawshift_image::core::metadata::ImageMetadata,
-    rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage},
-    rawshift_image::formats::encode_rgb_image_to_vec,
-    rawshift_image::formats::export::{CommonEncodeOptions, EncodeOptions, JxlEncodeConfig},
-};
 
 use super::decode::DecodedImage;
 use super::error::MediaError;
@@ -588,50 +580,46 @@ fn no_encoder(format: DerivativeFormat) -> MediaError {
 }
 
 /// The lossy master: libjxl, at the Butteraugli distance libjxl's own
-/// `JxlEncoderDistanceFromQuality` gives the tier's JPEG-style quality (`jxl_distance`). Effort 7
-/// is libjxl's own default.
-///
-/// [`MetadataEmbedOptions::none`] and the empty [`ImageMetadata`] are both load-bearing: the
-/// crate's own default is `all()`, and passing no metadata means that the source's block is never
-/// even read.
+/// `JxlEncoderDistanceFromQuality` gives the tier's JPEG-style quality (`jxl_distance`).
 #[cfg(feature = "media-linked-codecs")]
 fn encode_jxl(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
-    let options = EncodeOptions::Jxl(JxlEncodeConfig {
-        common: CommonEncodeOptions {
-            metadata: MetadataEmbedOptions::none(),
-            bit_depth: BitDepth::Eight,
-            c2pa_reserve: None,
-        },
-        lossless: false,
-        distance: jxl_distance(tier.quality()),
-        effort: 7,
-        ..JxlEncodeConfig::default()
-    });
-    let rgb = to_rgb_u16(frame, DerivativeFormat::Jxl)?;
-    encode_rgb_image_to_vec(&rgb, &ImageMetadata::default(), &options).map_err(|e| {
-        MediaError::Encode {
-            format: DerivativeFormat::Jxl,
-            detail: e.to_string(),
-        }
+    jxl_at_quality(frame, tier.quality()).map_err(|e| MediaError::Encode {
+        format: DerivativeFormat::Jxl,
+        detail: e.to_string(),
     })
 }
 
-/// The delivery variant, in every `media` build, by gamut's pure-Rust encoder, called directly
-/// because rawshift's `master` no longer encodes. The release is an earlier one than rawshift decodes with: the
-/// later encoder takes about 15 times as long at its fastest setting and 60 times at its default (the
-/// pin comment in `capsule-core/Cargo.toml`).
+/// `frame` as a lossy JXL that declares sRGB and carries no metadata. Effort 7 is libjxl's own
+/// default.
+#[cfg(feature = "media-linked-codecs")]
+pub(super) fn jxl_at_quality(
+    frame: &RgbaImage,
+    quality: f32,
+) -> Result<Vec<u8>, gamut_core::Error> {
+    use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
+    use gamut_jxl::{Distance, Effort, JxlEncoder};
+
+    let rgb = rgb8(frame);
+    let size = Dimensions::new(frame.width, frame.height)?;
+    let mut bytes = Vec::new();
+    JxlEncoder::lossy(Distance::new(jxl_distance(quality))?)
+        .with_effort(Effort::Squirrel)
+        .encode_image(ImageRef::<Rgb8>::new(&rgb, size)?, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// The delivery variant, in every `media` build, by gamut's pure-Rust encoder. The release is an
+/// earlier one than rawshift decodes with, so it takes that release's `gamut_core_2`. The later
+/// encoder takes about 15 times as long at its fastest setting and 60 times at its default (the pin
+/// comment in `capsule-core/Cargo.toml`).
 ///
-/// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70). Alpha is
-/// dropped because the decode path already flattened it: every frame here is opaque.
+/// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70).
 fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
-    let refused = |e: gamut_core::Error| MediaError::Encode {
+    let refused = |e: gamut_core_2::Error| MediaError::Encode {
         format: DerivativeFormat::Avif,
         detail: e.to_string(),
     };
-    let mut rgb = Vec::with_capacity(frame.rgba.len() / 4 * 3);
-    for px in frame.rgba.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&px[..3]);
-    }
+    let rgb = rgb8(frame);
     let size = Dimensions::new(frame.width, frame.height).map_err(refused)?;
     let image = ImageRef::<Rgb8>::new(&rgb, size).map_err(refused)?;
     let mut bytes = Vec::new();
@@ -642,9 +630,8 @@ fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, Media
 }
 
 /// The Butteraugli distance libjxl's `JxlEncoderDistanceFromQuality` gives a JPEG-style
-/// `quality`, since `JxlEncodeConfig` takes a distance where the 0.1.1 backend took a quality
-/// and mapped it the same way. q=50 is 4.6 and q=70 is 2.8; the result is clamped into the
-/// `(0.0, 25.0]` range the config accepts.
+/// `quality`, since gamut's encoder takes a distance. q=50 is 4.6 and q=70 is 2.8; the result is
+/// clamped into the `(0.0, 25.0]` range `Distance` accepts.
 #[cfg(feature = "media-linked-codecs")]
 pub(super) fn jxl_distance(quality: f32) -> f32 {
     let distance = if quality >= 100.0 {
@@ -657,29 +644,14 @@ pub(super) fn jxl_distance(quality: f32) -> f32 {
     distance.clamp(0.01, 25.0)
 }
 
-/// Widen packed RGBA8 to the interleaved RGB `u16` the encoders take, dropping alpha.
-///
-/// `v * 257` is the crate's own widening, and the encoders narrow it back with `v >> 8`, so an
-/// 8-bit frame reaches the codec bit-for-bit. Alpha is dropped because the decode path already
-/// flattened it — every frame here is opaque.
-///
-/// # Errors
-/// [`MediaError::Encode`] when `RgbImage` refuses the buffer, which it does only for a zero
-/// dimension; [`generate_still_derivatives`] refuses those before it encodes anything.
-#[cfg(feature = "media-linked-codecs")]
-fn to_rgb_u16(frame: &RgbaImage, format: DerivativeFormat) -> Result<RgbImage, MediaError> {
-    let mut data = Vec::with_capacity(frame.rgba.len() / 4 * 3);
+/// `frame` as the packed RGB8 the encoders take. Alpha is dropped because the decode path already
+/// flattened it: every frame here is opaque.
+pub(super) fn rgb8(frame: &RgbaImage) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(frame.rgba.len() / 4 * 3);
     for px in frame.rgba.as_chunks::<4>().0 {
-        data.push(u16::from(px[0]) * 257);
-        data.push(u16::from(px[1]) * 257);
-        data.push(u16::from(px[2]) * 257);
+        rgb.extend_from_slice(&px[..3]);
     }
-    RgbImage::with_color(frame.width, frame.height, data, ColorDescription::SRGB).map_err(|e| {
-        MediaError::Encode {
-            format,
-            detail: e.to_string(),
-        }
-    })
+    rgb
 }
 
 /// Build, sign and chain one derivative manifest.

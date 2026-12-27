@@ -4,20 +4,14 @@
 //! the source's colour profile, without which its colours would be wrong, and nothing else of what
 //! the source embedded.
 
-use std::io::Write as _;
-
-use flate2::write::ZlibEncoder;
-use flate2::{Compression, Crc};
-use rawshift_image::core::metadata::ImageMetadata;
-use rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage};
-use rawshift_image::formats::export::{
-    CommonEncodeOptions, EncodeOptions, JpegEncodeConfig, PngEncodeConfig,
-};
-use rawshift_image::formats::{
-    detect_standard_format, encode_rgb_image_to_vec, read_standard_image_metadata,
-};
+use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
+use gamut_icc::{BuiltinProfile, IccProfile};
+use gamut_jpeg::JpegEncoder;
+use gamut_png::PngEncoder;
+use rawshift_image::formats::{detect_standard_format, read_standard_image_metadata};
 
 use super::decode::{Decoder as _, RawshiftDecoder, guarded};
+use super::derivative::rgb8;
 use super::error::MediaError;
 use super::resize::downscale_rgba8;
 use crate::lqip::RgbaImage;
@@ -56,31 +50,6 @@ impl RenditionFormat {
     #[must_use]
     pub const fn is_available(self) -> bool {
         !matches!(self, Self::Jxl { .. }) || cfg!(feature = "media-linked-codecs")
-    }
-
-    fn options(self, common: CommonEncodeOptions) -> Option<EncodeOptions> {
-        Some(match self {
-            Self::Jpeg { quality } => EncodeOptions::Jpeg(JpegEncodeConfig {
-                common,
-                quality,
-                ..JpegEncodeConfig::default()
-            }),
-            Self::Png => EncodeOptions::Png(PngEncodeConfig {
-                common,
-                ..PngEncodeConfig::default()
-            }),
-            #[cfg(feature = "media-linked-codecs")]
-            Self::Jxl { quality } => {
-                EncodeOptions::Jxl(rawshift_image::formats::export::JxlEncodeConfig {
-                    common,
-                    lossless: false,
-                    distance: super::derivative::jxl_distance(f32::from(quality)),
-                    ..Default::default()
-                })
-            }
-            #[cfg(not(feature = "media-linked-codecs"))]
-            Self::Jxl { .. } => return None,
-        })
     }
 }
 
@@ -153,86 +122,57 @@ pub fn render_still(
             }
             profile => profile,
         };
-        let common = CommonEncodeOptions {
-            metadata: MetadataEmbedOptions {
-                embed_icc: profile.is_none(),
-                ..MetadataEmbedOptions::none()
-            },
-            bit_depth: BitDepth::Eight,
-            c2pa_reserve: None,
-        };
-        let options = format
-            .options(common)
-            .ok_or_else(|| failed("this build has no encoder for it".to_owned()))?;
-        let image = widen(&frame).map_err(failed)?;
-        let made = encode_rgb_image_to_vec(&image, &ImageMetadata::default(), &options)
-            .map_err(|e| failed(e.to_string()))?;
-        match profile {
-            Some(profile) => with_profile(&made, format, &profile)
-                .ok_or_else(|| failed("it cannot carry this photo's colour profile".to_owned())),
-            None => Ok(made),
-        }
+        encode(&frame, format, profile.as_deref()).map_err(failed)
     })
 }
 
-/// `made` with the source's colour `profile` in it. The encoders behind `rawshift-image` write
-/// their own sRGB one and take no other, and the decoded samples are still in the source's
-/// colours, so a wide-gamut photo would come out dull. `None` when the format has no place for it
-/// here.
-fn with_profile(made: &[u8], format: RenditionFormat, profile: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(made.len() + profile.len() + 64);
-    match format {
-        RenditionFormat::Jpeg { .. } => {
-            // APP2 segments, numbered from 1, each at most 65,535 bytes with its header.
-            let (start, rest) = made.split_at_checked(2)?;
-            out.extend_from_slice(start);
-            let chunks = profile.chunks(65_519);
-            let count = u8::try_from(chunks.len()).ok()?;
-            for (number, chunk) in (1..=count).zip(chunks) {
-                let length = u16::try_from(chunk.len() + 16).ok()?;
-                out.extend_from_slice(&[0xFF, 0xE2]);
-                out.extend_from_slice(&length.to_be_bytes());
-                out.extend_from_slice(b"ICC_PROFILE\0");
-                out.extend_from_slice(&[number, count]);
-                out.extend_from_slice(chunk);
-            }
-            out.extend_from_slice(rest);
+/// `frame` as `format`, with the source's colour `profile` in it: the samples are still in the
+/// source's colours, so a wide-gamut photo would come out dull without it. A source with none is
+/// sRGB, and the file says so.
+fn encode(
+    frame: &RgbaImage,
+    format: RenditionFormat,
+    profile: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
+    let refused = |e: gamut_core::Error| e.to_string();
+    if let RenditionFormat::Jxl { quality } = format {
+        // Written as sRGB inside the codestream.
+        if profile.is_some_and(|profile| !icc::is_srgb(profile)) {
+            return Err("it cannot carry this photo's colour profile".to_owned());
         }
-        RenditionFormat::Png => {
-            // One `iCCP` chunk, which follows the signature and the 25 bytes of `IHDR`.
-            let (start, rest) = made.split_at_checked(33)?;
-            let mut chunk = b"iCCPICC Profile\0\0".to_vec();
-            let mut deflate = ZlibEncoder::new(&mut chunk, Compression::default());
-            deflate.write_all(profile).ok()?;
-            deflate.finish().ok()?;
-            let mut crc = Crc::new();
-            crc.update(&chunk);
-            out.extend_from_slice(start);
-            let length = u32::try_from(chunk.len() - 4).ok()?;
-            out.extend_from_slice(&length.to_be_bytes());
-            out.extend_from_slice(&chunk);
-            out.extend_from_slice(&crc.sum().to_be_bytes());
-            out.extend_from_slice(rest);
-        }
-        // Its encoder describes the colours as sRGB inside the codestream.
-        RenditionFormat::Jxl { .. } => {
-            if !icc::is_srgb(profile) {
-                return None;
-            }
-            out.extend_from_slice(made);
-        }
+        return encode_jxl(frame, quality);
     }
-    Some(out)
+    let profile = match profile {
+        Some(profile) => profile.to_vec(),
+        None => IccProfile::builtin(BuiltinProfile::Srgb)
+            .and_then(|srgb| srgb.to_bytes().ok())
+            .ok_or("the sRGB profile cannot be written")?,
+    };
+    let rgb = rgb8(frame);
+    let size = Dimensions::new(frame.width, frame.height).map_err(refused)?;
+    let image = ImageRef::<Rgb8>::new(&rgb, size).map_err(refused)?;
+    let mut bytes = Vec::new();
+    match format {
+        RenditionFormat::Jpeg { quality } => JpegEncoder::new()
+            .with_quality(quality)
+            .with_icc_profile(&profile)
+            .encode_image(image, &mut bytes),
+        _ => PngEncoder::new()
+            .with_icc_profile(&profile)
+            .encode_image(image, &mut bytes),
+    }
+    .map_err(refused)?;
+    Ok(bytes)
 }
 
-fn widen(frame: &RgbaImage) -> Result<RgbImage, String> {
-    let samples = frame.rgba.as_chunks::<4>().0.iter();
-    let data = samples
-        .flat_map(|px| [px[0], px[1], px[2]])
-        .map(|sample| u16::from(sample) * 257)
-        .collect();
-    RgbImage::with_color(frame.width, frame.height, data, ColorDescription::SRGB)
-        .map_err(|e| e.to_string())
+#[cfg(feature = "media-linked-codecs")]
+fn encode_jxl(frame: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+    super::derivative::jxl_at_quality(frame, quality.into()).map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "media-linked-codecs"))]
+fn encode_jxl(_: &RgbaImage, _: u8) -> Result<Vec<u8>, String> {
+    Err("this build has no encoder for it".to_owned())
 }
 
 #[cfg(test)]

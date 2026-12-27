@@ -32,7 +32,7 @@ use crate::crypto::provenance::{DerivativeManifest, DerivativeRole};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivativeFormat {
     /// **JPEG XL** — the committed primary/master still codec. Encodable, **lossy**, only under
-    /// the opt-in `media-linked-codecs` feature: libjxl is the one JXL encoder `rawshift-image`
+    /// the opt-in `media-linked-codecs` feature: libjxl is the one JXL encoder gamut
     /// has, and it is a C++ build the pure-Rust builds do not carry.
     Jxl,
     /// **AVIF** — the universal delivery format for clients without a JXL decoder. Encodable in

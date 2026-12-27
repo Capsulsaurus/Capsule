@@ -6,6 +6,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use tempfile::TempDir;
 
 use super::*;
+use crate::lifecycle::derivatives::tests::png;
 
 /// The fast-Argon2 cost the lifecycle suite uses; the production tier would dominate runtime.
 const FAST: Argon2Params = Argon2Params {
@@ -351,43 +352,8 @@ fn walk_find(root: &std::path::Path, name: &str) -> bool {
 ///
 /// A 512x384 PNG, built here rather than committed: the repository carries no binary fixtures.
 fn library_with_a_thumbnailed_asset(lib: &TempDir, src: &TempDir) -> (Uuid, Uuid) {
-    use rawshift_image::core::metadata::ImageMetadata;
-    use rawshift_image::core::{BitDepth, MetadataEmbedOptions};
-    use rawshift_image::formats::encode_rgb_image_to_vec;
-    use rawshift_image::formats::export::{CommonEncodeOptions, EncodeOptions, PngEncodeConfig};
-
-    let (w, h) = (512u32, 384u32);
-    let mut data = Vec::with_capacity((w * h * 3) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            data.push(((x * 255 / w) as u16) * 257);
-            data.push(((y * 255 / h) as u16) * 257);
-            data.push((((x + y) * 255 / (w + h)) as u16) * 257);
-        }
-    }
-    let frame = rawshift_image::core::RgbImage::with_color(
-        w,
-        h,
-        data,
-        rawshift_image::core::ColorDescription::SRGB,
-    )
-    .expect("the fixture frame has non-zero dimensions");
-    let png = encode_rgb_image_to_vec(
-        &frame,
-        &ImageMetadata::default(),
-        &EncodeOptions::Png(PngEncodeConfig {
-            common: CommonEncodeOptions {
-                metadata: MetadataEmbedOptions::none(),
-                bit_depth: BitDepth::Eight,
-                c2pa_reserve: None,
-            },
-            ..PngEncodeConfig::default()
-        }),
-    )
-    .expect("the fixture PNG encodes");
-
     let img = src.path().join("photo.png");
-    fs::write(&img, &png).unwrap();
+    fs::write(&img, png(512, 384)).unwrap();
     let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", FAST).unwrap();
     let album = ws.default_album_id();
     ws.ensure_album(album, "Imports").unwrap();

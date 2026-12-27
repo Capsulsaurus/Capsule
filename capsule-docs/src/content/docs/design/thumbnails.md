@@ -24,7 +24,7 @@ A crafted file can make a decoder allocate without limit, recurse without end or
 
 ## Media Is Rawshift's
 
-Decoding, RAW development, resizing and encoding come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)). It also calls the AVIF encoder itself, because Rawshift is leaving encoding to its callers, and stays on an earlier release of it, because the current one takes minutes for a photo.
+Decoding, RAW development and resizing come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)). Rawshift does not encode. Capsule calls the encoders of gamut, the codec library under Rawshift, for its derivatives and for the renditions of an export. All are at the commit Rawshift decodes with, except AVIF's. That one is an earlier release, because the current one takes minutes for a photo.
 
 :::rules[What media support decides]{complete}
 
