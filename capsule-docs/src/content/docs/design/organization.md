@@ -245,15 +245,15 @@ U3. The only destructive step moves the rejects to trash, under the ordinary ret
 
 ### Culling UI
 
-The Apple surface has the keys and the accessibility actions, but its accessibility audit still makes exclusions, and not every client has been checked against these rules.
+The Apple surface has the keys and the accessibility actions, but its accessibility audit still makes exclusions, and not every client has been checked against these rules. On Linux the surface is the app's cull screen ([](/design/clients/#the-linux-app)); the TUI has none, and `capsule cull` sets the same flags from a script.
 
-:::rules[The culling surface]{complete planned="#393, #1341"}
+:::rules[The culling surface]{complete planned="#393, #1341, #1913"}
 
 V1. With a hardware keyboard the whole pass works without a pointer: one key each for pick, neutral, reject, next, previous, expanding and collapsing a stack, and the reject sweep. A verdict advances to the next asset, and the bindings are discoverable in the platform's usual way.
 
 V2. Each verdict is an accessibility action on the focused asset, never only a gesture. The flag and the position in the pass are announced, and a flag is never shown by colour alone.
 
-V3. The surface passes the platform's automated accessibility audit with no exclusions before it ships.
+V3. The surface passes the platform's automated accessibility audit with no exclusions before it ships. GTK has no such audit. There, tests assert the role, the name and the state of every control on the surface through GTK's own accessibility assertions, with no exclusions, before a release carries the app.
 
 :::
 

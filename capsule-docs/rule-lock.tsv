@@ -131,7 +131,7 @@ design/apps/shared/ui-inventory	P3	a8a30c236d577019
 design/apps/shared/ui-inventory	P4	479412a7c63a92ca
 design/apps/shared/ui-inventory	R1	7f976a17761b46f4
 design/apps/shared/ui-inventory	R2	442e0b8db9c34a28
-design/apps/shared/ui-inventory	R3	a575bb2eaf4ea5ea
+design/apps/shared/ui-inventory	R3	ed0bac3a82b39362
 design/authentication	A1	ddc9ea2fbd3ac689
 design/authentication	A2	a8b74057ddc799d8
 design/authentication	C1	0f8884fc0ffe8d2a
@@ -306,6 +306,10 @@ design/clients	E1	ef162b742e98f206
 design/clients	E2	49668e6bd42af313
 design/clients	E3	bcdb870c7c397c10
 design/clients	E4	9e13e4f50a167c6b
+design/clients	G1	b2df66b126d45471
+design/clients	G2	ab75a795df31e036
+design/clients	G3	52053431de6a400b
+design/clients	G4	d61eafc7a1536868
 design/clients	I1	a151bc67d29d6129
 design/clients	I2	7ffe380d7471b3bd
 design/clients	I3	55b5a190fbd11e28
@@ -321,7 +325,7 @@ design/clients	K1	4d6e8ea2e4ad2719
 design/clients	K2	5e4c78052eaf1982
 design/clients	K3	1c92ffcbef442398
 design/clients	K4	7424c4790d987ecd
-design/clients	L1	b14ebb2255aa7220
+design/clients	L1	acbca6f61e339fee
 design/clients	L2	51f445fbb34d265e
 design/clients	L3	1d62eda9371d5ca5
 design/clients	M1	88b4c641fdc2bd97
@@ -1161,11 +1165,12 @@ design/licensing	I1	15f0b14807c5ad8b
 design/licensing	I2	23e5cec55515383a
 design/licensing	I3	846e5aa061f1cd36
 design/licensing	I4	ab5bd7d93f48eac1
-design/licensing	I5	cb1f4bf21a4e0e4b
+design/licensing	I5	fa94031b1468aa71
 design/licensing	L1	03825bf54f73317b
-design/licensing	L2	fc9c2187d4c310c7
+design/licensing	L2	307c3f7d2f059e4c
 design/licensing	L3	8a33444962b2d40a
 design/licensing	L4	e0e8c5ee91b8fa98
+design/licensing	L5	ac30e07ef5d803cb
 design/licensing	O1	738eb2525965b7d4
 design/licensing	O2	3dd702252642155c
 design/licensing	O3	b9c7b84fe49fcb5a
@@ -1560,7 +1565,7 @@ design/organization	U2	0a4ed3a7b2b5ed32
 design/organization	U3	21d9104ab0b8813d
 design/organization	V1	0d05b2df2f756801
 design/organization	V2	b3bba15ccd45b38a
-design/organization	V3	e61c33968a31d9c9
+design/organization	V3	3b6321a4ecd2d360
 design/organization	W1	4452f63521ad8e1d
 design/organization/deletion	E1	a783582298348d82
 design/organization/deletion	E2	5413a7ec680c0b5f
