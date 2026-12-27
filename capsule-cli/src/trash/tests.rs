@@ -1,4 +1,6 @@
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_library::exif::ResolvedCapture;
+use capsule_library::lifecycle::{SidecarEnrichment, SignedImportOptions};
 use tempfile::TempDir;
 
 use super::*;
@@ -27,6 +29,34 @@ fn trashed(dir: &TempDir, count: usize) -> (Workspace, Vec<Uuid>) {
     (ws, assets)
 }
 
+/// Another asset in the trash of `ws`, in a month folder of its own.
+fn trashed_in_another_month(dir: &TempDir, ws: &mut Workspace) -> Uuid {
+    let source = dir.path().join("old.jpg");
+    std::fs::write(&source, "an old photo").unwrap();
+    let options = SignedImportOptions {
+        enrichment: Some(SidecarEnrichment {
+            capture_time: Some(ResolvedCapture::outside(Timestamp::UNIX_EPOCH)),
+            ..SidecarEnrichment::default()
+        }),
+        ..SignedImportOptions::default()
+    };
+    let album = ws.create_album("Old").unwrap();
+    let old = ws.import_asset_with(album, &source, &options).unwrap();
+    ws.soft_delete(&old.asset_id, 30).unwrap();
+    old.asset_id
+}
+
+/// Put a file where the derivatives of `asset`'s month folder go, so that they cannot be listed,
+/// whoever runs the test.
+fn block_derivatives(ws: &Workspace, asset: &Uuid) {
+    let original = ws.original_path(asset).unwrap();
+    let derivatives = original.with_file_name("derivatives");
+    if derivatives.exists() {
+        std::fs::remove_dir_all(&derivatives).unwrap();
+    }
+    std::fs::write(&derivatives, "not a directory").unwrap();
+}
+
 fn outcomes(report: &Emptying) -> Vec<(Uuid, Outcome)> {
     let mut outcomes: Vec<_> = report
         .assets
@@ -44,15 +74,15 @@ fn an_asset_a_newer_version_wrote_is_kept() {
     let dir = TempDir::new().unwrap();
     let (mut ws, assets) = trashed(&dir, 2);
     ws.hold_newer([assets[1]]);
-    let listed = listing(&ws, Timestamp::UNIX_EPOCH).unwrap();
+    let listed = listing(&ws, Timestamp::UNIX_EPOCH);
     let newer = |asset: Uuid| {
         let listed = listed.assets.iter().find(|entry| entry.asset_id == asset);
         listed.unwrap().newer_version
     };
     assert!(!newer(assets[0]) && newer(assets[1]));
 
-    let plan = plan(&ws).unwrap();
-    let done = purge(&mut ws, plan).unwrap();
+    let plan = plan(&ws);
+    let done = purge(&mut ws, plan);
     assert_eq!(done.count, 1);
     assert_eq!(
         outcomes(&done),
@@ -68,14 +98,14 @@ fn an_asset_a_newer_version_wrote_is_kept() {
 fn an_asset_that_cannot_be_purged_leaves_the_run_partial() {
     let dir = TempDir::new().unwrap();
     let (mut ws, assets) = trashed(&dir, 2);
-    let alone = ws.purge_sizes(&assets[..1]).unwrap().total;
-    let plan = plan(&ws).unwrap();
+    let alone = ws.purge_sizes(&assets[..1]).total;
+    let plan = plan(&ws);
     // A directory in the place of the original cannot be removed as a file.
     let original = ws.original_path(&assets[1]).unwrap();
     std::fs::remove_file(&original).unwrap();
     std::fs::create_dir(&original).unwrap();
 
-    let done = purge(&mut ws, plan).unwrap();
+    let done = purge(&mut ws, plan);
     assert_eq!((done.count, done.failed), (1, 1));
     assert_eq!(
         outcomes(&done),
@@ -85,6 +115,59 @@ fn an_asset_that_cannot_be_purged_leaves_the_run_partial() {
     let failure = outcome(&done).unwrap_err();
     assert_eq!(Failure::of(&failure).kind.exit_status(), 8);
     assert!(ws.trash_entry(&assets[1]).is_some(), "it can be run again");
+}
+
+/// An asset whose files cannot be sized is listed without a size, and emptying names it, leaves it
+/// whole and purges the others.
+#[test]
+fn an_asset_that_cannot_be_sized_stops_neither_the_listing_nor_the_others() {
+    let dir = TempDir::new().unwrap();
+    let (mut ws, assets) = trashed(&dir, 1);
+    let old = trashed_in_another_month(&dir, &mut ws);
+    let alone = ws.purge_sizes(&assets).total;
+    block_derivatives(&ws, &old);
+
+    let listed = listing(&ws, Timestamp::UNIX_EPOCH);
+    assert_eq!((listed.assets.len(), listed.bytes), (2, alone));
+    for asset in &listed.assets {
+        let unread = asset.asset_id == old;
+        assert_eq!(asset.bytes, (!unread).then_some(alone));
+        assert_eq!(asset.error.is_some(), unread);
+        assert_eq!(listed_line(asset).contains("size unknown"), unread);
+    }
+
+    let plan = plan(&ws);
+    assert_eq!((plan.count, plan.failed, plan.bytes), (1, 1, alone));
+    assert!(question(&plan).contains("1 asset cannot be read"));
+    let done = purge(&mut ws, plan);
+    assert_eq!((done.count, done.failed, done.bytes), (1, 1, alone));
+    let mut expected = [(assets[0], Outcome::Purged), (old, Outcome::Failed)];
+    expected.sort_unstable_by_key(|(asset_id, _)| *asset_id);
+    assert_eq!(outcomes(&done), expected);
+    let failed = done.assets.iter().find(|asset| asset.asset_id == old);
+    assert!(failed.unwrap().error.is_some());
+    let failure = outcome(&done).unwrap_err();
+    assert_eq!(Failure::of(&failure).kind.exit_status(), 8);
+    assert!(ws.original_path(&old).unwrap().is_file(), "left whole");
+}
+
+/// An asset that fails to go and whose files cannot be read afterwards costs the report nothing:
+/// what went is still told, and the failed one counts as holding what it was sized at.
+#[test]
+fn what_was_purged_is_reported_when_what_is_left_cannot_be_read() {
+    let dir = TempDir::new().unwrap();
+    let (mut ws, assets) = trashed(&dir, 1);
+    let old = trashed_in_another_month(&dir, &mut ws);
+    let alone = ws.purge_sizes(&assets).total;
+    let plan = plan(&ws);
+    assert_eq!((plan.count, plan.failed), (2, 0));
+    block_derivatives(&ws, &old);
+
+    let done = purge(&mut ws, plan);
+    assert!(ws.purge_sizes(&[old]).each[0].is_err());
+    assert_eq!((done.count, done.failed, done.bytes), (1, 1, alone));
+    let failure = outcome(&done).unwrap_err();
+    assert_eq!(Failure::of(&failure).kind.exit_status(), 8);
 }
 
 /// The question names the count, the bytes and what can keep them in use.
@@ -120,9 +203,9 @@ fn a_listing_judges_the_window_at_the_time_it_is_given() {
         ),
         (until, false, "could be restored until"),
     ] {
-        let listing = listing(&ws, now).unwrap();
+        let listing = listing(&ws, now);
         assert_eq!(listing.assets[0].restorable, restorable);
-        assert!(listing.assets[0].bytes > 0);
+        assert!(listing.assets[0].bytes.unwrap() > 0);
         assert!(listed_line(&listing.assets[0]).contains(words));
     }
 }

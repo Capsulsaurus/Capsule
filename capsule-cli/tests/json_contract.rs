@@ -144,6 +144,8 @@
 //! - `trash_json_lists_restores_and_empties_without_a_server` — exit 0, one JSON document for each
 //!   of `list`, `restore` and `empty`, with no account signed in; exit 2 and an empty stdout when
 //!   `empty` would have to ask and nobody is there.
+//! - `trash_json_names_an_asset_whose_files_cannot_be_read` — `list` exits 0 with no size for it;
+//!   `empty` exits 8 with its document and deletes nothing of it.
 //! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
 //!   `block`, `unblock` and `blocks` alike. What they do is `e2e_case_26`'s to cover.
 //! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
@@ -1561,6 +1563,45 @@ fn trash_json_lists_restores_and_empties_without_a_server() {
         (&again["applied"], &again["count"]),
         (&false.into(), &0.into())
     );
+}
+
+#[test]
+fn trash_json_names_an_asset_whose_files_cannot_be_read() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    run_json(&scratch, &["stack", "trash", "--asset", &asset]);
+    let library = scratch.library();
+    let original = {
+        let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        ws.original_path(&asset.parse().expect("an id"))
+            .expect("its original")
+    };
+    // A file in the place of the directory cannot be listed, whoever runs the test.
+    let derivatives = original.with_file_name("derivatives");
+    if derivatives.exists() {
+        std::fs::remove_dir_all(&derivatives).expect("remove the derivatives");
+    }
+    std::fs::write(&derivatives, b"").expect("block the directory");
+
+    let listed = run_json(&scratch, &["trash", "list"]);
+    assert_eq!(listed["assets"][0]["asset_id"], asset.as_str());
+    assert!(listed["assets"][0]["bytes"].is_null());
+    assert!(listed["assets"][0]["error"].is_string());
+
+    let args = ["trash", "empty", "--yes", "--library", path(&library)];
+    let args = [&args[..], &["--passphrase-stdin", "--json"]].concat();
+    let out = spawn(&scratch, &args, "off");
+    assert_eq!(out.status.code(), Some(8));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(
+        (&report["count"], &report["failed"]),
+        (&0.into(), &1.into())
+    );
+    assert_eq!(report["assets"][0]["asset_id"], asset.as_str());
+    assert_eq!(report["assets"][0]["outcome"], "failed");
+    assert!(report["assets"][0]["error"].is_string());
+    assert!(original.is_file(), "nothing of it went");
 }
 
 #[test]

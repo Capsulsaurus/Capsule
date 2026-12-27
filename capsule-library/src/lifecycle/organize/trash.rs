@@ -140,12 +140,14 @@ pub struct PurgeOutcome {
 /// A file counts only when its last name goes. An original that another album's entry of the photo
 /// names too keeps its space, so it counts for neither. What a snapshot, or a file cloned from
 /// this one, still holds cannot be seen here and is counted as freed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct PurgeSizes {
-    /// The bytes purging each asset alone frees, in the order asked.
-    pub each: Vec<u64>,
-    /// The bytes purging all of them frees. It can be more than the sum of `each`: two of them may
-    /// share a file, which goes with the second.
+    /// The bytes purging each asset alone frees, in the order asked, or why its files could not be
+    /// sized: [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::Io`] when a file
+    /// or directory cannot be read, and [`LifecycleError::Db`] when the index cannot be.
+    pub each: Vec<Result<u64>>,
+    /// The bytes purging all that could be sized frees. It can be more than the sum of `each`: two
+    /// of them may share a file, which goes with the second.
     pub total: u64,
 }
 
@@ -155,6 +157,9 @@ struct Doomed {
     /// The file itself, and how many names it has. `None` where the platform does not say.
     names: Option<((u64, u64), u64)>,
 }
+
+/// The derivative files of each shard directory listed so far, by the asset they are named for.
+type Shards = HashMap<PathBuf, HashMap<String, Vec<PathBuf>>>;
 
 /// The bytes that removing `files` frees.
 fn freed<'a>(files: impl Iterator<Item = &'a Doomed>) -> u64 {
@@ -539,70 +544,86 @@ impl Workspace {
     }
 
     /// What purging `assets` frees on this device. It reads the size of each file a purge would
-    /// remove, and changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::Io`] when a file or
-    /// directory cannot be read, and [`LifecycleError::Db`] when the index cannot be.
+    /// remove, and changes nothing. An asset whose files cannot be read says so in its own place,
+    /// and the others are sized without it.
     #[tracing::instrument(skip_all, fields(assets = assets.len()))]
-    pub fn purge_sizes(&self, assets: &[Uuid]) -> Result<PurgeSizes> {
+    #[must_use]
+    pub fn purge_sizes(&self, assets: &[Uuid]) -> PurgeSizes {
         let mut superseded: HashMap<Uuid, Vec<PathBuf>> = HashMap::new();
         for held in self.superseded_originals() {
             superseded.entry(held.asset_id).or_default().push(held.path);
         }
         // Each shard directory is listed once, however many of the assets are in it.
-        let mut shards: HashMap<PathBuf, HashMap<String, Vec<PathBuf>>> = HashMap::new();
-        let mut doomed = Vec::with_capacity(assets.len());
-        for asset_id in assets {
-            let asset = self
-                .assets
-                .get(asset_id)
-                .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-            let dir = media_dir(&self.root, asset.capture_utc);
-            if !shards.contains_key(&dir) {
-                let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
-                for (stem, path) in derivative_files(&dir, |_| true)? {
-                    by_asset.entry(stem).or_default().push(path);
-                }
-                shards.insert(dir.clone(), by_asset);
-            }
-            let mut files = superseded.remove(asset_id).unwrap_or_default();
-            files.extend(self.original_files(&dir, asset_id, Some(&asset.ext))?);
-            files.extend(
-                shards
-                    .get_mut(&dir)
-                    .and_then(|shard| shard.remove(&asset_id.simple().to_string()))
-                    .unwrap_or_default(),
-            );
-            files.extend(self.record_files(&dir, asset_id)?);
-            // A cache row may name a file the fixed layout has too.
-            files.sort_unstable();
-            files.dedup();
-            let mut found = Vec::with_capacity(files.len());
-            for path in files {
-                match fs::symlink_metadata(&path) {
-                    Ok(meta) => found.push(Doomed {
-                        bytes: meta.len(),
-                        names: names_of(&meta),
-                    }),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(LifecycleError::Io(format!(
-                            "purge: reading the size of {}: {error}",
-                            path.display()
-                        )));
-                    }
-                }
-            }
-            doomed.push(found);
+        let mut shards = Shards::new();
+        let doomed: Vec<Result<Vec<Doomed>>> = assets
+            .iter()
+            .map(|asset_id| {
+                let held = superseded.remove(asset_id).unwrap_or_default();
+                self.doomed_files(asset_id, held, &mut shards)
+                    .inspect_err(|error| {
+                        tracing::warn!(%asset_id, %error, "purge: an asset was not sized");
+                    })
+            })
+            .collect();
+        let total = freed(doomed.iter().flatten().flatten());
+        tracing::debug!(bytes = total, "purge: sized");
+        PurgeSizes {
+            each: doomed
+                .into_iter()
+                .map(|files| files.map(|files| freed(files.iter())))
+                .collect(),
+            total,
         }
-        let sizes = PurgeSizes {
-            each: doomed.iter().map(|files| freed(files.iter())).collect(),
-            total: freed(doomed.iter().flatten()),
-        };
-        tracing::debug!(bytes = sizes.total, "purge: sized");
-        Ok(sizes)
+    }
+
+    /// The files a purge of `asset_id` removes that are there, `superseded` among them.
+    fn doomed_files(
+        &self,
+        asset_id: &Uuid,
+        superseded: Vec<PathBuf>,
+        shards: &mut Shards,
+    ) -> Result<Vec<Doomed>> {
+        let asset = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        let dir = media_dir(&self.root, asset.capture_utc);
+        if !shards.contains_key(&dir) {
+            let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
+            for (stem, path) in derivative_files(&dir, |_| true)? {
+                by_asset.entry(stem).or_default().push(path);
+            }
+            shards.insert(dir.clone(), by_asset);
+        }
+        let mut files = superseded;
+        files.extend(self.original_files(&dir, asset_id, Some(&asset.ext))?);
+        files.extend(
+            shards
+                .get_mut(&dir)
+                .and_then(|shard| shard.remove(&asset_id.simple().to_string()))
+                .unwrap_or_default(),
+        );
+        files.extend(self.record_files(&dir, asset_id)?);
+        // A cache row may name a file the fixed layout has too.
+        files.sort_unstable();
+        files.dedup();
+        let mut found = Vec::with_capacity(files.len());
+        for path in files {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => found.push(Doomed {
+                    bytes: meta.len(),
+                    names: names_of(&meta),
+                }),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(LifecycleError::Io(format!(
+                        "purge: reading the size of {}: {error}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The trash entries whose signed retention window has closed at `now`: the retention

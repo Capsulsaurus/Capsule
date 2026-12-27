@@ -828,6 +828,16 @@ fn bytes_held(ws: &Workspace) -> u64 {
     inodes.values().sum()
 }
 
+/// The size of each asset, all of which could be read.
+#[cfg(unix)]
+fn read_sizes(sizes: &PurgeSizes) -> Vec<u64> {
+    sizes
+        .each
+        .iter()
+        .map(|size| *size.as_ref().unwrap())
+        .collect()
+}
+
 /// The size told before a purge is what the purge then frees: the original, its derivatives, what a
 /// fetch left and the original an edit displaced, and nothing of the other asset's.
 #[cfg(unix)]
@@ -848,18 +858,20 @@ fn a_purge_frees_the_bytes_it_was_sized_at() {
     let asset = ws.asset(&ids[0]).unwrap().clone();
     ws.hold_superseded(&asset).unwrap().expect("held");
 
-    let sizes = ws.purge_sizes(&ids).unwrap();
-    assert!(sizes.each.iter().all(|bytes| *bytes > 1600));
+    let sizes = ws.purge_sizes(&ids);
+    let each = read_sizes(&sizes);
+    assert!(each.iter().all(|bytes| *bytes > 1600));
     let before = bytes_held(&ws);
+    let again = ws.purge_sizes(&ids);
     assert_eq!(
-        ws.purge_sizes(&ids).unwrap(),
-        sizes,
+        (read_sizes(&again), again.total),
+        (each.clone(), sizes.total),
         "sizing changes nothing"
     );
     ws.purge(&ids[0]).unwrap();
     // The displaced original is a second name of the original, so together they are one file, whose
     // names go in the one purge.
-    assert_eq!(before - bytes_held(&ws), sizes.each[0]);
+    assert_eq!(before - bytes_held(&ws), each[0]);
     ws.purge(&ids[1]).unwrap();
     assert_eq!(before - bytes_held(&ws), sizes.total);
 }
@@ -880,13 +892,35 @@ fn an_original_two_albums_share_is_freed_with_the_second_entry() {
     for id in &both {
         ws.soft_delete(id, 30).unwrap();
     }
-    let sizes = ws.purge_sizes(&both).unwrap();
-    assert_eq!(sizes.total, sizes.each.iter().sum::<u64>() + original);
+    let sizes = ws.purge_sizes(&both);
+    let each = read_sizes(&sizes);
+    assert_eq!(sizes.total, each.iter().sum::<u64>() + original);
     let held = bytes_held(&ws);
     ws.purge(&ids[0]).unwrap();
-    assert_eq!(held - bytes_held(&ws), sizes.each[0]);
+    assert_eq!(held - bytes_held(&ws), each[0]);
     ws.purge(&entry).unwrap();
     assert_eq!(held - bytes_held(&ws), sizes.total);
+}
+
+/// An asset that cannot be sized says so in its own place, and the total is that of the others.
+#[test]
+fn an_asset_that_cannot_be_sized_leaves_the_others_sized() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (ws, ids) = library(&lib, &src, 1);
+    let sizes = ws.purge_sizes(&[Uuid::nil(), ids[0]]);
+    assert!(matches!(sizes.each[0], Err(LifecycleError::NotFound(_))));
+    assert_eq!(sizes.each[1].as_ref().ok(), Some(&sizes.total));
+    assert!(sizes.total > 0);
+
+    let shard = media_dir(ws.root(), ws.asset(&ids[0]).unwrap().capture_utc);
+    let derivatives = shard.join("derivatives");
+    if derivatives.exists() {
+        fs::remove_dir_all(&derivatives).unwrap();
+    }
+    fs::write(&derivatives, "not a directory").unwrap();
+    let sizes = ws.purge_sizes(&ids);
+    assert!(matches!(sizes.each[0], Err(LifecycleError::Io(_))));
+    assert_eq!(sizes.total, 0);
 }
 
 /// Emptying takes what a move left behind once the photo is nowhere but in the trash, and leaves it
