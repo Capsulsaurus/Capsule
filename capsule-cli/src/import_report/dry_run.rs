@@ -6,10 +6,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::ImportMode;
+use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    Exclusions, FileForecast, ImportConfig, ImportExecutionSummary, ImportRecords, KnownSources,
-    PlanCounts, foresee, plan,
+    DefaultAlbumContext, Exclusions, FileForecast, ImportConfig, ImportExecutionSummary,
+    ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee, plan,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -18,6 +19,7 @@ use eyre::{Result, eyre};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::folders::{AlbumRef, Filed, FolderReport, map_folders};
 use super::{FileImportStatus, file_outcome};
 use crate::cli::ImportProviderArg;
 use crate::failure::{failed, usage};
@@ -101,6 +103,10 @@ pub(crate) struct DryRunReport {
     pub by_extension: Vec<Tally>,
     /// The same by the folder they are in.
     pub by_folder: Vec<Tally>,
+    /// Which album each folder would go into, with `--folders-as-albums`.
+    pub folder_albums: Option<FolderReport>,
+    /// The culling flag of every file that would be imported.
+    pub flag: CullFlag,
     /// One entry per source file, sorted by path.
     pub outcomes: Vec<DryRunFile>,
 }
@@ -213,6 +219,9 @@ impl DryRunReport {
                 let _ = writeln!(out, "  {name}: {} file(s), {size}", tally.files);
             }
         }
+        for line in self.folder_albums.iter().flat_map(FolderReport::lines) {
+            let _ = writeln!(out, "{line}");
+        }
         let _ = write!(
             out,
             "Would import {} file(s), {}. {} duplicate(s), {} unreadable.",
@@ -241,6 +250,11 @@ impl DryRunReport {
             if count > 0 {
                 let _ = write!(out, " {count} {sentence}");
             }
+        }
+        match self.flag {
+            CullFlag::Neutral => {}
+            CullFlag::Pick => out.push_str(" Each new one would be marked pick."),
+            CullFlag::Reject => out.push_str(" Each new one would be marked reject."),
         }
         out.push_str(" Nothing was imported.\n");
         out
@@ -271,6 +285,8 @@ pub(crate) struct Request {
     pub(crate) exclusions: Exclusions,
     pub(crate) library: PathBuf,
     pub(crate) album: Option<Uuid>,
+    pub(crate) folders_as_albums: bool,
+    pub(crate) flag: CullFlag,
     pub(crate) r#move: bool,
     pub(crate) force: bool,
     pub(crate) skip_unchanged: bool,
@@ -320,6 +336,53 @@ impl Opened {
             Self::New(_) => false,
         }
     }
+
+    /// Every album an import would find: the derived default album is made before it plans.
+    fn albums(&self) -> Vec<(Uuid, String)> {
+        let Self::Used(ws) = self else {
+            return Vec::new();
+        };
+        let mut albums = ws.albums();
+        let default = ws.default_album_id();
+        if !ws.has_album(&default) {
+            albums.push((default, crate::DEFAULT_ALBUM_NAME.to_owned()));
+        }
+        albums
+    }
+
+    /// Where a file goes that no folder gives an album, when the user picked `pick`.
+    fn destination(&self, pick: Option<Uuid>) -> DefaultAlbumContext {
+        let context = DefaultAlbumContext {
+            explicit_pick: pick,
+            ..DefaultAlbumContext::default()
+        };
+        match self {
+            Self::Used(ws) => ws.default_albums(&context),
+            Self::New(_) => context,
+        }
+    }
+
+    /// The albums the photo of `asset` is in.
+    fn albums_of(&self, asset: &Uuid) -> Vec<Uuid> {
+        match self {
+            Self::Used(ws) => ws.photo_albums(asset),
+            Self::New(_) => Vec::new(),
+        }
+    }
+}
+
+/// What would become of `file`, as far as its album goes.
+fn filed(file: &FileForecast) -> Option<Filed> {
+    match file {
+        FileForecast::Import { .. } => Some(Filed::Imported),
+        FileForecast::Skip(ImportOutcome::DuplicateSkipped { existing_uuid }) => {
+            existing_uuid.parse().ok().map(Filed::HeldBy)
+        }
+        FileForecast::Skip(ImportOutcome::CopySkipped { of }) => {
+            Some(Filed::CopyOf(of.display().to_string()))
+        }
+        FileForecast::Skip(_) => None,
+    }
 }
 
 /// Run `capsule import --dry-run`.
@@ -340,7 +403,12 @@ pub(crate) fn run(request: Request) -> Result<()> {
         &request.exclusions,
         !request.json,
     )?;
+    let albums = library.albums();
+    let folders = map_folders(request.folders_as_albums, &scan, &request.paths, &albums)?;
     let config = ImportConfig {
+        folders,
+        cull: request.flag,
+        album: library.destination(request.album),
         import_mode: if request.r#move {
             ImportMode::Move
         } else {
@@ -364,12 +432,36 @@ pub(crate) fn run(request: Request) -> Result<()> {
     if tight && plan.counts.to_import > 0 {
         eprintln!("{}", crate::stream_offer_line().yellow());
     }
-    let report = DryRunReport::new(
+    let forecast = foresee(&plan, &source);
+    let folder_albums = config.folders.as_ref().map(|folders| {
+        let id = plan.album.as_ref().map(|album| album.album_id);
+        let name = albums.iter().find(|(held, _)| Some(*held) == id);
+        let loose = AlbumRef {
+            id,
+            name: name
+                .map_or(crate::DEFAULT_ALBUM_NAME, |(_, name)| name)
+                .to_owned(),
+        };
+        let files = forecast
+            .iter()
+            .filter_map(|(path, file)| Some((path.display().to_string(), filed(file)?)));
+        FolderReport::new(
+            folders,
+            &plan,
+            &loose,
+            files,
+            |_| None,
+            |asset| library.albums_of(asset),
+        )
+    });
+    let mut report = DryRunReport::new(
         scan.candidates.len(),
         scan.total_files(),
         &plan.counts,
-        foresee(&plan, &source),
+        forecast,
     );
+    report.folder_albums = folder_albums;
+    report.flag = request.flag;
     tracing::info!(
         would_import = report.would_import,
         duplicates = report.duplicates,
