@@ -1557,6 +1557,59 @@ fn an_excluded_archive_is_not_opened() {
     }
 }
 
+/// A `.tgz` that is named stops the run, and one that is left out does not.
+#[test]
+fn an_excluded_tgz_does_not_stop_the_run() {
+    let dir = TempDir::new().unwrap();
+    let photo = dir.path().join("Google Photos/Trip/a.jpg");
+    write(&photo, b"photo");
+    for name in ["tk.tgz", "tk.tar.gz"] {
+        let archive = dir.path().join(name);
+        write(&archive, b"gzipped");
+        let import = excluding("*.{tgz,tar.gz}", &[photo.clone(), archive.clone()]);
+        assert_eq!(primaries(&import), [&photo]);
+        assert_eq!(import.notes, [(archive, ScanNote::Excluded)]);
+    }
+}
+
+/// A part that is left out stops the run whichever it is, and the error says why it is not there.
+/// A copy of the part that is read makes up for it.
+#[test]
+fn an_excluded_part_stops_the_run_and_the_error_says_so() {
+    let tmp = TempDir::new().unwrap();
+    let part = |suffix: &str| {
+        tmp.path()
+            .join(format!("takeout-20260101T000000Z-{suffix}"))
+    };
+    let roots = [tmp.path().to_path_buf()];
+    let refused = |pattern: &str, number: u32| {
+        let error = TakeoutAdapter::new()
+            .excluding(Exclusions::new(&[pattern]).unwrap())
+            .extract(&roots)
+            .unwrap_err()
+            .to_string();
+        let expected = format!("part {number} of takeout-20260101T000000Z was left out");
+        assert!(error.contains(&expected), "{pattern}: {error}");
+    };
+    for (n, file) in [(1, "a.jpg"), (2, "b.jpg"), (3, "c.jpg")] {
+        zip_part(&part(&format!("00{n}.zip")), &[&photo("2021", file)]);
+    }
+    for n in 1..=3 {
+        refused(&format!("*-00{n}.zip"), n);
+    }
+    // None of the export is read, so nothing is missing from it.
+    assert_eq!(excluding("*.zip", &roots).entries.len(), 0);
+
+    // The same part extracted, and then that left out too.
+    write(&part("002").join("Takeout/Google Photos/x.jpg"), b"x");
+    assert_eq!(excluding("*-002.zip", &roots).entries.len(), 3);
+    refused("*-002*", 2);
+    fs::remove_file(part("002.zip")).unwrap();
+    for pattern in ["*-002", "*-002/"] {
+        refused(pattern, 2);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_to_a_folder_is_reported_and_one_to_a_file_is_imported() {

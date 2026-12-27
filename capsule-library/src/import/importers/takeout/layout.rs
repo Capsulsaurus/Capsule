@@ -48,6 +48,12 @@ impl PartName {
             numbers,
         })
     }
+
+    /// Its number, as [`missing_part`] writes one.
+    pub(super) fn number(&self) -> String {
+        let numbers: Vec<String> = self.numbers.iter().map(u32::to_string).collect();
+        numbers.join("-")
+    }
 }
 
 /// The first number that no part of an export has and a later one shows there must be, as the

@@ -490,6 +490,8 @@ struct ExportWalk {
     parts: BTreeSet<PartName>,
     /// The folders that are named for a part, which was extracted into them.
     extracted: BTreeSet<PartName>,
+    /// The archives and folders of parts that are left out.
+    excluded_parts: BTreeSet<PartName>,
 }
 
 impl ExportWalk {
@@ -518,7 +520,12 @@ impl ExportWalk {
                 }
             };
             if entry.file_type().is_dir() {
-                self.extracted.extend(PartName::parse(entry.path()));
+                let part = PartName::parse(entry.path());
+                if part.is_some() && self.excluder.excludes_folder(entry.path()) {
+                    self.excluded_parts.extend(part);
+                } else {
+                    self.extracted.extend(part);
+                }
             }
             let linked = entry.depth() > 0 && entry.path_is_symlink();
             if linked && entry.path().is_dir() {
@@ -539,7 +546,7 @@ impl ExportWalk {
             let path = entry.into_path();
             let at = real.join(path.strip_prefix(root).unwrap_or(&path));
             if is_zip(&path) && self.excluder.excludes(&path) {
-                self.leave_out(path);
+                self.leave_out_archive(path);
                 continue;
             }
             if is_zip(&path) && self.absorb_found_archive(&path, &at)? {
@@ -555,8 +562,14 @@ impl ExportWalk {
         self.noted.push((path, ScanNote::Excluded));
     }
 
+    fn leave_out_archive(&mut self, path: PathBuf) {
+        self.excluded_parts.extend(PartName::parse(&path));
+        self.leave_out(path);
+    }
+
     /// Refuse an export with a gap in the numbers of its archives, since a missing part takes the
-    /// records of photos in the others with it. A missing last part leaves no gap to see.
+    /// records of photos in the others with it. A missing last part leaves no gap to see. One the
+    /// user left out is known, so any of them is refused, unless a copy of it was read.
     fn refuse_missing_parts(&self) -> Result<(), AdapterError> {
         let mut exports: BTreeMap<&str, BTreeSet<Vec<u32>>> = BTreeMap::new();
         for part in &self.parts {
@@ -566,11 +579,16 @@ impl ExportWalk {
         for (export, mut numbers) in exports {
             let extracted = self.extracted.iter().filter(|part| part.export == export);
             numbers.extend(extracted.map(|part| part.numbers.clone()));
+            let mut excluded = self.excluded_parts.iter();
+            let excluded = excluded
+                .find(|part| part.export == export && !numbers.contains(&part.numbers))
+                .map(PartName::number);
+            let export = format!("takeout-{}", export.to_uppercase());
+            if let Some(part) = excluded {
+                return Err(AdapterError::ExcludedPart { export, part });
+            }
             if let Some(part) = missing_part(&numbers) {
-                return Err(AdapterError::MissingPart {
-                    export: format!("takeout-{}", export.to_uppercase()),
-                    part,
-                });
+                return Err(AdapterError::MissingPart { export, part });
             }
         }
         Ok(())
@@ -581,16 +599,19 @@ impl ExportWalk {
     fn absorb_named_file(&mut self, path: &Path, real: &Path) -> Result<(), AdapterError> {
         let name = file_name_lower(path);
         // The name is already lower case.
-        let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz");
-        if gzipped || name.ends_with(".tar.gz") {
+        let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz")
+            || name.ends_with(".tar.gz");
+        if (gzipped || is_zip(path)) && self.excluder.excludes(path) {
+            self.leave_out_archive(path.to_path_buf());
+            return Ok(());
+        }
+        if gzipped {
             return Err(AdapterError::Archive {
                 archive: path.display().to_string(),
                 reason: "it is a .tgz. Request the export as .zip, or extract it first".to_owned(),
             });
         }
-        if is_zip(path) && self.excluder.excludes(path) {
-            self.leave_out(path.to_path_buf());
-        } else if is_zip(path) {
+        if is_zip(path) {
             let files = list_archive(path)?;
             self.absorb_part(path, real, files);
         } else {

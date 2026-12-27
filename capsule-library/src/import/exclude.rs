@@ -1,6 +1,6 @@
 //! What `capsule import --exclude` leaves out (SSoT: import/pipeline § Scan & Extract).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use thiserror::Error;
@@ -18,10 +18,10 @@ pub struct BadPattern {
 /// The patterns of the files an import is told to leave out. The default leaves nothing out.
 ///
 /// A pattern without a `/` is matched with the name of every file and folder, and of each source
-/// itself. One with a `/` is matched with the path below the source, or, where the pattern is an
-/// absolute path, with the whole path. `*` stops at a `/` and `**` does not. A folder that matches
-/// is left out with all it holds, and a `/` at the end matches folders only. The case of ASCII
-/// letters makes no difference, because cameras write `.MOV` where a user types `.mov`.
+/// itself. One with a `/`, also `./*.mov`, is matched with the path below the source, or, where the
+/// pattern is an absolute path, with the whole path. `*` stops at a `/` and `**` does not. A folder
+/// that matches is left out with all it holds, and a `/` at the end matches folders only. The case
+/// of ASCII letters makes no difference, because cameras write `.MOV` where a user types `.mov`.
 #[derive(Debug, Clone, Default)]
 pub struct Exclusions {
     /// Matched with the path below the source, the source's own name in front.
@@ -47,17 +47,23 @@ impl Exclusions {
                 pattern: given.to_owned(),
                 reason,
             };
-            let pattern = given.strip_prefix("./").unwrap_or(given);
-            let (pattern, folders_only) = match pattern.strip_suffix('/') {
+            let (pattern, folders_only) = match given.strip_suffix('/') {
                 Some(folder) => (folder, true),
-                None => (pattern, false),
+                None => (given, false),
             };
-            if pattern.is_empty() {
+            // `./*.mov` is the path of a file right in the source, not a name.
+            let is_path = pattern.contains('/');
+            let mut pattern = pattern;
+            while let Some(rest) = pattern.strip_prefix("./") {
+                pattern = rest.trim_start_matches('/');
+            }
+            if pattern.is_empty() || pattern == "." {
                 return Err(bad("it names nothing".to_owned()));
             }
             let (set, pattern) = if Path::new(pattern).is_absolute() {
-                (&mut whole, pattern.to_owned())
-            } else if pattern.contains('/') {
+                let resolved = without_parents(Path::new(pattern));
+                (&mut whole, resolved.to_string_lossy().into_owned())
+            } else if is_path {
                 (&mut below, pattern.to_owned())
             } else {
                 (&mut names, format!("**/{pattern}"))
@@ -112,6 +118,12 @@ pub(crate) struct Excluder {
 }
 
 impl Excluder {
+    /// Whether the folder at `path` is left out with all it holds.
+    pub(crate) fn excludes_folder(&self, path: &Path) -> bool {
+        // A pattern for folders only matches what is in one, whatever its name.
+        self.excludes(path) || self.excludes(&path.join("_"))
+    }
+
     /// Whether the file at `path` is left out. Every source that holds it is asked, so the answer
     /// is the same whichever of two overlapping sources led to it.
     pub(crate) fn excludes(&self, path: &Path) -> bool {
@@ -136,7 +148,29 @@ impl Excluder {
 }
 
 fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    without_parents(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// `path`, which is absolute, with each `..` resolved as the file system does: the parent of a link
+/// to a folder is the one its target is in. Other links stay as they are written.
+fn without_parents(path: &Path) -> PathBuf {
+    if !path.components().any(|part| part == Component::ParentDir) {
+        return path.to_path_buf();
+    }
+    let mut resolved = PathBuf::new();
+    for part in path.components() {
+        if part != Component::ParentDir {
+            resolved.push(part);
+            continue;
+        }
+        if resolved.is_symlink()
+            && let Ok(target) = std::fs::canonicalize(&resolved)
+        {
+            resolved = target;
+        }
+        resolved.pop();
+    }
+    resolved
 }
 
 #[cfg(test)]
