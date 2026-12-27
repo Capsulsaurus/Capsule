@@ -16,8 +16,8 @@ use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, ImportConfig, ImportOutcome, ImportProgressEvent,
-    ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata,
-    plan, scan_paths as scan_files,
+    ImportRecords, KnownSources, ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter,
+    execute_with_source_metadata, plan, scan_paths as scan_files,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -77,6 +77,7 @@ pub mod i18n;
 pub mod import_report;
 pub mod import_run;
 pub mod import_stream;
+mod imports;
 pub mod info;
 pub mod integrity;
 mod library;
@@ -632,6 +633,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             album,
             r#move,
             force,
+            skip_unchanged,
             passphrase_stdin,
             push,
             staged,
@@ -686,6 +688,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                     ImportMode::Copy
                 },
                 force_reimport_duplicates: force,
+                known: if skip_unchanged {
+                    ImportRecords::of(ws.root())
+                        .known_sources()
+                        .map_err(|e| eyre!("Reading the record of earlier imports failed: {e}"))?
+                } else {
+                    KnownSources::default()
+                },
                 // A pick, or else the album the owner chose, or else the derived one, bound here so
                 // that the plan records the rule that fired.
                 album: ws.default_albums(&DefaultAlbumContext {
@@ -730,7 +739,16 @@ async fn dispatch(command: Commands) -> Result<()> {
             if plan_result.counts.to_import == 0 && !r#move {
                 // Nothing executes, so the plan's own skips are the run's outcomes: a source
                 // that could not be read is reported, never an empty success.
-                let skipped = import_report::skipped_by_plan(&plan_result);
+                // It goes through the executor all the same, which records the run.
+                let skipped = execute_with_source_metadata(
+                    &plan_result,
+                    &mut ws,
+                    &config,
+                    &source_metadata,
+                    |_| {},
+                    &CancellationToken::new(),
+                )
+                .map_err(|e| eyre!("The import failed: {e}"))?;
                 let report = import_report::ImportReport::new(candidates, files, counts, &skipped);
                 if json {
                     return finish(json, &report, |_| ());
@@ -832,6 +850,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
             imported?;
         }
+
+        Commands::Imports { command } => imports::run(command)?,
 
         // ── Camera ────────────────────────────────────────────────────────
         Commands::Camera { command } => camera_command(command)?,

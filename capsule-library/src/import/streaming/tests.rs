@@ -192,7 +192,8 @@ fn an_original_is_listed_before_its_import_commits() {
     let mut ws = signed_workspace(lib.path());
     let album = ws.default_album_id();
     let gone = src.path().join("gone.jpg");
-    let mut import = |path: &Path| ws.import_asset_streaming(album, path, false, None, None);
+    let mut import =
+        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, false, None, None);
     assert!(import(&gone).is_err());
     let imported = import(&sources[0]).unwrap();
     let list = crate::library::paths::streaming_dir(lib.path());
@@ -872,4 +873,104 @@ fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
             assert_eq!(*copy, (&StreamedState::CopySkipped, Some(ids[0])));
         }
     }
+}
+
+/// The record does not depend on the drive mode: imported, a second copy, and a paused run.
+#[test]
+fn a_streamed_run_is_recorded_like_any_other() {
+    use crate::import::record::{ImportRecords, RecordedOutcome, RunState};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 1);
+    fs::create_dir(src.path().join("again")).unwrap();
+    fs::copy(&sources[0], src.path().join("again/copy.jpg")).unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let index = SourceMetadataIndex::empty();
+    stream_with(&index, src.path(), &mut ws);
+
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let config = ImportConfig::default();
+    let plan = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let verifier = MockVerifier {
+        durable: true,
+        receipt: true,
+    };
+    let options = StreamingOptions {
+        config: &config,
+        source: &index,
+        uploader: &OkUploader,
+        verifier: &verifier,
+        headroom_margin: 0,
+        cancel: &cancel,
+    };
+    execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    let records = ImportRecords::of(lib.path());
+    let runs = records.run_ids().unwrap();
+    let first = records.run(runs[0]).unwrap();
+    assert_eq!(first.state, RunState::Completed);
+    assert_eq!(first.counts()[&RecordedOutcome::Imported], 1);
+    assert_eq!(first.counts()[&RecordedOutcome::Duplicate], 1);
+    let asset = ws.asset_ids()[0];
+    assert!(first.files.iter().all(|f| f.asset_id == Some(asset)));
+    assert_eq!(records.run(runs[1]).unwrap().state, RunState::Stopped);
+}
+
+/// Rule J2 in the streaming window: a file whose line cannot be written is not imported and is
+/// reported as failed, a move keeps its source, and the file after it goes on.
+#[test]
+fn a_streamed_file_that_cannot_be_recorded_is_not_imported() {
+    use crate::import::record::tests::fail_write_after;
+    use crate::import::record::{ImportRecords, RecordedOutcome};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 2);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig {
+        import_mode: ImportMode::Move,
+        ..Default::default()
+    };
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let plan = plan(&scanned, ws.db(), &config).unwrap();
+    let options = StreamingOptions {
+        config: &config,
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+
+    // The first line of the first file.
+    fail_write_after(0);
+    let report = execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    let [unrecorded, imported] = &report.outcomes[..] else {
+        panic!("{:?}", report.outcomes);
+    };
+    assert!(
+        matches!(unrecorded.state, StreamedState::ImportFailed(_)),
+        "{unrecorded:?}"
+    );
+    assert_eq!(unrecorded.asset_id, None);
+    assert!(unrecorded.source_path.exists(), "the source is kept");
+    assert_eq!(imported.state, StreamedState::Released);
+    assert_eq!(ws.asset_ids(), [imported.asset_id.unwrap()]);
+
+    let records = ImportRecords::of(lib.path());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.damaged_lines, 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Failed], 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Imported], 1);
 }

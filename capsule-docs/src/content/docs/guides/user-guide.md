@@ -47,6 +47,12 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   another program wrote into a JPEG, a TIFF or most RAW files become the photo's own. What could not be taken
   is counted, and named with `--json` as `not_taken`. A file whose data of this kind (XMP) was not read, such as a
   PNG or a HEIC, is counted apart. `.xmp` files beside a photo are not read.
+- `capsule imports find <file> --library ./photos` says which photo a file became, and
+  `capsule imports paths <asset id>` every place a photo was imported from, so its old folder is not lost.
+  `capsule imports list` lists the imports, those that were interrupted included. This record stays in
+  the library on this computer. It is not uploaded, and `capsule backup` leaves it out.
+- To import a large folder again faster, add `--skip-unchanged`. A file whose size and modification time
+  are as they were is then not read. If its content changed all the same, the change is not noticed.
 - `capsule push` uploads the library. Uploads resume where they stopped, so re-running `push` is
   always safe. After each asset, `push` asks the server to confirm it durably holds every blob and
   keeps the server's signed custody receipts in the library. A failed asset is reported and the run

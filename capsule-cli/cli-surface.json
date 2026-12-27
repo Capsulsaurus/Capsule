@@ -4131,6 +4131,15 @@
           "takes_value": false
         },
         {
+          "help": "Do not read a file again that an earlier import read, if its size and modification time are the same. A re-run is then much faster, but a file whose content changed while both stayed the same is reported as a duplicate and not imported",
+          "id": "skip_unchanged",
+          "long": "skip-unchanged",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
           "help": "Read the library passphrase from stdin instead of prompting, so imports work in scripts and CI where there is no terminal",
           "id": "passphrase_stdin",
           "long": "passphrase-stdin",
@@ -4189,6 +4198,190 @@
         }
       ],
       "name": "import"
+    },
+    {
+      "about": "See what earlier imports did: which file became which photo. Asks no server",
+      "name": "imports",
+      "subcommands": [
+        {
+          "about": "Find the asset a source file became, in every run that came to it",
+          "args": [
+            {
+              "help": "Where the file was when it was imported. Repeatable",
+              "id": "paths",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Find the asset a source file became, in every run that came to it.\n\nThe path is compared as it was recorded: absolute, and with no link followed. The file need not be there any more.",
+          "name": "find"
+        },
+        {
+          "about": "List the import runs, oldest first, with how many files had each outcome",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Find every source file that had the bytes of an asset, duplicates included",
+          "args": [
+            {
+              "help": "The asset. Repeatable",
+              "id": "assets",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "paths"
+        },
+        {
+          "about": "Show one run and every file it came to",
+          "args": [
+            {
+              "help": "The run, as `capsule imports list` names it",
+              "id": "run",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "RUN_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "show"
+        }
+      ]
     },
     {
       "about": "Add or remove a label on an asset, a region of one, a stack or an album",

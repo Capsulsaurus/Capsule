@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat, archive_of};
 use crate::import::progress::ImportOutcome;
+use crate::import::record::{KnownSources, SeenSource};
 use crate::library::{LibraryError, available_bytes};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -46,6 +47,10 @@ pub struct ImportConfig {
     /// ([`ImportActionPlan::confirm_upload_policy`]) and the streaming executor
     /// refuses it by construction.
     pub upload_policy: UploadPolicy,
+    /// Files whose hash is taken from the [record](crate::import::ImportRecords) of an earlier run
+    /// instead of being read, while their size and modification time are the same. Empty by default,
+    /// because bytes that changed while both stayed the same would be reported as held.
+    pub known: KnownSources,
 }
 
 impl Default for ImportConfig {
@@ -55,6 +60,7 @@ impl Default for ImportConfig {
             album: DefaultAlbumContext::default(),
             force_reimport_duplicates: false,
             upload_policy: UploadPolicy::Full,
+            known: KnownSources::default(),
         }
     }
 }
@@ -201,6 +207,8 @@ pub struct ImportActionPlan {
     /// The files the source read reports without importing, carried from
     /// [`ScanResult::notes`] so every executor and every plan-only report names them.
     pub notes: Vec<(PathBuf, ScanNote)>,
+    /// What the plan saw of each file it looked at, for the record of the run.
+    pub seen: HashMap<PathBuf, SeenSource>,
     /// The free-space probe's streaming recommendation, attached **at confirmation** by
     /// [`attach_streaming_recommendation`](Self::attach_streaming_recommendation) — never by the
     /// pure planner (the probe is I/O). `None` until attached; `Some(true)` means the library
@@ -219,6 +227,11 @@ pub struct ImportActionPlan {
 }
 
 impl ImportActionPlan {
+    /// What the plan saw of `path`.
+    pub(crate) fn seen(&self, path: &Path) -> SeenSource {
+        self.seen.get(path).copied().unwrap_or_default()
+    }
+
     /// Per-`Import`-candidate source-byte sizes, largest first — the input to the streaming
     /// minimum-headroom check (the largest single asset must fully materialize locally). Skip
     /// decisions contribute nothing.
@@ -319,8 +332,13 @@ pub fn plan(
     ordered.sort_by_cached_key(|c| import_priority(c));
 
     let mut planned = PlannedFiles::new();
+    let mut seen = HashMap::new();
+    for (path, _) in &scan.notes {
+        let stat = SourceStat::of(path).ok();
+        seen.insert(path.clone(), SeenSource { stat, hash: None });
+    }
     for candidate in ordered {
-        let decision = decide(candidate, db, config, &mut planned)?;
+        let decision = decide(candidate, db, config, &mut planned, &mut seen)?;
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
@@ -339,6 +357,7 @@ pub fn plan(
         actions,
         counts,
         notes: scan.notes.clone(),
+        seen,
         streaming_recommended: None,
         album,
     })
@@ -411,11 +430,27 @@ fn decide(
     db: &DatabaseDriver,
     config: &ImportConfig,
     planned: &mut PlannedFiles,
+    seen: &mut HashMap<PathBuf, SeenSource>,
 ) -> Result<ImportDecision, Box<dyn std::error::Error + Send + Sync>> {
     let primary_path = candidate.primary_path();
     let mut hashed = Vec::new();
     for (path, role) in &candidate.members {
-        match hash_file(path) {
+        // Before the bytes are read, so that a change after it shows.
+        let stat = SourceStat::of(path).ok();
+        let hash = if let Some(known) = config.known.hash_of(path, stat) {
+            tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
+            Ok(known)
+        } else {
+            hash_file(path)
+        };
+        seen.insert(
+            path.clone(),
+            SeenSource {
+                stat,
+                hash: hash.as_ref().ok().copied(),
+            },
+        );
+        match hash {
             Ok(hash) => hashed.push((path, *role, hash)),
             Err(e) if path == primary_path => {
                 return Ok(ImportDecision::SkipError(format!(

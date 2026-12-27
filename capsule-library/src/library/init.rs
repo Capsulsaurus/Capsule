@@ -27,6 +27,7 @@ const SKELETON_DIRS: &[&str] = &[
     "index/transcodes/h264",
     "index/transcodes/live",
     ".library",
+    ".library/imports",
     ".library/migrations",
     ".library/trash",
 ];

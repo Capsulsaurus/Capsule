@@ -933,8 +933,9 @@ impl Workspace {
         self.import_asset_as(Uuid::now_v7(), album_id, src, opts)
     }
 
-    /// The same under an id that was minted already, and that nothing has.
-    fn import_asset_as(
+    /// [`import_asset_with`](Self::import_asset_with) under an id that was minted already, and that
+    /// nothing has: an import that records the file first needs the id before it starts.
+    pub(crate) fn import_asset_as(
         &mut self,
         asset_id: Uuid,
         album_id: Uuid,
@@ -1480,12 +1481,15 @@ impl Workspace {
     /// not a hard-wired `None` because the enrichment is written *inside the signed sidecar*:
     /// dropping it here would make a streamed Takeout import silently lossier than a bulk one,
     /// and the difference would be unrecoverable without re-importing.
+    ///
+    /// `asset_id` is a fresh id the caller minted, because it records the file under it first.
     #[tracing::instrument(
         skip_all,
         fields(album_id = %album_id, src = %src.display(), move_source, enriched = enrichment.is_some())
     )]
     pub fn import_asset_streaming(
         &mut self,
+        asset_id: Uuid,
         album_id: Uuid,
         src: &Path,
         move_source: bool,
@@ -1500,7 +1504,6 @@ impl Workspace {
         };
         // Listed before the import commits: a process killed right after that has listed what the
         // next run is to release. An entry whose import never commits leaves the list then.
-        let asset_id = Uuid::now_v7();
         self.list_streamed(&asset_id)?;
         let imported = self.import_asset_as(asset_id, album_id, src, &opts)?;
         Ok(StreamedImport {

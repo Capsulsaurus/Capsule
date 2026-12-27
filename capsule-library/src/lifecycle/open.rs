@@ -878,6 +878,7 @@ impl Workspace {
         ws.reconcile_index();
         ws.reconcile_locations();
         ws.reconcile_search();
+        crate::import::record::settle(root, |id| ws.assets.get(id).map(|a| a.sidecar.hash));
         tracing::info!(
             user_id = %user_id,
             albums = ws.albums.len(),

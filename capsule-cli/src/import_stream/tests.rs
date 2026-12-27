@@ -15,6 +15,7 @@ fn the_report_names_what_was_not_taken_and_a_second_copy() {
             "/src/b/1.jpg".into(),
             ScanNote::CopyOf("/src/a/1.jpg".into()),
         )],
+        seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
     };
@@ -116,6 +117,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
+        seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
     };

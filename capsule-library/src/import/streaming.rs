@@ -32,6 +32,8 @@ use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{Held, HeldAssets, RunCopies};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
+use crate::import::progress::ImportOutcome;
+use crate::import::record::{RunRecorder, RunState};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{StreamedImport, Workspace};
 
@@ -351,6 +353,12 @@ where
     }
 
     // ── The window ──────────────────────────────────────────────────────────────
+    let mut record = RunRecorder::start(workspace.root(), config.import_mode).map_err(|e| {
+        StreamingError::Import(format!("cannot start the record of this import: {e}"))
+    })?;
+    for (path, note) in &plan.notes {
+        record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
+    }
     let mut report = StreamingReport::default();
     let mut copies = RunCopies::new(plan, opts.source);
     for (candidate, decision) in &plan.actions {
@@ -361,17 +369,24 @@ where
             });
             break;
         }
+        for (path, outcome) in decision.settled_outcomes(candidate) {
+            record.skipped(&path, plan.seen(&path), &outcome);
+        }
         if !decision.imports() && !decision.awaits_earlier_file() {
             report.outcomes.extend(skipped(candidate, decision));
             continue;
         }
         let flow = stream_candidate(
             workspace,
-            album_id,
-            candidate,
-            decision,
+            Step {
+                plan,
+                album_id,
+                candidate,
+                decision,
+                copies: &mut copies,
+                record: &mut record,
+            },
             &opts,
-            &mut copies,
             &on_event,
         )?;
         match flow {
@@ -387,6 +402,11 @@ where
         }
     }
 
+    record.end(if report.is_halted() {
+        RunState::Stopped
+    } else {
+        RunState::Completed
+    });
     tracing::info!(
         released = report.released_count(),
         retained = report.retained_count(),
@@ -423,23 +443,38 @@ enum CandidateFlow {
     Halt(StreamHalt, Vec<StreamedOutcome>),
 }
 
+/// One candidate's step, and what it needs of the run it is in.
+struct Step<'r, 'p> {
+    plan: &'p ImportActionPlan,
+    album_id: Uuid,
+    candidate: &'p ImportCandidate,
+    decision: &'p ImportDecision,
+    copies: &'r mut RunCopies<'p>,
+    record: &'r mut RunRecorder,
+}
+
 /// Import → upload → verify → release each member of `candidate` in turn. A multi-file candidate
 /// (RAW+JPEG, Live Photo) mints one stack id and hides its non-primary members, exactly as the
 /// bulk executor does; the stack row is persisted once its members exist in the index — released
 /// originals keep their queryable asset rows, so grouping survives release.
 fn stream_candidate<U, V>(
     workspace: &mut Workspace,
-    album_id: Uuid,
-    candidate: &ImportCandidate,
-    decision: &ImportDecision,
+    step: Step<'_, '_>,
     opts: &StreamingOptions<'_, U, V>,
-    copies: &mut RunCopies<'_>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
 where
     U: AssetUploader,
     V: StorageVerifier,
 {
+    let Step {
+        plan,
+        album_id,
+        candidate,
+        decision,
+        copies,
+        record,
+    } = step;
     let StreamingOptions {
         config,
         uploader,
@@ -458,6 +493,10 @@ where
         match held.find(workspace, copies, decision, path) {
             Held::Library => continue,
             Held::Run(asset_id) => {
+                let outcome = ImportOutcome::DuplicateSkipped {
+                    existing_uuid: asset_id.to_string(),
+                };
+                record.skipped(path, plan.seen(path), &outcome);
                 outcomes.push(StreamedOutcome {
                     asset_id: Some(asset_id),
                     source_path: path.clone(),
@@ -475,7 +514,20 @@ where
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
         let enrichment = crate::import::executor::member_enrichment(copies, path);
+        // Recorded first, under the id the asset gets, so a kill at any point can be settled.
+        let asset_id = Uuid::now_v7();
+        if let Err(e) = record.importing(path, asset_id) {
+            tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
+            outcomes.push(StreamedOutcome {
+                asset_id: None,
+                source_path: path.clone(),
+                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
+                left_out: Vec::new(),
+            });
+            continue;
+        }
         let imported = match workspace.import_asset_streaming(
+            asset_id,
             album_id,
             path,
             move_source,
@@ -484,6 +536,7 @@ where
         ) {
             Ok(i) => i,
             Err(e) => {
+                record.failed(asset_id, e.to_string());
                 outcomes.push(StreamedOutcome {
                     asset_id: None,
                     source_path: path.clone(),
@@ -493,6 +546,7 @@ where
                 continue;
             }
         };
+        record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
         on_event(StreamingEvent::Imported {
             asset_id: imported.asset_id,
             source: path.clone(),

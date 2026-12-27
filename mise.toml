@@ -202,7 +202,7 @@ run = [
 ]
 
 # nextest: cross-binary parallel scheduling + process-per-test isolation. The workspace
-# (default features) runs first, then the media code of the app build, then capsule-sdk's `ffi`
+# (default features) runs first, then the media and derivative code of the app build, then capsule-sdk's `ffi`
 # surface (the `capsule_sdk` uniffi namespace; capsule-core exports none) and its `http3` one. The workspace run includes `capsule-e2e`, the bounded E2E cases over the
 # real SDK, library and server composition root (no container, no env gate; issue #409).
 # nextest does not run doctests, so the last step runs them with `cargo test --doc` for
@@ -215,6 +215,8 @@ run = [
   # The media code of the app build, which `--workspace` never tests: capsule-cli turns
   # `media-linked-codecs` on for it, and the two builds make different previews.
   "cargo nextest run --locked -p capsule-core --lib media::",
+  # The same for what the library stores and uploads: AVIF here, the JXL master in `--workspace`.
+  "cargo nextest run --locked -p capsule-library --lib lifecycle::derivatives lifecycle::upload",
   "cargo nextest run --locked -p capsule-sdk --features ffi",
   "cargo nextest run --locked -p capsule-sdk --features http3",
   "cargo test --locked --doc -p capsule-i18n",
