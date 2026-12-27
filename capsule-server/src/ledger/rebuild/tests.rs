@@ -2494,46 +2494,56 @@ async fn a_record_that_an_accepted_op_follows_stays_whoever_signed_it() {
 }
 
 /// U5: after a confirmed purge, an unsigned checkpoint that no directory vouches for decides nothing
-/// and is left out. What it stands for stays referenced, as it does for a photo that was not purged.
+/// and is left out. What it stands for stays referenced, as it does for a photo that was not purged,
+/// but for an edit that has its own unsigned entry and that nobody vouches for either.
 #[tokio::test]
 async fn an_unvouched_checkpoint_after_a_purge_is_left_out_and_not_its_run() {
-    let server = Server::new();
-    let alice = owner("alice");
-    let id = server.publish(&alice, "purged", false).await;
-    server.delete(&alice, &id, false, None).await;
-    let purge_seq = server.append(&alice, purge_entry(&id)).await;
-    let purged = server.index.purge(&id, retention()).await;
-    purged.expect("the index purges");
-    server.append(&alice, purged_entry(&id, purge_seq)).await;
-    server.sign(&alice).await;
-    let live = server.index.read(&id).await.expect("read").expect("a row");
-    let delete = live.chain_head.expect("a head");
+    for (has_entry, is_vouched) in [(false, true), (true, true), (true, false)] {
+        let case = format!("entry of its own: {has_entry}, vouched for: {is_vouched}");
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "purged", false).await;
+        server.delete(&alice, &id, false, None).await;
+        let purge_seq = server.append(&alice, purge_entry(&id)).await;
+        let purged = server.index.purge(&id, retention()).await;
+        purged.expect("the index purges");
+        server.append(&alice, purged_entry(&id, purge_seq)).await;
+        server.sign(&alice).await;
+        let live = server.index.read(&id).await.expect("read").expect("a row");
+        let delete = live.chain_head.expect("a head");
 
-    let metadata = server.store(b"edited metadata").await;
-    let edit = edit_record(&id, delete, &metadata);
-    let stands_for = server.store(&edit).await;
-    let stranger = HybridSigningKey::from_seed64(&[4; 64]);
-    let edit = hash_bytes(&edit);
-    let checkpoint = later_record(&id, edit, &metadata, &stranger, |core| {
-        core.action = Action::MetadataUpdate;
-        core.checkpoint = Some(Checkpoint {
-            after: delete,
-            replaced: vec![edit],
+        let metadata = server.store(b"edited metadata").await;
+        let stranger = HybridSigningKey::from_seed64(&[4; 64]);
+        let signer = if is_vouched { &device_key() } else { &stranger };
+        let edit = later_record(&id, delete, &metadata, signer, |core| {
+            core.action = Action::MetadataUpdate;
         });
-    });
-    let left_out = server.store(&checkpoint).await;
-    let entry = edit_entry(&id, &checkpoint, Some(9));
-    server.append(&alice, entry).await;
+        let stands_for = server.store(&edit).await;
+        if has_entry {
+            server.append(&alice, edit_entry(&id, &edit, Some(9))).await;
+        }
+        let edit = hash_bytes(&edit);
+        let checkpoint = later_record(&id, edit, &metadata, &stranger, |core| {
+            core.action = Action::MetadataUpdate;
+            core.checkpoint = Some(Checkpoint {
+                after: delete,
+                replaced: vec![edit],
+            });
+        });
+        let left_out = server.store(&checkpoint).await;
+        let entry = edit_entry(&id, &checkpoint, Some(10));
+        server.append(&alice, entry).await;
 
-    let index = Arc::new(InMemoryAssetIndex::new());
-    let context = server.rebuild_into(index.clone());
-    rebuild(&context, Mode::Apply).await.expect("a pass");
-    let rebuilt = index.read(&id).await.expect("read").expect("a row");
-    assert_eq!(rebuilt.state, AssetState::Tombstoned);
-    assert_eq!(rebuilt.chain_head, live.chain_head);
-    let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
-    assert!(holds(&stands_for), "{rebuilt:#?}");
-    assert!(!holds(&left_out), "{rebuilt:#?}");
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let context = server.rebuild_into(index.clone());
+        rebuild(&context, Mode::Apply).await.expect("a pass");
+        let rebuilt = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(rebuilt.state, AssetState::Tombstoned, "{case}");
+        assert_eq!(rebuilt.chain_head, live.chain_head, "{case}");
+        let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
+        assert_eq!(holds(&stands_for), is_vouched, "{case}: {rebuilt:#?}");
+        assert!(!holds(&left_out), "{case}: {rebuilt:#?}");
+    }
 }
 
 /// #1792: what the ledger says an asset dropped is remembered again, so a link that a database backup
