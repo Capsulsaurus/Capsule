@@ -222,6 +222,7 @@ impl Compiler<'_> {
             Atom::Is(state) => match state {
                 State::Favorite => Predicate::Term(Term::Rating(NumberMatch::Eq(5))),
                 State::Pick => Predicate::Term(Term::Cull(Is::Is(CullFlag::Pick))),
+                State::Neutral => Predicate::Term(Term::Cull(Is::Is(CullFlag::Neutral))),
                 State::Reject => Predicate::Term(Term::Cull(Is::Is(CullFlag::Reject))),
                 State::Raw => Predicate::Term(Term::ContentType(OneOf::Eq(RAW.to_owned()))),
                 State::Photo => kind(OneOf::Eq(MediaKind::Photo)),

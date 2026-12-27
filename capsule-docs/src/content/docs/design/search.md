@@ -181,7 +181,7 @@ phrase    = '"' { char | '\"' | '\\' } '"'
 | `near:place`                                                                 | in or near a named place                  | `gps near` or `gps within`                |
 | `has:location`, `caption`, `label`, `video`                                  | has one; `video` includes a Live Photo    | `exists` or kind terms                    |
 | `is:favorite`                                                                | rating 5; there is no separate flag       | `rating eq 5`                             |
-| `is:pick`, `reject`, `raw`, `photo`, `video`, `live`, `screenshot`, `hidden` | that state or kind                        | the matching term                         |
+| `is:pick`, `neutral`, `reject`, `raw`, `photo`, `video`, `live`, `screenshot`, `hidden` | that state or kind; `neutral` has no flag | the matching term                         |
 | `rating:>=4`, `iso:>3200`                                                    | a numeric comparison                      | numeric term                              |
 | `-x`                                                                         | not x                                     | `Not`                                     |
 
