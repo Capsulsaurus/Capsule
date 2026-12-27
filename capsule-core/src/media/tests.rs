@@ -933,8 +933,8 @@ fn a_truncated_avif_is_a_decode_error_rather_than_a_deferral() {
 
 /// Encode a frame as AVIF through gamut's AV1 encoder, optionally embedding `metadata`'s EXIF.
 ///
-/// The decode tests need an AVIF source and the suite commits no binary fixtures, so the
-/// encoder every `media` build links supplies one. Quality 90 for the same reason as
+/// The decode tests need an AVIF source and the suite commits no binary fixtures, so upstream's
+/// encoder supplies one. Quality 90 for the same reason as
 /// [`jpeg_bytes`].
 fn avif_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
     let embed = if metadata.is_some() {
@@ -4885,18 +4885,18 @@ fn textured(width: u32, height: u32) -> RgbaImage {
 fn each_derivative_is_its_golden() {
     let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
         (2, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
-            6_604,
-            "ab60d60d911d392628f576cbe50c022a6f48fb4c950f2e6ed56fe974920718be",
+            14_936,
+            "1547051d3f77b21792844bb545d83c1ea6fb1d827bce98fab6d00186dd8e9d0f",
             0,
         ),
         (2, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
-            154_315,
-            "53e28c279f4fe1ee5d50da51f126036b4b5c3c6f5c7abab1e7a2b7d87d4c13df",
+            273_038,
+            "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
             0,
         ),
         (2, DerivativeTier::Preview, DerivativeFormat::Avif, 2) => (
-            15_682,
-            "76c696e761a35356adce27672de88fcd1a30532be39f12f529dae8d1f1ab00b9",
+            32_604,
+            "3e4eff549f5ea503265215143de336124b3a935c40ffb1da4135b28602f883af",
             0,
         ),
         (2, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),

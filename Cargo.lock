@@ -741,6 +741,8 @@ dependencies = [
  "ciborium",
  "ed25519-dalek",
  "flate2",
+ "gamut-avif 1.1.0",
+ "gamut-core 2.0.1",
  "gamut-xmp",
  "geocoordinates",
  "getrandom 0.2.17",
@@ -2355,13 +2357,38 @@ dependencies = [
 
 [[package]]
 name = "gamut-av1"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7281f68cb437b34726d4eb788c7a9fab10724c166c4ae5cfda6ff65f7155ae94"
+dependencies = [
+ "gamut-bitstream 0.2.4",
+ "gamut-color 2.0.0",
+ "gamut-core 2.0.1",
+ "gamut-dsp 2.0.1",
+]
+
+[[package]]
+name = "gamut-av1"
 version = "0.6.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-color",
- "gamut-core",
- "gamut-dsp",
+ "gamut-bitstream 0.3.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
+]
+
+[[package]]
+name = "gamut-avif"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a6df2615bd17e126f3a0b6716430206b97fcf2f9fa0acc2725a5052e9e06b09"
+dependencies = [
+ "gamut-av1 0.4.1",
+ "gamut-codec-abi 0.1.2",
+ "gamut-color 2.0.0",
+ "gamut-core 2.0.1",
+ "gamut-isobmff 2.0.1",
 ]
 
 [[package]]
@@ -2369,13 +2396,22 @@ name = "gamut-avif"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-av1",
- "gamut-bitstream",
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
+ "gamut-av1 0.6.0",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-heif",
- "gamut-isobmff",
+ "gamut-isobmff 4.0.0",
+]
+
+[[package]]
+name = "gamut-bitstream"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2f630fb25f1d4292631fa1bf15f2d4fcdb016941d223556972be54e9043155b"
+dependencies = [
+ "gamut-core 3.0.0",
 ]
 
 [[package]]
@@ -2383,8 +2419,14 @@ name = "gamut-bitstream"
 version = "0.3.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
 ]
+
+[[package]]
+name = "gamut-codec-abi"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efd2f0f074ab730775866cc333fe8cac97962db0c6b6b19f491f8b58c39d77ee"
 
 [[package]]
 name = "gamut-codec-abi"
@@ -2393,11 +2435,38 @@ source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03
 
 [[package]]
 name = "gamut-color"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fde55ae76aee646990fd4f353574fbcfaf9f37a5f3e54ba0907c7d384936e56a"
+dependencies = [
+ "gamut-core 2.0.1",
+]
+
+[[package]]
+name = "gamut-color"
 version = "4.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
- "gamut-dsp",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
+]
+
+[[package]]
+name = "gamut-core"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b17c79c8672b675d538dceffda1dd5d00ba279cbcca4f75c7b4fa847741d5d31"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "gamut-core"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0c77286f49dd3b255466f13fc8aba931e0116288270ec7ba777012dc8a3c8a6"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2413,7 +2482,7 @@ name = "gamut-deflate"
 version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "miniz_oxide 0.9.1",
 ]
 
@@ -2422,9 +2491,9 @@ name = "gamut-dng"
 version = "2.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-color",
- "gamut-core",
+ "gamut-bitstream 0.3.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-deflate",
  "gamut-exif",
  "gamut-ifd",
@@ -2432,6 +2501,12 @@ dependencies = [
  "gamut-jxl",
  "md-5",
 ]
+
+[[package]]
+name = "gamut-dsp"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8292008df9a7007fd330a410a98feae1706bd7c45b44f2f5b5aa3a6725f19772"
 
 [[package]]
 name = "gamut-dsp"
@@ -2443,7 +2518,7 @@ name = "gamut-exif"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "thiserror 2.0.21",
 ]
@@ -2453,12 +2528,12 @@ name = "gamut-heic"
 version = "0.3.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-heif",
- "gamut-isobmff",
+ "gamut-isobmff 4.0.0",
 ]
 
 [[package]]
@@ -2466,11 +2541,11 @@ name = "gamut-heif"
 version = "0.1.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
- "gamut-dsp",
- "gamut-isobmff",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
+ "gamut-isobmff 4.0.0",
 ]
 
 [[package]]
@@ -2478,8 +2553,8 @@ name = "gamut-icc"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-color",
- "gamut-core",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "md-5",
  "thiserror 2.0.21",
 ]
@@ -2489,7 +2564,7 @@ name = "gamut-ifd"
 version = "4.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
@@ -2497,9 +2572,18 @@ name = "gamut-iptc"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-xmp",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "gamut-isobmff"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57d60a05bc5adea2f820e285b0b85dc3e2e66a45c42e10f552415f53bf85060d"
+dependencies = [
+ "gamut-core 2.0.1",
 ]
 
 [[package]]
@@ -2507,7 +2591,7 @@ name = "gamut-isobmff"
 version = "4.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
@@ -2515,11 +2599,11 @@ name = "gamut-jpeg"
 version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
- "gamut-dsp",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
 ]
 
 [[package]]
@@ -2528,9 +2612,9 @@ version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
  "brotli-decompressor",
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-jxl-sys",
  "jxl",
 ]
@@ -2549,7 +2633,7 @@ name = "gamut-metadata"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-exif",
  "gamut-icc",
  "gamut-iptc",
@@ -2563,8 +2647,8 @@ version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
  "crc32fast",
- "gamut-codec-abi",
- "gamut-core",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
  "gamut-deflate",
 ]
 
@@ -2573,7 +2657,7 @@ name = "gamut-riff"
 version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
@@ -2581,8 +2665,8 @@ name = "gamut-tiff"
 version = "2.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-core",
+ "gamut-bitstream 0.3.0",
+ "gamut-core 4.0.0",
  "gamut-deflate",
  "gamut-exif",
  "gamut-ifd",
@@ -2594,8 +2678,8 @@ name = "gamut-tonemap"
 version = "1.1.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-color",
- "gamut-core",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
@@ -2603,11 +2687,11 @@ name = "gamut-webp"
 version = "1.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-bitstream",
- "gamut-codec-abi",
- "gamut-color",
- "gamut-core",
- "gamut-dsp",
+ "gamut-bitstream 0.3.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "gamut-dsp 3.0.0",
  "gamut-riff",
 ]
 
@@ -2616,7 +2700,7 @@ name = "gamut-xmp"
 version = "3.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=e470288ed69d5339e906b03316ebf8cf70a1c70a#e470288ed69d5339e906b03316ebf8cf70a1c70a"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "quick-xml",
  "thiserror 2.0.21",
 ]
@@ -5687,8 +5771,8 @@ name = "rawshift-core"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-color",
- "gamut-core",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
 ]
 
 [[package]]
@@ -5696,8 +5780,8 @@ name = "rawshift-hwdec"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-color",
- "gamut-core",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "libloading",
  "objc2-core-foundation",
  "objc2-core-media",
@@ -5711,9 +5795,9 @@ name = "rawshift-image"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-avif",
- "gamut-color",
- "gamut-core",
+ "gamut-avif 3.0.0",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-dng",
  "gamut-exif",
  "gamut-ifd",
@@ -5760,7 +5844,7 @@ name = "rawshift-image-arw"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-image-core",
  "rawshift-image-ifd",
@@ -5773,10 +5857,10 @@ name = "rawshift-image-avif"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-avif",
- "gamut-codec-abi",
- "gamut-core",
- "gamut-isobmff",
+ "gamut-avif 3.0.0",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
+ "gamut-isobmff 4.0.0",
  "rawshift-hwdec",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -5787,8 +5871,8 @@ name = "rawshift-image-core"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-color",
- "gamut-core",
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
  "gamut-icc",
  "rawshift-core",
  "rawshift-hwdec",
@@ -5800,7 +5884,7 @@ name = "rawshift-image-cr2"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-image-core",
  "rawshift-image-ifd",
@@ -5849,10 +5933,10 @@ name = "rawshift-image-heic"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-codec-abi",
- "gamut-core",
+ "gamut-codec-abi 1.0.0",
+ "gamut-core 4.0.0",
  "gamut-heic",
- "gamut-isobmff",
+ "gamut-isobmff 4.0.0",
  "rawshift-hwdec",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -5863,7 +5947,7 @@ name = "rawshift-image-ifd"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-core",
  "rawshift-image-core",
@@ -5875,7 +5959,7 @@ name = "rawshift-image-jpeg"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-jpeg",
  "gamut-xmp",
  "rawshift-image-core",
@@ -5887,7 +5971,7 @@ name = "rawshift-image-jxl"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-jxl",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -5919,7 +6003,7 @@ name = "rawshift-image-nef"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-image-core",
  "rawshift-image-ifd",
@@ -5931,7 +6015,7 @@ name = "rawshift-image-png"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-png",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -5952,7 +6036,7 @@ name = "rawshift-image-raf"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-ifd",
  "rawshift-image-core",
  "rawshift-image-ifd",
@@ -5974,7 +6058,7 @@ name = "rawshift-image-tiff"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-tiff",
  "rawshift-image-core",
  "rawshift-image-metadata",
@@ -5986,7 +6070,7 @@ name = "rawshift-image-webp"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core",
+ "gamut-core 4.0.0",
  "gamut-metadata",
  "gamut-webp",
  "rawshift-image-core",

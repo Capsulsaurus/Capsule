@@ -27,7 +27,13 @@ native = ["mls", "media"]
 # is what keeps the mobile cross-builds working — see the dependency's own comment for why WebP
 # is not among them. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
 # placeholder must not depend on which client imported the photo.
-media = ["dep:rawshift-image", "dep:flate2", "dep:gamut-xmp"]
+media = [
+    "dep:rawshift-image",
+    "dep:flate2",
+    "dep:gamut-avif",
+    "dep:gamut-core",
+    "dep:gamut-xmp",
+]
 # `media-linked-codecs` adds the one still **encoder** that links native code, and is therefore
 # **opt-in and never in `default`** (issue #437). `default` (via `native`) is what the mobile FFI
 # and every `rust-cross` target build, so keeping it out of it is what keeps those builds pure
@@ -42,7 +48,7 @@ media = ["dep:rawshift-image", "dep:flate2", "dep:gamut-xmp"]
 #   attribution-only.
 #
 # With it on, a preview keeps the source resolution (`media::DerivativeTier::max_long_edge`). The AVIF
-# delivery variant needs no feature: `avif-encode` below is gamut's pure-Rust AV1 encoder.
+# delivery variant needs no feature: `gamut-avif` below is a pure-Rust AV1 encoder.
 #
 # HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
 # decoder libde265 are both LGPL-3.0, which .claude/rules/dependencies.md and `deny.toml` exclude
@@ -137,9 +143,6 @@ libm = "0.2.16"
 # - `jxl-decode`    — jxl-rs through `gamut-jxl`. `image/jxl` is the tier table's committed
 #                     *master* format, but its only encoder is libjxl, the opt-in
 #                     `media-linked-codecs` feature above.
-# - `avif-encode`   — the AVIF delivery variant, through gamut's AV1 intra encoder: the one
-#                     derivative encoder in every `media` build, so the mobile FFI writes AVIF
-#                     thumbnails.
 # - `avif-decode` / `webp-decode` / `tiff-decode` — the other gamut decoders.
 # - `gif-decode` / `ppm-decode` — the `gif` crate (MIT or Apache-2.0) and `zune-ppm` (MIT,
 #                     Apache-2.0 or Zlib), which upstream keeps as exceptions to its gamut
@@ -162,7 +165,6 @@ rawshift-image = { workspace = true, features = [
     "jpeg",
     "png",
     "jxl-decode",
-    "avif-encode",
     "tiff-decode",
     "gif-decode",
     "avif-decode",
@@ -174,6 +176,15 @@ rawshift-image = { workspace = true, features = [
     "nef-decode",
     "raf-decode",
 ], optional = true }
+# The AVIF delivery variant's encoder, the one derivative encoder in every `media` build, so the
+# mobile FFI writes AVIF thumbnails. Transitional, and not rawshift's `avif-encode`: at the pinned
+# revision that takes about 60 times as long, and rawshift passes no speed setting on (issue #1924).
+# This is the release an earlier rawshift pin linked, so what it writes did not change. It never sees
+# a file from outside, only pixels. When #1924 is solved, remove both lines and turn on `avif-encode`.
+# The versions are exact: another one may be slow or write other bytes. `[patch.crates-io]` does not
+# reach them, because its gamut crates are later major versions.
+gamut-avif = { version = "=1.1.0", optional = true }
+gamut-core = { version = "2.0.1", optional = true }
 # The deflated colour profile of an exported PNG (`media::rendition`), which `rawshift-image` cannot
 # write yet. On its default pure-Rust backend; already in the lock file.
 flate2 = { version = "1.1.10", optional = true }
@@ -297,5 +308,5 @@ ring = { workspace = true }
 # The encoder the fixtures need and the shipping graph does not. Cargo unifies features per
 # build, so a `cargo build` without `media-linked-codecs` links decode only. `jxl` adds libjxl (cmake and a
 # C++ toolchain) for the JXL fixtures, since it is upstream's only JXL encoder; a workspace build
-# links it anyway through `capsule-cli`'s `media-linked-codecs`.
-rawshift-image = { workspace = true, features = ["jxl"] }
+# links it anyway through `capsule-cli`'s `media-linked-codecs`. `avif-encode` makes the AVIF fixtures.
+rawshift-image = { workspace = true, features = ["jxl", "avif-encode"] }

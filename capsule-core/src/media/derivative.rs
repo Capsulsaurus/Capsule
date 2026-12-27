@@ -3,7 +3,8 @@
 //! SSoT for the tiers and the formats: [Thumbnails and Previews](https://docs/design/thumbnails/).
 //! This module owns the Capsule-side half — sizing, the closed enum, and building + signing a
 //! [`DerivativeManifest`] through the same two-signature path assets use
-//! ([`DerivativeCore::sign`]) — while `rawshift-image` owns the byte encode.
+//! ([`DerivativeCore::sign`]) — while `rawshift-image` owns the byte encode, except AVIF's for now
+//! (`encode_avif`).
 //!
 //! # The closed format set, and where it is enforced
 //!
@@ -60,13 +61,16 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use rawshift_image::core::metadata::ImageMetadata;
-use rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage};
-use rawshift_image::formats::encode_rgb_image_to_vec;
-#[cfg(feature = "media-linked-codecs")]
-use rawshift_image::formats::export::JxlEncodeConfig;
-use rawshift_image::formats::export::{AvifEncodeConfig, CommonEncodeOptions, EncodeOptions};
+use gamut_avif::AvifEncoder;
+use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
 use uuid::Uuid;
+#[cfg(feature = "media-linked-codecs")]
+use {
+    rawshift_image::core::metadata::ImageMetadata,
+    rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage},
+    rawshift_image::formats::encode_rgb_image_to_vec,
+    rawshift_image::formats::export::{CommonEncodeOptions, EncodeOptions, JxlEncodeConfig},
+};
 
 use super::decode::DecodedImage;
 use super::error::MediaError;
@@ -525,48 +529,19 @@ pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaErr
     })
 }
 
-/// Encode a tier-sized RGBA8 frame to `format`.
+/// Encode a tier-sized RGBA8 frame to `format`, at the tier's quality.
 ///
-/// **Every encode passes [`MetadataEmbedOptions::none`] and an empty [`ImageMetadata`]**, and
-/// both are load-bearing rather than tidy: the crate's own default is `all()`, so a
-/// default-configured encode copies the source's EXIF — GPS fix included — into the derivative
-/// bytes, and the JXL backend has a working `append_to_jxl` that would do exactly that. A
-/// thumbnail is the derivative most likely to be served widest, so leaking a home address into
-/// it would be the worst possible place for that default to win. Passing empty metadata means
-/// the source's block is never even read. A test asserts the absence rather than trusting this
-/// comment.
+/// No derivative carries metadata: the source's EXIF holds a GPS fix, and a thumbnail is the
+/// derivative served widest. A test asserts the absence.
 pub(super) fn encode(
     frame: &RgbaImage,
     format: DerivativeFormat,
     tier: DerivativeTier,
 ) -> Result<Vec<u8>, MediaError> {
-    let common = CommonEncodeOptions {
-        metadata: MetadataEmbedOptions::none(),
-        bit_depth: BitDepth::Eight,
-        c2pa_reserve: None,
-    };
-    let options = match format {
-        // The lossy master: libjxl, at the Butteraugli distance libjxl's own
-        // `JxlEncoderDistanceFromQuality` gives the tier's JPEG-style quality (`jxl_distance`).
-        // `lossless: false` is explicit rather than defaulted because it is the whole point of
-        // this backend. Effort 7 is libjxl's own default.
+    match format {
         #[cfg(feature = "media-linked-codecs")]
-        DerivativeFormat::Jxl => EncodeOptions::Jxl(JxlEncodeConfig {
-            common,
-            lossless: false,
-            distance: jxl_distance(tier.quality()),
-            effort: 7,
-            ..JxlEncodeConfig::default()
-        }),
-        // The AVIF delivery variant, through gamut's pure-Rust AV1 intra encoder, so every
-        // `media` build writes it. `quality` is the same 0..=100 scale, so the tier's value
-        // converts exactly (50 and 70); `lossless: false` because the encoder's default is
-        // lossless.
-        DerivativeFormat::Avif => EncodeOptions::Avif(AvifEncodeConfig {
-            common,
-            lossless: false,
-            quality: tier.quality() as u8,
-        }),
+        DerivativeFormat::Jxl => encode_jxl(frame, tier),
+        DerivativeFormat::Avif => encode_avif(frame, tier),
         // Unreachable: `is_encodable` gates the call, and `Original` never routes here at all
         // (it carries no bytes). Kept as a typed refusal rather than a panic so a future
         // widening that forgets an arm degrades to a reported failure. Reported as
@@ -574,31 +549,74 @@ pub(super) fn encode(
         // `StillFormat` and there is no still format at fault here — the caller asked for a
         // *derivative* format this build cannot write, and the message has to say which.
         #[cfg(not(feature = "media-linked-codecs"))]
-        DerivativeFormat::Jxl => {
-            return Err(MediaError::Encode {
-                format,
-                detail: "this build links no encoder for this derivative format".to_string(),
-            });
-        }
+        DerivativeFormat::Jxl => Err(no_encoder(format)),
         DerivativeFormat::WebP
         | DerivativeFormat::Mp4
         | DerivativeFormat::SegmentIndex
         | DerivativeFormat::Segment
-        | DerivativeFormat::Original => {
-            return Err(MediaError::Encode {
-                format,
-                detail: "this build links no encoder for this derivative format".to_string(),
-            });
-        }
-    };
+        | DerivativeFormat::Original => Err(no_encoder(format)),
+    }
+}
 
-    let rgb = to_rgb_u16(frame, format)?;
+fn no_encoder(format: DerivativeFormat) -> MediaError {
+    MediaError::Encode {
+        format,
+        detail: "this build links no encoder for this derivative format".to_string(),
+    }
+}
+
+/// The lossy master: libjxl, at the Butteraugli distance libjxl's own
+/// `JxlEncoderDistanceFromQuality` gives the tier's JPEG-style quality (`jxl_distance`). Effort 7
+/// is libjxl's own default.
+///
+/// [`MetadataEmbedOptions::none`] and the empty [`ImageMetadata`] are both load-bearing: the
+/// crate's own default is `all()`, and passing no metadata means that the source's block is never
+/// even read.
+#[cfg(feature = "media-linked-codecs")]
+fn encode_jxl(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
+    let options = EncodeOptions::Jxl(JxlEncodeConfig {
+        common: CommonEncodeOptions {
+            metadata: MetadataEmbedOptions::none(),
+            bit_depth: BitDepth::Eight,
+            c2pa_reserve: None,
+        },
+        lossless: false,
+        distance: jxl_distance(tier.quality()),
+        effort: 7,
+        ..JxlEncodeConfig::default()
+    });
+    let rgb = to_rgb_u16(frame, DerivativeFormat::Jxl)?;
     encode_rgb_image_to_vec(&rgb, &ImageMetadata::default(), &options).map_err(|e| {
         MediaError::Encode {
-            format,
+            format: DerivativeFormat::Jxl,
             detail: e.to_string(),
         }
     })
+}
+
+/// The delivery variant, in every `media` build, by a release of gamut's pure-Rust encoder that is
+/// older than the one in `rawshift-image`. The newer one takes about 60 times as long and rawshift
+/// does not pass its speed setting on, so AVIF goes back through `rawshift-image` once that is
+/// solved (#1924; the pin comment in `capsule-core/Cargo.toml`).
+///
+/// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70). Alpha is
+/// dropped because the decode path already flattened it: every frame here is opaque.
+fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
+    let refused = |e: gamut_core::Error| MediaError::Encode {
+        format: DerivativeFormat::Avif,
+        detail: e.to_string(),
+    };
+    let mut rgb = Vec::with_capacity(frame.rgba.len() / 4 * 3);
+    for px in frame.rgba.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let size = Dimensions::new(frame.width, frame.height).map_err(refused)?;
+    let image = ImageRef::<Rgb8>::new(&rgb, size).map_err(refused)?;
+    let mut bytes = Vec::new();
+    AvifEncoder::lossy(tier.quality() as u8)
+        .encode_image(image, &mut bytes)
+        .map_err(refused)?;
+    Ok(bytes)
 }
 
 /// The Butteraugli distance libjxl's `JxlEncoderDistanceFromQuality` gives a JPEG-style
@@ -626,6 +644,7 @@ pub(super) fn jxl_distance(quality: f32) -> f32 {
 /// # Errors
 /// [`MediaError::Encode`] when `RgbImage` refuses the buffer, which it does only for a zero
 /// dimension; [`generate_still_derivatives`] refuses those before it encodes anything.
+#[cfg(feature = "media-linked-codecs")]
 fn to_rgb_u16(frame: &RgbaImage, format: DerivativeFormat) -> Result<RgbImage, MediaError> {
     let mut data = Vec::with_capacity(frame.rgba.len() / 4 * 3);
     for px in frame.rgba.as_chunks::<4>().0 {

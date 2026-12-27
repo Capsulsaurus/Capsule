@@ -24,7 +24,7 @@ A crafted file can make a decoder allocate without limit, recurse without end or
 
 ## Media Is Rawshift's
 
-Decoding, RAW development, resizing and encoding come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)).
+Decoding, RAW development, resizing and encoding come from Rawshift, so that codec work has one home. Capsule keeps a thin adapter: the pixel budget, the panic boundary, the tier table, the stripping of metadata and the signatures. A missing format is fixed upstream. Until that move ends, Capsule still carries its own format sniffing, EXIF parsing, IFD walk and resize ([#702](https://github.com/Capsulsaurus/Capsule/issues/702)). It also writes AVIF with an earlier release of the encoder Rawshift uses, because the current one takes minutes for a photo ([#1924](https://github.com/Capsulsaurus/Capsule/issues/1924)).
 
 :::rules[What media support decides]{complete}
 
@@ -84,7 +84,7 @@ B3. A file whose first directory states `DNGVersion` gets the DNG bounds whateve
 
 B4. A compressed chunk of a DNG inflates to no more than the strip or tile it fills, so a small file cannot unpack into a large allocation.
 
-B5. A file in a readable format that uses a variant upstream has no decoder for is deferred like a missing codec, never reported as broken. AVIF is decoded in software. A build may offer it to the host's hardware decoder first, except a file from a guest, which no decoder outside the program reads.
+B5. A file in a readable format that uses a variant upstream has no decoder for is deferred like a missing codec, never reported as broken. AVIF is decoded in software. A build may offer it to the host's hardware decoder first, as the CLI does. Such a build leaves a guest's AVIF undecoded, so it is stored without a thumbnail, because no decoder outside the program may read a guest's file and upstream cannot leave the hardware out for one file.
 
 B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static artifact may not link (:rule[design/licensing#L1]).
 
@@ -92,7 +92,7 @@ B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static 
 
 ### Formats Read
 
-Every build reads the same formats, all in Rust. **Preview** says whether an import makes a thumbnail and a preview. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
+Every build reads the same formats, all in Rust. The one exception is an AVIF from a guest (:rule[B5]). **Preview** says whether an import makes a thumbnail and a preview. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
 
 | Format       | Media type                | Preview | Limits                                                           |
 | ------------ | ------------------------- | ------- | ---------------------------------------------------------------- |
