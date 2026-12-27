@@ -37,7 +37,7 @@ use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig};
 use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::DeviceTier;
-use capsule_e2e::fixtures::synthetic_jpeg;
+use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
 use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::Workspace;
@@ -159,7 +159,7 @@ async fn e2e_case_15_a_delegate_uploads_a_sealed_bundle_and_the_origin_releases_
     let server = Server::boot().await;
     let remote = remote_for(&server);
     let mut a = Device::register(&server, "delegation-origin").await;
-    let asset = a.import_file("handed.jpg", &synthetic_jpeg());
+    let asset = a.import_file("handed.jpg", &large_synthetic_jpeg());
     assert!(
         !a.workspace
             .upload_bundle(&asset)

@@ -487,10 +487,10 @@ pub(super) fn generate_with(
             // decoder that ran before it.
             //
             // A refusal here is **this pair's** failure, not the asset's: one encoder can refuse a
-            // frame that the other takes. The pair is recorded as a deferral — backfillable like any other — and the
-            // tier's remaining formats still run. Only a call that produced nothing at all
-            // reports the failure, below, so an asset with no renderable derivative is still
-            // counted as one somebody should look at.
+            // frame that the other takes. The pair is recorded as a deferral — backfillable like
+            // any other — and the tier's remaining formats still run. Only a call that produced
+            // nothing at all reports the failure, below, so an asset with no renderable derivative
+            // is still counted as one somebody should look at.
             let bytes = match super::decode::guarded("encode", || encode(&work, format, tier)) {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -617,7 +617,7 @@ fn encode_jxl(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaE
 }
 
 /// The delivery variant, in every `media` build, by gamut's pure-Rust encoder, called directly
-/// because rawshift no longer encodes. The release is an earlier one than rawshift decodes with: the
+/// because rawshift's `master` no longer encodes. The release is an earlier one than rawshift decodes with: the
 /// later encoder takes about 15 times as long at its fastest setting and 60 times at its default (the
 /// pin comment in `capsule-core/Cargo.toml`).
 ///
