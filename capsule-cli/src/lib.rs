@@ -3215,10 +3215,15 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
         "Library passphrase".to_string(),
     )?;
     let ws = open_workspace_with(library, &passphrase)?;
+    warn_unanchored(&ws);
+    Ok(ws)
+}
+
+/// Print the [`unanchored_notice`] of `ws` to stderr, when there is one.
+fn warn_unanchored(ws: &Workspace) {
     if let Some(notice) = unanchored_notice(ws.unanchored_sidecars().len()) {
         eprintln!("{}", notice.yellow());
     }
-    Ok(ws)
 }
 
 /// Run `capsule export`.

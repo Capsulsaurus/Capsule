@@ -851,6 +851,29 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
     );
 }
 
+/// A dry run says that the library hides an asset, as the import does.
+#[test]
+fn a_dry_run_says_that_an_asset_is_hidden() {
+    let fx = fixture();
+    fx.import();
+    let (bucket, asset_id) = sole_asset_on_disk(&fx.library);
+    let chain = format!("{}.provenance.cbor", asset_id.simple());
+    std::fs::remove_file(bucket.join(chain)).expect("remove the provenance chain");
+
+    let args = ["import", path(&fx.source), "--library", path(&fx.library)];
+    for extra in [
+        &["--passphrase-stdin", "--dry-run", "--json"][..],
+        &["--passphrase-stdin"],
+    ] {
+        let out = spawn(&fx.home, &[&args[..], extra].concat(), true);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("1 sidecar in this library has no provenance chain"),
+            "{extra:?} stderr:\n{stderr}"
+        );
+    }
+}
+
 /// A library nobody has imported into yet has no account, and a dry run does not make one.
 #[test]
 fn a_dry_run_of_an_unused_library_leaves_it_unused() {

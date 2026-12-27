@@ -301,6 +301,7 @@ impl Opened {
             "Library passphrase".to_string(),
         )?;
         let ws = crate::open_as_it_is(root, &passphrase).map_err(|e| failed_to_open(&e))?;
+        crate::warn_unanchored(&ws);
         Ok(Self::Used(Box::new(ws)))
     }
 
