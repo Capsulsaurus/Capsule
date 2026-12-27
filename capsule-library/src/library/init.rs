@@ -6,6 +6,7 @@ use capsule_core::sidecar::library_version::{CURRENT_LIBRARY_VERSION, LibraryVer
 
 use crate::db::DatabaseDriver;
 use crate::library::error::LibraryError;
+use crate::library::filesystem::Filesystem;
 use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
 use crate::sidecar_io::{write_library_config, write_library_version};
@@ -32,13 +33,13 @@ const SKELETON_DIRS: &[&str] = &[
 
 /// Create a new Capsule library at `root` with the given name.
 ///
-/// Fails if `root` is a non-empty directory. If `root` does not exist it is
-/// created. On a failure once this call holds the library's lock, a root it
+/// Fails if `root` is a non-empty directory, or is on a network filesystem. If
+/// `root` does not exist it is created. On a failure once this call holds the library's lock, a root it
 /// created is removed again. Before that it removes nothing, because another
 /// process may be making its library there; a skeleton of empty directories
 /// can stay, which the next attempt has to be given as a new or empty root.
 pub fn init_library(root: &Path, name: &str) -> Result<Library, LibraryError> {
-    init_with(root, name, make_skeleton)
+    init_with(root, name, Filesystem::of(root), make_skeleton)
 }
 
 fn make_skeleton(root: &Path) -> Result<(), LibraryError> {
@@ -51,8 +52,16 @@ fn make_skeleton(root: &Path) -> Result<(), LibraryError> {
 fn init_with(
     root: &Path,
     name: &str,
+    filesystem: Filesystem,
     skeleton: impl FnOnce(&Path) -> Result<(), LibraryError>,
 ) -> Result<Library, LibraryError> {
+    if let Filesystem::Network(kind) = filesystem {
+        tracing::warn!(root = %root.display(), kind, "library init: refused on a network filesystem");
+        return Err(LibraryError::NetworkFilesystem {
+            root: root.to_path_buf(),
+            kind,
+        });
+    }
     let root_existed = root.exists();
     if root_existed {
         let has_entries = fs::read_dir(root)
