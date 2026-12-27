@@ -141,6 +141,9 @@
 //!   document with the status `trashed`, the entry the album had, and the fields it does not say.
 //! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
 //!   names both members and changes neither, and the run then changes both.
+//! - `trash_json_lists_restores_and_empties_without_a_server` — exit 0, one JSON document for each
+//!   of `list`, `restore` and `empty`, with no account signed in; exit 2 and an empty stdout when
+//!   `empty` would have to ask and nobody is there.
 //! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
 //!   `block`, `unblock` and `blocks` alike. What they do is `e2e_case_26`'s to cover.
 //! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
@@ -1483,6 +1486,81 @@ fn stack_json_changes_every_member_and_shows_it_first() {
     assert_eq!(listed(&scratch), 0);
     run_json(&scratch, &["stack", "restore", "--asset", &first]);
     assert_eq!(listed(&scratch), 1);
+}
+
+/// The trash of a library that no account is signed in for: listed with sizes, restored from, and
+/// emptied, with no server to ask.
+#[test]
+fn trash_json_lists_restores_and_empties_without_a_server() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let assets: Vec<String> = {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        ws.asset_ids().iter().map(ToString::to_string).collect()
+    };
+    let listed = |scratch: &Scratch| run_json(scratch, &["trash", "list"]);
+    let empty = listed(&scratch);
+    assert_eq!(empty["bytes"], 0);
+    assert_eq!(empty["assets"], serde_json::json!([]));
+
+    let both = ["--asset", &assets[0], "--asset", &assets[1]];
+    run_json(&scratch, &[&["stack", "trash"][..], &both].concat());
+    let trash = listed(&scratch);
+    let entries = trash["assets"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert!(entry["bytes"].as_u64().unwrap() > 0);
+        assert_eq!(entry["restorable"], true);
+        assert_eq!(entry["newer_version"], false);
+        assert!(entry["retention_until"].is_string());
+        assert!(entry["original_filename"].is_string());
+    }
+
+    let restored = run_json(&scratch, &["trash", "restore", "--asset", &assets[0]]);
+    assert_eq!(restored["local"], 1);
+    assert_eq!(restored["outcomes"][0]["status"], "local");
+    let left = listed(&scratch);
+    assert_eq!(left["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(left["assets"][0]["asset_id"], assets[1].as_str());
+
+    // Nobody can be asked here, so without --yes nothing is deleted.
+    let library = scratch.library();
+    let run_empty = |flags: &[&str]| {
+        let base = ["trash", "empty", "--library", path(&library)];
+        let args = [&base[..], &["--passphrase-stdin"], flags].concat();
+        spawn(&scratch, &args, "off")
+    };
+    let refused = run_empty(&["--json"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    let planned = run_json(&scratch, &["trash", "empty", "--dry-run"]);
+    assert_eq!(planned["applied"], false);
+    assert_eq!(planned["count"], 1);
+    assert_eq!(planned["bytes"], left["bytes"]);
+    assert_eq!(planned["assets"][0]["outcome"], "planned");
+    assert_eq!(listed(&scratch), left);
+    let told = run_empty(&["--dry-run"]);
+    let told = String::from_utf8_lossy(&told.stdout).into_owned();
+    assert!(told.contains("1 asset would be deleted for good"), "{told}");
+    assert!(
+        told.contains("snapshot") && told.contains("cloned"),
+        "{told}"
+    );
+
+    let done = run_json(&scratch, &["trash", "empty", "--yes"]);
+    assert_eq!(done["applied"], true);
+    assert_eq!((&done["count"], &done["failed"]), (&1.into(), &0.into()));
+    assert_eq!(done["bytes"], planned["bytes"]);
+    assert_eq!(done["assets"][0]["outcome"], "purged");
+    assert_eq!(done["assets"][0]["asset_id"], assets[1].as_str());
+    assert_eq!(listed(&scratch), empty);
+    assert_eq!(only_asset(&scratch), assets[0]);
+    let again = run_json(&scratch, &["trash", "empty"]);
+    assert_eq!(
+        (&again["applied"], &again["count"]),
+        (&false.into(), &0.into())
+    );
 }
 
 #[test]

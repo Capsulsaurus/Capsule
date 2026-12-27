@@ -112,6 +112,11 @@ not answer.
 and names the command that resolves each finding. It exits 1 on a finding, and 3 when nothing was
 found but a check could not run or its `--budget` was spent.
 
+`capsule trash list`, `restore` and `empty` work on a library that has no server. `empty` deletes for
+good, so it asks first: where there is no terminal to ask at it exits 2 and deletes nothing, unless
+`--yes` is given. It exits 8 when an asset could not be deleted. One that a newer version of Capsule
+wrote is kept, which is no failure.
+
 `capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`
