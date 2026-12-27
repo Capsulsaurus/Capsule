@@ -821,4 +821,4 @@ fn last_line(file: &mut File) -> io::Result<(Option<Line>, bool)> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

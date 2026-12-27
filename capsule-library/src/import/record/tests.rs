@@ -16,6 +16,11 @@ thread_local! {
     static FAILS_IN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
+/// Make the write of one line of a record fail on this thread, after `lines` more are written.
+pub(in crate::import) fn fail_write_after(lines: u32) {
+    FAILS_IN.set(Some(lines));
+}
+
 /// Whether the write of this line is to fail.
 pub(super) fn write_fails() -> bool {
     FAILS_IN.with(|left| {
@@ -176,7 +181,7 @@ fn a_file_that_cannot_be_recorded_is_not_imported() {
     fs::remove_file(&dir).unwrap();
 
     // The first line of the first file.
-    FAILS_IN.set(Some(0));
+    fail_write_after(0);
     let summary = run().unwrap();
     assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
     assert_eq!(ws.asset_ids().len(), 1);
@@ -194,7 +199,7 @@ fn an_outcome_that_could_not_be_written_is_settled_by_the_next_open() {
     fs::write(src.path().join("a.jpg"), b"one").unwrap();
     let mut ws = create(lib.path());
     // The second line of the file.
-    FAILS_IN.set(Some(1));
+    fail_write_after(1);
     import(&mut ws, src.path());
     assert_eq!(ws.asset_ids().len(), 1);
     assert_eq!(runs(lib.path())[0].state, RunState::Running);

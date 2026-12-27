@@ -922,3 +922,55 @@ fn a_streamed_run_is_recorded_like_any_other() {
     assert!(first.files.iter().all(|f| f.asset_id == Some(asset)));
     assert_eq!(records.run(runs[1]).unwrap().state, RunState::Stopped);
 }
+
+/// Rule J2 in the streaming window: a file whose line cannot be written is not imported and is
+/// reported as failed, a move keeps its source, and the file after it goes on.
+#[test]
+fn a_streamed_file_that_cannot_be_recorded_is_not_imported() {
+    use crate::import::record::tests::fail_write_after;
+    use crate::import::record::{ImportRecords, RecordedOutcome};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 2);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig {
+        import_mode: ImportMode::Move,
+        ..Default::default()
+    };
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let plan = plan(&scanned, ws.db(), &config).unwrap();
+    let options = StreamingOptions {
+        config: &config,
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+
+    // The first line of the first file.
+    fail_write_after(0);
+    let report = execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    let [unrecorded, imported] = &report.outcomes[..] else {
+        panic!("{:?}", report.outcomes);
+    };
+    assert!(
+        matches!(unrecorded.state, StreamedState::ImportFailed(_)),
+        "{unrecorded:?}"
+    );
+    assert_eq!(unrecorded.asset_id, None);
+    assert!(unrecorded.source_path.exists(), "the source is kept");
+    assert_eq!(imported.state, StreamedState::Released);
+    assert_eq!(ws.asset_ids(), [imported.asset_id.unwrap()]);
+
+    let records = ImportRecords::of(lib.path());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.damaged_lines, 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Failed], 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Imported], 1);
+}
