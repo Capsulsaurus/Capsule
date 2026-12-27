@@ -145,7 +145,7 @@ Culling is looking at pictures one after another, and a terminal draws them badl
 
 G1 (planned #1911). The app is `capsule-desktop`, written in Rust on GTK 4 and libadwaita. It is the one program that links them, under the terms of :rule[design/licensing#L5].
 
-G2 (planned #1911). Every flow of the app is also a `--json` command of the CLI, and lands there first. The cull screen alone is the app's: the pass from picture to picture, by key. What that screen writes, a flag, a rating or a sweep, is a CLI command like the rest.
+G2 (planned #1911). Every flow of the app is also a `--json` command of the CLI, and lands there first. The cull screen alone is the app's: the pass from picture to picture, by key. What that screen writes, a flag, a rating or a sweep, is a CLI command like the rest. Opening a video from it (:rule[G4]) is part of looking, writes nothing, and has no command.
 
 G3 (planned #1912). The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A photo the core cannot decode, HEIC today, is shown as unreadable with the reason, and can still be flagged.
 

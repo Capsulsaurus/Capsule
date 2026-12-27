@@ -1,7 +1,7 @@
 # capsule-cli
 
 `capsule`, the reference client: a scriptable command line and, on a terminal, a full-screen TUI. A feature lands here
-first. It is English only.
+first, except the cull screen, which is the Linux app's alone. It is English only.
 
 - On a terminal, `capsule` alone opens the TUI. Everything else is a subcommand.
 - Local state is the library (owned by `capsule-library`) plus the CLI's own SQLite store and session file.
