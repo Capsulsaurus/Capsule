@@ -2152,6 +2152,53 @@ fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
     assert_eq!(chain_len(&ws, &asset), before + 1);
 }
 
+/// **With no account signed in, the trash works on the library alone.** Both ways sign their record
+/// and say that no server was told; what the library refuses is a failure as ever, and no server
+/// is named in it.
+#[tokio::test]
+async fn a_trash_run_without_a_session_signs_in_the_library_alone() {
+    use capsule_core::crypto::provenance::Action;
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let store = SessionStore::new(scratch.0.join("session.json"));
+    let remote = RemoteConfig::from_env();
+    for (action, signed, line) in [
+        (
+            TrashAction::Delete,
+            Action::Delete,
+            "1 asset moved to the trash in the library;",
+        ),
+        (
+            TrashAction::TrashRestore,
+            Action::TrashRestore,
+            "1 asset restored from the trash in the library;",
+        ),
+    ] {
+        let summary = trash(&remote, &store, &mut ws, &request(action, asset))
+            .await
+            .expect("a run");
+        assert_eq!((summary.local, summary.failed), (1, 0), "{summary:#?}");
+        let outcome = &summary.outcomes[0];
+        assert_eq!(outcome.status, TrashStatus::Local);
+        assert_eq!(
+            outcome.retention_until.is_some(),
+            action == TrashAction::Delete
+        );
+        assert_eq!(head_action(&ws, &asset), signed);
+        assert!(trash_line(&summary).starts_with(line), "{summary:#?}");
+    }
+
+    ws.soft_delete(&asset, 0).expect("deleted");
+    let restore = request(TrashAction::TrashRestore, asset);
+    let summary = trash(&remote, &store, &mut ws, &restore)
+        .await
+        .expect("a run");
+    let error = summary.outcomes[0].error.as_ref().expect("too late");
+    assert_eq!(error.kind, "retention_elapsed");
+    assert!(!error.message.contains("server"), "{}", error.message);
+    assert_eq!(head_action(&ws, &asset), Action::Delete, "nothing signed");
+}
+
 /// Every `METHOD path` a mock answered, in order, but the feed pulls.
 type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 

@@ -108,6 +108,7 @@ pub mod status;
 pub mod syncapply;
 pub mod syncstore;
 pub mod syncverify;
+mod trash;
 pub mod tui;
 mod two_factor;
 pub mod utils;
@@ -933,6 +934,10 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Trash ─────────────────────────────────────────────────────────
         Commands::Trash { command } => {
             let (library, passphrase_stdin, json, request) = match command {
+                TrashCommands::List { args } => return trash::list(&args),
+                TrashCommands::Empty { dry_run, yes, args } => {
+                    return trash::empty(&args, dry_run, yes);
+                }
                 TrashCommands::Delete {
                     library,
                     asset,
@@ -4238,9 +4243,6 @@ async fn trash_workspace(
     let summary = remote::trash(&remote, &store, workspace, request)
         .await
         .map_err(|error| {
-            if matches!(error, remote::RemoteError::NotAuthenticated) {
-                return not_authenticated();
-            }
             failed(
                 &error,
                 format!("trash failed: {}", describe_remote_error(&error)),

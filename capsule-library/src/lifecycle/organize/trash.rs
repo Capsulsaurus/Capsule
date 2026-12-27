@@ -9,7 +9,7 @@
 //!
 //! [Organization — Deletion State Machine]: https://docs/design/organization/#deletion-state-machine
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -135,6 +135,87 @@ pub struct PurgeOutcome {
     pub removed_files: usize,
 }
 
+/// What purging a set of assets frees on this device ([`Workspace::purge_sizes`]).
+///
+/// A file counts only when its last name goes. An original that another album's entry of the photo
+/// names too keeps its space, so it counts for neither. What a snapshot, or a file cloned from
+/// this one, still holds cannot be seen here and is counted as freed.
+#[derive(Debug)]
+pub struct PurgeSizes {
+    /// The bytes purging each asset alone frees, in the order asked, or why its files could not be
+    /// sized: [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::Io`] when a file
+    /// or directory cannot be read, and [`LifecycleError::Db`] when the index cannot be.
+    pub each: Vec<Result<u64>>,
+    /// The bytes purging all that could be sized frees. It can be more than the sum of `each`: two
+    /// of them may share a file, which goes with the second.
+    pub total: u64,
+}
+
+/// One file a purge removes, as far as its size goes.
+struct Doomed {
+    bytes: u64,
+    /// The file itself, and how many names it has. `None` where the platform does not say.
+    names: Option<((u64, u64), u64)>,
+}
+
+/// The derivative files of each shard directory listed so far, by the asset they are named for.
+type Shards = HashMap<PathBuf, HashMap<String, Vec<PathBuf>>>;
+
+/// The bytes that removing `files` frees.
+fn freed<'a>(files: impl Iterator<Item = &'a Doomed>) -> u64 {
+    let mut total = 0;
+    let mut seen: HashMap<(u64, u64), u64> = HashMap::new();
+    for file in files {
+        let last = file.names.is_none_or(|(inode, names)| {
+            let removed = seen.entry(inode).or_default();
+            *removed += 1;
+            *removed == names
+        });
+        if last {
+            total += file.bytes;
+        }
+    }
+    total
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a platform that does not count names has none to give"
+)]
+fn names_of(meta: &fs::Metadata) -> Option<((u64, u64), u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    Some(((meta.dev(), meta.ino()), meta.nlink()))
+}
+
+#[cfg(not(unix))]
+fn names_of(_meta: &fs::Metadata) -> Option<((u64, u64), u64)> {
+    None
+}
+
+/// The derivative files in the shard directory `dir` whose name, up to its first dot, is `wanted`.
+fn derivative_files(dir: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>> {
+    let derivatives = dir.join("derivatives");
+    let entries = match fs::read_dir(&derivatives) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(LifecycleError::Io(format!(
+                "purge: listing {}: {error}",
+                derivatives.display()
+            )));
+        }
+    };
+    Ok(entries
+        .filter_map(std::result::Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (stem, _) = name.to_str()?.split_once('.')?;
+            wanted(stem).then(|| (stem.to_owned(), entry.path()))
+        })
+        .collect())
+}
+
 /// The signed window of a delete now that keeps the asset for `window`.
 pub(super) fn until_in(window: SignedDuration) -> String {
     // A window no date can hold ends at the last date.
@@ -232,14 +313,15 @@ impl Workspace {
         self.root.join(FETCH_DIR)
     }
 
-    /// Remove the decrypted copies a fetch of `asset_id` left in [`fetch_dir`](Self::fetch_dir),
-    /// whole or cut off: every file there whose name leads with the asset.
-    fn remove_fetched(&self, asset_id: &Uuid, removed: &mut usize) -> Result<()> {
+    /// The decrypted copies a fetch of `asset_id` left in [`fetch_dir`](Self::fetch_dir), whole or
+    /// cut off: every file there whose name leads with the asset.
+    fn fetched_files(&self, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
         let named = |path: &Path| {
             let name = path.file_name().and_then(|name| name.to_str())?;
             Uuid::parse_str(name.split('.').next()?).ok()
         };
         let whole = self.fetch_dir();
+        let mut files = Vec::new();
         for dir in [whole.join(FETCH_STAGING_DIR), whole] {
             let failed = |e| LifecycleError::Io(format!("purge: listing {}: {e}", dir.display()));
             let entries = match fs::read_dir(&dir) {
@@ -250,11 +332,11 @@ impl Workspace {
             for entry in entries {
                 let path = entry.map_err(failed)?.path();
                 if named(&path) == Some(*asset_id) {
-                    remove_if_present(&path, removed)?;
+                    files.push(path);
                 }
             }
         }
-        Ok(())
+        Ok(files)
     }
 
     /// Remove each file an earlier build left cut off in [`fetch_dir`](Self::fetch_dir) under its
@@ -436,6 +518,114 @@ impl Workspace {
         entries
     }
 
+    /// What emptying the trash purges: every entry [`trash_listing`](Self::trash_listing) shows,
+    /// and what a move left behind of a photo that is nowhere but in the trash. Without the second,
+    /// emptying would only bring that to light, with the original still on the disk.
+    ///
+    /// An asset a newer version of Capsule wrote is never among them, since a purge refuses it.
+    #[must_use]
+    pub fn trash_to_empty(&self) -> Vec<TrashEntry> {
+        let shown: BTreeSet<Uuid> = self
+            .trash_listing()
+            .iter()
+            .map(|entry| entry.asset_id)
+            .collect();
+        let newer = |asset_id: &Uuid| self.newer.contains(asset_id);
+        let mut entries = self.trash();
+        entries.retain(|entry| {
+            !newer(&entry.asset_id)
+                && (shown.contains(&entry.asset_id)
+                    || self
+                        .photo_entries(&entry.asset_id)
+                        .iter()
+                        .all(|other| other.trashed && !newer(&other.asset_id)))
+        });
+        entries
+    }
+
+    /// What purging `assets` frees on this device. It reads the size of each file a purge would
+    /// remove, and changes nothing. An asset whose files cannot be read says so in its own place,
+    /// and the others are sized without it.
+    #[tracing::instrument(skip_all, fields(assets = assets.len()))]
+    #[must_use]
+    pub fn purge_sizes(&self, assets: &[Uuid]) -> PurgeSizes {
+        let mut superseded: HashMap<Uuid, Vec<PathBuf>> = HashMap::new();
+        for held in self.superseded_originals() {
+            superseded.entry(held.asset_id).or_default().push(held.path);
+        }
+        // Each shard directory is listed once, however many of the assets are in it.
+        let mut shards = Shards::new();
+        let doomed: Vec<Result<Vec<Doomed>>> = assets
+            .iter()
+            .map(|asset_id| {
+                let held = superseded.remove(asset_id).unwrap_or_default();
+                self.doomed_files(asset_id, held, &mut shards)
+                    .inspect_err(|error| {
+                        tracing::warn!(%asset_id, %error, "purge: an asset was not sized");
+                    })
+            })
+            .collect();
+        let total = freed(doomed.iter().flatten().flatten());
+        tracing::debug!(bytes = total, "purge: sized");
+        PurgeSizes {
+            each: doomed
+                .into_iter()
+                .map(|files| files.map(|files| freed(files.iter())))
+                .collect(),
+            total,
+        }
+    }
+
+    /// The files a purge of `asset_id` removes that are there, `superseded` among them.
+    fn doomed_files(
+        &self,
+        asset_id: &Uuid,
+        superseded: Vec<PathBuf>,
+        shards: &mut Shards,
+    ) -> Result<Vec<Doomed>> {
+        let asset = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        let dir = media_dir(&self.root, asset.capture_utc);
+        if !shards.contains_key(&dir) {
+            let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
+            for (stem, path) in derivative_files(&dir, |_| true)? {
+                by_asset.entry(stem).or_default().push(path);
+            }
+            shards.insert(dir.clone(), by_asset);
+        }
+        let mut files = superseded;
+        files.extend(self.original_files(&dir, asset_id, Some(&asset.ext))?);
+        files.extend(
+            shards
+                .get_mut(&dir)
+                .and_then(|shard| shard.remove(&asset_id.simple().to_string()))
+                .unwrap_or_default(),
+        );
+        files.extend(self.record_files(&dir, asset_id)?);
+        // A cache row may name a file the fixed layout has too.
+        files.sort_unstable();
+        files.dedup();
+        let mut found = Vec::with_capacity(files.len());
+        for path in files {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => found.push(Doomed {
+                    bytes: meta.len(),
+                    names: names_of(&meta),
+                }),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(LifecycleError::Io(format!(
+                        "purge: reading the size of {}: {error}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// The trash entries whose signed retention window has closed at `now`: the retention
     /// sweep's input. Judged by `retention_until` alone, never by how long ago the delete was.
     ///
@@ -607,43 +797,49 @@ impl Workspace {
     /// [`remove_asset_files`](Self::remove_asset_files) from the shard directory alone, for an
     /// asset this workspace has not restored. `ext` is the original's, when one is left.
     fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<usize> {
-        let simple = asset_id.simple();
         let mut removed = 0;
-        if let Some(ext) = ext {
-            remove_if_present(&dir.join(format!("{simple}.{ext}")), &mut removed)?;
+        for path in self.original_files(dir, asset_id, ext)? {
+            remove_if_present(&path, &mut removed)?;
         }
-        self.remove_fetched(asset_id, &mut removed)?;
         #[cfg(test)]
         super::super::import::inject_write_fault(super::super::import::WriteFault::PurgeSidecar)?;
 
-        let stem = format!("{simple}.");
-        let derivatives = dir.join("derivatives");
-        match fs::read_dir(&derivatives) {
-            Ok(entries) => {
-                for entry in entries.filter_map(std::result::Result::ok) {
-                    if entry.file_name().to_string_lossy().starts_with(&stem) {
-                        remove_if_present(&entry.path(), &mut removed)?;
-                    }
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(LifecycleError::Io(format!(
-                    "purge: listing {}: {error}",
-                    derivatives.display()
-                )));
-            }
-        }
-
-        for path in self.cache_paths(asset_id)? {
+        let simple = asset_id.simple().to_string();
+        for (_, path) in derivative_files(dir, |stem| stem == simple)? {
             remove_if_present(&path, &mut removed)?;
         }
-
-        remove_if_present(&dir.join(format!("{simple}.cbor")), &mut removed)?;
-        remove_if_present(&dir.join(format!("{simple}.metadata.bin")), &mut removed)?;
-        let create_blob = dir.join(CREATE_METADATA_DIR).join(format!("{simple}.bin"));
-        remove_if_present(&create_blob, &mut removed)?;
+        for path in self.record_files(dir, asset_id)? {
+            remove_if_present(&path, &mut removed)?;
+        }
         Ok(removed)
+    }
+
+    /// Where the plaintext of `asset_id`'s original may be, in the order a purge removes it: the
+    /// original in the shard directory `dir`, then what a fetch left. `ext` is the original's, when
+    /// one is left.
+    fn original_files(
+        &self,
+        dir: &Path,
+        asset_id: &Uuid,
+        ext: Option<&str>,
+    ) -> Result<Vec<PathBuf>> {
+        let mut files: Vec<PathBuf> = ext
+            .map(|ext| dir.join(format!("{}.{ext}", asset_id.simple())))
+            .into_iter()
+            .collect();
+        files.extend(self.fetched_files(asset_id)?);
+        Ok(files)
+    }
+
+    /// Where the rest of `asset_id` but its derivatives may be, in the order a purge removes it:
+    /// the cache entries, then the sidecar and the metadata blobs in the shard directory `dir`.
+    fn record_files(&self, dir: &Path, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
+        let simple = asset_id.simple();
+        let mut files = self.cache_paths(asset_id)?;
+        files.push(dir.join(format!("{simple}.cbor")));
+        files.push(dir.join(format!("{simple}.metadata.bin")));
+        files.push(dir.join(CREATE_METADATA_DIR).join(format!("{simple}.bin")));
+        Ok(files)
     }
 
     /// Drop the purged asset's index rows.

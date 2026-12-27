@@ -180,6 +180,17 @@ walk are in the library; once they are gone, so is that context.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.
+- With no account signed in, `trash delete` and `trash restore` change the library alone, and say so
+  (`local` under `--json`). If the library has an account, `capsule push` sends the change once you
+  have signed in.
+- `capsule trash list --library ./photos` shows what is in the trash, how much space each asset takes
+  and until when it can be restored. It asks no server.
+- `capsule trash empty --library ./photos` deletes everything in the trash for good, without waiting
+  for the retention window. It names the number of assets and the space, and asks first; `--yes`
+  answers for a script, and `--dry-run` only shows what would go. A library without a server keeps its
+  trash until you do this. The space may stay in use: a snapshot of the file system still holds the
+  files, and so does a source that was cloned at import. An original that is also in another album is
+  kept there and not counted.
 
 ## Share
 
