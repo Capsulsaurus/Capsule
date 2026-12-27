@@ -88,8 +88,7 @@ fn a_checkpoint_after_the_verified_head_is_judged_from_the_create() {
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let asset = ws.import_asset_with(album, &photo, &opts).unwrap().asset_id;
     for n in 0..67 {

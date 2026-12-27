@@ -31,8 +31,7 @@ fn library(root: &std::path::Path) -> (Workspace, Uuid) {
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let asset: Uuid = ws
         .import_asset_with(album, &source, &opts)

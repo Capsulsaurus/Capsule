@@ -576,8 +576,7 @@ fn moved_library(scratch: &Scratch, files: &[&[u8]]) -> (Workspace, Vec<MovedSou
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: true,
         defer_source_release: true,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let moved = files
         .iter()
@@ -1359,8 +1358,7 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     for at in 0..3 {
         let source = scratch.0.join(format!("lane-{at}.jpg"));
@@ -1910,8 +1908,7 @@ async fn escrow_run() -> EscrowRun {
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let mut import = |album: Uuid, name: &str, bytes: &[u8]| {
         let source = scratch.0.join(name);
@@ -1984,8 +1981,7 @@ fn trash_library(scratch: &Scratch) -> (Workspace, Uuid) {
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let asset = ws
         .import_asset_with(album, &source, &opts)
