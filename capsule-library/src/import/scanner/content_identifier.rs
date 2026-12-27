@@ -34,13 +34,27 @@ const MIN_IDENTIFIER_LEN: usize = 8;
 /// is a candidate all the same, so a failed read costs the pairing and is logged.
 pub(super) fn extract_content_identifier(path: &Path) -> Option<String> {
     match File::open(path).and_then(|mut file| read_content_identifier(&mut file)) {
-        Ok(identifier) => {
+        Ok(Search::Found(identifier)) => {
             tracing::trace!(
                 path = %path.display(),
-                found = identifier.is_some(),
-                "import scan: container metadata searched for a content identifier"
+                "import scan: content identifier found in container metadata"
             );
-            identifier
+            Some(identifier)
+        }
+        Ok(Search::Absent) => {
+            tracing::trace!(
+                path = %path.display(),
+                "import scan: no content identifier in container metadata"
+            );
+            None
+        }
+        Ok(Search::GaveUp) => {
+            tracing::debug!(
+                path = %path.display(),
+                limit = BOX_LIMIT,
+                "import scan: box limit reached before a content identifier; not paired as a Live Photo"
+            );
+            None
         }
         Err(error) => {
             tracing::warn!(
@@ -53,8 +67,18 @@ pub(super) fn extract_content_identifier(path: &Path) -> Option<String> {
     }
 }
 
+/// What a walk over a file's boxes came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Search {
+    Found(String),
+    /// The walk reached the end of the boxes.
+    Absent,
+    /// The walk stopped at [`BOX_LIMIT`], with boxes unvisited.
+    GaveUp,
+}
+
 /// Walks the boxes of `reader` and searches each metadata box as it is met.
-fn read_content_identifier<R: Read + Seek>(reader: &mut R) -> io::Result<Option<String>> {
+fn read_content_identifier<R: Read + Seek>(reader: &mut R) -> io::Result<Search> {
     let file_end = reader.seek(SeekFrom::End(0))?;
     let mut position = 0;
     // The end of the enclosing box: the file's, or `moov`'s while inside it.
@@ -68,7 +92,7 @@ fn read_content_identifier<R: Read + Seek>(reader: &mut R) -> io::Result<Option<
                     position = end;
                     continue;
                 }
-                None => return Ok(None),
+                None => return Ok(Search::Absent),
             }
         };
         match &found.kind {
@@ -84,18 +108,14 @@ fn read_content_identifier<R: Read + Seek>(reader: &mut R) -> io::Result<Option<
                 reader.seek(SeekFrom::Start(found.payload))?;
                 reader.by_ref().take(read_len).read_to_end(&mut metadata)?;
                 if let Some(identifier) = find_identifier(&metadata, payload_len > read_len) {
-                    return Ok(Some(identifier));
+                    return Ok(Search::Found(identifier));
                 }
             }
             _ => {}
         }
         position = found.end;
     }
-    tracing::debug!(
-        limit = BOX_LIMIT,
-        "import scan: box limit reached before a content identifier"
-    );
-    Ok(None)
+    Ok(Search::GaveUp)
 }
 
 /// One box: its type, and where its payload starts and ends in the file.

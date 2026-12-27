@@ -14,8 +14,15 @@ fn metadata() -> Vec<u8> {
     [MARKER, b"\0", IDENTIFIER.as_bytes(), b"\0"].concat()
 }
 
-fn read(bytes: &[u8]) -> Option<String> {
+fn search(bytes: &[u8]) -> Search {
     read_content_identifier(&mut Cursor::new(bytes)).unwrap()
+}
+
+fn read(bytes: &[u8]) -> Option<String> {
+    match search(bytes) {
+        Search::Found(identifier) => Some(identifier),
+        Search::Absent | Search::GaveUp => None,
+    }
 }
 
 /// A file of `len` zero bytes with `parts` laid over them, which counts what is read of it.
@@ -87,7 +94,7 @@ fn metadata_after_terabytes_of_media_data_costs_a_few_hundred_bytes() {
 
     let found = read_content_identifier(&mut file).unwrap();
 
-    assert_eq!(found.as_deref(), Some(IDENTIFIER));
+    assert_eq!(found, Search::Found(IDENTIFIER.to_owned()));
     assert!(file.bytes_read < 300, "read {} bytes", file.bytes_read);
 }
 
@@ -102,7 +109,7 @@ fn an_oversized_metadata_box_is_read_up_to_the_limit() {
 
     let found = read_content_identifier(&mut file).unwrap();
 
-    assert_eq!(found.as_deref(), Some(IDENTIFIER));
+    assert_eq!(found, Search::Found(IDENTIFIER.to_owned()));
     assert!(
         file.bytes_read < METADATA_LIMIT + 300,
         "read {} bytes",
@@ -158,7 +165,7 @@ fn malformed_headers_end_the_walk() {
     ]
     .concat();
     for file in [&b""[..], b"\0\0\0", &short, &short_64, &no_64, &past_u64] {
-        assert_eq!(read(file), None, "{file:?}");
+        assert_eq!(search(file), Search::Absent, "{file:?}");
     }
 }
 
@@ -167,10 +174,13 @@ fn the_walk_stops_at_the_box_limit() {
     let with_boxes = |count: usize| {
         let mut file = boxed(b"free", b"").repeat(count);
         file.extend(boxed(b"meta", &metadata()));
-        read(&file)
+        search(&file)
     };
-    assert_eq!(with_boxes(BOX_LIMIT - 1).as_deref(), Some(IDENTIFIER));
-    assert_eq!(with_boxes(BOX_LIMIT), None);
+    assert_eq!(
+        with_boxes(BOX_LIMIT - 1),
+        Search::Found(IDENTIFIER.to_owned())
+    );
+    assert_eq!(with_boxes(BOX_LIMIT), Search::GaveUp);
 }
 
 #[test]
