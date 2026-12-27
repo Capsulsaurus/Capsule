@@ -20,7 +20,7 @@ An update that silently re-uploads a whole library. A re-encode of a re-encode t
 
 ## Generator Tuple
 
-The tuple is `(family, version, params)`, a signed map in the derivative manifest. `family` is `still`, `video` or `embedding`. `version` counts changes to the code that affect output: decoder, resize, colour, encoder or its pinned build. `params` is the opaque number of a row of settings: long edge, quality, subsampling, effort. Both numbers are `u16` from 1. The app build holds its preview to 3072 px and the CLI does not ([](/design/thumbnails/)), so the two sign different rows, the larger preview the higher one: an app does not list that row, and never takes the better preview for an outdated one.
+The tuple is `(family, version, params)`, a signed map in the derivative manifest. `family` is `still`, `video` or `embedding`. `version` counts changes to the code that affect output: decoder, resize, colour, encoder or its pinned build. `params` is the opaque number of a row of settings: long edge, quality, subsampling, effort. Both numbers are `u16` from 1. Every build now holds its preview to 3072 px ([](/design/thumbnails/)). Earlier CLI builds kept the source's resolution, which is a row of its own in each format. No build lists that row as one to replace, so the larger preview is never taken for an outdated one.
 
 The server sees the tuple in plaintext. It reveals the age of the client build, as `generated_by_client` already does.
 

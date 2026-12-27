@@ -36,7 +36,10 @@ pub(super) fn component(text: &str) -> Option<String> {
         cut -= 1;
     }
     name.truncate(cut);
-    name.truncate(name.trim_end_matches(['.', ' ']).len());
+    name.truncate(
+        name.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+            .len(),
+    );
     if name.starts_with('.') {
         // Neither hidden, nor `..`.
         name.replace_range(..1, "_");

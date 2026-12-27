@@ -397,8 +397,8 @@ fn library_with_a_thumbnailed_asset(lib: &TempDir, src: &TempDir) -> (Uuid, Uuid
 
 /// How many derivative blobs the 512x384 fixture of [`library_with_a_thumbnailed_asset`] yields
 /// in this build: every generated tier it does not already fit, times every encodable delivery
-/// format. One (the thumbnail AVIF) without `media-linked-codecs`; four (thumbnail and preview,
-/// JXL and AVIF) with it, the thumbnail JXL first.
+/// format. One (the thumbnail AVIF) without `media-linked-codecs`; two (the thumbnail JXL, then its
+/// AVIF) with it.
 fn blobs_per_thumbnailed_asset() -> usize {
     capsule_core::media::DerivativeTier::GENERATED
         .iter()

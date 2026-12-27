@@ -10,6 +10,7 @@ fn a_component_is_a_name_every_file_system_takes() {
         ("../../etc/passwd", "_._.._etc_passwd"),
         ("line\nbreak\u{7}", "line_break_"),
         ("  spaced. . ", "spaced"),
+        ("!\u{2000}.", "!"),
         (".hidden", "_hidden"),
         ("CON", "CON_"),
         ("nul.2024", "nul_.2024"),
@@ -30,10 +31,10 @@ fn a_component_is_a_name_every_file_system_takes() {
 
 proptest! {
     #[test]
-    fn no_text_leaves_its_folder(text in "\\PC{0,40}|[./\\\\: a]{0,12}|(nul|COM1|aux) ?[.a]{0,3}") {
+    fn no_text_leaves_its_folder(text in "\\PC{0,40}|[./\\\\: a]{0,12}|(nul|COM1|aux) ?[.a]{0,3}|[. \u{2000}\u{3000}a]{0,6}") {
         if let Some(name) = component(&text) {
             prop_assert!(!name.contains(['/', '\\', ':']));
-            prop_assert!(!name.starts_with('.') && !name.ends_with(['.', ' ']));
+            prop_assert!(!name.starts_with('.') && !name.ends_with(|c: char| c == '.' || c.is_whitespace()));
             prop_assert!(!is_device(&name));
             // It is a name already.
             prop_assert_eq!(component(&name), Some(name));

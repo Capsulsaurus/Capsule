@@ -118,10 +118,11 @@ pub(crate) struct Excluder {
 }
 
 impl Excluder {
-    /// Whether the folder at `path` is left out with all it holds.
+    /// Whether the folder at `path` is left out with all it holds: whether a file in it would be,
+    /// whatever its name. No glob says that of itself, so names that have nothing in common are
+    /// tried. `_*` and `?` match some of them, and `*`, `?*` and `{*,b}` match all.
     pub(crate) fn excludes_folder(&self, path: &Path) -> bool {
-        // A pattern for folders only matches what is in one, whatever its name.
-        self.excludes(path) || self.excludes(&path.join("_"))
+        unlike_names().all(|name| self.excludes(&path.join(name)))
     }
 
     /// Whether the file at `path` is left out. Every source that holds it is asked, so the answer
@@ -145,6 +146,21 @@ impl Excluder {
                 names.is_match(named.unwrap_or(inside)) || below.is_match(inside)
             })
     }
+}
+
+/// File names of which no pattern matches all, unless it matches nearly every name there is: each
+/// sign alone and repeated, every time to another length, and a hidden file.
+fn unlike_names() -> impl Iterator<Item = String> {
+    // Not a separator, and not a sign that is dropped from the end of a name on Windows.
+    let signs = ('!'..='~').filter(|sign| !matches!(sign, '/' | '\\' | '.'));
+    let repeated = signs
+        .clone()
+        .enumerate()
+        .map(|(at, sign)| sign.to_string().repeat(at + 2));
+    signs
+        .map(String::from)
+        .chain(repeated)
+        .chain([".hidden".to_owned(), "é".to_owned()])
 }
 
 fn absolute(path: &Path) -> PathBuf {

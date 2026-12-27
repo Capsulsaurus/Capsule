@@ -47,8 +47,7 @@ media = [
 #   libjxl and its bundled highway, brotli and skcms are BSD-3 / MIT / Apache-2.0:
 #   attribution-only.
 #
-# With it on, a preview keeps the source resolution (`media::DerivativeTier::max_long_edge`). The AVIF
-# delivery variant needs no feature: `gamut-avif` below is a pure-Rust AV1 encoder.
+# The AVIF delivery variant needs no feature: `gamut-avif` below is a pure-Rust AV1 encoder.
 #
 # HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
 # decoder libde265 are both LGPL-3.0, which .claude/rules/dependencies.md and `deny.toml` exclude
@@ -177,10 +176,10 @@ rawshift-image = { workspace = true, features = [
     "raf-decode",
 ], optional = true }
 # The AVIF delivery variant's encoder, the one derivative encoder in every `media` build, so the
-# mobile FFI writes AVIF thumbnails. Transitional, and not rawshift's `avif-encode`: at the pinned
-# revision that takes about 60 times as long, and rawshift passes no speed setting on (issue #1924).
-# This is the release an earlier rawshift pin linked, so what it writes did not change. It never sees
-# a file from outside, only pixels. When #1924 is solved, remove both lines and turn on `avif-encode`.
+# mobile FFI writes AVIF thumbnails. Called directly, because rawshift's `master` no longer encodes.
+# It is an old release on purpose (issue #1924): the encoder of the gamut commit rawshift decodes with
+# takes about 60 times as long at its default effort and 15 times at its fastest, for about half the
+# bytes. Move to a later one when it is as fast. It never sees a file from outside, only pixels.
 # The two versions are exact: another one may be slow or write other bytes. `[patch.crates-io]` does
 # not reach them, because its gamut crates are later major versions. The AV1 encoder itself,
 # `gamut-av1` 0.4.1, comes in through `gamut-avif`, and only `Cargo.lock` holds its version. If it
