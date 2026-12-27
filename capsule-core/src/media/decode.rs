@@ -564,7 +564,8 @@ pub(super) fn balanced_color(
 
     // Each row is divided by its sum, which is 1 already but for the matrix's own rounding.
     let mut matrix = [0.0_f32; 9];
-    for (out, row) in matrix.chunks_exact_mut(3).zip(to_srgb.chunks_exact(3)) {
+    let rows = to_srgb.as_chunks::<3>().0;
+    for (out, row) in matrix.as_chunks_mut::<3>().0.iter_mut().zip(rows) {
         let scaled: [f64; 3] = std::array::from_fn(|i| f64::from(row[i]) * camera_white[i]);
         let sum: f64 = scaled.iter().sum();
         if !sum.is_finite() || sum <= 0.0 {
