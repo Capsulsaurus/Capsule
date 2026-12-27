@@ -7,6 +7,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::lifecycle::import::{WriteFault, with_write_fault};
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
+use crate::places::Languages;
 
 /// A library whose first two photos are a stack and whose third stands alone.
 fn stacked() -> (TempDir, Workspace, [Uuid; 3]) {
@@ -107,4 +108,162 @@ fn a_change_over_the_cap_waits_for_confirmation() {
     assert!([a, b, alone].iter().all(|id| !ws.is_hidden(id)));
     ws.apply_bulk_within(&named, BulkVerb::Hide, 3).unwrap();
     assert!([a, b, alone].iter().all(|id| ws.is_hidden(id)));
+}
+
+// ── Culling a selection ─────────────────────────────────────────────
+
+fn select(ws: &Workspace, selection: &CullSelection<'_>) -> (BTreeSet<Uuid>, Vec<String>) {
+    let places = Places {
+        finder: &(),
+        languages: &Languages::new(["en"]).unwrap(),
+    };
+    let (ids, remarks) = ws.select_to_cull(selection, places).unwrap();
+    (ids.into_iter().collect(), remarks)
+}
+
+fn flags(changes: &[CullChange]) -> BTreeMap<Uuid, CullFlag> {
+    changes.iter().map(|c| (c.asset_id, c.to)).collect()
+}
+
+/// `count` more photos in a new album of `ws`, in no stack.
+fn more(ws: &mut Workspace, count: usize) -> (Uuid, Vec<Uuid>) {
+    let src = TempDir::new().unwrap();
+    let album = ws.create_album("More").unwrap();
+    let ids = (0..count).map(|at| {
+        let path = src.path().join(format!("{at}.jpg"));
+        std::fs::write(&path, format!("more {at}")).unwrap();
+        ws.import_asset(album, &path).unwrap()
+    });
+    (album, ids.collect())
+}
+
+/// A selected member brings its stack, and a flag somebody gave stays until it is to be replaced.
+#[test]
+fn a_selection_flags_whole_stacks_and_keeps_other_flags() {
+    let (_lib, mut ws, [a, b, c]) = stacked();
+    let plan = ws.plan_cull(&[a], CullFlag::Reject, false).unwrap();
+    assert_eq!(flags(&plan.changes).into_keys().collect::<Vec<_>>(), [a, b]);
+    let named: Vec<bool> = plan.changes.iter().map(|change| change.named).collect();
+    assert_eq!(named, [true, false]);
+
+    ws.set_cull(&a, CullFlag::Pick).unwrap();
+    ws.set_cull(&c, CullFlag::Reject).unwrap();
+    let plan = ws.plan_cull(&[a, b, c], CullFlag::Reject, false).unwrap();
+    assert_eq!((plan.already, plan.kept), (1, 1));
+    assert_eq!(flags(&plan.changes), [(b, CullFlag::Reject)].into());
+    let plan = ws.plan_cull(&[a, b, c], CullFlag::Reject, true).unwrap();
+    assert_eq!((plan.already, plan.kept), (1, 0));
+    assert_eq!(ids_from(&plan), [a, b].into());
+
+    ws.set_hidden(&b, true).unwrap();
+    let plan = ws.plan_cull(&[a], CullFlag::Reject, true).unwrap();
+    assert_eq!(ids_from(&plan), [a].into(), "a hidden member is left out");
+    ws.soft_delete(&a, 30).unwrap();
+    let plan = ws.plan_cull(&[a], CullFlag::Reject, true).unwrap();
+    assert_eq!((plan.in_trash, plan.changes.len()), (1, 0));
+}
+
+fn ids_from(plan: &CullPlan) -> BTreeSet<Uuid> {
+    plan.changes.iter().map(|change| change.asset_id).collect()
+}
+
+#[test]
+fn every_selection_takes_in_what_it_names_and_nothing_hidden_or_trashed() {
+    let (_lib, mut ws, [a, b, c]) = stacked();
+    let (album, others) = more(&mut ws, 4);
+    for (id, taken) in [
+        (a, "2024-05-31T23:59:59Z"),
+        (b, "2024-06-01T00:00:00Z"),
+        (c, "2024-06-30T23:59:59.5Z"),
+        (others[0], "2024-07-01T00:00:00Z"),
+    ] {
+        ws.set_capture_timestamp(&id, taken.parse().unwrap())
+            .unwrap();
+    }
+    ws.set_hidden(&others[1], true).unwrap();
+    ws.soft_delete(&others[2], 30).unwrap();
+
+    let day = |text: &str| Some(text.parse::<Date>().unwrap());
+    let june = CullSelection::Dates(day("2024-06-01"), day("2024-06-30"));
+    assert_eq!(select(&ws, &june).0, [b, c].into());
+    let until = CullSelection::Dates(None, day("2024-05-31"));
+    assert_eq!(select(&ws, &until).0, [a].into());
+
+    let of_album = select(&ws, &CullSelection::Albums(vec![album])).0;
+    assert_eq!(of_album, [others[0], others[3]].into());
+
+    ws.set_cull(&others[0], CullFlag::Pick).unwrap();
+    let (found, remarks) = select(&ws, &CullSelection::Search("in:more is:neutral"));
+    assert_eq!((found, remarks), ([others[3]].into(), vec![]));
+    let (_, remarks) = select(&ws, &CullSelection::Search("is:unknown"));
+    assert!(!remarks.is_empty(), "a filter that was not read is told");
+
+    // A photo that was moved since is found where it went.
+    let shoot = ws.asset(&c).unwrap().album_id;
+    let moved = ws.move_to_album(&others[3], shoot).unwrap().asset_id;
+    let run = CullSelection::Imported(vec![others[0], others[1], others[2], others[3]]);
+    assert_eq!(select(&ws, &run).0, [others[0], moved].into());
+
+    let places = Places {
+        finder: &(),
+        languages: &Languages::new(["en"]).unwrap(),
+    };
+    let nowhere = Uuid::from_u128(9);
+    for unknown in [
+        CullSelection::Assets(vec![nowhere]),
+        CullSelection::Albums(vec![nowhere]),
+    ] {
+        assert!(matches!(
+            ws.select_to_cull(&unknown, places),
+            Err(LifecycleError::NotFound(_))
+        ));
+    }
+}
+
+/// A run that dies in its second batch leaves the first, and the same run again does the rest.
+#[test]
+fn a_cut_leaves_whole_batches_and_the_same_run_again_finishes() {
+    let (lib, mut ws, _) = stacked();
+    let (_, ids) = more(&mut ws, CULL_BATCH + 3);
+    let count = |ws: &Workspace, flag| {
+        let of = ws.assets_by_cull(flag);
+        of.iter().filter(|id| ids.contains(id)).count()
+    };
+    let plan = ws.plan_cull(&ids, CullFlag::Reject, false).unwrap();
+    let mut told = 0;
+    let after_one = u32::try_from(CULL_BATCH).unwrap() + 1;
+    with_write_fault(WriteFault::Crash, after_one, || {
+        ws.write_cull(&flags(&plan.changes), |batch| told += batch.len())
+    })
+    .expect_err("the process dies in the second batch");
+    assert_eq!(told, CULL_BATCH);
+    drop(ws);
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(count(&ws, CullFlag::Reject), CULL_BATCH);
+    let plan = ws.plan_cull(&ids, CullFlag::Reject, false).unwrap();
+    assert_eq!((plan.already, plan.changes.len()), (CULL_BATCH, 3));
+    ws.write_cull(&flags(&plan.changes), |_| {}).unwrap();
+    assert_eq!(count(&ws, CullFlag::Reject), ids.len());
+
+    with_write_fault(WriteFault::Crash, after_one, || ws.reject_sweep(30))
+        .expect_err("the process dies in the second batch");
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(count(&ws, CullFlag::Reject), 3);
+    assert_eq!(ws.reject_sweep(30).unwrap().len(), 3);
+}
+
+/// Only whole stacks go in a batch, however they fall around its size.
+#[test]
+fn a_stack_is_never_split_between_batches() {
+    let (_lib, mut ws, [a, b, _]) = stacked();
+    let (_, mut ids) = more(&mut ws, CULL_BATCH - 1);
+    ids.extend([a, b]);
+    let batches = ws.batches(&ids);
+    assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), ids.len());
+    assert_eq!(batches.len(), 2);
+    assert!(batches.iter().all(|batch| batch.len() <= CULL_BATCH));
+    let with_a = batches.iter().find(|batch| batch.contains(&a)).unwrap();
+    assert!(with_a.contains(&b));
 }

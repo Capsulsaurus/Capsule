@@ -1,18 +1,84 @@
 //! Changes to many photos at once, each photo with its whole stack: planned first, so a person can
 //! see what they would change, then written as one.
+//!
+//! Culling flags and the sweep of rejects can take in a whole library, so they are written in
+//! batches instead ([`CULL_BATCH`]): a run that is cut off leaves whole batches behind, and the same
+//! run again does the rest.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::crypto::provenance::Action;
+use capsule_core::domain::CaptureTime;
+use capsule_core::sidecar::sidecar_v1::CullFlag;
 use jiff::Timestamp;
+use jiff::civil::{Date, Time};
 use uuid::Uuid;
 
 use super::super::provenance::Deletion;
-use super::super::{LifecycleError, Result, Workspace, asset_is_deleted};
+use super::super::search::{Places, SearchScope};
+use super::super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 use super::trash::until_in;
 
 /// How many photos one bulk change touches before it waits for a person to confirm the number.
 pub const BULK_CAP: usize = 200;
+
+/// How many photos one batch of culling flags or of a sweep writes as one. A larger stack is a batch
+/// of its own, because a stack is never split.
+pub const CULL_BATCH: usize = 64;
+
+/// Which photos to flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CullSelection<'a> {
+    /// These, hidden ones too.
+    Assets(Vec<Uuid>),
+    /// Those of these albums.
+    Albums(Vec<Uuid>),
+    /// Those a search of the library finds.
+    Search(&'a str),
+    /// Those taken from the first day to the last, both included, as the clock there showed it.
+    Dates(Option<Date>, Option<Date>),
+    /// Those an import run added. A photo that was moved to another album since is found there.
+    Imported(Vec<Uuid>),
+}
+
+/// One flag a cull writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CullChange {
+    /// The photo.
+    pub asset_id: Uuid,
+    /// The stack it is in.
+    pub stack_id: Option<Uuid>,
+    /// Its flag now.
+    pub from: CullFlag,
+    /// The flag it gets.
+    pub to: CullFlag,
+    /// Whether it was selected, or is flagged because another member of its stack was.
+    pub named: bool,
+}
+
+/// A photo this build may not edit: a newer version wrote it, or its album is read-only here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uneditable {
+    /// The photo.
+    pub asset_id: Uuid,
+    /// Why.
+    pub reason: String,
+}
+
+/// What flagging a selection would do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CullPlan {
+    /// The flags to write.
+    pub changes: Vec<CullChange>,
+    /// How many photos have the flag already.
+    pub already: usize,
+    /// How many have the other flag, which stays.
+    pub kept: usize,
+    /// How many selected photos are in the trash, and stay as they are.
+    pub in_trash: usize,
+    /// Those that cannot be flagged here.
+    pub uneditable: Vec<Uneditable>,
+}
 
 /// What a bulk change does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +222,243 @@ impl Workspace {
         }
         tracing::info!(changed = changes.len(), "bulk change: written");
         Ok(changes)
+    }
+
+    /// The photos of `selection`, and what has to be said about how a search was read. Only
+    /// photos named one by one can be hidden or in the trash: no wider selection takes them in.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] for an unknown photo or album, and [`LifecycleError::Db`] when
+    /// the index cannot be read.
+    pub fn select_to_cull(
+        &self,
+        selection: &CullSelection<'_>,
+        places: Places<'_>,
+    ) -> Result<(Vec<Uuid>, Vec<String>)> {
+        let shown = |keep: &dyn Fn(&AssetState) -> bool| -> Vec<Uuid> {
+            let assets = self.assets.values();
+            assets
+                .filter(|asset| !asset_is_deleted(asset) && !self.is_hidden(&asset.asset_id))
+                .filter(|asset| keep(asset))
+                .map(|asset| asset.asset_id)
+                .collect()
+        };
+        let mut remarks = Vec::new();
+        let ids = match selection {
+            CullSelection::Assets(ids) => {
+                if let Some(id) = ids.iter().find(|id| !self.assets.contains_key(id)) {
+                    return Err(LifecycleError::NotFound(format!("asset {id}")));
+                }
+                ids.clone()
+            }
+            CullSelection::Albums(albums) => {
+                for album in albums {
+                    self.album(album)?;
+                }
+                shown(&|asset| albums.contains(&asset.album_id))
+            }
+            CullSelection::Search(text) => {
+                let (ids, said) = self.select_by_search(text, SearchScope::Library, places)?;
+                remarks = said;
+                ids
+            }
+            CullSelection::Dates(from, to) => {
+                let clock =
+                    |day: &Date, time| CaptureTime::Floating(day.to_datetime(time)).local_seconds();
+                let from = from.as_ref().map(|day| clock(day, Time::MIN));
+                let to = to.as_ref().map(|day| clock(day, Time::MAX));
+                shown(&|asset| {
+                    asset.sidecar.effective_capture_time().is_some_and(|taken| {
+                        let taken = taken.local_seconds();
+                        from.is_none_or(|from| from <= taken) && to.is_none_or(|to| taken <= to)
+                    })
+                })
+            }
+            CullSelection::Imported(ids) => {
+                let mut run: BTreeSet<Uuid> = BTreeSet::new();
+                for id in ids {
+                    if self.trash_entry(id).is_some_and(|entry| entry.departed) {
+                        run.extend(self.photo_entries(id).iter().map(|entry| entry.asset_id));
+                    } else {
+                        run.insert(*id);
+                    }
+                }
+                shown(&|asset| run.contains(&asset.asset_id))
+            }
+        };
+        tracing::debug!(
+            selected = ids.len(),
+            remarks = remarks.len(),
+            "cull: selected"
+        );
+        Ok((ids, remarks))
+    }
+
+    /// What giving `selected` the flag `to` would write, stacks whole, without writing anything. A
+    /// photo that has the other flag keeps it unless `overwrite`. A stack member that is hidden or
+    /// in the trash is not part of it.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] for an unknown photo.
+    pub fn plan_cull(&self, selected: &[Uuid], to: CullFlag, overwrite: bool) -> Result<CullPlan> {
+        let selected: BTreeSet<Uuid> = selected.iter().copied().collect();
+        let mut stacks = BTreeSet::new();
+        for id in &selected {
+            let asset = self
+                .assets
+                .get(id)
+                .ok_or_else(|| LifecycleError::NotFound(format!("asset {id}")))?;
+            stacks.extend(self.membership_stack_id(asset));
+        }
+        let mut plan = CullPlan::default();
+        for asset in self.assets.values() {
+            let (asset_id, stack_id) = (asset.asset_id, self.membership_stack_id(asset));
+            let named = selected.contains(&asset_id);
+            let trashed = asset_is_deleted(asset);
+            let beside = !trashed
+                && !self.is_hidden(&asset_id)
+                && stack_id.is_some_and(|stack| stacks.contains(&stack));
+            if !named && !beside {
+                continue;
+            }
+            let from = self.cull_flag(&asset_id);
+            if trashed {
+                plan.in_trash += 1;
+            } else if from == to {
+                plan.already += 1;
+            } else if from != CullFlag::Neutral && !overwrite {
+                plan.kept += 1;
+            } else if let Err(error) = self.ensure_editable(&asset_id) {
+                plan.uneditable.push(Uneditable {
+                    asset_id,
+                    reason: error.to_string(),
+                });
+            } else {
+                plan.changes.push(CullChange {
+                    asset_id,
+                    stack_id,
+                    from,
+                    to,
+                    named,
+                });
+            }
+        }
+        plan.changes
+            .sort_by_key(|change| (change.stack_id, change.asset_id));
+        plan.uneditable.sort_by_key(|photo| photo.asset_id);
+        tracing::debug!(
+            changes = plan.changes.len(),
+            already = plan.already,
+            kept = plan.kept,
+            in_trash = plan.in_trash,
+            uneditable = plan.uneditable.len(),
+            "cull: planned"
+        );
+        Ok(plan)
+    }
+
+    /// `ids` without those this build may not edit, and those.
+    pub fn split_editable(
+        &self,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> (Vec<Uuid>, Vec<Uneditable>) {
+        let (mut editable, mut uneditable) = (Vec::new(), Vec::new());
+        for asset_id in ids {
+            match self.ensure_editable(&asset_id) {
+                Ok(()) => editable.push(asset_id),
+                Err(error) => uneditable.push(Uneditable {
+                    asset_id,
+                    reason: error.to_string(),
+                }),
+            }
+        }
+        (editable, uneditable)
+    }
+
+    /// Give each photo its flag, one signed record per photo, in batches of [`CULL_BATCH`].
+    /// `written` hears of each batch once it is durable.
+    ///
+    /// # Errors
+    ///
+    /// The first batch that fails, which leaves its photos as they were. Those before it are
+    /// written.
+    #[tracing::instrument(skip_all, fields(flags = flags.len()))]
+    pub fn write_cull(
+        &mut self,
+        flags: &BTreeMap<Uuid, CullFlag>,
+        written: impl FnMut(&[Uuid]),
+    ) -> Result<()> {
+        let ids: Vec<Uuid> = flags.keys().copied().collect();
+        self.in_batches(&ids, written, |ws, id| {
+            let stamp = ws.next_stamp(id)?;
+            let flag = flags[id];
+            ws.next_state(id, Action::MetadataUpdate, None, |s, _| {
+                s.cull.set(flag, stamp);
+            })
+        })
+    }
+
+    /// Move `ids` to the trash for `retain_days`, or for as long as each album keeps deleted
+    /// photos, in batches as [`write_cull`](Self::write_cull) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_cull`](Self::write_cull).
+    #[tracing::instrument(skip_all, fields(photos = ids.len()))]
+    pub fn sweep(
+        &mut self,
+        ids: &[Uuid],
+        retain_days: Option<i64>,
+        swept: impl FnMut(&[Uuid]),
+    ) -> Result<()> {
+        self.in_batches(ids, swept, |ws, id| {
+            let deletion = Deletion {
+                until: until_in(ws.retention_window(id, retain_days)),
+                departed: None,
+            };
+            ws.next_state(id, Action::Delete, Some(deletion), |_, _| {})
+        })
+    }
+
+    fn in_batches(
+        &mut self,
+        ids: &[Uuid],
+        mut written: impl FnMut(&[Uuid]),
+        mut next: impl FnMut(&mut Self, &Uuid) -> Result<AssetState>,
+    ) -> Result<()> {
+        for batch in self.batches(ids) {
+            let states = batch
+                .iter()
+                .map(|id| next(self, id))
+                .collect::<Result<Vec<_>>>()?;
+            self.commit_states(states)?;
+            tracing::info!(photos = batch.len(), "cull: batch written");
+            written(&batch);
+        }
+        Ok(())
+    }
+
+    /// `ids` in batches of at most [`CULL_BATCH`], each stack whole in one of them.
+    fn batches(&self, ids: &[Uuid]) -> Vec<Vec<Uuid>> {
+        let mut stacks: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for id in ids {
+            let stack = self
+                .assets
+                .get(id)
+                .and_then(|asset| self.membership_stack_id(asset));
+            // A photo in no stack is a group of its own, under its own id.
+            stacks.entry(stack.unwrap_or(*id)).or_default().push(*id);
+        }
+        let mut batches: Vec<Vec<Uuid>> = Vec::new();
+        for group in stacks.into_values() {
+            match batches.last_mut() {
+                Some(last) if last.len() + group.len() <= CULL_BATCH => last.extend(group),
+                _ => batches.push(group),
+            }
+        }
+        batches
     }
 }
 

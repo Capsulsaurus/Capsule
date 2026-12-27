@@ -125,8 +125,9 @@ pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
-    BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
-    PurgeOutcome, PurgeSizes, TrashEntry, fetch_staging_name,
+    BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection,
+    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
+    Uneditable, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
