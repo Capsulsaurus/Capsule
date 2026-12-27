@@ -17,6 +17,9 @@ use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
 
 pub(crate) mod dry_run;
+pub mod folders;
+
+use self::folders::{Filed, FolderReport};
 
 /// Where one source file ended up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -119,6 +122,8 @@ pub struct ImportReport {
     /// Imported files with an XMP packet that was refused or is in a format it is not read from.
     /// Whether it holds a caption, keyword or rating is not known.
     pub xmp_not_read: usize,
+    /// Which album each folder went into, for an import with `--folders-as-albums`.
+    pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -158,8 +163,24 @@ impl ImportReport {
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            folder_albums: None,
             outcomes,
         }
+    }
+
+    /// What became of each file that is imported or a duplicate, for [`FolderReport`].
+    pub(crate) fn filed(&self) -> Vec<(String, Filed)> {
+        let filed = self.outcomes.iter().filter_map(|line| {
+            let filed = match line.status {
+                FileImportStatus::Imported => Filed::Imported,
+                FileImportStatus::Duplicate => {
+                    Filed::HeldBy(line.asset_id.as_deref()?.parse().ok()?)
+                }
+                _ => return None,
+            };
+            Some((line.path.clone(), filed))
+        });
+        filed.collect()
     }
 }
 

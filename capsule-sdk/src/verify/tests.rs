@@ -1333,8 +1333,7 @@ async fn a_real_move_import_releases_its_source_through_the_resolved_verifier() 
     let opts = SignedImportOptions {
         move_source: true,
         defer_source_release: true,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let asset = ws.import_asset_with(album, &src, &opts).unwrap().asset_id;
     let release = HeldRelease::for_original(&ws.upload_bundle(&asset).unwrap());

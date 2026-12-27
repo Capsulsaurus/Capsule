@@ -6,11 +6,13 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
 use capsule_core::metadata::AssetType;
+use capsule_core::sidecar::CullFlag;
 use jiff::Timestamp;
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::*;
+use crate::import::folders::FolderAlbums;
 use crate::import::importers::{
     ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, SourceEntry,
 };
@@ -193,7 +195,7 @@ fn an_original_is_listed_before_its_import_commits() {
     let album = ws.default_album_id();
     let gone = src.path().join("gone.jpg");
     let mut import =
-        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, false, None, None);
+        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, Default::default());
     assert!(import(&gone).is_err());
     let imported = import(&sources[0]).unwrap();
     let list = crate::library::paths::streaming_dir(lib.path());
@@ -1098,4 +1100,122 @@ fn a_streamed_run_records_the_notes_and_the_unreadable_files_of_its_plan() {
     execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
 
     assert_notes_and_unreadable_files_recorded(src.path(), &ws);
+}
+
+/// Import `src` with its folders as albums through the window, after `spoil` changed the sources
+/// that were planned.
+fn stream_folders(ws: &mut Workspace, src: &Path, spoil: impl FnOnce()) -> StreamingReport {
+    let sources = [src.to_path_buf()];
+    let scanned = scan(&sources).unwrap();
+    let config = ImportConfig {
+        folders: Some(FolderAlbums::new(&scanned, &sources, &ws.albums()).unwrap()),
+        cull: CullFlag::Pick,
+        ..ImportConfig::default()
+    };
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    spoil();
+    execute_streaming(
+        &planned,
+        ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap()
+}
+
+/// Write `files` under `dir`, making their folders. An earlier one is newer, so it is planned first.
+fn write_newest_first(dir: &Path, files: &[(&str, &[u8])]) {
+    for (age, (name, bytes)) in (0..).zip(files) {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 - age);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+}
+
+/// The window makes no album for a file that is gone by its turn.
+#[test]
+fn a_file_that_is_gone_makes_no_album_when_streamed() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_newest_first(src.path(), &[("a/1.jpg", b"one"), ("b/2.jpg", b"two")]);
+    let mut ws = signed_workspace(lib.path());
+    let report = stream_folders(&mut ws, src.path(), || {
+        fs::remove_file(src.path().join("a/1.jpg")).unwrap();
+    });
+    assert_eq!(report.released_count(), 1);
+    let mut names: Vec<String> = ws.albums().into_iter().map(|(_, name)| name).collect();
+    names.sort();
+    assert_eq!(names, ["Imports", "b"]);
+}
+
+/// The window stacks a pair that lies apart under one folder by its copy in another, in the album
+/// that holds both.
+#[test]
+fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let files: [(&str, &[u8]); 4] = [
+        ("x/raw/1.arw", b"the raw"),
+        ("x/jpg/1.jpg", b"the jpeg"),
+        ("y/1.arw", b"the raw"),
+        ("y/1.jpg", b"the jpeg"),
+    ];
+    write_newest_first(src.path(), &files);
+    let mut ws = signed_workspace(lib.path());
+    let report = stream_folders(&mut ws, src.path(), || ());
+    assert_eq!(report.released_count(), 2);
+    let stacks: Vec<_> = ws
+        .asset_ids()
+        .iter()
+        .map(|id| ws.asset(id).unwrap())
+        .map(|asset| {
+            assert_eq!(ws.album_name(&asset.album_id), Some("x"));
+            let stack = asset.sidecar.stack_membership.get();
+            stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
+        })
+        .collect();
+    assert_eq!(stacks.len(), 2);
+    assert!(stacks[0].is_some());
+    assert_eq!(stacks[0], stacks[1]);
+}
+
+/// Streaming files into the albums of their folders and flags them as the bulk executor does.
+#[test]
+fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    for (name, bytes) in [("a/1.jpg", b"one"), ("a/2.jpg", b"two"), ("3.jpg", b"333")] {
+        let path = src.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let mut ws = signed_workspace(lib.path());
+    let report = stream_folders(&mut ws, src.path(), || ());
+
+    assert_eq!(report.released_count(), 3);
+    for outcome in &report.outcomes {
+        let id = outcome.asset_id.unwrap();
+        assert_eq!(ws.cull_flag(&id), CullFlag::Pick);
+        let album = ws.asset(&id).unwrap().album_id;
+        let expected = if outcome.source_path.ends_with("3.jpg") {
+            "Imports"
+        } else {
+            "a"
+        };
+        assert_eq!(ws.album_name(&album), Some(expected));
+    }
+    assert_eq!(ws.albums().len(), 2);
 }

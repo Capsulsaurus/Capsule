@@ -97,7 +97,7 @@ use capsule_core::exif::LeftOut;
 use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
-use capsule_core::sidecar::sidecar_v1::{Gps, SidecarV1, StackMembership, StackRole};
+use capsule_core::sidecar::sidecar_v1::{CullFlag, Gps, SidecarV1, StackMembership, StackRole};
 use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions};
 use jiff::Timestamp;
 use thiserror::Error;
@@ -634,6 +634,13 @@ pub struct SignedImportOptions {
     /// from a [source adapter](crate::import::SourceAdapter). `None` — a plain filesystem
     /// import — leaves every enriched field exactly as it was before this change.
     pub enrichment: Option<SidecarEnrichment>,
+    /// The culling flag the asset starts with, in the signed sidecar of its create.
+    /// [`CullFlag::Neutral`] leaves the register wire-absent.
+    pub cull: CullFlag,
+    /// The name to make the album of the import under, where the library has no album of that id
+    /// yet. It is made once the file has been read whole, so a file that cannot be read makes none.
+    /// `None` refuses an album the library does not have.
+    pub new_album: Option<String>,
 }
 
 /// What one signed import produced: the asset's id plus whether derivatives could be generated

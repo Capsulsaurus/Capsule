@@ -26,6 +26,8 @@ status: 0
   "errors": 0,
   "excluded": 1,
   "files": 2,
+  "flag": "neutral",
+  "folder_albums": null,
   "links_not_followed": 0,
   "outcomes": [
     {

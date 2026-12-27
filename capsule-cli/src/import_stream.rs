@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use crate::import_report::TextLeft;
+use crate::import_report::folders::{Filed, FolderReport};
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
@@ -138,6 +139,8 @@ pub struct StreamImportReport {
     pub xmp_not_read: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
+    /// Which album each folder went into, for an import with `--folders-as-albums`.
+    pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<StreamFileOutcome>,
     /// With `--move`, what became of the sources the library already held before this run.
@@ -233,10 +236,28 @@ impl StreamImportReport {
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
             paused: run.halted.as_ref().map(StreamPause::from),
+            folder_albums: None,
             outcomes,
             moved_duplicates: None,
             moved_duplicates_error: None,
         }
+    }
+
+    /// What became of each file that is imported or a duplicate, for [`FolderReport`].
+    pub(crate) fn filed(&self) -> Vec<(String, Filed)> {
+        let filed = self.outcomes.iter().filter_map(|line| {
+            let filed = match line.status {
+                StreamFileStatus::Released
+                | StreamFileStatus::Retained
+                | StreamFileStatus::UploadPaused => Filed::Imported,
+                StreamFileStatus::Duplicate => {
+                    Filed::HeldBy(line.asset_id.as_deref()?.parse().ok()?)
+                }
+                _ => return None,
+            };
+            Some((line.path.clone(), filed))
+        });
+        filed.collect()
     }
 
     /// Add what became of the Move sources the library already held.

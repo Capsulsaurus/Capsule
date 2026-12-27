@@ -108,6 +108,23 @@ pub(crate) enum Commands {
         /// The album the files go into. Without it, the one `capsule album default` shows
         #[arg(long, value_name = "ALBUM_ID")]
         album: Option<Uuid>,
+        /// Put each folder right below a source into the album of its name, and make the album if
+        /// the library has none. What is in a deeper folder goes with its top folder, and files
+        /// right in the source go into the album of `--album`. Two folders of one name share the
+        /// album. If the library has several albums of a folder's name, nothing is imported. Name
+        /// the folder that holds them all as the source: the files right in it are in no folder.
+        /// `--dry-run` shows which folder goes where
+        #[arg(long, conflicts_with = "provider")]
+        folders_as_albums: bool,
+        /// Mark every photo this import adds, such as `pick` for folders that were culled before.
+        /// A photo that the library already has keeps its mark
+        #[arg(
+            long,
+            value_name = "FLAG",
+            default_value = "neutral",
+            hide_default_value = true
+        )]
+        flag: CullFlagArg,
         /// Move files: delete each source once the server holds it, which needs `--push` or
         /// `--stream`.
         /// Without it every source is kept.

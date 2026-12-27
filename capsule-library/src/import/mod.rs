@@ -9,6 +9,7 @@ pub(crate) mod enrichment;
 pub(crate) mod exclude;
 pub(crate) mod executor;
 pub(crate) mod executor_cancellation;
+pub(crate) mod folders;
 pub(crate) mod importers;
 pub(crate) mod planner;
 pub(crate) mod progress;
@@ -27,6 +28,7 @@ pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions};
 pub use executor::{execute, execute_with_source_metadata};
 pub use executor_cancellation::CancellationToken;
+pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
 pub use importers::takeout::TakeoutAdapter;
 pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,

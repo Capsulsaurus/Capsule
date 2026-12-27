@@ -93,7 +93,7 @@ D2. Its id is derived once, at account creation, and then stored sealed with the
 
 D3. The current default is a pointer on the server's owner record, and is the stored id until the owner sets it. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. A sync brings it to a device, which keeps the last one it read and passes over an album it does not hold.
 
-D4. The first of these that is present wins: the user's pick, the owner's pointer, the default album. The answer is always a container album, is a pure function of its inputs, and names the rule that chose it.
+D4. The first of these that is present wins: the user's pick, the owner's pointer, the default album. The answer is always a container album, is a pure function of its inputs, and names the rule that chose it. An import that maps folders asks it only for the files that are in none (:rule[design/import/pipeline#F1]).
 
 D5 (planned #1454). A row for this source, then a row for this kind of source, come between the pick and the pointer. Both are registers in the library-settings document.
 
@@ -235,7 +235,7 @@ Culling is a pass over new photos that marks what to keep. The mark is `pick`, `
 
 :::rules[Culling]{complete}
 
-U1. The flag is a register on the asset, `neutral` when absent, and merges like any other. Flagging never touches bytes and is reversible.
+U1. The flag is a register on the asset, `neutral` when absent, and merges like any other. An import can start its assets with one (:rule[design/import/pipeline#F5]). Flagging never touches bytes and is reversible.
 
 U2. A stack has no flag. Its state is derived from its members, and flagging a collapsed stack flags each member.
 

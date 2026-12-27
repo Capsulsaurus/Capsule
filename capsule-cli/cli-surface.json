@@ -4134,6 +4134,44 @@
           ]
         },
         {
+          "help": "Put each folder right below a source into the album of its name, and make the album if the library has none. What is in a deeper folder goes with its top folder, and files right in the source go into the album of `--album`. Two folders of one name share the album. If the library has several albums of a folder's name, nothing is imported. Name the folder that holds them all as the source: the files right in it are in no folder. `--dry-run` shows which folder goes where",
+          "id": "folders_as_albums",
+          "long": "folders-as-albums",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "default_values": [
+            "neutral"
+          ],
+          "help": "Mark every photo this import adds, such as `pick` for folders that were culled before. A photo that the library already has keeps its mark",
+          "id": "flag",
+          "long": "flag",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "A keeper",
+              "name": "pick"
+            },
+            {
+              "help": "Not yet culled either way — the never-flagged default",
+              "name": "neutral"
+            },
+            {
+              "help": "Marked for rejection; the set `--sweep` moves to trash",
+              "name": "reject"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "FLAG"
+          ]
+        },
+        {
           "help": "Move files: delete each source once the server holds it, which needs `--push` or `--stream`. Without it every source is kept",
           "id": "move",
           "long": "move",

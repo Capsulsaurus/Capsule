@@ -12,6 +12,7 @@ governs:
   - capsule-library/src/import/planner.rs
   - capsule-library/src/import/dry_run.rs
   - capsule-library/src/import/exclude.rs
+  - capsule-library/src/import/folders.rs
   - capsule-library/src/import/executor.rs
   - capsule-library/src/import/streaming.rs
   - capsule-library/src/import/enrichment.rs
@@ -22,6 +23,7 @@ governs:
   - capsule-core/src/import
   - capsule-cli/src/import_run.rs
   - capsule-cli/src/import_report/dry_run.rs
+  - capsule-cli/src/import_report/folders.rs
   - capsule-cli/src/imports.rs
 ---
 
@@ -84,11 +86,33 @@ P3. Every member of a candidate is compared, not only its primary file. The memb
 
 P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
 
-P5. Each import has one container album, resolved as :rule[design/organization#D4] says from inputs captured at planning. A later change of the default does not retarget a confirmed plan.
+P5. Each import has one container album, resolved as :rule[design/organization#D4] says from inputs captured at planning, except for the files that :rule[F1] gives another. A later change of the default does not retarget a confirmed plan.
 
 P6. The free-space probe is outside the planner. It compares the total with the space left and recommends streaming when the import would not comfortably fit.
 
 P7. A dry run (`--dry-run`) reads the sources and plans as the import does, and says what would become of each file: its outcome, its size, whether anything says when it was taken, and whether this build has a codec for its previews. It also counts the files to import by extension and by folder. It imports nothing, makes no album and leaves no record, though opening a library does the upkeep every open does. A library without an account gets none. If neither the sources nor the library change, the import that follows has the same counts, with one exception. A dry run decodes nothing, since that would take as long as the import. So only the import finds a file that is damaged, or in a variant of a format this build does not decode, and counts it as without previews.
+
+:::
+
+### Folders as Albums
+
+An old collection is often sorted into folders already, and some of them hold only photos someone chose to keep. The user can carry both over in one run (`--folders-as-albums`, `--flag`). It is a choice for that run. Nothing remembers it, and no folder becomes an album without it.
+
+:::rules[Folders as albums]{complete}
+
+F1. Each folder right below a source gives its files the container album of its name. What is in a deeper folder goes with its top folder. A file right in a source, or a source that is itself a file, goes where the import goes (:rule[P5]). Where one source is inside another, the outer one counts. A stack goes whole into the album of its primary file.
+
+F2. The name follows the label rule ([](/design/organization/#labels)), and case counts. An album of that name is used, and two folders of one name share it. Where the library has several albums of the name, the import refuses before it imports anything, and names the folder and the albums. It also refuses a folder whose name no album can have.
+
+F3. A new album is made with the first file that goes into it, once that file has been read whole, so a folder that brings nothing, or whose files cannot be read, makes none. Its name is on disk with its keys, so a run after a cut finds it and makes no second. If an album cannot be made, the files that needed it are reported as failed, and the rest are imported.
+
+F4. A photo in two folders is one asset, in the album of the copy that :rule[P2] imports, and a photo the library holds stays in the album it is in. The report counts the duplicates that are not in the album of their folder, and names the asset of each. The user can add it to the other album ([](/design/organization/#several-albums)). Files that :rule[P3] makes one stack are stacked in the album this run put them in, whichever folder shows that they belong together. A stack never spans two albums.
+
+F5. A culling flag for the run is part of the record that creates each asset, a sidecar file and each member of a stack included, so a cut leaves no asset without it. An asset the library already holds is not changed.
+
+F6. The dry run and the report of the import list each folder with its album, whether the album is new, and how many files go in. They agree, but for the id of a new album, or of the default album in a library with no account yet, which a dry run cannot know.
+
+F7. An exporter's folders are not mapped. Its albums are labels ([](#third-party-importers)).
 
 :::
 
@@ -189,6 +213,7 @@ O2. Recently modified files start first, then those in shallower directories, th
 - Identical files: `capsule-library/src/import/planner/tests.rs::identical_files_are_planned_and_counted_once`, `capsule-library/src/import/planner/tests.rs::a_path_from_overlapping_sources_is_one_file`, `capsule-library/src/import/executor/tests.rs::another_copy_is_imported_when_the_first_cannot_be`, `capsule-library/src/import/executor/tests.rs::a_pair_and_its_copies_become_one_stack`, `capsule-library/src/import/executor/tests.rs::a_pair_whose_first_copy_fails_is_still_one_stack`, `capsule-library/src/import/executor/tests.rs::a_sidecar_beside_either_file_of_a_pair_is_a_copy`, `capsule-library/src/import/executor/tests.rs::a_copy_of_a_sidecar_names_the_one_beside_the_same_photo`, `capsule-library/src/import/executor/tests.rs::a_copy_without_a_record_takes_what_the_others_have`, `capsule-library/src/import/executor/tests.rs::equal_sidecars_or_empty_files_never_stack_two_photos`, `capsule-library/src/import/executor/tests.rs::a_photo_in_several_albums_keeps_every_album`, `capsule-library/src/import/streaming/tests.rs::identical_files_stream_once_and_a_failed_copy_is_replaced`, `capsule-cli/tests/import_round_trip.rs::a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first`.
 - Left out: :rule[S8]: `capsule-library/src/import/exclude/tests.rs::a_name_matches_at_any_depth_in_any_case_and_a_folder_with_all_it_holds`, `capsule-library/src/import/exclude/tests.rs::a_path_is_matched_from_the_source_and_an_absolute_one_whole`, `capsule-library/src/import/exclude/tests.rs::a_pattern_that_starts_at_the_source_is_a_path`, `capsule-library/src/import/exclude/tests.rs::a_parent_in_the_source_or_the_pattern_is_resolved`, `capsule-library/src/import/scanner/tests.rs::an_excluded_file_is_a_note_and_joins_no_stack`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_file_is_named_and_its_record_goes_to_no_other`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_record_gives_nothing`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_part_stops_the_run_and_the_error_says_so`, `capsule-library/src/import/record/tests.rs::an_excluded_file_and_a_link_to_a_folder_are_recorded`. :rule[S9]: `capsule-library/src/import/scanner/tests.rs::a_link_to_a_folder_is_a_note`, `capsule-library/src/import/importers/takeout/tests.rs::a_link_to_a_folder_is_reported_and_one_to_a_file_is_imported`.
 - Dry run: :rule[P7]: `capsule-cli/tests/import_round_trip.rs::a_dry_run_and_the_import_agree_on_every_count`, `capsule-cli/tests/import_round_trip.rs::a_dry_run_of_an_unused_library_leaves_it_unused`, `capsule-library/src/import/dry_run/tests.rs::the_forecast_is_what_the_import_then_does`, `capsule-library/src/import/dry_run/tests.rs::a_date_of_the_exporter_is_a_date`.
+- Folders as albums: :rule[F1]: `capsule-library/src/import/folders/tests.rs::a_file_belongs_to_the_top_folder_it_is_under_and_a_loose_one_to_none`, `capsule-library/src/import/folders/tests.rs::of_sources_inside_each_other_the_outermost_names_the_folder`, `capsule-library/src/import/streaming/tests.rs::a_streamed_folder_becomes_an_album_and_its_files_have_the_flag`. :rule[F2]: `capsule-library/src/import/folders/tests.rs::names_that_the_label_rule_writes_alike_are_one_album`, `capsule-library/src/import/folders/tests.rs::a_folder_whose_name_no_album_can_have_is_refused`, `capsule-cli/tests/import_round_trip.rs::a_folder_that_fits_two_albums_stops_the_import`. :rule[F3]: `capsule-library/src/import/executor/tests.rs::an_album_is_made_only_for_a_file_that_goes_into_it`, `capsule-library/src/import/executor/tests.rs::a_folder_whose_album_cannot_be_made_fails_alone`, `capsule-library/src/import/executor/tests.rs::an_album_without_its_label_record_takes_the_files`, `capsule-cli/tests/import_round_trip.rs::an_import_of_folders_that_is_killed_is_finished_by_the_next`. :rule[F4], :rule[F5], :rule[F6]: `capsule-cli/tests/import_round_trip.rs::folders_become_albums_and_only_what_is_new_is_flagged`, `capsule-library/src/import/executor/tests.rs::folders_become_albums_once_and_only_new_assets_are_flagged`. :rule[F7]: `capsule-cli/tests/json_contract.rs::import_json_of_an_export_does_not_map_its_folders`.
 - Live Photos: :rule[S7]: `capsule-library/src/import/scanner/tests.rs::a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo`, `capsule-library/src/import/scanner/content_identifier/tests.rs::metadata_after_terabytes_of_media_data_costs_a_few_hundred_bytes`, `capsule-library/src/import/scanner/content_identifier/tests.rs::an_oversized_metadata_box_is_read_up_to_the_limit`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Import record: :rule[J1]: `capsule-library/src/import/record/tests.rs::a_run_records_every_file_with_its_asset`, `capsule-library/src/import/record/tests.rs::a_path_that_is_not_text_is_kept_exactly`, `capsule-library/src/import/streaming/tests.rs::a_streamed_run_is_recorded_like_any_other`. :rule[J2]: `capsule-library/src/import/record/tests.rs::a_file_that_cannot_be_recorded_is_not_imported`, `capsule-library/src/import/streaming/tests.rs::a_streamed_file_that_cannot_be_recorded_is_not_imported`. :rule[J3]: `capsule-library/src/import/record/tests.rs::a_run_killed_at_any_stage_agrees_with_the_library_after_the_next_open`, `capsule-library/src/import/record/tests.rs::a_record_cut_at_any_byte_is_settled_from_the_library`. :rule[J4]: `capsule-library/src/import/record/tests.rs::a_record_of_a_newer_version_is_left_as_it_is`. :rule[J5]: `capsule-library/src/import/record/tests.rs::an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not`. :rule[J6]: `capsule-cli/tests/json_contract.rs::imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset`.

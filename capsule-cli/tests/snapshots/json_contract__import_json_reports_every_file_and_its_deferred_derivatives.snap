@@ -12,6 +12,7 @@ status: 0
   "errors": 0,
   "excluded": 0,
   "files": 4,
+  "folder_albums": null,
   "formats_deferred": 0,
   "imported": 4,
   "links_not_followed": 0,

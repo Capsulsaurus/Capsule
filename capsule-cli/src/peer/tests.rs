@@ -954,8 +954,7 @@ fn two_assets(scratch: &Scratch) -> (Workspace, Uuid, Uuid) {
     let opts = capsule_library::lifecycle::SignedImportOptions {
         move_source: false,
         defer_source_release: false,
-        stack: None,
-        enrichment: None,
+        ..Default::default()
     };
     let mut import = |name: &str, bytes: &[u8]| {
         let source = scratch.path().join(name);

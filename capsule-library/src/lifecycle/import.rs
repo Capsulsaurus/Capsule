@@ -27,7 +27,7 @@ use capsule_core::crypto::verify_asset::{
 use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat, provisional_thumbnail};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
-    Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
+    CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{clean_file_name, normalize_label};
 use jiff::Timestamp;
@@ -525,6 +525,14 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Why a file is not imported when the album it was to go into could not be made.
+fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
+    tracing::error!(%album_id, %error, "import: the album of a folder could not be made");
+    LifecycleError::Io(format!(
+        "the album of its folder could not be made: {error}"
+    ))
+}
+
 /// One signed create, as [`Workspace::commit_signed_create`] takes it: everything a caller
 /// decides *before* the sealing order starts.
 pub(super) struct CreateRequest<'a> {
@@ -937,6 +945,7 @@ impl Workspace {
                 original_filename: Some(file_name.to_owned()),
                 ..SidecarEnrichment::default()
             }),
+            ..SignedImportOptions::default()
         };
         let imported = self.import_asset_with(album_id, &staged, &opts);
         if imported.is_err() {
@@ -981,12 +990,16 @@ impl Workspace {
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
         self.stage(asset_id, ImportStage::Queued);
-        let committed = self.commit_signed_create(&CreateRequest {
+        let request = CreateRequest {
             asset_id,
             album_id,
             src,
             opts,
-        });
+        };
+        let committed = match opts.new_album.as_deref() {
+            Some(name) if !self.has_album(&album_id) => self.commit_into_new_album(&request, name),
+            _ => self.commit_signed_create(&request, &mut false),
+        };
         // The signed derivative stands in for the provisional one from here, or nothing does.
         self.drop_provisional(asset_id);
         self.stage(
@@ -997,6 +1010,25 @@ impl Workspace {
                 ImportStage::Failed
             },
         );
+        committed
+    }
+
+    /// [`commit_signed_create`](Self::commit_signed_create) into an album made for it as `name`.
+    /// If the file does not get as far as being written, no album is left.
+    fn commit_into_new_album(
+        &mut self,
+        request: &CreateRequest<'_>,
+        name: &str,
+    ) -> Result<SignedImport> {
+        let album_id = request.album_id;
+        self.stage_album(album_id, name)
+            .map_err(|error| album_not_made(&album_id, &error))?;
+        let mut staged = true;
+        let committed = self.commit_signed_create(request, &mut staged);
+        if staged {
+            tracing::debug!(%album_id, "import: the file was not read; no album is made for it");
+            self.drop_staged_album(&album_id);
+        }
         committed
     }
 
@@ -1061,11 +1093,18 @@ impl Workspace {
     /// The signed create commit every import goes through: EXIF scan, encrypt, derivatives,
     /// author + sign the sidecar, seal it, build + sign the create manifest, self-verify,
     /// write, index. The [`CreateRequest`] carries the few things a caller decides beforehand.
+    ///
+    /// Where `staged_album` is set, the album exists only in memory. Its keys are stored right
+    /// before the first file sealed under them, and `staged_album` is cleared.
     #[tracing::instrument(
         skip_all,
         fields(asset_id = %req.asset_id, album_id = %req.album_id, src = %req.src.display())
     )]
-    pub(super) fn commit_signed_create(&mut self, req: &CreateRequest<'_>) -> Result<SignedImport> {
+    pub(super) fn commit_signed_create(
+        &mut self,
+        req: &CreateRequest<'_>,
+        staged_album: &mut bool,
+    ) -> Result<SignedImport> {
         let src = req.src;
         let asset_id = req.asset_id;
         let album_id = req.album_id;
@@ -1186,6 +1225,10 @@ impl Workspace {
             rating.set(stars, stamp.clone());
         } else if let Some(stars) = embedded.rating {
             rating.set(stars, stamp.clone());
+        }
+        let mut cull = Lww::new();
+        if opts.cull != CullFlag::Neutral {
+            cull.set(opts.cull, stamp.clone());
         }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
         // (`normalize_label`: NFC, trimmed, 1–256 bytes) exactly as `tag_add` does. A title the
@@ -1359,7 +1402,7 @@ impl Workspace {
                 self.account.device.device_id,
             ),
             regions: Default::default(),
-            cull: Lww::new(),
+            cull,
             hidden: Lww::new(),
             copied_from: None,
             camera_id: exif.camera_id,
@@ -1467,6 +1510,16 @@ impl Workspace {
             stack: opts.stack.as_ref().map(StackPlacement::from_membership),
         };
         debug_assert_eq!(media_path, self.media_path(&asset));
+        if std::mem::take(staged_album) {
+            self.keep_staged_album(album_id)
+                .map_err(|error| album_not_made(&album_id, &error))?;
+            if let Err(error) = self.write_first_album_doc(album_id, None) {
+                // Its keys and its name are on disk, and the next edit of it writes the record.
+                // Making it again would leave two albums of one name.
+                tracing::warn!(%album_id, %error, "import: the album has no label record yet");
+            }
+            tracing::info!(%album_id, "import: an album made for a folder");
+        }
         // The library copy lands first, then the signed artifacts, whose directory fsync makes
         // the copy's rename durable with theirs.
         staged.commit()?;
@@ -1512,32 +1565,28 @@ impl Workspace {
     /// in place — the [streaming executor](crate::import::execute_streaming) releases it only
     /// after the server's `durable` verdict + custody receipt clear the release gate.
     ///
-    /// `enrichment` carries the folded third-party exporter metadata for this file exactly as
-    /// [`import_asset_with`](Self::import_asset_with) takes it. It is a parameter and
-    /// not a hard-wired `None` because the enrichment is written *inside the signed sidecar*:
+    /// `opts` is what [`import_asset_with`](Self::import_asset_with) takes, the folded third-party
+    /// exporter metadata included. That enrichment is written *inside the signed sidecar*:
     /// dropping it here would make a streamed Takeout import silently lossier than a bulk one,
     /// and the difference would be unrecoverable without re-importing.
     ///
     /// `asset_id` is a fresh id the caller minted, because it records the file under it first.
     #[tracing::instrument(
         skip_all,
-        fields(album_id = %album_id, src = %src.display(), move_source, enriched = enrichment.is_some())
+        fields(album_id = %album_id, src = %src.display(), move_source = opts.move_source, enriched = opts.enrichment.is_some())
     )]
     pub fn import_asset_streaming(
         &mut self,
         asset_id: Uuid,
         album_id: Uuid,
         src: &Path,
-        move_source: bool,
-        stack: Option<StackMembership>,
-        enrichment: Option<SidecarEnrichment>,
+        opts: SignedImportOptions,
     ) -> Result<StreamedImport> {
         let opts = SignedImportOptions {
-            move_source,
             defer_source_release: true,
-            stack,
-            enrichment,
+            ..opts
         };
+        let move_source = opts.move_source;
         // Listed before the import commits: a process killed right after that has listed what the
         // next run is to release. An entry whose import never commits leaves the list then.
         self.list_streamed(&asset_id)?;

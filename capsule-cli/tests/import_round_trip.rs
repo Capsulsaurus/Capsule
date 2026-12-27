@@ -40,12 +40,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
-use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
+use capsule_core::sidecar::{CullFlag, SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_library::db::AssetRow;
 use capsule_library::library::open_library;
 use capsule_library::lifecycle::Workspace;
@@ -92,6 +92,12 @@ impl Drop for ScratchDir {
 /// Run the real binary once. `home` redirects the CLI's config/data/cache directories, which
 /// otherwise resolve under the developer's own home — no spawn here may read or write those.
 fn spawn(home: &Path, args: &[&str], passphrase_stdin: bool) -> Output {
+    let child = start(home, args, passphrase_stdin);
+    child.wait_with_output().expect("wait for capsule")
+}
+
+/// [`spawn`] without waiting for its end.
+fn start(home: &Path, args: &[&str], passphrase_stdin: bool) -> Child {
     let mut child = Command::new(env!("CARGO_BIN_EXE_capsule"))
         .args(args)
         // Colour codes would make the stdout assertions brittle; the CLI honours NO_COLOR.
@@ -117,7 +123,9 @@ fn spawn(home: &Path, args: &[&str], passphrase_stdin: bool) -> Output {
             .write_all(format!("{PASSPHRASE}\n").as_bytes())
             .expect("write passphrase");
     }
-    child.wait_with_output().expect("wait for capsule")
+    // Nothing more comes, and a child that asks for more must not wait for it.
+    drop(child.stdin.take());
+    child
 }
 
 /// The stdout of one successful `capsule` run.
@@ -829,6 +837,388 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         count(&again, "duplicates"),
         count(&done, "imported") + count(&done, "duplicates")
     );
+}
+
+/// Write each of `files` below `root`, with the folders it needs.
+fn write_files(root: &Path, files: &[(&str, &[u8])]) {
+    for (name, bytes) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("create a folder");
+        std::fs::write(path, bytes).expect("write a source");
+    }
+}
+
+/// Every album and photo of a library, read by opening it anew.
+fn reopened(fx: &Fixture) -> Workspace {
+    Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open")
+}
+
+/// The asset the file at `path` became or is a duplicate of, by the report of an import.
+fn asset_of(report: &serde_json::Value, path: &Path) -> Uuid {
+    let lines = report["outcomes"].as_array().expect("outcomes");
+    let line = lines
+        .iter()
+        .find(|line| line["path"] == path.to_str().expect("text"))
+        .unwrap_or_else(|| panic!("{} is not in {report}", path.display()));
+    let id = line["asset_id"].as_str().expect("an asset");
+    id.parse().expect("an asset id")
+}
+
+/// `--folders-as-albums` puts each file into the album of the top folder it is under: one the
+/// library has, or one it makes once, also for two folders of one name. A loose file goes to the
+/// default album. A photo in two folders is one asset, in the album of the first. `--flag` marks
+/// what is new and nothing else. The dry run says all of it first, and a second run changes nothing.
+#[test]
+fn folders_become_albums_and_only_what_is_new_is_flagged() {
+    let fx = fixture();
+    fx.import();
+    let (_, held) = sole_asset_on_disk(&fx.library);
+    let norway = {
+        let mut ws = reopened(&fx);
+        ws.create_album("Norway").expect("an album")
+    };
+    let photos = fx.home.join("photos");
+    let more = fx.home.join("more");
+    write_files(
+        &photos,
+        &[
+            ("Norway/1.jpg", b"one"),
+            ("Norway/raw/deep/2.jpg", b"two"),
+            ("Norway/held.jpg", &fx.image),
+            ("Trip/3.jpg", b"three"),
+            ("Trip/3.arw", b"three raw"),
+            ("loose.jpg", b"loose"),
+        ],
+    );
+    write_files(&more, &[("Trip/4.jpg", b"four"), ("Twice/1.jpg", b"one")]);
+    // The newest file is planned first, so the copy in `Norway` is the one imported.
+    let file = std::fs::File::options()
+        .write(true)
+        .open(photos.join("Norway/1.jpg"))
+        .expect("open a source");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    file.set_modified(later).expect("set the time");
+    let run = |extra: &[&str]| -> serde_json::Value {
+        let mut args = vec!["import", path(&photos), path(&more)];
+        args.extend(["--library", path(&fx.library), "--passphrase-stdin"]);
+        args.extend(["--folders-as-albums", "--flag", "pick", "--json"]);
+        args.extend(extra);
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+
+    let dry = run(&["--dry-run"]);
+    assert_eq!(dry["flag"], "pick");
+    assert_eq!(reopened(&fx).albums().len(), 2, "a dry run makes no album");
+    let done = run(&[]);
+
+    assert_eq!(
+        (count(&done, "imported"), count(&done, "duplicates")),
+        (6, 2)
+    );
+    let ws = reopened(&fx);
+    let named = |name: &str| -> Uuid {
+        let albums = ws.albums();
+        let mut ids = albums.iter().filter(|(_, held)| held == name);
+        let (id, _) = ids.next().unwrap_or_else(|| panic!("no album {name}"));
+        assert!(ids.next().is_none(), "two albums named {name}");
+        *id
+    };
+    assert_eq!(named("Norway"), norway);
+    assert_eq!(ws.albums().len(), 3, "nothing went into `Twice`");
+    for (file, album) in [
+        (photos.join("Norway/1.jpg"), norway),
+        (photos.join("Norway/raw/deep/2.jpg"), norway),
+        (photos.join("Trip/3.jpg"), named("Trip")),
+        (photos.join("Trip/3.arw"), named("Trip")),
+        (more.join("Trip/4.jpg"), named("Trip")),
+        (photos.join("loose.jpg"), fx.album),
+    ] {
+        let id = asset_of(&done, &file);
+        let asset = ws.asset(&id).expect("the asset");
+        assert_eq!(asset.album_id, album, "{}", file.display());
+        assert_eq!(ws.cull_flag(&id), CullFlag::Pick, "{}", file.display());
+    }
+    let first = asset_of(&done, &photos.join("Norway/1.jpg"));
+    assert_eq!(asset_of(&done, &more.join("Twice/1.jpg")), first);
+    assert_eq!(asset_of(&done, &photos.join("Norway/held.jpg")), held);
+    assert_eq!(ws.cull_flag(&held), CullFlag::Neutral);
+    assert_eq!(ws.asset(&held).expect("held").album_id, fx.album);
+
+    // Folder by folder, the dry run said what the import did, but for the id of the new album.
+    let folders = |report: &serde_json::Value| -> Vec<(Option<String>, String, bool, u64)> {
+        let lines = report["folder_albums"]["folders"].as_array();
+        let line = |line: &serde_json::Value| {
+            (
+                line["folder"].as_str().map(str::to_owned),
+                line["album"].as_str().expect("a name").to_owned(),
+                line["new"].as_bool().expect("new"),
+                count(line, "files"),
+            )
+        };
+        lines.expect("folders").iter().map(line).collect()
+    };
+    let at = |folder: PathBuf| Some(path(&folder).to_owned());
+    let expected = [
+        (at(more.join("Trip")), "Trip".to_owned(), true, 1),
+        (at(more.join("Twice")), "Twice".to_owned(), false, 0),
+        (at(photos.join("Norway")), "Norway".to_owned(), false, 2),
+        (at(photos.join("Trip")), "Trip".to_owned(), true, 2),
+        (None, "Imports".to_owned(), false, 1),
+    ];
+    assert_eq!(folders(&dry), expected);
+    assert_eq!(folders(&done), expected);
+    for report in [&dry, &done] {
+        let albums = &report["folder_albums"];
+        assert_eq!(count(albums, "in_other_album"), 2, "{albums}");
+        assert_eq!(albums["folders"][2]["album_id"], norway.to_string());
+    }
+    drop(ws);
+
+    let again = run(&[]);
+    assert_eq!(
+        (count(&again, "imported"), count(&again, "duplicates")),
+        (0, 8)
+    );
+    let ws = reopened(&fx);
+    assert_eq!(ws.albums().len(), 3);
+    assert_eq!(ws.assets_by_cull(CullFlag::Pick).len(), 6);
+}
+
+/// A folder, its album, the album's id, whether that is new, and how many files go in.
+type FolderLine = (Option<String>, String, Option<String>, bool, u64);
+
+/// What `folder_albums` of a report says of each folder.
+fn folder_lines(report: &serde_json::Value) -> Vec<FolderLine> {
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    let lines = report["folder_albums"]["folders"].as_array();
+    lines
+        .expect("folders")
+        .iter()
+        .map(|line| {
+            (
+                text(&line["folder"]),
+                text(&line["album"]).expect("a name"),
+                text(&line["album_id"]),
+                line["new"].as_bool().expect("new"),
+                count(line, "files"),
+            )
+        })
+        .collect()
+}
+
+/// Files in no folder go into the album `--album` picks, and a folder keeps its own, in the import
+/// and in the dry run before it.
+#[test]
+fn loose_files_go_to_the_picked_album_and_folders_to_their_own() {
+    let fx = fixture();
+    let (picked, norway) = {
+        let mut ws = reopened(&fx);
+        let mut album = |name: &str| ws.create_album(name).expect("an album");
+        (album("Picked"), album("Norway"))
+    };
+    let photos = fx.home.join("photos");
+    write_files(
+        &photos,
+        &[
+            ("Norway/1.jpg", b"one"),
+            ("Trip/2.jpg", b"two"),
+            ("loose.jpg", b"loose"),
+        ],
+    );
+    let picked_id = picked.to_string();
+    let run = |extra: &[&str]| -> serde_json::Value {
+        let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
+        args.extend(["--passphrase-stdin", "--folders-as-albums"]);
+        args.extend(["--album", &picked_id, "--json"]);
+        args.extend(extra);
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+
+    let dry = run(&["--dry-run"]);
+    let done = run(&[]);
+
+    let ws = reopened(&fx);
+    let album_of = |name: &str| {
+        let id = asset_of(&done, &photos.join(name));
+        ws.asset(&id).expect("the asset").album_id
+    };
+    assert_eq!(album_of("loose.jpg"), picked);
+    assert_eq!(album_of("Norway/1.jpg"), norway);
+    let trip = album_of("Trip/2.jpg");
+    assert_eq!(ws.album_name(&trip), Some("Trip"));
+
+    let expected = |trip: Option<Uuid>| {
+        let at = |folder: &str| Some(path(&photos.join(folder)).to_owned());
+        let id = |album: Uuid| Some(album.to_string());
+        [
+            (at("Norway"), "Norway".to_owned(), id(norway), false, 1),
+            (at("Trip"), "Trip".to_owned(), trip.and_then(id), true, 1),
+            (None, "Picked".to_owned(), id(picked), false, 1),
+        ]
+    };
+    assert_eq!(folder_lines(&dry), expected(None));
+    assert_eq!(folder_lines(&done), expected(Some(trip)));
+}
+
+/// A folder named like the default album goes into it, also in a library that has no account yet,
+/// and the dry run says so. It cannot know that album's id, and gives none.
+#[test]
+fn a_folder_named_like_the_default_album_is_not_new_in_an_unused_library() {
+    let fx = fixture();
+    let library = fx.home.join("unused");
+    fx.run(&["library", "init", path(&library)], false);
+    let photos = fx.home.join("photos");
+    write_files(
+        &photos,
+        &[
+            ("Imports/1.jpg", b"one"),
+            ("Trip/2.jpg", b"two"),
+            ("loose.jpg", b"one"),
+        ],
+    );
+    let args = ["import", path(&photos), "--library", path(&library)];
+    let args = [&args[..], &["--folders-as-albums", "--json"]].concat();
+    let dry = fx.run(&[&args[..], &["--dry-run"]].concat(), false);
+    let dry: serde_json::Value = serde_json::from_str(&dry).expect("one JSON document");
+    let done = fx.run(&[&args[..], &["--passphrase-stdin"]].concat(), true);
+    let done: serde_json::Value = serde_json::from_str(&done).expect("one JSON document");
+
+    let without_id = |report: &serde_json::Value| -> Vec<_> {
+        let lines = folder_lines(report).into_iter();
+        lines
+            .map(|(folder, album, _, new, files)| (folder, album, new, files))
+            .collect()
+    };
+    assert_eq!(without_id(&dry), without_id(&done));
+    let imports = &folder_lines(&dry)[0];
+    assert_eq!((imports.1.as_str(), imports.3), ("Imports", false));
+    assert!(folder_lines(&dry).iter().all(|line| line.2.is_none()));
+    // The loose copy and the one in `Imports` are in one album.
+    for report in [&dry, &done] {
+        assert_eq!(count(&report["folder_albums"], "in_other_album"), 0);
+    }
+    let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    let mut names: Vec<String> = ws.albums().into_iter().map(|(_, name)| name).collect();
+    names.sort();
+    assert_eq!(names, ["Imports", "Trip"]);
+}
+
+/// A RAW and its JPEG that lie apart under one folder, and together in an older copy, are shown as
+/// one photo, as they are without the option.
+#[test]
+fn a_pair_apart_under_one_folder_is_one_stack_with_and_without_the_option() {
+    for option in [&["--folders-as-albums"][..], &[]] {
+        let fx = fixture();
+        let photos = fx.home.join("photos");
+        write_files(
+            &photos,
+            &[
+                ("x/raw/1.arw", b"the raw"),
+                ("x/jpg/1.jpg", b"the jpeg"),
+                ("y/1.arw", b"the raw"),
+                ("y/1.jpg", b"the jpeg"),
+            ],
+        );
+        for name in ["y/1.arw", "y/1.jpg"] {
+            let file = std::fs::File::options().write(true).open(photos.join(name));
+            let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+            file.expect("a source").set_modified(old).expect("date it");
+        }
+        let args = ["import", path(&photos), "--library", path(&fx.library)];
+        let args = [&args[..], &["--passphrase-stdin", "--json"], option].concat();
+        let done: serde_json::Value =
+            serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+        let ws = reopened(&fx);
+        let assets = ["x/raw/1.arw", "x/jpg/1.jpg"].map(|name| {
+            let id = asset_of(&done, &photos.join(name));
+            ws.asset(&id).expect("the asset")
+        });
+        assert_eq!(assets[0].album_id, assets[1].album_id);
+        let stacks = assets.map(|asset| {
+            let stack = asset.sidecar.stack_membership.get();
+            stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
+        });
+        assert!(stacks[0].is_some(), "{option:?}");
+        assert_eq!(stacks[0], stacks[1], "{option:?}");
+    }
+}
+
+/// Where two albums have a folder's name, nothing says which is meant: the import and the dry run
+/// refuse, name both, and import nothing, the files of other folders included.
+#[test]
+fn a_folder_that_fits_two_albums_stops_the_import() {
+    let fx = fixture();
+    let twins = {
+        let mut ws = reopened(&fx);
+        ["Trip", "Trip"].map(|name| ws.create_album(name).expect("an album"))
+    };
+    write_files(&fx.source, &[("Trip/1.jpg", b"one"), ("Other/2.jpg", b"2")]);
+    let args = ["import", path(&fx.source), "--library", path(&fx.library)];
+    let asked = ["--passphrase-stdin", "--folders-as-albums", "--json"];
+    for dry in [&["--dry-run"][..], &[]] {
+        let out = spawn(&fx.home, &[&args[..], &asked, dry].concat(), true);
+        assert_eq!(out.status.code(), Some(2), "{dry:?}");
+        assert!(out.stdout.is_empty(), "{dry:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for album in twins {
+            assert!(stderr.contains(&album.to_string()), "{dry:?}: {stderr}");
+        }
+    }
+    let ws = reopened(&fx);
+    assert!(ws.asset_ids().is_empty());
+    assert_eq!(ws.albums().len(), 3, "the default album and the two");
+}
+
+/// An import that is killed part way and run again ends with one album for the folder and every
+/// photo in it flagged.
+#[test]
+fn an_import_of_folders_that_is_killed_is_finished_by_the_next() {
+    const FILES: usize = 150;
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let bytes: Vec<String> = (0..FILES).map(|at| format!("photo {at}")).collect();
+    let names: Vec<String> = (0..FILES).map(|at| format!("Trip/{at}.jpg")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bytes)
+        .map(|(name, bytes)| (name.as_str(), bytes.as_bytes()))
+        .collect();
+    write_files(&photos, &files);
+    let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
+    args.extend(["--passphrase-stdin", "--folders-as-albums"]);
+    args.extend(["--flag", "pick", "--json"]);
+
+    let log = fx.home.join("stages.jsonl");
+    let cut = [&args[..], &["--stage-log", path(&log)]].concat();
+    let mut child = start(&fx.home, &cut, true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !std::fs::read_to_string(&log).is_ok_and(|stages| stages.contains("done")) {
+        assert!(std::time::Instant::now() < deadline, "no file was imported");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    child.kill().expect("kill the import");
+    child.wait().expect("the import ends");
+
+    let done: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    let (imported, before) = (count(&done, "imported"), count(&done, "duplicates"));
+    assert!(imported > 0 && before > 0, "cut after {before} files");
+    assert_eq!(imported + before, FILES as u64);
+    assert_eq!(count(&done["folder_albums"], "in_other_album"), 0);
+
+    let ws = reopened(&fx);
+    let albums = ws.albums();
+    let trips: Vec<Uuid> = albums
+        .iter()
+        .filter(|(_, name)| name == "Trip")
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(trips.len(), 1);
+    let picks = ws.assets_by_cull(CullFlag::Pick);
+    assert_eq!(picks.len(), FILES);
+    for id in picks {
+        assert_eq!(ws.asset(&id).expect("the asset").album_id, trips[0]);
+    }
 }
 
 /// A dry run says that the library hides an asset, as the import does.

@@ -31,11 +31,12 @@ use uuid::Uuid;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{Held, HeldAssets, RunCopies};
 use crate::import::executor_cancellation::CancellationToken;
+use crate::import::folders::Destinations;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{RunRecorder, RunState};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
-use crate::lifecycle::{StreamedImport, Workspace};
+use crate::lifecycle::{SignedImportOptions, StreamedImport, Workspace};
 
 // ── The injected network seam ─────────────────────────────────────────────────
 
@@ -322,7 +323,7 @@ where
         rule = resolved.rule.as_str(),
         "streaming import destination resolved"
     );
-    let album_id = resolved.album_id;
+    let mut destinations = Destinations::new(resolved.album_id, config.folders.as_ref());
 
     // ── Pre-flight: minimum-headroom hard error ─────────────────────────────────
     // Streaming bounds peak disk to the window, but the largest single asset must still fully
@@ -380,7 +381,7 @@ where
             workspace,
             Step {
                 plan,
-                album_id,
+                destinations: &mut destinations,
                 candidate,
                 decision,
                 copies: &mut copies,
@@ -446,7 +447,7 @@ enum CandidateFlow {
 /// One candidate's step, and what it needs of the run it is in.
 struct Step<'r, 'p> {
     plan: &'p ImportActionPlan,
-    album_id: Uuid,
+    destinations: &'r mut Destinations<'p>,
     candidate: &'p ImportCandidate,
     decision: &'p ImportDecision,
     copies: &'r mut RunCopies<'p>,
@@ -469,7 +470,7 @@ where
 {
     let Step {
         plan,
-        album_id,
+        destinations,
         candidate,
         decision,
         copies,
@@ -514,6 +515,7 @@ where
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
         let enrichment = crate::import::executor::member_enrichment(copies, path);
+        let (album_id, new_album) = destinations.of(candidate);
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, asset_id) {
@@ -530,9 +532,14 @@ where
             asset_id,
             album_id,
             path,
-            move_source,
-            membership,
-            enrichment,
+            SignedImportOptions {
+                move_source,
+                defer_source_release: true,
+                stack: membership,
+                enrichment,
+                cull: config.cull,
+                new_album,
+            },
         ) {
             Ok(i) => i,
             Err(e) => {
@@ -593,14 +600,8 @@ where
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
     if stack.is_none() {
-        crate::import::executor::join_held_members(
-            workspace,
-            candidate,
-            &held,
-            album_id,
-            &imported_members,
-        )
-        .map_err(|e| StreamingError::Db(e.to_string()))?;
+        crate::import::executor::join_held_members(workspace, candidate, &held, &imported_members)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
 
     Ok(match halted {

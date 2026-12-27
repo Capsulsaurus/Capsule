@@ -44,6 +44,7 @@ use eyre::{Result, eyre};
 
 use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
+use crate::import_report::folders::{Filed, FolderReport, map_folders};
 use crate::output::{Done, finish, print_json, print_json_list};
 use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
@@ -268,6 +269,28 @@ fn read_import_source(
     }
 }
 
+/// Which album each folder of an import that has run went into, if it was to map them.
+fn folder_report(
+    config: &ImportConfig,
+    plan: &capsule_library::import::ImportActionPlan,
+    ws: &Workspace,
+    files: Vec<(String, Filed)>,
+) -> Option<FolderReport> {
+    let folders = config.folders.as_ref()?;
+    let loose = plan
+        .album
+        .as_ref()
+        .map_or_else(|| ws.default_album_id(), |album| album.album_id);
+    Some(FolderReport::of_run(folders, plan, ws, loose, files))
+}
+
+/// Print which album each folder went into.
+fn print_folders(report: Option<&FolderReport>) {
+    for line in report.map_or_default(FolderReport::lines) {
+        println!("{line}");
+    }
+}
+
 /// The offer `capsule import` makes when the import would fill the library's volume.
 fn stream_offer_line() -> &'static str {
     "This import barely fits on the library's volume. Re-run with --stream to upload each file as \
@@ -292,7 +315,7 @@ async fn import_streaming(
         source,
         options: push_options(false, false, false, PathArgs::default())?,
     };
-    let report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
+    let mut report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
         StreamingEvent::Released { asset_id } if !json => {
             println!(
                 "{}",
@@ -314,6 +337,7 @@ async fn import_streaming(
             eyre!("The streaming import did not run: {error}")
         }
     })?;
+    report.folder_albums = folder_report(config, plan, ws, report.filed());
     finish(json, &report, |report| {
         for line in report
             .outcomes
@@ -323,6 +347,7 @@ async fn import_streaming(
         {
             println!("{}", line.yellow());
         }
+        print_folders(report.folder_albums.as_ref());
         println!("{}", import_stream::summary_line(report).green());
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
@@ -641,6 +666,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             dry_run,
             library,
             album,
+            folders_as_albums,
+            flag,
             r#move,
             force,
             skip_unchanged,
@@ -663,6 +690,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                     exclusions,
                     library,
                     album,
+                    folders_as_albums,
+                    flag: flag.into(),
                     r#move,
                     force,
                     skip_unchanged,
@@ -708,7 +737,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
 
             // Phase 2: Plan
+            let folders = map_folders(folders_as_albums, &scan_result, &paths, &ws.albums())?;
             let config = ImportConfig {
+                folders,
+                cull: flag.into(),
                 import_mode: if r#move {
                     ImportMode::Move
                 } else {
@@ -776,13 +808,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                     &CancellationToken::new(),
                 )
                 .map_err(|e| eyre!("The import failed: {e}"))?;
-                let report = import_report::ImportReport::new(candidates, files, counts, &skipped);
+                let mut report =
+                    import_report::ImportReport::new(candidates, files, counts, &skipped);
+                report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
                 if json {
                     return finish(json, &report, |_| ());
                 }
                 for (path, outcome) in &skipped.outcomes {
                     println!("{}", progress_line(path, outcome));
                 }
+                print_folders(report.folder_albums.as_ref());
                 println!("{}", "Nothing to import.".yellow());
                 // `--push` is still honored: an unchanged library is exactly the
                 // re-runnable case push exists to make cheap.
@@ -832,9 +867,11 @@ async fn dispatch(command: Commands) -> Result<()> {
             )
             .map_err(|e| eyre!("The import failed: {e}"))?;
 
-            let report = import_report::ImportReport::new(candidates, files, counts, &summary);
+            let mut report = import_report::ImportReport::new(candidates, files, counts, &summary);
+            report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
             // Kept for the end: what was imported is still pushed when a file was not.
             let imported = finish(json, &report, |report| {
+                print_folders(report.folder_albums.as_ref());
                 println!("{}", import_report::summary_line(report).green());
             });
 
@@ -3662,13 +3699,16 @@ fn camera_command(command: CameraCommands) -> Result<()> {
     Ok(())
 }
 
+/// The name the default album gets when it is made.
+const DEFAULT_ALBUM_NAME: &str = "Imports";
+
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
     let mut ws = open_as_it_is(library, passphrase)
         .map_err(|e| failed(&e, format!("Failed to open signed workspace: {e}")))?;
     let default_album = ws.default_album_id();
-    ws.ensure_album(default_album, "Imports")
+    ws.ensure_album(default_album, DEFAULT_ALBUM_NAME)
         .map_err(|e| failed(&e, format!("Failed to resolve the default album: {e}")))?;
     Ok(ws)
 }
