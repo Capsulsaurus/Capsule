@@ -467,7 +467,7 @@ fn a_run_killed_at_any_stage_agrees_with_the_library_after_the_next_open() {
     for stage in ["queued", "encrypting", "signing", "done"] {
         let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         // Newest first, so the duplicate of the first file is settled between the two imports.
-        let now = std::time::SystemTime::now();
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         for (name, bytes, age) in [("a", "one", 1), ("a2", "one", 2), ("b", "two", 3)] {
             let path = src.path().join(format!("{name}.jpg"));
             fs::write(&path, bytes).unwrap();
