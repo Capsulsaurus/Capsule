@@ -23,7 +23,7 @@ mod trash;
 
 pub use bulk::{BULK_CAP, BulkChange, BulkVerb};
 pub use trash::{
-    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry,
+    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
     fetch_staging_name,
 };
 
