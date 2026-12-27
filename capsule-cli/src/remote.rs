@@ -264,6 +264,10 @@ pub enum RemoteError {
     /// storing another would retire the recovery secret that opens it.
     #[error("this account already has a recovery escrow stored")]
     EscrowAlreadyStored,
+    /// `capsule auth escrow` found no escrow, and the account's directory names a recovery key: the
+    /// server lost it, and takes only a copy of it back.
+    #[error("the server lost this account's recovery backup and takes only a copy of it")]
+    RecoveryBackupLost,
     /// `capsule auth recovery --cancel` found no change that waits.
     #[error("no change to the account's recovery backup is waiting")]
     NoRecoveryChange,
@@ -749,6 +753,15 @@ pub(crate) async fn checkpoint(store: &SessionStore, session: &Session) {
 
 // ─── Recovery (#544) ─────────────────────────────────────────────────────────
 
+/// What [`auth_recover`] made.
+pub struct Recovered {
+    /// The library, as the account on a new device.
+    pub workspace: Workspace,
+    /// Whether the account was ended. The directory does not list this device then, and the server
+    /// takes nothing from it: it is for exporting.
+    pub account_ended: bool,
+}
+
 /// `capsule auth recover`: bootstrap a library on this machine **as the signed-in account**,
 /// from what the server holds and the recovery secret alone.
 ///
@@ -775,7 +788,11 @@ pub(crate) async fn checkpoint(store: &SessionStore, session: &Session) {
 ///    `Workspace::extend_account_directory` and publish it at the stored version + 1. An
 ///    account that never published one gets the new library's own, at version 1.
 ///
-/// Steps 5 and 6 are part of the recovery, not a follow-up: a library missing an album would
+/// An account its owner ended takes no new device, so step 6 is refused. The library stays then,
+/// when the certificate that ended the account is signed by the identity key just recovered: it
+/// opens everything the account holds, so its owner can export it, and nothing it signs is taken.
+///
+/// Steps 5 and 6 are otherwise part of the recovery, not a follow-up: a library missing an album would
 /// mint over it, and a device the directory does not list signs nothing the account's other
 /// devices accept. So a failure in either **removes the library step 4 created** — it holds
 /// nothing but the keys minted for it moments earlier — and returns the error, which leaves the
@@ -799,7 +816,7 @@ pub async fn auth_recover(
     recovery_secret: &str,
     passphrase: &[u8],
     params: Argon2Params,
-) -> Result<Workspace, RemoteError> {
+) -> Result<Recovered, RemoteError> {
     let session = resume_session(remote, store).await?;
     let outcome = recover_with(
         remote,
@@ -842,7 +859,7 @@ async fn recover_with(
     recovery_secret: &str,
     passphrase: &[u8],
     params: Argon2Params,
-) -> Result<Workspace, RemoteError> {
+) -> Result<Recovered, RemoteError> {
     // `sync_endpoint` is the bare server origin, the base every generated operation hangs off.
     let api_root = &remote.sync_endpoint;
     let user_id = account_id(api_root, session.clone()).await?;
@@ -914,7 +931,23 @@ async fn recover_with(
                 tracing::warn!(%error, "recover: the directory does not name the recovery key yet");
             }
             workspace.remember_own_escrow(escrow.escrow())?;
-            Ok(workspace)
+            Ok(Recovered {
+                workspace,
+                account_ended: false,
+            })
+        }
+        Err(RemoteError::Directory(DirectoryError::AccountEnded))
+            if ended_by_its_owner(&directory, &workspace).await =>
+        {
+            tracing::warn!(
+                %user_id,
+                "recover: the account was ended; the library is kept to export from, unlisted"
+            );
+            workspace.remember_own_escrow(escrow.escrow())?;
+            Ok(Recovered {
+                workspace,
+                account_ended: true,
+            })
         }
         Err(error) => {
             tracing::warn!(
@@ -928,6 +961,19 @@ async fn recover_with(
             drop(workspace);
             discard_new_library(library, existed);
             Err(error)
+        }
+    }
+}
+
+/// Whether the server has a certificate that ends this library's account, signed by its own key.
+async fn ended_by_its_owner(directory: &DirectoryClient, workspace: &Workspace) -> bool {
+    let user_id = workspace.user_id();
+    match directory.account_revocation(user_id).await {
+        Ok(Some(certificate)) => certificate.verify(user_id, &workspace.user_ik_public()),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!(%error, "recover: the account's revocation could not be read");
+            false
         }
     }
 }
@@ -1244,6 +1290,8 @@ pub fn approximate_wait(seconds: u64) -> String {
 ///    (`error.upload.device_not_authorized`), so `capsule push` would back nothing up. The
 ///    server refuses here a library whose identity key is not the one the account registered,
 ///    which is why this comes before a secret is shown;
+///    With no escrow stored and a directory that names a recovery key, the server lost the escrow
+///    and takes only a copy of it: [`RemoteError::RecoveryBackupLost`], before a secret is shown;
 /// 5. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 6. wrap the master key under the secret at `tier`, sign it with the sealed identity and store
@@ -1315,6 +1363,11 @@ async fn escrow_with(
         directory_version,
         "escrow: this device is listed in the account's directory"
     );
+    // The server refuses a new secret here, because it could not tell it from an old escrow.
+    if standing.is_none() && names_recovery_key(workspace, None) {
+        tracing::warn!(%user_id, "escrow: refused, the server lost the backup the directory names");
+        return Err(RemoteError::RecoveryBackupLost);
+    }
     // Before the new secret is shown, so that a wrong old one costs nothing.
     let current = match (&standing, replace) {
         (Some(_), Replace::AtOnce { current }) => {

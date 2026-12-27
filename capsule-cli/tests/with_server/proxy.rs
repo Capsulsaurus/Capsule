@@ -12,6 +12,8 @@ pub(super) enum Loss {
     Refused,
     /// The server acts on them, and the client is told `404`.
     AnswerLost,
+    /// The server never sees them, and the client is given this JSON.
+    Forged(&'static str),
 }
 
 /// The requests a fault is for: a method, and what the path starts and ends with.
@@ -102,15 +104,27 @@ impl Proxy {
 
         let loss = self.meets(&request);
         let mut answer = Vec::new();
-        if loss != Some(Loss::Refused) {
+        if matches!(loss, None | Some(Loss::AnswerLost)) {
             let mut server = TcpStream::connect(upstream)?;
             server.write_all(forwarded.as_bytes())?;
             server.write_all(&body)?;
             server.read_to_end(&mut answer)?;
         }
-        if loss.is_some() {
-            answer = b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                .to_vec();
+        match loss {
+            None => {}
+            Some(Loss::Refused | Loss::AnswerLost) => {
+                answer =
+                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_vec();
+            }
+            Some(Loss::Forged(body)) => {
+                answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes();
+            }
         }
         client.write_all(&answer)?;
         client.shutdown(Shutdown::Write)

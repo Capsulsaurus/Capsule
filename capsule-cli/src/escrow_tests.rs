@@ -37,7 +37,9 @@ fn each_named_refusal_has_its_own_line() {
     let mismatch = describe_escrow_error(&RemoteError::RecoverySecretNotConfirmed);
     assert!(already.contains("--replace"), "{already}");
     assert!(mismatch.contains("does not match"), "{mismatch}");
-    for line in [&already, &mismatch] {
+    let lost = describe_escrow_error(&RemoteError::RecoveryBackupLost);
+    assert!(lost.contains("--restore"), "{lost}");
+    for line in [&already, &mismatch, &lost] {
         assert!(!line.starts_with("Recovery setup failed"), "{line}");
     }
 }
