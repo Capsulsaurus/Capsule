@@ -4,9 +4,11 @@ use std::path::Path;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::domain::ImportMode;
+use capsule_core::sidecar::CullFlag;
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::folders::FolderAlbums;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::scanner::scan;
 
@@ -1133,4 +1135,154 @@ fn a_copy_without_a_record_takes_what_the_others_have() {
             Some("The long name.jpg")
         );
     }
+}
+
+/// The folders right below `src`, each with its album in `ws`.
+fn folders_of(ws: &Workspace, src: &Path) -> FolderAlbums {
+    let sources = [src.to_path_buf()];
+    FolderAlbums::new(&scan(&sources).unwrap(), &sources, &ws.albums()).unwrap()
+}
+
+/// Import `src` with its folders as albums and every new asset flagged `cull`.
+fn import_folders(ws: &mut Workspace, src: &Path, cull: CullFlag) -> ImportExecutionSummary {
+    let config = ImportConfig {
+        folders: Some(folders_of(ws, src)),
+        cull,
+        ..ImportConfig::default()
+    };
+    let planned = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
+    execute(&planned, ws, &config, noop_event, &CancellationToken::new()).unwrap()
+}
+
+/// Each folder's files are in the album of its name, a stack whole, and a loose one in the default
+/// album. Every new asset has the flag, and the run after makes no album and changes no asset.
+#[test]
+fn folders_become_albums_once_and_only_new_assets_are_flagged() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let files = [
+        ("a/1.jpg", b"one".as_slice()),
+        ("a/deep/2.jpg", b"two"),
+        ("b/3.arw", b"three raw"),
+        ("b/3.jpg", b"three jpeg"),
+        ("4.jpg", b"four"),
+    ];
+    write_files(src.path(), &files);
+    let mut ws = signed_workspace(lib_dir.path());
+    let held_album = ws.create_album("a").unwrap();
+    let summary = import_folders(&mut ws, src.path(), CullFlag::Pick);
+
+    let album_of = |ws: &Workspace, name: &str| {
+        let id = became(&summary, &src.path().join(name)).0.unwrap();
+        assert_eq!(ws.cull_flag(&id), CullFlag::Pick, "{name}");
+        ws.asset(&id).unwrap().album_id
+    };
+    assert_eq!(album_of(&ws, "a/1.jpg"), held_album);
+    assert_eq!(album_of(&ws, "a/deep/2.jpg"), held_album);
+    let made = album_of(&ws, "b/3.arw");
+    assert_eq!(ws.album_name(&made), Some("b"));
+    assert_eq!(album_of(&ws, "b/3.jpg"), made);
+    assert_eq!(album_of(&ws, "4.jpg"), ws.default_album_id());
+    let raw = became(&summary, &src.path().join("b/3.arw")).0.unwrap();
+    assert!(
+        ws.asset(&raw).unwrap().stack.is_some(),
+        "the pair is one stack"
+    );
+    for id in ws.asset_ids() {
+        assert_eq!(ws.asset(&id).unwrap().chain.records().len(), 1, "one write");
+    }
+
+    let albums = ws.albums().len();
+    let again = import_folders(&mut ws, src.path(), CullFlag::Reject);
+    assert_eq!((again.imported_count(), again.duplicate_count()), (0, 5));
+    assert_eq!(ws.albums().len(), albums);
+    assert_eq!(ws.assets_by_cull(CullFlag::Pick).len(), 5);
+}
+
+/// A folder of copies makes no album, unless the first copy fails and one of them is imported.
+#[test]
+fn an_album_is_made_only_for_a_file_that_goes_into_it() {
+    for first_fails in [false, true] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        write_files(src.path(), &[("a/1.jpg", b"one"), ("b/1.jpg", b"one")]);
+        plan_in_order(src.path(), &["a", "b"]);
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig {
+            folders: Some(folders_of(&ws, src.path())),
+            ..ImportConfig::default()
+        };
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        if first_fails {
+            fs::remove_file(src.path().join("a/1.jpg")).unwrap();
+        }
+        let token = CancellationToken::new();
+        execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+
+        let id = ws.asset_ids()[0];
+        assert_eq!(ws.asset_ids().len(), 1);
+        let into = ws.asset(&id).unwrap().album_id;
+        let expected = if first_fails { "b" } else { "a" };
+        assert_eq!(ws.album_name(&into), Some(expected));
+        let has_b = ws.albums().iter().any(|(_, name)| name == "b");
+        assert_eq!(has_b, first_fails);
+    }
+}
+
+/// Where the album of a folder cannot be made, each of its files is reported as failed, and the
+/// other files are imported.
+#[test]
+fn a_folder_whose_album_cannot_be_made_fails_alone() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    write_files(src.path(), &[("a/1.jpg", b"one"), ("2.jpg", b"two")]);
+    let mut ws = signed_workspace(lib_dir.path());
+    let config = ImportConfig {
+        folders: Some(folders_of(&ws, src.path())),
+        ..ImportConfig::default()
+    };
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    // The keystore cannot replace a folder.
+    let keystore = lib_dir.path().join(".library").join("albums.cbor");
+    assert!(
+        keystore.is_file(),
+        "the keystore is where this test breaks it"
+    );
+    let kept = fs::read(&keystore).unwrap();
+    fs::remove_file(&keystore).unwrap();
+    fs::create_dir_all(keystore.join("in the way")).unwrap();
+    let token = CancellationToken::new();
+    let summary = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+    fs::remove_dir_all(&keystore).unwrap();
+    fs::write(&keystore, kept).unwrap();
+
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
+    let failed = summary.outcomes.iter().find_map(|(path, outcome)| {
+        matches!(outcome, ImportOutcome::CorruptUnreadable(_)).then_some(path)
+    });
+    assert_eq!(failed, Some(&src.path().join("a/1.jpg")));
+
+    // Nothing is left of the attempt, so the next run makes the one album.
+    let named_a = |ws: &Workspace| ws.albums().iter().filter(|(_, name)| name == "a").count();
+    assert_eq!(named_a(&ws), 0);
+    let summary = import_folders(&mut ws, src.path(), CullFlag::Neutral);
+    assert_eq!((summary.imported_count(), named_a(&ws)), (1, 1));
+}
+
+/// An album whose keys are stored and whose label record is not is used, not made again.
+#[test]
+fn an_album_without_its_label_record_takes_the_files() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    write_files(src.path(), &[("a/1.jpg", b"one"), ("a/2.jpg", b"two")]);
+    let mut ws = signed_workspace(lib_dir.path());
+    let records = lib_dir.path().join(".library/docs/albums");
+    fs::remove_dir_all(&records).unwrap();
+    fs::write(&records, b"in the way").unwrap();
+    let summary = import_folders(&mut ws, src.path(), CullFlag::Neutral);
+    assert_eq!((summary.imported_count(), summary.error_count()), (2, 0));
+    let albums = ws.albums();
+    assert_eq!(albums.iter().filter(|(_, name)| name == "a").count(), 1);
 }

@@ -6,11 +6,13 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
 use capsule_core::metadata::AssetType;
+use capsule_core::sidecar::CullFlag;
 use jiff::Timestamp;
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::*;
+use crate::import::folders::FolderAlbums;
 use crate::import::importers::{
     ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, SourceEntry,
 };
@@ -193,7 +195,7 @@ fn an_original_is_listed_before_its_import_commits() {
     let album = ws.default_album_id();
     let gone = src.path().join("gone.jpg");
     let mut import =
-        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, false, None, None);
+        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, Default::default());
     assert!(import(&gone).is_err());
     let imported = import(&sources[0]).unwrap();
     let list = crate::library::paths::streaming_dir(lib.path());
@@ -1098,4 +1100,56 @@ fn a_streamed_run_records_the_notes_and_the_unreadable_files_of_its_plan() {
     execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
 
     assert_notes_and_unreadable_files_recorded(src.path(), &ws);
+}
+
+/// Streaming files into the albums of their folders and flags them as the bulk executor does.
+#[test]
+fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    for (name, bytes) in [("a/1.jpg", b"one"), ("a/2.jpg", b"two"), ("3.jpg", b"333")] {
+        let path = src.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let mut ws = signed_workspace(lib.path());
+    let sources = [src.path().to_path_buf()];
+    let scanned = scan(&sources).unwrap();
+    let config = ImportConfig {
+        folders: Some(FolderAlbums::new(&scanned, &sources, &ws.albums()).unwrap()),
+        cull: CullFlag::Pick,
+        ..ImportConfig::default()
+    };
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+
+    assert_eq!(report.released_count(), 3);
+    for outcome in &report.outcomes {
+        let id = outcome.asset_id.unwrap();
+        assert_eq!(ws.cull_flag(&id), CullFlag::Pick);
+        let album = ws.asset(&id).unwrap().album_id;
+        let expected = if outcome.source_path.ends_with("3.jpg") {
+            "Imports"
+        } else {
+            "a"
+        };
+        assert_eq!(ws.album_name(&album), Some(expected));
+    }
+    assert_eq!(ws.albums().len(), 2);
 }

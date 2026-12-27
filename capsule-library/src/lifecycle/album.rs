@@ -218,7 +218,13 @@ impl Workspace {
                 epoch_opened_at: Some(Timestamp::now().as_second()),
             },
         );
-        self.persist_albums()?;
+        if let Err(error) = self.persist_albums() {
+            // Left here, the next write of the keystore would store an album nobody was given,
+            // beside the one that a second attempt makes.
+            self.albums.remove(&album_id);
+            self.authorities.remove(&album_id);
+            return Err(error);
+        }
         // The album's label record, carrying the name so a restored or newly joined device sees
         // it rather than `Recovered album`.
         let mut doc = AlbumDocV1::new(album_id);

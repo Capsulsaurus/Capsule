@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::db::rows::{AssetStackRow, StackMemberRow};
 use crate::import::enrichment::{SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
+use crate::import::folders::Destinations;
 use crate::import::importers::ExtractedMetadata;
 use crate::import::planner::{
     Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo,
@@ -43,7 +44,8 @@ type ExecError = Box<dyn std::error::Error + Send + Sync>;
 /// Phase 4 — execute the import plan against `workspace`.
 ///
 /// Every `ImportDecision::Import` candidate is committed through the signed lifecycle path; skip
-/// decisions are reported verbatim. Assets are written into the album resolved from
+/// decisions are reported verbatim. Assets are written into the album of their folder, where
+/// `config.folders` gives it one, and otherwise into the album resolved from
 /// `config.album` through [`resolve_default_album`] — the explicit pick, else the owner's
 /// `default_album_id` pointer, else the workspace's derived de facto album — which must already
 /// exist in the workspace.
@@ -132,7 +134,7 @@ pub(crate) fn execute_batched(
         rule = resolved.rule.as_str(),
         "import destination resolved"
     );
-    let album_id = resolved.album_id;
+    let mut destinations = Destinations::new(resolved.album_id, config.folders.as_ref());
 
     let total = plan.actions.len() as u64;
     let total_files: u64 = plan
@@ -198,7 +200,7 @@ pub(crate) fn execute_batched(
                     let run = Run {
                         plan,
                         config,
-                        album_id,
+                        destinations: &mut destinations,
                         copies: &mut copies,
                         record: &mut record,
                     };
@@ -425,7 +427,7 @@ impl<'a> RunCopies<'a> {
 struct Run<'r, 'p> {
     plan: &'p ImportActionPlan,
     config: &'r ImportConfig,
-    album_id: Uuid,
+    destinations: &'r mut Destinations<'p>,
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
 }
@@ -443,7 +445,7 @@ fn execute_candidate(
     let Run {
         plan,
         config,
-        album_id,
+        destinations,
         copies,
         record,
     } = run;
@@ -480,6 +482,17 @@ fn execute_candidate(
             defer_source_release: true,
             stack: membership,
             enrichment,
+            cull: config.cull,
+        };
+
+        let album_id = match destinations.ensure(workspace, candidate) {
+            Ok(album_id) => album_id,
+            Err(e) => {
+                let outcome = ImportOutcome::CorruptUnreadable(no_album(&e));
+                record.skipped(path, plan.seen(path), &outcome);
+                outcomes.push((path.clone(), outcome));
+                continue;
+            }
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -520,7 +533,9 @@ fn execute_candidate(
     {
         persist_stack(workspace, candidate, &stack_id.to_string(), &imported)?;
     }
-    if stack.is_none() {
+    if stack.is_none()
+        && let Some(album_id) = destinations.existing(candidate)
+    {
         join_held_members(workspace, candidate, &held, album_id, &imported)?;
     }
 
@@ -850,6 +865,12 @@ fn insert_members(
 /// Why a file whose line in the run's record could not be written is not imported.
 pub(crate) fn unrecorded(error: &std::io::Error) -> String {
     format!("not imported: the record of this import could not be written: {error}")
+}
+
+/// Why a file whose folder's album could not be made is not imported.
+pub(crate) fn no_album(error: &LifecycleError) -> String {
+    tracing::error!(%error, "import: the album of a folder could not be made");
+    format!("not imported: the album of its folder could not be made: {error}")
 }
 
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the

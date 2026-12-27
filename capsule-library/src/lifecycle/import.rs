@@ -27,7 +27,7 @@ use capsule_core::crypto::verify_asset::{
 use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat, provisional_thumbnail};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
-    Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
+    CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{clean_file_name, normalize_label};
 use jiff::Timestamp;
@@ -937,6 +937,7 @@ impl Workspace {
                 original_filename: Some(file_name.to_owned()),
                 ..SidecarEnrichment::default()
             }),
+            cull: CullFlag::Neutral,
         };
         let imported = self.import_asset_with(album_id, &staged, &opts);
         if imported.is_err() {
@@ -1187,6 +1188,10 @@ impl Workspace {
         } else if let Some(stars) = embedded.rating {
             rating.set(stars, stamp.clone());
         }
+        let mut cull = Lww::new();
+        if opts.cull != CullFlag::Neutral {
+            cull.set(opts.cull, stamp.clone());
+        }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
         // (`normalize_label`: NFC, trimmed, 1–256 bytes) exactly as `tag_add` does. A title the
         // rule refuses is dropped rather than failing the import: the photo itself is the thing
@@ -1359,7 +1364,7 @@ impl Workspace {
                 self.account.device.device_id,
             ),
             regions: Default::default(),
-            cull: Lww::new(),
+            cull,
             hidden: Lww::new(),
             copied_from: None,
             camera_id: exif.camera_id,
@@ -1512,32 +1517,28 @@ impl Workspace {
     /// in place — the [streaming executor](crate::import::execute_streaming) releases it only
     /// after the server's `durable` verdict + custody receipt clear the release gate.
     ///
-    /// `enrichment` carries the folded third-party exporter metadata for this file exactly as
-    /// [`import_asset_with`](Self::import_asset_with) takes it. It is a parameter and
-    /// not a hard-wired `None` because the enrichment is written *inside the signed sidecar*:
+    /// `opts` is what [`import_asset_with`](Self::import_asset_with) takes, the folded third-party
+    /// exporter metadata included. That enrichment is written *inside the signed sidecar*:
     /// dropping it here would make a streamed Takeout import silently lossier than a bulk one,
     /// and the difference would be unrecoverable without re-importing.
     ///
     /// `asset_id` is a fresh id the caller minted, because it records the file under it first.
     #[tracing::instrument(
         skip_all,
-        fields(album_id = %album_id, src = %src.display(), move_source, enriched = enrichment.is_some())
+        fields(album_id = %album_id, src = %src.display(), move_source = opts.move_source, enriched = opts.enrichment.is_some())
     )]
     pub fn import_asset_streaming(
         &mut self,
         asset_id: Uuid,
         album_id: Uuid,
         src: &Path,
-        move_source: bool,
-        stack: Option<StackMembership>,
-        enrichment: Option<SidecarEnrichment>,
+        opts: SignedImportOptions,
     ) -> Result<StreamedImport> {
         let opts = SignedImportOptions {
-            move_source,
             defer_source_release: true,
-            stack,
-            enrichment,
+            ..opts
         };
+        let move_source = opts.move_source;
         // Listed before the import commits: a process killed right after that has listed what the
         // next run is to release. An entry whose import never commits leaves the list then.
         self.list_streamed(&asset_id)?;

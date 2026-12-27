@@ -171,8 +171,7 @@ fn moved_asset(lib: &Path, src_dir: &Path, bytes: &[u8]) -> (Workspace, Uuid, Pa
     let opts = SignedImportOptions {
         move_source: true,
         defer_source_release: true,
-        stack: None,
-        enrichment: None,
+        ..SignedImportOptions::default()
     };
     let asset = ws.import_asset_with(album, &src, &opts).unwrap().asset_id;
     assert!(src.exists(), "a deferred release leaves the source");

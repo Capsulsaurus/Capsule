@@ -11,10 +11,12 @@ use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::upload::{
     StagedStreamingConflict, UploadPolicy, ensure_streaming_compatible,
 };
+use capsule_core::sidecar::CullFlag;
 use thiserror::Error;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat, archive_of};
+use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::library::{LibraryError, available_bytes};
@@ -38,6 +40,12 @@ pub struct ImportConfig {
     /// executor binds the library's derived de facto album (rule 3) before running the same
     /// single resolution. Default is unbound — "the user filed this nowhere".
     pub album: DefaultAlbumContext,
+    /// The albums of the folders right below the sources, when the user asked for them. A file in
+    /// one of those folders goes into its album, and `album` takes the rest.
+    pub folders: Option<FolderAlbums>,
+    /// The culling flag of every asset the run makes. It is written with the asset, so a run that
+    /// is cut off leaves none without it. An asset the library already holds is not changed.
+    pub cull: CullFlag,
     /// If true, import even if a file with the same SHA-256 hash already exists.
     pub force_reimport_duplicates: bool,
     /// The per-device upload policy (staged uploads). `Full` (the
@@ -58,6 +66,8 @@ impl Default for ImportConfig {
         Self {
             import_mode: ImportMode::Copy,
             album: DefaultAlbumContext::default(),
+            folders: None,
+            cull: CullFlag::Neutral,
             force_reimport_duplicates: false,
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
