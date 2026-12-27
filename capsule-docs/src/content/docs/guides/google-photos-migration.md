@@ -115,6 +115,8 @@ the import, which is why the verification below is not optional.
 - **A part that is there twice is imported once.** A part you downloaded twice, or a ZIP beside its
   extracted folder, brings each photo again. The second copy is reported as a duplicate, with the
   file it is a copy of. Copies that differ in any byte are both imported.
+- **A photo in several albums is imported once.** Takeout puts a copy of it in each album's folder.
+  The one that is imported gets the tags of all its albums, and the report names it for the others.
 - **Edited copies are recognized by a fixed set of localized suffixes** (`-edited`, `-bearbeitet`,
   `-modifié` and a few others). An edited copy in a language outside that set imports as its own
   asset instead of stacking with its original.

@@ -29,6 +29,7 @@ use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
+use crate::import::executor::{CopyRecords, Held, HeldAssets};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
@@ -120,7 +121,8 @@ pub enum StreamingError {
 /// The per-asset result of one window step, in window order.
 #[derive(Debug)]
 pub struct StreamedOutcome {
-    /// The imported asset's id, when it reached the library (absent for skips / import failures).
+    /// The imported asset's id, when it reached the library, or for a second copy the id of the
+    /// asset this run made of the first (absent for planner skips / import failures).
     pub asset_id: Option<Uuid>,
     /// The source file this outcome is for.
     pub source_path: PathBuf,
@@ -146,6 +148,8 @@ pub enum StreamedState {
     UploadHalted,
     /// A planner skip decision — never imported.
     Skipped,
+    /// Not imported, because this run already imported a file with the same bytes.
+    CopySkipped,
     /// The signed-path import of this member failed.
     ImportFailed(String),
 }
@@ -348,6 +352,7 @@ where
 
     // ── The window ──────────────────────────────────────────────────────────────
     let mut report = StreamingReport::default();
+    let records = CopyRecords::new(plan, opts.source);
     for (candidate, decision) in &plan.actions {
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
@@ -356,23 +361,22 @@ where
             });
             break;
         }
-        match decision {
-            ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
-                match stream_candidate(workspace, album_id, candidate, decision, &opts, &on_event)?
-                {
-                    CandidateFlow::Done(outs) => report.outcomes.extend(outs),
-                    CandidateFlow::Halt(reason, outs) => {
-                        report.outcomes.extend(outs);
-                        on_event(StreamingEvent::Halted {
-                            reason: reason.clone(),
-                        });
-                        report.halted = Some(reason);
-                        break;
-                    }
-                }
-            }
-            ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
-                report.outcomes.extend(skipped(candidate, decision));
+        if !decision.imports() && !decision.awaits_earlier_file() {
+            report.outcomes.extend(skipped(candidate, decision));
+            continue;
+        }
+        let flow = stream_candidate(
+            workspace, album_id, candidate, decision, &opts, &records, &on_event,
+        )?;
+        match flow {
+            CandidateFlow::Done(outs) => report.outcomes.extend(outs),
+            CandidateFlow::Halt(reason, outs) => {
+                report.outcomes.extend(outs);
+                on_event(StreamingEvent::Halted {
+                    reason: reason.clone(),
+                });
+                report.halted = Some(reason);
+                break;
             }
         }
     }
@@ -423,6 +427,7 @@ fn stream_candidate<U, V>(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     opts: &StreamingOptions<'_, U, V>,
+    records: &CopyRecords<'_>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
 where
@@ -431,7 +436,6 @@ where
 {
     let StreamingOptions {
         config,
-        source,
         uploader,
         verifier,
         ..
@@ -442,10 +446,24 @@ where
     let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
     let mut halted: Option<StreamHalt> = None;
+    let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
-        if decision.holds(path) {
-            continue;
+        match held
+            .find(workspace, decision, path)
+            .map_err(|e| StreamingError::Db(e.to_string()))?
+        {
+            Held::Library => continue,
+            Held::Run(existing) => {
+                outcomes.push(StreamedOutcome {
+                    asset_id: Uuid::parse_str(&existing).ok(),
+                    source_path: path.clone(),
+                    state: StreamedState::CopySkipped,
+                    left_out: Vec::new(),
+                });
+                continue;
+            }
+            Held::No => {}
         }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
@@ -453,7 +471,7 @@ where
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
-        let enrichment = crate::import::executor::member_enrichment(source, path);
+        let enrichment = crate::import::executor::member_enrichment(records, path);
         let imported = match workspace.import_asset_streaming(
             album_id,
             path,
@@ -516,14 +534,16 @@ where
         )
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
-    crate::import::executor::join_held_members(
-        workspace,
-        candidate,
-        decision,
-        album_id,
-        &imported_members,
-    )
-    .map_err(|e| StreamingError::Db(e.to_string()))?;
+    if stack.is_none() {
+        crate::import::executor::join_held_members(
+            workspace,
+            candidate,
+            &held,
+            album_id,
+            &imported_members,
+        )
+        .map_err(|e| StreamingError::Db(e.to_string()))?;
+    }
 
     Ok(match halted {
         Some(reason) => CandidateFlow::Halt(reason, outcomes),

@@ -388,3 +388,76 @@ fn candidates_run_newest_first_then_shallowest_then_smallest() {
         ]
     );
 }
+
+/// Pipeline P2 within one run: the first copy in the order of the plan is imported and counted,
+/// the others name it, and the plan is the same on every run.
+#[test]
+fn identical_files_are_planned_and_counted_once() {
+    let tmp = TempDir::new().unwrap();
+    for dir in ["", "deep/", "deep/er/"] {
+        fs::create_dir_all(tmp.path().join(dir)).unwrap();
+        let path = tmp.path().join(format!("{dir}a.jpg"));
+        fs::write(&path, vec![7u8; 40]).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+    fs::write(tmp.path().join("b.jpg"), vec![8u8; 5]).unwrap();
+    let db = make_db();
+    let planned = || {
+        let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+        plan(&scanned, &db, &ImportConfig::default()).unwrap()
+    };
+    let first = planned();
+    assert_eq!((first.counts.to_import, first.counts.duplicates), (2, 2));
+    assert_eq!(first.counts.total_size, 45);
+    assert_eq!(first.import_candidate_sizes(), [40, 5]);
+
+    let earlier = Holder::EarlierFile {
+        path: tmp.path().join("a.jpg"),
+        hash: hash_bytes(&[7u8; 40]),
+    };
+    for (candidate, decision) in &first.actions[2..] {
+        assert_eq!(decision.holder(candidate.primary_path()), Some(&earlier));
+        assert!(!decision.imports() && decision.awaits_earlier_file());
+        assert!(
+            decision.settled_outcomes(candidate).is_empty(),
+            "no asset has its bytes yet"
+        );
+    }
+    let shape = |plan: &ImportActionPlan| format!("{:?}", plan.actions);
+    assert_eq!(shape(&planned()), shape(&first));
+}
+
+/// `--force` imports every file, copies included.
+#[test]
+fn force_imports_each_copy() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("a.jpg"), b"same").unwrap();
+    fs::write(tmp.path().join("b.jpg"), b"same").unwrap();
+    let config = ImportConfig {
+        force_reimport_duplicates: true,
+        ..ImportConfig::default()
+    };
+    let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+    let plan = plan(&scanned, &make_db(), &config).unwrap();
+    assert_eq!((plan.counts.to_import, plan.counts.duplicates), (2, 0));
+}
+
+/// A folder named beside its parent is read twice, but each of its files is one file and no copy
+/// of itself.
+#[test]
+fn a_path_from_overlapping_sources_is_one_file() {
+    let tmp = TempDir::new().unwrap();
+    let inner = tmp.path().join("inner");
+    fs::create_dir(&inner).unwrap();
+    fs::write(inner.join("a.jpg"), b"jpeg").unwrap();
+    fs::write(inner.join("a.arw"), b"raw").unwrap();
+    fs::write(inner.join("b.jpg"), b"other").unwrap();
+    let scanned = scan(&[tmp.path().to_path_buf(), inner]).unwrap();
+    let plan = plan(&scanned, &make_db(), &ImportConfig::default()).unwrap();
+    assert_eq!((plan.counts.to_import, plan.counts.duplicates), (2, 0));
+    assert_eq!(plan.counts.total_size, 12);
+    let files: usize = plan.actions.iter().map(|(c, _)| c.members.len()).sum();
+    assert_eq!(files, 3);
+}

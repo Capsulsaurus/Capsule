@@ -107,3 +107,43 @@ fn a_run_that_kept_what_it_was_to_release_is_not_a_success() {
         assert!(reason.contains("again"), "{reason}");
     }
 }
+
+/// A copy of a file the window imported is a duplicate that names the asset, and with `--move`
+/// its source goes to the release gate like those the library held before.
+#[test]
+fn a_copy_of_a_streamed_file_names_its_asset() {
+    let plan = ImportActionPlan {
+        actions: vec![],
+        counts: PlanCounts::default(),
+        notes: vec![],
+        streaming_recommended: None,
+        album: None,
+    };
+    let asset = Uuid::from_u128(1);
+    let outcome = |path: &str, state| StreamedOutcome {
+        asset_id: Some(asset),
+        source_path: path.into(),
+        state,
+        left_out: vec![],
+    };
+    let run = StreamingReport {
+        outcomes: vec![
+            outcome("/src/a.jpg", StreamedState::Released),
+            outcome("/src/b.jpg", StreamedState::CopySkipped),
+        ],
+        halted: None,
+    };
+    let report = StreamImportReport::new(&plan, &run);
+    assert_eq!((report.released, report.duplicates), (1, 1));
+    let copy = &report.outcomes[1];
+    assert_eq!(copy.path, "/src/b.jpg");
+    assert_eq!(copy.status, StreamFileStatus::Duplicate);
+    assert_eq!(copy.asset_id, Some(asset.to_string()));
+
+    let held = held_move_sources(&plan, &run);
+    let held: Vec<_> = held
+        .iter()
+        .map(|h| (h.source.clone(), h.asset_id))
+        .collect();
+    assert_eq!(held, [("/src/b.jpg".into(), asset)]);
+}

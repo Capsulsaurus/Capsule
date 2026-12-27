@@ -1,8 +1,10 @@
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::hash::hash_reader;
-use capsule_core::domain::ImportMode;
+use capsule_core::crypto::hash::{Hash32, hash_bytes, hash_reader};
+use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::import::default_album::{
     DefaultAlbumContext, ResolvedAlbum, resolve_default_album,
 };
@@ -58,13 +60,28 @@ impl Default for ImportConfig {
     }
 }
 
-/// A member file whose bytes the library already holds, and the asset that holds them.
+/// A member file that is not to be imported, and what has its bytes instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldMember {
     /// The source file.
     pub path: PathBuf,
-    /// The asset whose signed original has these bytes.
-    pub existing_uuid: String,
+    /// What has these bytes.
+    pub by: Holder,
+}
+
+/// What has the bytes of a [`HeldMember`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holder {
+    /// The asset with this id, whose signed original has them.
+    Asset(String),
+    /// A file this same plan imports earlier. The asset is not known until that import has run,
+    /// and if it fails, this member is imported in its place.
+    EarlierFile {
+        /// The earlier file.
+        path: PathBuf,
+        /// The hash of the bytes both had when the plan was made.
+        hash: Hash32,
+    },
 }
 
 /// Decision for a single candidate, over every one of its members (pipeline P2 and P3).
@@ -72,22 +89,23 @@ pub struct HeldMember {
 pub enum ImportDecision {
     /// Import every member.
     Import,
-    /// Some members are already held: import the others, and stack them with the held ones.
+    /// Some members are already held, by the library or by an earlier file of the plan: import
+    /// the others, and stack them with the held ones.
     ImportMissing { held: Vec<HeldMember> },
-    /// Every member is already held.
+    /// Every member is already held, by the library or by an earlier file of the plan.
     SkipDuplicate { held: Vec<HeldMember> },
     /// The primary file could not be read.
     SkipError(String),
 }
 
 impl ImportDecision {
-    /// Whether any file of the candidate will be imported.
+    /// Whether the plan imports any file of the candidate.
     #[must_use]
     pub fn imports(&self) -> bool {
         matches!(self, Self::Import | Self::ImportMissing { .. })
     }
 
-    /// The members the library already holds.
+    /// The members that are already held.
     #[must_use]
     pub fn held(&self) -> &[HeldMember] {
         match self {
@@ -96,27 +114,44 @@ impl ImportDecision {
         }
     }
 
-    /// Whether `path` is a member the library already holds.
+    /// What has the bytes of the member `path`, when it is already held.
     #[must_use]
-    pub fn holds(&self, path: &Path) -> bool {
-        self.held().iter().any(|h| h.path == path)
+    pub fn holder(&self, path: &Path) -> Option<&Holder> {
+        self.held().iter().find(|h| h.path == path).map(|h| &h.by)
     }
 
-    /// What this decision settles without importing anything: a duplicate for each held member,
-    /// and an error for each file of a candidate whose primary could not be read.
+    /// Whether `path` is a member that is already held.
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
+        self.holder(path).is_some()
+    }
+
+    /// Whether what becomes of a member depends on how the import of an earlier file ends.
+    #[must_use]
+    pub fn awaits_earlier_file(&self) -> bool {
+        self.held()
+            .iter()
+            .any(|h| matches!(h.by, Holder::EarlierFile { .. }))
+    }
+
+    /// What this decision settles without importing anything: a duplicate for each member the
+    /// library holds, and an error for each file of a candidate whose primary could not be read.
+    /// A copy of an earlier file of the plan is not settled until that file's import has run, so
+    /// it is not here: the executor reports it.
     #[must_use]
     pub fn settled_outcomes(&self, candidate: &ImportCandidate) -> Vec<(PathBuf, ImportOutcome)> {
         match self {
             Self::Import => Vec::new(),
             Self::ImportMissing { held } | Self::SkipDuplicate { held } => held
                 .iter()
-                .map(|h| {
-                    (
+                .filter_map(|h| match &h.by {
+                    Holder::Asset(existing_uuid) => Some((
                         h.path.clone(),
                         ImportOutcome::DuplicateSkipped {
-                            existing_uuid: h.existing_uuid.clone(),
+                            existing_uuid: existing_uuid.clone(),
                         },
-                    )
+                    )),
+                    Holder::EarlierFile { .. } => None,
                 })
                 .collect(),
             Self::SkipError(reason) => {
@@ -143,7 +178,8 @@ impl ImportDecision {
 }
 
 /// What the plan decided, counted in candidates. There is no "unsupported" bucket, by design: a file is
-/// imported, already held, or could not be read. Neither its format nor whether this build has
+/// imported, already held (by the library, or by an earlier file of the plan), or could not be
+/// read. Neither its format nor whether this build has
 /// a codec for it can keep it out of the library (issue #695).
 #[derive(Debug, Default, Clone)]
 pub struct PlanCounts {
@@ -254,7 +290,10 @@ impl ImportActionPlan {
 ///
 /// The candidates run in the order `import_priority` gives, whatever order the scan listed them
 /// in. A Move of anything inside an archive is refused whole ([`MoveFromArchive`]).
-/// SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
+/// SHA-256-hashes every member of each candidate and checks the DB and the files planned before it
+/// for duplicates, so of identical files the first in that order is the one imported. A path the
+/// scan lists twice, as overlapping sources make it do, is one file. Returns an `ImportActionPlan`
+/// with per-candidate decisions.
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -281,20 +320,25 @@ pub fn plan(
     let mut ordered: Vec<&ImportCandidate> = scan.candidates.iter().collect();
     ordered.sort_by_cached_key(|c| import_priority(c));
 
+    let mut seen = HashSet::new();
+    let mut planned = PlannedFiles::new();
     for candidate in ordered {
-        let decision = decide(candidate, db, config)?;
+        let Some(candidate) = without_seen_paths(candidate, &mut seen) else {
+            continue;
+        };
+        let decision = decide(&candidate, db, config, &mut planned)?;
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
                 // total_size accumulates only what will actually be imported.
                 counts.total_size = counts
                     .total_size
-                    .saturating_add(import_size(candidate, &decision));
+                    .saturating_add(import_size(&candidate, &decision));
             }
             ImportDecision::SkipDuplicate { .. } => counts.duplicates += 1,
             ImportDecision::SkipError(_) => counts.errors += 1,
         }
-        actions.push((candidate.clone(), decision));
+        actions.push((candidate, decision));
     }
 
     Ok(ImportActionPlan {
@@ -336,8 +380,48 @@ pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision
         .sum()
 }
 
-/// Decide one candidate by comparing every member's bytes with what the library holds, so a new
-/// file is never skipped because the file beside it is known.
+/// `candidate` without the members whose path the plan already has, or `None` when none is left.
+fn without_seen_paths(
+    candidate: &ImportCandidate,
+    seen: &mut HashSet<PathBuf>,
+) -> Option<ImportCandidate> {
+    let mut candidate = candidate.clone();
+    candidate
+        .members
+        .retain(|(path, _)| seen.insert(path.clone()));
+    candidate.source_paths = candidate.members.iter().map(|(p, _)| p.clone()).collect();
+    (!candidate.members.is_empty()).then_some(candidate)
+}
+
+/// The files the plan imports, by the hash of their bytes and, for a file whose bytes do not say
+/// which photo it is of, by the hash of that photo ([`photo_of`]).
+type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
+
+/// Whether the bytes of a member say which photo it is of. A metadata sidecar's do not, because
+/// editors write the same one for many photos, and neither do those of an empty file, which a
+/// failed copy leaves behind under any name.
+pub(crate) fn identifies_photo(role: MemberRole, hash: &Hash32) -> bool {
+    role != MemberRole::Sidecar && *hash != hash_bytes(b"")
+}
+
+/// The photo of a candidate: the hash of its primary file, or of the first other member that
+/// identifies one.
+fn photo_of(members: &[(&PathBuf, MemberRole, Hash32)]) -> Option<Hash32> {
+    let mut photos = members
+        .iter()
+        .filter(|(_, role, hash)| identifies_photo(*role, hash));
+    let primary = photos
+        .clone()
+        .find(|(_, role, _)| *role == MemberRole::Primary);
+    primary.or_else(|| photos.next()).map(|(_, _, hash)| *hash)
+}
+
+/// Decide one candidate by comparing every member's bytes with what the library holds and with
+/// the files `planned` so far, so a new file is never skipped because the file beside it is known.
+/// The files it imports are added to `planned`.
+///
+/// A member whose bytes do not identify a photo is a copy only of one beside the same photo.
+/// Otherwise the second of two photos with equal sidecars would lose its own.
 ///
 /// A primary that cannot be read fails the candidate. Any other unreadable member counts as not
 /// held: the executor then reports that file's own failure and imports the rest.
@@ -345,21 +429,13 @@ fn decide(
     candidate: &ImportCandidate,
     db: &DatabaseDriver,
     config: &ImportConfig,
+    planned: &mut PlannedFiles,
 ) -> Result<ImportDecision, Box<dyn std::error::Error + Send + Sync>> {
     let primary_path = candidate.primary_path();
-    let mut held = Vec::new();
-    for path in &candidate.source_paths {
+    let mut hashed = Vec::new();
+    for (path, role) in &candidate.members {
         match hash_file(path) {
-            Ok(hash) => {
-                if !config.force_reimport_duplicates
-                    && let Some(existing) = db.find_by_hash(&hash)?
-                {
-                    held.push(HeldMember {
-                        path: path.clone(),
-                        existing_uuid: existing.uuid,
-                    });
-                }
-            }
+            Ok(hash) => hashed.push((path, *role, hash)),
             Err(e) if path == primary_path => {
                 return Ok(ImportDecision::SkipError(format!(
                     "failed to hash {}: {e}",
@@ -375,6 +451,45 @@ fn decide(
             }
         }
     }
+    if config.force_reimport_duplicates {
+        return Ok(ImportDecision::Import);
+    }
+
+    let photo = photo_of(&hashed);
+    let mut held = Vec::new();
+    for (path, role, hash) in hashed {
+        if let Some(existing) = db.find_by_hash(&hash.to_hex())? {
+            held.push(HeldMember {
+                path: path.clone(),
+                by: Holder::Asset(existing.uuid),
+            });
+            continue;
+        }
+        let beside = photo.filter(|_| !identifies_photo(role, &hash));
+        match planned.entry((hash, beside)) {
+            Entry::Occupied(earlier) => {
+                tracing::debug!(
+                    path = %path.display(),
+                    earlier = %earlier.get().display(),
+                    "import plan: a file has the bytes of one planned before it"
+                );
+                held.push(HeldMember {
+                    path: path.clone(),
+                    by: Holder::EarlierFile {
+                        path: earlier.get().clone(),
+                        hash,
+                    },
+                });
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(path.clone());
+                if beside.is_some() {
+                    // The same bytes on their own are a copy of this one.
+                    planned.entry((hash, None)).or_insert_with(|| path.clone());
+                }
+            }
+        }
+    }
 
     Ok(if held.is_empty() {
         ImportDecision::Import
@@ -385,14 +500,14 @@ fn decide(
             primary = %primary_path.display(),
             members = candidate.source_paths.len(),
             held = held.len(),
-            "import plan: the library holds part of this candidate"
+            "import plan: part of this candidate is already held"
         );
         ImportDecision::ImportMissing { held }
     })
 }
 
-fn hash_file(path: &Path) -> Result<String, std::io::Error> {
-    Ok(hash_reader(SourceFile::open(path)?)?.to_hex())
+fn hash_file(path: &Path) -> Result<Hash32, std::io::Error> {
+    hash_reader(SourceFile::open(path)?)
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
