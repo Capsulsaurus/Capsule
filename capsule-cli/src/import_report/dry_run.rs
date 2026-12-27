@@ -294,6 +294,10 @@ pub(crate) struct Request {
     pub(crate) json: bool,
 }
 
+/// Stands for the default album of a library with no account yet, whose id is derived from the
+/// account. It is never reported.
+const NO_ID_YET: Uuid = Uuid::nil();
+
 /// The library a dry run compares with.
 enum Opened {
     /// One that has been used.
@@ -340,7 +344,7 @@ impl Opened {
     /// Every album an import would find: the derived default album is made before it plans.
     fn albums(&self) -> Vec<(Uuid, String)> {
         let Self::Used(ws) = self else {
-            return Vec::new();
+            return vec![(NO_ID_YET, crate::DEFAULT_ALBUM_NAME.to_owned())];
         };
         let mut albums = ws.albums();
         let default = ws.default_album_id();
@@ -434,7 +438,10 @@ pub(crate) fn run(request: Request) -> Result<()> {
     }
     let forecast = foresee(&plan, &source);
     let folder_albums = config.folders.as_ref().map(|folders| {
-        let id = plan.album.as_ref().map(|album| album.album_id);
+        let id = match &library {
+            Opened::Used(_) => plan.album.as_ref().map(|album| album.album_id),
+            Opened::New(_) => Some(NO_ID_YET),
+        };
         let name = albums.iter().find(|(held, _)| Some(*held) == id);
         let loose = AlbumRef {
             id,
@@ -445,14 +452,19 @@ pub(crate) fn run(request: Request) -> Result<()> {
         let files = forecast
             .iter()
             .filter_map(|(path, file)| Some((path.display().to_string(), filed(file)?)));
-        FolderReport::new(
+        let mut report = FolderReport::new(
             folders,
             &plan,
             &loose,
             files,
             |_| None,
             |asset| library.albums_of(asset),
-        )
+        );
+        let no_id_yet = NO_ID_YET.to_string();
+        for line in &mut report.folders {
+            line.album_id.take_if(|id| *id == no_id_yet);
+        }
+        report
     });
     let mut report = DryRunReport::new(
         scan.candidates.len(),

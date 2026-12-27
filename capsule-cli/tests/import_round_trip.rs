@@ -1004,6 +1004,165 @@ fn folders_become_albums_and_only_what_is_new_is_flagged() {
     assert_eq!(ws.assets_by_cull(CullFlag::Pick).len(), 6);
 }
 
+/// A folder, its album, the album's id, whether that is new, and how many files go in.
+type FolderLine = (Option<String>, String, Option<String>, bool, u64);
+
+/// What `folder_albums` of a report says of each folder.
+fn folder_lines(report: &serde_json::Value) -> Vec<FolderLine> {
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    let lines = report["folder_albums"]["folders"].as_array();
+    lines
+        .expect("folders")
+        .iter()
+        .map(|line| {
+            (
+                text(&line["folder"]),
+                text(&line["album"]).expect("a name"),
+                text(&line["album_id"]),
+                line["new"].as_bool().expect("new"),
+                count(line, "files"),
+            )
+        })
+        .collect()
+}
+
+/// Files in no folder go into the album `--album` picks, and a folder keeps its own, in the import
+/// and in the dry run before it.
+#[test]
+fn loose_files_go_to_the_picked_album_and_folders_to_their_own() {
+    let fx = fixture();
+    let (picked, norway) = {
+        let mut ws = reopened(&fx);
+        let mut album = |name: &str| ws.create_album(name).expect("an album");
+        (album("Picked"), album("Norway"))
+    };
+    let photos = fx.home.join("photos");
+    write_files(
+        &photos,
+        &[
+            ("Norway/1.jpg", b"one"),
+            ("Trip/2.jpg", b"two"),
+            ("loose.jpg", b"loose"),
+        ],
+    );
+    let picked_id = picked.to_string();
+    let run = |extra: &[&str]| -> serde_json::Value {
+        let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
+        args.extend(["--passphrase-stdin", "--folders-as-albums"]);
+        args.extend(["--album", &picked_id, "--json"]);
+        args.extend(extra);
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+
+    let dry = run(&["--dry-run"]);
+    let done = run(&[]);
+
+    let ws = reopened(&fx);
+    let album_of = |name: &str| {
+        let id = asset_of(&done, &photos.join(name));
+        ws.asset(&id).expect("the asset").album_id
+    };
+    assert_eq!(album_of("loose.jpg"), picked);
+    assert_eq!(album_of("Norway/1.jpg"), norway);
+    let trip = album_of("Trip/2.jpg");
+    assert_eq!(ws.album_name(&trip), Some("Trip"));
+
+    let expected = |trip: Option<Uuid>| {
+        let at = |folder: &str| Some(path(&photos.join(folder)).to_owned());
+        let id = |album: Uuid| Some(album.to_string());
+        [
+            (at("Norway"), "Norway".to_owned(), id(norway), false, 1),
+            (at("Trip"), "Trip".to_owned(), trip.and_then(id), true, 1),
+            (None, "Picked".to_owned(), id(picked), false, 1),
+        ]
+    };
+    assert_eq!(folder_lines(&dry), expected(None));
+    assert_eq!(folder_lines(&done), expected(Some(trip)));
+}
+
+/// A folder named like the default album goes into it, also in a library that has no account yet,
+/// and the dry run says so. It cannot know that album's id, and gives none.
+#[test]
+fn a_folder_named_like_the_default_album_is_not_new_in_an_unused_library() {
+    let fx = fixture();
+    let library = fx.home.join("unused");
+    fx.run(&["library", "init", path(&library)], false);
+    let photos = fx.home.join("photos");
+    write_files(
+        &photos,
+        &[
+            ("Imports/1.jpg", b"one"),
+            ("Trip/2.jpg", b"two"),
+            ("loose.jpg", b"one"),
+        ],
+    );
+    let args = ["import", path(&photos), "--library", path(&library)];
+    let args = [&args[..], &["--folders-as-albums", "--json"]].concat();
+    let dry = fx.run(&[&args[..], &["--dry-run"]].concat(), false);
+    let dry: serde_json::Value = serde_json::from_str(&dry).expect("one JSON document");
+    let done = fx.run(&[&args[..], &["--passphrase-stdin"]].concat(), true);
+    let done: serde_json::Value = serde_json::from_str(&done).expect("one JSON document");
+
+    let without_id = |report: &serde_json::Value| -> Vec<_> {
+        let lines = folder_lines(report).into_iter();
+        lines
+            .map(|(folder, album, _, new, files)| (folder, album, new, files))
+            .collect()
+    };
+    assert_eq!(without_id(&dry), without_id(&done));
+    let imports = &folder_lines(&dry)[0];
+    assert_eq!((imports.1.as_str(), imports.3), ("Imports", false));
+    assert!(folder_lines(&dry).iter().all(|line| line.2.is_none()));
+    // The loose copy and the one in `Imports` are in one album.
+    for report in [&dry, &done] {
+        assert_eq!(count(&report["folder_albums"], "in_other_album"), 0);
+    }
+    let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    let mut names: Vec<String> = ws.albums().into_iter().map(|(_, name)| name).collect();
+    names.sort();
+    assert_eq!(names, ["Imports", "Trip"]);
+}
+
+/// A RAW and its JPEG that lie apart under one folder, and together in an older copy, are shown as
+/// one photo, as they are without the option.
+#[test]
+fn a_pair_apart_under_one_folder_is_one_stack_with_and_without_the_option() {
+    for option in [&["--folders-as-albums"][..], &[]] {
+        let fx = fixture();
+        let photos = fx.home.join("photos");
+        write_files(
+            &photos,
+            &[
+                ("x/raw/1.arw", b"the raw"),
+                ("x/jpg/1.jpg", b"the jpeg"),
+                ("y/1.arw", b"the raw"),
+                ("y/1.jpg", b"the jpeg"),
+            ],
+        );
+        for name in ["y/1.arw", "y/1.jpg"] {
+            let file = std::fs::File::options().write(true).open(photos.join(name));
+            let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+            file.expect("a source").set_modified(old).expect("date it");
+        }
+        let args = ["import", path(&photos), "--library", path(&fx.library)];
+        let args = [&args[..], &["--passphrase-stdin", "--json"], option].concat();
+        let done: serde_json::Value =
+            serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+        let ws = reopened(&fx);
+        let assets = ["x/raw/1.arw", "x/jpg/1.jpg"].map(|name| {
+            let id = asset_of(&done, &photos.join(name));
+            ws.asset(&id).expect("the asset")
+        });
+        assert_eq!(assets[0].album_id, assets[1].album_id);
+        let stacks = assets.map(|asset| {
+            let stack = asset.sidecar.stack_membership.get();
+            stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
+        });
+        assert!(stacks[0].is_some(), "{option:?}");
+        assert_eq!(stacks[0], stacks[1], "{option:?}");
+    }
+}
+
 /// Where two albums have a folder's name, nothing says which is meant: the import and the dry run
 /// refuse, name both, and import nothing, the files of other folders included.
 #[test]

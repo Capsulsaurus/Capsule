@@ -18,7 +18,8 @@ pub struct FolderLine {
     pub folder: Option<String>,
     /// The name of its album.
     pub album: String,
-    /// The album, or `null` when the library has none of that name.
+    /// The album, or `null` when the library has none of that name, or has no account yet to give
+    /// its default album an id.
     pub album_id: Option<String>,
     /// Whether the import makes the album.
     pub new: bool,
