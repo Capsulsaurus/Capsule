@@ -11,6 +11,7 @@ use std::path::Path;
 
 /// The filesystem types that reach their storage over a network, as Linux and Apple platforms name
 /// them. On Linux a FUSE filesystem is listed by its subtype, without the `fuse.` prefix.
+#[cfg(any(unix, test))]
 const NETWORK_TYPES: &[&str] = &[
     "9p",
     "afpfs",
