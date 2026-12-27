@@ -1070,3 +1070,32 @@ fn a_streamed_run_records_a_file_whose_import_fails() {
     assert_eq!(file.asset_id, None);
     assert_eq!(file.sha256, None);
 }
+
+/// The record names what the plan reported without importing: the notes of the source read, and the
+/// files the plan could not read.
+#[test]
+fn a_streamed_run_records_the_notes_and_the_unreadable_files_of_its_plan() {
+    use crate::import::record::tests::{
+        assert_notes_and_unreadable_files_recorded, plan_with_notes_and_unreadable_files,
+    };
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let plan = plan_with_notes_and_unreadable_files(src.path(), &ws);
+    let options = StreamingOptions {
+        config: &ImportConfig::default(),
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+
+    execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    assert_notes_and_unreadable_files_recorded(src.path(), &ws);
+}
