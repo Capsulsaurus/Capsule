@@ -76,6 +76,18 @@ Making it costs nothing that shows: a run took a median of 24.9 s per file with 
 spread. No other source format was measured. A 24 megapixel PNG gets no thumbnail at all
 ([#1818](https://github.com/Capsulsaurus/Capsule/issues/1818)).
 
+The two still tiers of one photo in the command line's build, JXL and AVIF together, against a preview kept at the
+source's resolution, which earlier builds made. One noisy JPEG of 24 megapixels, already decoded, twenty rounds with the
+three taking turns, in one release build on the same machine under a load between 9 and 22.
+
+| Encoded                              | p50    | p95    | Fastest to slowest | Bytes   |
+| ------------------------------------ | ------ | ------ | ------------------ | ------- |
+| Thumbnail, 256 px                    | 48 ms  | 81 ms  | 46 to 153 ms       | 2,060   |
+| Preview, 3,072 px                    | 4.1 s  | 5.7 s  | 3.9 to 6.0 s       | 57,750  |
+| Preview at the source's 6,000 pixels | 16.9 s | 26.0 s | 15.4 to 26.4 s     | 222,120 |
+
+The 24 s above were measured with previews of the source's size. The import has not been timed again.
+
 The app build's 3,072 pixel preview, encoded as AVIF in pure Rust from a decoded 24 megapixel frame, on the same machine
 under a load of about 30: the thumbnail alone took a median of 43 ms, and both tiers 3.2 s, in five runs each. The
 preview is therefore most of what an app import costs, and a phone will be slower. It has not been measured on one.
@@ -84,7 +96,7 @@ preview is therefore most of what an app import costs, and a phone will be slowe
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
-`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the preview's.
+`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers'.
 
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing
 enforces :rule[M8] today.
