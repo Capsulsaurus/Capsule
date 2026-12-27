@@ -4,9 +4,8 @@ name: Prepare release
 # into every package via `mise run set-version`, regenerates the CHANGELOG, and opens a
 # release PR. Merging that PR to master triggers release.yml (build + GitHub Release).
 #
-# Opens the PR with GITHUB_TOKEN (the repo allows Actions to create pull requests). A PR
-# opened by GITHUB_TOKEN does not trigger CI, so its body asks the reviewer to close and
-# reopen it, which runs CI before the `required` check lets it merge.
+# Opens the PR as a GitHub App (the RELEASE_APP_CLIENT_ID variable and the
+# RELEASE_APP_PRIVATE_KEY secret), because a PR opened with GITHUB_TOKEN does not trigger CI.
 on:
   workflow_dispatch:
     inputs:
@@ -16,8 +15,7 @@ on:
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 # Install convco explicitly (below); never let `mise run` implicitly install [tools].
 env:
@@ -26,13 +24,23 @@ env:
 jobs:
   prepare:
     name: Open release PR
+    if: vars.RELEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-latest
     steps:
+      - name: Get a token for the release app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       # Keeps its credential: the last step pushes the release branch with it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
           persist-credentials: true
+          token: ${{ steps.app.outputs.token }}
       - name: Set up convco (via mise)
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
@@ -60,7 +68,7 @@ jobs:
           STEPS_V_OUTPUTS_VERSION: ${{ steps.v.outputs.version }}
       - name: Open release PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           STEPS_V_OUTPUTS_VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
@@ -74,8 +82,6 @@ jobs:
           gh pr create --base master --head "$branch" \
             --title "chore(release): v${version}" \
             --body "Automated release PR for **v${version}**.
-
-          Close and reopen this PR to run CI: a PR opened by GitHub Actions does not trigger it.
 
           Review the CHANGELOG and version bumps, then **merge** to tag and publish the release (release.yml builds the \`capsule\` CLI binaries and creates the GitHub Release).
 

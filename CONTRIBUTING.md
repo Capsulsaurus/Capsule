@@ -108,8 +108,8 @@ package (`mise run set-version` / the `xtask` crate).
 1. **Prepare** — run the **Prepare release** workflow (`workflow_dispatch`). It computes the
    next version with `convco` (or takes an explicit one), writes it into every package,
    regenerates `CHANGELOG.md`, and opens a `release/vX.Y.Z` PR.
-2. **Review** — close and reopen that PR to run CI (a PR opened by GitHub Actions does not
-   trigger it), then review/edit the CHANGELOG and version bumps. The full CI gate must pass
+2. **Review** — review/edit the CHANGELOG and version bumps. A GitHub App opens the PR, so CI
+   runs on it. The full CI gate must pass
    ("all checks before release").
 3. **Merge** — merging the PR lands `chore(release): vX.Y.Z` on `master`, which triggers
    **release.yml**: it builds the `capsule` CLI binaries (Linux/macOS, Windows best-effort)
