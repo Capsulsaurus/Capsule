@@ -232,7 +232,7 @@ pub enum CullError {
     Lifecycle(#[from] LifecycleError),
     /// The library refused a batch. Those before it are written.
     #[error(
-        "{flagged} of {flags} flags were written, and {swept} photos went to the trash, before it stopped: {error} Run the same command again for the rest."
+        "{flagged} of {flags} flags were written, and {swept} photos went to the trash, before it stopped: {error}. Run the same command again for the rest."
     )]
     Cut {
         /// Flags written.

@@ -267,3 +267,19 @@ fn a_stack_is_never_split_between_batches() {
     let with_a = batches.iter().find(|batch| batch.contains(&a)).unwrap();
     assert!(with_a.contains(&b));
 }
+
+/// A photo that may not be edited here is named, and the others are flagged and swept all the same.
+#[test]
+fn a_photo_of_a_read_only_album_does_not_hold_up_the_others() {
+    let (_lib, mut ws, [a, b, c]) = stacked();
+    let (album, others) = more(&mut ws, 1);
+    ws.authorities.remove(&album);
+    let every = [a, b, c, others[0]];
+    let plan = ws.plan_cull(&every, CullFlag::Reject, false).unwrap();
+    assert_eq!(ids_from(&plan), [a, b, c].into());
+    let left: Vec<Uuid> = plan.uneditable.iter().map(|of| of.asset_id).collect();
+    assert_eq!(left, others);
+    let (editable, uneditable) = ws.split_editable(every);
+    assert_eq!(editable, [a, b, c]);
+    assert_eq!(uneditable, plan.uneditable);
+}

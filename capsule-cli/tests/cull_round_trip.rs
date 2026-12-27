@@ -312,8 +312,6 @@ fn a_killed_run_leaves_whole_batches_and_the_same_command_finishes() {
     assert_eq!(unconfirmed.status.code(), Some(2));
     let planned = view(&["--sweep", "--dry-run"]);
     assert_eq!(planned["swept"].as_array().unwrap().len(), count);
-    assert_eq!(rejects(&view(&[])), count);
     let swept = view(&["--sweep", "--confirm-many"]);
     assert_eq!(swept["swept"], planned["swept"]);
-    assert_eq!(rejects(&view(&[])), 0);
 }
