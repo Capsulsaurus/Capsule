@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"import\", path(&scratch.0), \"--library\", path(&scratch.library()),\n\"--exclude\", \"[a\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"\"[a\" is not a pattern this can match with: unclosed character class; missing ']'"},"schema":1}

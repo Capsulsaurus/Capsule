@@ -16,6 +16,8 @@ use capsule_library::import::{
 use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
 
+pub(crate) mod dry_run;
+
 /// Where one source file ended up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +31,10 @@ pub enum FileImportStatus {
     Failed,
     /// An exporter's metadata sidecar that describes no file of the export; `error` says so.
     SidecarWithoutPair,
+    /// Left out because `--exclude` said so.
+    Excluded,
+    /// A symbolic link to a folder. Nothing behind it was looked at.
+    LinkNotFollowed,
     /// Left out for a reason that is neither a duplicate nor an error.
     Skipped,
 }
@@ -98,6 +104,10 @@ pub struct ImportReport {
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
+    /// Files `--exclude` left out. `files` does not count them.
+    pub excluded: usize,
+    /// Symbolic links to folders, which are not followed.
+    pub links_not_followed: usize,
     /// Imported files whose derivatives are deferred until a build has their codec.
     pub derivatives_deferred: usize,
     /// Imported files in a decodable format whose bytes did not decode.
@@ -141,6 +151,8 @@ impl ImportReport {
             duplicates: summary.duplicate_count(),
             errors: summary.error_count(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
+            excluded: summary.excluded_count(),
+            links_not_followed: summary.link_not_followed_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
@@ -158,6 +170,17 @@ pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
     } else {
         "a metadata sidecar with no file to pair"
     }
+}
+
+/// Why nothing behind a link was imported.
+pub(crate) const LINK_NOT_FOLLOWED: &str =
+    "a link to a folder, which is not followed; name the folder itself to import it";
+
+/// What was set aside on purpose, as the sentences a person reads.
+pub(crate) fn set_aside(excluded: usize, links: usize) -> impl Iterator<Item = String> {
+    let excluded = (excluded > 0).then(|| format!("{excluded} left out by --exclude."));
+    let links = (links > 0).then(|| format!("{links} link(s) to a folder not followed."));
+    excluded.into_iter().chain(links)
 }
 
 /// Which file of the source a second copy is of.
@@ -214,6 +237,11 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.status = FileImportStatus::SidecarWithoutPair;
             line.error = Some(unpaired(*ambiguous).to_owned());
         }
+        ImportOutcome::Excluded => line.status = FileImportStatus::Excluded,
+        ImportOutcome::LinkNotFollowed => {
+            line.status = FileImportStatus::LinkNotFollowed;
+            line.error = Some(LINK_NOT_FOLLOWED.to_owned());
+        }
     }
     line
 }
@@ -253,6 +281,7 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.sidecars_without_pair
         ));
     }
+    parts.extend(set_aside(report.excluded, report.links_not_followed));
     if report.derivatives_deferred > 0 {
         parts.push(format!(
             "{} without previews until a build has their codec.",

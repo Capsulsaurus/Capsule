@@ -90,6 +90,18 @@ pub(crate) enum Commands {
         /// membership) is folded into the imported assets.
         #[arg(long, value_name = "PROVIDER")]
         provider: Option<ImportProviderArg>,
+        /// Leave out what matches this pattern, and name each file left out. Repeatable. A pattern
+        /// without a `/`, such as `*.mov`, matches the name of a file or folder at any depth; one
+        /// with a `/` matches the path below the source, or an absolute path. A folder is left out
+        /// with all it holds. `**` crosses folders, and the case of letters makes no difference.
+        /// Quote it, so that the shell does not fill it in
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
+        /// Show what the import would do and import nothing: what would be imported, by extension
+        /// and by folder, and which files are duplicates, are left out, cannot be read, have no
+        /// date, or get no preview yet
+        #[arg(long, conflicts_with_all = ["push", "staged", "stream", "stage_log"])]
+        dry_run: bool,
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,

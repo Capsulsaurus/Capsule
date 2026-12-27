@@ -149,3 +149,34 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         .collect();
     assert_eq!(held, [("/src/b.jpg".into(), asset)]);
 }
+
+/// What is set aside on purpose is named and counted, and is no failure.
+#[test]
+fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
+    let plan = ImportActionPlan {
+        actions: vec![],
+        counts: PlanCounts::default(),
+        notes: vec![
+            ("/src/a.mov".into(), ScanNote::Excluded),
+            ("/src/link".into(), ScanNote::LinkedFolder),
+        ],
+        seen: std::collections::HashMap::new(),
+        streaming_recommended: None,
+        album: None,
+    };
+    let report = StreamImportReport::new(&plan, &StreamingReport::default());
+    let statuses: Vec<_> = report.outcomes.iter().map(|o| o.status).collect();
+    assert_eq!(
+        statuses,
+        [
+            StreamFileStatus::Excluded,
+            StreamFileStatus::LinkNotFollowed
+        ]
+    );
+    assert_eq!((report.excluded, report.links_not_followed), (1, 1));
+    assert_eq!((report.errors, report.failed_run_reason()), (0, None));
+    assert!(
+        summary_line(&report)
+            .ends_with("1 left out by --exclude. 1 link(s) to a folder not followed.")
+    );
+}

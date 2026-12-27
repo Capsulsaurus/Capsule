@@ -1,0 +1,139 @@
+use std::fs;
+
+use capsule_core::crypto::primitives::Argon2Params;
+use tempfile::TempDir;
+
+use super::*;
+use crate::import::{
+    CancellationToken, ImportConfig, SourceAdapter as _, TakeoutAdapter,
+    execute_with_source_metadata, plan, scan_paths,
+};
+use crate::lifecycle::{DerivativeStatus, Workspace};
+
+fn library(root: &std::path::Path) -> Workspace {
+    let kdf = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mut ws = Workspace::create_with_params(root, b"passphrase", kdf).unwrap();
+    let default = ws.default_album_id();
+    ws.create_album_with_id(default, "Imports").unwrap();
+    ws
+}
+
+/// One word for what became of a file, or would.
+fn word(outcome: &ImportOutcome) -> &'static str {
+    match outcome {
+        ImportOutcome::Imported {
+            derivatives: DerivativeStatus::DeferredNoCodec,
+            ..
+        } => "imported, previews deferred",
+        ImportOutcome::Imported { .. } => "imported",
+        ImportOutcome::DuplicateSkipped { .. } | ImportOutcome::CopySkipped { .. } => "duplicate",
+        ImportOutcome::CorruptUnreadable(_) => "unreadable",
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Stacks, copies within the run, a member that vanished before it was read, and formats with and
+/// without a codec: the forecast names every file the import names, with the same end.
+#[test]
+fn the_forecast_is_what_the_import_then_does() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1";
+    for (name, bytes) in [
+        ("pair.ARW", &b"raw"[..]),
+        ("pair.JPG", b"jpeg"),
+        ("pair.xmp", b"<x/>"),
+        ("again.jpg", b"jpeg"),
+        ("half.CR3", b"half raw"),
+        ("half.jpg", b"half jpeg"),
+        ("phone.heic", heic),
+        ("clip.mp4", b"video"),
+        ("notes.txt", b"text"),
+        ("empty", b""),
+    ] {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    let mut ws = library(lib.path());
+    let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+    let member = scan
+        .candidates
+        .iter()
+        .find(|c| c.source_paths.len() == 2)
+        .and_then(|c| c.source_paths.iter().find(|p| *p != c.primary_path()));
+    fs::remove_file(member.unwrap()).unwrap();
+    let config = ImportConfig::default();
+    let plan = plan(&scan, ws.db(), &config).unwrap();
+    let source = SourceMetadataIndex::empty();
+
+    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&plan, &source)
+        .into_iter()
+        .map(|(path, file)| match file {
+            FileForecast::Import {
+                previews_deferred: true,
+                ..
+            } => (path, "imported, previews deferred"),
+            FileForecast::Import { .. } => (path, "imported"),
+            FileForecast::Skip(outcome) => (path, word(&outcome)),
+        })
+        .collect();
+    let cancel = CancellationToken::new();
+    let summary =
+        execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel).unwrap();
+    let mut done: Vec<(PathBuf, &str)> = summary
+        .outcomes
+        .iter()
+        .map(|(path, outcome)| (path.clone(), word(outcome)))
+        .collect();
+    foreseen.sort();
+    done.sort();
+    assert_eq!(foreseen, done);
+    for wanted in [
+        "imported, previews deferred",
+        "imported",
+        "duplicate",
+        "unreadable",
+    ] {
+        assert!(done.iter().any(|(_, was)| *was == wanted), "no {wanted}");
+    }
+}
+
+/// A photo without EXIF is dated by the exporter's record, its own or that of its copy.
+#[test]
+fn a_date_of_the_exporter_is_a_date() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let folder = |name: &str| src.path().join("Google Photos").join(name);
+    for name in ["A", "B"] {
+        fs::create_dir_all(folder(name)).unwrap();
+        fs::write(folder(name).join("same.jpg"), b"one photo").unwrap();
+    }
+    fs::write(folder("A").join("undated.jpg"), b"another").unwrap();
+    let record = br#"{"title":"same.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#;
+    fs::write(folder("B").join("same.jpg.json"), record).unwrap();
+
+    let ws = library(lib.path());
+    let extracted = TakeoutAdapter::new()
+        .extract(&[src.path().to_path_buf()])
+        .unwrap();
+    let source = SourceMetadataIndex::from_extracted(&extracted);
+    let plan = plan(
+        &extracted.to_scan_result(),
+        ws.db(),
+        &ImportConfig::default(),
+    )
+    .unwrap();
+    let dated: Vec<(String, bool)> = foresee(&plan, &source)
+        .into_iter()
+        .filter_map(|(path, file)| match file {
+            FileForecast::Import { dated, .. } => {
+                Some((path.file_name()?.to_string_lossy().into_owned(), dated))
+            }
+            FileForecast::Skip(_) => None,
+        })
+        .collect();
+    assert_eq!(dated.len(), 2);
+    assert!(dated.contains(&("same.jpg".to_owned(), true)));
+    assert!(dated.contains(&("undated.jpg".to_owned(), false)));
+}

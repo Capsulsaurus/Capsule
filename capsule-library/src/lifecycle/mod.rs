@@ -117,7 +117,7 @@ pub use self::enrollment::{
 };
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
-pub(crate) use self::import::scan_exif;
+pub(crate) use self::import::{outlook, scan_exif};
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};

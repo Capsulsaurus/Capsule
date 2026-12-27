@@ -15,9 +15,9 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, ImportConfig, ImportOutcome, ImportProgressEvent,
-    ImportRecords, KnownSources, ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter,
-    execute_with_source_metadata, plan, scan_paths as scan_files,
+    CancellationToken, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
+    ImportProgressEvent, ImportRecords, KnownSources, ScanResult, SourceAdapter,
+    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_excluding,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -225,16 +225,19 @@ fn display_paths(paths: &[PathBuf]) -> String {
 /// record under the pipeline's precedence rule before the planner sees anything. The planner and
 /// executor are unchanged by the choice; only what they are fed differs.
 ///
+/// Either way, what `exclusions` match is not a candidate, and the scan's notes name it.
+///
 /// [source adapter]: capsule_library::import::TakeoutAdapter
 fn read_import_source(
     provider: Option<ImportProviderArg>,
     paths: &[PathBuf],
+    exclusions: &Exclusions,
     human: bool,
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
     match provider {
         None => {
-            let scanned =
-                scan_files(paths).map_err(|e| eyre!("Scanning the source files failed: {e}"))?;
+            let scanned = scan_paths_excluding(paths, exclusions)
+                .map_err(|e| eyre!("Scanning the source files failed: {e}"))?;
             Ok((scanned, SourceMetadataIndex::empty()))
         }
         Some(provider @ ImportProviderArg::Takeout) => {
@@ -249,6 +252,7 @@ fn read_import_source(
                 );
             }
             let extracted = TakeoutAdapter::new()
+                .excluding(exclusions.clone())
                 .extract(paths)
                 .map_err(|e| eyre!("Reading the export failed: {e}"))?;
             let index = SourceMetadataIndex::from_extracted(&extracted);
@@ -352,6 +356,10 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
         ImportOutcome::SidecarWithoutPair { ambiguous } => {
             format!("? {msg} ({})", import_report::unpaired(*ambiguous)).yellow()
+        }
+        ImportOutcome::Excluded => format!("- {msg} (left out by --exclude)").dimmed(),
+        ImportOutcome::LinkNotFollowed => {
+            format!("? {msg} ({})", import_report::LINK_NOT_FOLLOWED).yellow()
         }
         _ => format!("- {msg}").dimmed(),
     }
@@ -629,6 +637,8 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Import {
             paths,
             provider,
+            exclude,
+            dry_run,
             library,
             album,
             r#move,
@@ -644,6 +654,22 @@ async fn dispatch(command: Commands) -> Result<()> {
             // With `--json` stdout carries exactly one document, the report, so every progress
             // line below is for a person only.
             let human = !json;
+            // Before the passphrase is asked for.
+            let exclusions = Exclusions::new(&exclude).map_err(|e| usage(e.to_string()))?;
+            if dry_run {
+                return import_report::dry_run::run(import_report::dry_run::Request {
+                    paths,
+                    provider,
+                    exclusions,
+                    library,
+                    album,
+                    r#move,
+                    force,
+                    skip_unchanged,
+                    passphrase_stdin,
+                    json,
+                });
+            }
             if human {
                 println!(
                     "{}",
@@ -671,7 +697,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             if human {
                 println!("{}", "Scanning source files…".cyan());
             }
-            let (scan_result, source_metadata) = read_import_source(provider, &paths, human)?;
+            let (scan_result, source_metadata) =
+                read_import_source(provider, &paths, &exclusions, human)?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
                 println!(
@@ -3188,10 +3215,15 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
         "Library passphrase".to_string(),
     )?;
     let ws = open_workspace_with(library, &passphrase)?;
+    warn_unanchored(&ws);
+    Ok(ws)
+}
+
+/// Print the [`unanchored_notice`] of `ws` to stderr, when there is one.
+fn warn_unanchored(ws: &Workspace) {
     if let Some(notice) = unanchored_notice(ws.unanchored_sidecars().len()) {
         eprintln!("{}", notice.yellow());
     }
-    Ok(ws)
 }
 
 /// Run `capsule export`.

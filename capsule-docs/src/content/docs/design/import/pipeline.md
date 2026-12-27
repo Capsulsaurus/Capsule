@@ -10,6 +10,8 @@ governs:
   - capsule-library/src/import/mod.rs
   - capsule-library/src/import/scanner.rs
   - capsule-library/src/import/planner.rs
+  - capsule-library/src/import/dry_run.rs
+  - capsule-library/src/import/exclude.rs
   - capsule-library/src/import/executor.rs
   - capsule-library/src/import/streaming.rs
   - capsule-library/src/import/enrichment.rs
@@ -19,6 +21,7 @@ governs:
   - capsule-library/src/library/space.rs
   - capsule-core/src/import
   - capsule-cli/src/import_run.rs
+  - capsule-cli/src/import_report/dry_run.rs
   - capsule-cli/src/imports.rs
 ---
 
@@ -49,7 +52,7 @@ flowchart TB
 
 :::rules[Scanning]{complete}
 
-S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out.
+S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Left out are operating-system folder metadata, version-control directories, and what the user names (:rule[S8]). Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out.
 
 S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar travels with the file it describes ([](/design/organization/#stack-types)).
 
@@ -62,6 +65,10 @@ S5. The server enforces its own closed set of content types. A file outside it u
 S6 (planned #1298). An import can start by itself, when the platform reports new media. Today the user starts every one, on files or directories.
 
 S7. A HEIC still and a MOV or MP4 that carry the same Apple content identifier are stacked as a Live Photo. The scan looks for the identifier only in the container's metadata, before or after the media data. It skips the media data without reading it and holds at most 1 MiB of a file in memory, so a video of any size can be scanned. It gives up after 4096 boxes. Whether the pairs an iPhone writes are found is not confirmed ([#1906](https://github.com/Capsulsaurus/Capsule/issues/1906)).
+
+S8. An import leaves out what matches a pattern the user gives (`--exclude`), because an old disk also holds documents, caches and the thumbnail folders of a NAS. A pattern without a `/` matches the name of a file or folder at any depth, and of a source itself. One with a `/`, such as `./*.mov`, matches the path below the source, or the whole path if it is absolute. A `..` in the source or in an absolute pattern is resolved first. A folder is left out with all it holds, and a `/` at the end matches folders only. The case of ASCII letters makes no difference, because cameras write `.MOV` where a user types `.mov`. Every file left out is reported by its path, also those in a folder that is left out, so a wrong pattern shows. It is not read, and it is in no stack. A photo of an export that is left out keeps its record, so that no other photo is given it. A record that is left out is not read. A numbered part of an export that is left out while others are read from their archives stops the run, the last part too, because it can hold the records of their photos; the error says that the part was left out.
+
+S9. A symbolic link to a folder is not followed, because it can lead back into the source or out of it. The report names it. A source that is itself a link is followed, and a link to a file is that file.
 
 :::
 
@@ -80,6 +87,8 @@ P4. A file that exists remotely under different ciphertext is imported and resol
 P5. Each import has one container album, resolved as :rule[design/organization#D4] says from inputs captured at planning. A later change of the default does not retarget a confirmed plan.
 
 P6. The free-space probe is outside the planner. It compares the total with the space left and recommends streaming when the import would not comfortably fit.
+
+P7. A dry run (`--dry-run`) reads the sources and plans as the import does, and says what would become of each file: its outcome, its size, whether anything says when it was taken, and whether this build has a codec for its previews. It also counts the files to import by extension and by folder. It imports nothing, makes no album and leaves no record, though opening a library does the upkeep every open does. A library without an account gets none. If neither the sources nor the library change, the import that follows has the same counts, with one exception. A dry run decodes nothing, since that would take as long as the import. So only the import finds a file that is damaged, or in a variant of a format this build does not decode, and counts it as without previews.
 
 :::
 
@@ -109,7 +118,7 @@ An asset keeps the name its file had and nothing of its folder, though in an old
 
 :::rules[Import record]{complete}
 
-J1. Each run, streaming or not, has one file in `.library/imports/`, named by its run id, a UUIDv7. It is only appended to, one JSON object per line. The first line has the format version, the run id, the start and whether the run copies or moves. Then each file has its absolute path, size, modification time, outcome and asset, and the SHA-256 of its bytes where the run knew it. A path that is not valid UTF-8 also has its bytes in hexadecimal. A file reported without being imported has a line too: a duplicate, one that cannot be read, a sidecar without a photo. For a camera the path is that of the staged copy. A run that imports nothing is recorded as well. A file takes up to about 500 bytes.
+J1. Each run, streaming or not, has one file in `.library/imports/`, named by its run id, a UUIDv7. It is only appended to, one JSON object per line. The first line has the format version, the run id, the start and whether the run copies or moves. Then each file has its absolute path, size, modification time, outcome and asset, and the SHA-256 of its bytes where the run knew it. A path that is not valid UTF-8 also has its bytes in hexadecimal. A file reported without being imported has a line too: a duplicate, one that cannot be read, a sidecar without a photo, one the run was told to leave out, a link to a folder. For a camera the path is that of the staged copy. A run that imports nothing is recorded as well. A file takes up to about 500 bytes.
 
 J2. The line of a file is on disk before its import starts, and has the id its asset will get. If the line cannot be written, the file is not imported and is reported as failed. So no asset of a run is without its source.
 
@@ -178,6 +187,8 @@ O2. Recently modified files start first, then those in shallower directories, th
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
 - Identical files: `capsule-library/src/import/planner/tests.rs::identical_files_are_planned_and_counted_once`, `capsule-library/src/import/planner/tests.rs::a_path_from_overlapping_sources_is_one_file`, `capsule-library/src/import/executor/tests.rs::another_copy_is_imported_when_the_first_cannot_be`, `capsule-library/src/import/executor/tests.rs::a_pair_and_its_copies_become_one_stack`, `capsule-library/src/import/executor/tests.rs::a_pair_whose_first_copy_fails_is_still_one_stack`, `capsule-library/src/import/executor/tests.rs::a_sidecar_beside_either_file_of_a_pair_is_a_copy`, `capsule-library/src/import/executor/tests.rs::a_copy_of_a_sidecar_names_the_one_beside_the_same_photo`, `capsule-library/src/import/executor/tests.rs::a_copy_without_a_record_takes_what_the_others_have`, `capsule-library/src/import/executor/tests.rs::equal_sidecars_or_empty_files_never_stack_two_photos`, `capsule-library/src/import/executor/tests.rs::a_photo_in_several_albums_keeps_every_album`, `capsule-library/src/import/streaming/tests.rs::identical_files_stream_once_and_a_failed_copy_is_replaced`, `capsule-cli/tests/import_round_trip.rs::a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first`.
+- Left out: :rule[S8]: `capsule-library/src/import/exclude/tests.rs::a_name_matches_at_any_depth_in_any_case_and_a_folder_with_all_it_holds`, `capsule-library/src/import/exclude/tests.rs::a_path_is_matched_from_the_source_and_an_absolute_one_whole`, `capsule-library/src/import/exclude/tests.rs::a_pattern_that_starts_at_the_source_is_a_path`, `capsule-library/src/import/exclude/tests.rs::a_parent_in_the_source_or_the_pattern_is_resolved`, `capsule-library/src/import/scanner/tests.rs::an_excluded_file_is_a_note_and_joins_no_stack`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_file_is_named_and_its_record_goes_to_no_other`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_record_gives_nothing`, `capsule-library/src/import/importers/takeout/tests.rs::an_excluded_part_stops_the_run_and_the_error_says_so`, `capsule-library/src/import/record/tests.rs::an_excluded_file_and_a_link_to_a_folder_are_recorded`. :rule[S9]: `capsule-library/src/import/scanner/tests.rs::a_link_to_a_folder_is_a_note`, `capsule-library/src/import/importers/takeout/tests.rs::a_link_to_a_folder_is_reported_and_one_to_a_file_is_imported`.
+- Dry run: :rule[P7]: `capsule-cli/tests/import_round_trip.rs::a_dry_run_and_the_import_agree_on_every_count`, `capsule-cli/tests/import_round_trip.rs::a_dry_run_of_an_unused_library_leaves_it_unused`, `capsule-library/src/import/dry_run/tests.rs::the_forecast_is_what_the_import_then_does`, `capsule-library/src/import/dry_run/tests.rs::a_date_of_the_exporter_is_a_date`.
 - Live Photos: :rule[S7]: `capsule-library/src/import/scanner/tests.rs::a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo`, `capsule-library/src/import/scanner/content_identifier/tests.rs::metadata_after_terabytes_of_media_data_costs_a_few_hundred_bytes`, `capsule-library/src/import/scanner/content_identifier/tests.rs::an_oversized_metadata_box_is_read_up_to_the_limit`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Import record: :rule[J1]: `capsule-library/src/import/record/tests.rs::a_run_records_every_file_with_its_asset`, `capsule-library/src/import/record/tests.rs::a_path_that_is_not_text_is_kept_exactly`, `capsule-library/src/import/streaming/tests.rs::a_streamed_run_is_recorded_like_any_other`. :rule[J2]: `capsule-library/src/import/record/tests.rs::a_file_that_cannot_be_recorded_is_not_imported`, `capsule-library/src/import/streaming/tests.rs::a_streamed_file_that_cannot_be_recorded_is_not_imported`. :rule[J3]: `capsule-library/src/import/record/tests.rs::a_run_killed_at_any_stage_agrees_with_the_library_after_the_next_open`, `capsule-library/src/import/record/tests.rs::a_record_cut_at_any_byte_is_settled_from_the_library`. :rule[J4]: `capsule-library/src/import/record/tests.rs::a_record_of_a_newer_version_is_left_as_it_is`. :rule[J5]: `capsule-library/src/import/record/tests.rs::an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not`. :rule[J6]: `capsule-cli/tests/json_contract.rs::imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset`.

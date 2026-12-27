@@ -68,6 +68,10 @@ pub enum StreamFileStatus {
     Failed,
     /// An exporter's sidecar with no file to pair.
     SidecarWithoutPair,
+    /// Left out because `--exclude` said so.
+    Excluded,
+    /// A symbolic link to a folder. Nothing behind it was looked at.
+    LinkNotFollowed,
 }
 
 /// One source file's line of the report.
@@ -124,6 +128,10 @@ pub struct StreamImportReport {
     pub errors: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
+    /// Files `--exclude` left out.
+    pub excluded: usize,
+    /// Symbolic links to folders, which are not followed.
+    pub links_not_followed: usize,
     /// Imported files that carry a caption, keyword or rating that was not all taken.
     pub text_not_taken: usize,
     /// Imported files with an XMP packet that was not read, counted as without `--stream`.
@@ -161,6 +169,12 @@ impl StreamImportReport {
                         StreamFileStatus::SidecarWithoutPair,
                         None,
                         Some(crate::import_report::unpaired(*ambiguous).to_owned()),
+                    ),
+                    ImportOutcome::Excluded => (StreamFileStatus::Excluded, None, None),
+                    ImportOutcome::LinkNotFollowed => (
+                        StreamFileStatus::LinkNotFollowed,
+                        None,
+                        Some(crate::import_report::LINK_NOT_FOLLOWED.to_owned()),
                     ),
                     ImportOutcome::CorruptUnreadable(reason)
                     | ImportOutcome::PermissionDenied(reason) => {
@@ -214,6 +228,8 @@ impl StreamImportReport {
             duplicates: count(StreamFileStatus::Duplicate),
             errors: count(StreamFileStatus::Failed),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
+            excluded: count(StreamFileStatus::Excluded),
+            links_not_followed: count(StreamFileStatus::LinkNotFollowed),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
             paused: run.halted.as_ref().map(StreamPause::from),
@@ -281,6 +297,9 @@ pub fn summary_line(report: &StreamImportReport) -> String {
             " Of an earlier run's originals, {} released, {} still kept.",
             report.released_earlier, report.kept_earlier
         );
+    }
+    for sentence in crate::import_report::set_aside(report.excluded, report.links_not_followed) {
+        let _ = write!(line, " {sentence}");
     }
     let text = TextLeft {
         not_taken: report.text_not_taken,

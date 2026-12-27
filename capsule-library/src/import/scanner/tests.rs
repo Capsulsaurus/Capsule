@@ -176,3 +176,58 @@ fn a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo() {
     assert_eq!(pair.source_paths, [still, video]);
     assert_eq!(result.candidates[1].source_paths, [other]);
 }
+
+/// What a pattern matches is named, and is neither a candidate nor a member of one.
+#[test]
+fn an_excluded_file_is_a_note_and_joins_no_stack() {
+    let dir = TempDir::new().unwrap();
+    let raw = create_file(dir.path(), "a.ARW");
+    let jpeg = create_file(dir.path(), "a.JPG");
+    fs::create_dir(dir.path().join("@eaDir")).unwrap();
+    let thumbnail = create_file(&dir.path().join("@eaDir"), "a.jpg");
+    create_file(&dir.path().join("@eaDir"), ".DS_Store");
+    let missing = dir.path().join("gone.jpg");
+
+    let exclusions = Exclusions::new(&["*.jpg", "@eaDir"]).unwrap();
+    let sources = [dir.path().to_path_buf(), missing.clone()];
+    let result = scan_excluding(&sources, &exclusions).unwrap();
+
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].source_paths, [raw]);
+    assert_eq!(result.candidates[0].stack_type, None);
+    let mut left_out = [jpeg, thumbnail, missing];
+    left_out.sort();
+    assert_eq!(
+        result.notes,
+        left_out.map(|path| (path, ScanNote::Excluded))
+    );
+}
+
+/// A link to a folder is named and not followed, a link to a file is that file, and a source that
+/// is itself a link is followed.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_is_a_note() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let behind = create_file(elsewhere.path(), "behind.jpg");
+    let link = dir.path().join("link");
+    symlink(elsewhere.path(), &link).unwrap();
+    let file_link = dir.path().join("photo.jpg");
+    symlink(&behind, &file_link).unwrap();
+
+    let result = scan(&[dir.path().to_path_buf()]).unwrap();
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].source_paths, [file_link]);
+    assert_eq!(result.notes, [(link.clone(), ScanNote::LinkedFolder)]);
+
+    let exclusions = Exclusions::new(&["*/behind.jpg", "link"]).unwrap();
+    let result = scan_excluding(&[dir.path().to_path_buf()], &exclusions).unwrap();
+    assert_eq!(result.notes, [(link.clone(), ScanNote::Excluded)]);
+
+    let result = scan(std::slice::from_ref(&link)).unwrap();
+    assert_eq!(result.candidates[0].source_paths, [link.join("behind.jpg")]);
+    assert!(result.notes.is_empty());
+}

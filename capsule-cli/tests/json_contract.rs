@@ -47,6 +47,9 @@
 //!   for each of `list`, `show`, `find` and `paths`, duplicates included; exit 2 for a run there is
 //!   not; exit 8 with the document when a newer version wrote a run's record.
 //! - `import_json_skips_an_unchanged_file_unread_only_when_told_to` — `--skip-unchanged`.
+//! - `import_dry_run_json_says_what_would_become_of_each_file` — exit 0, one JSON document.
+//! - `import_json_with_a_pattern_that_is_no_glob_is_a_usage_error` — exit 2, and no library is
+//!   opened.
 //! - `import_json_with_push_is_a_usage_error` — the parser's exit status 2.
 //! - `cache_budget_json_reports_the_default_plan` — exit 0, one JSON document: the desktop
 //!   class (`unmetered`) and the 2 GiB default base budget.
@@ -752,6 +755,47 @@ fn import_json_skips_an_unchanged_file_unread_only_when_told_to() {
     assert_eq!(skipped["imported"], 0);
     let read = run_json(&scratch, &["import", path(&photo)]);
     assert_eq!(read["imported"], 1);
+}
+
+/// `tests/import_round_trip.rs` holds the numbers against those of the import.
+#[test]
+fn import_dry_run_json_says_what_would_become_of_each_file() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let source = scratch.0.join("source");
+    std::fs::write(source.join("scan.pdf"), b"%PDF-1.4 contract").expect("write pdf");
+    std::fs::write(source.join("clip.MOV"), b"a clip").expect("write mov");
+    insta::assert_snapshot!(redact_asset_ids(&run(
+        &scratch,
+        &[
+            "import",
+            path(&source),
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--exclude",
+            "*.mov",
+            "--dry-run",
+            "--json",
+        ],
+    )));
+}
+
+#[test]
+fn import_json_with_a_pattern_that_is_no_glob_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "import",
+            path(&scratch.0),
+            "--library",
+            path(&scratch.library()),
+            "--exclude",
+            "[a",
+            "--json",
+        ],
+    ));
 }
 
 #[test]

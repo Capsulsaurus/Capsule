@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use capsule_core::domain::ImportMode;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, ImportConfig, ScanResult, SourceMetadataIndex,
-    execute_with_source_metadata, plan,
+    CancellationToken, DefaultAlbumContext, Exclusions, ImportConfig, ScanResult,
+    SourceMetadataIndex, execute_with_source_metadata, plan,
 };
 use capsule_library::lifecycle::Workspace;
 use eyre::{Result, eyre};
@@ -35,7 +35,8 @@ pub(crate) fn import_sources(
     paths: &[PathBuf],
 ) -> Result<ImportReport> {
     tracing::info!(sources = paths.len(), ?provider, "import: starting");
-    let (scan_result, source_metadata) = crate::read_import_source(provider, paths, false)?;
+    let (scan_result, source_metadata) =
+        crate::read_import_source(provider, paths, &Exclusions::default(), false)?;
     import_scanned(workspace, &scan_result, &source_metadata)
 }
 

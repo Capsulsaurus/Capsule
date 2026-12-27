@@ -1,14 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group::{group_by_stem, is_video};
-use capsule_core::import::scan::{ImportCandidate, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::special::SpecialDirectoryStatus;
 use capsule_core::metadata::AssetType;
 use walkdir::WalkDir;
 
 use self::content_identifier::extract_content_identifier;
+use crate::import::exclude::{Excluder, Exclusions};
 
 mod content_identifier;
 
@@ -34,9 +35,23 @@ mod content_identifier;
 ///   identifier (`content_identifier`, which bounds the read).
 /// - Filename-stem grouping for RAW/JPEG pairs (delegated to `group_by_stem`).
 /// - Standalone files for everything else.
+///
+/// A symbolic link to a folder is not followed, and is named in [`ScanResult::notes`].
 pub fn scan(
     source_paths: &[PathBuf],
 ) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
+    scan_excluding(source_paths, &Exclusions::default())
+}
+
+/// [`scan`], but for the files `exclusions` match. Each of those is named in
+/// [`ScanResult::notes`], and is neither read nor grouped with another file. A folder that is left
+/// out is still walked, to name what it holds.
+pub fn scan_excluding(
+    source_paths: &[PathBuf],
+    exclusions: &Exclusions,
+) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
+    let excluder = exclusions.within(source_paths);
+    let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
     // content_identifier → heic_path (for Live Photo detection)
     let mut content_id_map: HashMap<String, PathBuf> = HashMap::new();
@@ -44,12 +59,25 @@ pub fn scan(
     let mut mov_ci_map: HashMap<String, PathBuf> = HashMap::new();
 
     for source in source_paths {
-        collect_files(source, &mut all_files, &mut content_id_map, &mut mov_ci_map);
+        collect_files(
+            source,
+            &excluder,
+            &mut all_files,
+            &mut notes,
+            &mut content_id_map,
+            &mut mov_ci_map,
+        );
     }
 
     // Overlapping sources list a path more than once, but it is one file.
     let mut seen = HashSet::new();
     all_files.retain(|path| seen.insert(path.clone()));
+
+    tracing::debug!(
+        files = all_files.len(),
+        notes = notes.len(),
+        "import scan: sources walked"
+    );
 
     // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
     let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();
@@ -89,13 +117,15 @@ pub fn scan(
 
     Ok(ScanResult {
         candidates,
-        notes: Vec::new(),
+        notes: notes.into_iter().collect(),
     })
 }
 
 fn collect_files(
     root: &Path,
+    excluder: &Excluder,
     files: &mut Vec<PathBuf>,
+    notes: &mut BTreeMap<PathBuf, ScanNote>,
     content_id_map: &mut HashMap<String, PathBuf>,
     mov_ci_map: &mut HashMap<String, PathBuf>,
 ) {
@@ -115,6 +145,11 @@ fn collect_files(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
+                if let Some(path) = error.path().filter(|path| excluder.excludes(path)) {
+                    tracing::debug!(path = %path.display(), %error, "import scan: left out, unread");
+                    notes.insert(path.to_path_buf(), ScanNote::Excluded);
+                    continue;
+                }
                 // Kept as a candidate so the planner reports it: a subtree the walk could not
                 // read is part of the source the user asked for, not something to skip.
                 tracing::warn!(
@@ -129,11 +164,23 @@ fn collect_files(
             }
         };
         let path = entry.path().to_path_buf();
-        if !path.is_file() {
+        // The source itself may be a link, and is followed.
+        let linked_folder = entry.depth() > 0 && entry.path_is_symlink() && path.is_dir();
+        if !linked_folder && !path.is_file() {
             continue;
         }
         if is_os_folder_metadata(&path) {
             tracing::trace!(path = %path.display(), "import scan: OS folder metadata left out");
+            continue;
+        }
+        if excluder.excludes(&path) {
+            tracing::trace!(path = %path.display(), "import scan: left out as told");
+            notes.insert(path, ScanNote::Excluded);
+            continue;
+        }
+        if linked_folder {
+            tracing::info!(path = %path.display(), "import scan: a link to a folder is not followed");
+            notes.insert(path, ScanNote::LinkedFolder);
             continue;
         }
 

@@ -47,6 +47,7 @@ use walkdir::WalkDir;
 use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
 use crate::import::archive::{self, SourceFile, SourceStat};
+use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
@@ -80,14 +81,24 @@ const EDITED_MARKERS: &[&str] = &[
 ];
 
 /// The Google Takeout import [`SourceAdapter`].
-#[derive(Debug, Default, Clone, Copy)]
-pub struct TakeoutAdapter;
+#[derive(Debug, Default, Clone)]
+pub struct TakeoutAdapter {
+    exclusions: Exclusions,
+}
 
 impl TakeoutAdapter {
     /// Construct the adapter.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Leave out the files `exclusions` match, and name each in [`ExtractedImport::notes`]. A
+    /// photo that is left out still has its own record, so that no other photo is given it. A
+    /// record that is left out is not read.
+    #[must_use]
+    pub fn excluding(self, exclusions: Exclusions) -> Self {
+        Self { exclusions }
     }
 }
 
@@ -100,7 +111,10 @@ impl SourceAdapter for TakeoutAdapter {
         if parts.is_empty() {
             return Err(AdapterError::NoParts);
         }
-        let mut walk = ExportWalk::default();
+        let mut walk = ExportWalk {
+            excluder: self.exclusions.within(parts),
+            ..ExportWalk::default()
+        };
         for root in parts {
             walk.absorb_root(root)?;
         }
@@ -427,6 +441,8 @@ struct MediaFile {
     file_name: String,
     ext: String,
     key: MediaKey,
+    /// It is not to be imported.
+    excluded: bool,
 }
 
 struct SidecarFile {
@@ -461,6 +477,9 @@ struct Pairs {
 /// Accumulated media, per-file sidecars, and album memberships across all export parts.
 #[derive(Default)]
 struct ExportWalk {
+    excluder: Excluder,
+    /// The files left out that are not media, and the links to folders.
+    noted: Vec<(PathBuf, ScanNote)>,
     media: Vec<MediaFile>,
     sidecars: Vec<SidecarFile>,
     albums: Vec<AlbumManifest>,
@@ -471,6 +490,8 @@ struct ExportWalk {
     parts: BTreeSet<PartName>,
     /// The folders that are named for a part, which was extracted into them.
     extracted: BTreeSet<PartName>,
+    /// The archives and folders of parts that are left out.
+    excluded_parts: BTreeSet<PartName>,
 }
 
 impl ExportWalk {
@@ -485,18 +506,49 @@ impl ExportWalk {
             return self.absorb_named_file(root, &real);
         }
         for entry in WalkDir::new(root) {
-            let entry = entry.map_err(|e| AdapterError::Io {
-                root: root.display().to_string(),
-                reason: e.to_string(),
-            })?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    if let Some(path) = error.path().filter(|path| self.excluder.excludes(path)) {
+                        self.leave_out(path.to_path_buf());
+                        continue;
+                    }
+                    return Err(AdapterError::Io {
+                        root: root.display().to_string(),
+                        reason: error.to_string(),
+                    });
+                }
+            };
             if entry.file_type().is_dir() {
-                self.extracted.extend(PartName::parse(entry.path()));
+                let part = PartName::parse(entry.path());
+                if part.is_some() && self.excluder.excludes_folder(entry.path()) {
+                    self.excluded_parts.extend(part);
+                } else {
+                    self.extracted.extend(part);
+                }
             }
-            if !entry.file_type().is_file() {
+            let linked = entry.depth() > 0 && entry.path_is_symlink();
+            if linked && entry.path().is_dir() {
+                let path = entry.into_path();
+                if self.excluder.excludes(&path) {
+                    self.leave_out(path);
+                } else {
+                    tracing::info!(path = %path.display(), "takeout import: a link to a folder is not followed");
+                    self.noted.push((path, ScanNote::LinkedFolder));
+                }
+                continue;
+            }
+            // A link to a file is that file, as it is to the plain scanner.
+            let is_file = entry.file_type().is_file() || (linked && entry.path().is_file());
+            if !is_file {
                 continue;
             }
             let path = entry.into_path();
             let at = real.join(path.strip_prefix(root).unwrap_or(&path));
+            if is_zip(&path) && self.excluder.excludes(&path) {
+                self.leave_out_archive(path);
+                continue;
+            }
             if is_zip(&path) && self.absorb_found_archive(&path, &at)? {
                 continue;
             }
@@ -505,8 +557,19 @@ impl ExportWalk {
         Ok(())
     }
 
+    fn leave_out(&mut self, path: PathBuf) {
+        tracing::debug!(path = %path.display(), reason = "excluded", "takeout import: left out as told");
+        self.noted.push((path, ScanNote::Excluded));
+    }
+
+    fn leave_out_archive(&mut self, path: PathBuf) {
+        self.excluded_parts.extend(PartName::parse(&path));
+        self.leave_out(path);
+    }
+
     /// Refuse an export with a gap in the numbers of its archives, since a missing part takes the
-    /// records of photos in the others with it. A missing last part leaves no gap to see.
+    /// records of photos in the others with it. A missing last part leaves no gap to see. One the
+    /// user left out is known, so any of them is refused, unless a copy of it was read.
     fn refuse_missing_parts(&self) -> Result<(), AdapterError> {
         let mut exports: BTreeMap<&str, BTreeSet<Vec<u32>>> = BTreeMap::new();
         for part in &self.parts {
@@ -516,11 +579,16 @@ impl ExportWalk {
         for (export, mut numbers) in exports {
             let extracted = self.extracted.iter().filter(|part| part.export == export);
             numbers.extend(extracted.map(|part| part.numbers.clone()));
+            let mut excluded = self.excluded_parts.iter();
+            let excluded = excluded
+                .find(|part| part.export == export && !numbers.contains(&part.numbers))
+                .map(PartName::number);
+            let export = format!("takeout-{}", export.to_uppercase());
+            if let Some(part) = excluded {
+                return Err(AdapterError::ExcludedPart { export, part });
+            }
             if let Some(part) = missing_part(&numbers) {
-                return Err(AdapterError::MissingPart {
-                    export: format!("takeout-{}", export.to_uppercase()),
-                    part,
-                });
+                return Err(AdapterError::MissingPart { export, part });
             }
         }
         Ok(())
@@ -531,8 +599,13 @@ impl ExportWalk {
     fn absorb_named_file(&mut self, path: &Path, real: &Path) -> Result<(), AdapterError> {
         let name = file_name_lower(path);
         // The name is already lower case.
-        let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz");
-        if gzipped || name.ends_with(".tar.gz") {
+        let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz")
+            || name.ends_with(".tar.gz");
+        if (gzipped || is_zip(path)) && self.excluder.excludes(path) {
+            self.leave_out_archive(path.to_path_buf());
+            return Ok(());
+        }
+        if gzipped {
             return Err(AdapterError::Archive {
                 archive: path.display().to_string(),
                 reason: "it is a .tgz. Request the export as .zip, or extract it first".to_owned(),
@@ -604,6 +677,11 @@ impl ExportWalk {
         let ext = path
             .extension()
             .map_or_default(|e| e.to_string_lossy().to_lowercase());
+        let excluded = self.excluder.excludes(&path);
+        if excluded && ext == "json" {
+            self.leave_out(path);
+            return;
+        }
 
         let written = path
             .file_name()
@@ -635,7 +713,7 @@ impl ExportWalk {
             );
             return;
         }
-        tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
+        tracing::trace!(path = %path.display(), ext = %ext, excluded, "takeout import: media file");
         let key = media_key_from_name(&name);
         self.media.push(MediaFile {
             folder: self.layout.folder(source, folder),
@@ -644,6 +722,7 @@ impl ExportWalk {
             file_name: name,
             ext,
             key,
+            excluded,
         });
     }
 
@@ -733,7 +812,12 @@ impl ExportWalk {
             );
             (path.clone(), ScanNote::CopyOf(of.clone()))
         }));
+        notes.extend(std::mem::take(&mut self.noted));
+        let excluded = self.media.iter().filter(|m| m.excluded);
+        notes.extend(excluded.map(|m| (m.path.clone(), ScanNote::Excluded)));
         notes.sort_by(|a, b| a.0.cmp(&b.0));
+        // Overlapping sources meet a link or an archive that is left out more than once.
+        notes.dedup();
         ExtractedImport { entries, notes }
     }
 
@@ -758,6 +842,9 @@ impl ExportWalk {
         let mut again = BTreeMap::new();
         for (copy, first) in copy_of.iter().enumerate() {
             let Some(first) = *first else { continue };
+            if self.media[copy].excluded {
+                continue;
+            }
             let kept = kept
                 .entry(first)
                 .or_insert_with(|| digest(first).map(|of| (of, first)).into_iter().collect());
@@ -783,17 +870,25 @@ impl ExportWalk {
     }
 
     /// For each media file that is a copy, the one it is a copy of. A part that was downloaded
-    /// twice, or lies beside its extracted folder, brings each of its files again.
+    /// twice, or lies beside its extracted folder, brings each of its files again. One that is
+    /// left out is a copy of one that is not, never the other way round.
     fn copies(&self) -> Vec<Option<usize>> {
+        let key = |i: usize| {
+            let m = &self.media[i];
+            (self.layout.of(m.folder), m.name.as_str())
+        };
         let mut first: BTreeMap<(FolderOf<'_>, &str), usize> = BTreeMap::new();
-        let named = self.media.iter().enumerate();
-        named
-            .map(|(i, m)| {
-                let key = (self.layout.of(m.folder), m.name.as_str());
-                let of = *first.entry(key).or_insert(i);
+        for excluded in [false, true] {
+            for i in (0..self.media.len()).filter(|i| self.media[*i].excluded == excluded) {
+                first.entry(key(i)).or_insert(i);
+            }
+        }
+        (0..self.media.len())
+            .map(|i| {
+                let of = first[&key(i)];
                 // Two of one root whose names only look alike are two photos.
-                let apart = self.layout.root(m.folder) != self.layout.root(self.media[of].folder);
-                apart.then_some(of)
+                let root = |i: usize| self.layout.root(self.media[i].folder);
+                (root(i) != root(of)).then_some(of)
             })
             .collect()
     }
@@ -1031,6 +1126,9 @@ impl ExportWalk {
         let mut groups: BTreeMap<GroupKey<'_>, Vec<usize>> = BTreeMap::new();
         let mut entries = Vec::new();
         for (mi, m) in self.media.iter().enumerate() {
+            if m.excluded {
+                continue;
+            }
             if copy_of[mi].is_some() {
                 if !again.contains_key(&mi) {
                     entries.push(self.entry_for(mi, &[], pairs, &titles));

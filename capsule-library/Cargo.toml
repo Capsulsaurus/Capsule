@@ -66,6 +66,10 @@ tracing = { workspace = true }
 zeroize = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7", "serde"] }
 walkdir = "2"
+# The patterns of `import --exclude` (`import::exclude`). As capsule-core's pin, and already in the
+# lock file through it. Refused: `ignore`, which adds the `.gitignore` files it would find in a
+# user's folders, and `glob`, which matches no set of patterns at once.
+globset = "0.4.21"
 # Google Takeout archives read in place (`import::archive`), and the writer of the export's ZIP
 # files (ADR-0055). Its reader parses the central directory and nothing else: entry bytes are
 # inflated by `flate2` in this crate, against the declared size and CRC. `extract`, where every
