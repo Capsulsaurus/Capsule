@@ -222,6 +222,10 @@
 //!   there and on a wrong passphrase.
 //! - `match_json_reports_the_file` — exit 0, one JSON document; a missing file is exit status 2.
 //! - `cull_json_reports_the_flags_and_the_sweep` — exit 0, one JSON document.
+//! - `cull_json_marks_what_each_selector_chooses` — by asset, album, search, days and import run,
+//!   with each flag: exit 0, and only photos without a flag change.
+//! - `cull_json_marks_whole_stacks_and_shows_it_first` — a dry run answers what the run then does.
+//! - `cull_json_refuses_a_selection_that_is_not_what_was_meant` — exit 2, and nothing changes.
 //! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
 //! - `demo_json_passes_and_tells_its_steps_on_stderr` — exit 0, one JSON document.
 //! - `escrow_and_recover_json_without_a_session_print_nothing_on_stdout` — exit status 5.
@@ -2799,6 +2803,186 @@ fn cull_json_reports_the_flags_and_the_sweep() {
     assert_eq!(after["flagged"], 1);
     assert_eq!(after["rejects"], serde_json::json!([id]));
     assert_eq!(after["swept"], serde_json::json!([id]));
+}
+
+/// The assets a `cull` document says were changed.
+fn culled(document: &Value) -> Vec<&str> {
+    let changes = document["changes"].as_array().expect("changes");
+    changes
+        .iter()
+        .map(|change| change["asset_id"].as_str().expect("an id"))
+        .collect()
+}
+
+#[test]
+fn cull_json_marks_what_each_selector_chooses() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let first_two = run_json(&scratch, &["cull"])["neutrals"].clone();
+    // A second run adds one photo, to an album of its own, and meets one it has.
+    let folder = scratch.0.join("second");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("new.jpg"), [0xFF, 0xD8, 0xFF, 0xD9]).unwrap();
+    std::fs::copy(
+        scratch.0.join("source/photo-0.jpg"),
+        folder.join("again.jpg"),
+    )
+    .unwrap();
+    let album = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        ws.create_album("Second").expect("album").to_string()
+    };
+    run_json(&scratch, &["import", path(&folder), "--album", &album]);
+    let runs = run_json(&scratch, &["imports", "list"]);
+    let run = runs["runs"][1]["run_id"].as_str().unwrap();
+    let neutrals = run_json(&scratch, &["cull"])["neutrals"].clone();
+    let new = neutrals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|id| !first_two.as_array().unwrap().contains(id))
+        .and_then(Value::as_str)
+        .expect("one photo is new")
+        .to_owned();
+    run_json(
+        &scratch,
+        &[
+            "edit",
+            "capture-time",
+            "2019-07-14T10:00:00Z",
+            "--asset",
+            &new,
+        ],
+    );
+
+    let chosen: [&[&str]; 6] = [
+        &["--asset", &new],
+        &["--album", &album],
+        &["--search", "in:Second is:neutral"],
+        &["--from", "2019-07-14", "--to", "2019-07-14"],
+        &["--to", "2019-12-31"],
+        &["--import-run", run],
+    ];
+    for what in chosen {
+        for flag in ["pick", "reject"] {
+            let mark = [&["cull", "--flag", flag][..], what].concat();
+            let done = run_json(&scratch, &mark);
+            assert_eq!(done["applied"], true, "{what:?}");
+            assert_eq!(done["flagged"], 1, "{what:?}");
+            assert_eq!(culled(&done), [&new], "{what:?}");
+            assert_eq!(done["changes"][0]["to"], flag);
+            if what[0] != "--search" {
+                let again = run_json(&scratch, &mark);
+                assert_eq!(
+                    (&again["flagged"], &again["already"]),
+                    (&0.into(), &1.into())
+                );
+                let other = if flag == "pick" { "reject" } else { "pick" };
+                let kept = run_json(&scratch, &[&["cull", "--flag", other][..], what].concat());
+                assert_eq!((&kept["flagged"], &kept["kept"]), (&0.into(), &1.into()));
+            }
+            let clear = ["cull", "--flag", "neutral", "--overwrite"];
+            // What has a flag is not found by a search for what has none.
+            let what: &[&str] = if what[0] == "--search" {
+                &["--search", "in:Second"]
+            } else {
+                what
+            };
+            let cleared = run_json(&scratch, &[&clear[..], what].concat());
+            assert_eq!(culled(&cleared), [&new], "{what:?}");
+        }
+    }
+    assert_eq!(
+        run_json(&scratch, &["cull"])["neutrals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn cull_json_marks_whole_stacks_and_shows_it_first() {
+    let scratch = Scratch::new();
+    library(&scratch, 3);
+    let ids: Vec<String> = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let mut ids = ws.asset_ids();
+        ids.sort();
+        let stack_id = uuid::Uuid::now_v7();
+        for (id, role) in [(ids[0], StackRole::Primary), (ids[1], StackRole::Member)] {
+            let membership = StackMembership {
+                stack_id,
+                stack_type: StackType::Burst,
+                role,
+                member_index: None,
+                unknown: Default::default(),
+            };
+            ws.set_stack_membership(&id, Some(membership))
+                .expect("stack the asset");
+        }
+        ids.iter().map(ToString::to_string).collect()
+    };
+    let mark = ["cull", "--asset", &ids[0], "--flag", "reject", "--sweep"];
+    let planned = run_json(&scratch, &[&mark[..], &["--dry-run"]].concat());
+    assert_eq!(planned["applied"], false);
+    assert_eq!(culled(&planned), [&ids[0], &ids[1]]);
+    assert_eq!(planned["swept"], json!([ids[0], ids[1]]));
+    let untouched = run_json(&scratch, &["cull"]);
+    assert_eq!(untouched["neutrals"], json!(ids));
+
+    let mut done = run_json(&scratch, &mark);
+    assert_eq!(done["applied"], true);
+    done["applied"] = false.into();
+    assert_eq!(done, planned, "the run does what the dry run said");
+    let after = run_json(&scratch, &["cull"]);
+    assert_eq!(after["neutrals"], json!([ids[2]]));
+    assert_eq!(after["rejects"], json!([]));
+
+    // Run again, as after a cut: what is in the trash stays there, and that is no failure.
+    let again = run_json(&scratch, &mark);
+    assert_eq!(
+        (&again["in_trash"], &again["flagged"]),
+        (&1.into(), &0.into())
+    );
+}
+
+#[test]
+fn cull_json_refuses_a_selection_that_is_not_what_was_meant() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let base = ["cull", "--library", path(&library), "--passphrase-stdin"];
+    let run = "01900000-0000-7000-8000-000000000000";
+    let refused: [&[&str]; 8] = [
+        &["--flag", "reject", "--search", ""],
+        &["--flag", "reject", "--search", "is:blurry"],
+        &["--flag", "reject", "--import-run", run],
+        &["--flag", "neutral", "--to", "2999-01-01"],
+        &["--flag", "reject"],
+        &["--to", "2999-01-01"],
+        &["--overwrite"],
+        &["--flag", "pick", "--to", "2999-01-01", "--search", "x"],
+    ];
+    for args in refused {
+        let out = spawn(&scratch, &[&base[..], args, &["--json"]].concat(), "off");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    let dry = [
+        "cull",
+        "--flag",
+        "reject",
+        "--search",
+        "is:blurry",
+        "--dry-run",
+    ];
+    let dry = run_json(&scratch, &dry);
+    assert_eq!(dry["remarks"].as_array().unwrap().len(), 1, "{dry}");
+    let after = run_json(&scratch, &["cull"]);
+    assert_eq!(after["neutrals"].as_array().unwrap().len(), 1);
 }
 
 #[test]

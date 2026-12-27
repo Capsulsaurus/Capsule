@@ -28,7 +28,6 @@ complete!(
     crate::SubscriptionsReport,
     crate::UnsubscribeReport,
     crate::camera_discovery::DiscoveryReport,
-    crate::cull::CullSummary,
     crate::docs::DocsReport,
     crate::drop_links::IssuedDropLink,
     crate::edit::EditReport,

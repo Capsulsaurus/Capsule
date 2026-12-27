@@ -1598,6 +1598,131 @@
           "takes_value": false
         },
         {
+          "help": "The flag for the photos that --asset, --album, --search, --import-run, --from and --to choose",
+          "id": "flag",
+          "long": "flag",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "A keeper",
+              "name": "pick"
+            },
+            {
+              "help": "Not yet culled either way — the never-flagged default",
+              "name": "neutral"
+            },
+            {
+              "help": "Marked for rejection; the set `--sweep` moves to trash",
+              "name": "reject"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "FLAG"
+          ]
+        },
+        {
+          "help": "Mark this photo with --flag (repeatable), and every other file of its stack with it",
+          "id": "asset",
+          "long": "asset",
+          "positional": false,
+          "repeatable": true,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "ASSET_ID"
+          ]
+        },
+        {
+          "help": "Mark the photos of this album (repeatable)",
+          "id": "album",
+          "long": "album",
+          "positional": false,
+          "repeatable": true,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "ALBUM_ID"
+          ]
+        },
+        {
+          "help": "Mark what this search finds, such as `is:neutral is:video`. A search that could not be read as written marks nothing",
+          "id": "search",
+          "long": "search",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "QUERY"
+          ]
+        },
+        {
+          "help": "Mark what an import run added, by the id `capsule imports list` shows",
+          "id": "import_run",
+          "long": "import-run",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "RUN_ID"
+          ]
+        },
+        {
+          "help": "Mark what was taken from this day on, as the clock there showed it",
+          "id": "from",
+          "long": "from",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "DATE"
+          ]
+        },
+        {
+          "help": "Mark what was taken up to and on this day",
+          "id": "to",
+          "long": "to",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "DATE"
+          ]
+        },
+        {
+          "help": "Let --flag replace a flag a photo has already",
+          "id": "overwrite",
+          "long": "overwrite",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Show what would be flagged and what --sweep would move to the trash, and change nothing",
+          "id": "dry_run",
+          "long": "dry-run",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Go on although more than 200 photos would change",
+          "id": "confirm_many",
+          "long": "confirm-many",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
           "help": "Flag an asset as a keeper (repeatable)",
           "id": "pick",
           "long": "pick",
@@ -1681,7 +1806,7 @@
           ]
         },
         {
-          "help": "Print the run as one JSON document on stdout: how many flags were written, the assets under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`",
+          "help": "Print the run as one JSON document on stdout: how many flags were written (`flagged`) and which (`changes`), the assets under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`. With --dry-run `applied` is false, and the rest is as it would be",
           "id": "json",
           "long": "json",
           "positional": false,
@@ -1690,6 +1815,7 @@
           "takes_value": false
         }
       ],
+      "long_about": "Review a local library: flag assets, filter by flag, sweep rejects to trash\n\n`pick` means reviewed and kept, `reject` means to the trash, and a photo that is `neutral` has no flag and is still to review. --flag marks many photos at once: those of an album, a search, a range of days or an import run. It marks only photos without a flag, unless you add --overwrite. Flags are written in batches, so a run that was cut off is finished by running it again.",
       "name": "cull"
     },
     {

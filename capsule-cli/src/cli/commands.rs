@@ -19,6 +19,36 @@ pub(crate) enum CullFlagArg {
     Reject,
 }
 
+/// Which photos `capsule cull --flag` marks.
+#[derive(Args, Debug)]
+#[group(id = "what", multiple = true, requires = "flag")]
+pub(crate) struct CullWhatArgs {
+    /// Mark this photo with --flag (repeatable), and every other file of its stack with it
+    #[arg(long, value_name = "ASSET_ID", group = "selection")]
+    pub(crate) asset: Vec<Uuid>,
+    /// Mark the photos of this album (repeatable)
+    #[arg(long, value_name = "ALBUM_ID", group = "selection")]
+    pub(crate) album: Vec<Uuid>,
+    /// Mark what this search finds, such as `is:neutral is:video`. A search that could not be read
+    /// as written marks nothing
+    #[arg(
+        long,
+        value_name = "QUERY",
+        allow_hyphen_values = true,
+        group = "selection"
+    )]
+    pub(crate) search: Option<String>,
+    /// Mark what an import run added, by the id `capsule imports list` shows
+    #[arg(long, value_name = "RUN_ID", group = "selection")]
+    pub(crate) import_run: Option<Uuid>,
+    /// Mark what was taken from this day on, as the clock there showed it
+    #[arg(long, value_name = "DATE", conflicts_with = "selection")]
+    pub(crate) from: Option<jiff::civil::Date>,
+    /// Mark what was taken up to and on this day
+    #[arg(long, value_name = "DATE", conflicts_with = "selection")]
+    pub(crate) to: Option<jiff::civil::Date>,
+}
+
 /// The exporting service an import reads (`--provider takeout`). Only the providers with a
 /// committed source adapter are spellable: `capsule_library::import::ImportProvider` also names
 /// iCloud, Immich, and tethered-camera imports, but their adapters are post-v1 and offering the
@@ -274,6 +304,12 @@ pub(crate) enum Commands {
         json: bool,
     },
     /// Review a local library: flag assets, filter by flag, sweep rejects to trash
+    ///
+    /// `pick` means reviewed and kept, `reject` means to the trash, and a photo that is `neutral` has
+    /// no flag and is still to review. --flag marks many photos at once: those of an album, a
+    /// search, a range of days or an import run. It marks only photos without a flag, unless you
+    /// add --overwrite. Flags are written in batches, so a run that was cut off is finished by
+    /// running it again.
     Cull {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -282,6 +318,21 @@ pub(crate) enum Commands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         passphrase_stdin: bool,
+        /// The flag for the photos that --asset, --album, --search, --import-run, --from and --to
+        /// choose
+        #[arg(long, value_name = "FLAG", requires = "what")]
+        flag: Option<CullFlagArg>,
+        #[command(flatten)]
+        what: CullWhatArgs,
+        /// Let --flag replace a flag a photo has already
+        #[arg(long, requires = "flag")]
+        overwrite: bool,
+        /// Show what would be flagged and what --sweep would move to the trash, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Go on although more than 200 photos would change
+        #[arg(long)]
+        confirm_many: bool,
         /// Flag an asset as a keeper (repeatable)
         #[arg(long, value_name = "ASSET_ID")]
         pick: Vec<Uuid>,
@@ -302,8 +353,10 @@ pub(crate) enum Commands {
         /// own: 30 days, or what the album was made with
         #[arg(long, value_name = "DAYS")]
         retain_days: Option<i64>,
-        /// Print the run as one JSON document on stdout: how many flags were written, the assets
-        /// under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`
+        /// Print the run as one JSON document on stdout: how many flags were written (`flagged`) and
+        /// which (`changes`), the assets under each flag before any sweep (`picks`, `neutrals`,
+        /// `rejects`), and those `swept`. With --dry-run `applied` is false, and the rest is as it
+        /// would be
         #[arg(long)]
         json: bool,
     },
