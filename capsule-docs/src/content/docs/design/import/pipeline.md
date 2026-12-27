@@ -59,6 +59,8 @@ S5. The server enforces its own closed set of content types. A file outside it u
 
 S6 (planned #1298). An import can start by itself, when the platform reports new media. Today the user starts every one, on files or directories.
 
+S7. A HEIC still and a MOV or MP4 that carry the same Apple content identifier are stacked as a Live Photo. The scan looks for the identifier only in the container's metadata, before or after the media data. It skips the media data without reading it and holds at most 1 MiB of a file in memory, so a video of any size can be scanned. It gives up after 4096 boxes. Whether the pairs an iPhone writes are found is not confirmed ([#1906](https://github.com/Capsulsaurus/Capsule/issues/1906)).
+
 :::
 
 ### Plan & Confirm
@@ -153,6 +155,7 @@ O2. Recently modified files start first, then those in shallower directories, th
 ## Validation
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
+- Live Photos: :rule[S7]: `capsule-library/src/import/scanner/tests.rs::a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo`, `capsule-library/src/import/scanner/content_identifier/tests.rs::metadata_after_terabytes_of_media_data_costs_a_few_hundred_bytes`, `capsule-library/src/import/scanner/content_identifier/tests.rs::an_oversized_metadata_box_is_read_up_to_the_limit`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Stages: `capsule-library/src/lifecycle/import/stage_tests.rs::a_thumbnail_shows_before_the_original_is_committed_and_goes_with_the_commit`, `capsule-library/src/lifecycle/import/stage_tests.rs::a_failure_is_a_stage_and_nothing_is_made_for_nobody`, `capsule-cli/tests/import_round_trip.rs::a_stage_log_times_each_stage_and_names_no_file`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-library/src/import/streaming/tests.rs::what_a_run_kept_is_released_by_the_next_and_nothing_else_is`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_streaming_import_keeps_no_local_original_and_loses_none`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_paused_streaming_import_releases_what_it_kept`.
@@ -162,4 +165,4 @@ O2. Recently modified files start first, then those in shallower directories, th
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
+Live Photos as an iPhone writes them [#1906](https://github.com/Capsulsaurus/Capsule/issues/1906), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
