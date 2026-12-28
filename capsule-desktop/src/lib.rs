@@ -4,6 +4,7 @@
 //! - [`link`]: how an open library gets an account on a server;
 //! - [`browse`]: the photos by date, album or search, and which is the current one;
 //! - [`pictures`]: their pixels, decoded ahead of the user on other threads, in a bounded cache;
+//! - [`play`]: a video, copied for the system's player so that its original stays as it is;
 //! - [`zoom`]: how large the single view draws one;
 //! - [`strings`]: what the app says, from the catalogs, in the user's language;
 //! - `window`: the screens, only with the `gtk` feature.
@@ -16,6 +17,7 @@ pub mod browse;
 pub mod library;
 pub mod link;
 pub mod pictures;
+pub mod play;
 pub mod strings;
 #[cfg(feature = "gtk")]
 pub mod window;
