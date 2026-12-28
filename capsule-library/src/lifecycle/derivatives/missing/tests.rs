@@ -263,3 +263,33 @@ fn a_photo_of_another_device_is_left_to_it() {
     assert_eq!((report.elsewhere, report.made), (1, 0));
     assert_eq!(held(&ws, id).len(), encoded_formats().len());
 }
+
+/// A guest's AVIF is made nothing of in a build whose host would decode it. Another file of a guest,
+/// and the user's own AVIF, are.
+#[test]
+fn a_guests_avif_reaches_no_platform_decoder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let avif = files(&ws, id)
+        .into_iter()
+        .find_map(|(name, bytes)| name.ends_with(".avif").then_some(bytes))
+        .expect("every build makes AVIF");
+    let work = |bytes: &[u8], ext: &str, from_guest| {
+        let original = dir.path().join(format!("original.{ext}"));
+        fs::write(&original, bytes).unwrap();
+        let job = Job {
+            asset_id: id,
+            original,
+            ext: ext.to_owned(),
+            signed: hash::hash_bytes(bytes),
+            from_guest,
+            wanted: missing_from(&[]),
+        };
+        job.work(&())
+    };
+    let refused = matches!(work(&avif, "avif", true), Made::NoCodec);
+    assert_eq!(refused, StillFormat::Avif.needs_platform_decoder());
+    assert!(matches!(work(&avif, "avif", false), Made::Encoded(_)));
+    assert!(matches!(work(&large(), "jpg", true), Made::Encoded(_)));
+}
