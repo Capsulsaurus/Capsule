@@ -10,9 +10,11 @@ use crate::library::paths::provisional_dir;
 const SCRUB_INTERVAL_SECS: i64 = 7 * 86400;
 const TMP_AGE_SECS: u64 = 5 * 60;
 
-/// Remove what an interrupted import left in `.library/staging` and `.library/provisional`:
-/// plaintext copies and thumbnails of photos no command lists. Runs on every open and needs no age floor, because the library lock
-/// is held, so no import can be writing there. The copy is scratch: its caller holds the bytes.
+/// Remove what an interrupted import, or a crash while a video was lent to a player, left in
+/// `.library/staging` and `.library/provisional`: plaintext copies and thumbnails that no command
+/// lists. Runs on every open and needs no age floor, because the library lock is held, so nothing can
+/// be writing there. The copy is scratch: an import's caller holds the bytes, and the library holds a
+/// lent video's original.
 /// A failure is logged, never a failed open.
 pub(crate) fn scrub_import_staging(root: &Path) {
     let left = [root.join(".library").join("staging"), provisional_dir(root)]
@@ -22,7 +24,7 @@ pub(crate) fn scrub_import_staging(root: &Path) {
     for path in left.filter_map(Result::ok).map(|entry| entry.path()) {
         match fs::remove_file(&path) {
             Ok(()) => {
-                tracing::info!(path = %path.display(), "scrub: removed an interrupted import's plaintext copy");
+                tracing::info!(path = %path.display(), "scrub: removed a staged plaintext copy");
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "scrub: could not remove a staged copy");
