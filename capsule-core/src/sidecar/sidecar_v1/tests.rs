@@ -1234,6 +1234,9 @@ mod published {
         let d = describe().expect("described");
         let mut s = populated();
         s.unknown.clear();
+        let stamp = Stamp::new(1, "2026-01-01T00:00:00Z", Uuid::from_u128(0x22));
+        s.attached_to
+            .set(Some(Attachment::to(Uuid::from_u128(0x33))), stamp);
         s.copied_from = Some(CopiedFrom {
             link: Uuid::from_u128(0x11),
             taken: [Hash32([0xCD; 32])].into(),
