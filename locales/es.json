@@ -3174,6 +3174,186 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "Continuar la vinculación…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "Crear cuenta",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "Crea una cuenta para «{name}» en un servidor de Capsule. No se sube ninguna foto.",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "Correo electrónico",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "Las dos contraseñas son diferentes.",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "Contraseña",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "Repetir contraseña",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "Dirección del servidor",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "Vincular con un servidor",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "Terminar la vinculación",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "Copiar clave",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "Anota esta clave o guárdala en un gestor de contraseñas. Te devuelve la cuenta si pierdes este ordenador. Capsule solo la muestra ahora y nadie puede restablecerla.",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "Escribe la clave de recuperación",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "Esa no es la clave de recuperación de arriba. Revisa lo que has guardado.",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "Guarda tu clave de recuperación",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {Termina en # día o el servidor eliminará la cuenta.} other {Termina en # días o el servidor eliminará la cuenta.}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {Termina en # hora o el servidor eliminará la cuenta.} other {Termina en # horas o el servidor eliminará la cuenta.}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "El plazo ha terminado. Es posible que el servidor haya eliminado la cuenta.",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "Vincular con un servidor…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "Esta cuenta ya contiene fotos o pertenece a otra fototeca. Crea una cuenta nueva para esta fototeca.",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "Este correo electrónico ya tiene una cuenta en el servidor, con otra contraseña.",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "No hay ningún servidor de Capsule en esta dirección.",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "El servidor ya no acepta esta cuenta. El plazo había terminado, así que probablemente se eliminó. Usa otra cuenta.",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "No se pudo vincular la fototeca: {detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "Esta cuenta pide un código de inicio de sesión, algo que esta app todavía no admite. Vincúlala con el programa de línea de comandos capsule.",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "El servidor no ha respondido. Comprueba la dirección y tu conexión e inténtalo de nuevo.",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "Esa no es la contraseña de esta cuenta.",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "Continuar",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "Introduce la contraseña de {email} en {server}.",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "Usar otra cuenta…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "Continuar la vinculación",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "Vinculada con {email} en {server}. Esta app todavía no sube fotos.",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "Vinculada con una cuenta en un servidor. Esta app todavía no sube fotos.",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "La cuenta {email} en {server} existe, pero su clave de recuperación aún no está guardada.",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "Esta fototeca está solo en este ordenador.",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "Esperando al servidor…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

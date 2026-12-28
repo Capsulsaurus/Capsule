@@ -2447,6 +2447,150 @@
     "message": "Regions and Labels",
     "context": "Title of the label editor opened on a photo."
   },
+  "app.link_library.continue": {
+    "message": "Continue Linking…",
+    "context": "Button (verb) on the Linux app's screen of an open library whose link to a server was started and not finished."
+  },
+  "app.link_library.form.action": {
+    "message": "Create Account",
+    "context": "Button (verb) that creates the account on the server."
+  },
+  "app.link_library.form.description": {
+    "message": "Create an account for “{name}” on a Capsule server. No photos are uploaded.",
+    "context": "Above the fields for a new account. {name} is the name of the library's folder."
+  },
+  "app.link_library.form.email": {
+    "message": "Email",
+    "context": "Field for the email address of the new account."
+  },
+  "app.link_library.form.mismatch": {
+    "message": "The two passwords are different.",
+    "context": "Shown when the repeated password of a new account does not match the first."
+  },
+  "app.link_library.form.password": {
+    "message": "Password",
+    "context": "Field for the password of the account on the server. It is not the library's passphrase."
+  },
+  "app.link_library.form.repeat": {
+    "message": "Repeat Password",
+    "context": "Second field (verb phrase) when the password of a new account is chosen, to catch a typing mistake."
+  },
+  "app.link_library.form.server": {
+    "message": "Server Address",
+    "context": "Field for the web address of the user's Capsule server, such as photos.example.com."
+  },
+  "app.link_library.form.title": {
+    "message": "Link to a Server",
+    "context": "Title of the Linux app's screen where a library gets an account on a server."
+  },
+  "app.link_library.key.action": {
+    "message": "Finish Linking",
+    "context": "Button (verb) that stores the recovery key's backup on the server and ends the linking of the library."
+  },
+  "app.link_library.key.copy": {
+    "message": "Copy Key",
+    "context": "Button (verb) that copies the recovery key to the clipboard."
+  },
+  "app.link_library.key.description": {
+    "message": "Write this key down, or keep it in a password manager. It brings your account back when you lose this computer. Capsule shows it only now, and nobody can reset it.",
+    "context": "Above the recovery key, a long row of letters and digits."
+  },
+  "app.link_library.key.field": {
+    "message": "Type the Recovery Key",
+    "context": "Field (verb phrase) where the user types or pastes the saved recovery key, to prove that it was saved."
+  },
+  "app.link_library.key.mismatch": {
+    "message": "That isn't the recovery key above. Check what you saved.",
+    "context": "Error when what was typed is not the recovery key that is shown."
+  },
+  "app.link_library.key.title": {
+    "message": "Save Your Recovery Key",
+    "context": "Title of the Linux app's screen that shows the recovery key of a new account."
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {Finish within # day, or the server deletes the account.} other {Finish within # days, or the server deletes the account.}}",
+    "context": "Below the sentence that says that linking is not finished. {count} is how many days are left."
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {Finish within # hour, or the server deletes the account.} other {Finish within # hours, or the server deletes the account.}}",
+    "context": "Below the sentence that says that linking is not finished, on the last two days. {count} is how many hours are left."
+  },
+  "app.link_library.left.nothing": {
+    "message": "The time to finish is over. The server may have deleted the account.",
+    "context": "Below the sentence that says that linking is not finished, after the time limit."
+  },
+  "app.link_library.offer": {
+    "message": "Link to a Server…",
+    "context": "Button (verb) on the Linux app's screen of an open library that has no account on a server. The ellipsis says that a form follows."
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "This account already holds photos or belongs to another library. Create a new account for this library.",
+    "context": "Error when the account that was typed cannot take the library."
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "This email already has an account on the server, with another password.",
+    "context": "Error when a new account was to be made with an address that is in use, and the password is not that account's."
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "There is no Capsule server at this address.",
+    "context": "Error when the server address that was typed is wrong."
+  },
+  "app.link_library.refused.expired": {
+    "message": "The server no longer accepts this account. The time to finish was over, so it was probably deleted. Use another account.",
+    "context": "Error when linking goes on after the time limit and the sign-in fails. “Use another account” refers to a button on the same screen."
+  },
+  "app.link_library.refused.other": {
+    "message": "The library couldn't be linked: {detail}",
+    "context": "Any other error. {detail} is a technical message in English."
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "This account asks for a sign-in code, which this app can't do yet. Use the capsule command line to link it.",
+    "context": "Error when the account has two-factor authentication. “capsule” is the name of a program and stays as it is."
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "The server didn't answer. Check the address and your connection, then try again.",
+    "context": "Error when the server cannot be reached."
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "That isn't the password of this account.",
+    "context": "Error after a wrong password. The user can type it again."
+  },
+  "app.link_library.resume.action": {
+    "message": "Continue",
+    "context": "Button (verb) that signs in and goes on with linking the library."
+  },
+  "app.link_library.resume.description": {
+    "message": "Enter the password of {email} on {server}.",
+    "context": "Above the password field when linking goes on. {email} is the account's address and {server} the address of the server."
+  },
+  "app.link_library.resume.start_over": {
+    "message": "Use Another Account…",
+    "context": "Button (verb) that forgets the unfinished account and asks for a new one."
+  },
+  "app.link_library.resume.title": {
+    "message": "Continue Linking",
+    "context": "Title of the Linux app's screen that goes on with an account that exists already."
+  },
+  "app.link_library.status.linked": {
+    "message": "Linked to {email} on {server}. This app doesn't upload photos yet.",
+    "context": "On the Linux app's screen of an open library. {email} is the account's address and {server} the address of the server."
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "Linked to an account on a server. This app doesn't upload photos yet.",
+    "context": "On the Linux app's screen of an open library that was linked with another program, so the account's name is not known."
+  },
+  "app.link_library.status.unfinished": {
+    "message": "The account {email} on {server} exists, but its recovery key isn't saved yet.",
+    "context": "On the Linux app when linking a library to a server was started and not finished. {email} is the account's address and {server} the address of the server."
+  },
+  "app.link_library.status.unlinked": {
+    "message": "This library is only on this computer.",
+    "context": "On the Linux app's screen of an open library that has no account on a server."
+  },
+  "app.link_library.working": {
+    "message": "Waiting for the server…",
+    "context": "Shown beside a spinner while the app talks to the server."
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "context": "Name of a Live Photo asset. 'Live Photo' is Apple's product name and stays English on Apple platforms."

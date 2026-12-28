@@ -631,6 +631,40 @@
     <string name="app_labels_title_album">एल्बम लेबल</string>
     <string name="app_labels_title_regions">क्षेत्र</string>
     <string name="app_labels_title_stack">स्टैक लेबल</string>
+    <string name="app_link_library_continue">लिंक करना जारी रखें…</string>
+    <string name="app_link_library_form_action">खाता बनाएँ</string>
+    <string name="app_link_library_form_description">Capsule सर्वर पर “%s” के लिए खाता बनाएँ। कोई फ़ोटो अपलोड नहीं होती।</string>
+    <string name="app_link_library_form_email">ईमेल</string>
+    <string name="app_link_library_form_mismatch">दोनों पासवर्ड अलग-अलग हैं।</string>
+    <string name="app_link_library_form_password">पासवर्ड</string>
+    <string name="app_link_library_form_repeat">पासवर्ड दोहराएँ</string>
+    <string name="app_link_library_form_server">सर्वर का पता</string>
+    <string name="app_link_library_form_title">सर्वर से लिंक करें</string>
+    <string name="app_link_library_key_action">लिंक करना पूरा करें</string>
+    <string name="app_link_library_key_copy">कुंजी कॉपी करें</string>
+    <string name="app_link_library_key_description">इस कुंजी को लिख लें या पासवर्ड मैनेजर में रखें। यह कंप्यूटर खो जाने पर इसी से आपका खाता वापस मिलता है। Capsule इसे सिर्फ़ अभी दिखाता है और कोई इसे रीसेट नहीं कर सकता।</string>
+    <string name="app_link_library_key_field">रिकवरी कुंजी टाइप करें</string>
+    <string name="app_link_library_key_mismatch">यह ऊपर दी गई रिकवरी कुंजी नहीं है। जो आपने सहेजा है उसे जाँचें।</string>
+    <string name="app_link_library_key_title">अपनी रिकवरी कुंजी सहेजें</string>
+    <string name="app_link_library_left_nothing">पूरा करने का समय ख़त्म हो गया है। हो सकता है कि सर्वर ने खाता हटा दिया हो।</string>
+    <string name="app_link_library_offer">सर्वर से लिंक करें…</string>
+    <string name="app_link_library_refused_account_in_use">इस खाते में पहले से फ़ोटो हैं या यह किसी दूसरी लाइब्रेरी का है। इस लाइब्रेरी के लिए नया खाता बनाएँ।</string>
+    <string name="app_link_library_refused_address_taken">इस ईमेल का सर्वर पर पहले से खाता है, जिसका पासवर्ड अलग है।</string>
+    <string name="app_link_library_refused_bad_server">इस पते पर कोई Capsule सर्वर नहीं है।</string>
+    <string name="app_link_library_refused_expired">सर्वर अब यह खाता स्वीकार नहीं करता। समय ख़त्म हो गया था, इसलिए शायद इसे हटा दिया गया। दूसरा खाता इस्तेमाल करें।</string>
+    <string name="app_link_library_refused_other">लाइब्रेरी लिंक नहीं हो सकी: %s</string>
+    <string name="app_link_library_refused_second_factor">यह खाता साइन-इन कोड माँगता है, जो यह ऐप अभी नहीं कर सकता। इसे कमांड लाइन प्रोग्राम capsule से लिंक करें।</string>
+    <string name="app_link_library_refused_unreachable">सर्वर ने जवाब नहीं दिया। पता और अपना कनेक्शन जाँचें, फिर दोबारा कोशिश करें।</string>
+    <string name="app_link_library_refused_wrong_password">यह इस खाते का पासवर्ड नहीं है।</string>
+    <string name="app_link_library_resume_action">जारी रखें</string>
+    <string name="app_link_library_resume_description">%2$s पर %1$s का पासवर्ड दर्ज करें।</string>
+    <string name="app_link_library_resume_start_over">दूसरा खाता इस्तेमाल करें…</string>
+    <string name="app_link_library_resume_title">लिंक करना जारी रखें</string>
+    <string name="app_link_library_status_linked">%2$s पर %1$s से लिंक है। यह ऐप अभी फ़ोटो अपलोड नहीं करता।</string>
+    <string name="app_link_library_status_linked_unnamed">सर्वर के एक खाते से लिंक है। यह ऐप अभी फ़ोटो अपलोड नहीं करता।</string>
+    <string name="app_link_library_status_unfinished">%2$s पर खाता %1$s बन गया है, लेकिन उसकी रिकवरी कुंजी अभी सहेजी नहीं गई है।</string>
+    <string name="app_link_library_status_unlinked">यह लाइब्रेरी सिर्फ़ इस कंप्यूटर पर है।</string>
+    <string name="app_link_library_working">सर्वर का इंतज़ार है…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">फ़ोटो</string>
     <string name="app_media_video">वीडियो</string>
@@ -2351,6 +2385,14 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">%d अस्वीकृत फ़ोटो ट्रैश में ले जाएँ?</item>
         <item quantity="other">%d अस्वीकृत फ़ोटो ट्रैश में ले जाएँ?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">%d दिन के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।</item>
+        <item quantity="other">%d दिनों के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">%d घंटे के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।</item>
+        <item quantity="other">%d घंटों के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d फ़ोटो या वीडियो</item>

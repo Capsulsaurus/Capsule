@@ -631,6 +631,40 @@
     <string name="app_labels_title_album">相册标签</string>
     <string name="app_labels_title_regions">区域</string>
     <string name="app_labels_title_stack">堆叠标签</string>
+    <string name="app_link_library_continue">继续链接…</string>
+    <string name="app_link_library_form_action">创建账户</string>
+    <string name="app_link_library_form_description">在 Capsule 服务器上为“%s”创建账户。不会上传任何照片。</string>
+    <string name="app_link_library_form_email">电子邮件</string>
+    <string name="app_link_library_form_mismatch">两次输入的密码不同。</string>
+    <string name="app_link_library_form_password">密码</string>
+    <string name="app_link_library_form_repeat">重复密码</string>
+    <string name="app_link_library_form_server">服务器地址</string>
+    <string name="app_link_library_form_title">链接到服务器</string>
+    <string name="app_link_library_key_action">完成链接</string>
+    <string name="app_link_library_key_copy">拷贝密钥</string>
+    <string name="app_link_library_key_description">请抄下此密钥，或将其保存在密码管理器中。如果丢失这台电脑，可以用它找回账户。Capsule 仅在此时显示它，任何人都无法重置。</string>
+    <string name="app_link_library_key_field">输入恢复密钥</string>
+    <string name="app_link_library_key_mismatch">这不是上方的恢复密钥。请检查你保存的内容。</string>
+    <string name="app_link_library_key_title">保存恢复密钥</string>
+    <string name="app_link_library_left_nothing">完成期限已过。服务器可能已删除该账户。</string>
+    <string name="app_link_library_offer">链接到服务器…</string>
+    <string name="app_link_library_refused_account_in_use">此账户已有照片，或属于另一个资料库。请为此资料库创建新账户。</string>
+    <string name="app_link_library_refused_address_taken">此电子邮件在服务器上已有账户，且密码不同。</string>
+    <string name="app_link_library_refused_bad_server">此地址没有 Capsule 服务器。</string>
+    <string name="app_link_library_refused_expired">服务器不再接受此账户。期限已过，它可能已被删除。请使用其他账户。</string>
+    <string name="app_link_library_refused_other">无法链接资料库：%s</string>
+    <string name="app_link_library_refused_second_factor">此账户要求输入登录验证码，此 App 目前还不支持。请使用命令行程序 capsule 进行链接。</string>
+    <string name="app_link_library_refused_unreachable">服务器没有响应。请检查地址和网络连接，然后重试。</string>
+    <string name="app_link_library_refused_wrong_password">这不是此账户的密码。</string>
+    <string name="app_link_library_resume_action">继续</string>
+    <string name="app_link_library_resume_description">输入 %2$s 上 %1$s 的密码。</string>
+    <string name="app_link_library_resume_start_over">使用其他账户…</string>
+    <string name="app_link_library_resume_title">继续链接</string>
+    <string name="app_link_library_status_linked">已链接到 %2$s 上的 %1$s。此 App 目前还不会上传照片。</string>
+    <string name="app_link_library_status_linked_unnamed">已链接到服务器上的一个账户。此 App 目前还不会上传照片。</string>
+    <string name="app_link_library_status_unfinished">%2$s 上的账户 %1$s 已存在，但其恢复密钥尚未保存。</string>
+    <string name="app_link_library_status_unlinked">此资料库仅在这台电脑上。</string>
+    <string name="app_link_library_working">正在等待服务器…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">照片</string>
     <string name="app_media_video">视频</string>
@@ -2347,6 +2381,12 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">将 %d 张已排除的照片移到废纸篓？</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="other">请在 %d 天内完成，否则服务器会删除该账户。</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="other">请在 %d 小时内完成，否则服务器会删除该账户。</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="other">%d 张照片和视频</item>

@@ -3174,6 +3174,186 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "繼續連結…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "建立帳號",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "在 Capsule 伺服器上為「{name}」建立帳號。不會上傳任何照片。",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "電子郵件",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "兩次輸入的密碼不同。",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "密碼",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "重複輸入密碼",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "伺服器位址",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "連結到伺服器",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "完成連結",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "拷貝金鑰",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "請抄下此金鑰，或將其存放在密碼管理程式中。如果遺失這部電腦，可以用它取回帳號。Capsule 只在此時顯示它，任何人都無法重設。",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "輸入復原金鑰",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "這不是上方的復原金鑰。請檢查你儲存的內容。",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "儲存復原金鑰",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, other {請在 # 天內完成，否則伺服器會刪除該帳號。}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, other {請在 # 小時內完成，否則伺服器會刪除該帳號。}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "完成期限已過。伺服器可能已刪除該帳號。",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "連結到伺服器…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "此帳號已有照片，或屬於另一個圖庫。請為此圖庫建立新帳號。",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "此電子郵件在伺服器上已有帳號，且密碼不同。",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "此位址沒有 Capsule 伺服器。",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "伺服器不再接受此帳號。期限已過，它可能已被刪除。請使用其他帳號。",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "無法連結圖庫：{detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "此帳號要求輸入登入驗證碼，此 App 目前還不支援。請使用命令列程式 capsule 進行連結。",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "伺服器沒有回應。請檢查位址和網路連線，然後再試一次。",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "這不是此帳號的密碼。",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "繼續",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "輸入 {server} 上 {email} 的密碼。",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "使用其他帳號…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "繼續連結",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "已連結到 {server} 上的 {email}。此 App 目前還不會上傳照片。",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "已連結到伺服器上的一個帳號。此 App 目前還不會上傳照片。",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "{server} 上的帳號 {email} 已存在，但其復原金鑰尚未儲存。",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "此圖庫僅在這部電腦上。",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "正在等待伺服器…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

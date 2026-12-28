@@ -631,6 +631,40 @@
     <string name="app_labels_title_album">Etichette dell\'album</string>
     <string name="app_labels_title_regions">Aree</string>
     <string name="app_labels_title_stack">Etichette della pila</string>
+    <string name="app_link_library_continue">Continua il collegamento…</string>
+    <string name="app_link_library_form_action">Crea account</string>
+    <string name="app_link_library_form_description">Crea un account per “%s” su un server Capsule. Non viene caricata nessuna foto.</string>
+    <string name="app_link_library_form_email">Email</string>
+    <string name="app_link_library_form_mismatch">Le due password sono diverse.</string>
+    <string name="app_link_library_form_password">Password</string>
+    <string name="app_link_library_form_repeat">Ripeti password</string>
+    <string name="app_link_library_form_server">Indirizzo del server</string>
+    <string name="app_link_library_form_title">Collega a un server</string>
+    <string name="app_link_library_key_action">Completa il collegamento</string>
+    <string name="app_link_library_key_copy">Copia chiave</string>
+    <string name="app_link_library_key_description">Annota questa chiave o conservala in un gestore di password. Ti restituisce l’account se perdi questo computer. Capsule la mostra solo ora e nessuno può reimpostarla.</string>
+    <string name="app_link_library_key_field">Digita la chiave di recupero</string>
+    <string name="app_link_library_key_mismatch">Non è la chiave di recupero mostrata sopra. Controlla ciò che hai salvato.</string>
+    <string name="app_link_library_key_title">Salva la chiave di recupero</string>
+    <string name="app_link_library_left_nothing">Il tempo per completare è scaduto. Il server potrebbe aver eliminato l’account.</string>
+    <string name="app_link_library_offer">Collega a un server…</string>
+    <string name="app_link_library_refused_account_in_use">Questo account contiene già foto o appartiene a un’altra libreria. Crea un nuovo account per questa libreria.</string>
+    <string name="app_link_library_refused_address_taken">Questa email ha già un account sul server, con un’altra password.</string>
+    <string name="app_link_library_refused_bad_server">A questo indirizzo non c’è nessun server Capsule.</string>
+    <string name="app_link_library_refused_expired">Il server non accetta più questo account. Il tempo era scaduto, quindi probabilmente è stato eliminato. Usa un altro account.</string>
+    <string name="app_link_library_refused_other">Impossibile collegare la libreria: %s</string>
+    <string name="app_link_library_refused_second_factor">Questo account chiede un codice di accesso, che questa app non gestisce ancora. Collegalo con il programma da riga di comando capsule.</string>
+    <string name="app_link_library_refused_unreachable">Il server non ha risposto. Controlla l’indirizzo e la connessione, poi riprova.</string>
+    <string name="app_link_library_refused_wrong_password">Non è la password di questo account.</string>
+    <string name="app_link_library_resume_action">Continua</string>
+    <string name="app_link_library_resume_description">Inserisci la password di %1$s su %2$s.</string>
+    <string name="app_link_library_resume_start_over">Usa un altro account…</string>
+    <string name="app_link_library_resume_title">Continua il collegamento</string>
+    <string name="app_link_library_status_linked">Collegata a %1$s su %2$s. Questa app non carica ancora le foto.</string>
+    <string name="app_link_library_status_linked_unnamed">Collegata a un account su un server. Questa app non carica ancora le foto.</string>
+    <string name="app_link_library_status_unfinished">L’account %1$s su %2$s esiste, ma la sua chiave di recupero non è ancora salvata.</string>
+    <string name="app_link_library_status_unlinked">Questa libreria è solo su questo computer.</string>
+    <string name="app_link_library_working">In attesa del server…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Foto</string>
     <string name="app_media_video">Video</string>
@@ -2355,6 +2389,14 @@
         <item quantity="one">Spostare %d foto scartata nel cestino?</item>
         <item quantity="many">Spostare %d di foto scartate nel cestino?</item>
         <item quantity="other">Spostare %d foto scartate nel cestino?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Completa entro %d giorno, altrimenti il server elimina l’account.</item>
+        <item quantity="other">Completa entro %d giorni, altrimenti il server elimina l’account.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Completa entro %d ora, altrimenti il server elimina l’account.</item>
+        <item quantity="other">Completa entro %d ore, altrimenti il server elimina l’account.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d foto o video</item>

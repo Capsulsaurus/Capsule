@@ -631,6 +631,40 @@
     <string name="app_labels_title_album">Etiquetas do Álbum</string>
     <string name="app_labels_title_regions">Áreas</string>
     <string name="app_labels_title_stack">Etiquetas da Pilha</string>
+    <string name="app_link_library_continue">Continuar a vinculação…</string>
+    <string name="app_link_library_form_action">Criar conta</string>
+    <string name="app_link_library_form_description">Crie uma conta para “%s” em um servidor Capsule. Nenhuma foto é enviada.</string>
+    <string name="app_link_library_form_email">E-mail</string>
+    <string name="app_link_library_form_mismatch">As duas senhas são diferentes.</string>
+    <string name="app_link_library_form_password">Senha</string>
+    <string name="app_link_library_form_repeat">Repetir senha</string>
+    <string name="app_link_library_form_server">Endereço do servidor</string>
+    <string name="app_link_library_form_title">Vincular a um servidor</string>
+    <string name="app_link_library_key_action">Concluir a vinculação</string>
+    <string name="app_link_library_key_copy">Copiar chave</string>
+    <string name="app_link_library_key_description">Anote esta chave ou guarde-a em um gerenciador de senhas. Ela traz sua conta de volta se você perder este computador. O Capsule só a mostra agora, e ninguém pode redefini-la.</string>
+    <string name="app_link_library_key_field">Digite a chave de recuperação</string>
+    <string name="app_link_library_key_mismatch">Essa não é a chave de recuperação acima. Confira o que você salvou.</string>
+    <string name="app_link_library_key_title">Salve sua chave de recuperação</string>
+    <string name="app_link_library_left_nothing">O prazo terminou. O servidor pode ter excluído a conta.</string>
+    <string name="app_link_library_offer">Vincular a um servidor…</string>
+    <string name="app_link_library_refused_account_in_use">Esta conta já contém fotos ou pertence a outra biblioteca. Crie uma conta nova para esta biblioteca.</string>
+    <string name="app_link_library_refused_address_taken">Este e-mail já tem uma conta no servidor, com outra senha.</string>
+    <string name="app_link_library_refused_bad_server">Não há nenhum servidor Capsule neste endereço.</string>
+    <string name="app_link_library_refused_expired">O servidor não aceita mais esta conta. O prazo tinha terminado, então ela provavelmente foi excluída. Use outra conta.</string>
+    <string name="app_link_library_refused_other">Não foi possível vincular a biblioteca: %s</string>
+    <string name="app_link_library_refused_second_factor">Esta conta pede um código de acesso, o que este app ainda não faz. Vincule-a com o programa de linha de comando capsule.</string>
+    <string name="app_link_library_refused_unreachable">O servidor não respondeu. Verifique o endereço e sua conexão e tente novamente.</string>
+    <string name="app_link_library_refused_wrong_password">Essa não é a senha desta conta.</string>
+    <string name="app_link_library_resume_action">Continuar</string>
+    <string name="app_link_library_resume_description">Digite a senha de %1$s em %2$s.</string>
+    <string name="app_link_library_resume_start_over">Usar outra conta…</string>
+    <string name="app_link_library_resume_title">Continuar a vinculação</string>
+    <string name="app_link_library_status_linked">Vinculada a %1$s em %2$s. Este app ainda não envia fotos.</string>
+    <string name="app_link_library_status_linked_unnamed">Vinculada a uma conta em um servidor. Este app ainda não envia fotos.</string>
+    <string name="app_link_library_status_unfinished">A conta %1$s em %2$s existe, mas sua chave de recuperação ainda não foi salva.</string>
+    <string name="app_link_library_status_unlinked">Esta biblioteca está somente neste computador.</string>
+    <string name="app_link_library_working">Aguardando o servidor…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Foto</string>
     <string name="app_media_video">Vídeo</string>
@@ -2355,6 +2389,14 @@
         <item quantity="one">Mover %d foto rejeitada para a Lixeira?</item>
         <item quantity="many">Mover %d de fotos rejeitadas para a Lixeira?</item>
         <item quantity="other">Mover %d fotos rejeitadas para a Lixeira?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Conclua em até %d dia, ou o servidor excluirá a conta.</item>
+        <item quantity="other">Conclua em até %d dias, ou o servidor excluirá a conta.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Conclua em até %d hora, ou o servidor excluirá a conta.</item>
+        <item quantity="other">Conclua em até %d horas, ou o servidor excluirá a conta.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d foto ou vídeo</item>
