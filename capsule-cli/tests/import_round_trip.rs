@@ -862,6 +862,30 @@ fn an_absolute_exclude_pattern_is_matched_however_its_path_is_written() {
     }
 }
 
+/// The same for a pattern below the source. One with a `..` part is refused by name, so that it does
+/// not match nothing and import what it was to leave out.
+#[test]
+fn a_relative_exclude_pattern_is_matched_however_it_is_written_or_refused() {
+    let fx = fixture();
+    let files: [(&str, &[u8]); 2] = [("sub/raw/a.jpg", &fx.image), ("sub/b.jpg", &fx.image)];
+    write_files(&fx.source, &files);
+    let args = ["import", path(&fx.source), "--library", path(&fx.library)];
+    let flags = ["--passphrase-stdin", "--json", "--dry-run", "--exclude"];
+    for pattern in ["sub/raw", "sub//raw", "sub/./raw", ".//sub/raw//"] {
+        let out = fx.run(&[&args[..], &flags[..], &[pattern]].concat(), true);
+        let report: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+        assert_eq!(count(&report, "excluded"), 1, "{pattern}");
+        assert_eq!(count(&report, "would_import"), 1, "{pattern}");
+    }
+
+    let refused = [&args[..], &flags[..], &["sub/x/../raw"]].concat();
+    // No passphrase is given: the refusal comes before it is asked for.
+    let out = spawn(&fx.home, &refused, false);
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("sub/x/../raw"), "{said}");
+}
+
 /// Write each of `files` below `root`, with the folders it needs.
 fn write_files(root: &Path, files: &[(&str, &[u8])]) {
     for (name, bytes) in files {
