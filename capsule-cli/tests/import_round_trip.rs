@@ -45,7 +45,10 @@ use std::process::{Child, Command, Output, Stdio};
 use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
-use capsule_core::sidecar::{CullFlag, SIDECAR_SCHEMA_V1, SidecarV1};
+use capsule_core::domain::{GpsDatum, StackType};
+use capsule_core::sidecar::{
+    CullFlag, RegionShape, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole, live_region,
+};
 use capsule_library::db::AssetRow;
 use capsule_library::library::open_library;
 use capsule_library::lifecycle::Workspace;
@@ -909,6 +912,145 @@ fn asset_of(report: &serde_json::Value, path: &Path) -> Uuid {
         .unwrap_or_else(|| panic!("{} is not in {report}", path.display()));
     let id = line["asset_id"].as_str().expect("an asset");
     id.parse().expect("an asset id")
+}
+
+/// What a user wrote on a photo, or corrected, as an export carries it.
+#[derive(Debug, PartialEq)]
+struct Written {
+    caption: Option<String>,
+    labels: BTreeSet<String>,
+    rating: Option<u8>,
+    taken_imported: String,
+    taken: String,
+    place: Option<(f64, f64)>,
+    regions: Vec<(RegionShape, BTreeSet<String>)>,
+    /// Its kind, and whether the photo stands for it.
+    stack: Option<(StackType, bool)>,
+}
+
+/// [`Written`] of every photo in the library of `fx`, by the digest of its original.
+fn written(fx: &Fixture) -> BTreeMap<String, Written> {
+    let ws = reopened(fx);
+    let of = |id: &Uuid| {
+        let sidecar = &ws.asset(id).expect("an asset").sidecar;
+        let stack = sidecar.stack_membership.get().and_then(Option::as_ref);
+        let written = Written {
+            caption: sidecar.caption.get().cloned(),
+            labels: sidecar.tags_user.value(),
+            rating: sidecar.rating.get().copied(),
+            taken_imported: sidecar.capture_timestamp.clone(),
+            taken: sidecar.effective_capture_timestamp().to_owned(),
+            place: sidecar.effective_gps().map(|gps| (gps.lat, gps.lon)),
+            regions: sidecar
+                .regions
+                .values()
+                .filter_map(live_region)
+                .map(|region| (region.shape, region.labels.value()))
+                .collect(),
+            stack: stack.map(|of| (of.stack_type, of.role == StackRole::Primary)),
+        };
+        (sidecar.hash.to_string(), written)
+    };
+    ws.asset_ids().iter().map(of).collect()
+}
+
+/// The way out of one account and into another: an export of a whole library, imported into a new
+/// one, brings each photo with what the user wrote on it and what they corrected, and not one of
+/// the export's own files. A sidecar whose photo is gone is reported.
+#[test]
+fn an_export_imported_into_another_library_brings_its_metadata() {
+    let old = fixture();
+    let more: [(&str, &[u8]); 4] = [
+        ("1.jpg", b"first of a burst"),
+        ("2.jpg", b"second of a burst"),
+        ("clip.mp4", b"a clip"),
+        ("gone.jpg", b"lost on the way"),
+    ];
+    write_files(&old.source, &more);
+    let import = |fx: &Fixture, from: &Path, extra: &[&str]| -> serde_json::Value {
+        let mut args = vec!["import", path(from), "--library", path(&fx.library)];
+        args.extend(["--passphrase-stdin", "--json"]);
+        args.extend(extra);
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+    let first = import(&old, &old.source, &[]);
+    let id = |name: &str| asset_of(&first, &old.source.join(name));
+    {
+        let mut ws = reopened(&old);
+        let photo = id("photo.jpg");
+        ws.set_caption(&photo, "Dinner <&> \"wine\"\nin the \u{e9}t\u{e9}")
+            .expect("a caption");
+        ws.set_rating(&photo, 4).expect("a rating");
+        ws.tag_add(&photo, "Family").expect("a label");
+        ws.tag_add(&photo, "caf\u{e9}").expect("a label");
+        let corrected: Timestamp = "2019-03-02T01:00:00Z".parse().expect("a time");
+        ws.set_capture_timestamp(&photo, corrected)
+            .expect("a corrected time");
+        ws.set_location(&photo, -33.856_784, 151.215_297, GpsDatum::Wgs84)
+            .expect("a corrected place");
+        let shape = RegionShape::Rect {
+            x: 0.1,
+            y: 0.2,
+            w: 0.3,
+            h: 0.4,
+        };
+        let region = ws.add_region(&photo, shape).expect("a region");
+        ws.add_region_label(&photo, &region, "Alice")
+            .expect("a label of the region");
+        ws.set_rating(&id("clip.mp4"), 0).expect("no stars");
+        ws.set_caption(&id("gone.jpg"), "Gone").expect("a caption");
+        let stack_id = Uuid::now_v7();
+        for (name, role) in [("1.jpg", StackRole::Member), ("2.jpg", StackRole::Primary)] {
+            let membership = StackMembership {
+                stack_id,
+                stack_type: StackType::Burst,
+                role,
+                member_index: None,
+                unknown: Default::default(),
+            };
+            ws.set_stack_membership(&id(name), Some(membership))
+                .expect("a stack");
+        }
+    }
+    let out = old.home.join("leaving");
+    let mut args = vec!["export", "run", "--library", path(&old.library)];
+    args.extend(["--out", path(&out), "--preset", "archive"]);
+    args.extend(["--container", "folder", "--passphrase-stdin"]);
+    old.run(&args, true);
+    let exported = files_of(&out);
+    assert_eq!(exported.len(), 5 * 3 + 2, "{exported:?}");
+    let gone = exported.iter().find(|file| file.ends_with("gone.jpeg"));
+    let gone = gone.unwrap_or_else(|| panic!("the photo is not in {exported:?}"));
+    std::fs::remove_file(gone).expect("lose a photo");
+
+    let new = fixture();
+    let dry = import(&new, &out, &["--dry-run"]);
+    let done = import(&new, &out, &[]);
+
+    for name in ["would_import", "imported"] {
+        let report = if name == "imported" { &done } else { &dry };
+        assert_eq!(count(report, name), 4, "{report}");
+        assert_eq!(count(report, "sidecars_without_pair"), 2, "{report}");
+    }
+    assert_eq!(count(&dry, "undated"), 0, "each sidecar has a date");
+    let told: BTreeMap<String, String> = statuses(&done)
+        .into_iter()
+        .filter(|(_, status)| status != "imported")
+        .collect();
+    let mut left = [gone.with_extension("jpeg.json"), gone.with_extension("xmp")]
+        .map(|file| path(&file).to_owned());
+    left.sort();
+    assert_eq!(told.keys().cloned().collect::<Vec<_>>(), left, "{done}");
+    assert!(told.values().all(|status| status == "sidecar_without_pair"));
+
+    let mut expected = written(&old);
+    let lost = expected.remove(&hash::hash_bytes(b"lost on the way").to_string());
+    assert_eq!(lost.expect("it was there").caption.as_deref(), Some("Gone"));
+    let photo = &expected[&hash::hash_bytes(&old.image).to_string()];
+    assert_eq!(photo.taken, "2019-03-02T01:00:00Z");
+    assert_ne!(photo.taken, photo.taken_imported);
+    assert_eq!(photo.regions.len(), 1);
+    assert_eq!(written(&new), expected);
 }
 
 /// `--folders-as-albums` puts each file into the album of the top folder it is under: one the

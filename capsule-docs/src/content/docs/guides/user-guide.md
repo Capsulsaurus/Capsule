@@ -90,7 +90,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   taking your own library elsewhere: the imported names, a folder per album, and the metadata as XMP and
   JSON. Choose photos with `--asset`, `--album`, `--search` or `--from` and `--to`, and look first
   with `--dry-run`. A run that was cut off goes on with `capsule export resume`. It is not a backup:
-  Capsule cannot restore from it.
+  Capsule cannot restore from it. `capsule import` of the folder, or of an extracted archive, into
+  another library brings each photo with its caption, labels, rating, date and place. Add
+  `--folders-as-albums` to `import` to get the albums back.
 - `capsule library check --content` re-reads every photo in the library and reports files that were
   damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
   record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists

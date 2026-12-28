@@ -18,7 +18,8 @@ use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
     ImportProgressEvent, ImportRecords, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_excluding,
+    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
+    scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -219,8 +220,8 @@ fn display_paths(paths: &[PathBuf]) -> String {
 /// consumes, plus the folded exporter metadata the executor writes into each signed sidecar.
 ///
 /// Both arms feed the *same* plan → execute path — there is one import implementation, not two.
-/// Without `--provider` this is the filesystem scanner and an empty metadata index, exactly as
-/// before. With `--provider takeout` the Google Takeout [source adapter] walks every named part
+/// Without `--provider` this is the filesystem scanner, whose metadata index holds what the sidecars
+/// of Capsule's own export say and is empty for any other folder. With `--provider takeout` the Google Takeout [source adapter] walks every named part
 /// into one pool instead: it pairs each media file with its JSON sidecar (reconciling Google's
 /// truncated names, `(1)` duplicate counters, `-edited` renditions, and sidecars that landed in
 /// a different part), reads the per-album `metadata.json` manifests, and folds the exporter's
@@ -238,9 +239,15 @@ fn read_import_source(
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
     match provider {
         None => {
-            let scanned = scan_paths_excluding(paths, exclusions)
+            let (scanned, index) = scan_paths_with_records(paths, exclusions)
                 .map_err(|e| eyre!("Scanning the source files failed: {e}"))?;
-            Ok((scanned, SourceMetadataIndex::empty()))
+            tracing::info!(
+                sources = paths.len(),
+                candidates = scanned.candidates.len(),
+                covered_files = index.len(),
+                "import: source files scanned"
+            );
+            Ok((scanned, index))
         }
         Some(provider @ ImportProviderArg::Takeout) => {
             if human {
@@ -840,8 +847,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
             let token = CancellationToken::new();
 
-            // The one execute path: a plain filesystem import reaches it with an empty index
-            // and behaves exactly as it always has; a `--provider` import reaches it with the
+            // The one execute path: a plain folder reaches it with an empty index, and
+            // Capsule's own export with what its sidecars say; a `--provider` import reaches it with the
             // adapter's folded metadata, which lands inside each signed sidecar.
             let summary = execute_with_source_metadata(
                 &plan_result,

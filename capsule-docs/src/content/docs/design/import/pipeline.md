@@ -54,7 +54,7 @@ flowchart TB
 
 :::rules[Scanning]{complete}
 
-S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Left out are operating-system folder metadata, version-control directories, and what the user names (:rule[S8]). Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out.
+S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Left out are operating-system folder metadata, version-control directories, and what the user names (:rule[S8]). Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out. Capsule's own export is recognised in any folder, without naming an exporter (:rule[design/export#I2]).
 
 S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar travels with the file it describes ([](/design/organization/#stack-types)).
 
