@@ -134,6 +134,8 @@ E5. Each stage of a file reports its own typed event, named by asset: queued, pr
 
 E6. While someone listens, a still that decodes is shown before its original is sealed: a thumbnail is written inside the library and announced. It is unsigned, is never uploaded, indexed or listed as a derivative, and is deleted when the import of the file ends, when the signed derivative stands in for it. What a crash leaves is swept at the next open.
 
+E7. The program that imports can go on editing the library meanwhile, because the library admits one process. It is served between two files, when no file is half imported, and what it writes then is as durable as at any other time.
+
 :::
 
 ## Import Record
@@ -221,6 +223,7 @@ O2. Recently modified files start first, then those in shallower directories, th
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-library/src/import/streaming/tests.rs::what_a_run_kept_is_released_by_the_next_and_nothing_else_is`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_streaming_import_keeps_no_local_original_and_loses_none`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_paused_streaming_import_releases_what_it_kept`.
 - Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.
 - Takeout: `capsule-library/src/import/importers/takeout/tests.rs::every_layout_of_an_export_gives_the_same_plan`, `capsule-library/src/import/importers/takeout/tests.rs::a_missing_part_stops_the_run`, `capsule-library/src/import/importers/takeout/tests.rs::a_folder_named_as_the_exporters_own_above_the_parts_is_not_the_root`, `capsule-library/src/import/importers/takeout/tests.rs::an_album_named_as_the_exporters_own_is_not_the_root`, `capsule-cli/tests/takeout_import.rs::a_photo_that_two_parts_hold_is_reported_as_a_duplicate_of_the_first`, `capsule-library/src/import/importers/takeout/tests.rs::a_part_there_twice_gives_each_photo_once`, `capsule-library/src/import/importers/takeout/tests.rs::a_copy_that_differs_in_one_late_byte_stays_a_photo_of_its_own`, `capsule-library/src/import/importers/takeout/tests.rs::exports_that_contradict_each_other_nowhere_are_read_as_one`, `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_from_its_zip_parts_without_extraction`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
+- Editing during an import: :rule[E7]: `capsule-library/src/import/executor/tests.rs::the_workspace_is_lent_out_between_candidates`, `capsule-app/tests/kill.rs::so_does_every_flag_saved_while_an_import_runs`.
 - Not tested: a full disk during execution, and a streaming import the server refuses for quota.
 
 ## Gaps

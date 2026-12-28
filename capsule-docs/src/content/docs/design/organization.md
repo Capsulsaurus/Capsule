@@ -16,6 +16,7 @@ governs:
   - capsule-core/src/import/scope.rs
   - capsule-core/src/domain/stack_type.rs
   - capsule-core/src/culling.rs
+  - capsule-app/src
   - capsule-core/src/sidecar/label.rs
   - capsule-core/src/sidecar/region.rs
   - capsule-core/src/sidecar/entry.rs
@@ -249,7 +250,15 @@ U5. What a flag or a sweep would change can be listed first, and a change of mor
 
 U6. Flags for many photos, and the sweep, are written in bounded batches, each as one, and a stack is never split between two. A run that is cut off leaves whole batches. A flag that is already set is not written again, so the same run again does only what is left.
 
+U7. A pass from picture to picture shows a flag at once, and the flags are written in the order they were given, away from the thread that draws. A flag is shown as saved only once it is on disk, so a crash or a kill loses none that was shown as saved. A write that fails puts back the flag that is stored, unless a later one was given meanwhile.
+
+U8. Undo takes back the newest decision of the pass and returns to its photo. Every photo the decision changed gets its earlier flag again, the members of its stack that were not in view too, except one whose flag was changed since.
+
+U9. A pass goes on while an import runs in the same app. The import lets it write between two files (:rule[design/import/pipeline#E7]).
+
 :::
+
+The Rust clients share one implementation of the pass and of the writes behind it, `capsule-app`, so the rules hold for each of them. The Swift app and the Android app have their own.
 
 ### Culling UI
 
@@ -303,6 +312,7 @@ The signed window, counted from the server's receipt of the delete, which no ser
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling many photos: :rule[U4]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_selection_flags_whole_stacks_and_keeps_other_flags`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::every_selection_takes_in_what_it_names_and_nothing_hidden_or_trashed`, `capsule-cli/tests/json_contract.rs::cull_json_marks_what_each_selector_chooses`, `capsule-cli/tests/json_contract.rs::cull_json_refuses_a_selection_that_is_not_what_was_meant`. :rule[U5]: `capsule-cli/tests/json_contract.rs::cull_json_marks_whole_stacks_and_shows_it_first`, `capsule-cli/tests/cull_round_trip.rs::a_killed_run_leaves_whole_batches_and_the_same_command_finishes`. :rule[U6]: that last test, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_cut_leaves_whole_batches_and_the_same_run_again_finishes`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_stack_is_never_split_between_batches`.
+- The pass: :rule[U7]: `capsule-app/tests/kill.rs::every_flag_said_to_be_saved_survives_a_kill`, `capsule-app/src/session/tests.rs::verdicts_are_written_in_order_and_stay`, `capsule-app/src/pass/tests.rs::a_failed_write_puts_back_what_is_stored_and_no_unwritten_verdict`. :rule[U8]: `capsule-app/src/session/tests.rs::a_stack_is_written_whole_and_undone_whole`, `capsule-app/src/session/tests.rs::an_undo_leaves_a_flag_that_was_changed_since`, `capsule-app/src/pass/tests.rs::undo_puts_the_flag_back_and_returns_to_the_photo`. :rule[U9]: `capsule-app/src/session/tests.rs::a_pass_goes_on_while_an_import_runs`, `capsule-app/tests/kill.rs::so_does_every_flag_saved_while_an_import_runs`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
 - Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 
