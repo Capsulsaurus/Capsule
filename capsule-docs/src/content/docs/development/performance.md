@@ -103,6 +103,8 @@ enforces :rule[M8] today.
 
 ## Gaps
 
+- The placeholder is most of an import's time and memory, and holds the import below the cores it could use:
+  [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:

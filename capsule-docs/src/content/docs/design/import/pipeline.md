@@ -136,7 +136,7 @@ E6. While someone listens, a still that decodes is shown before its original is 
 
 E7. The program that imports can go on editing the library meanwhile, because the library admits one process. It is served between two files, when no file is half imported, and what it writes then is as durable as at any other time.
 
-E8. Files are read, decoded and given their thumbnails on all cores, ahead of their turn. One thread then seals, signs and commits them in the order of the plan, so neither the order nor what is kept depends on the number of cores. The files read ahead and their decoded pixels are held to an allowance of 4 GiB, by an estimate from the size a file states. The file whose turn it is never waits for the allowance, so one larger than all of it is still imported.
+E8. Files are read, decoded and given their thumbnails on all cores, ahead of their turn. One thread then seals, signs and commits them in the order of the plan, so neither the order nor what is kept depends on the number of cores. The files read ahead and their decoded pixels are held to an allowance of 4 GiB, by an estimate from the size a file states. The file whose turn it is never waits for the allowance, so one larger than all of it is still imported. The placeholder takes most of it, 80 bytes for each pixel ([#1972](https://github.com/Capsulsaurus/Capsule/issues/1972)), so photos of 24 megapixels have theirs made two or three at a time.
 
 E9. The preview is made after the import (:rule[design/thumbnails#M6]). The report counts and names the photos that still need one.
 
