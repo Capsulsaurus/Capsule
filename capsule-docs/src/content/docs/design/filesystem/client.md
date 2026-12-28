@@ -72,7 +72,7 @@ L10. A signed record in `.library/` that this build refuses is never erased by a
 
 L11. A library is not created on a network filesystem, such as an SMB or NFS share or an SSHFS mount: locks, atomic renames and flushes are not reliable there, and a share can keep a lock to one host. The refusal names the filesystem and writes nothing. Opening a library that is already on one logs a warning. A filesystem that cannot be identified is allowed. An import source may be on any filesystem.
 
-L12. The import records in `.library/imports/` hold the paths of the user's files, which can name people. They stay on this device: nothing uploads them, and a backup artifact leaves them out. A copy of the whole library directory has them.
+L12. The import records in `.library/imports/` hold the paths of the user's files, which can name people, those of purged assets included (:rule[design/organization/deletion#P8]). They stay on this device: nothing uploads them, and a backup artifact leaves them out. A copy of the whole library directory has them.
 
 :::
 

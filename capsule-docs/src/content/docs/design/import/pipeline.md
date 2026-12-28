@@ -138,7 +138,7 @@ E6. While someone listens, a still that decodes is shown before its original is 
 
 ## Import Record
 
-An asset keeps the name its file had and nothing of its folder, though in an old collection the folder is often all that says what a photo is of. A report printed at the end of a run is lost when the run is killed. So each run also writes down, as it goes, which source path became which asset.
+An asset keeps the name its file had and nothing of its folder, though in an old collection the folder is often all that says what a photo is of. A report printed at the end of a run is lost when the run is killed. So each run also writes down, as it goes, which source path became which asset. A purge of the asset does not take that back (:rule[design/organization/deletion#P8]).
 
 :::rules[Import record]{complete}
 
