@@ -95,3 +95,26 @@ pub(crate) fn burst(ws: &mut Workspace, members: &[Uuid]) -> Uuid {
     }
     stack_id
 }
+
+/// Make the library's index refuse every change of `asset`, or of any photo, from now on.
+pub(crate) fn break_index(scratch: &Scratch, asset: Option<Uuid>) {
+    let index = scratch.library().join("index/library.sqlite");
+    let when = asset.map_or(String::new(), |id| format!("WHEN NEW.uuid = '{id}'"));
+    let trigger = |verb: &str| {
+        format!(
+            "CREATE TRIGGER refuse_{verb} BEFORE {verb} ON assets {when}
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
+        )
+    };
+    let sql = [trigger("INSERT"), trigger("UPDATE")].concat();
+    let index = rusqlite::Connection::open(index).unwrap();
+    index.execute_batch(&sql).unwrap();
+}
+
+/// Undo [`break_index`].
+pub(crate) fn mend_index(scratch: &Scratch) {
+    let index = scratch.library().join("index/library.sqlite");
+    let index = rusqlite::Connection::open(index).unwrap();
+    let sql = "DROP TRIGGER refuse_INSERT; DROP TRIGGER refuse_UPDATE;";
+    index.execute_batch(sql).unwrap();
+}

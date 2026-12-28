@@ -200,7 +200,8 @@ pub enum CullError {
     /// The library refused before anything was written.
     #[error("{0}")]
     Lifecycle(#[from] LifecycleError),
-    /// The library refused a batch. Those before it are written.
+    /// The library failed in a batch. The counts are of what is on disk, which may take in photos
+    /// of that batch.
     #[error(
         "{flagged} of {flags} flags were written, and {swept} photos went to the trash, before it stopped: {error}. Run the same command again for the rest."
     )]
@@ -405,21 +406,28 @@ pub fn apply(
         tracing::info!(changes, "cull: over the cap, not confirmed");
         return Err(CullError::OverCap { changes });
     }
-    let (mut flagged, mut swept) = (0, 0);
-    ws.write_cull(&flags, |batch| flagged += batch.len())
-        .and_then(|()| {
-            // The only destructive step, and soft per retention.
-            ws.sweep(&summary.swept, request.retain_days, |batch| {
-                swept += batch.len();
-            })
-        })
-        .map_err(|error| CullError::Cut {
+    let done = ws.write_cull(&flags, |_| {}).and_then(|()| {
+        // The only destructive step, and soft per retention.
+        ws.sweep(&summary.swept, request.retain_days, |_| {})
+    });
+    // The workspace holds what is on disk: it takes a photo over once its files are written, and
+    // before the index is, which may fail. None of these had its flag, or was in the trash, before.
+    let written = flags.iter().filter(|(id, flag)| ws.cull_flag(id) == **flag);
+    let flagged = written.count();
+    let swept = summary.swept.iter().filter(|id| ws.is_trashed(id)).count();
+    if let Err(error) = done {
+        tracing::warn!(flagged, flags = flags.len(), swept, %error, "cull: stopped part way");
+        return Err(CullError::Cut {
             flagged,
             flags: flags.len(),
             swept,
             error,
-        })?;
+        });
+    }
     summary.applied = true;
     tracing::info!(flagged, swept, retain_days = ?request.retain_days, "cull: done");
     Ok(summary)
 }
+
+#[cfg(test)]
+mod tests;
