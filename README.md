@@ -78,6 +78,7 @@ establish.
 | `capsule-app` | What the Rust clients share without a screen: opening, listing, previews, culling |
 | `capsule-server` | The server: REST API, blob store, PostgreSQL |
 | `capsule-cli` | The `capsule` command line and terminal UI, the reference client |
+| `capsule-desktop` | The Linux app, on GTK 4 and libadwaita |
 | `capsule-e2e` | End-to-end and kill-anywhere tests over the real binaries |
 | `capsule-swift`, `capsule-android`, `capsule-web` | Clients, deferred |
 | `capsule-docs`, `adr` | The documentation site, and the decisions behind it |

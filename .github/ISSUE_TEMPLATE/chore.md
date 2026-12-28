@@ -19,6 +19,7 @@ assignees: ''
 - [ ] capsule-sdk
 - [ ] capsule-server
 - [ ] capsule-cli
+- [ ] capsule-desktop
 - [ ] capsule-swift
 - [ ] capsule-android
 - [ ] capsule-web

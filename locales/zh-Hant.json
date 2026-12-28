@@ -3444,6 +3444,141 @@
     "origin": "machine",
     "source": "0e2226b5235f0ff9"
   },
+  "app.open_library.choose.create": {
+    "message": "為新圖庫選擇空白檔案夾",
+    "origin": "machine",
+    "source": "7432c16e9d83894d"
+  },
+  "app.open_library.choose.open": {
+    "message": "選擇圖庫",
+    "origin": "machine",
+    "source": "a9d0f5a7fdd11291"
+  },
+  "app.open_library.close": {
+    "message": "關閉圖庫",
+    "origin": "machine",
+    "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.create": {
+    "message": "建立圖庫⋯",
+    "origin": "machine",
+    "source": "339fbd848b144dad"
+  },
+  "app.open_library.new.action": {
+    "message": "建立",
+    "origin": "machine",
+    "source": "4759498ac2a719c6"
+  },
+  "app.open_library.new.description": {
+    "message": "請為「{name}」設定密碼短語。",
+    "origin": "machine",
+    "source": "42636dbf7099b0bb"
+  },
+  "app.open_library.new.mismatch": {
+    "message": "兩次輸入的密碼短語不一致。",
+    "origin": "machine",
+    "source": "3953b53ad234c91b"
+  },
+  "app.open_library.new.title": {
+    "message": "新圖庫",
+    "origin": "machine",
+    "source": "d6d80b8b19a30107"
+  },
+  "app.open_library.new.warning": {
+    "message": "請妥善保管。沒有人能重設它，沒有它，Capsule 就無法開啟此圖庫。",
+    "origin": "machine",
+    "source": "633b4d240d55c0ba"
+  },
+  "app.open_library.open": {
+    "message": "開啟圖庫⋯",
+    "origin": "machine",
+    "source": "837b558426d309ab"
+  },
+  "app.open_library.passphrase.field": {
+    "message": "密碼短語",
+    "origin": "machine",
+    "source": "e7611f0537df5fc5"
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "再次輸入密碼短語",
+    "origin": "machine",
+    "source": "b49025a25b87a513"
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, other {# 張照片和影片}}",
+    "origin": "machine",
+    "source": "0cbaefa0aaa1ba57"
+  },
+  "app.open_library.refused.in_use": {
+    "message": "另一個程式正在使用此圖庫（{host} 上的程序 {pid}）。請在那裡關閉它，然後再試一次。",
+    "origin": "machine",
+    "source": "57e5c9f052533e7d"
+  },
+  "app.open_library.refused.in_use_here": {
+    "message": "此圖庫已在另一個 Capsule 視窗中打開。請使用那個視窗，或將其關閉後再試一次。",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "存放此圖庫密鑰的檔案（.library/account.cbor）不見了。請從圖庫的備份中還原它，然後再試一次。",
+    "origin": "machine",
+    "source": "796ba20e0867b062"
+  },
+  "app.open_library.refused.network": {
+    "message": "此檔案夾位於網路磁碟機（{kind}）上。請在這部電腦的磁碟上建立圖庫。您仍可從網路磁碟機輸入照片。",
+    "origin": "machine",
+    "source": "4302eff1bbeab563"
+  },
+  "app.open_library.refused.newer": {
+    "message": "較新版本的 Capsule 更改過此圖庫。請更新 Capsule 後再開啟。",
+    "origin": "machine",
+    "source": "7992dc0b83561498"
+  },
+  "app.open_library.refused.no_library": {
+    "message": "此檔案夾中沒有 Capsule 圖庫。",
+    "origin": "machine",
+    "source": "34b8517e0696f369"
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "此檔案夾不是空的。請為新圖庫選擇空白檔案夾。",
+    "origin": "machine",
+    "source": "aab008b44f777dae"
+  },
+  "app.open_library.refused.other": {
+    "message": "無法開啟圖庫：{detail}",
+    "origin": "machine",
+    "source": "ed5304ff16408c3b"
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "此密碼短語無法開啟此圖庫。",
+    "origin": "machine",
+    "source": "df8d4440cebe8321"
+  },
+  "app.open_library.unlock.action": {
+    "message": "解鎖",
+    "origin": "machine",
+    "source": "4ac709aa58bcfe5d"
+  },
+  "app.open_library.unlock.description": {
+    "message": "請輸入「{name}」的密碼短語。",
+    "origin": "machine",
+    "source": "52f4adb6a68d389a"
+  },
+  "app.open_library.unlock.title": {
+    "message": "解鎖圖庫",
+    "origin": "machine",
+    "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.welcome.description": {
+    "message": "開啟這部電腦上的圖庫，或建立新的圖庫。",
+    "origin": "machine",
+    "source": "ba925f76f84cd16a"
+  },
+  "app.open_library.working": {
+    "message": "正在開啟圖庫⋯",
+    "origin": "machine",
+    "source": "a7a909d350f9671b"
+  },
   "app.passkey.done.authenticator": {
     "message": "儲存位置",
     "origin": "machine",

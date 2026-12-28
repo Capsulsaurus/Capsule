@@ -3444,6 +3444,141 @@
     "origin": "machine",
     "source": "0e2226b5235f0ff9"
   },
+  "app.open_library.choose.create": {
+    "message": "为新资料库选择一个空文件夹",
+    "origin": "machine",
+    "source": "7432c16e9d83894d"
+  },
+  "app.open_library.choose.open": {
+    "message": "选择资料库",
+    "origin": "machine",
+    "source": "a9d0f5a7fdd11291"
+  },
+  "app.open_library.close": {
+    "message": "关闭资料库",
+    "origin": "machine",
+    "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.create": {
+    "message": "新建资料库…",
+    "origin": "machine",
+    "source": "339fbd848b144dad"
+  },
+  "app.open_library.new.action": {
+    "message": "创建",
+    "origin": "machine",
+    "source": "4759498ac2a719c6"
+  },
+  "app.open_library.new.description": {
+    "message": "请为“{name}”设置密码短语。",
+    "origin": "machine",
+    "source": "42636dbf7099b0bb"
+  },
+  "app.open_library.new.mismatch": {
+    "message": "两次输入的密码短语不一致。",
+    "origin": "machine",
+    "source": "3953b53ad234c91b"
+  },
+  "app.open_library.new.title": {
+    "message": "新资料库",
+    "origin": "machine",
+    "source": "d6d80b8b19a30107"
+  },
+  "app.open_library.new.warning": {
+    "message": "请妥善保管。没有人能重置它，没有它，Capsule 就无法打开此资料库。",
+    "origin": "machine",
+    "source": "633b4d240d55c0ba"
+  },
+  "app.open_library.open": {
+    "message": "打开资料库…",
+    "origin": "machine",
+    "source": "837b558426d309ab"
+  },
+  "app.open_library.passphrase.field": {
+    "message": "密码短语",
+    "origin": "machine",
+    "source": "e7611f0537df5fc5"
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "再次输入密码短语",
+    "origin": "machine",
+    "source": "b49025a25b87a513"
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, other {# 张照片和视频}}",
+    "origin": "machine",
+    "source": "0cbaefa0aaa1ba57"
+  },
+  "app.open_library.refused.in_use": {
+    "message": "另一个程序正在使用此资料库（{host} 上的进程 {pid}）。请在那里关闭它，然后重试。",
+    "origin": "machine",
+    "source": "57e5c9f052533e7d"
+  },
+  "app.open_library.refused.in_use_here": {
+    "message": "此资料库已在另一个 Capsule 窗口中打开。请使用那个窗口，或将其关闭后重试。",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "存放此资料库密钥的文件（.library/account.cbor）不见了。请从资料库的备份中恢复它，然后重试。",
+    "origin": "machine",
+    "source": "796ba20e0867b062"
+  },
+  "app.open_library.refused.network": {
+    "message": "此文件夹位于网络驱动器（{kind}）上。请在这台电脑的磁盘上创建资料库。您仍然可以从网络驱动器导入照片。",
+    "origin": "machine",
+    "source": "4302eff1bbeab563"
+  },
+  "app.open_library.refused.newer": {
+    "message": "较新版本的 Capsule 更改过此资料库。请更新 Capsule 后再打开。",
+    "origin": "machine",
+    "source": "7992dc0b83561498"
+  },
+  "app.open_library.refused.no_library": {
+    "message": "此文件夹中没有 Capsule 资料库。",
+    "origin": "machine",
+    "source": "34b8517e0696f369"
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "此文件夹不是空的。请为新资料库选择一个空文件夹。",
+    "origin": "machine",
+    "source": "aab008b44f777dae"
+  },
+  "app.open_library.refused.other": {
+    "message": "无法打开资料库：{detail}",
+    "origin": "machine",
+    "source": "ed5304ff16408c3b"
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "此密码短语无法打开此资料库。",
+    "origin": "machine",
+    "source": "df8d4440cebe8321"
+  },
+  "app.open_library.unlock.action": {
+    "message": "解锁",
+    "origin": "machine",
+    "source": "4ac709aa58bcfe5d"
+  },
+  "app.open_library.unlock.description": {
+    "message": "请输入“{name}”的密码短语。",
+    "origin": "machine",
+    "source": "52f4adb6a68d389a"
+  },
+  "app.open_library.unlock.title": {
+    "message": "解锁资料库",
+    "origin": "machine",
+    "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.welcome.description": {
+    "message": "打开这台电脑上的资料库，或新建一个。",
+    "origin": "machine",
+    "source": "ba925f76f84cd16a"
+  },
+  "app.open_library.working": {
+    "message": "正在打开资料库…",
+    "origin": "machine",
+    "source": "a7a909d350f9671b"
+  },
   "app.passkey.done.authenticator": {
     "message": "存储位置",
     "origin": "machine",

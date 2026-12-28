@@ -685,6 +685,32 @@
     <string name="app_onboarding_step_server">Connetti un server</string>
     <string name="app_onboarding_step_sign_in">Accedi</string>
     <string name="app_onboarding_step_welcome">Benvenuto</string>
+    <string name="app_open_library_choose_create">Scegli una cartella vuota per la nuova libreria</string>
+    <string name="app_open_library_choose_open">Scegli una libreria</string>
+    <string name="app_open_library_close">Chiudi libreria</string>
+    <string name="app_open_library_create">Crea libreria…</string>
+    <string name="app_open_library_new_action">Crea</string>
+    <string name="app_open_library_new_description">Scegli una passphrase per “%s”.</string>
+    <string name="app_open_library_new_mismatch">Le due passphrase sono diverse.</string>
+    <string name="app_open_library_new_title">Nuova libreria</string>
+    <string name="app_open_library_new_warning">Conservala in un luogo sicuro. Nessuno può reimpostarla e, senza, Capsule non può aprire questa libreria.</string>
+    <string name="app_open_library_open">Apri libreria…</string>
+    <string name="app_open_library_passphrase_field">Passphrase</string>
+    <string name="app_open_library_passphrase_repeat">Ripeti la passphrase</string>
+    <string name="app_open_library_refused_in_use">Un altro programma ha aperto questa libreria (processo %1$s su %2$s). Chiudila lì, poi riprova.</string>
+    <string name="app_open_library_refused_in_use_here">Questa libreria è già aperta in un’altra finestra di Capsule. Usa quella finestra, oppure chiudila e riprova.</string>
+    <string name="app_open_library_refused_keys_missing">Manca il file che contiene le chiavi di questa libreria (.library/account.cbor). Ripristinalo da un backup della libreria, poi riprova.</string>
+    <string name="app_open_library_refused_network">Questa cartella si trova su un\'unità di rete (%s). Crea la libreria su un disco di questo computer. Puoi comunque importare le foto dall\'unità di rete.</string>
+    <string name="app_open_library_refused_newer">Una versione più recente di Capsule ha modificato questa libreria. Aggiorna Capsule per aprirla.</string>
+    <string name="app_open_library_refused_no_library">In questa cartella non c\'è nessuna libreria di Capsule.</string>
+    <string name="app_open_library_refused_not_empty">Questa cartella non è vuota. Scegli una cartella vuota per una nuova libreria.</string>
+    <string name="app_open_library_refused_other">Impossibile aprire la libreria: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Questa passphrase non apre questa libreria.</string>
+    <string name="app_open_library_unlock_action">Sblocca</string>
+    <string name="app_open_library_unlock_description">Inserisci la passphrase di “%s”.</string>
+    <string name="app_open_library_unlock_title">Sblocca libreria</string>
+    <string name="app_open_library_welcome_description">Apri la libreria su questo computer o creane una nuova.</string>
+    <string name="app_open_library_working">Apertura della libreria…</string>
     <string name="app_passkey_done_authenticator">Conservata in</string>
     <string name="app_passkey_done_created">Aggiunta</string>
     <string name="app_passkey_done_description">Ora puoi accedere con questa passkey invece che con la password.</string>
@@ -2329,6 +2355,10 @@
         <item quantity="one">Spostare %d foto scartata nel cestino?</item>
         <item quantity="many">Spostare %d di foto scartate nel cestino?</item>
         <item quantity="other">Spostare %d foto scartate nel cestino?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d foto o video</item>
+        <item quantity="other">%d foto e video</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d foto in questo luogo</item>

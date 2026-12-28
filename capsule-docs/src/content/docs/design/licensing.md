@@ -168,7 +168,7 @@ L3. Native components are optional features, absent from `default`.
 L4. Build-time tooling is out of scope while it is never shipped. `sharp`/libvips (LGPL) builds the docs site; shipping
 an image that contains `node_modules` is a licensing change.
 
-L5 (planned #1911). Only the Linux app, `capsule-desktop`, links GTK 4 and libadwaita, and it links no other LGPL
+L5. Only the Linux app, `capsule-desktop`, links GTK 4 and libadwaita, and it links no other LGPL
 component of its own choice. It links them dynamically, from the user's system, so a user can replace them with a
 modified build. Capsule never distributes them: a package that contains them, such as an AppImage, or a build for an
 app store needs this page changed first. A packaged app carries the text of the LGPL beside `NOTICE`. The CLI, the
@@ -260,6 +260,8 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 :rule[T2], and the part of :rule[L5] that keeps the GTK 4 and libadwaita bindings to the app. The `CLA` workflow runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
 short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `scripts/release-assets.sh` refuses
 a release archive without `LICENSE` and `NOTICE`.
+
+- :rule[L5]: the app loads GTK 4 and libadwaita from the system: `capsule-desktop/tests/linkage.rs::the_app_loads_gtk_and_libadwaita_from_the_system`. That no package contains them is held by review, and there is no package yet.
 
 ## Gaps
 
