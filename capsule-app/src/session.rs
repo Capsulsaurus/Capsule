@@ -67,7 +67,8 @@ pub struct Import {
     pub sources: Vec<PathBuf>,
     /// The album to put them in, or `None` for the one the owner's settings give.
     pub album: Option<Uuid>,
-    /// How. Its `album` is filled in from the library.
+    /// How. Its `album` is filled in from the library. A move leaves the sources where they are:
+    /// releasing them is a step of its own, after the server has the files.
     pub config: ImportConfig,
 }
 
