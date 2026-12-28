@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">アルバムのラベル</string>
     <string name="app_labels_title_regions">領域</string>
     <string name="app_labels_title_stack">スタックのラベル</string>
+    <string name="app_link_library_continue">リンクを続ける…</string>
+    <string name="app_link_library_form_action">アカウントを作成</string>
+    <string name="app_link_library_form_description">Capsule サーバーに「%s」のアカウントを作成します。写真はアップロードされません。</string>
+    <string name="app_link_library_form_email">メールアドレス</string>
+    <string name="app_link_library_form_mismatch">2 つのパスワードが異なります。</string>
+    <string name="app_link_library_form_password">パスワード</string>
+    <string name="app_link_library_form_repeat">パスワードを再入力</string>
+    <string name="app_link_library_form_server">サーバーのアドレス</string>
+    <string name="app_link_library_form_title">サーバーにリンク</string>
+    <string name="app_link_library_key_action">リンクを完了</string>
+    <string name="app_link_library_key_copy">キーをコピー</string>
+    <string name="app_link_library_key_description">このキーを書き留めるか、パスワードマネージャーに保管してください。このコンピュータを失っても、このキーでアカウントを取り戻せます。Capsule が表示するのは今だけで、誰もリセットできません。</string>
+    <string name="app_link_library_key_field">復旧キーを入力</string>
+    <string name="app_link_library_key_mismatch">上の復旧キーと一致しません。保存した内容を確認してください。</string>
+    <string name="app_link_library_key_title">復旧キーを保存</string>
+    <string name="app_link_library_left_nothing">完了の期限が過ぎました。サーバーがアカウントを削除した可能性があります。</string>
+    <string name="app_link_library_offer">サーバーにリンク…</string>
+    <string name="app_link_library_refused_account_in_use">このアカウントにはすでに写真があるか、別のライブラリのものです。このライブラリ用に新しいアカウントを作成してください。</string>
+    <string name="app_link_library_refused_address_taken">このメールアドレスのアカウントは、別のパスワードですでにサーバーにあります。</string>
+    <string name="app_link_library_refused_bad_server">このアドレスに Capsule サーバーはありません。</string>
+    <string name="app_link_library_refused_expired">サーバーはこのアカウントを受け付けなくなりました。期限が過ぎたため、削除された可能性があります。別のアカウントを使用してください。</string>
+    <string name="app_link_library_refused_other">ライブラリをリンクできませんでした: %s</string>
+    <string name="app_link_library_refused_other_account">このライブラリは、このサーバーですでに別のアカウントのものになっています。そのアカウントのメールアドレスとパスワードを使うか、別のサーバーを使ってください。</string>
+    <string name="app_link_library_refused_second_factor">このアカウントにはサインインコードが必要ですが、このアプリはまだ対応していません。コマンドラインの capsule でリンクしてください。</string>
+    <string name="app_link_library_refused_unreachable">サーバーが応答しませんでした。アドレスと接続を確認して、もう一度お試しください。</string>
+    <string name="app_link_library_refused_wrong_password">このアカウントのパスワードではありません。</string>
+    <string name="app_link_library_resume_action">続ける</string>
+    <string name="app_link_library_resume_description">%2$s の %1$s のパスワードを入力してください。</string>
+    <string name="app_link_library_resume_start_over">別のアカウントを使用…</string>
+    <string name="app_link_library_resume_title">リンクを続ける</string>
+    <string name="app_link_library_status_linked">%2$s の %1$s にリンクされています。このアプリはまだ写真をアップロードしません。</string>
+    <string name="app_link_library_status_linked_unnamed">サーバーのアカウントにリンクされています。このアプリはまだ写真をアップロードしません。</string>
+    <string name="app_link_library_status_unfinished">%2$s のアカウント %1$s は作成されましたが、復旧キーがまだ保存されていません。</string>
+    <string name="app_link_library_status_unlinked">このライブラリはこのコンピュータにのみあります。</string>
+    <string name="app_link_library_working">サーバーを待っています…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">写真</string>
     <string name="app_media_video">ビデオ</string>
@@ -2347,6 +2382,12 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">不採用の写真%d枚をゴミ箱に移動しますか？</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="other">あと %d 日以内に完了しないと、サーバーがアカウントを削除します。</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="other">あと %d 時間以内に完了しないと、サーバーがアカウントを削除します。</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="other">写真とビデオ%d件</item>

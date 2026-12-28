@@ -9,8 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use capsule_desktop::library::{self, Intent, Refusal, Step};
+use capsule_desktop::link::{self, Account, Linker, Status};
 use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
+use capsule_e2e::Server;
 use capsule_i18n::Value;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -93,12 +95,17 @@ impl App {
     }
 
     fn type_in(&self, title: &str, text: &str) {
-        let fields = self.shown::<adw::PasswordEntryRow>();
+        // The fields for a password are entry rows too.
+        let fields = self.shown::<adw::EntryRow>();
         let field = fields.iter().find(|field| {
             use adw::prelude::PreferencesRowExt as _;
             field.title() == title
         });
         field.expect("the field").set_text(text);
+    }
+
+    fn link_say(&self, key: &str) -> String {
+        self.strings.get(&format!("app.link_library.{key}"))
     }
 
     /// Type the passphrase of an existing library and try it.
@@ -197,4 +204,107 @@ fn enter_goes_through_the_fields_and_opens_the_library() {
     fields[1].set_text(PASSPHRASE);
     enter(1);
     app.wait_for(&app.photos(0));
+}
+
+#[gtk4::test]
+fn a_library_is_linked_to_a_server_after_the_window_was_closed_half_way() {
+    const PASSWORD: &str = "a long enough password";
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(Box::pin(Server::boot()));
+    let account = Account::typed(server.base_url(), "me@capsule.test").unwrap();
+
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Photos");
+    let linker = Linker::new(scratch.path().join("accounts"));
+    drop(make(&path));
+    let open = || {
+        let app = App::start("en");
+        app.window.link_with(Some(linker.clone()));
+        app.window.choose(path.clone(), Intent::Open);
+        app.unlock_with(PASSPHRASE);
+        app
+    };
+
+    let app = open();
+    app.wait_for(&app.link_say("status.unlinked"));
+    app.press(&app.link_say("offer"));
+    let create = app.link_say("form.action");
+    app.wait_for(&create);
+    app.type_in(&app.link_say("form.server"), "ftp://nowhere");
+    app.type_in(&app.link_say("form.email"), &account.email);
+    app.type_in(&app.link_say("form.password"), PASSWORD);
+    assert!(!app.button(&create).is_sensitive(), "it is not repeated");
+    app.type_in(&app.link_say("form.repeat"), "a long enough passwort");
+    app.press(&create);
+    app.wait_for(&app.link_say("form.mismatch"));
+    app.type_in(&app.link_say("form.repeat"), PASSWORD);
+    app.press(&create);
+    app.wait_for(&app.strings.link_refusal(&link::Refusal::BadServer));
+    app.type_in(&app.link_say("form.server"), server.base_url());
+    app.press(&create);
+    app.wait_for(&app.link_say("key.description"));
+    app.window.close();
+
+    let app = open();
+    let unfinished = Status::Unfinished {
+        account: account.clone(),
+        left: None,
+    };
+    app.wait_for(&app.strings.link_status(&unfinished)[0]);
+    app.press(&app.link_say("continue"));
+    app.wait_for(&app.strings.whose_password(&account));
+    app.type_in(&app.link_say("form.password"), PASSWORD);
+    app.press(&app.link_say("resume.action"));
+    app.wait_for(&app.link_say("key.description"));
+
+    let texts = app.texts();
+    let is_key = |text: &&String| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let key = texts.iter().find(is_key).expect("the key is shown");
+    let finish = app.link_say("key.action");
+    assert!(!app.button(&finish).is_sensitive(), "nothing is typed yet");
+    app.type_in(&app.link_say("key.field"), &key.replace(&key[..1], "x"));
+    app.press(&finish);
+    app.wait_for(&app.link_say("key.mismatch"));
+    app.type_in(&app.link_say("key.field"), key);
+    app.press(&finish);
+    let linked = Status::Linked(Some(account));
+    app.wait_for(&app.strings.link_status(&linked)[0]);
+    app.window.close();
+
+    let app = open();
+    app.wait_for(&app.strings.link_status(&linked)[0]);
+}
+
+#[gtk4::test]
+fn an_account_with_no_time_left_can_be_left_for_another() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Photos");
+    let accounts = scratch.path().join("accounts");
+    let opened = make(&path);
+    let (hold, device) = link::on_session(&opened.session, async |ws| Ok(ws.device_id()));
+    let device = device.recv().unwrap().unwrap();
+    drop((hold, opened));
+    std::fs::create_dir(&accounts).unwrap();
+    let note = r#"{
+        "account": { "server": "http://127.0.0.1:1", "email": "me@capsule.test" },
+        "asked_at": "2020-01-01T00:00:00Z",
+        "registered": true,
+        "published": false
+    }"#;
+    std::fs::write(accounts.join(format!("{device}.link.json")), note).unwrap();
+
+    let app = App::start("en");
+    app.window.link_with(Some(Linker::new(&accounts)));
+    app.window.choose(path, Intent::Open);
+    app.unlock_with(PASSPHRASE);
+    app.wait_for(&app.link_say("left.nothing"));
+    app.press(&app.link_say("continue"));
+    let go_on = app.link_say("resume.action");
+    app.wait_for(&go_on);
+    app.type_in(&app.link_say("form.password"), "a long enough password");
+    app.press(&go_on);
+    app.wait_for(&app.strings.link_refusal(&link::Refusal::Unreachable));
+    app.press(&app.link_say("resume.start_over"));
+    app.wait_for(&app.link_say("form.action"));
+    assert_eq!(std::fs::read_dir(&accounts).unwrap().count(), 0);
 }

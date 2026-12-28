@@ -2,8 +2,8 @@
 //! sync, whatever was done to it, each step by the real binary.
 
 use capsule_e2e::fixtures::synthetic_jpeg;
+use capsule_e2e::proxy::{Fault, Loss, Proxy};
 
-use super::proxy::{Fault, Loss, Proxy};
 use super::*;
 
 const SYNCED: [&str; 10] = [

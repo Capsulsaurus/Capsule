@@ -2857,7 +2857,8 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
 /// The type-back gate's compare: `typed` is the hex the user was shown, surrounding
 /// whitespace dropped and either case accepted; anything that is not 64 hex characters of
 /// this secret fails.
-fn typed_back_matches(secret: &capsule_sdk::recovery::MintedSecret, typed: &str) -> bool {
+#[must_use]
+pub fn typed_back_matches(secret: &capsule_sdk::recovery::MintedSecret, typed: &str) -> bool {
     hex::decode(typed.trim()).is_ok_and(|bytes| secret.matches(&bytes))
 }
 

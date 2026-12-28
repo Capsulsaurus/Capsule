@@ -13,6 +13,7 @@ governs:
   - capsule-core/src/crypto/account_id.rs
   - capsule-server/src/routes/well_known.rs
   - capsule-sdk/src/auth
+  - capsule-desktop/src/link.rs
 ---
 
 A server has to decide which account a request belongs to, but it must not become able to act as that account. Capsule separates the two. A sign-in credential opens a session, and a session only lets a device talk to the server. The account itself is a set of keys that live on the user's devices and are never derived from a password. This page covers accounts, the password path, the second factor and the limits on guessing. Sign-in through an identity provider is on [](/design/oidc/), and tokens, expiry and revocation on [](/design/sessions/).
@@ -114,6 +115,18 @@ N5. The client asks for this only during `capsule auth escrow`, before it publis
 :::
 
 An id is not derived from a key, so the signature proves who asks and not that the id was theirs to begin with. Someone who learns the id of a library that is on no server yet can take it first, with a key of their own. That keeps the owner's library off this one server. It gives the thief nothing the owner signed, since none of it verifies under the thief's key.
+
+### Linking in Steps
+
+Linking a library is three steps: register, publish the directory, and store a recovery key the user saved. The CLI has a command for the first and one for the other two. The Linux app walks through them on the same code, and each step can be cut by a crash, a closed window or a lost answer.
+
+Every step can be made again, so going on means signing in and making them again. The app notes how far a link got before the server hears of the account, with a session of its own for each library, so linking one library signs nothing else out. The note holds the server, the address and the time, and no secret. While the account has no directory the app shows the time that is left (:rule[I6]). It counts from before the request was sent and takes an hour off, so it never promises more than the server gives. An address that is taken is signed in to with the password that was typed. That finds the account of a try whose answer was lost, and an account that holds something or belongs to another library is refused with that reason. A library with photos keeps its account id, and the server gives that id to one account only. When an earlier account has it already, any other one is refused, and the app says to go on with the earlier one.
+
+A server has 5 seconds to show that it is there before a step begins, because the page cannot be left while a step runs. Closing the window cuts the step.
+
+The recovery key is made after the directory is published. The user may take longer over writing it down than a sign-in counts as recent, so the app then signs in again and stores the same key. A key that was shown and never confirmed was stored nowhere, and the next try shows a new one. Nothing here uploads a photo.
+
+::source{file="capsule-desktop/src/link.rs" symbol="Linker"}
 
 ## The Second Factor
 
@@ -244,6 +257,7 @@ A directory or session store that cannot answer is a server error, never a refus
 
 - Registration proof: `capsule-core/src/crypto/registration/tests.rs::a_proof_names_its_server_and_its_address`, `auth.rs::a_registration_without_a_valid_proof_creates_nothing` and `directory.rs::a_registered_accounts_first_directory_is_under_the_key_it_registered`.
 - A library's id: `directory.rs::an_account_that_holds_nothing_takes_its_librarys_id_once`, `an_id_is_not_taken_from_another_account_or_under_another_key` and `a_stale_session_does_not_change_an_account_id`, `capsule-server/src/auth/account_id/conformance.rs` over both adapters, `capsule-server/src/auth/account_id/tests.rs::an_id_is_never_lost_to_the_library_that_signs_under_it`, and `capsule-cli/tests/escrow_publishes_directory.rs::a_library_that_began_offline_is_backed_up_and_recovered` end to end.
+- Linking in steps: `capsule-desktop/src/link/tests.rs::a_library_with_photos_is_linked_after_a_stop_half_way`, `capsule-desktop/src/link/tests.rs::an_account_whose_answer_was_lost_is_found_again`, `capsule-desktop/src/link/tests.rs::a_key_whose_answer_was_lost_is_not_asked_for_again`, `capsule-desktop/src/link/tests.rs::an_account_that_is_in_use_is_refused_and_left_alone` and `capsule-desktop/src/link/tests.rs::the_time_left_is_never_more_than_the_server_gives`, and through the window `capsule-desktop/tests/smoke.rs::a_library_is_linked_to_a_server_after_the_window_was_closed_half_way`.
 - Unpublished accounts: `capsule-server/src/store/sweep/tests.rs::only_an_account_that_registered_a_key_and_never_published_is_deleted` and `a_publish_under_way_keeps_its_account`.
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.

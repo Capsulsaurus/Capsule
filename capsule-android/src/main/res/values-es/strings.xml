@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">Etiquetas del álbum</string>
     <string name="app_labels_title_regions">Zonas</string>
     <string name="app_labels_title_stack">Etiquetas de la pila</string>
+    <string name="app_link_library_continue">Continuar la vinculación…</string>
+    <string name="app_link_library_form_action">Crear cuenta</string>
+    <string name="app_link_library_form_description">Crea una cuenta para «%s» en un servidor de Capsule. No se sube ninguna foto.</string>
+    <string name="app_link_library_form_email">Correo electrónico</string>
+    <string name="app_link_library_form_mismatch">Las dos contraseñas son diferentes.</string>
+    <string name="app_link_library_form_password">Contraseña</string>
+    <string name="app_link_library_form_repeat">Repetir contraseña</string>
+    <string name="app_link_library_form_server">Dirección del servidor</string>
+    <string name="app_link_library_form_title">Vincular con un servidor</string>
+    <string name="app_link_library_key_action">Terminar la vinculación</string>
+    <string name="app_link_library_key_copy">Copiar clave</string>
+    <string name="app_link_library_key_description">Anota esta clave o guárdala en un gestor de contraseñas. Te devuelve la cuenta si pierdes este ordenador. Capsule solo la muestra ahora y nadie puede restablecerla.</string>
+    <string name="app_link_library_key_field">Escribe la clave de recuperación</string>
+    <string name="app_link_library_key_mismatch">Esa no es la clave de recuperación de arriba. Revisa lo que has guardado.</string>
+    <string name="app_link_library_key_title">Guarda tu clave de recuperación</string>
+    <string name="app_link_library_left_nothing">El plazo ha terminado. Es posible que el servidor haya eliminado la cuenta.</string>
+    <string name="app_link_library_offer">Vincular con un servidor…</string>
+    <string name="app_link_library_refused_account_in_use">Esta cuenta ya contiene fotos o pertenece a otra fototeca. Crea una cuenta nueva para esta fototeca.</string>
+    <string name="app_link_library_refused_address_taken">Este correo electrónico ya tiene una cuenta en el servidor, con otra contraseña.</string>
+    <string name="app_link_library_refused_bad_server">No hay ningún servidor de Capsule en esta dirección.</string>
+    <string name="app_link_library_refused_expired">El servidor ya no acepta esta cuenta. El plazo había terminado, así que probablemente se eliminó. Usa otra cuenta.</string>
+    <string name="app_link_library_refused_other">No se pudo vincular la fototeca: %s</string>
+    <string name="app_link_library_refused_other_account">Esta fototeca ya pertenece a otra cuenta en este servidor. Usa el correo electrónico y la contraseña de esa cuenta, u otro servidor.</string>
+    <string name="app_link_library_refused_second_factor">Esta cuenta pide un código de inicio de sesión, algo que esta app todavía no admite. Vincúlala con el programa de línea de comandos capsule.</string>
+    <string name="app_link_library_refused_unreachable">El servidor no ha respondido. Comprueba la dirección y tu conexión e inténtalo de nuevo.</string>
+    <string name="app_link_library_refused_wrong_password">Esa no es la contraseña de esta cuenta.</string>
+    <string name="app_link_library_resume_action">Continuar</string>
+    <string name="app_link_library_resume_description">Introduce la contraseña de %1$s en %2$s.</string>
+    <string name="app_link_library_resume_start_over">Usar otra cuenta…</string>
+    <string name="app_link_library_resume_title">Continuar la vinculación</string>
+    <string name="app_link_library_status_linked">Vinculada con %1$s en %2$s. Esta app todavía no sube fotos.</string>
+    <string name="app_link_library_status_linked_unnamed">Vinculada con una cuenta en un servidor. Esta app todavía no sube fotos.</string>
+    <string name="app_link_library_status_unfinished">La cuenta %1$s en %2$s existe, pero su clave de recuperación aún no está guardada.</string>
+    <string name="app_link_library_status_unlinked">Esta fototeca está solo en este ordenador.</string>
+    <string name="app_link_library_working">Esperando al servidor…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Foto</string>
     <string name="app_media_video">Vídeo</string>
@@ -2355,6 +2390,14 @@
         <item quantity="one">¿Mover %d foto rechazada a la papelera?</item>
         <item quantity="many">¿Mover %d de fotos rechazadas a la papelera?</item>
         <item quantity="other">¿Mover %d fotos rechazadas a la papelera?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Termina en %d día o el servidor eliminará la cuenta.</item>
+        <item quantity="other">Termina en %d días o el servidor eliminará la cuenta.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Termina en %d hora o el servidor eliminará la cuenta.</item>
+        <item quantity="other">Termina en %d horas o el servidor eliminará la cuenta.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d foto o vídeo</item>

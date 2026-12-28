@@ -1,7 +1,7 @@
 # capsule-desktop
 
 The Linux app, on GTK 4 and libadwaita. It creates, opens and unlocks a library on this computer's
-disk. What it may do and why it exists is in
+disk, and links it to a new account on a server. What it may do and why it exists is in
 [Clients](../capsule-docs/src/content/docs/design/clients.md#the-linux-app).
 
 The widgets are behind the `gtk` feature, which is off by default. Without it the crate is a library
@@ -40,3 +40,7 @@ the next login. To remove the app, delete the three files.
 `capsule-desktop` asks for a folder. `capsule-desktop FOLDER` opens the library in it, and each
 further folder gets a window of its own. The log goes to stderr: warnings in a release build, and
 what `RUST_LOG` asks for when it is set.
+
+How far the link of a library to a server got, and its session, are in the `accounts` folder of the
+CLI's configuration, `~/.config/capsulecli/accounts` on Fedora. The CLI signs in for itself. For a
+server behind a private CA, set `CAPSULE_CA_FILE` to the PEM file as for the CLI.

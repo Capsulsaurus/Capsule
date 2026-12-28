@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::account_revocation::RevocationCore;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_e2e::fixtures::synthetic_jpeg;
+use capsule_e2e::proxy::{Fault, Loss, Proxy};
 
-use super::proxy::{Fault, Loss, Proxy};
 use super::*;
 
 /// Run `command` on the library at `root`, which succeeds, and give its document.
