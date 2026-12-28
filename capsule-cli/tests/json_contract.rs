@@ -225,6 +225,9 @@
 //! - `cull_json_marks_what_each_selector_chooses` — by asset, album, search, days and import run,
 //!   with each flag: exit 0, and only photos without a flag change.
 //! - `cull_json_marks_whole_stacks_and_shows_it_first` — a dry run answers what the run then does.
+//! - `cull_json_lets_a_named_photo_go_before_the_selection` — `--reject ID` beside `--flag pick`.
+//! - `cull_json_tells_of_a_damaged_import_record` — a damaged line is a remark, and a record that
+//!   cannot be read is exit status 1.
 //! - `cull_json_refuses_a_selection_that_is_not_what_was_meant` — exit 2, and nothing changes.
 //! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
 //! - `demo_json_passes_and_tells_its_steps_on_stderr` — exit 0, one JSON document.
@@ -2949,6 +2952,76 @@ fn cull_json_marks_whole_stacks_and_shows_it_first() {
     );
 }
 
+/// A photo named with a flag of its own gets it without `--overwrite`, and is counted once.
+#[test]
+fn cull_json_lets_a_named_photo_go_before_the_selection() {
+    let scratch = Scratch::new();
+    library(&scratch, 3);
+    let neutrals = run_json(&scratch, &["cull"])["neutrals"].clone();
+    let ids: Vec<&str> = neutrals
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    let [a, b, c] = ids[..] else {
+        panic!("three photos: {neutrals}")
+    };
+    let every = [
+        "cull", "--flag", "pick", "--asset", a, "--asset", b, "--asset", c,
+    ];
+    run_json(&scratch, &["cull", "--reject", a]);
+
+    let done = run_json(
+        &scratch,
+        &[&every[..], &["--reject", a, "--neutral", b]].concat(),
+    );
+    assert_eq!(culled(&done), [c]);
+    assert_eq!((&done["already"], &done["kept"]), (&2.into(), &0.into()));
+    assert_eq!(done["rejects"], json!([a]));
+    assert_eq!(done["neutrals"], json!([b]));
+
+    let done = run_json(&scratch, &[&every[..], &["--reject", c]].concat());
+    assert_eq!(
+        done["changes"],
+        json!([
+            { "asset_id": b, "from": "neutral", "to": "pick" },
+            { "asset_id": c, "from": "pick", "to": "reject" },
+        ])
+    );
+    assert_eq!((&done["already"], &done["kept"]), (&0.into(), &1.into()));
+}
+
+#[test]
+fn cull_json_tells_of_a_damaged_import_record() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let runs = run_json(&scratch, &["imports", "list"]);
+    let run = runs["runs"][0]["run_id"].as_str().unwrap();
+    let record = library.join(format!(".library/imports/{run}.jsonl"));
+    let mut lines = std::fs::read_to_string(&record).unwrap();
+    lines.push_str("{\"event\":\n");
+    std::fs::write(&record, lines).unwrap();
+    let mark = ["cull", "--flag", "pick", "--import-run", run];
+    let done = run_json(&scratch, &mark);
+    assert_eq!(done["flagged"], 1);
+    let remarks = done["remarks"].as_array().unwrap();
+    assert_eq!(remarks.len(), 1, "{done}");
+    assert!(remarks[0].as_str().unwrap().starts_with("1 line(s)"));
+
+    std::fs::write(&record, "{\"event\":\"run\",\"format\":2}\n").unwrap();
+    let end = ["--library", path(&library), "--passphrase-stdin", "--json"];
+    let out = spawn(&scratch, &[&mark[..], &end].concat(), "off");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("newer version") && said.contains(run),
+        "{said}"
+    );
+}
+
 #[test]
 fn cull_json_refuses_a_selection_that_is_not_what_was_meant() {
     let scratch = Scratch::new();
@@ -2956,10 +3029,11 @@ fn cull_json_refuses_a_selection_that_is_not_what_was_meant() {
     let library = scratch.library();
     let base = ["cull", "--library", path(&library), "--passphrase-stdin"];
     let run = "01900000-0000-7000-8000-000000000000";
-    let refused: [&[&str]; 8] = [
+    let refused: [&[&str]; 9] = [
         &["--flag", "reject", "--search", ""],
         &["--flag", "reject", "--search", "is:blurry"],
         &["--flag", "reject", "--import-run", run],
+        &["--flag", "reject", "--album", run],
         &["--flag", "neutral", "--to", "2999-01-01"],
         &["--flag", "reject"],
         &["--to", "2999-01-01"],

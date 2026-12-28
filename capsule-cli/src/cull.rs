@@ -25,7 +25,7 @@
 //!
 //! SSoT: [Organization — Culling](https://docs/design/organization/#culling).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{ImportRecords, RecordError, RecordedOutcome};
@@ -94,7 +94,8 @@ pub struct CullRequest {
     pub neutral: Vec<Uuid>,
     /// Assets to flag for rejection.
     pub reject: Vec<Uuid>,
-    /// One flag for a whole selection. What the three lists above say of an asset goes first.
+    /// One flag for a whole selection. What the three lists above say of an asset
+    /// goes before it, and before the want of `overwrite`: the asset is no part of the selection.
     pub select: Option<Select>,
     /// Narrow the printed view to one flag, listing its asset ids.
     pub filter: Option<CullFlag>,
@@ -195,6 +196,9 @@ pub enum CullError {
     /// decision that was never recorded.
     #[error("Unknown asset {0} in this library.")]
     UnknownAsset(Uuid),
+    /// The library has no album of this id.
+    #[error("This library has no album {0}.")]
+    UnknownAlbum(Uuid),
     /// The library has no record of the import run.
     #[error("This library has no import run {0}. `capsule imports list` shows those it has.")]
     NoSuchRun(Uuid),
@@ -321,7 +325,12 @@ fn plan(
                 }
                 CullSelection::Assets(ids.clone())
             }
-            What::Albums(ids) => CullSelection::Albums(ids.clone()),
+            What::Albums(ids) => {
+                if let Some(id) = ids.iter().find(|id| !ws.has_album(id)) {
+                    return Err(CullError::UnknownAlbum(*id));
+                }
+                CullSelection::Albums(ids.clone())
+            }
             What::Search(query) if query.trim().is_empty() => return Err(CullError::EmptySearch),
             What::Search(query) => CullSelection::Search(query),
             What::Dates(from, to) => CullSelection::Dates(*from, *to),
@@ -337,7 +346,9 @@ fn plan(
             return Err(CullError::Misread(said.join(". ")));
         }
         summary.remarks.extend(said);
-        let plan = ws.plan_cull(&ids, *flag, *overwrite)?;
+        // An asset named with a flag of its own is told of below, once.
+        let apart: BTreeSet<Uuid> = flags.keys().copied().collect();
+        let plan = ws.plan_cull(&ids, &apart, *flag, *overwrite)?;
         summary.already = plan.already;
         summary.kept = plan.kept;
         summary.in_trash = plan.in_trash;
@@ -365,7 +376,6 @@ fn plan(
     };
     summary.changes = selected
         .iter()
-        .filter(|of| !flags.contains_key(&of.asset_id))
         .map(|of| change(of.asset_id, of.to))
         .chain(named.iter().map(|id| change(*id, flags[id])))
         .collect();

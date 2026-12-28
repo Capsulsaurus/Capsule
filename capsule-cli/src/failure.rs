@@ -826,6 +826,7 @@ impl Classify for CullError {
     fn classify(&self) -> Class {
         let kind = match self {
             Self::NoSuchRun(_)
+            | Self::UnknownAlbum(_)
             | Self::EmptySearch
             | Self::Misread(_)
             | Self::ClearsNothing

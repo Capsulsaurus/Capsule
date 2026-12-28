@@ -297,12 +297,19 @@ impl Workspace {
 
     /// What giving `selected` the flag `to` would write, stacks whole, without writing anything. A
     /// photo that has the other flag keeps it unless `overwrite`. A stack member that is hidden or
-    /// in the trash is not part of it.
+    /// in the trash is not part of it, and neither is a photo of `apart`, whose flag is given on its
+    /// own: nothing in the plan tells of it, and the rest of its stack stays in.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::NotFound`] for an unknown photo.
-    pub fn plan_cull(&self, selected: &[Uuid], to: CullFlag, overwrite: bool) -> Result<CullPlan> {
+    pub fn plan_cull(
+        &self,
+        selected: &[Uuid],
+        apart: &BTreeSet<Uuid>,
+        to: CullFlag,
+        overwrite: bool,
+    ) -> Result<CullPlan> {
         let selected: BTreeSet<Uuid> = selected.iter().copied().collect();
         let mut stacks = BTreeSet::new();
         for id in &selected {
@@ -320,7 +327,7 @@ impl Workspace {
             let beside = !trashed
                 && !self.is_hidden(&asset_id)
                 && stack_id.is_some_and(|stack| stacks.contains(&stack));
-            if !named && !beside {
+            if apart.contains(&asset_id) || (!named && !beside) {
                 continue;
             }
             let from = self.cull_flag(&asset_id);

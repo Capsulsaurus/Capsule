@@ -308,8 +308,9 @@ pub(crate) enum Commands {
     /// `pick` means reviewed and kept, `reject` means to the trash, and a photo that is `neutral` has
     /// no flag and is still to review. --flag marks many photos at once: those of an album, a
     /// search, a range of days or an import run. It marks only photos without a flag, unless you
-    /// add --overwrite. Flags are written in batches, so a run that was cut off is finished by
-    /// running it again.
+    /// add --overwrite. A photo named with --pick, --neutral or --reject gets that flag instead,
+    /// whatever it has now and without --overwrite. Flags are written in batches, so a run that was
+    /// cut off is finished by running it again.
     Cull {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]

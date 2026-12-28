@@ -125,6 +125,12 @@ fn flags(changes: &[CullChange]) -> BTreeMap<Uuid, CullFlag> {
     changes.iter().map(|c| (c.asset_id, c.to)).collect()
 }
 
+/// What rejecting `selected` would do, with no photo flagged on its own.
+fn rejecting(ws: &Workspace, selected: &[Uuid], overwrite: bool) -> CullPlan {
+    ws.plan_cull(selected, &BTreeSet::new(), CullFlag::Reject, overwrite)
+        .unwrap()
+}
+
 /// `count` more photos in a new album of `ws`, in no stack.
 fn more(ws: &mut Workspace, count: usize) -> (Uuid, Vec<Uuid>) {
     let src = TempDir::new().unwrap();
@@ -141,26 +147,57 @@ fn more(ws: &mut Workspace, count: usize) -> (Uuid, Vec<Uuid>) {
 #[test]
 fn a_selection_flags_whole_stacks_and_keeps_other_flags() {
     let (_lib, mut ws, [a, b, c]) = stacked();
-    let plan = ws.plan_cull(&[a], CullFlag::Reject, false).unwrap();
+    let plan = rejecting(&ws, &[a], false);
     assert_eq!(flags(&plan.changes).into_keys().collect::<Vec<_>>(), [a, b]);
     let named: Vec<bool> = plan.changes.iter().map(|change| change.named).collect();
     assert_eq!(named, [true, false]);
 
     ws.set_cull(&a, CullFlag::Pick).unwrap();
     ws.set_cull(&c, CullFlag::Reject).unwrap();
-    let plan = ws.plan_cull(&[a, b, c], CullFlag::Reject, false).unwrap();
+    let plan = rejecting(&ws, &[a, b, c], false);
     assert_eq!((plan.already, plan.kept), (1, 1));
     assert_eq!(flags(&plan.changes), [(b, CullFlag::Reject)].into());
-    let plan = ws.plan_cull(&[a, b, c], CullFlag::Reject, true).unwrap();
+    let plan = rejecting(&ws, &[a, b, c], true);
     assert_eq!((plan.already, plan.kept), (1, 0));
     assert_eq!(ids_from(&plan), [a, b].into());
 
     ws.set_hidden(&b, true).unwrap();
-    let plan = ws.plan_cull(&[a], CullFlag::Reject, true).unwrap();
+    let plan = rejecting(&ws, &[a], true);
     assert_eq!(ids_from(&plan), [a].into(), "a hidden member is left out");
     ws.soft_delete(&a, 30).unwrap();
-    let plan = ws.plan_cull(&[a], CullFlag::Reject, true).unwrap();
+    let plan = rejecting(&ws, &[a], true);
     assert_eq!((plan.in_trash, plan.changes.len()), (1, 0));
+}
+
+/// A photo flagged on its own is in no number of the plan, whatever its flag and whether it may be
+/// edited here. The rest of its stack is.
+#[test]
+fn a_photo_flagged_on_its_own_is_counted_nowhere_in_the_selection() {
+    let (_lib, mut ws, [a, b, c]) = stacked();
+    let (album, others) = more(&mut ws, 2);
+    let [read_only, trashed] = others[..] else {
+        panic!("two photos")
+    };
+    ws.set_cull(&a, CullFlag::Pick).unwrap();
+    ws.set_cull(&c, CullFlag::Reject).unwrap();
+    ws.soft_delete(&trashed, 30).unwrap();
+    ws.authorities.remove(&album);
+    let every = [a, c, read_only, trashed];
+
+    let counted = rejecting(&ws, &every, false);
+    let numbers = (counted.already, counted.kept, counted.in_trash);
+    assert_eq!((numbers, counted.uneditable.len()), ((1, 1, 1), 1));
+
+    let apart = BTreeSet::from(every);
+    let rest = ws
+        .plan_cull(&every, &apart, CullFlag::Reject, false)
+        .unwrap();
+    assert_eq!(ids_from(&rest), [b].into());
+    let alone = CullPlan {
+        changes: rest.changes.clone(),
+        ..CullPlan::default()
+    };
+    assert_eq!(rest, alone);
 }
 
 fn ids_from(plan: &CullPlan) -> BTreeSet<Uuid> {
@@ -229,7 +266,7 @@ fn a_cut_leaves_whole_batches_and_the_same_run_again_finishes() {
         let of = ws.assets_by_cull(flag);
         of.iter().filter(|id| ids.contains(id)).count()
     };
-    let plan = ws.plan_cull(&ids, CullFlag::Reject, false).unwrap();
+    let plan = rejecting(&ws, &ids, false);
     let mut told = 0;
     let after_one = u32::try_from(CULL_BATCH).unwrap() + 1;
     with_write_fault(WriteFault::Crash, after_one, || {
@@ -241,7 +278,7 @@ fn a_cut_leaves_whole_batches_and_the_same_run_again_finishes() {
 
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert_eq!(count(&ws, CullFlag::Reject), CULL_BATCH);
-    let plan = ws.plan_cull(&ids, CullFlag::Reject, false).unwrap();
+    let plan = rejecting(&ws, &ids, false);
     assert_eq!((plan.already, plan.changes.len()), (CULL_BATCH, 3));
     ws.write_cull(&flags(&plan.changes), |_| {}).unwrap();
     assert_eq!(count(&ws, CullFlag::Reject), ids.len());
@@ -275,7 +312,7 @@ fn a_photo_of_a_read_only_album_does_not_hold_up_the_others() {
     let (album, others) = more(&mut ws, 1);
     ws.authorities.remove(&album);
     let every = [a, b, c, others[0]];
-    let plan = ws.plan_cull(&every, CullFlag::Reject, false).unwrap();
+    let plan = rejecting(&ws, &every, false);
     assert_eq!(ids_from(&plan), [a, b, c].into());
     let left: Vec<Uuid> = plan.uneditable.iter().map(|of| of.asset_id).collect();
     assert_eq!(left, others);
