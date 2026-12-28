@@ -31,6 +31,23 @@ pub enum Size {
 /// The long edge of a tile, which is that of the stored thumbnail.
 pub const TILE_EDGE: u32 = 256;
 
+impl Size {
+    /// Whether `picture`, read at this size, is all there is of a photo smaller than that.
+    ///
+    /// One with the edge of the stored thumbnail is taken for that thumbnail, which stands for a
+    /// larger photo where nothing else of it can be read.
+    #[must_use]
+    pub fn is_whole(self, picture: &PreviewImage) -> bool {
+        let edge = match self {
+            Self::Tile => TILE_EDGE,
+            Self::Screen(edge) => edge,
+            Self::Actual => u32::MAX,
+        };
+        let shown = picture.width.max(picture.height);
+        shown < edge && shown != TILE_EDGE
+    }
+}
+
 /// The long edges that a picture for the window has. Few, so that a window that is made a little
 /// larger does not read its picture again; the largest is that of the stored preview.
 const SCREEN_EDGES: [u32; 3] = [1536, 2304, 3072];

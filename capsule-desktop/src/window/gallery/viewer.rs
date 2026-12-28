@@ -42,7 +42,10 @@ pub(super) struct Viewer {
     position: gtk4::Label,
     /// Each with what it asks for.
     pub(super) buttons: Vec<(gtk4::Button, Ask)>,
-    pub(super) zoom: Cell<Zoom>,
+    /// The zoom that was chosen, which is kept from photo to photo.
+    chosen: Cell<Zoom>,
+    /// The current photo has no larger picture, so it is shown whole whatever was chosen.
+    pub(super) is_only_whole: Cell<bool>,
     /// The picture that is to be shown, once it is there.
     pub(super) wanted: Cell<Option<Key>>,
     /// When the user asked for it.
@@ -144,11 +147,31 @@ impl Viewer {
             notice: trouble,
             position,
             buttons: buttons.into(),
-            zoom: Cell::default(),
+            chosen: Cell::default(),
+            is_only_whole: Cell::default(),
             wanted: Cell::default(),
             asked: Cell::default(),
             drawn: RefCell::default(),
         }
+    }
+
+    /// The zoom that the current photo is shown at.
+    pub(super) fn zoom(&self) -> Zoom {
+        if self.is_only_whole.get() {
+            Zoom::Fit
+        } else {
+            self.chosen.get()
+        }
+    }
+
+    /// Choose a zoom. Whether that is another than the current photo is shown at.
+    pub(super) fn zoom_to(&self, zoom: Zoom) -> bool {
+        let is_new = self.zoom() != zoom;
+        if is_new {
+            self.chosen.set(zoom);
+            self.is_only_whole.set(false);
+        }
+        is_new
     }
 
     /// Say where the user is, also to a screen reader.

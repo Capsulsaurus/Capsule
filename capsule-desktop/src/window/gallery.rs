@@ -24,7 +24,7 @@ use libadwaita::prelude::*;
 use uuid::Uuid;
 
 use super::{Window, notice, show_notice};
-use crate::browse::{self, Browser, Choice, Shelves, Step};
+use crate::browse::{self, Browser, Choice, Found, Shelves, Step};
 use crate::pictures::{self, Key, Outcome, Pictures, Reader, Size, edge_for};
 use crate::strings::Strings;
 use crate::zoom::Zoom;
@@ -77,6 +77,9 @@ pub(super) struct Gallery {
     searched: RefCell<String>,
     /// The newest search, so that the answer of an older one is dropped.
     searches: Cell<u64>,
+    /// The answer of the newest search, with what was searched for, when it came while one photo was
+    /// shown. The list stays as it is under that page.
+    answered: RefCell<Option<(String, Result<Found, String>)>>,
 
     /// The page of one photo, while it is shown.
     viewer: RefCell<Option<Rc<Viewer>>>,
@@ -171,6 +174,7 @@ impl Gallery {
             search_notice: notice(),
             searched: RefCell::default(),
             searches: Cell::default(),
+            answered: RefCell::default(),
             viewer: RefCell::default(),
             strings,
         });
@@ -313,9 +317,12 @@ impl Gallery {
                 if *gallery.searched.borrow() != search.text().as_str() {
                     show_notice(&gallery.search_notice, None);
                 }
-                // Emptied while a search is shown, which has no row.
-                if search.text().is_empty() && gallery.lists.selected_row().is_none() {
-                    gallery.choose_row(0);
+                if search.text().is_empty() {
+                    gallery.forget_search();
+                    // Emptied while a search is shown, which has no row.
+                    if gallery.lists.selected_row().is_none() {
+                        gallery.choose_row(0);
+                    }
                 }
             }
         ));
@@ -330,8 +337,14 @@ impl Gallery {
         let at = at.and_then(|at| self.lists.row_at_index(at));
         self.lists.select_row(at.as_ref());
         // The answer of a search that still runs is for a list that is left.
-        self.searches.set(self.searches.get() + 1);
+        self.forget_search();
         self.choose(choice, name, "app.timeline.empty.title");
+    }
+
+    /// Drop the answer of the newest search, whether it came or not.
+    fn forget_search(&self) {
+        self.searches.set(self.searches.get() + 1);
+        self.answered.take();
     }
 
     /// Show the photos of `choice`, under `title`, or the string at `nothing` where there are none.
@@ -372,8 +385,8 @@ impl Gallery {
         let Some(session) = self.session.upgrade() else {
             return;
         };
-        let search = self.searches.get() + 1;
-        self.searches.set(search);
+        self.forget_search();
+        let search = self.searches.get();
         let (answer, found) = channel();
         let title = text.clone();
         self.searched.replace(text.clone());
@@ -394,23 +407,32 @@ impl Gallery {
                 let Ok(Ok(found)) = found else {
                     return;
                 };
-                let trouble = match found {
-                    Ok(found) => {
-                        gallery.lists.unselect_all();
-                        let choice = Choice::Found(found.ids);
-                        gallery.choose(&choice, &title, "app.search.empty.title");
-                        found
-                            .more
-                            .then(|| gallery.strings.get("app.viewer.search.more"))
-                    }
-                    Err(detail) => {
-                        let detail = [("detail", Value::Str(&detail))];
-                        Some(gallery.strings.with("app.viewer.search.failed", &detail))
-                    }
-                };
-                show_notice(&gallery.search_notice, trouble.as_deref());
+                if gallery.viewer.borrow().is_some() {
+                    gallery.answered.replace(Some((title, found)));
+                } else {
+                    gallery.show_found(&title, found);
+                }
             }
         ));
+    }
+
+    /// Show what the search for `title` found, or why it failed.
+    fn show_found(&self, title: &str, found: Result<Found, String>) {
+        let trouble = match found {
+            Ok(found) => {
+                self.lists.unselect_all();
+                let choice = Choice::Found(found.ids);
+                self.choose(&choice, title, "app.search.empty.title");
+                found
+                    .more
+                    .then(|| self.strings.get("app.viewer.search.more"))
+            }
+            Err(detail) => {
+                let detail = [("detail", Value::Str(&detail))];
+                Some(self.strings.with("app.viewer.search.failed", &detail))
+            }
+        };
+        show_notice(&self.search_notice, trouble.as_deref());
     }
 
     /// Say below the grid where its current photo is.
@@ -520,7 +542,7 @@ impl Gallery {
             #[weak(rename_to = gallery)]
             self,
             move || {
-                let zoom = gallery.viewer.borrow().as_ref().map(|v| v.zoom.get());
+                let zoom = gallery.viewer.borrow().as_ref().map(|v| v.zoom());
                 gallery.answer(match zoom {
                     Some(Zoom::Fit) => Ask::Closer,
                     _ => Ask::Zoom(Zoom::Fit),
@@ -590,6 +612,10 @@ impl Gallery {
         self.pictures.look_at(None, []);
         let at = self.browser.borrow().at();
         self.select(at);
+        let answered = self.answered.take();
+        if let Some((title, found)) = answered {
+            self.show_found(&title, found);
+        }
     }
 
     /// Do what a key or a button asks.
@@ -598,15 +624,17 @@ impl Gallery {
             return;
         };
         let asked = Instant::now();
-        let zoom = viewer.zoom.get();
         let is_new = match ask {
             Ask::Step(step) => self.browser.borrow_mut().step(step),
-            Ask::Zoom(to) => viewer.zoom.replace(to) != to,
-            Ask::Closer => viewer.zoom.replace(zoom.closer()) != zoom.closer(),
-            Ask::Farther => viewer.zoom.replace(zoom.farther()) != zoom.farther(),
+            Ask::Zoom(to) => viewer.zoom_to(to),
+            Ask::Closer => viewer.zoom_to(viewer.zoom().closer()),
+            Ask::Farther => viewer.zoom_to(viewer.zoom().farther()),
         };
         if !is_new {
             return;
+        }
+        if matches!(ask, Ask::Step(_)) {
+            viewer.is_only_whole.set(false);
         }
         viewer.asked.set(Some(asked));
         viewer.say(None);
@@ -656,9 +684,19 @@ impl Gallery {
             };
             (photo, browser.at(), browser.len(), browser.ahead())
         };
+        let of = |size| Key {
+            photo: photo.id,
+            size,
+        };
+        // Known before anything is drawn, so that what follows is for one picture and not for two.
+        if viewer.zoom() != Zoom::Fit
+            && let Some(Err(reason)) = self.pictures.get(of(Size::Actual))
+        {
+            self.keep_whole(viewer, &reason);
+        }
         let position = self.strings.position(at, count);
         viewer.tell_position(&position, |ask| {
-            let zoom = viewer.zoom.get();
+            let zoom = viewer.zoom();
             match ask {
                 Ask::Step(step) => self.browser.borrow().can(step),
                 Ask::Zoom(to) => zoom != to,
@@ -666,12 +704,8 @@ impl Gallery {
                 Ask::Farther => zoom.farther() != zoom,
             }
         });
-        let of = |size| Key {
-            photo: photo.id,
-            size,
-        };
         let filling = self.filling();
-        let wanted = of(match viewer.zoom.get() {
+        let wanted = of(match viewer.zoom() {
             Zoom::Fit => filling,
             Zoom::Pixels(_) => Size::Actual,
         });
@@ -690,7 +724,7 @@ impl Gallery {
                     .find_map(|(size, got)| Some((size, got?.ok()?)));
                 match smaller {
                     Some((size, picture)) => {
-                        viewer.draw_fitting(&picture, is_whole(&picture, size));
+                        viewer.draw_fitting(&picture, size.is_whole(&picture));
                     }
                     None => viewer.wait(),
                 }
@@ -705,25 +739,30 @@ impl Gallery {
         self.pictures.look_at(Some(wanted), ahead);
     }
 
+    /// Show the current photo whole, and say why it cannot be larger. The zoom that was chosen holds
+    /// for the next photo. Without any picture the page itself says why, and takes this away.
+    fn keep_whole(&self, viewer: &Viewer, reason: &pictures::Unreadable) {
+        viewer.is_only_whole.set(true);
+        viewer.say(Some(&self.strings.unreadable(reason)));
+    }
+
     /// Draw the picture that was wanted.
     fn draw(self: &Rc<Self>, viewer: &Rc<Viewer>, key: Key, outcome: &Outcome) {
         match (outcome, key.size) {
             (Ok(picture), size) => {
                 let zoomed = viewer
-                    .zoom
-                    .get()
+                    .zoom()
                     .size(picture.width, picture.height, self.scale());
                 match zoomed {
                     Some(zoomed) => viewer.draw_at(picture, zoomed),
-                    None => viewer.draw_fitting(picture, is_whole(picture, size)),
+                    None => viewer.draw_fitting(picture, size.is_whole(picture)),
                 }
             }
             (Err(reason), Size::Actual) => {
-                // What was there before is shown again, and why it cannot be larger.
-                // Without any picture the page itself says why, and takes this away.
-                viewer.zoom.set(Zoom::Fit);
-                viewer.say(Some(&self.strings.unreadable(reason)));
+                self.keep_whole(viewer, reason);
+                // This draws what there is, or asks for it. Nothing is drawn yet for this key.
                 self.show_current(viewer);
+                return;
             }
             (Err(reason), _) => {
                 let reason = self.strings.unreadable(reason);
@@ -740,16 +779,6 @@ impl Gallery {
             );
         }
     }
-}
-
-/// Whether `picture`, read at `size`, is all there is of a photo smaller than that.
-fn is_whole(picture: &capsule_app::preview::PreviewImage, size: Size) -> bool {
-    let edge = match size {
-        Size::Tile => pictures::TILE_EDGE,
-        Size::Screen(edge) => edge,
-        Size::Actual => u32::MAX,
-    };
-    picture.width.max(picture.height) < edge
 }
 
 /// What a key asks of the page of one photo.

@@ -24,6 +24,26 @@ fn picture(bytes: usize) -> PreviewImage {
     }
 }
 
+#[test]
+fn a_small_photo_is_whole_and_a_thumbnail_that_stands_for_a_large_one_is_not() {
+    let is_whole = |size: Size, width, height| {
+        let rgba = Vec::new().into();
+        size.is_whole(&PreviewImage {
+            width,
+            height,
+            rgba,
+        })
+    };
+    let screen = Size::Screen(1536);
+    assert!(is_whole(screen, 300, 150));
+    assert!(is_whole(screen, 100, 200));
+    assert!(!is_whole(screen, 1536, 768));
+    assert!(!is_whole(screen, 256, 128));
+    assert!(!is_whole(screen, 128, 256));
+    assert!(is_whole(Size::Tile, 100, 50));
+    assert!(!is_whole(Size::Tile, 256, 128));
+}
+
 /// Pictures of ten bytes whose reading waits for a word, so that a test decides what is waiting.
 struct Bench {
     pictures: Pictures,

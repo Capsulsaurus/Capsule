@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use capsule_desktop::browse;
 use capsule_desktop::library::{self, Intent, Refusal, Step};
 use capsule_desktop::link::{self, Account, Linker, Status};
 use capsule_desktop::pictures::Unreadable;
@@ -15,6 +16,7 @@ use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
 use capsule_e2e::Server;
 use capsule_i18n::Value;
+use capsule_library::lifecycle::Workspace;
 use gtk4::glib;
 use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
@@ -214,29 +216,42 @@ impl App {
 /// one before.
 fn filled(scratch: &Path, names: &[&str], make: impl Fn(&Path)) -> std::path::PathBuf {
     let path = scratch.join("Library");
-    let opened = make_library(&path);
     let files: Vec<_> = names.iter().map(|name| scratch.join(name)).collect();
     for file in &files {
         make(file);
     }
-    let (answer, done) = std::sync::mpsc::channel();
-    opened
-        .session
-        .run(move |ws| {
-            let album = ws.default_album_id();
-            for (at, file) in (0i64..).zip(&files) {
-                let id = ws.import_asset(album, file).expect("an import");
-                let taken = jiff::Timestamp::from_second(1_700_000_000 - at * 86_400);
-                ws.set_capture_timestamp(&id, taken.expect("a time"))
-                    .expect("its date");
-                let name = file.file_stem().expect("a name").to_string_lossy();
-                ws.set_caption(&id, &name).expect("a caption");
-            }
-            answer.send(()).expect("it is waited for");
-        })
-        .expect("the library is open");
-    done.recv().expect("the photos are imported");
+    change(&make_library(&path), move |ws| {
+        let album = ws.default_album_id();
+        for (at, file) in (0i64..).zip(&files) {
+            let id = ws.import_asset(album, file).expect("an import");
+            let taken = jiff::Timestamp::from_second(1_700_000_000 - at * 86_400);
+            ws.set_capture_timestamp(&id, taken.expect("a time"))
+                .expect("its date");
+            let name = file.file_stem().expect("a name").to_string_lossy();
+            ws.set_caption(&id, &name).expect("a caption");
+        }
+    });
     path
+}
+
+/// Do `work` in the open library, and wait for its end.
+fn change<T: Send + 'static>(
+    opened: &library::Opened,
+    work: impl FnOnce(&mut Workspace) -> T + Send + 'static,
+) -> T {
+    let (answer, done) = std::sync::mpsc::channel();
+    let run = opened.session.run(move |ws| {
+        answer.send(work(ws)).expect("it is waited for");
+    });
+    run.expect("the library is open");
+    done.recv().expect("the work is done")
+}
+
+/// The one photo that a search for `text` finds.
+fn photo(ws: &Workspace, text: &str) -> uuid::Uuid {
+    let found = browse::search(ws, text).expect("a search").ids;
+    assert_eq!(found.len(), 1, "{text:?}");
+    found[0]
 }
 
 /// A photo by its extension: a picture of 2000 by 1000 pixels, or a few bytes that are none. Each
@@ -252,6 +267,14 @@ fn write_photo(path: &Path) {
     } else {
         std::fs::write(path, path.to_string_lossy().as_bytes()).expect("a file");
     }
+}
+
+/// A picture of 300 by 150 pixels.
+fn write_small(path: &Path) {
+    let shade = |x: u32, y: u32| image::Rgb([(x % 251) as u8, (y % 241) as u8, 7]);
+    image::RgbImage::from_fn(300, 150, shade)
+        .save(path)
+        .expect("a picture");
 }
 
 /// Make a library at `path` without the app's window.
@@ -447,6 +470,13 @@ fn photos_are_gone_through_by_album_by_month_and_as_a_search_finds_them() {
     let scratch = TempDir::new().unwrap();
     let names = ["harbour.png", "clip.mp4", "phone.heic"];
     let path = filled(scratch.path(), &names, write_photo);
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).unwrap();
+    change(&opened, |ws| {
+        let trip = ws.create_album("Trip").expect("an album");
+        let clip = photo(ws, "clip");
+        ws.move_to_album(&clip, trip).expect("it is moved");
+    });
+    drop(opened);
     let app = App::open(&path);
     app.wait_for(&app.photos(3));
     app.wait_for(&app.strings.position(0, 3));
@@ -466,6 +496,12 @@ fn photos_are_gone_through_by_album_by_month_and_as_a_search_finds_them() {
         selection.set_selected(at);
         app.wait_for(&app.strings.position(at as usize, 3));
     }
+
+    app.choose_list("Trip");
+    app.wait_for(&app.photos(1));
+    app.wait_for(&app.strings.position(0, 1));
+    app.choose_list(&app.strings.get("app.timeline.level.all"));
+    app.wait_for(&app.photos(3));
 
     app.search("harbour");
     app.wait_for(&app.photos(1));
@@ -541,8 +577,11 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
         let told = app.texts().iter().filter(|text| **text == reason).count();
         told == 1 && !app.icon("app.viewer.zoom_in").is_sensitive()
     });
+    // The zoom that was chosen is there again at the next photo that has one.
     app.key(Key::Left);
-    app.wait_for_picture(1536, 768);
+    app.wait_until("the photo's own pixels", || {
+        picture.size_request() == (2000, 1000)
+    });
 
     // Back in the grid, the photo that was left is the selected one.
     app.wait_until("the page", || app.shown::<adw::NavigationView>()[0].pop());
@@ -555,4 +594,92 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
     app.grid().emit_by_name::<()>("activate", &[&0u32]);
     app.window.close();
     library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+}
+
+#[gtk4::test]
+fn a_photo_without_its_original_and_a_small_one_are_drawn_at_the_size_they_have() {
+    use gtk4::gdk::Key;
+    let scratch = TempDir::new().unwrap();
+    let names = ["gone.png", "small.png"];
+    let path = filled(scratch.path(), &names, |path| {
+        if path.ends_with("small.png") {
+            write_small(path);
+        } else {
+            write_photo(path);
+        }
+    });
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).unwrap();
+    let original = change(&opened, |ws| ws.original_path(&photo(ws, "gone")));
+    drop(opened);
+    std::fs::remove_file(original.expect("a place")).unwrap();
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+
+    // The thumbnail is all there is, and it stands for a larger photo: it fills the window.
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.wait_for(&app.strings.position(0, 2));
+    app.wait_for_picture(256, 128);
+    let of_the_page = || {
+        // The grid stays on the window while the page comes over it.
+        let mut pictures = app.shown::<gtk4::Picture>().into_iter();
+        pictures.find(|picture| picture.ancestor(gtk4::GridView::static_type()).is_none())
+    };
+    app.wait_until("the page's picture", || of_the_page().is_some());
+    let picture = of_the_page().unwrap();
+    let is_let_be =
+        |fit: gtk4::ContentFit| picture.content_fit() == fit && picture.size_request() == (-1, -1);
+    // Once it is asked for the original's pixels, the picture for the window was read as well.
+    app.key(Key::_1);
+    let reason = app.strings.unreadable(&Unreadable::NotHere);
+    app.wait_for(&reason);
+    app.wait_for_picture(256, 128);
+    assert!(is_let_be(gtk4::ContentFit::Contain));
+    assert!(app.icon("app.viewer.zoom_in").is_sensitive());
+    assert!(!app.icon("app.viewer.zoom_out").is_sensitive());
+
+    // The next one has its pixels, and they are shown as was chosen.
+    app.key(Key::Right);
+    app.wait_until("the small photo's pixels", || {
+        picture.size_request() == (300, 150)
+    });
+    assert!(!app.texts().contains(&reason));
+    // Whole, it is no larger than it is.
+    app.key(Key::_0);
+    app.wait_until("the small photo", || {
+        app.pictures().contains(&(300, 150)) && is_let_be(gtk4::ContentFit::ScaleDown)
+    });
+    app.key(Key::Left);
+    app.wait_for_picture(256, 128);
+    app.wait_until("the thumbnail that fills the window", || {
+        is_let_be(gtk4::ContentFit::Contain)
+    });
+}
+
+#[gtk4::test]
+fn the_answer_of_a_search_waits_for_the_grid_and_is_dropped_with_an_emptied_field() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    // The library answers in the order it is asked, so the answer is there when the picture is.
+    let look_at_the_first = || {
+        app.grid().emit_by_name::<()>("activate", &[&0u32]);
+        app.wait_for_picture(1536, 768);
+        app.press_icon("app.viewer.next_photo");
+        app.wait_for(&app.strings.position(1, 2));
+        app.press_icon("app.viewer.previous_photo");
+        app.wait_for(&app.strings.position(0, 2));
+        app.wait_until("the page", || app.shown::<adw::NavigationView>()[0].pop());
+        app.wait_until("the grid", || !app.shown::<gtk4::GridView>().is_empty());
+    };
+
+    app.search("two");
+    app.shown::<gtk4::SearchEntry>()[0].set_text("");
+    look_at_the_first();
+    assert!(app.texts().contains(&app.photos(2)), "{:?}", app.texts());
+
+    app.search("two");
+    look_at_the_first();
+    app.wait_for(&app.photos(1));
+    app.wait_for(&app.strings.position(0, 1));
 }
