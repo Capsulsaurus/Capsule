@@ -17,6 +17,9 @@ use zeroize::Zeroizing;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::strings::Strings;
 
+/// The product's name, which is the same in every language (`verbatim` in `locales/glossary.json`).
+const NAME: &str = "Capsule";
+
 /// The tags of the pages, in the order they are met.
 const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
@@ -79,7 +82,7 @@ impl Window {
     #[must_use]
     pub fn new(strings: Strings) -> Self {
         let window: Self = glib::Object::builder()
-            .property("title", strings.get("app_name"))
+            .property("title", NAME)
             .property("default-width", 800)
             .property("default-height", 600)
             .build();
@@ -148,13 +151,12 @@ impl Window {
         body.append(&open);
         body.append(&create);
         body.append(notice);
-        let title = strings.get("app_name");
         let status = adw::StatusPage::builder()
-            .title(&title)
+            .title(NAME)
             .description(strings.get("app.open_library.welcome.description"))
             .child(&body)
             .build();
-        page(WELCOME, &title, &status)
+        page(WELCOME, NAME, &status)
     }
 
     fn ask_for_folder(&self, intent: Intent) {
