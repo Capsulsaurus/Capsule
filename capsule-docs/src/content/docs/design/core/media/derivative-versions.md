@@ -44,7 +44,7 @@ Only the still generator exists. The local `original` marker carries no tuple, b
 
 ## What Can Be Re-Optimised
 
-Thumbnails and previews with an outdated tuple and embeddings of a superseded model ([](/design/ai/#generation-cutover)) are replaced by `derivative-replace`. A format a newer build can now encode is added by `derivative-add`. A newer LQIP format, or a newer metadata extractor, is a `metadata-update`, and as-imported values are never overwritten ([](/design/metadata/#as-imported-and-user-values)). Both derivative actions are in the closed set and nothing emits one. Originals are never re-optimised (:rule[design/thumbnails#M2]).
+Thumbnails and previews with an outdated tuple and embeddings of a superseded model ([](/design/ai/#generation-cutover)) are replaced by `derivative-replace`. A format a newer build can now encode is added by `derivative-add`. A newer LQIP format, or a newer metadata extractor, is a `metadata-update`, and as-imported values are never overwritten ([](/design/metadata/#as-imported-and-user-values)). Both derivative actions are in the closed set and nothing emits one. What the library does not have at all is made without an action, as the next link of its role's chain (:rule[design/thumbnails#M4]). Originals are never re-optimised (:rule[design/thumbnails#M2]).
 
 ### Units and Atomicity
 

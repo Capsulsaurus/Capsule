@@ -34,15 +34,17 @@ M2. A derivative never replaces an original. In v1 no setting, server policy, qu
 
 M3. A missing derivative is never silent. An absent codec is a typed refusal. An unencodable tier and format pair is recorded as deferred and counted in the import summary, and the asset's other derivatives still ship.
 
-M4 (planned #1813). A deferred derivative is generated when a later build can make it, by a decision of the user ([](/design/core/media/derivative-versions/#policy)).
+M4. A missing derivative is made when the user asks for it: `capsule library previews` makes every one this build can encode and the library does not have, whether an import left it for later or an earlier build had no codec. It replaces nothing, a bad or outdated one included. It works on all cores within the memory of :rule[design/import/pipeline#E8], can be stopped or killed at any time, and goes on from there. It reads only an original on this device whose bytes match the signed hash, leaves out the trash, and leaves the photos of another device to that device, whose chain a second one would fork. What it cannot make is counted by its reason.
 
 M5. Derivatives carry no EXIF, XMP or GPS.
+
+M6. An import makes the thumbnail and leaves the preview to :rule[M4], because the preview is most of the time a photo takes. It is made at once where there is no later: by an import that frees the space as it goes, by the phone apps, which have no such command yet, and for a file that arrives by itself, such as a guest's. A preview still missing when a photo is first uploaded is made then, so a server is given both tiers. If it cannot be made, the photo is uploaded without it. Until then the desktop app and the terminal show the original in its place.
 
 :::
 
 ## Thumbnail and Preview Formats
 
-There are two tiers. A **thumbnail** has a 256 px long edge at quality 50, for grids. A **preview** is for one asset, with a 3072 px long edge at quality 70, the size the ladder proposes ([](/design/protocol/transfer/image-latency/#ladder)). An encoder's time grows with the pixels and an import pays it for every photo, so no build makes a larger one. Zooming further reads the original. JXL is the master format, AVIF the one every client can show and WebP the last resort. Whether JXL stays primary awaits measurement of the ladder ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)); changing it is an edit here.
+There are two tiers. A **thumbnail** has a 256 px long edge at quality 50, for grids. A **preview** is for one asset, with a 3072 px long edge at quality 70, the size the ladder proposes ([](/design/protocol/transfer/image-latency/#ladder)). An encoder's time grows with the pixels, and it is paid for every photo, so no build makes a larger one. Zooming further reads the original. JXL is the master format, AVIF the one every client can show and WebP the last resort. Whether JXL stays primary awaits measurement of the ladder ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)); changing it is an edit here.
 
 ::source{file="capsule-core/src/derivative_format.rs" symbol="DerivativeFormat"}
 
@@ -92,7 +94,7 @@ B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static 
 
 ### Formats Read
 
-Every build reads the same formats, all in Rust. The one exception is an AVIF from a guest (:rule[B5]). **Preview** says whether an import makes a thumbnail and a preview. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
+Every build reads the same formats, all in Rust. The one exception is an AVIF from a guest (:rule[B5]). **Preview** says whether a thumbnail and a preview are made. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
 
 | Format       | Media type                | Preview | Limits                                                           |
 | ------------ | ------------------------- | ------- | ---------------------------------------------------------------- |
@@ -189,6 +191,7 @@ D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `
 
 - Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`, `capsule-library/src/lifecycle/upload/tests.rs::the_original_sentinel_is_never_shipped`, `capsule-sdk/src/fetch/tests.rs::an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch`, `a_received_original_marker_is_refused_before_fetching`, `capsule-core/src/derivative_format/tests.rs::a_video_format_is_a_previews_and_a_segment_has_no_manifest`, and the preview's cap in either build, `capsule-core/src/media/tests.rs::every_build_makes_a_preview`, `capsule-library/src/lifecycle/derivatives/tests.rs::a_large_still_persists_a_preview_held_to_the_cap`.
 - Every file kept: `capsule-library/src/lifecycle/derivatives/tests.rs::an_undecodable_original_still_imports_with_the_reason_recorded`, `capsule-library/src/lifecycle/derivatives/tests.rs::a_codec_panic_is_caught_and_the_import_still_commits`.
+- Made later: :rule[M4]: `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_photo_imported_without_a_codec_gains_both_tiers`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::an_import_leaves_the_preview_and_a_run_adds_it`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_stopped_run_goes_on_where_it_ended`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::what_cannot_be_made_is_said_and_stops_nothing`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_photo_of_another_device_is_left_to_it`, `capsule-cli/tests/import_round_trip.rs::the_previews_command_makes_what_an_import_left`. :rule[M6]: `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_first_upload_carries_the_preview`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_photo_within_the_preview_has_all_it_needs_at_import`.
 - Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`, `capsule-core/src/media/tests.rs::the_budget_reaches_the_avif_and_tiff_decoders`. :rule[B4]: `capsule-core/src/media/tests.rs::a_deflate_bomb_stops_at_the_size_of_its_strip`. :rule[B5]: `capsule-core/src/media/tests.rs::only_a_gap_upstream_names_defers`, `capsule-core/src/media/tests.rs::an_unsupported_raw_variant_defers`, `capsule-core/src/media/tests.rs::only_avif_needs_the_platforms_decoder`.
 - Formats read: `capsule-core/src/media/tests.rs::the_published_format_table_is_what_this_build_does`. :rule[B6]: the same.
 - Metadata: `capsule-core/src/media/tests.rs::a_thumbnail_carries_no_exif_and_no_gps`.
@@ -199,4 +202,4 @@ D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `
 
 ## Gaps
 
-Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1813](https://github.com/Capsulsaurus/Capsule/issues/1813), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), JXL in the app build [#1817](https://github.com/Capsulsaurus/Capsule/issues/1817).
+Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), replacement and repair [#1813](https://github.com/Capsulsaurus/Capsule/issues/1813), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), JXL in the app build [#1817](https://github.com/Capsulsaurus/Capsule/issues/1817).
