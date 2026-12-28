@@ -572,6 +572,13 @@ const TOOLING: &[Row] = &[
         class: "—",
     },
     Row {
+        scheme: "Export sidecar",
+        declared: "{SIDECAR_FORMAT}, the first key of each JSON sidecar of an export",
+        constants: &[("SIDECAR_FORMAT", "capsule-library/src/export/document.rs")],
+        bump: "A member removed, renamed or given another meaning",
+        class: "R",
+    },
+    Row {
         scheme: "FFI surface",
         declared: "{SCHEMA} in `capsule-sdk/bindings-surface.json`",
         constants: &[("SCHEMA", "xtask/src/bindings_surface.rs")],
