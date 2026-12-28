@@ -709,10 +709,11 @@ fn the_answer_of_a_search_waits_for_the_grid_and_is_dropped_with_an_emptied_fiel
 const PLAYERS: &str = "CAPSULE_TEST_PLAYERS";
 
 /// Run the test called `name` again, in a process that finds the default apps in a folder of its own
-/// and no other: one that runs `player` for videos, or none. In that process, its folder.
+/// and no other: one that runs `player` for videos, or none. `keys` are more lines of its entry. In
+/// that process, its folder.
 ///
 /// GTK reads where the apps are from the environment, once.
-fn with_player(name: &str, player: Option<&str>) -> Option<PathBuf> {
+fn with_player(name: &str, player: Option<&str>, keys: &str) -> Option<PathBuf> {
     if let Some(scratch) = std::env::var_os(PLAYERS) {
         return Some(scratch.into());
     }
@@ -728,7 +729,7 @@ fn with_player(name: &str, player: Option<&str>) -> Option<PathBuf> {
         let script = at("player.sh");
         std::fs::write(&script, player).expect("it is written");
         let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=Player\nMimeType=video/mp4;\nExec=sh {} %f\n",
+            "[Desktop Entry]\nType=Application\nName=Player\nMimeType=video/mp4;\nExec=sh {} %f\n{keys}\n",
             script.display()
         );
         std::fs::write(at("data/applications/player.desktop"), entry).expect("it is written");
@@ -767,7 +768,7 @@ fn a_video_opens_in_a_player_that_cannot_change_the_original() {
     let player = r#"chmod u+w "$1" && printf XXXX > "$1" && : > "$1.beside"
 rm "$1.beside" && printf %s "$1" > "$0.new" && mv "$0.new" "$0.saw""#;
     let name = "a_video_opens_in_a_player_that_cannot_change_the_original";
-    let Some(scratch) = with_player(name, Some(player)) else {
+    let Some(scratch) = with_player(name, Some(player), "") else {
         return;
     };
     let path = filled(&scratch, &["clip.mp4", "one.png"], write_photo);
@@ -824,7 +825,7 @@ rm "$1.beside" && printf %s "$1" > "$0.new" && mv "$0.new" "$0.saw""#;
 fn a_video_that_cannot_be_opened_is_told_why() {
     use gtk4::gdk::Key;
     let name = "a_video_that_cannot_be_opened_is_told_why";
-    let Some(scratch) = with_player(name, None) else {
+    let Some(scratch) = with_player(name, None, "") else {
         return;
     };
     let path = filled(&scratch, &["clip.mp4", "gone.mp4"], write_photo);
@@ -850,4 +851,29 @@ fn a_video_that_cannot_be_opened_is_told_why() {
     assert_eq!(told(&no_player), 0);
     app.key(Key::o);
     app.wait_for(&not_here);
+}
+
+#[gtk4::test]
+fn a_player_that_does_not_start_is_told_and_its_copy_goes() {
+    use gtk4::gdk::Key;
+    let name = "a_player_that_does_not_start_is_told_and_its_copy_goes";
+    // The system finds the player, and cannot start it in a folder that is not there.
+    let Some(scratch) = with_player(name, Some(""), "Path=/nowhere/at/all") else {
+        return;
+    };
+    let path = filled(&scratch, &["clip.mp4"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    let failed = app.strings.unopened(&play::Refusal::Other(String::new()));
+    let is_told = || app.texts().iter().any(|text| text.starts_with(&failed));
+
+    app.key_on_grid(Key::o);
+    app.wait_until("why it did not start", is_told);
+    assert_eq!(copies_in(&path), 1);
+
+    // It can be tried again. The window is closed before that is done.
+    app.key_on_grid(Key::o);
+    assert!(!is_told());
+    app.window.close();
+    assert_eq!(copies_in(&path), 0);
 }

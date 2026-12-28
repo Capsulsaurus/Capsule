@@ -3,10 +3,9 @@
 //! The player gets a copy ([`crate::play`]), and the app decodes nothing. A large video can take a
 //! while to copy, so a notice says that it is being opened. Going on to another photo stops that.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 use gtk4::prelude::*;
@@ -15,18 +14,14 @@ use uuid::Uuid;
 
 use super::super::{notice, show_notice};
 use super::Gallery;
-use crate::play::{Loan, Refusal, Source};
+use crate::play::{Lender, Opening, Refusal, Source};
 
-/// The video that is opened, and the copy that was lent last.
+/// The video that is opened, and what is said of it.
 #[derive(Debug)]
 pub(super) struct Playing {
     /// The video that the notice is about.
     video: Cell<Option<Uuid>>,
-    /// Ends the opening that is under way.
-    stop: RefCell<Option<Arc<AtomicBool>>>,
-    /// Kept until the next video is opened or the library is let go: nothing tells when a player is
-    /// done with it.
-    loan: RefCell<Option<Loan>>,
+    lender: Lender,
     /// The notice below the grid. The page of one photo has its own.
     pub(super) notice: gtk4::Label,
 }
@@ -35,8 +30,7 @@ impl Playing {
     pub(super) fn new() -> Self {
         Self {
             video: Cell::default(),
-            stop: RefCell::default(),
-            loan: RefCell::default(),
+            lender: Lender::default(),
             notice: notice(),
         }
     }
@@ -52,15 +46,13 @@ impl Playing {
     /// Stop what is being opened. The copy that a player has stays.
     fn stop(&self) {
         self.video.take();
-        if let Some(stop) = self.stop.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
+        self.lender.stop();
     }
 
-    /// Stop, and take the copy away.
+    /// Stop, and take the copy away. It is gone when this returns.
     pub(super) fn let_go(&self) {
-        self.stop();
-        self.loan.take();
+        self.video.take();
+        self.lender.let_go();
     }
 }
 
@@ -77,27 +69,22 @@ impl Gallery {
         let (Some(video), Some(session)) = (video, self.session.upgrade()) else {
             return;
         };
-        let playing = &self.playing;
-        if playing.stop.borrow().is_some() && playing.video.get() == Some(video) {
+        let Some(opening) = self.playing.lender.begin(video) else {
             // The key was pressed again, or held.
             return;
-        }
-        playing.stop();
-        let stop = Arc::new(AtomicBool::new(false));
-        playing.video.set(Some(video));
-        playing.stop.replace(Some(Arc::clone(&stop)));
+        };
+        self.playing.video.set(Some(video));
         self.tell_player(Some(&self.strings.get("app.viewer.player.opening")), false);
 
         let source = Source::ask(&session, video);
         // Not across the wait: the window's handle is the last one when the library is closed.
         drop(session);
-        let kept = playing.loan.take();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = gallery)]
             self,
             async move {
-                let opened = gallery.lend_and_launch(source, kept, &stop).await;
-                if stop.load(Ordering::Relaxed) {
+                let opened = gallery.lend_and_launch(source, &opening).await;
+                if opening.is_stopped() {
                     return;
                 }
                 gallery.playing.stop();
@@ -116,22 +103,18 @@ impl Gallery {
     async fn lend_and_launch(
         &self,
         source: Receiver<Result<Source, Refusal>>,
-        kept: Option<Loan>,
-        stop: &Arc<AtomicBool>,
+        opening: &Opening,
     ) -> Result<(), Refusal> {
         let crashed = |_| Err(Refusal::Other("internal error".to_owned()));
-        let stopped = Arc::clone(stop);
-        let lent = gio::spawn_blocking(move || prepare(&source, kept, &stopped)).await;
-        let Some((loan, kind)) = lent.unwrap_or_else(crashed)? else {
+        let asked = opening.clone();
+        let lent = gio::spawn_blocking(move || prepare(&source, &asked)).await;
+        let Some((copy, kind)) = lent.unwrap_or_else(crashed)? else {
             return Ok(());
         };
-        if stop.load(Ordering::Relaxed) {
-            gio::spawn_blocking(move || drop(loan));
+        if opening.is_stopped() {
             return Ok(());
         }
-        let uri = gio::File::for_path(loan.path()).uri();
-        // Before the player runs, so that whoever closes the library now takes the copy away.
-        self.playing.loan.replace(Some(loan));
+        let uri = gio::File::for_path(copy).uri();
         // It was looked for on the pool, so this reads what the system keeps in memory.
         let player = gio::AppInfo::default_for_type(&kind, false).ok_or(Refusal::NoPlayer)?;
         let context = self.view.display().app_launch_context();
@@ -167,15 +150,14 @@ impl Gallery {
 /// when the system has no player for it.
 fn prepare(
     source: &Receiver<Result<Source, Refusal>>,
-    kept: Option<Loan>,
-    stop: &AtomicBool,
-) -> Result<Option<(Loan, glib::GString)>, Refusal> {
+    opening: &Opening,
+) -> Result<Option<(PathBuf, glib::GString)>, Refusal> {
     let closed = |_| Refusal::Other("the library is closed".to_owned());
     let source = source.recv().map_err(closed)??;
     let (kind, _) = gio::content_type_guess(Some(format!("video.{}", source.ext)), None);
     if gio::AppInfo::default_for_type(&kind, false).is_none() {
         return Err(Refusal::NoPlayer);
     }
-    let loan = Loan::of(&source, kept, stop)?;
-    Ok(loan.map(|loan| (loan, kind)))
+    let copy = opening.lend(&source)?;
+    Ok(copy.map(|copy| (copy, kind)))
 }

@@ -134,6 +134,58 @@ fn a_copy_that_is_stopped_or_fails_leaves_nothing() {
 }
 
 #[test]
+fn a_video_that_is_being_opened_is_not_started_again() {
+    let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+    let lender = Lender::default();
+    let opening = lender.begin(first).unwrap();
+    assert!(lender.begin(first).is_none());
+    assert!(!opening.is_stopped(), "the copy goes on");
+
+    let other = lender.begin(second).unwrap();
+    assert!(opening.is_stopped() && !other.is_stopped());
+    lender.stop();
+    assert!(other.is_stopped());
+    assert!(lender.begin(second).is_some(), "it is over");
+}
+
+/// The app may end as soon as the library is let go, and the copy is made on another thread.
+#[cfg(unix)]
+#[test]
+fn letting_go_waits_until_a_copy_that_is_being_made_is_gone() {
+    let (scratch, opened) = library();
+    let video = add(&scratch, &opened, "clip.mp4", CLIP);
+    let mut source = source(&opened, video).unwrap();
+    // An original that is read for as long as the test writes it.
+    source.original = scratch.path().join("slow.mp4");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&source.original)
+        .status();
+    assert!(made.unwrap().success());
+
+    let lender = Lender::default();
+    let opening = lender.begin(video).unwrap();
+    let copying = std::thread::spawn({
+        let (opening, source) = (opening.clone(), source.clone());
+        move || opening.lend(&source)
+    });
+    let mut slow = File::create(&source.original).unwrap();
+    // More than a pipe holds, so some of it was read when this returns.
+    let piece = vec![7; 1 << 20];
+    slow.write_all(&piece).unwrap();
+    assert_eq!(staged(&source), 1);
+    // It has no end, so only being stopped ends the copy, and then nobody reads this.
+    let writing = std::thread::spawn(move || while slow.write_all(&piece).is_ok() {});
+    lender.let_go();
+    assert_eq!(staged(&source), 0);
+    writing.join().unwrap();
+    assert_eq!(copying.join().unwrap(), Ok(None));
+
+    // One that had not begun makes none.
+    assert_eq!(opening.lend(&source), Ok(None));
+    assert_eq!(staged(&source), 0);
+}
+
+#[test]
 fn a_copy_that_a_crash_left_goes_when_the_library_is_opened() {
     let (scratch, opened) = library();
     let video = add(&scratch, &opened, "clip.mp4", CLIP);

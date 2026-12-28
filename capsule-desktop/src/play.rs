@@ -4,14 +4,16 @@
 //! runs as the user, who owns the file. So the player gets a copy ([`Loan`]). The copy is made in
 //! the library's staging folder, because a filesystem that shares blocks between files (Btrfs, XFS)
 //! then makes it at once and at no cost in space. Elsewhere it takes as long, and as much space, as
-//! the video. It is removed with the loan, and what a crash leaves is removed when the library is
-//! opened next ([Maintenance](https://docs/design/filesystem/maintenance/#scrubbing), S2).
+//! the video. A window holds one copy at a time ([`Lender`]). It is removed with the loan, and what a
+//! crash leaves is removed when the library is opened next ([Maintenance](https://docs/design/filesystem/maintenance/#scrubbing), S2).
 
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use capsule_app::session::Session;
@@ -207,6 +209,91 @@ fn copy_until(from: &File, to: &mut File, stop: &AtomicBool) -> io::Result<Optio
             return Ok(Some(bytes));
         }
         bytes += copied;
+    }
+}
+
+/// The videos that one window opens: one at a time, and with one copy.
+#[derive(Debug, Default)]
+pub struct Lender {
+    /// What is being opened.
+    opening: RefCell<Option<Opening>>,
+    /// Kept until the next video is copied or the library is let go: nothing tells when a player is
+    /// done with it.
+    lent: Lent,
+}
+
+/// The copy. Locked for as long as one is being made.
+type Lent = Arc<Mutex<Option<Loan>>>;
+
+/// A crash while it was held left a copy or none, and both are in order.
+fn hold(lent: &Lent) -> MutexGuard<'_, Option<Loan>> {
+    lent.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Lender {
+    /// Start to open `video`, and stop what else is being opened. `None` while the same one is being
+    /// opened: a key that is held would start a slow copy again at every repeat.
+    pub fn begin(&self, video: Uuid) -> Option<Opening> {
+        let is_under_way = |opening: &Opening| opening.video == video;
+        if self.opening.borrow().as_ref().is_some_and(is_under_way) {
+            return None;
+        }
+        self.stop();
+        let opening = Opening {
+            video,
+            stop: Arc::default(),
+            lent: Arc::clone(&self.lent),
+        };
+        self.opening.replace(Some(opening.clone()));
+        Some(opening)
+    }
+
+    /// Nothing is being opened any more. The copy that a player has stays.
+    pub fn stop(&self) {
+        if let Some(opening) = self.opening.take() {
+            opening.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Stop, and take the copy away. Waits until one that is being made is gone, because
+    /// the app may end right after this. That takes a piece of the video at most, and none is made
+    /// later.
+    pub fn let_go(&self) {
+        self.stop();
+        hold(&self.lent).take();
+    }
+}
+
+/// One video being opened.
+#[derive(Debug, Clone)]
+pub struct Opening {
+    video: Uuid,
+    stop: Arc<AtomicBool>,
+    lent: Lent,
+}
+
+impl Opening {
+    /// Whether nobody waits for it any more.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Make the copy of `source`, which the [`Lender`] keeps, and say where it is. `None` when that
+    /// was stopped. Slow, so never on the thread that draws.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Loan::of`].
+    pub fn lend(&self, source: &Source) -> Result<Option<PathBuf>, Refusal> {
+        let mut lent = hold(&self.lent);
+        // Looked at under the lock: whoever let go has had it since, and no file may follow.
+        if self.is_stopped() {
+            return Ok(None);
+        }
+        let kept = lent.take();
+        *lent = Loan::of(source, kept, &self.stop)?;
+        Ok(lent.as_ref().map(|loan| loan.path().to_owned()))
     }
 }
 
