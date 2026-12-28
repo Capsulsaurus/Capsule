@@ -87,7 +87,7 @@ export const COMPONENTS = [
         label: 'Clients',
         kind: 'repo',
         rank: 6,
-        dirs: ['capsule-cli'],
+        dirs: ['capsule-app', 'capsule-cli'],
     },
     {
         id: 'assurance',

@@ -108,6 +108,7 @@ pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
+pub use self::derivatives::StoredDerivative;
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{
@@ -1068,6 +1069,18 @@ impl Workspace {
     /// A managed asset's current state.
     pub fn asset(&self, asset_id: &Uuid) -> Option<&AssetState> {
         self.assets.get(asset_id)
+    }
+
+    /// A second connection to the library's index, for work that reads it on another thread while
+    /// this workspace is in use, such as planning an import. What this workspace commits later is
+    /// visible to it. Not for writes: only the workspace writes the index.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Db`] when the index cannot be opened.
+    pub fn index_reader(&self) -> Result<DatabaseDriver> {
+        DatabaseDriver::open(&self.root.join("index/library.sqlite"))
+            .map_err(|error| LifecycleError::Db(error.to_string()))
     }
 
     /// The library's queryable SQLite index — the timeline, user tags, and cached representations

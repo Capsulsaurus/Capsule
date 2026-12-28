@@ -32,6 +32,7 @@ flowchart TB
   ffi[capsule-core-ffi]:::accent
   kotlin[capsule-core-kotlin]:::accent
   wasm[capsule-wasm]:::accent
+  app[capsule-app]
   sdk[capsule-sdk]
   library[capsule-library]
   core[capsule-core]
@@ -45,7 +46,8 @@ flowchart TB
   swift --> ffi
   android --> kotlin
   web --> wasm
-  cli --> sdk
+  cli --> app
+  app --> sdk
   ffi --> sdk
   kotlin --> sdk
   wasm --> core
@@ -65,6 +67,7 @@ flowchart TB
   click android "/design/apps/"
   click cli "/design/apps/"
   click web "/design/apps/"
+  click app "/design/apps/"
   click sdk "/design/sdk/"
   click library "/design/library/"
   click ptpip "/design/library/"
@@ -115,6 +118,7 @@ quota, lifecycle and retrieval.
 | [`capsule-core`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core)                   | Shared logic: keys and encryption, media policy, sidecars and provenance. It opens no file, database or socket. It draws randomness from the OS, and an open MLS group is state in memory that its caller stores. |
 | [`capsule-library`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-library)             | A client's local state over the core: the SQLite catalog, the on-disk library and its lock, import scanning and backup file I/O.                                                                                  |
 | [`capsule-sdk`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-sdk)                     | The generated REST client wrapped in Capsule's workflows, and the app-facing uniffi namespace (`capsule_sdk`) through which the apps reach the library and core.                                                  |
+| [`capsule-app`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-app)                     | What a client written in Rust does with an open library, without a screen: open it, list it, choose a preview, and cull it while an import runs. The CLI uses it.                                                 |
 | [`capsule-i18n`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-i18n)                   | Runtime localization for the Rust surfaces, from the strings in the repository's `locales/`.                                                                                                                      |
 | [`ptpip-rs`](https://github.com/Capsulsaurus/Capsule/tree/master/ptpip-rs)                           | A pure-Rust PTP/IP initiator for importing straight from a camera ([](/design/import/camera-import/)).                                                                                                            |
 | [`capsule-core-ffi`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core-ffi)           | The one static library an Apple app links, bundling the SDK's and library's uniffi surface.                                                                                                                       |

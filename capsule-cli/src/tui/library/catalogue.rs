@@ -12,10 +12,12 @@
 //! prints one of its views through [`listing`], so the subcommand and the screen list the same
 //! entries in the same order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+pub use capsule_app::catalogue::{AlbumEntry, StackEntry};
+use capsule_app::catalogue::{Entry, Index, Placed};
 use capsule_core::domain::GpsDatum;
 use capsule_core::sidecar::{GpsSource, RegionShape, StackRole};
 use capsule_library::lifecycle::Workspace;
@@ -50,21 +52,6 @@ pub struct Catalogue {
     newer: BTreeSet<Uuid>,
     /// The lookups by id, boxed so a catalogue in flight as an action stays small.
     index: Box<Index>,
-}
-
-/// What [`Catalogue::new`] derives from the lists, once per snapshot.
-#[derive(Clone, Default, PartialEq, Eq)]
-struct Index {
-    /// Position in `assets` by asset id.
-    asset_at: HashMap<Uuid, usize>,
-    /// Position in `albums` by album id.
-    album_at: HashMap<Uuid, usize>,
-    /// Position in `stacks` by stack id.
-    stack_at: HashMap<Uuid, usize>,
-    /// The timeline's asset ids, in `assets` order.
-    timeline: Vec<Uuid>,
-    /// Each album's assets not in trash, in `assets` order.
-    album_assets: HashMap<Uuid, Vec<Uuid>>,
 }
 
 /// One asset: what the lists need, the detail rows, and its provenance history.
@@ -184,36 +171,22 @@ pub struct RegionEntry {
 }
 
 impl AssetEntry {
+    fn placed(&self) -> Placed {
+        Placed {
+            asset_id: self.asset_id,
+            album_id: self.album_id,
+            hidden: self.hidden,
+            in_trash: self.in_trash,
+            role: self.stack.map(|(_, role)| role),
+        }
+    }
+
     /// Whether the timeline lists it: not in trash, not hidden, and not a stack member other
     /// than the stack's primary (the primary stands for its stack).
     #[must_use]
     pub fn in_timeline(&self) -> bool {
-        !self.in_trash
-            && !self.hidden
-            && !matches!(self.stack, Some((_, role)) if role != StackRole::Primary)
+        self.placed().in_timeline()
     }
-}
-
-/// One album.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AlbumEntry {
-    /// The album id.
-    pub album_id: Uuid,
-    /// Its name.
-    pub name: String,
-    /// Its labels, or why its label record could not be read.
-    pub labels: Result<Vec<String>, String>,
-}
-
-/// One stack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackEntry {
-    /// The stack id.
-    pub stack_id: Uuid,
-    /// Its members with their roles: the primary first, then by capture, newest first.
-    pub members: Vec<(Uuid, StackRole)>,
-    /// Its labels, or why its label record could not be read.
-    pub labels: Result<Vec<String>, String>,
 }
 
 impl std::fmt::Debug for Catalogue {
@@ -234,42 +207,18 @@ impl Catalogue {
     /// lists them, indexed by id. The first entry wins where an id repeats.
     #[must_use]
     pub fn new(assets: Vec<AssetEntry>, albums: Vec<AlbumEntry>, stacks: Vec<StackEntry>) -> Self {
-        let mut asset_at = HashMap::with_capacity(assets.len());
-        let mut timeline = Vec::new();
-        let mut album_assets: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for (at, asset) in assets.iter().enumerate() {
-            asset_at.entry(asset.asset_id).or_insert(at);
-            if asset.in_timeline() {
-                timeline.push(asset.asset_id);
-            }
-            if !asset.in_trash {
-                album_assets
-                    .entry(asset.album_id)
-                    .or_default()
-                    .push(asset.asset_id);
-            }
-        }
-        let mut album_at = HashMap::with_capacity(albums.len());
-        for (at, album) in albums.iter().enumerate() {
-            album_at.entry(album.album_id).or_insert(at);
-        }
-        let mut stack_at = HashMap::with_capacity(stacks.len());
-        for (at, stack) in stacks.iter().enumerate() {
-            stack_at.entry(stack.stack_id).or_insert(at);
-        }
+        let index = Index::new(
+            assets.iter().map(AssetEntry::placed),
+            albums.iter().map(|album| album.album_id),
+            stacks.iter().map(|stack| stack.stack_id),
+        );
         Self {
             assets,
             albums,
             stacks,
             delegations: BTreeMap::new(),
             newer: BTreeSet::new(),
-            index: Box::new(Index {
-                asset_at,
-                album_at,
-                stack_at,
-                timeline,
-                album_assets,
-            }),
+            index: Box::new(index),
         }
     }
 
@@ -291,7 +240,7 @@ impl Catalogue {
     /// several albums. Every album still lists its own.
     #[must_use]
     pub fn with_timeline(mut self, kept: Vec<Uuid>) -> Self {
-        self.index.timeline = kept;
+        self.index.keep_timeline(kept);
         self
     }
 
@@ -338,43 +287,31 @@ impl Catalogue {
     /// The asset with `asset_id`, if the library has it.
     #[must_use]
     pub fn asset(&self, asset_id: Uuid) -> Option<&AssetEntry> {
-        self.index
-            .asset_at
-            .get(&asset_id)
-            .map(|&at| &self.assets[at])
+        self.index.asset_at(asset_id).map(|at| &self.assets[at])
     }
 
     /// The album with `album_id`, if the workspace holds its keys.
     #[must_use]
     pub fn album(&self, album_id: Uuid) -> Option<&AlbumEntry> {
-        self.index
-            .album_at
-            .get(&album_id)
-            .map(|&at| &self.albums[at])
+        self.index.album_at(album_id).map(|at| &self.albums[at])
     }
 
     /// The stack with `stack_id`, if any asset is placed in it.
     #[must_use]
     pub fn stack(&self, stack_id: Uuid) -> Option<&StackEntry> {
-        self.index
-            .stack_at
-            .get(&stack_id)
-            .map(|&at| &self.stacks[at])
+        self.index.stack_at(stack_id).map(|at| &self.stacks[at])
     }
 
     /// The timeline: every asset [`AssetEntry::in_timeline`] admits, newest first.
     #[must_use]
     pub fn timeline(&self) -> &[Uuid] {
-        &self.index.timeline
+        self.index.timeline()
     }
 
     /// An album's assets that are not in trash, newest first.
     #[must_use]
     pub fn album_assets(&self, album_id: Uuid) -> &[Uuid] {
-        self.index
-            .album_assets
-            .get(&album_id)
-            .map_or(&[], Vec::as_slice)
+        self.index.album_assets(album_id)
     }
 }
 
@@ -641,72 +578,26 @@ pub fn render_listing(listing: &Listing) -> String {
 #[tracing::instrument(level = "debug", skip_all)]
 pub fn collect(ws: &Workspace) -> Catalogue {
     let region = crate::info::region();
-    let mut assets: Vec<AssetEntry> = ws
-        .asset_ids()
-        .into_iter()
-        .filter_map(|asset_id| entry(ws, asset_id, &region))
+    // The order and the views are every client's; the details are the browser's own.
+    let shared = capsule_app::catalogue::Catalogue::read(ws);
+    let assets: Vec<AssetEntry> = shared
+        .entries()
+        .iter()
+        .filter_map(|listed| entry(ws, listed, &region))
         .collect();
-    // Newest first; an unparsable capture time sorts last; ties by id so the order is stable.
-    assets.sort_by(|a, b| {
-        b.captured
-            .cmp(&a.captured)
-            .then_with(|| a.asset_id.cmp(&b.asset_id))
-    });
-
-    // Kept in `Workspace::albums()` order (most recent visible asset first): the library owns it.
-    let albums: Vec<AlbumEntry> = ws
-        .albums()
-        .into_iter()
-        .map(|(album_id, name)| AlbumEntry {
-            album_id,
-            name,
-            labels: ws
-                .album_labels(&album_id)
-                .map(|labels| labels.into_iter().collect())
-                .map_err(|e| e.to_string()),
-        })
-        .collect();
-
-    // Stacks in the order their first member appears in the (newest-first) asset list, with
-    // the primary moved to the front.
-    let mut stacks: Vec<StackEntry> = Vec::new();
-    let mut stack_at: HashMap<Uuid, usize> = HashMap::new();
-    for asset in &assets {
-        let Some((stack_id, role)) = asset.stack else {
-            continue;
-        };
-        let member = (asset.asset_id, role);
-        match stack_at.get(&stack_id).map(|&at| &mut stacks[at]) {
-            Some(stack) if role == StackRole::Primary => stack.members.insert(0, member),
-            Some(stack) => stack.members.push(member),
-            None => {
-                stack_at.insert(stack_id, stacks.len());
-                stacks.push(StackEntry {
-                    stack_id,
-                    members: vec![member],
-                    labels: ws
-                        .stack_labels(stack_id)
-                        .map(|labels| labels.into_iter().collect())
-                        .map_err(|e| e.to_string()),
-                });
-            }
-        }
-    }
-
     tracing::debug!(
         target: "capsule_cli::tui",
         assets = assets.len(),
-        albums = albums.len(),
-        stacks = stacks.len(),
         "library catalogue collected"
     );
-    let catalogue = Catalogue::new(assets, albums, stacks).with_newer(ws.newer_assets().clone());
-    let photos = ws.one_per_photo(catalogue.timeline().iter().copied());
-    catalogue.with_timeline(photos)
+    Catalogue::new(assets, shared.albums().to_vec(), shared.stacks().to_vec())
+        .with_newer(shared.newer().clone())
+        .with_timeline(shared.timeline().to_vec())
 }
 
 /// One asset's entry, or `None` for an id the workspace does not manage.
-fn entry(ws: &Workspace, asset_id: Uuid, region: &str) -> Option<AssetEntry> {
+fn entry(ws: &Workspace, listed: &Entry, region: &str) -> Option<AssetEntry> {
+    let asset_id = listed.asset_id;
     // A name is a convenience of the pane: a catalog that cannot give one hides nothing else.
     let place = Languages::new::<&str>([])
         .ok()
@@ -728,15 +619,11 @@ fn entry(ws: &Workspace, asset_id: Uuid, region: &str) -> Option<AssetEntry> {
     Some(AssetEntry {
         asset_id,
         album_id: view.album_id,
-        captured: view
-            .capture_timestamp
-            .parse::<capsule_core::domain::CaptureTime>()
-            .ok()
-            .map(|time| time.order()),
-        ext: asset.ext.clone(),
+        captured: listed.captured,
+        ext: listed.ext.clone(),
         original: ws.original_path(&asset_id),
-        hidden: view.hidden,
-        in_trash: view.in_trash,
+        hidden: listed.hidden,
+        in_trash: listed.in_trash,
         stack: view.stack,
         rows: crate::info::rows(&view.info, region),
         history,

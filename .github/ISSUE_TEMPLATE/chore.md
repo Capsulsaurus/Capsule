@@ -15,6 +15,7 @@ assignees: ''
 
 - [ ] capsule-core
 - [ ] capsule-library
+- [ ] capsule-app
 - [ ] capsule-sdk
 - [ ] capsule-server
 - [ ] capsule-cli

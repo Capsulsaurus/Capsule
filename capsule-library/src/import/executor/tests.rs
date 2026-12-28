@@ -459,6 +459,7 @@ fn the_catalog_commits_per_batch_and_before_execute_returns() {
         },
         &CancellationToken::new(),
         2,
+        &mut (),
     )
     .unwrap();
 
@@ -478,6 +479,84 @@ fn the_catalog_commits_per_batch_and_before_execute_returns() {
         assert!(source.exists(), "the executor releases no Move source");
     }
     assert_eq!(summary.held_sources().len(), 3);
+}
+
+/// Rejects each asset of the library once, between candidates, and notes what it found.
+#[derive(Default)]
+struct RejectAsImported {
+    flagged: Vec<Uuid>,
+    /// Whether a catalog transaction was open, and the rows another connection saw, each time.
+    found: Vec<(bool, i64)>,
+    lib: PathBuf,
+}
+
+impl Interlude for RejectAsImported {
+    fn waiting(&mut self) -> bool {
+        true
+    }
+
+    fn serve(&mut self, ws: &mut Workspace) {
+        for id in ws.asset_ids() {
+            if !self.flagged.contains(&id) {
+                ws.set_cull(&id, CullFlag::Reject).unwrap();
+                self.flagged.push(id);
+            }
+        }
+        let seen = committed(&self.lib, "assets");
+        self.found.push((ws.db().in_transaction(), seen));
+    }
+}
+
+/// The owner of the workspace edits it during an import: between any two candidates, outside the
+/// catalog's transaction, and every file is still imported once.
+#[test]
+fn the_workspace_is_lent_out_between_candidates() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    for i in 0..4 {
+        let path = src.path().join(format!("photo_{i}.jpg"));
+        fs::write(&path, format!("lent out {i}").as_bytes()).unwrap();
+    }
+    let mut ws = signed_workspace(lib_dir.path());
+    let scan_result = scan(&[src.path().to_path_buf()]).unwrap();
+    let config = ImportConfig::default();
+    let plan_result = plan(&scan_result, ws.db(), &config).unwrap();
+    let mut interlude = RejectAsImported {
+        lib: lib_dir.path().to_path_buf(),
+        ..Default::default()
+    };
+
+    let summary = execute_beside(
+        &plan_result,
+        &mut ws,
+        &config,
+        &SourceMetadataIndex::empty(),
+        noop_event,
+        &CancellationToken::new(),
+        &mut interlude,
+    )
+    .unwrap();
+
+    assert_eq!(summary.imported_count(), 4);
+    assert_eq!(ws.asset_ids().len(), 4);
+    assert_eq!(
+        interlude.found,
+        [(false, 0), (false, 1), (false, 2), (false, 3)],
+        "what was imported so far is committed, and no transaction is open"
+    );
+    drop(ws);
+    let kdf = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let ws = Workspace::open(lib_dir.path(), b"passphrase", kdf).unwrap();
+    assert_eq!(ws.assets_by_cull(CullFlag::Reject), interlude.flagged);
+    assert_eq!(
+        interlude.flagged.len(),
+        3,
+        "the last one came after the last interlude"
+    );
 }
 
 /// **A failure inside a batch does not cost the batch its committed rows.** The stack write

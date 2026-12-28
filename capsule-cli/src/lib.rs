@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use capsule_app::open::{DEFAULT_ALBUM_NAME, OpenError, Opener};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
@@ -3718,32 +3719,33 @@ fn camera_command(command: CameraCommands) -> Result<()> {
     Ok(())
 }
 
-/// The name the default album gets when it is made.
-const DEFAULT_ALBUM_NAME: &str = "Imports";
+/// How the CLI opens a library.
+fn opener() -> Opener<'static> {
+    Opener {
+        client_id: CLIENT_ID,
+        client_version: env!("CARGO_PKG_VERSION"),
+        sync_store: get_sqlite_db_path(),
+    }
+}
 
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
-    let mut ws = open_as_it_is(library, passphrase)
-        .map_err(|e| failed(&e, format!("Failed to open signed workspace: {e}")))?;
-    let default_album = ws.default_album_id();
-    ws.ensure_album(default_album, DEFAULT_ALBUM_NAME)
-        .map_err(|e| failed(&e, format!("Failed to resolve the default album: {e}")))?;
-    Ok(ws)
+    opener().open(library, passphrase).map_err(|e| match &e {
+        OpenError::Library(cause) => {
+            failed(cause, format!("Failed to open signed workspace: {cause}"))
+        }
+        OpenError::DefaultAlbum(cause) => failed(
+            cause,
+            format!("Failed to resolve the default album: {cause}"),
+        ),
+    })
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
 fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    let mut ws = as_capsule_cli(Workspace::open(
-        library,
-        passphrase.as_bytes(),
-        DeviceTier::Normal.params(),
-    )?);
-    if let Some(store) = get_sqlite_db_path() {
-        ws.hold_newer(syncstore::newer_held(&store));
-    }
-    Ok(ws)
+    opener().open_as_it_is(library, passphrase)
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports

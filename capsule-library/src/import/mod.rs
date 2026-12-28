@@ -26,7 +26,7 @@ pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, foresee};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions};
-pub use executor::{execute, execute_with_source_metadata};
+pub use executor::{Interlude, execute, execute_beside, execute_with_source_metadata};
 pub use executor_cancellation::CancellationToken;
 pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
 pub use importers::takeout::TakeoutAdapter;

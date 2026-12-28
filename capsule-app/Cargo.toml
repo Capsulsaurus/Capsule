@@ -1,0 +1,37 @@
+[package]
+name = "capsule-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# What a client written in Rust does with an open library, without a screen: open it, list it,
+# choose a preview, and cull it. The CLI and the Linux app share it. No widget, terminal or
+# argument-parser crate belongs here.
+
+[dependencies]
+capsule-core = { path = "../capsule-core" }
+capsule-library = { path = "../capsule-library" }
+# The render ladder (`fetch::render_step`), which picks what a preview is made from. No network
+# call is made from this crate.
+capsule-sdk = { path = "../capsule-sdk" }
+# The stored ids of the CLI's sync store are base64 (`open::newer_held`).
+base64 = { workspace = true }
+# Where that store is. The CLI's pin: one crate decides the platform's directories.
+directories = "6.0"
+jiff = { workspace = true }
+# Reads that store without migrating it. The workspace pin, the one SQLite of every client.
+rusqlite = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+# A test library derives its wrap key at a token cost, which a shipping build refuses.
+capsule-core = { path = "../capsule-core", features = ["test-support"] }
+hex = { workspace = true }
+# PNG fixtures for the preview tests; no product code here names it.
+image = { workspace = true }
+tempfile = "3"
+uuid = { workspace = true, features = ["v7"] }

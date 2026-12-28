@@ -1,0 +1,24 @@
+//! What a client written in Rust does with a local library, without a screen.
+//!
+//! The CLI, its TUI and the Linux app answer to one behaviour, so it is written once, here:
+//!
+//! - [`open`]: unlock a library, without harm to what a newer version of Capsule wrote;
+//! - [`catalogue`]: what is in it, in the order a screen lists it, read a page at a time;
+//! - [`preview`]: which stored picture stands for a photo, and its pixels;
+//! - [`cull`]: flag a selection and sweep the rejects, in one call, as `capsule cull` does;
+//! - [`pass`]: the pass from picture to picture, as a value;
+//! - [`session`]: the one owner of an open library, writing in order on a thread of its own, while
+//!   an import runs too.
+//!
+//! Nothing here draws, prints or parses an argument. What is said to a person is the client's.
+//! The rules are in [Organization — Culling](https://docs/design/organization/#culling).
+
+pub mod catalogue;
+pub mod cull;
+pub mod open;
+pub mod pass;
+pub mod preview;
+pub mod session;
+
+#[cfg(test)]
+mod testing;

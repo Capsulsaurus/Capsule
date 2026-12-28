@@ -29,6 +29,7 @@
 //! resync an entry that was not served again has no position, and nothing says what is later than
 //! it. The server may be going through what came before it, so it is not `passed`.
 
+use capsule_app::open::stored_asset;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_library::lifecycle::VerifiedHead;
@@ -41,7 +42,6 @@ use super::{
     LocalDb, SyncStoreError, SyncedAssetRow, decode_id, encode_id, kind_label, prior_of,
     retention_of, verified_heads, wrapped_key_of,
 };
-use crate::peering_state::feed_asset_uuid;
 use crate::syncverify::{Claim, Hold, HoldState};
 
 /// An entry kept because it is not settled, as stored.
@@ -230,42 +230,8 @@ pub(super) fn settle(
     Ok(())
 }
 
-/// The assets the local store at `path` holds from a newer version of Capsule, for a library
-/// opened beside it to refuse their edits.
-///
-/// Read-only, and nothing is created or migrated: a library also opens where nothing ever synced,
-/// and before the store of an older build is brought up to date. A store that cannot be read names
-/// none, with a warning: the edit then forks the asset, which loses nothing.
-#[must_use]
-pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
-    let read = || -> rusqlite::Result<Vec<String>> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let marked = conn
-            .prepare("SELECT 1 FROM pragma_table_info('synced_held') WHERE name = 'newer'")?
-            .exists([])?;
-        let sql = if marked {
-            "SELECT DISTINCT asset_id FROM synced_held WHERE newer = 1"
-        } else {
-            // Schema 4 kept one entry of an asset, and its reason was the mark.
-            "SELECT asset_id FROM synced_held WHERE reason = 'newer_version'"
-        };
-        conn.prepare(sql)?
-            .query_map([], |row| row.get(0))?
-            .collect()
-    };
-    if !path.is_file() {
-        return Vec::new();
-    }
-    match read() {
-        Ok(ids) => asset_uuids(&ids),
-        Err(error) => {
-            tracing::warn!(%error, "sync: which assets a newer version wrote is unknown");
-            Vec::new()
-        }
-    }
-}
-
-/// The same of the open store `db`, for a library that is open while a sync changes what is held.
+/// What [`newer_held`](capsule_app::open::newer_held) reads, of the open store `db`: for a library
+/// that is open while a sync changes what is held.
 ///
 /// # Errors
 ///
@@ -278,14 +244,7 @@ pub(crate) async fn newer_assets(db: &LocalDb) -> Result<Vec<uuid::Uuid>, SyncSt
                 .collect()
         })
         .await?;
-    Ok(asset_uuids(&ids))
-}
-
-/// The assets the stored `ids` name, without one that is no UUID: no library holds that.
-fn asset_uuids(ids: &[String]) -> Vec<uuid::Uuid> {
-    ids.iter()
-        .filter_map(|id| feed_asset_uuid(&decode_id(id).ok()?))
-        .collect()
+    Ok(ids.iter().filter_map(|id| stored_asset(id)).collect())
 }
 
 /// An entry to judge again.

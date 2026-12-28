@@ -23,10 +23,8 @@ pub(crate) fn get_data_dir() -> Option<PathBuf> {
     get_project_dirs().map(|proj_dirs| proj_dirs.data_dir().to_path_buf())
 }
 
-/// Returns SQlite database file path for the Capsule CLI.
-pub(crate) fn get_sqlite_db_path() -> Option<PathBuf> {
-    get_data_dir().map(|dir| dir.join("capsule.sqlite"))
-}
+/// The sync store, which every client on this device opens a library beside.
+pub(crate) use capsule_app::open::sync_store_path as get_sqlite_db_path;
 
 /// Returns the sync directory for the Capsule CLI.
 #[allow(dead_code)]
