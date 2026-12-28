@@ -567,6 +567,14 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
 /// bound on a hostile file, which [`MAX_DECODE_PIXELS`] is.
 const DECODE_BYTES_PER_PIXEL: u64 = 16;
 
+/// What is left of that once a frame is decoded: its RGBA.
+const FRAME_BYTES_PER_PIXEL: u64 = 4;
+
+/// What the placeholder takes for each pixel beside the frame. Its encoder keeps ten `f64` channels
+/// of the whole frame at once, far more than any codec here.
+/// [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972) is to end that.
+const PLACEHOLDER_BYTES_PER_PIXEL: u64 = 80;
+
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
 pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
@@ -687,6 +695,17 @@ impl ReadSource {
             src,
             exif: &exif,
         });
+        let mut taken = decoding;
+        if let (Some(allowance), Ok(frame)) = (allowance, &decoded.decoded) {
+            let pixels = u64::from(frame.width()) * u64::from(frame.height());
+            let freed = decoding.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
+            allowance.give_back(freed);
+            let placeholder = pixels * PLACEHOLDER_BYTES_PER_PIXEL;
+            if !allowance.take(placeholder) {
+                return Ok(None);
+            }
+            taken = decoding - freed + placeholder;
+        }
         // Encoded now when read ahead, because the frame is large and has to go. Where the import
         // waits for this very file, the picture shows first.
         let derived = ahead.map(|(_, previews)| decoded.derive(previews));
@@ -695,7 +714,8 @@ impl ReadSource {
             .map(|frame| provisional_of(frame, derived.as_ref()).map_err(|e| e.to_string()));
         let still = derived.map_or_else(|| Still::Decoded(decoded), Still::Derived);
         if let Some(allowance) = allowance {
-            allowance.give_back(decoding);
+            // The frame is gone, and with it all but the file's own bytes.
+            allowance.give_back(taken);
         }
         Ok(Some(Self {
             file,
