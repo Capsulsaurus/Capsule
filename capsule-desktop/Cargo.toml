@@ -24,6 +24,10 @@ required-features = ["gtk"]
 name = "smoke"
 required-features = ["gtk"]
 
+[[test]]
+name = "linkage"
+required-features = ["gtk"]
+
 [dependencies]
 capsule-app = { path = "../capsule-app" }
 capsule-core = { path = "../capsule-core" }
