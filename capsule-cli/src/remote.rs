@@ -112,21 +112,32 @@ impl RemoteConfig {
     /// separate listeners. A real server serves both from one port, so the defaults could
     /// never reach it and every CLI invocation needed two environment variables set by hand.
     pub fn from_env() -> Self {
-        let base = std::env::var("CAPSULE_ENDPOINT")
-            .unwrap_or_else(|_| DEFAULT_ENDPOINT.to_string())
-            .trim_end_matches('/')
-            .to_string();
+        let base =
+            std::env::var("CAPSULE_ENDPOINT").unwrap_or_else(|_| DEFAULT_ENDPOINT.to_string());
+        let whole = Self::for_server(&base);
         Self {
-            auth_endpoint: std::env::var("CAPSULE_AUTH_ENDPOINT")
-                .unwrap_or_else(|_| Self::auth_endpoint_for(&base)),
+            auth_endpoint: std::env::var("CAPSULE_AUTH_ENDPOINT").unwrap_or(whole.auth_endpoint),
             // The gRPC service mounts at the server root: tonic discards any path on the
             // endpoint URI (`AddOrigin` keeps scheme + authority only), so a prefixed sync
             // URL is silently unreachable. Pass the bare origin.
             upload_endpoint: std::env::var("CAPSULE_UPLOAD_ENDPOINT")
-                .unwrap_or_else(|_| Self::upload_endpoint_for(&base)),
+                .unwrap_or(whole.upload_endpoint),
             albums_endpoint: std::env::var("CAPSULE_ALBUMS_ENDPOINT")
-                .unwrap_or_else(|_| Self::albums_endpoint_for(&base)),
-            sync_endpoint: std::env::var("CAPSULE_SYNC_ENDPOINT").unwrap_or(base),
+                .unwrap_or(whole.albums_endpoint),
+            sync_endpoint: std::env::var("CAPSULE_SYNC_ENDPOINT").unwrap_or(whole.sync_endpoint),
+        }
+    }
+
+    /// Every surface of the one server at `origin`, whatever the environment says: for a client
+    /// that asks the person for the address.
+    #[must_use]
+    pub fn for_server(origin: &str) -> Self {
+        let base = origin.trim_end_matches('/');
+        Self {
+            auth_endpoint: Self::auth_endpoint_for(base),
+            sync_endpoint: base.to_owned(),
+            upload_endpoint: Self::upload_endpoint_for(base),
+            albums_endpoint: Self::albums_endpoint_for(base),
         }
     }
 
@@ -1326,20 +1337,89 @@ pub async fn auth_escrow(
     confirm: impl FnOnce(&MintedSecret) -> bool,
 ) -> Result<EscrowSetup, RemoteError> {
     let session = resume_session(remote, store).await?;
-    let outcome = escrow_with(remote, session.clone(), workspace, replace, tier, confirm).await;
+    let outcome = async {
+        let ready = ready_for_escrow(remote, session.clone(), workspace, replace).await?;
+        let secret = MintedSecret::generate();
+        if !confirm(&secret) {
+            tracing::warn!(
+                user_id = %ready.user_id,
+                "escrow: the recovery secret was not typed back; no escrow stored"
+            );
+            return Err(RemoteError::RecoverySecretNotConfirmed);
+        }
+        store_escrow(ready, workspace, tier, &secret).await
+    }
+    .await;
     checkpoint(store, &session).await;
     outcome
 }
 
-/// The escrow setup itself, over a session somebody else is responsible for persisting.
-async fn escrow_with(
+/// [`auth_escrow`] up to where it shows the secret, for a client that shows it on a screen and
+/// must not hold the library while the person writes it down: steps 1 to 4, without `replace`.
+/// Answers with the account's id. [`auth_escrow_confirmed`] does the rest.
+///
+/// This device is in the account's directory afterwards, so the server no longer deletes the
+/// account for having published nothing.
+///
+/// # Errors
+///
+/// Those of [`auth_escrow`].
+#[instrument(skip_all, fields(library_user = %workspace.user_id()))]
+pub async fn auth_escrow_begin(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &mut Workspace,
+) -> Result<Uuid, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let ready = ready_for_escrow(remote, session.clone(), workspace, Replace::No).await;
+    checkpoint(store, &session).await;
+    Ok(ready?.user_id)
+}
+
+/// [`auth_escrow`] with a `secret` that the person was shown and typed back already. The steps
+/// before it are made again: they find what [`auth_escrow_begin`] did, and change nothing.
+///
+/// # Errors
+///
+/// Those of [`auth_escrow`]. The server wants a recent credential
+/// (`error.auth.credential_stale`), and writing a secret down can take longer than it allows: sign
+/// in again and repeat the call with the same secret.
+#[instrument(skip_all, fields(library_user = %workspace.user_id()))]
+pub async fn auth_escrow_confirmed(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &mut Workspace,
+    tier: DeviceTier,
+    secret: &MintedSecret,
+) -> Result<EscrowSetup, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = async {
+        let ready = ready_for_escrow(remote, session.clone(), workspace, Replace::No).await?;
+        store_escrow(ready, workspace, tier, secret).await
+    }
+    .await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+/// An account that takes an escrow of the library, and what storing one needs.
+struct EscrowReady {
+    user_id: Uuid,
+    directory: DirectoryClient,
+    recovery: RecoveryClient,
+    /// The generation of the escrow in force.
+    generation: Option<u64>,
+    /// The recovery key in force, when its secret was given.
+    current: Option<HybridSigningKey>,
+}
+
+/// Steps 1 to 4 of [`auth_escrow`], over a session somebody else is responsible for persisting.
+async fn ready_for_escrow(
     remote: &RemoteConfig,
     session: Session,
     workspace: &mut Workspace,
     replace: Replace<'_>,
-    tier: DeviceTier,
-    confirm: impl FnOnce(&MintedSecret) -> bool,
-) -> Result<EscrowSetup, RemoteError> {
+) -> Result<EscrowReady, RemoteError> {
     let api_root = &remote.sync_endpoint;
     let user_id = account_id(api_root, session.clone()).await?;
     let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
@@ -1376,15 +1456,30 @@ async fn escrow_with(
         }
         _ => None,
     };
+    Ok(EscrowReady {
+        user_id,
+        directory,
+        recovery,
+        generation: standing.map(|standing| standing.current.seen.generation),
+        current,
+    })
+}
 
-    let secret = MintedSecret::generate();
-    if !confirm(&secret) {
-        tracing::warn!(%user_id, "escrow: the recovery secret was not typed back; no escrow stored");
-        return Err(RemoteError::RecoverySecretNotConfirmed);
-    }
-
-    let at = standing.map(|standing| standing.current.seen.generation);
-    let generation = workspace.next_escrow_generation(at)?;
+/// Step 6 of [`auth_escrow`], with the `secret` the person confirmed.
+async fn store_escrow(
+    ready: EscrowReady,
+    workspace: &mut Workspace,
+    tier: DeviceTier,
+    secret: &MintedSecret,
+) -> Result<EscrowSetup, RemoteError> {
+    let EscrowReady {
+        user_id,
+        directory,
+        recovery,
+        generation,
+        current,
+    } = ready;
+    let generation = workspace.next_escrow_generation(generation)?;
     let escrow = workspace.sign_root_escrow(
         secret.as_bytes(),
         tier.params(),

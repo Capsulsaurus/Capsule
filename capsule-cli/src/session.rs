@@ -20,6 +20,8 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::utils::directories::get_config_dir;
+
 /// Everything the session store can fail with.
 #[derive(Debug, Error)]
 pub enum SessionError {
@@ -150,6 +152,13 @@ impl SessionStore {
             source,
         }
     }
+}
+
+/// Where a client that keeps a session for each library, and not one for the machine, puts them. It
+/// is a folder of the CLI's configuration, whose own session a sign-in there does not touch.
+#[must_use]
+pub fn library_accounts_dir() -> Option<PathBuf> {
+    get_config_dir().map(|config| config.join("accounts"))
 }
 
 /// Write `bytes` to `path`, forcing `0600` on Unix so tokens are never world- or
