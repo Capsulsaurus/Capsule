@@ -2,8 +2,8 @@
 //! rejected, each by the real binary and without a terminal.
 
 use capsule_e2e::fixtures::synthetic_jpeg;
+use capsule_e2e::proxy::{Fault, Loss, Proxy};
 
-use super::proxy::{Fault, Loss, Proxy};
 use super::*;
 
 /// A file sent through a link by somebody with no account is listed under the name its sender
