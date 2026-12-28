@@ -726,13 +726,15 @@ fn a_device_that_hears_of_a_delete_signs_none_for_the_files() {
             } else {
                 pair.a.restore(&photo).unwrap();
             }
-            for asset in order {
-                pull(&mut pair, asset);
-            }
+            let head = |ws: &Workspace, id: &Uuid| ws.asset(id).unwrap().chain.head();
+            let before = head(&pair.b, &order[1]);
+            pull(&mut pair, order[0]);
+            assert_eq!(head(&pair.b, &order[1]), before, "nothing is signed here");
+            pull(&mut pair, order[1]);
             for asset in order {
                 assert_eq!(pair.b.is_trashed(&asset), trashed, "{photo_first}");
-                let head = |ws: &Workspace| ws.asset(&asset).unwrap().chain.head();
-                assert_eq!(head(&pair.b), head(&pair.a), "{photo_first} {trashed}");
+                let heads = (head(&pair.b, &asset), head(&pair.a, &asset));
+                assert_eq!(heads.0, heads.1, "{photo_first} {trashed}");
             }
         }
     }
