@@ -273,7 +273,7 @@ fn a_guests_avif_reaches_no_platform_decoder() {
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     let avif = files(&ws, id)
         .into_iter()
-        .find_map(|(name, bytes)| name.ends_with(".avif").then_some(bytes))
+        .find_map(|(name, bytes)| name.contains(".thumbnail.avif").then_some(bytes))
         .expect("every build makes AVIF");
     let work = |bytes: &[u8], ext: &str, from_guest| {
         let original = dir.path().join(format!("original.{ext}"));
