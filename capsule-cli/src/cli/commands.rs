@@ -1077,7 +1077,7 @@ pub(crate) enum LibraryCommands {
     /// An import makes each photo's thumbnail and leaves its preview to this command. It also makes
     /// what an older version could not, such as those of a photo in a format it did not read. What
     /// exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from
-    /// there. Exits non-zero when a photo could not be done.
+    /// there. Exits non-zero when a photo could not be done, or not in full.
     Previews {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
