@@ -1,5 +1,4 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
 
 use super::*;
 
@@ -11,9 +10,13 @@ const PLENTY: Limits = Limits {
 #[test]
 fn results_come_in_the_order_of_the_jobs() {
     let jobs: Vec<u64> = (0..50).collect();
-    // The first jobs are the slowest, so an unordered queue would give the last ones first.
+    let others = AtomicUsize::new(0);
+    // The first job ends after three others, so an unordered queue would give those first.
     let work = |job: &u64, _: &dyn Allowance| {
-        thread::sleep(Duration::from_micros((50 - job) * 40));
+        while *job == 0 && others.load(Ordering::SeqCst) < 3 {
+            thread::yield_now();
+        }
+        others.fetch_add(1, Ordering::SeqCst);
         job * 2
     };
     let taken: Vec<_> = ahead(&jobs, PLENTY, work, |mut results| {
@@ -42,7 +45,7 @@ fn memory_stays_within_the_allowance_and_one_job_more() {
                 in_use.fetch_add(*bytes, Ordering::SeqCst) + bytes,
                 Ordering::SeqCst,
             );
-            thread::sleep(Duration::from_micros(200));
+            thread::yield_now();
             in_use.fetch_sub(bytes / 2, Ordering::SeqCst);
             allowance.give_back(bytes / 2);
         },
@@ -73,11 +76,14 @@ fn only_a_window_of_jobs_is_begun() {
         },
         |mut results| {
             results.take(0);
-            thread::sleep(Duration::from_millis(50));
+            // The one in turn and the three after it.
+            while begun.load(Ordering::SeqCst) < 5 {
+                thread::yield_now();
+            }
         },
     );
     let begun = begun.load(Ordering::SeqCst);
-    assert!(begun <= 5, "{begun} begun with two threads and one used");
+    assert_eq!(begun, 5, "with two threads and one result used");
 }
 
 /// A job nobody asks for gives its share back, and a panic costs its own job alone.
