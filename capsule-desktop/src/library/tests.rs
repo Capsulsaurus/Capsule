@@ -108,6 +108,12 @@ fn a_library_that_lost_its_account_file_is_not_given_a_new_one() {
         assert_eq!(refused, Refusal::KeysMissing);
     }
     assert_eq!(fs::read(state.join("albums.cbor")).unwrap(), albums);
+
+    // Any one thing an account made is enough to tell, and with none the library is unused.
+    fs::rename(state.join("albums.cbor"), state.join("directory.cbor")).unwrap();
+    assert_eq!(next_step(&path, Intent::Open), Err(Refusal::KeysMissing));
+    fs::remove_file(state.join("directory.cbor")).unwrap();
+    assert_eq!(next_step(&path, Intent::Open), Ok(Step::Protect));
 }
 
 #[test]
@@ -152,6 +158,10 @@ fn every_error_of_the_library_that_a_user_can_act_on_has_its_own_refusal() {
         let error = OpenError::Library(LifecycleError::Library(error));
         assert_eq!(Refusal::from(error), Refusal::Newer);
     }
+
+    let missing = LifecycleError::AccountFileMissing(PathBuf::from("account.cbor"));
+    let missing = Refusal::from(OpenError::Library(missing));
+    assert_eq!(missing, Refusal::KeysMissing);
 
     // An older layout is not a newer one, and a failure after the unlock is not the passphrase.
     let older = LibraryError::VersionMismatch {

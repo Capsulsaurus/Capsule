@@ -309,9 +309,11 @@ enum Opened {
 
 impl Opened {
     fn open(root: &Path, passphrase_stdin: bool) -> Result<Self> {
-        let failed_to_open =
-            |e: &LifecycleError| failed(e, format!("Failed to open the library: {e}"));
-        if !root.join(".library").join("account.cbor").exists() {
+        let failed_to_open = |e: &LifecycleError| {
+            let why = crate::describe_open_error(e);
+            failed(e, format!("Failed to open the library: {why}"))
+        };
+        if !Workspace::has_account(root).map_err(|e| failed_to_open(&e))? {
             let library = open_library(root).map_err(|e| failed_to_open(&e.into()))?;
             tracing::debug!("import dry run: the library has no account yet; none is made");
             return Ok(Self::New(Box::new(library)));
