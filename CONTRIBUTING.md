@@ -37,6 +37,7 @@ CI also runs jobs that need a network, containers or a long build. Run the one y
 mise run deny-check           # advisories, bans and sources of the Rust graph
 mise run test-rust-containers # the PostgreSQL tier, and Dex for single sign-on
 mise run check-targets        # the FFI for every cross target
+mise run lint-check-desktop   # the Linux app, with doc-check-, build- and test-desktop; needs GTK 4
 mise run test-image           # the server's container image
 mise run lint-check-deploy    # the Kubernetes and Quadlet examples
 ```
