@@ -663,14 +663,15 @@ impl Workspace {
         // never reaches here, because it is a deferral and the rest ship. So this is the asset with
         // no derivative at all, reported as `DecodeFailed`, "a supported path produced no derivative
         // and somebody should look at it", and the run summary counts it.
-        let signed = encoded.and_then(|encoded| {
-            let sealing = Sealing {
-                amk,
-                original: original.into(),
-                spent,
-            };
-            self.sign_encoded(encoded, asset_id, album_id, sealing, existing)
-        });
+        let sealing = Sealing {
+            amk,
+            original: original.into(),
+            spent,
+        };
+        let signed = match encoded {
+            Ok(encoded) => self.sign_encoded(encoded, asset_id, album_id, sealing, existing)?,
+            Err(error) => Err(error),
+        };
         let (derivatives, deferred_formats, status) = match signed {
             Ok(made) => (
                 made.generated,
@@ -716,8 +717,11 @@ impl Workspace {
     }
 
     /// Seal and sign `encoded` as derivatives of `asset_id` at its album's current epoch, after what
-    /// `existing` holds. [`MediaError::Sign`] is the workspace's fault, and any other error is this
-    /// still's.
+    /// `existing` holds. The inner error is the codec's or the signer's.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::AlbumReadOnly`] when this device holds no write key of the album.
     fn sign_encoded(
         &self,
         encoded: EncodedStill,
@@ -725,16 +729,13 @@ impl Workspace {
         album_id: Uuid,
         sealing: Sealing<'_>,
         existing: ExistingDerivatives,
-    ) -> std::result::Result<StillDerivatives, MediaError> {
+    ) -> Result<std::result::Result<StillDerivatives, MediaError>> {
         let Sealing {
             amk,
             original,
             mut spent,
         } = sealing;
-        let refused = |error: LifecycleError| MediaError::Sign {
-            detail: error.to_string(),
-        };
-        let album = self.album(&album_id).map_err(refused)?;
+        let album = self.album(&album_id)?;
         let ExistingDerivatives { heads, sealed } = existing;
         for (epoch, commitment) in sealed {
             spent.add(epoch, commitment);
@@ -748,7 +749,7 @@ impl Workspace {
             generated_by_client: self.client_version.clone(),
             generated_at: super::now_rfc3339(),
             device_signer: self.device_signer.as_ref(),
-            write_tier_signer: album.write_tier_signer().map_err(refused)?,
+            write_tier_signer: album.write_tier_signer()?,
             sealer: &AlbumSealer {
                 amk,
                 asset_id,
@@ -760,7 +761,9 @@ impl Workspace {
             // anything, so it signs what the original's own manifest signs.
             original,
         };
-        guarded("derivatives", || sign_still_derivatives(encoded, &ctx))
+        Ok(guarded("derivatives", || {
+            sign_still_derivatives(encoded, &ctx)
+        }))
     }
 
     /// Write the generated derivative bytes plus their signed manifest bundle under the asset's

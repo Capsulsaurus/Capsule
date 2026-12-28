@@ -336,7 +336,7 @@ impl Workspace {
         let mut manifests = stored_manifests(&dir, asset_id);
         let existing = ExistingDerivatives::of(&manifests);
         let made = self
-            .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)
+            .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?
             .map_err(|error: MediaError| {
                 LifecycleError::Io(format!("signing a derivative of {asset_id}: {error}"))
             })?;
