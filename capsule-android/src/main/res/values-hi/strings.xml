@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">स्लाइडशो रोकें</string>
     <string name="app_viewer_play">चलाएँ</string>
     <string name="app_viewer_play_slideshow">स्लाइडशो चलाएँ</string>
+    <string name="app_viewer_player_failed">वीडियो खोला नहीं जा सका: %s</string>
+    <string name="app_viewer_player_from_guest">यह वीडियो एक अपलोड लिंक से आया है। Capsule किसी अजनबी की फ़ाइल को दूसरे ऐप में नहीं खोलता।</string>
+    <string name="app_viewer_player_none">इस वीडियो के लिए कोई ऐप नहीं है। वीडियो प्लेयर इंस्टॉल करें और फिर से कोशिश करें।</string>
+    <string name="app_viewer_player_open">वीडियो प्लेयर में खोलें</string>
+    <string name="app_viewer_player_opening">वीडियो प्लेयर में खोला जा रहा है…</string>
     <string name="app_viewer_previous_photo">पिछली फ़ोटो</string>
     <string name="app_viewer_sample_description">क्षेत्र बनाने के लिए एक नमूना फ़ोटो</string>
     <string name="app_viewer_sample_title">नमूना फ़ोटो</string>

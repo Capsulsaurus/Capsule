@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">Pause Slideshow</string>
     <string name="app_viewer_play">Play</string>
     <string name="app_viewer_play_slideshow">Play Slideshow</string>
+    <string name="app_viewer_player_failed">The video couldn\'t be opened: %s</string>
+    <string name="app_viewer_player_from_guest">This video came through an upload link. Capsule doesn\'t open a stranger\'s file in another app.</string>
+    <string name="app_viewer_player_none">There\'s no app for this video. Install a video player and try again.</string>
+    <string name="app_viewer_player_open">Open in Video Player</string>
+    <string name="app_viewer_player_opening">Opening in the video player…</string>
     <string name="app_viewer_previous_photo">Previous Photo</string>
     <string name="app_viewer_sample_description">A stand-in photo for drawing regions</string>
     <string name="app_viewer_sample_title">Sample Photo</string>

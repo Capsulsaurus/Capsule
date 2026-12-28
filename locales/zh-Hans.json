@@ -9399,6 +9399,31 @@
     "origin": "machine",
     "source": "47369692f6c2d4bb"
   },
+  "app.viewer.player.failed": {
+    "message": "无法打开视频：{detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "此视频来自上传链接。Capsule 不会用其他 App 打开陌生人的文件。",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "没有可打开此视频的 App。请安装视频播放器后重试。",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "在视频播放器中打开",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "正在视频播放器中打开…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
+  },
   "app.viewer.previous_photo": {
     "message": "上一张照片",
     "origin": "machine",

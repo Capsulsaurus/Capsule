@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">暂停幻灯片放映</string>
     <string name="app_viewer_play">播放</string>
     <string name="app_viewer_play_slideshow">播放幻灯片</string>
+    <string name="app_viewer_player_failed">无法打开视频：%s</string>
+    <string name="app_viewer_player_from_guest">此视频来自上传链接。Capsule 不会用其他 App 打开陌生人的文件。</string>
+    <string name="app_viewer_player_none">没有可打开此视频的 App。请安装视频播放器后重试。</string>
+    <string name="app_viewer_player_open">在视频播放器中打开</string>
+    <string name="app_viewer_player_opening">正在视频播放器中打开…</string>
     <string name="app_viewer_previous_photo">上一张照片</string>
     <string name="app_viewer_sample_description">用于绘制区域的示例照片</string>
     <string name="app_viewer_sample_title">示例照片</string>
