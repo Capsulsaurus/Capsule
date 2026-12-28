@@ -13,6 +13,7 @@
 //! file at most.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -389,18 +390,34 @@ fn start_planning(
         ..DefaultAlbumContext::default()
     });
     let index = ws.index_reader().map_err(|error| error.to_string())?;
-    let (planner, token) = (planner.clone(), token.clone());
     tracing::info!(sources = sources.len(), "session: import planning");
-    let read = move || {
-        let planned = scan_paths(&sources)
+    plan_apart(token, planner, move || {
+        scan_paths(&sources)
             .map_err(|error| error.to_string())
             .and_then(|scan| plan(&scan, &index, &config).map_err(|error| error.to_string()))
-            .map(|plan| Planned { plan, config });
+            .map(|plan| Planned { plan, config })
+    })
+}
+
+/// Run `read` on a thread of its own and send the session what it gives. A crash of it is sent as an
+/// error: without an answer the import would count as running for as long as the session lives.
+fn plan_apart(
+    token: &CancellationToken,
+    planner: &Sender<Job>,
+    read: impl FnOnce() -> Result<Planned, String> + Send + 'static,
+) -> Result<(), String> {
+    let (planner, token) = (planner.clone(), token.clone());
+    let work = move || {
+        // Nothing `read` had is used after a crash.
+        let planned = catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
+            tracing::error!("session: the planning of an import crashed");
+            Err("the planning of the import crashed".to_owned())
+        });
         // The session may be over.
         let _ = planner.send(Job::Planned(planned, token));
     };
     let thread = thread::Builder::new().name("capsule-import-plan".to_owned());
-    thread.spawn(read).map_err(|error| error.to_string())?;
+    thread.spawn(work).map_err(|error| error.to_string())?;
     Ok(())
 }
 

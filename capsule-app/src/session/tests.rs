@@ -666,3 +666,23 @@ fn a_file_that_is_not_there_is_told_and_does_not_stop_the_session() {
         assert!(!cancelled);
     }
 }
+
+/// Without an end of it, no import could start again in this session.
+#[test]
+fn an_import_whose_planning_crashes_is_over_and_the_next_may_start() {
+    let scratch = Scratch::new();
+    let desk = Desk::new(scratch.create());
+    let token = CancellationToken::new();
+    *lock(&desk.session.running) = Some(token.clone());
+    plan_apart(&token, &desk.session.jobs, || panic!("a file that crashes")).unwrap();
+    let Event::ImportFinished { outcome, cancelled } = desk.next() else {
+        panic!("no end of the import");
+    };
+    assert!(outcome.is_err() && !cancelled);
+    let new = folder(&scratch, 1);
+    desk.session.import(import_of(&new)).unwrap();
+    let Event::ImportFinished { outcome, .. } = desk.next() else {
+        panic!("no end of the import");
+    };
+    assert_eq!(outcome.unwrap().imported_count(), 1);
+}
