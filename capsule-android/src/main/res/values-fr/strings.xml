@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">Connecter un serveur</string>
     <string name="app_onboarding_step_sign_in">Connexion</string>
     <string name="app_onboarding_step_welcome">Bienvenue</string>
+    <string name="app_open_library_choose_create">Choisir un dossier vide pour la nouvelle photothèque</string>
+    <string name="app_open_library_choose_open">Choisir une photothèque</string>
+    <string name="app_open_library_close">Fermer la photothèque</string>
+    <string name="app_open_library_create">Créer une photothèque…</string>
+    <string name="app_open_library_new_action">Créer</string>
+    <string name="app_open_library_new_description">Choisissez une phrase secrète pour « %s ».</string>
+    <string name="app_open_library_new_mismatch">Les deux phrases secrètes sont différentes.</string>
+    <string name="app_open_library_new_title">Nouvelle photothèque</string>
+    <string name="app_open_library_new_warning">Conservez-la en lieu sûr. Personne ne peut la réinitialiser et, sans elle, Capsule ne peut pas ouvrir cette photothèque.</string>
+    <string name="app_open_library_open">Ouvrir une photothèque…</string>
+    <string name="app_open_library_passphrase_field">Phrase secrète</string>
+    <string name="app_open_library_passphrase_repeat">Répéter la phrase secrète</string>
+    <string name="app_open_library_refused_in_use">Un autre programme utilise cette photothèque (processus %1$s sur %2$s). Fermez-la dans ce programme, puis réessayez.</string>
+    <string name="app_open_library_refused_keys_missing">Le fichier qui contient les clés de cette photothèque (.library/account.cbor) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez.</string>
+    <string name="app_open_library_refused_network">Ce dossier se trouve sur un lecteur réseau (%s). Créez la photothèque sur un disque de cet ordinateur. Vous pourrez quand même importer des photos depuis le lecteur réseau.</string>
+    <string name="app_open_library_refused_newer">Une version plus récente de Capsule a modifié cette photothèque. Mettez Capsule à jour pour l\'ouvrir.</string>
+    <string name="app_open_library_refused_no_library">Ce dossier ne contient aucune photothèque Capsule.</string>
+    <string name="app_open_library_refused_not_empty">Ce dossier n\'est pas vide. Choisissez un dossier vide pour une nouvelle photothèque.</string>
+    <string name="app_open_library_refused_other">Impossible d\'ouvrir la photothèque : %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Cette phrase secrète n\'ouvre pas cette photothèque.</string>
+    <string name="app_open_library_unlock_action">Déverrouiller</string>
+    <string name="app_open_library_unlock_description">Saisissez la phrase secrète de « %s ».</string>
+    <string name="app_open_library_unlock_title">Déverrouiller la photothèque</string>
+    <string name="app_open_library_welcome_description">Ouvrez la photothèque de cet ordinateur ou créez-en une.</string>
+    <string name="app_open_library_working">Ouverture de la photothèque…</string>
     <string name="app_passkey_done_authenticator">Stockée dans</string>
     <string name="app_passkey_done_created">Ajoutée le</string>
     <string name="app_passkey_done_description">Vous pouvez désormais vous connecter avec cette clé d\'accès au lieu de votre mot de passe.</string>
@@ -2329,6 +2354,10 @@
         <item quantity="one">Placer %d photo rejetée dans la corbeille ?</item>
         <item quantity="many">Placer %d de photos rejetées dans la corbeille ?</item>
         <item quantity="other">Placer %d photos rejetées dans la corbeille ?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d photo ou vidéo</item>
+        <item quantity="other">%d photos et vidéos</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d photo à cet endroit</item>

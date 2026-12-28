@@ -2663,6 +2663,110 @@
     "message": "Welcome",
     "context": "First-run step: choose between using Capsule locally or connecting a server."
   },
+  "app.open_library.choose.create": {
+    "message": "Choose an Empty Folder for the New Library",
+    "context": "Title of the folder chooser after Create Library in the Linux app."
+  },
+  "app.open_library.choose.open": {
+    "message": "Choose a Library",
+    "context": "Title of the folder chooser after Open Library in the Linux app."
+  },
+  "app.open_library.close": {
+    "message": "Close Library",
+    "context": "Button (verb) on the Linux app's screen of an open library. It goes back to the first screen."
+  },
+  "app.open_library.create": {
+    "message": "Create Library…",
+    "context": "Button (verb) on the Linux app's first screen: choose the folder for a new library. The ellipsis says that a folder chooser follows."
+  },
+  "app.open_library.new.action": {
+    "message": "Create",
+    "context": "Button (verb) that makes the new library with the passphrase that was typed."
+  },
+  "app.open_library.new.description": {
+    "message": "Choose a passphrase for “{name}”.",
+    "context": "Above the passphrase fields of a new library. {name} is the name of the library's folder."
+  },
+  "app.open_library.new.mismatch": {
+    "message": "The two passphrases are different.",
+    "context": "Shown when the repeated passphrase of a new library does not match the first."
+  },
+  "app.open_library.new.title": {
+    "message": "New Library",
+    "context": "Title of the Linux app's screen where a new library gets its passphrase."
+  },
+  "app.open_library.new.warning": {
+    "message": "Keep it somewhere safe. Nobody can reset it, and Capsule can't open this library without it.",
+    "context": "Warning below the sentence that asks for a new library's passphrase. It means the passphrase."
+  },
+  "app.open_library.open": {
+    "message": "Open Library…",
+    "context": "Button (verb) on the Linux app's first screen: choose the folder of an existing library. The ellipsis says that a folder chooser follows."
+  },
+  "app.open_library.passphrase.field": {
+    "message": "Passphrase",
+    "context": "Field for the library's passphrase, when a library is opened or created in the Linux app."
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "Repeat Passphrase",
+    "context": "Second field (verb phrase) when a new library's passphrase is chosen, to catch a typing mistake."
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, one {# photo or video} other {# photos and videos}}",
+    "context": "Below the name of an open library in the Linux app. {count} is how many photos and videos it has together."
+  },
+  "app.open_library.refused.in_use": {
+    "message": "Another program has this library open (process {pid} on {host}). Close it there, then try again.",
+    "context": "Error when a library is open already. {pid} is the number of the other program's process, and {host} the name of its computer."
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "The file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.",
+    "context": "Error when the key file of a library is gone. .library/account.cbor is the file's path and stays as it is."
+  },
+  "app.open_library.refused.network": {
+    "message": "This folder is on a network drive ({kind}). Create the library on a disk of this computer. You can still import photos from the network drive.",
+    "context": "Error when a new library was to be made on a network drive, which can damage it. {kind} is the technical name of the file system, such as cifs."
+  },
+  "app.open_library.refused.newer": {
+    "message": "A newer version of Capsule changed this library. Update Capsule to open it.",
+    "context": "Error when this version of the app is too old for the library."
+  },
+  "app.open_library.refused.no_library": {
+    "message": "There is no Capsule library in this folder.",
+    "context": "Error when the folder that was chosen to be opened is not a library."
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "This folder isn't empty. Choose an empty folder for a new library.",
+    "context": "Error when the folder that was chosen for a new library holds files."
+  },
+  "app.open_library.refused.other": {
+    "message": "The library couldn't be opened: {detail}",
+    "context": "Any other error. {detail} is a technical message in English."
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "That passphrase doesn't open this library.",
+    "context": "Error after a wrong passphrase. The user can type it again."
+  },
+  "app.open_library.unlock.action": {
+    "message": "Unlock",
+    "context": "Button (verb) that opens the library with the passphrase that was typed."
+  },
+  "app.open_library.unlock.description": {
+    "message": "Enter the passphrase of “{name}”.",
+    "context": "Above the passphrase field when a library is opened. {name} is the name of the library's folder."
+  },
+  "app.open_library.unlock.title": {
+    "message": "Unlock Library",
+    "context": "Title of the Linux app's screen that asks for the passphrase of an existing library."
+  },
+  "app.open_library.welcome.description": {
+    "message": "Open the library on this computer, or make a new one.",
+    "context": "First screen of the Linux app, below the app's name and above the Open Library and Create Library buttons."
+  },
+  "app.open_library.working": {
+    "message": "Opening the library…",
+    "context": "Shown beside a spinner while a library is unlocked or created, which takes a second or more."
+  },
   "app.passkey.done.authenticator": {
     "message": "Kept In",
     "context": "Row label for where the passkey is stored, such as a keychain or a security key. The value is the authenticator's own name."

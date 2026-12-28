@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">Conectar um Servidor</string>
     <string name="app_onboarding_step_sign_in">Iniciar Sessão</string>
     <string name="app_onboarding_step_welcome">Bem-vindo</string>
+    <string name="app_open_library_choose_create">Escolher uma pasta vazia para a nova biblioteca</string>
+    <string name="app_open_library_choose_open">Escolher uma biblioteca</string>
+    <string name="app_open_library_close">Fechar biblioteca</string>
+    <string name="app_open_library_create">Criar biblioteca…</string>
+    <string name="app_open_library_new_action">Criar</string>
+    <string name="app_open_library_new_description">Escolha uma frase secreta para “%s”.</string>
+    <string name="app_open_library_new_mismatch">As duas frases secretas são diferentes.</string>
+    <string name="app_open_library_new_title">Nova biblioteca</string>
+    <string name="app_open_library_new_warning">Guarde-a em um lugar seguro. Ninguém pode redefini-la e, sem ela, o Capsule não consegue abrir esta biblioteca.</string>
+    <string name="app_open_library_open">Abrir biblioteca…</string>
+    <string name="app_open_library_passphrase_field">Frase secreta</string>
+    <string name="app_open_library_passphrase_repeat">Repetir a frase secreta</string>
+    <string name="app_open_library_refused_in_use">Outro programa está com esta biblioteca aberta (processo %1$s em %2$s). Feche-a lá e tente de novo.</string>
+    <string name="app_open_library_refused_keys_missing">O arquivo que guarda as chaves desta biblioteca (.library/account.cbor) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo.</string>
+    <string name="app_open_library_refused_network">Esta pasta está em uma unidade de rede (%s). Crie a biblioteca em um disco deste computador. Você ainda pode importar fotos da unidade de rede.</string>
+    <string name="app_open_library_refused_newer">Uma versão mais recente do Capsule alterou esta biblioteca. Atualize o Capsule para abri-la.</string>
+    <string name="app_open_library_refused_no_library">Não há nenhuma biblioteca do Capsule nesta pasta.</string>
+    <string name="app_open_library_refused_not_empty">Esta pasta não está vazia. Escolha uma pasta vazia para uma nova biblioteca.</string>
+    <string name="app_open_library_refused_other">Não foi possível abrir a biblioteca: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Essa frase secreta não abre esta biblioteca.</string>
+    <string name="app_open_library_unlock_action">Desbloquear</string>
+    <string name="app_open_library_unlock_description">Digite a frase secreta de “%s”.</string>
+    <string name="app_open_library_unlock_title">Desbloquear biblioteca</string>
+    <string name="app_open_library_welcome_description">Abra a biblioteca neste computador ou crie uma nova.</string>
+    <string name="app_open_library_working">Abrindo a biblioteca…</string>
     <string name="app_passkey_done_authenticator">Guardada Em</string>
     <string name="app_passkey_done_created">Adicionada</string>
     <string name="app_passkey_done_description">Agora você pode iniciar sessão com esta chave de acesso em vez da sua senha.</string>
@@ -2329,6 +2354,10 @@
         <item quantity="one">Mover %d foto rejeitada para a Lixeira?</item>
         <item quantity="many">Mover %d de fotos rejeitadas para a Lixeira?</item>
         <item quantity="other">Mover %d fotos rejeitadas para a Lixeira?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d foto ou vídeo</item>
+        <item quantity="other">%d fotos e vídeos</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d foto neste lugar</item>

@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">Connect a Server</string>
     <string name="app_onboarding_step_sign_in">Sign In</string>
     <string name="app_onboarding_step_welcome">Welcome</string>
+    <string name="app_open_library_choose_create">Choose an Empty Folder for the New Library</string>
+    <string name="app_open_library_choose_open">Choose a Library</string>
+    <string name="app_open_library_close">Close Library</string>
+    <string name="app_open_library_create">Create Library…</string>
+    <string name="app_open_library_new_action">Create</string>
+    <string name="app_open_library_new_description">Choose a passphrase for “%s”.</string>
+    <string name="app_open_library_new_mismatch">The two passphrases are different.</string>
+    <string name="app_open_library_new_title">New Library</string>
+    <string name="app_open_library_new_warning">Keep it somewhere safe. Nobody can reset it, and Capsule can\'t open this library without it.</string>
+    <string name="app_open_library_open">Open Library…</string>
+    <string name="app_open_library_passphrase_field">Passphrase</string>
+    <string name="app_open_library_passphrase_repeat">Repeat Passphrase</string>
+    <string name="app_open_library_refused_in_use">Another program has this library open (process %1$s on %2$s). Close it there, then try again.</string>
+    <string name="app_open_library_refused_keys_missing">The file that holds this library\'s keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.</string>
+    <string name="app_open_library_refused_network">This folder is on a network drive (%s). Create the library on a disk of this computer. You can still import photos from the network drive.</string>
+    <string name="app_open_library_refused_newer">A newer version of Capsule changed this library. Update Capsule to open it.</string>
+    <string name="app_open_library_refused_no_library">There is no Capsule library in this folder.</string>
+    <string name="app_open_library_refused_not_empty">This folder isn\'t empty. Choose an empty folder for a new library.</string>
+    <string name="app_open_library_refused_other">The library couldn\'t be opened: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">That passphrase doesn\'t open this library.</string>
+    <string name="app_open_library_unlock_action">Unlock</string>
+    <string name="app_open_library_unlock_description">Enter the passphrase of “%s”.</string>
+    <string name="app_open_library_unlock_title">Unlock Library</string>
+    <string name="app_open_library_welcome_description">Open the library on this computer, or make a new one.</string>
+    <string name="app_open_library_working">Opening the library…</string>
     <string name="app_passkey_done_authenticator">Kept In</string>
     <string name="app_passkey_done_created">Added</string>
     <string name="app_passkey_done_description">You can now sign in with this passkey instead of your password.</string>
@@ -2325,6 +2350,10 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">Move %d rejected photo to the Trash?</item>
         <item quantity="other">Move %d rejected photos to the Trash?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d photo or video</item>
+        <item quantity="other">%d photos and videos</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d photo at this place</item>

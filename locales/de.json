@@ -3444,6 +3444,136 @@
     "origin": "machine",
     "source": "0e2226b5235f0ff9"
   },
+  "app.open_library.choose.create": {
+    "message": "Leeren Ordner für die neue Mediathek auswählen",
+    "origin": "machine",
+    "source": "7432c16e9d83894d"
+  },
+  "app.open_library.choose.open": {
+    "message": "Mediathek auswählen",
+    "origin": "machine",
+    "source": "a9d0f5a7fdd11291"
+  },
+  "app.open_library.close": {
+    "message": "Mediathek schließen",
+    "origin": "machine",
+    "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.create": {
+    "message": "Mediathek anlegen …",
+    "origin": "machine",
+    "source": "339fbd848b144dad"
+  },
+  "app.open_library.new.action": {
+    "message": "Anlegen",
+    "origin": "machine",
+    "source": "4759498ac2a719c6"
+  },
+  "app.open_library.new.description": {
+    "message": "Wähle eine Passphrase für „{name}“.",
+    "origin": "machine",
+    "source": "42636dbf7099b0bb"
+  },
+  "app.open_library.new.mismatch": {
+    "message": "Die beiden Passphrasen sind verschieden.",
+    "origin": "machine",
+    "source": "3953b53ad234c91b"
+  },
+  "app.open_library.new.title": {
+    "message": "Neue Mediathek",
+    "origin": "machine",
+    "source": "d6d80b8b19a30107"
+  },
+  "app.open_library.new.warning": {
+    "message": "Bewahre sie sicher auf. Niemand kann sie zurücksetzen, und ohne sie kann Capsule diese Mediathek nicht öffnen.",
+    "origin": "machine",
+    "source": "633b4d240d55c0ba"
+  },
+  "app.open_library.open": {
+    "message": "Mediathek öffnen …",
+    "origin": "machine",
+    "source": "837b558426d309ab"
+  },
+  "app.open_library.passphrase.field": {
+    "message": "Passphrase",
+    "origin": "machine",
+    "source": "e7611f0537df5fc5"
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "Passphrase wiederholen",
+    "origin": "machine",
+    "source": "b49025a25b87a513"
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, one {# Foto oder Video} other {# Fotos und Videos}}",
+    "origin": "machine",
+    "source": "0cbaefa0aaa1ba57"
+  },
+  "app.open_library.refused.in_use": {
+    "message": "Ein anderes Programm hat diese Mediathek geöffnet (Prozess {pid} auf {host}). Schließe sie dort und versuche es dann erneut.",
+    "origin": "machine",
+    "source": "57e5c9f052533e7d"
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.",
+    "origin": "machine",
+    "source": "796ba20e0867b062"
+  },
+  "app.open_library.refused.network": {
+    "message": "Dieser Ordner liegt auf einem Netzlaufwerk ({kind}). Lege die Mediathek auf einem Datenträger dieses Computers an. Fotos kannst du trotzdem vom Netzlaufwerk importieren.",
+    "origin": "machine",
+    "source": "4302eff1bbeab563"
+  },
+  "app.open_library.refused.newer": {
+    "message": "Eine neuere Version von Capsule hat diese Mediathek geändert. Aktualisiere Capsule, um sie zu öffnen.",
+    "origin": "machine",
+    "source": "7992dc0b83561498"
+  },
+  "app.open_library.refused.no_library": {
+    "message": "In diesem Ordner ist keine Mediathek von Capsule.",
+    "origin": "machine",
+    "source": "34b8517e0696f369"
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "Dieser Ordner ist nicht leer. Wähle für eine neue Mediathek einen leeren Ordner.",
+    "origin": "machine",
+    "source": "aab008b44f777dae"
+  },
+  "app.open_library.refused.other": {
+    "message": "Die Mediathek konnte nicht geöffnet werden: {detail}",
+    "origin": "machine",
+    "source": "ed5304ff16408c3b"
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "Diese Passphrase öffnet diese Mediathek nicht.",
+    "origin": "machine",
+    "source": "df8d4440cebe8321"
+  },
+  "app.open_library.unlock.action": {
+    "message": "Entsperren",
+    "origin": "machine",
+    "source": "4ac709aa58bcfe5d"
+  },
+  "app.open_library.unlock.description": {
+    "message": "Gib die Passphrase von „{name}“ ein.",
+    "origin": "machine",
+    "source": "52f4adb6a68d389a"
+  },
+  "app.open_library.unlock.title": {
+    "message": "Mediathek entsperren",
+    "origin": "machine",
+    "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.welcome.description": {
+    "message": "Öffne die Mediathek auf diesem Computer oder lege eine neue an.",
+    "origin": "machine",
+    "source": "ba925f76f84cd16a"
+  },
+  "app.open_library.working": {
+    "message": "Mediathek wird geöffnet …",
+    "origin": "machine",
+    "source": "a7a909d350f9671b"
+  },
   "app.passkey.done.authenticator": {
     "message": "Gespeichert in",
     "origin": "machine",

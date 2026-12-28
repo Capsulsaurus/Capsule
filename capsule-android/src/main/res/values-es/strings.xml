@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">Conectar un servidor</string>
     <string name="app_onboarding_step_sign_in">Iniciar sesión</string>
     <string name="app_onboarding_step_welcome">Bienvenida</string>
+    <string name="app_open_library_choose_create">Elegir una carpeta vacía para la nueva fototeca</string>
+    <string name="app_open_library_choose_open">Elegir una fototeca</string>
+    <string name="app_open_library_close">Cerrar fototeca</string>
+    <string name="app_open_library_create">Crear fototeca…</string>
+    <string name="app_open_library_new_action">Crear</string>
+    <string name="app_open_library_new_description">Elige una frase de contraseña para «%s».</string>
+    <string name="app_open_library_new_mismatch">Las dos frases de contraseña son diferentes.</string>
+    <string name="app_open_library_new_title">Nueva fototeca</string>
+    <string name="app_open_library_new_warning">Guárdala en un lugar seguro. Nadie puede restablecerla y, sin ella, Capsule no puede abrir esta fototeca.</string>
+    <string name="app_open_library_open">Abrir fototeca…</string>
+    <string name="app_open_library_passphrase_field">Frase de contraseña</string>
+    <string name="app_open_library_passphrase_repeat">Repetir la frase de contraseña</string>
+    <string name="app_open_library_refused_in_use">Otro programa tiene abierta esta fototeca (proceso %1$s en %2$s). Ciérrala allí e inténtalo de nuevo.</string>
+    <string name="app_open_library_refused_keys_missing">Falta el archivo que contiene las claves de esta fototeca (.library/account.cbor). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.</string>
+    <string name="app_open_library_refused_network">Esta carpeta está en una unidad de red (%s). Crea la fototeca en un disco de este ordenador. Aun así, puedes importar fotos desde la unidad de red.</string>
+    <string name="app_open_library_refused_newer">Una versión más reciente de Capsule modificó esta fototeca. Actualiza Capsule para abrirla.</string>
+    <string name="app_open_library_refused_no_library">No hay ninguna fototeca de Capsule en esta carpeta.</string>
+    <string name="app_open_library_refused_not_empty">Esta carpeta no está vacía. Elige una carpeta vacía para una nueva fototeca.</string>
+    <string name="app_open_library_refused_other">No se pudo abrir la fototeca: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Esa frase de contraseña no abre esta fototeca.</string>
+    <string name="app_open_library_unlock_action">Desbloquear</string>
+    <string name="app_open_library_unlock_description">Introduce la frase de contraseña de «%s».</string>
+    <string name="app_open_library_unlock_title">Desbloquear fototeca</string>
+    <string name="app_open_library_welcome_description">Abre la fototeca de este ordenador o crea una nueva.</string>
+    <string name="app_open_library_working">Abriendo la fototeca…</string>
     <string name="app_passkey_done_authenticator">Guardada en</string>
     <string name="app_passkey_done_created">Añadida</string>
     <string name="app_passkey_done_description">Ahora puedes iniciar sesión con esta llave de acceso en lugar de tu contraseña.</string>
@@ -2329,6 +2354,10 @@
         <item quantity="one">¿Mover %d foto rechazada a la papelera?</item>
         <item quantity="many">¿Mover %d de fotos rechazadas a la papelera?</item>
         <item quantity="other">¿Mover %d fotos rechazadas a la papelera?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d foto o vídeo</item>
+        <item quantity="other">%d fotos y vídeos</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d foto en este lugar</item>

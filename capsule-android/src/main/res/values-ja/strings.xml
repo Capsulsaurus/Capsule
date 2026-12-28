@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">サーバーに接続</string>
     <string name="app_onboarding_step_sign_in">サインイン</string>
     <string name="app_onboarding_step_welcome">ようこそ</string>
+    <string name="app_open_library_choose_create">新しいライブラリ用の空のフォルダを選択</string>
+    <string name="app_open_library_choose_open">ライブラリを選択</string>
+    <string name="app_open_library_close">ライブラリを閉じる</string>
+    <string name="app_open_library_create">ライブラリを作成…</string>
+    <string name="app_open_library_new_action">作成</string>
+    <string name="app_open_library_new_description">「%s」のパスフレーズを決めてください。</string>
+    <string name="app_open_library_new_mismatch">2つのパスフレーズが一致しません。</string>
+    <string name="app_open_library_new_title">新規ライブラリ</string>
+    <string name="app_open_library_new_warning">安全な場所に保管してください。誰にもリセットできず、これがないとCapsuleはこのライブラリを開けません。</string>
+    <string name="app_open_library_open">ライブラリを開く…</string>
+    <string name="app_open_library_passphrase_field">パスフレーズ</string>
+    <string name="app_open_library_passphrase_repeat">パスフレーズ（確認）</string>
+    <string name="app_open_library_refused_in_use">このライブラリは別のプログラムで開かれています（%2$sのプロセス%1$s）。そちらで閉じてから、もう一度お試しください。</string>
+    <string name="app_open_library_refused_keys_missing">このライブラリの鍵が入ったファイル（.library/account.cbor）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。</string>
+    <string name="app_open_library_refused_network">このフォルダはネットワークドライブ（%s）にあります。ライブラリはこのコンピュータのディスクに作成してください。ネットワークドライブから写真を読み込むことはできます。</string>
+    <string name="app_open_library_refused_newer">このライブラリは新しいバージョンのCapsuleで変更されています。開くにはCapsuleをアップデートしてください。</string>
+    <string name="app_open_library_refused_no_library">このフォルダにCapsuleのライブラリはありません。</string>
+    <string name="app_open_library_refused_not_empty">このフォルダは空ではありません。新しいライブラリには空のフォルダを選んでください。</string>
+    <string name="app_open_library_refused_other">ライブラリを開けませんでした: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">このパスフレーズではこのライブラリを開けません。</string>
+    <string name="app_open_library_unlock_action">ロックを解除</string>
+    <string name="app_open_library_unlock_description">「%s」のパスフレーズを入力してください。</string>
+    <string name="app_open_library_unlock_title">ライブラリのロックを解除</string>
+    <string name="app_open_library_welcome_description">このコンピュータにあるライブラリを開くか、新しく作成してください。</string>
+    <string name="app_open_library_working">ライブラリを開いています…</string>
     <string name="app_passkey_done_authenticator">保存先</string>
     <string name="app_passkey_done_created">追加日</string>
     <string name="app_passkey_done_description">今後はパスワードの代わりにこのパスキーでサインインできます。</string>
@@ -2321,6 +2346,9 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">不採用の写真%d枚をゴミ箱に移動しますか？</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="other">写真とビデオ%d件</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">この場所の写真%d枚</item>

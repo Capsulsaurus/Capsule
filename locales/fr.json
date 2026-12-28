@@ -3444,6 +3444,136 @@
     "origin": "machine",
     "source": "0e2226b5235f0ff9"
   },
+  "app.open_library.choose.create": {
+    "message": "Choisir un dossier vide pour la nouvelle photothèque",
+    "origin": "machine",
+    "source": "7432c16e9d83894d"
+  },
+  "app.open_library.choose.open": {
+    "message": "Choisir une photothèque",
+    "origin": "machine",
+    "source": "a9d0f5a7fdd11291"
+  },
+  "app.open_library.close": {
+    "message": "Fermer la photothèque",
+    "origin": "machine",
+    "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.create": {
+    "message": "Créer une photothèque…",
+    "origin": "machine",
+    "source": "339fbd848b144dad"
+  },
+  "app.open_library.new.action": {
+    "message": "Créer",
+    "origin": "machine",
+    "source": "4759498ac2a719c6"
+  },
+  "app.open_library.new.description": {
+    "message": "Choisissez une phrase secrète pour « {name} ».",
+    "origin": "machine",
+    "source": "42636dbf7099b0bb"
+  },
+  "app.open_library.new.mismatch": {
+    "message": "Les deux phrases secrètes sont différentes.",
+    "origin": "machine",
+    "source": "3953b53ad234c91b"
+  },
+  "app.open_library.new.title": {
+    "message": "Nouvelle photothèque",
+    "origin": "machine",
+    "source": "d6d80b8b19a30107"
+  },
+  "app.open_library.new.warning": {
+    "message": "Conservez-la en lieu sûr. Personne ne peut la réinitialiser et, sans elle, Capsule ne peut pas ouvrir cette photothèque.",
+    "origin": "machine",
+    "source": "633b4d240d55c0ba"
+  },
+  "app.open_library.open": {
+    "message": "Ouvrir une photothèque…",
+    "origin": "machine",
+    "source": "837b558426d309ab"
+  },
+  "app.open_library.passphrase.field": {
+    "message": "Phrase secrète",
+    "origin": "machine",
+    "source": "e7611f0537df5fc5"
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "Répéter la phrase secrète",
+    "origin": "machine",
+    "source": "b49025a25b87a513"
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, one {# photo ou vidéo} other {# photos et vidéos}}",
+    "origin": "machine",
+    "source": "0cbaefa0aaa1ba57"
+  },
+  "app.open_library.refused.in_use": {
+    "message": "Un autre programme utilise cette photothèque (processus {pid} sur {host}). Fermez-la dans ce programme, puis réessayez.",
+    "origin": "machine",
+    "source": "57e5c9f052533e7d"
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "Le fichier qui contient les clés de cette photothèque (.library/account.cbor) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez.",
+    "origin": "machine",
+    "source": "796ba20e0867b062"
+  },
+  "app.open_library.refused.network": {
+    "message": "Ce dossier se trouve sur un lecteur réseau ({kind}). Créez la photothèque sur un disque de cet ordinateur. Vous pourrez quand même importer des photos depuis le lecteur réseau.",
+    "origin": "machine",
+    "source": "4302eff1bbeab563"
+  },
+  "app.open_library.refused.newer": {
+    "message": "Une version plus récente de Capsule a modifié cette photothèque. Mettez Capsule à jour pour l'ouvrir.",
+    "origin": "machine",
+    "source": "7992dc0b83561498"
+  },
+  "app.open_library.refused.no_library": {
+    "message": "Ce dossier ne contient aucune photothèque Capsule.",
+    "origin": "machine",
+    "source": "34b8517e0696f369"
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "Ce dossier n'est pas vide. Choisissez un dossier vide pour une nouvelle photothèque.",
+    "origin": "machine",
+    "source": "aab008b44f777dae"
+  },
+  "app.open_library.refused.other": {
+    "message": "Impossible d'ouvrir la photothèque : {detail}",
+    "origin": "machine",
+    "source": "ed5304ff16408c3b"
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "Cette phrase secrète n'ouvre pas cette photothèque.",
+    "origin": "machine",
+    "source": "df8d4440cebe8321"
+  },
+  "app.open_library.unlock.action": {
+    "message": "Déverrouiller",
+    "origin": "machine",
+    "source": "4ac709aa58bcfe5d"
+  },
+  "app.open_library.unlock.description": {
+    "message": "Saisissez la phrase secrète de « {name} ».",
+    "origin": "machine",
+    "source": "52f4adb6a68d389a"
+  },
+  "app.open_library.unlock.title": {
+    "message": "Déverrouiller la photothèque",
+    "origin": "machine",
+    "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.welcome.description": {
+    "message": "Ouvrez la photothèque de cet ordinateur ou créez-en une.",
+    "origin": "machine",
+    "source": "ba925f76f84cd16a"
+  },
+  "app.open_library.working": {
+    "message": "Ouverture de la photothèque…",
+    "origin": "machine",
+    "source": "a7a909d350f9671b"
+  },
   "app.passkey.done.authenticator": {
     "message": "Stockée dans",
     "origin": "machine",

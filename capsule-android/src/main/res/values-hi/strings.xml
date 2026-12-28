@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">सर्वर कनेक्ट करें</string>
     <string name="app_onboarding_step_sign_in">साइन इन करें</string>
     <string name="app_onboarding_step_welcome">स्वागत है</string>
+    <string name="app_open_library_choose_create">नई लाइब्रेरी के लिए खाली फ़ोल्डर चुनें</string>
+    <string name="app_open_library_choose_open">लाइब्रेरी चुनें</string>
+    <string name="app_open_library_close">लाइब्रेरी बंद करें</string>
+    <string name="app_open_library_create">लाइब्रेरी बनाएँ…</string>
+    <string name="app_open_library_new_action">बनाएँ</string>
+    <string name="app_open_library_new_description">“%s” के लिए पासफ़्रेज़ चुनें।</string>
+    <string name="app_open_library_new_mismatch">दोनों पासफ़्रेज़ अलग-अलग हैं।</string>
+    <string name="app_open_library_new_title">नई लाइब्रेरी</string>
+    <string name="app_open_library_new_warning">इसे सुरक्षित जगह पर रखें। इसे कोई रीसेट नहीं कर सकता और इसके बिना Capsule यह लाइब्रेरी नहीं खोल सकता।</string>
+    <string name="app_open_library_open">लाइब्रेरी खोलें…</string>
+    <string name="app_open_library_passphrase_field">पासफ़्रेज़</string>
+    <string name="app_open_library_passphrase_repeat">पासफ़्रेज़ दोहराएँ</string>
+    <string name="app_open_library_refused_in_use">किसी दूसरे प्रोग्राम ने यह लाइब्रेरी खोल रखी है (%2$s पर प्रोसेस %1$s)। उसे वहाँ बंद करें, फिर दोबारा कोशिश करें।</string>
+    <string name="app_open_library_refused_keys_missing">इस लाइब्रेरी की कुंजियों वाली फ़ाइल (.library/account.cbor) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।</string>
+    <string name="app_open_library_refused_network">यह फ़ोल्डर नेटवर्क ड्राइव (%s) पर है। लाइब्रेरी इस कंप्यूटर की डिस्क पर बनाएँ। आप नेटवर्क ड्राइव से फ़ोटो फिर भी इंपोर्ट कर सकते हैं।</string>
+    <string name="app_open_library_refused_newer">Capsule के नए वर्शन ने इस लाइब्रेरी को बदला है। इसे खोलने के लिए Capsule अपडेट करें।</string>
+    <string name="app_open_library_refused_no_library">इस फ़ोल्डर में कोई Capsule लाइब्रेरी नहीं है।</string>
+    <string name="app_open_library_refused_not_empty">यह फ़ोल्डर खाली नहीं है। नई लाइब्रेरी के लिए खाली फ़ोल्डर चुनें।</string>
+    <string name="app_open_library_refused_other">लाइब्रेरी नहीं खोली जा सकी: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">इस पासफ़्रेज़ से यह लाइब्रेरी नहीं खुलती।</string>
+    <string name="app_open_library_unlock_action">अनलॉक करें</string>
+    <string name="app_open_library_unlock_description">“%s” का पासफ़्रेज़ डालें।</string>
+    <string name="app_open_library_unlock_title">लाइब्रेरी अनलॉक करें</string>
+    <string name="app_open_library_welcome_description">इस कंप्यूटर पर मौजूद लाइब्रेरी खोलें या नई बनाएँ।</string>
+    <string name="app_open_library_working">लाइब्रेरी खोली जा रही है…</string>
     <string name="app_passkey_done_authenticator">यहाँ रखी गई</string>
     <string name="app_passkey_done_created">जोड़ी गई</string>
     <string name="app_passkey_done_description">अब आप अपने पासवर्ड के बजाय इस पासकी से साइन इन कर सकते हैं।</string>
@@ -2325,6 +2350,10 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">%d अस्वीकृत फ़ोटो ट्रैश में ले जाएँ?</item>
         <item quantity="other">%d अस्वीकृत फ़ोटो ट्रैश में ले जाएँ?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d फ़ोटो या वीडियो</item>
+        <item quantity="other">%d फ़ोटो और वीडियो</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">इस स्थान पर %d फ़ोटो</item>

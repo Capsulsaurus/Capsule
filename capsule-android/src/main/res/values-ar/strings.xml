@@ -685,6 +685,31 @@
     <string name="app_onboarding_step_server">الاتصال بخادم</string>
     <string name="app_onboarding_step_sign_in">تسجيل الدخول</string>
     <string name="app_onboarding_step_welcome">مرحبًا</string>
+    <string name="app_open_library_choose_create">اختيار مجلد فارغ للمكتبة الجديدة</string>
+    <string name="app_open_library_choose_open">اختيار مكتبة</string>
+    <string name="app_open_library_close">إغلاق المكتبة</string>
+    <string name="app_open_library_create">إنشاء مكتبة…</string>
+    <string name="app_open_library_new_action">إنشاء</string>
+    <string name="app_open_library_new_description">اختر عبارة مرور لـ \"%s\".</string>
+    <string name="app_open_library_new_mismatch">عبارتا المرور مختلفتان.</string>
+    <string name="app_open_library_new_title">مكتبة جديدة</string>
+    <string name="app_open_library_new_warning">احتفظ بها في مكان آمن. لا يمكن لأحد إعادة تعيينها، ولا يستطيع Capsule فتح هذه المكتبة من دونها.</string>
+    <string name="app_open_library_open">فتح مكتبة…</string>
+    <string name="app_open_library_passphrase_field">عبارة المرور</string>
+    <string name="app_open_library_passphrase_repeat">تكرار عبارة المرور</string>
+    <string name="app_open_library_refused_in_use">هذه المكتبة مفتوحة في برنامج آخر (العملية %1$s على %2$s). أغلقها هناك ثم حاول مرة أخرى.</string>
+    <string name="app_open_library_refused_keys_missing">الملف الذي يحتوي على مفاتيح هذه المكتبة (.library/account.cbor) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.</string>
+    <string name="app_open_library_refused_network">هذا المجلد موجود على محرك أقراص شبكي (%s). أنشئ المكتبة على قرص في هذا الكمبيوتر. لا يزال بإمكانك استيراد الصور من محرك الأقراص الشبكي.</string>
+    <string name="app_open_library_refused_newer">عدّل إصدار أحدث من Capsule هذه المكتبة. حدّث Capsule لفتحها.</string>
+    <string name="app_open_library_refused_no_library">لا توجد مكتبة Capsule في هذا المجلد.</string>
+    <string name="app_open_library_refused_not_empty">هذا المجلد ليس فارغًا. اختر مجلدًا فارغًا للمكتبة الجديدة.</string>
+    <string name="app_open_library_refused_other">تعذّر فتح المكتبة: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">عبارة المرور هذه لا تفتح هذه المكتبة.</string>
+    <string name="app_open_library_unlock_action">فتح القفل</string>
+    <string name="app_open_library_unlock_description">أدخل عبارة المرور الخاصة بـ \"%s\".</string>
+    <string name="app_open_library_unlock_title">فتح قفل المكتبة</string>
+    <string name="app_open_library_welcome_description">افتح المكتبة الموجودة على هذا الكمبيوتر أو أنشئ مكتبة جديدة.</string>
+    <string name="app_open_library_working">جارٍ فتح المكتبة…</string>
     <string name="app_passkey_done_authenticator">محفوظ في</string>
     <string name="app_passkey_done_created">تاريخ الإضافة</string>
     <string name="app_passkey_done_description">يمكنك الآن تسجيل الدخول بمفتاح المرور هذا بدلًا من كلمة المرور.</string>
@@ -2341,6 +2366,14 @@
         <item quantity="few">هل تريد نقل %d صور مرفوضة إلى سلة المهملات؟</item>
         <item quantity="many">هل تريد نقل %d صورة مرفوضة إلى سلة المهملات؟</item>
         <item quantity="other">هل تريد نقل %d صورة مرفوضة إلى سلة المهملات؟</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="zero">لا صور أو فيديوهات</item>
+        <item quantity="one">صورة أو فيديو واحد</item>
+        <item quantity="two">صورتان أو فيديوهان</item>
+        <item quantity="few">%d صور وفيديوهات</item>
+        <item quantity="many">%d صورة وفيديو</item>
+        <item quantity="other">%d صورة وفيديو</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="zero">%d صورة في هذا المكان</item>
