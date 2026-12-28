@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">Album Labels</string>
     <string name="app_labels_title_regions">Regions</string>
     <string name="app_labels_title_stack">Stack Labels</string>
+    <string name="app_link_library_continue">Continue Linking…</string>
+    <string name="app_link_library_form_action">Create Account</string>
+    <string name="app_link_library_form_description">Create an account for “%s” on a Capsule server. No photos are uploaded.</string>
+    <string name="app_link_library_form_email">Email</string>
+    <string name="app_link_library_form_mismatch">The two passwords are different.</string>
+    <string name="app_link_library_form_password">Password</string>
+    <string name="app_link_library_form_repeat">Repeat Password</string>
+    <string name="app_link_library_form_server">Server Address</string>
+    <string name="app_link_library_form_title">Link to a Server</string>
+    <string name="app_link_library_key_action">Finish Linking</string>
+    <string name="app_link_library_key_copy">Copy Key</string>
+    <string name="app_link_library_key_description">Write this key down, or keep it in a password manager. It brings your account back when you lose this computer. Capsule shows it only now, and nobody can reset it.</string>
+    <string name="app_link_library_key_field">Type the Recovery Key</string>
+    <string name="app_link_library_key_mismatch">That isn\'t the recovery key above. Check what you saved.</string>
+    <string name="app_link_library_key_title">Save Your Recovery Key</string>
+    <string name="app_link_library_left_nothing">The time to finish is over. The server may have deleted the account.</string>
+    <string name="app_link_library_offer">Link to a Server…</string>
+    <string name="app_link_library_refused_account_in_use">This account already holds photos or belongs to another library. Create a new account for this library.</string>
+    <string name="app_link_library_refused_address_taken">This email already has an account on the server, with another password.</string>
+    <string name="app_link_library_refused_bad_server">There is no Capsule server at this address.</string>
+    <string name="app_link_library_refused_expired">The server no longer accepts this account. The time to finish was over, so it was probably deleted. Use another account.</string>
+    <string name="app_link_library_refused_other">The library couldn\'t be linked: %s</string>
+    <string name="app_link_library_refused_other_account">This library already belongs to another account on this server. Use that account\'s email and password, or another server.</string>
+    <string name="app_link_library_refused_second_factor">This account asks for a sign-in code, which this app can\'t do yet. Use the capsule command line to link it.</string>
+    <string name="app_link_library_refused_unreachable">The server didn\'t answer. Check the address and your connection, then try again.</string>
+    <string name="app_link_library_refused_wrong_password">That isn\'t the password of this account.</string>
+    <string name="app_link_library_resume_action">Continue</string>
+    <string name="app_link_library_resume_description">Enter the password of %1$s on %2$s.</string>
+    <string name="app_link_library_resume_start_over">Use Another Account…</string>
+    <string name="app_link_library_resume_title">Continue Linking</string>
+    <string name="app_link_library_status_linked">Linked to %1$s on %2$s. This app doesn\'t upload photos yet.</string>
+    <string name="app_link_library_status_linked_unnamed">Linked to an account on a server. This app doesn\'t upload photos yet.</string>
+    <string name="app_link_library_status_unfinished">The account %1$s on %2$s exists, but its recovery key isn\'t saved yet.</string>
+    <string name="app_link_library_status_unlinked">This library is only on this computer.</string>
+    <string name="app_link_library_working">Waiting for the server…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Photo</string>
     <string name="app_media_video">Video</string>
@@ -2351,6 +2386,14 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">Move %d rejected photo to the Trash?</item>
         <item quantity="other">Move %d rejected photos to the Trash?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Finish within %d day, or the server deletes the account.</item>
+        <item quantity="other">Finish within %d days, or the server deletes the account.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Finish within %d hour, or the server deletes the account.</item>
+        <item quantity="other">Finish within %d hours, or the server deletes the account.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d photo or video</item>

@@ -3174,6 +3174,191 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "Продолжить связывание…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "Создать учётную запись",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "Создайте учётную запись для «{name}» на сервере Capsule. Фото не загружаются.",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "Эл. почта",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "Пароли не совпадают.",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "Пароль",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "Повторите пароль",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "Адрес сервера",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "Связать с сервером",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "Завершить связывание",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "Скопировать ключ",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "Запишите этот ключ или сохраните его в менеджере паролей. Он вернёт вам учётную запись, если вы потеряете этот компьютер. Capsule показывает его только сейчас, и никто не может его сбросить.",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "Введите ключ восстановления",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "Это не тот ключ восстановления, что показан выше. Проверьте, что вы сохранили.",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "Сохраните ключ восстановления",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {Завершите в течение # дня, иначе сервер удалит учётную запись.} few {Завершите в течение # дней, иначе сервер удалит учётную запись.} many {Завершите в течение # дней, иначе сервер удалит учётную запись.} other {Завершите в течение # дней, иначе сервер удалит учётную запись.}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {Завершите в течение # часа, иначе сервер удалит учётную запись.} few {Завершите в течение # часов, иначе сервер удалит учётную запись.} many {Завершите в течение # часов, иначе сервер удалит учётную запись.} other {Завершите в течение # часов, иначе сервер удалит учётную запись.}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "Время на завершение истекло. Возможно, сервер удалил учётную запись.",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "Связать с сервером…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "В этой учётной записи уже есть фото, или она принадлежит другой медиатеке. Создайте новую учётную запись для этой медиатеки.",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "Для этого адреса эл. почты на сервере уже есть учётная запись с другим паролем.",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "По этому адресу нет сервера Capsule.",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "Сервер больше не принимает эту учётную запись. Время истекло, поэтому она, вероятно, удалена. Используйте другую учётную запись.",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "Не удалось связать медиатеку: {detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.other_account": {
+    "message": "Эта медиатека уже принадлежит другой учётной записи на этом сервере. Используйте адрес эл. почты и пароль той учётной записи или другой сервер.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "Эта учётная запись запрашивает код для входа, а это приложение пока его не поддерживает. Свяжите её с помощью программы командной строки capsule.",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "Сервер не ответил. Проверьте адрес и подключение и повторите попытку.",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "Это не пароль этой учётной записи.",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "Продолжить",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "Введите пароль учётной записи {email} на {server}.",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "Использовать другую учётную запись…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "Продолжить связывание",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "Связана с {email} на {server}. Это приложение пока не загружает фото на сервер.",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "Связана с учётной записью на сервере. Это приложение пока не загружает фото на сервер.",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "Учётная запись {email} на {server} создана, но её ключ восстановления ещё не сохранён.",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "Эта медиатека находится только на этом компьютере.",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "Ожидание сервера…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

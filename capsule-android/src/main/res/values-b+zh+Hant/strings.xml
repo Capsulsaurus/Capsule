@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">相簿標籤</string>
     <string name="app_labels_title_regions">區域</string>
     <string name="app_labels_title_stack">堆疊標籤</string>
+    <string name="app_link_library_continue">繼續連結…</string>
+    <string name="app_link_library_form_action">建立帳號</string>
+    <string name="app_link_library_form_description">在 Capsule 伺服器上為「%s」建立帳號。不會上傳任何照片。</string>
+    <string name="app_link_library_form_email">電子郵件</string>
+    <string name="app_link_library_form_mismatch">兩次輸入的密碼不同。</string>
+    <string name="app_link_library_form_password">密碼</string>
+    <string name="app_link_library_form_repeat">重複輸入密碼</string>
+    <string name="app_link_library_form_server">伺服器位址</string>
+    <string name="app_link_library_form_title">連結到伺服器</string>
+    <string name="app_link_library_key_action">完成連結</string>
+    <string name="app_link_library_key_copy">拷貝金鑰</string>
+    <string name="app_link_library_key_description">請抄下此金鑰，或將其存放在密碼管理程式中。如果遺失這部電腦，可以用它取回帳號。Capsule 只在此時顯示它，任何人都無法重設。</string>
+    <string name="app_link_library_key_field">輸入復原金鑰</string>
+    <string name="app_link_library_key_mismatch">這不是上方的復原金鑰。請檢查你儲存的內容。</string>
+    <string name="app_link_library_key_title">儲存復原金鑰</string>
+    <string name="app_link_library_left_nothing">完成期限已過。伺服器可能已刪除該帳號。</string>
+    <string name="app_link_library_offer">連結到伺服器…</string>
+    <string name="app_link_library_refused_account_in_use">此帳號已有照片，或屬於另一個圖庫。請為此圖庫建立新帳號。</string>
+    <string name="app_link_library_refused_address_taken">此電子郵件在伺服器上已有帳號，且密碼不同。</string>
+    <string name="app_link_library_refused_bad_server">此位址沒有 Capsule 伺服器。</string>
+    <string name="app_link_library_refused_expired">伺服器不再接受此帳號。期限已過，它可能已被刪除。請使用其他帳號。</string>
+    <string name="app_link_library_refused_other">無法連結圖庫：%s</string>
+    <string name="app_link_library_refused_other_account">此圖庫在此伺服器上已屬於另一個帳號。請使用那個帳號的電子郵件和密碼，或使用其他伺服器。</string>
+    <string name="app_link_library_refused_second_factor">此帳號要求輸入登入驗證碼，此 App 目前還不支援。請使用命令列程式 capsule 進行連結。</string>
+    <string name="app_link_library_refused_unreachable">伺服器沒有回應。請檢查位址和網路連線，然後再試一次。</string>
+    <string name="app_link_library_refused_wrong_password">這不是此帳號的密碼。</string>
+    <string name="app_link_library_resume_action">繼續</string>
+    <string name="app_link_library_resume_description">輸入 %2$s 上 %1$s 的密碼。</string>
+    <string name="app_link_library_resume_start_over">使用其他帳號…</string>
+    <string name="app_link_library_resume_title">繼續連結</string>
+    <string name="app_link_library_status_linked">已連結到 %2$s 上的 %1$s。此 App 目前還不會上傳照片。</string>
+    <string name="app_link_library_status_linked_unnamed">已連結到伺服器上的一個帳號。此 App 目前還不會上傳照片。</string>
+    <string name="app_link_library_status_unfinished">%2$s 上的帳號 %1$s 已存在，但其復原金鑰尚未儲存。</string>
+    <string name="app_link_library_status_unlinked">此圖庫僅在這部電腦上。</string>
+    <string name="app_link_library_working">正在等待伺服器…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">照片</string>
     <string name="app_media_video">影片</string>
@@ -2347,6 +2382,12 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">要將 %d 張已排除的照片移到垃圾桶嗎？</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="other">請在 %d 天內完成，否則伺服器會刪除該帳號。</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="other">請在 %d 小時內完成，否則伺服器會刪除該帳號。</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="other">%d 張照片和影片</item>

@@ -29,7 +29,7 @@ End-to-end encryption moves the work that matters onto the client. The server ca
 - **In v1 every byte of remote origin is decoded in the client's own process.** A flaw in an image decoder is a flaw in the program that holds the keys ([](#sandboxed-decoder)).
 - **The web client is code the server serves.** Its guarantees hold only while that server is honest ([](#web-client)).
 - **Local originals and the index are plaintext**, guarded by the operating system alone ([](/design/filesystem/client/), [](/design/platform-integrations/#the-plaintext-boundary)).
-- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The Linux app creates, opens and unlocks a library, and shows no photo yet ([#1912](https://github.com/Capsulsaurus/Capsule/issues/1912)). The command line is the client these rules are tested on.
+- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The Linux app creates, opens and unlocks a library, links it to a new account on a server, and shows no photo yet ([#1912](https://github.com/Capsulsaurus/Capsule/issues/1912)). The command line is the client these rules are tested on.
 
 ## Threat
 
@@ -126,7 +126,7 @@ Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, GTK 
 
 ### Platform Tiers
 
-A tier is an order of work, not a rank. Nothing after the second tier starts before the core has been through the [](/development/cycle/). The Linux app does not wait for it: it opens a library on the local disk, needs no server, and changes a library only through the code the CLI uses.
+A tier is an order of work, not a rank. Nothing after the second tier starts before the core has been through the [](/development/cycle/). The Linux app does not wait for it: it opens a library on the local disk, needs no server and uploads nothing to one, and changes a library only through the code the CLI uses.
 
 | Tier           | Platforms             | Meaning                                                                      |
 | -------------- | --------------------- | ---------------------------------------------------------------------------- |
@@ -308,7 +308,7 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 - Info page: `capsule-core/src/sidecar/info/tests.rs::every_asset_has_every_row_in_one_order`, `capsule-core/src/sidecar/info/tests.rs::an_empty_row_says_whose_silence_it_is`, `capsule-cli/tests/show_and_repair.rs::show_is_complete_without_the_original`.
 - Decoding: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_panicking_decoder_is_caught_at_the_boundary`, and the `media_decode` fuzz target.
 - Response: `capsule-cli/src/tui/driver/tests.rs::every_press_that_sends_an_action_changes_the_next_frame`.
-- The Linux app: `mise run deny-check` refuses the GTK bindings to every other crate (:rule[G1]). Making and opening a library: `capsule-desktop/src/library/tests.rs::a_library_is_made_let_go_and_unlocked`, `capsule-desktop/src/library/tests.rs::a_library_that_lost_its_account_file_is_not_given_a_new_one`, and through the window `capsule-desktop/tests/smoke.rs::a_library_is_made_closed_and_opened_again`, `capsule-desktop/tests/smoke.rs::a_library_that_does_not_open_is_told_why`. That each of its flows is a command too (:rule[G2]) is held by review: this one is `capsule library init`, then any command that asks for the passphrase.
+- The Linux app: `mise run deny-check` refuses the GTK bindings to every other crate (:rule[G1]). Making and opening a library: `capsule-desktop/src/library/tests.rs::a_library_is_made_let_go_and_unlocked`, `capsule-desktop/src/library/tests.rs::a_library_that_lost_its_account_file_is_not_given_a_new_one`, and through the window `capsule-desktop/tests/smoke.rs::a_library_is_made_closed_and_opened_again`, `capsule-desktop/tests/smoke.rs::a_library_that_does_not_open_is_told_why`. That each of its flows is a command too (:rule[G2]) is held by review: this one is `capsule library init`, then any command that asks for the passphrase. Linking a library to an account ([](/design/authentication/#linking-in-steps)) is `capsule auth register`, then `capsule auth escrow`.
 - Live metrics: `capsule-sdk/src/diagnostics/tests.rs::a_metered_path_names_what_waits`, `capsule-sdk/src/diagnostics/tests.rs::a_tally_counts_and_names_nothing`, `capsule-cli/src/tui/runtime/tests.rs::the_developer_page_reads_only_while_it_is_open`, `capsule-cli/tests/with_server/main.rs::diagnostics_show_the_window_of_a_server_that_was_asked`.
 - Benchmark: `xtask/src/bench_apps/tests.rs::another_device_platform_or_library_size_is_refused`, `xtask/src/bench_apps/tests.rs::a_baselined_metric_that_disappears_fails_the_gate`.
 - Not tested: any sandbox, that every receiving path reaches `verify_asset`, and the native apps against these rules.

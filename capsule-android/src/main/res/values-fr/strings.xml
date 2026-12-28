@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">Étiquettes de l\'album</string>
     <string name="app_labels_title_regions">Zones</string>
     <string name="app_labels_title_stack">Étiquettes de la pile</string>
+    <string name="app_link_library_continue">Poursuivre l’association…</string>
+    <string name="app_link_library_form_action">Créer un compte</string>
+    <string name="app_link_library_form_description">Créez un compte pour « %s » sur un serveur Capsule. Aucune photo n’est envoyée.</string>
+    <string name="app_link_library_form_email">E-mail</string>
+    <string name="app_link_library_form_mismatch">Les deux mots de passe sont différents.</string>
+    <string name="app_link_library_form_password">Mot de passe</string>
+    <string name="app_link_library_form_repeat">Répéter le mot de passe</string>
+    <string name="app_link_library_form_server">Adresse du serveur</string>
+    <string name="app_link_library_form_title">Associer à un serveur</string>
+    <string name="app_link_library_key_action">Terminer l’association</string>
+    <string name="app_link_library_key_copy">Copier la clé</string>
+    <string name="app_link_library_key_description">Notez cette clé ou conservez-la dans un gestionnaire de mots de passe. Elle permet de retrouver votre compte si vous perdez cet ordinateur. Capsule ne l’affiche que maintenant, et personne ne peut la réinitialiser.</string>
+    <string name="app_link_library_key_field">Saisir la clé de récupération</string>
+    <string name="app_link_library_key_mismatch">Ce n’est pas la clé de récupération ci-dessus. Vérifiez ce que vous avez enregistré.</string>
+    <string name="app_link_library_key_title">Enregistrer votre clé de récupération</string>
+    <string name="app_link_library_left_nothing">Le délai est écoulé. Le serveur a peut-être supprimé le compte.</string>
+    <string name="app_link_library_offer">Associer à un serveur…</string>
+    <string name="app_link_library_refused_account_in_use">Ce compte contient déjà des photos ou appartient à une autre photothèque. Créez un nouveau compte pour cette photothèque.</string>
+    <string name="app_link_library_refused_address_taken">Cette adresse e-mail a déjà un compte sur le serveur, avec un autre mot de passe.</string>
+    <string name="app_link_library_refused_bad_server">Il n’y a pas de serveur Capsule à cette adresse.</string>
+    <string name="app_link_library_refused_expired">Le serveur n’accepte plus ce compte. Le délai était écoulé, il a donc probablement été supprimé. Utilisez un autre compte.</string>
+    <string name="app_link_library_refused_other">La photothèque n’a pas pu être associée : %s</string>
+    <string name="app_link_library_refused_other_account">Cette photothèque appartient déjà à un autre compte sur ce serveur. Utilisez l’adresse e-mail et le mot de passe de cet autre compte, ou un autre serveur.</string>
+    <string name="app_link_library_refused_second_factor">Ce compte demande un code de connexion, ce que cette app ne gère pas encore. Associez-le avec le programme en ligne de commande capsule.</string>
+    <string name="app_link_library_refused_unreachable">Le serveur n’a pas répondu. Vérifiez l’adresse et votre connexion, puis réessayez.</string>
+    <string name="app_link_library_refused_wrong_password">Ce n’est pas le mot de passe de ce compte.</string>
+    <string name="app_link_library_resume_action">Continuer</string>
+    <string name="app_link_library_resume_description">Saisissez le mot de passe de %1$s sur %2$s.</string>
+    <string name="app_link_library_resume_start_over">Utiliser un autre compte…</string>
+    <string name="app_link_library_resume_title">Poursuivre l’association</string>
+    <string name="app_link_library_status_linked">Associée à %1$s sur %2$s. Cette app n’envoie pas encore de photos.</string>
+    <string name="app_link_library_status_linked_unnamed">Associée à un compte sur un serveur. Cette app n’envoie pas encore de photos.</string>
+    <string name="app_link_library_status_unfinished">Le compte %1$s sur %2$s existe, mais sa clé de récupération n’est pas encore enregistrée.</string>
+    <string name="app_link_library_status_unlinked">Cette photothèque se trouve uniquement sur cet ordinateur.</string>
+    <string name="app_link_library_working">En attente du serveur…</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Photo</string>
     <string name="app_media_video">Vidéo</string>
@@ -2355,6 +2390,14 @@
         <item quantity="one">Placer %d photo rejetée dans la corbeille ?</item>
         <item quantity="many">Placer %d de photos rejetées dans la corbeille ?</item>
         <item quantity="other">Placer %d photos rejetées dans la corbeille ?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Terminez d’ici %d jour, sinon le serveur supprimera le compte.</item>
+        <item quantity="other">Terminez d’ici %d jours, sinon le serveur supprimera le compte.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Terminez d’ici %d heure, sinon le serveur supprimera le compte.</item>
+        <item quantity="other">Terminez d’ici %d heures, sinon le serveur supprimera le compte.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d photo ou vidéo</item>

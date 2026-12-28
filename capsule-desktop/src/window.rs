@@ -1,4 +1,4 @@
-//! The app's window: choose a folder, give the passphrase, and see the library.
+//! The app's window: choose a folder, give the passphrase, see the library, and link it to a server.
 //!
 //! A window shows one library. The passphrase is hardened and the disk is read on a thread of the
 //! pool, so the window answers while a library opens. The window owns the open library, and lets it
@@ -15,6 +15,7 @@ use libadwaita::prelude::*;
 use zeroize::Zeroizing;
 
 use crate::library::{self, Intent, Opened, Refusal, Step};
+use crate::link::Linker;
 use crate::strings::Strings;
 
 /// The product's name, which is the same in every language (`verbatim` in `locales/glossary.json`).
@@ -25,14 +26,18 @@ const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
 
+mod link;
+
 mod imp {
     use std::cell::{OnceCell, RefCell};
+    use std::path::PathBuf;
 
     use adw::subclass::prelude::*;
     use capsule_app::session::Session;
     use gtk4::{self as gtk, glib};
     use libadwaita as adw;
 
+    use crate::link::{Hold, Linker};
     use crate::strings::Strings;
 
     #[derive(Debug, Default)]
@@ -44,6 +49,18 @@ mod imp {
         /// What the passphrase page holds, while it is shown.
         pub(super) form: RefCell<Option<super::Form>>,
         pub(super) session: RefCell<Option<Session>>,
+        /// Where the open library is.
+        pub(super) path: RefCell<PathBuf>,
+        /// Links it to a server. `None` where the system has no place to note how far that got.
+        pub(super) linker: RefCell<Option<Linker>>,
+        /// What the library's page says of that.
+        pub(super) link: OnceCell<gtk::Box>,
+        /// What the page of a new account, or of its password, holds.
+        pub(super) account: RefCell<Option<super::link::AccountForm>>,
+        /// What the page of the recovery key holds, the key included.
+        pub(super) key: RefCell<Option<super::link::KeyForm>>,
+        /// Lets a server be waited for.
+        pub(super) hold: RefCell<Option<Hold>>,
     }
 
     #[glib::object_subclass]
@@ -58,7 +75,8 @@ mod imp {
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
-            // Waits until what was asked of the library is on disk.
+            // Waits until what was asked of the library is on disk, and for no server.
+            drop(self.hold.take());
             drop(self.session.take());
             tracing::debug!("window closed");
             self.parent_close_request()
@@ -88,6 +106,7 @@ impl Window {
             .build();
         let pages = &window.imp().pages;
         window.imp().strings.get_or_init(|| strings);
+        window.link_with(Linker::of_this_user());
         // Added and not pushed, so it is there to come back to.
         pages.add(&window.welcome());
         // Whoever goes back leaves no passphrase behind.
@@ -96,6 +115,7 @@ impl Window {
             window,
             move |_, _| {
                 window.imp().form.take();
+                window.forget_link_pages();
             }
         ));
         adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(pages));
@@ -156,7 +176,7 @@ impl Window {
             .description(strings.get("app.open_library.welcome.description"))
             .child(&body)
             .build();
-        page(WELCOME, NAME, &status)
+        page(Some(WELCOME), NAME, &status)
     }
 
     fn ask_for_folder(&self, intent: Intent) {
@@ -206,10 +226,7 @@ impl Window {
         }
         let first = field(&strings.get("app.open_library.passphrase.field"));
         let second = is_new.then(|| field(&strings.get("app.open_library.passphrase.repeat")));
-        let list = gtk4::ListBox::builder()
-            .selection_mode(gtk4::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .build();
+        let list = boxed_list();
         list.append(&first);
         if let Some(second) = &second {
             list.append(second);
@@ -221,21 +238,10 @@ impl Window {
         submit.add_css_class("suggested-action");
         submit.set_sensitive(false);
         body.append(&submit);
-        let working = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-        working.set_halign(Align::Center);
-        working.set_visible(false);
-        working.append(&gtk4::Spinner::builder().spinning(true).build());
-        working.append(&gtk4::Label::new(Some(
-            &strings.get("app.open_library.working"),
-        )));
+        let working = spinner(&strings.get("app.open_library.working"));
         body.append(&working);
 
-        let clamp = adw::Clamp::builder()
-            .maximum_size(460)
-            .valign(Align::Center)
-            .child(&body)
-            .build();
-        let page = page(PASSPHRASE, &title, &clamp);
+        let page = page(Some(PASSPHRASE), &title, &narrow(&body));
         let form = Form {
             page: page.clone(),
             path,
@@ -335,6 +341,7 @@ impl Window {
     fn show_library(&self, opened: Opened) {
         let strings = self.strings();
         let name = library::name_of(&opened.path);
+        self.imp().path.replace(opened.path);
         let photos = i64::try_from(opened.photos).unwrap_or(i64::MAX);
         let count = strings.with(
             "app.open_library.photo_count",
@@ -353,6 +360,10 @@ impl Window {
             }
         ));
         let body = column();
+        let link = self.imp().link.get_or_init(column);
+        // It is still on the page of the library that was open before.
+        link.unparent();
+        body.append(link);
         body.append(&close);
         let status = adw::StatusPage::builder()
             .title(&name)
@@ -360,11 +371,15 @@ impl Window {
             .child(&body)
             .build();
         // Without the page that asked for the passphrase, so nothing leads back to it.
-        self.imp().pages.replace(&[page(LIBRARY, &name, &status)]);
+        self.imp()
+            .pages
+            .replace(&[page(Some(LIBRARY), &name, &status)]);
+        self.show_link_status();
     }
 
     /// Let the library go, and show the first page once it is free to be opened again.
     fn close_library(&self) {
+        drop(self.imp().hold.take());
         let session = self.imp().session.take();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
@@ -418,6 +433,16 @@ impl Form {
     }
 }
 
+/// A spinner with `text` beside it, hidden until there is something to wait for.
+fn spinner(text: &str) -> gtk4::Box {
+    let working = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    working.set_halign(Align::Center);
+    working.set_visible(false);
+    working.append(&gtk4::Spinner::builder().spinning(true).build());
+    working.append(&gtk4::Label::new(Some(text)));
+    working
+}
+
 trait Passphrase {
     fn passphrase(&self) -> Zeroizing<String>;
 }
@@ -438,14 +463,30 @@ async fn off_thread<T: Send + 'static>(
     })
 }
 
-fn page(tag: &str, title: &str, content: &impl IsA<gtk4::Widget>) -> adw::NavigationPage {
+/// A page. One that can be left and asked for again at once has no `tag`: the page that is still
+/// sliding away would have it too, and the new one would not be shown.
+fn page(tag: Option<&str>, title: &str, content: &impl IsA<gtk4::Widget>) -> adw::NavigationPage {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(content));
-    adw::NavigationPage::builder()
-        .tag(tag)
-        .title(title)
-        .child(&view)
+    let page = adw::NavigationPage::new(&view, title);
+    page.set_tag(tag);
+    page
+}
+
+/// `content` in the middle, no wider than is easy to read.
+fn narrow(content: &impl IsA<gtk4::Widget>) -> adw::Clamp {
+    adw::Clamp::builder()
+        .maximum_size(460)
+        .valign(Align::Center)
+        .child(content)
+        .build()
+}
+
+fn boxed_list() -> gtk4::ListBox {
+    gtk4::ListBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .css_classes(["boxed-list"])
         .build()
 }
 

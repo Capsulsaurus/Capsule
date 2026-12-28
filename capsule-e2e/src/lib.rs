@@ -119,6 +119,7 @@ pub mod federation;
 pub mod fixtures;
 pub mod killpoints;
 pub mod processes;
+pub mod proxy;
 pub mod push;
 
 use std::collections::BTreeMap;

@@ -3174,6 +3174,191 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "Continua il collegamento…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "Crea account",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "Crea un account per “{name}” su un server Capsule. Non viene caricata nessuna foto.",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "Email",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "Le due password sono diverse.",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "Password",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "Ripeti password",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "Indirizzo del server",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "Collega a un server",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "Completa il collegamento",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "Copia chiave",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "Annota questa chiave o conservala in un gestore di password. Ti restituisce l’account se perdi questo computer. Capsule la mostra solo ora e nessuno può reimpostarla.",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "Digita la chiave di recupero",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "Non è la chiave di recupero mostrata sopra. Controlla ciò che hai salvato.",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "Salva la chiave di recupero",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {Completa entro # giorno, altrimenti il server elimina l’account.} other {Completa entro # giorni, altrimenti il server elimina l’account.}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {Completa entro # ora, altrimenti il server elimina l’account.} other {Completa entro # ore, altrimenti il server elimina l’account.}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "Il tempo per completare è scaduto. Il server potrebbe aver eliminato l’account.",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "Collega a un server…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "Questo account contiene già foto o appartiene a un’altra libreria. Crea un nuovo account per questa libreria.",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "Questa email ha già un account sul server, con un’altra password.",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "A questo indirizzo non c’è nessun server Capsule.",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "Il server non accetta più questo account. Il tempo era scaduto, quindi probabilmente è stato eliminato. Usa un altro account.",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "Impossibile collegare la libreria: {detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.other_account": {
+    "message": "Questa libreria appartiene già a un altro account su questo server. Usa l’email e la password di quell’account, oppure un altro server.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "Questo account chiede un codice di accesso, che questa app non gestisce ancora. Collegalo con il programma da riga di comando capsule.",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "Il server non ha risposto. Controlla l’indirizzo e la connessione, poi riprova.",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "Non è la password di questo account.",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "Continua",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "Inserisci la password di {email} su {server}.",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "Usa un altro account…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "Continua il collegamento",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "Collegata a {email} su {server}. Questa app non carica ancora le foto.",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "Collegata a un account su un server. Questa app non carica ancora le foto.",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "L’account {email} su {server} esiste, ma la sua chiave di recupero non è ancora salvata.",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "Questa libreria è solo su questo computer.",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "In attesa del server…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

@@ -7,7 +7,7 @@ paths:
 
 ## Rules
 
-- What decides anything is in `library.rs`, `strings.rs` or `capsule-app`, builds without the `gtk` feature, and has unit tests. `window.rs` draws it. GTK and libadwaita are named only behind that feature.
+- What decides anything is in `library.rs`, `link.rs`, `strings.rs` or `capsule-app`, builds without the `gtk` feature, and has unit tests. `window.rs` draws it. GTK and libadwaita are named only behind that feature.
 - The disk and the passphrase derivation never run on the thread that draws: use `off_thread`. A closure of a widget holds the window weakly, or the window and the open library never go away.
 - A new screen is walked in `tests/smoke.rs`, by what is written on it. The workspace gates do not build the widgets, so run `mise run lint-check-desktop`, `test-desktop` and `doc-check-desktop`.
 - Every string is a catalog key, read through `Strings`; see [i18n.md](i18n.md). No guard scans this crate for literals.

@@ -1,4 +1,4 @@
-//! A loopback stand-in for the network between `capsule` and its server, which can lose one kind of
+//! A loopback stand-in for the network between a client and its server, which can lose one kind of
 //! request.
 
 use std::io::{Read as _, Write as _};
@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 /// What becomes of the requests a fault is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Loss {
+pub enum Loss {
     /// The server never sees them, and the client is told `404`.
     Refused,
     /// The server acts on them, and the client is told `404`.
@@ -18,16 +18,20 @@ pub(super) enum Loss {
 
 /// The requests a fault is for: a method, and what the path starts and ends with.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Fault {
+pub struct Fault {
+    /// The method.
     pub method: &'static str,
+    /// What the path starts with.
     pub starts: &'static str,
+    /// What the path ends with.
     pub ends: &'static str,
+    /// What becomes of them.
     pub loss: Loss,
 }
 
 /// The proxy, with the fault it plays now.
 #[derive(Debug, Clone)]
-pub(super) struct Proxy {
+pub struct Proxy {
     address: SocketAddr,
     fault: Arc<Mutex<Option<Fault>>>,
     struck: Arc<Mutex<usize>>,
@@ -35,7 +39,7 @@ pub(super) struct Proxy {
 
 impl Proxy {
     /// Stand before the server at `upstream`, for as long as the test runs.
-    pub(super) fn before(upstream: &str) -> Self {
+    pub fn before(upstream: &str) -> Self {
         let upstream: SocketAddr = upstream
             .trim_start_matches("http://")
             .trim_end_matches('/')
@@ -58,18 +62,19 @@ impl Proxy {
         proxy
     }
 
-    pub(super) fn url(&self) -> String {
+    /// The proxy's own origin, for the client.
+    pub fn url(&self) -> String {
         format!("http://{}", self.address)
     }
 
     /// Play `fault` for the requests from here on.
-    pub(super) fn play(&self, fault: Option<Fault>) {
+    pub fn play(&self, fault: Option<Fault>) {
         *self.fault.lock().expect("the fault") = fault;
         *self.struck.lock().expect("the count") = 0;
     }
 
     /// How many requests the fault met since it was set.
-    pub(super) fn struck(&self) -> usize {
+    pub fn struck(&self) -> usize {
         *self.struck.lock().expect("the count")
     }
 

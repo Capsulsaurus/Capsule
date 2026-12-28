@@ -3174,6 +3174,191 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "Continuar a vinculação…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "Criar conta",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "Crie uma conta para “{name}” em um servidor Capsule. Nenhuma foto é enviada.",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "E-mail",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "As duas senhas são diferentes.",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "Senha",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "Repetir senha",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "Endereço do servidor",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "Vincular a um servidor",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "Concluir a vinculação",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "Copiar chave",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "Anote esta chave ou guarde-a em um gerenciador de senhas. Ela traz sua conta de volta se você perder este computador. O Capsule só a mostra agora, e ninguém pode redefini-la.",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "Digite a chave de recuperação",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "Essa não é a chave de recuperação acima. Confira o que você salvou.",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "Salve sua chave de recuperação",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {Conclua em até # dia, ou o servidor excluirá a conta.} other {Conclua em até # dias, ou o servidor excluirá a conta.}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {Conclua em até # hora, ou o servidor excluirá a conta.} other {Conclua em até # horas, ou o servidor excluirá a conta.}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "O prazo terminou. O servidor pode ter excluído a conta.",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "Vincular a um servidor…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "Esta conta já contém fotos ou pertence a outra biblioteca. Crie uma conta nova para esta biblioteca.",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "Este e-mail já tem uma conta no servidor, com outra senha.",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "Não há nenhum servidor Capsule neste endereço.",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "O servidor não aceita mais esta conta. O prazo tinha terminado, então ela provavelmente foi excluída. Use outra conta.",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "Não foi possível vincular a biblioteca: {detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.other_account": {
+    "message": "Esta biblioteca já pertence a outra conta neste servidor. Use o e-mail e a senha dessa conta ou outro servidor.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "Esta conta pede um código de acesso, o que este app ainda não faz. Vincule-a com o programa de linha de comando capsule.",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "O servidor não respondeu. Verifique o endereço e sua conexão e tente novamente.",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "Essa não é a senha desta conta.",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "Continuar",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "Digite a senha de {email} em {server}.",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "Usar outra conta…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "Continuar a vinculação",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "Vinculada a {email} em {server}. Este app ainda não envia fotos.",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "Vinculada a uma conta em um servidor. Este app ainda não envia fotos.",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "A conta {email} em {server} existe, mas sua chave de recuperação ainda não foi salva.",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "Esta biblioteca está somente neste computador.",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "Aguardando o servidor…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

@@ -111,7 +111,7 @@ jobs:
               - 'capsule-android/src/**/*.kt'
               - '.github/workflows/ci.yml'
             # What the Linux app is built from: itself, the crates under it, and the catalogs they
-            # embed.
+            # embed. And what its tests run against: a real server (`capsule-e2e`).
             desktop:
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -120,12 +120,14 @@ jobs:
               - '.config/nextest.toml'
               - '.cargo/**'
               - 'capsule-app/**'
+              - 'capsule-cli/**'
               - 'capsule-core/**'
               - 'capsule-desktop/**'
+              - 'capsule-e2e/**'
               - 'capsule-i18n/**'
               - 'capsule-library/**'
               - 'capsule-sdk/**'
-              - 'capsule-server/openapi.json'
+              - 'capsule-server/**'
               - 'ptpip-rs/**'
               - '.github/workflows/ci.yml'
             web:

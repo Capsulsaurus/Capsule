@@ -3174,6 +3174,191 @@
     "origin": "machine",
     "source": "7d8bfc81306e9c60"
   },
+  "app.link_library.continue": {
+    "message": "लिंक करना जारी रखें…",
+    "origin": "machine",
+    "source": "a0157f5d17d33edc"
+  },
+  "app.link_library.form.action": {
+    "message": "खाता बनाएँ",
+    "origin": "machine",
+    "source": "0dffe234b44793b6"
+  },
+  "app.link_library.form.description": {
+    "message": "Capsule सर्वर पर “{name}” के लिए खाता बनाएँ। कोई फ़ोटो अपलोड नहीं होती।",
+    "origin": "machine",
+    "source": "b5f9a3e268361a3e"
+  },
+  "app.link_library.form.email": {
+    "message": "ईमेल",
+    "origin": "machine",
+    "source": "969ccbd3cf6300ec"
+  },
+  "app.link_library.form.mismatch": {
+    "message": "दोनों पासवर्ड अलग-अलग हैं।",
+    "origin": "machine",
+    "source": "912ba76f5a5faf1d"
+  },
+  "app.link_library.form.password": {
+    "message": "पासवर्ड",
+    "origin": "machine",
+    "source": "e7cf3ef4f17c3999"
+  },
+  "app.link_library.form.repeat": {
+    "message": "पासवर्ड दोहराएँ",
+    "origin": "machine",
+    "source": "1e49a1e13a73ceb7"
+  },
+  "app.link_library.form.server": {
+    "message": "सर्वर का पता",
+    "origin": "machine",
+    "source": "181cda8ec31125a8"
+  },
+  "app.link_library.form.title": {
+    "message": "सर्वर से लिंक करें",
+    "origin": "machine",
+    "source": "8be080e570f9eea6"
+  },
+  "app.link_library.key.action": {
+    "message": "लिंक करना पूरा करें",
+    "origin": "machine",
+    "source": "ca1c091fc2db8270"
+  },
+  "app.link_library.key.copy": {
+    "message": "कुंजी कॉपी करें",
+    "origin": "machine",
+    "source": "71b1acec4d2736d8"
+  },
+  "app.link_library.key.description": {
+    "message": "इस कुंजी को लिख लें या पासवर्ड मैनेजर में रखें। यह कंप्यूटर खो जाने पर इसी से आपका खाता वापस मिलता है। Capsule इसे सिर्फ़ अभी दिखाता है और कोई इसे रीसेट नहीं कर सकता।",
+    "origin": "machine",
+    "source": "67df8ec17559802c"
+  },
+  "app.link_library.key.field": {
+    "message": "रिकवरी कुंजी टाइप करें",
+    "origin": "machine",
+    "source": "59acd7c75a888c69"
+  },
+  "app.link_library.key.mismatch": {
+    "message": "यह ऊपर दी गई रिकवरी कुंजी नहीं है। जो आपने सहेजा है उसे जाँचें।",
+    "origin": "machine",
+    "source": "cba34fee92dfc308"
+  },
+  "app.link_library.key.title": {
+    "message": "अपनी रिकवरी कुंजी सहेजें",
+    "origin": "machine",
+    "source": "e6bf02f3ad4c5c60"
+  },
+  "app.link_library.left.days": {
+    "message": "{count, plural, one {# दिन के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।} other {# दिनों के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।}}",
+    "origin": "machine",
+    "source": "b995836d17c56f17"
+  },
+  "app.link_library.left.hours": {
+    "message": "{count, plural, one {# घंटे के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।} other {# घंटों के भीतर पूरा करें, वरना सर्वर खाता हटा देगा।}}",
+    "origin": "machine",
+    "source": "b0f59c6eccbc3e13"
+  },
+  "app.link_library.left.nothing": {
+    "message": "पूरा करने का समय ख़त्म हो गया है। हो सकता है कि सर्वर ने खाता हटा दिया हो।",
+    "origin": "machine",
+    "source": "661696033bb30904"
+  },
+  "app.link_library.offer": {
+    "message": "सर्वर से लिंक करें…",
+    "origin": "machine",
+    "source": "7a6321f9889bcdd6"
+  },
+  "app.link_library.refused.account_in_use": {
+    "message": "इस खाते में पहले से फ़ोटो हैं या यह किसी दूसरी लाइब्रेरी का है। इस लाइब्रेरी के लिए नया खाता बनाएँ।",
+    "origin": "machine",
+    "source": "279e7f4195dab982"
+  },
+  "app.link_library.refused.address_taken": {
+    "message": "इस ईमेल का सर्वर पर पहले से खाता है, जिसका पासवर्ड अलग है।",
+    "origin": "machine",
+    "source": "fe278c9b25d81713"
+  },
+  "app.link_library.refused.bad_server": {
+    "message": "इस पते पर कोई Capsule सर्वर नहीं है।",
+    "origin": "machine",
+    "source": "2f7d8fe62822165b"
+  },
+  "app.link_library.refused.expired": {
+    "message": "सर्वर अब यह खाता स्वीकार नहीं करता। समय ख़त्म हो गया था, इसलिए शायद इसे हटा दिया गया। दूसरा खाता इस्तेमाल करें।",
+    "origin": "machine",
+    "source": "ac1f8ed40aa71505"
+  },
+  "app.link_library.refused.other": {
+    "message": "लाइब्रेरी लिंक नहीं हो सकी: {detail}",
+    "origin": "machine",
+    "source": "2129b8e0d953c9cd"
+  },
+  "app.link_library.refused.other_account": {
+    "message": "यह लाइब्रेरी इस सर्वर पर पहले से किसी दूसरे खाते की है। उस खाते का ईमेल और पासवर्ड इस्तेमाल करें, या कोई दूसरा सर्वर।",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
+  "app.link_library.refused.second_factor": {
+    "message": "यह खाता साइन-इन कोड माँगता है, जो यह ऐप अभी नहीं कर सकता। इसे कमांड लाइन प्रोग्राम capsule से लिंक करें।",
+    "origin": "machine",
+    "source": "b3a68b679e39b704"
+  },
+  "app.link_library.refused.unreachable": {
+    "message": "सर्वर ने जवाब नहीं दिया। पता और अपना कनेक्शन जाँचें, फिर दोबारा कोशिश करें।",
+    "origin": "machine",
+    "source": "96adfe93b9ec4032"
+  },
+  "app.link_library.refused.wrong_password": {
+    "message": "यह इस खाते का पासवर्ड नहीं है।",
+    "origin": "machine",
+    "source": "1ea34c5e7b9f634a"
+  },
+  "app.link_library.resume.action": {
+    "message": "जारी रखें",
+    "origin": "machine",
+    "source": "31fbef162594de01"
+  },
+  "app.link_library.resume.description": {
+    "message": "{server} पर {email} का पासवर्ड दर्ज करें।",
+    "origin": "machine",
+    "source": "f71e778e5a69144a"
+  },
+  "app.link_library.resume.start_over": {
+    "message": "दूसरा खाता इस्तेमाल करें…",
+    "origin": "machine",
+    "source": "22de40dd7d00d9da"
+  },
+  "app.link_library.resume.title": {
+    "message": "लिंक करना जारी रखें",
+    "origin": "machine",
+    "source": "b608e08b26d4057f"
+  },
+  "app.link_library.status.linked": {
+    "message": "{server} पर {email} से लिंक है। यह ऐप अभी फ़ोटो अपलोड नहीं करता।",
+    "origin": "machine",
+    "source": "6deee41f5eb354bd"
+  },
+  "app.link_library.status.linked_unnamed": {
+    "message": "सर्वर के एक खाते से लिंक है। यह ऐप अभी फ़ोटो अपलोड नहीं करता।",
+    "origin": "machine",
+    "source": "4551f6bbb52e0b06"
+  },
+  "app.link_library.status.unfinished": {
+    "message": "{server} पर खाता {email} बन गया है, लेकिन उसकी रिकवरी कुंजी अभी सहेजी नहीं गई है।",
+    "origin": "machine",
+    "source": "9af15a69761b43bb"
+  },
+  "app.link_library.status.unlinked": {
+    "message": "यह लाइब्रेरी सिर्फ़ इस कंप्यूटर पर है।",
+    "origin": "machine",
+    "source": "c4780e62dec59acc"
+  },
+  "app.link_library.working": {
+    "message": "सर्वर का इंतज़ार है…",
+    "origin": "machine",
+    "source": "5156cfd18f64e1eb"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",

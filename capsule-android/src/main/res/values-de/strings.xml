@@ -631,6 +631,41 @@
     <string name="app_labels_title_album">Album-Labels</string>
     <string name="app_labels_title_regions">Bereiche</string>
     <string name="app_labels_title_stack">Stapel-Labels</string>
+    <string name="app_link_library_continue">Verknüpfen fortsetzen …</string>
+    <string name="app_link_library_form_action">Konto erstellen</string>
+    <string name="app_link_library_form_description">Erstelle ein Konto für „%s“ auf einem Capsule-Server. Es werden keine Fotos hochgeladen.</string>
+    <string name="app_link_library_form_email">E-Mail</string>
+    <string name="app_link_library_form_mismatch">Die beiden Passwörter sind verschieden.</string>
+    <string name="app_link_library_form_password">Passwort</string>
+    <string name="app_link_library_form_repeat">Passwort wiederholen</string>
+    <string name="app_link_library_form_server">Serveradresse</string>
+    <string name="app_link_library_form_title">Mit einem Server verknüpfen</string>
+    <string name="app_link_library_key_action">Verknüpfung abschließen</string>
+    <string name="app_link_library_key_copy">Schlüssel kopieren</string>
+    <string name="app_link_library_key_description">Schreib diesen Schlüssel auf oder bewahre ihn in einem Passwortmanager auf. Mit ihm bekommst du dein Konto zurück, wenn du diesen Computer verlierst. Capsule zeigt ihn nur jetzt, und niemand kann ihn zurücksetzen.</string>
+    <string name="app_link_library_key_field">Wiederherstellungsschlüssel eingeben</string>
+    <string name="app_link_library_key_mismatch">Das ist nicht der Wiederherstellungsschlüssel von oben. Prüfe, was du gesichert hast.</string>
+    <string name="app_link_library_key_title">Wiederherstellungsschlüssel sichern</string>
+    <string name="app_link_library_left_nothing">Die Frist ist abgelaufen. Der Server hat das Konto möglicherweise gelöscht.</string>
+    <string name="app_link_library_offer">Mit einem Server verknüpfen …</string>
+    <string name="app_link_library_refused_account_in_use">Dieses Konto enthält schon Fotos oder gehört zu einer anderen Mediathek. Erstelle ein neues Konto für diese Mediathek.</string>
+    <string name="app_link_library_refused_address_taken">Zu dieser E-Mail-Adresse gibt es auf dem Server schon ein Konto mit einem anderen Passwort.</string>
+    <string name="app_link_library_refused_bad_server">Unter dieser Adresse gibt es keinen Capsule-Server.</string>
+    <string name="app_link_library_refused_expired">Der Server akzeptiert dieses Konto nicht mehr. Die Frist war abgelaufen, daher wurde es wahrscheinlich gelöscht. Verwende ein anderes Konto.</string>
+    <string name="app_link_library_refused_other">Die Mediathek konnte nicht verknüpft werden: %s</string>
+    <string name="app_link_library_refused_other_account">Diese Mediathek gehört auf diesem Server schon zu einem anderen Konto. Verwende die E-Mail-Adresse und das Passwort dieses anderen Kontos oder einen anderen Server.</string>
+    <string name="app_link_library_refused_second_factor">Dieses Konto verlangt einen Anmeldecode, was diese App noch nicht kann. Verknüpfe es mit dem Befehlszeilenprogramm capsule.</string>
+    <string name="app_link_library_refused_unreachable">Der Server hat nicht geantwortet. Prüfe die Adresse und deine Verbindung und versuche es erneut.</string>
+    <string name="app_link_library_refused_wrong_password">Das ist nicht das Passwort dieses Kontos.</string>
+    <string name="app_link_library_resume_action">Fortfahren</string>
+    <string name="app_link_library_resume_description">Gib das Passwort von %1$s auf %2$s ein.</string>
+    <string name="app_link_library_resume_start_over">Anderes Konto verwenden …</string>
+    <string name="app_link_library_resume_title">Verknüpfen fortsetzen</string>
+    <string name="app_link_library_status_linked">Verknüpft mit %1$s auf %2$s. Diese App lädt noch keine Fotos hoch.</string>
+    <string name="app_link_library_status_linked_unnamed">Mit einem Konto auf einem Server verknüpft. Diese App lädt noch keine Fotos hoch.</string>
+    <string name="app_link_library_status_unfinished">Das Konto %1$s auf %2$s ist angelegt, aber sein Wiederherstellungsschlüssel ist noch nicht gesichert.</string>
+    <string name="app_link_library_status_unlinked">Diese Mediathek ist nur auf diesem Computer.</string>
+    <string name="app_link_library_working">Warten auf den Server …</string>
     <string name="app_media_live_photo">Live Photo</string>
     <string name="app_media_photo">Foto</string>
     <string name="app_media_video">Video</string>
@@ -2351,6 +2386,14 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">%d abgelehntes Foto in den Papierkorb legen?</item>
         <item quantity="other">%d abgelehnte Fotos in den Papierkorb legen?</item>
+    </plurals>
+    <plurals name="app_link_library_left_days">
+        <item quantity="one">Schließe die Verknüpfung innerhalb von %d Tag ab, sonst löscht der Server das Konto.</item>
+        <item quantity="other">Schließe die Verknüpfung innerhalb von %d Tagen ab, sonst löscht der Server das Konto.</item>
+    </plurals>
+    <plurals name="app_link_library_left_hours">
+        <item quantity="one">Schließe die Verknüpfung innerhalb von %d Stunde ab, sonst löscht der Server das Konto.</item>
+        <item quantity="other">Schließe die Verknüpfung innerhalb von %d Stunden ab, sonst löscht der Server das Konto.</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d Foto oder Video</item>
