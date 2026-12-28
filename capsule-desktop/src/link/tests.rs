@@ -1,6 +1,11 @@
 //! Linking against a server that runs in this process, through the library's own thread, as the
 //! window does it.
 
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+
+use capsule_e2e::proxy::{Fault, Loss, Proxy};
 use capsule_e2e::{Server, fixtures};
 use capsule_sdk::auth::AuthClient;
 use capsule_sdk::recovery::RecoveryClient;
@@ -64,7 +69,16 @@ impl Set {
     }
 
     async fn start(&self, opened: &Opened, password: &'static str) -> Result<Next, Refusal> {
-        let (linker, account) = (self.linker(), self.account());
+        self.start_with(opened, self.account(), password).await
+    }
+
+    async fn start_with(
+        &self,
+        opened: &Opened,
+        account: Account,
+        password: &'static str,
+    ) -> Result<Next, Refusal> {
+        let linker = self.linker();
         on(opened, async move |ws| {
             linker.start(ws, account, password).await
         })
@@ -202,7 +216,102 @@ async fn an_account_whose_answer_was_lost_is_found_again() {
     assert_eq!(refused.unwrap_err(), Refusal::AddressTaken);
     let key = key(set.start(&opened, PASSWORD).await.unwrap());
     set.finish(&opened, key).await.unwrap();
-    assert!(matches!(set.status(&opened).await, Status::Linked(_)));
+    let linked = Status::Linked(Some(set.account()));
+    assert_eq!(set.status(&opened).await, linked);
+
+    // What a try here that made no account leaves, once the CLI linked the library.
+    set.renote(&opened, |note| {
+        note.account.email = "mistyped@capsule.test".to_owned();
+        note.registered = false;
+        note.published = false;
+    })
+    .await;
+    assert_eq!(set.status(&opened).await, Status::Linked(None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_cut_after_the_account_is_made_keeps_its_time_limit() {
+    let set = Box::pin(Set::new()).await;
+    let proxy = Proxy::before(set.server.base_url());
+    let refused = |path| Fault {
+        method: "POST",
+        starts: path,
+        ends: path,
+        loss: Loss::Refused,
+    };
+    // A library with photos is published in a step of its own. An empty one is published while its
+    // account is registered.
+    let full = (set.with_photo("Full").await, "/v1/auth/account-id");
+    let empty = (set.open("Empty").await, "/v1/auth/devices/directory");
+    for ((opened, cut), email) in [(full, "full@capsule.test"), (empty, "empty@capsule.test")] {
+        let account = Account::typed(&proxy.url(), email).unwrap();
+        let start = |password| set.start_with(&opened, account.clone(), password);
+        let unfinished = |left| Status::Unfinished {
+            account: account.clone(),
+            left,
+        };
+        proxy.play(Some(refused(cut)));
+        start(PASSWORD).await.unwrap_err();
+        assert_eq!(proxy.struck(), 1, "{cut}");
+        let limited = unfinished(Some(Left::Days(6)));
+        assert_eq!(set.status(&opened).await, limited, "{cut}");
+
+        // Another try that makes nothing loses nothing.
+        proxy.play(None);
+        let refusal = start("another long password").await.unwrap_err();
+        assert_eq!(refusal, Refusal::AddressTaken);
+        assert_eq!(set.status(&opened).await, limited, "{cut}");
+        proxy.play(Some(refused("/v1/auth/register")));
+        start(PASSWORD).await.unwrap_err();
+        assert_eq!(proxy.struck(), 1);
+        assert_eq!(set.status(&opened).await, limited, "{cut}");
+
+        proxy.play(None);
+        let key = key(set.resume(&opened, PASSWORD).await.unwrap());
+        assert_eq!(set.status(&opened).await, unfinished(None));
+        let refusal = start("another long password").await.unwrap_err();
+        assert_eq!(refusal, Refusal::AddressTaken);
+        assert_eq!(set.status(&opened).await, unfinished(None));
+        set.resume(&opened, PASSWORD).await.unwrap();
+        set.finish(&opened, key).await.unwrap();
+        let linked = Status::Linked(Some(account.clone()));
+        assert_eq!(set.status(&opened).await, linked);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_library_that_an_earlier_account_took_says_so_and_goes_back_to_it() {
+    let set = Box::pin(Set::new()).await;
+    let proxy = Proxy::before(set.server.base_url());
+    let first = Account::typed(&proxy.url(), EMAIL).unwrap();
+    let opened = set.with_photo("Photos").await;
+    // The directory is published, and this device never heard of it.
+    proxy.play(Some(Fault {
+        method: "POST",
+        starts: "/v1/auth/devices/directory",
+        ends: "/v1/auth/devices/directory",
+        loss: Loss::AnswerLost,
+    }));
+    let cut = set.start_with(&opened, first.clone(), PASSWORD).await;
+    cut.unwrap_err();
+    assert_eq!(proxy.struck(), 1);
+    proxy.play(None);
+    let status = set.status(&opened).await;
+    let is_limited = matches!(status, Status::Unfinished { left: Some(_), .. });
+    assert!(is_limited, "{status:?}");
+    let linker = set.linker();
+    on(&opened, async move |ws| linker.forget(ws))
+        .await
+        .unwrap();
+
+    let second = Account::typed(&proxy.url(), "second@capsule.test").unwrap();
+    let refused = set.start_with(&opened, second, PASSWORD).await;
+    assert_eq!(refused.unwrap_err(), Refusal::OtherAccount);
+    assert_eq!(set.status(&opened).await, Status::Unlinked(None));
+
+    let next = set.start_with(&opened, first.clone(), PASSWORD).await;
+    set.finish(&opened, key(next.unwrap())).await.unwrap();
+    assert_eq!(set.status(&opened).await, Status::Linked(Some(first)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -321,6 +430,68 @@ async fn a_window_that_closes_does_not_wait_for_the_server() {
     // The session ends too, which waits for all that was asked of it.
     close(opened).await;
     assert_eq!(answer.recv().unwrap(), Err(Refusal::Interrupted));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_closes_does_not_wait_for_a_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Photos");
+    let opened = blocking(move || enter(&path, Step::Create, PASSPHRASE).unwrap()).await;
+    // The lookup of a name is a call that blocks, on a thread of the runtime.
+    let (begin, begun) = mpsc::channel();
+    let (end, ended) = mpsc::channel::<()>();
+    let is_over = Arc::new(AtomicBool::new(false));
+    let over = Arc::clone(&is_over);
+    let (hold, answer) = on_session(&opened.session, async move |_| {
+        let lookup = tokio::task::spawn_blocking(move || {
+            begin.send(()).unwrap();
+            let _ = ended.recv_timeout(Duration::from_secs(20));
+            over.store(true, Ordering::SeqCst);
+        });
+        lookup.await.unwrap();
+        Ok(())
+    });
+    blocking(move || begun.recv().unwrap()).await;
+    drop(hold);
+    close(opened).await;
+    assert!(!is_over.load(Ordering::SeqCst), "the lookup was waited for");
+    assert_eq!(answer.recv().unwrap(), Err(Refusal::Interrupted));
+    drop(end);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_never_answers_is_not_waited_for() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Photos");
+    let opened = blocking(move || enter(&path, Step::Create, PASSPHRASE).unwrap()).await;
+    // The system takes the connection, and nobody reads from it.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", silent.local_addr().unwrap());
+    let account = Account::typed(&origin, EMAIL).unwrap();
+    let linker = Linker {
+        dir: scratch.path().join("accounts"),
+        patience: Duration::from_millis(100),
+    };
+    let refusals = on(&opened, async move |ws| {
+        let started = linker.start(ws, account.clone(), PASSWORD).await;
+        assert_eq!(linker.status(ws), Status::Unlinked(None));
+        let note = Note {
+            account,
+            asked_at: Timestamp::UNIX_EPOCH,
+            registered: true,
+            published: true,
+        };
+        linker.keep(ws, &note)?;
+        let resumed = linker.resume(ws, PASSWORD).await;
+        let key = MintedSecret::generate();
+        let finished = linker.finish(ws, PASSWORD, &key).await;
+        Ok([started.err(), resumed.err(), finished.err()])
+    });
+    let refusals = tokio::time::timeout(Duration::from_secs(30), refusals).await;
+    let unreachable = Some(Refusal::Unreachable);
+    let all = [unreachable.clone(), unreachable.clone(), unreachable];
+    assert_eq!(refusals.expect("an end").unwrap(), all);
+    drop(silent);
 }
 
 #[test]

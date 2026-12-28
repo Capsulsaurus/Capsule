@@ -15,6 +15,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::Duration;
 use std::{fs, io};
 
 use capsule_app::session::Session;
@@ -112,7 +113,8 @@ pub enum Status {
         /// The time to finish, or `None` once there is no limit any more.
         left: Option<Left>,
     },
-    /// It has an account and a recovery key. Without a name when the CLI linked it.
+    /// It has an account and a recovery key. Without a name when the CLI linked it, also after a
+    /// try here that made no account.
     Linked(Option<Account>),
 }
 
@@ -149,6 +151,9 @@ pub enum Refusal {
     /// The account holds something, or belongs to another library.
     #[error("the account is in use already")]
     AccountInUse,
+    /// The server knows the library by another account, which alone can take it.
+    #[error("the library belongs to another account on the server")]
+    OtherAccount,
     /// Another reason of the server, by its code in the catalogs.
     #[error("the server refused: {0}")]
     Server(String),
@@ -172,6 +177,7 @@ impl From<RemoteError> for Refusal {
             RemoteError::EscrowAlreadyStored => Self::AccountInUse,
             _ => match error.error_code() {
                 Some(code) if IN_USE.contains(&code) => Self::AccountInUse,
+                Some(codes::AUTH_ACCOUNT_ID_USED) => Self::OtherAccount,
                 Some(code) => Self::Server(code.to_owned()),
                 None => Self::Other(error.to_string()),
             },
@@ -201,13 +207,18 @@ struct Note {
 #[derive(Debug, Clone)]
 pub struct Linker {
     dir: PathBuf,
+    /// How long a server has to show that it is there.
+    patience: Duration,
 }
 
 impl Linker {
     /// One that keeps its notes and sessions in `dir`.
     #[must_use]
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            patience: remote::SIGN_IN_OPTIONS_TIMEOUT,
+        }
     }
 
     /// The one of this user, or `None` on a system that has no place for configuration.
@@ -225,7 +236,8 @@ impl Linker {
     fn status_at(&self, ws: &Workspace, now: Timestamp) -> Status {
         let note = self.note(ws);
         if is_linked(ws) {
-            return Status::Linked(note.map(|note| note.account));
+            let made = note.filter(|note| note.registered);
+            return Status::Linked(made.map(|note| note.account));
         }
         match note {
             Some(note) if note.registered => Status::Unfinished {
@@ -253,31 +265,25 @@ impl Linker {
         password: &str,
     ) -> Result<Next, Refusal> {
         let remote = remote_of(&account);
-        let options = remote::sign_in_options(&remote).await;
-        match options {
-            Ok(options) => tracing::debug!(server_id = %options.server_id, "a server answers"),
-            Err(error) => {
-                return Err(match Refusal::from(error) {
-                    // Something else than a Capsule server answered.
-                    Refusal::Other(_) | Refusal::Server(_) => Refusal::BadServer,
-                    refusal => refusal,
-                });
-            }
-        }
+        self.reach(&remote).await.map_err(|refusal| match refusal {
+            // Something else than a Capsule server answered.
+            Refusal::Other(_) | Refusal::Server(_) => Refusal::BadServer,
+            refusal => refusal,
+        })?;
 
         let now = Timestamp::now();
-        // An earlier try for the same account may have made it then.
+        // An earlier try for the same account may have made it then. What is known of it stays
+        // noted, whatever becomes of this try.
         let earlier = self
             .note(ws)
-            .filter(|note| note.account == account)
-            .map(|note| note.asked_at)
-            .filter(|asked| Left::at(now, *asked) != Left::Nothing);
-        let mut note = Note {
+            .filter(|note| note.account == account && !self.is_over(note));
+        let is_tried = earlier.is_some();
+        let mut note = earlier.unwrap_or(Note {
             account,
-            asked_at: earlier.unwrap_or(now),
+            asked_at: now,
             registered: false,
             published: false,
-        };
+        });
         // Before the server hears of it, so that no account is left without a note.
         self.keep(ws, &note)?;
         let store = self.store(ws);
@@ -299,7 +305,7 @@ impl Linker {
                     Err(Refusal::WrongPassword) => return Err(Refusal::AddressTaken),
                     Err(refusal) => return Err(refusal),
                 }
-                note.registered = earlier.is_some();
+                note.registered = is_tried;
                 self.keep(ws, &note)?;
             }
             Err(error @ RemoteError::Auth(_)) => return Err(error.into()),
@@ -307,6 +313,7 @@ impl Linker {
                 // It failed after the account was made.
                 note.asked_at = now;
                 note.registered = true;
+                note.published = false;
                 self.keep(ws, &note)?;
                 return Err(error.into());
             }
@@ -323,6 +330,7 @@ impl Linker {
     pub async fn resume(&self, ws: &mut Workspace, password: &str) -> Result<Next, Refusal> {
         let note = self.unfinished(ws)?;
         let remote = remote_of(&note.account);
+        self.reach(&remote).await?;
         match sign_in(&remote, &self.store(ws), &note.account.email, password).await {
             Err(Refusal::WrongPassword) if self.is_over(&note) => return Err(Refusal::Expired),
             signed_in => signed_in?,
@@ -355,7 +363,8 @@ impl Linker {
             }
             Err(error) => {
                 let refusal = Refusal::from(error);
-                if refusal == Refusal::AccountInUse {
+                // Such an account can never take the library, so it is not noted as its own.
+                if matches!(refusal, Refusal::AccountInUse | Refusal::OtherAccount) {
                     self.leave(ws, &remote).await;
                 }
                 Err(refusal)
@@ -378,6 +387,7 @@ impl Linker {
     ) -> Result<(), Refusal> {
         let note = self.unfinished(ws)?;
         let remote = remote_of(&note.account);
+        self.reach(&remote).await?;
         let store = self.store(ws);
         let tier = DeviceTier::Normal;
         let mut stored = remote::auth_escrow_confirmed(&remote, &store, ws, tier, key).await;
@@ -422,6 +432,18 @@ impl Linker {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
+    }
+
+    /// See that a server answers, before anything that has no time limit is asked of it: the page
+    /// cannot be left while it waits.
+    async fn reach(&self, remote: &RemoteConfig) -> Result<(), Refusal> {
+        let asked = tokio::time::timeout(self.patience, remote::sign_in_options(remote));
+        let Ok(options) = asked.await else {
+            tracing::warn!(patience = ?self.patience, "the server did not answer in time");
+            return Err(Refusal::Unreachable);
+        };
+        tracing::debug!(server_id = %options?.server_id, "a server answers");
+        Ok(())
     }
 
     /// Sign out of an account that is not for this library, and forget it.
@@ -570,13 +592,16 @@ pub fn on_session<T: Send + 'static>(
             .build()
             .map_err(Refusal::from)
             .and_then(|runtime| {
-                runtime.block_on(async {
+                let done = runtime.block_on(async {
                     tokio::select! {
                         biased;
                         _ = dropped => Err(Refusal::Interrupted),
                         done = work(ws) => done,
                     }
-                })
+                });
+                // A drop would wait for the lookup of a server's name, which cannot be cut.
+                runtime.shutdown_background();
+                done
             });
         // Nobody listens once the window is gone.
         let _ = answer.send(done);

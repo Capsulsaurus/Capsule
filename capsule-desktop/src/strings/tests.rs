@@ -84,6 +84,7 @@ fn every_reason_not_to_link_has_a_sentence_of_its_own_in_every_language() {
         link::Refusal::Expired,
         link::Refusal::SecondFactor,
         link::Refusal::AccountInUse,
+        link::Refusal::OtherAccount,
         link::Refusal::Server("error.auth.rate_limited".to_owned()),
         link::Refusal::Server("error.of.a.newer.server".to_owned()),
         link::Refusal::Other("disk full".to_owned()),
@@ -92,9 +93,9 @@ fn every_reason_not_to_link_has_a_sentence_of_its_own_in_every_language() {
         let strings = Strings::for_languages([locale]);
         let said: Vec<String> = refusals.iter().map(|r| strings.link_refusal(r)).collect();
         assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), refusals.len());
-        assert_eq!(said[7], strings.get("error.auth.rate_limited"));
-        assert!(said[8].contains("error.of.a.newer.server"), "{}", said[8]);
-        assert!(said[9].contains("disk full"), "{}", said[9]);
+        assert_eq!(said[8], strings.get("error.auth.rate_limited"));
+        assert!(said[9].contains("error.of.a.newer.server"), "{}", said[9]);
+        assert!(said[10].contains("disk full"), "{}", said[10]);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
     }
 }

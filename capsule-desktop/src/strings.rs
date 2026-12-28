@@ -127,6 +127,7 @@ impl Strings {
             link::Refusal::Expired => plain("app.link_library.refused.expired"),
             link::Refusal::SecondFactor => plain("app.link_library.refused.second_factor"),
             link::Refusal::AccountInUse => plain("app.link_library.refused.account_in_use"),
+            link::Refusal::OtherAccount => plain("app.link_library.refused.other_account"),
             // A newer server can have a reason that this app has no words for.
             link::Refusal::Server(code) if self.0.message(code).is_some() => plain(code),
             link::Refusal::Server(detail) | link::Refusal::Other(detail) => other(detail),
