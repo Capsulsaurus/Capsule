@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "Esta fototeca ya pertenece a otra cuenta en este servidor. Usa el correo electrónico y la contraseña de esa cuenta, u otro servidor.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "Esta cuenta pide un código de inicio de sesión, algo que esta app todavía no admite. Vincúlala con el programa de línea de comandos capsule.",
     "origin": "machine",

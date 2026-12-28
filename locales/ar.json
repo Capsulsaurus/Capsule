@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "هذه المكتبة تنتمي بالفعل إلى حساب آخر على هذا الخادم. استخدم البريد الإلكتروني وكلمة المرور لذلك الحساب، أو خادمًا آخر.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "يطلب هذا الحساب رمز تسجيل دخول، وهو ما لا يدعمه هذا التطبيق بعد. اربطه باستخدام برنامج سطر الأوامر capsule.",
     "origin": "machine",

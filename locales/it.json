@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "Questa libreria appartiene già a un altro account su questo server. Usa l’email e la password di quell’account, oppure un altro server.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "Questo account chiede un codice di accesso, che questa app non gestisce ancora. Collegalo con il programma da riga di comando capsule.",
     "origin": "machine",

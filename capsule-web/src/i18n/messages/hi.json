@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "इस पते पर कोई Capsule सर्वर नहीं है।",
   "app.link_library.refused.expired": "सर्वर अब यह खाता स्वीकार नहीं करता। समय ख़त्म हो गया था, इसलिए शायद इसे हटा दिया गया। दूसरा खाता इस्तेमाल करें।",
   "app.link_library.refused.other": "लाइब्रेरी लिंक नहीं हो सकी: {detail}",
+  "app.link_library.refused.other_account": "यह लाइब्रेरी इस सर्वर पर पहले से किसी दूसरे खाते की है। उस खाते का ईमेल और पासवर्ड इस्तेमाल करें, या कोई दूसरा सर्वर।",
   "app.link_library.refused.second_factor": "यह खाता साइन-इन कोड माँगता है, जो यह ऐप अभी नहीं कर सकता। इसे कमांड लाइन प्रोग्राम capsule से लिंक करें।",
   "app.link_library.refused.unreachable": "सर्वर ने जवाब नहीं दिया। पता और अपना कनेक्शन जाँचें, फिर दोबारा कोशिश करें।",
   "app.link_library.refused.wrong_password": "यह इस खाते का पासवर्ड नहीं है।",

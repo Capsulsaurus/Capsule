@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">По этому адресу нет сервера Capsule.</string>
     <string name="app_link_library_refused_expired">Сервер больше не принимает эту учётную запись. Время истекло, поэтому она, вероятно, удалена. Используйте другую учётную запись.</string>
     <string name="app_link_library_refused_other">Не удалось связать медиатеку: %s</string>
+    <string name="app_link_library_refused_other_account">Эта медиатека уже принадлежит другой учётной записи на этом сервере. Используйте адрес эл. почты и пароль той учётной записи или другой сервер.</string>
     <string name="app_link_library_refused_second_factor">Эта учётная запись запрашивает код для входа, а это приложение пока его не поддерживает. Свяжите её с помощью программы командной строки capsule.</string>
     <string name="app_link_library_refused_unreachable">Сервер не ответил. Проверьте адрес и подключение и повторите попытку.</string>
     <string name="app_link_library_refused_wrong_password">Это не пароль этой учётной записи.</string>

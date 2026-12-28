@@ -54979,6 +54979,88 @@
         }
       }
     },
+    "app.link_library.refused.other_account": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذه المكتبة تنتمي بالفعل إلى حساب آخر على هذا الخادم. استخدم البريد الإلكتروني وكلمة المرور لذلك الحساب، أو خادمًا آخر."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Mediathek gehört auf diesem Server schon zu einem anderen Konto. Verwende die E-Mail-Adresse und das Passwort dieses anderen Kontos oder einen anderen Server."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This library already belongs to another account on this server. Use that account's email and password, or another server."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta fototeca ya pertenece a otra cuenta en este servidor. Usa el correo electrónico y la contraseña de esa cuenta, u otro servidor."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette photothèque appartient déjà à un autre compte sur ce serveur. Utilisez l’adresse e-mail et le mot de passe de cet autre compte, ou un autre serveur."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह लाइब्रेरी इस सर्वर पर पहले से किसी दूसरे खाते की है। उस खाते का ईमेल और पासवर्ड इस्तेमाल करें, या कोई दूसरा सर्वर।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa libreria appartiene già a un altro account su questo server. Usa l’email e la password di quell’account, oppure un altro server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このライブラリは、このサーバーですでに別のアカウントのものになっています。そのアカウントのメールアドレスとパスワードを使うか、別のサーバーを使ってください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 보관함은 이미 이 서버의 다른 계정에 속해 있습니다. 그 계정의 이메일과 암호를 사용하거나 다른 서버를 사용하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta biblioteca já pertence a outra conta neste servidor. Use o e-mail e a senha dessa conta ou outro servidor."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта медиатека уже принадлежит другой учётной записи на этом сервере. Используйте адрес эл. почты и пароль той учётной записи или другой сервер."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此资料库在此服务器上已属于另一个账户。请使用那个账户的电子邮件和密码，或使用其他服务器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此圖庫在此伺服器上已屬於另一個帳號。請使用那個帳號的電子郵件和密碼，或使用其他伺服器。"
+          }
+        }
+      }
+    },
     "app.link_library.refused.second_factor": {
       "localizations": {
         "ar": {

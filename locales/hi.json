@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "यह लाइब्रेरी इस सर्वर पर पहले से किसी दूसरे खाते की है। उस खाते का ईमेल और पासवर्ड इस्तेमाल करें, या कोई दूसरा सर्वर।",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "यह खाता साइन-इन कोड माँगता है, जो यह ऐप अभी नहीं कर सकता। इसे कमांड लाइन प्रोग्राम capsule से लिंक करें।",
     "origin": "machine",

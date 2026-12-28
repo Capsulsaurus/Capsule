@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">No hay ningún servidor de Capsule en esta dirección.</string>
     <string name="app_link_library_refused_expired">El servidor ya no acepta esta cuenta. El plazo había terminado, así que probablemente se eliminó. Usa otra cuenta.</string>
     <string name="app_link_library_refused_other">No se pudo vincular la fototeca: %s</string>
+    <string name="app_link_library_refused_other_account">Esta fototeca ya pertenece a otra cuenta en este servidor. Usa el correo electrónico y la contraseña de esa cuenta, u otro servidor.</string>
     <string name="app_link_library_refused_second_factor">Esta cuenta pide un código de inicio de sesión, algo que esta app todavía no admite. Vincúlala con el programa de línea de comandos capsule.</string>
     <string name="app_link_library_refused_unreachable">El servidor no ha respondido. Comprueba la dirección y tu conexión e inténtalo de nuevo.</string>
     <string name="app_link_library_refused_wrong_password">Esa no es la contraseña de esta cuenta.</string>

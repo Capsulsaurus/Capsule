@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "此圖庫在此伺服器上已屬於另一個帳號。請使用那個帳號的電子郵件和密碼，或使用其他伺服器。",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "此帳號要求輸入登入驗證碼，此 App 目前還不支援。請使用命令列程式 capsule 進行連結。",
     "origin": "machine",

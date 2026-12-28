@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "Il n’y a pas de serveur Capsule à cette adresse.",
   "app.link_library.refused.expired": "Le serveur n’accepte plus ce compte. Le délai était écoulé, il a donc probablement été supprimé. Utilisez un autre compte.",
   "app.link_library.refused.other": "La photothèque n’a pas pu être associée : {detail}",
+  "app.link_library.refused.other_account": "Cette photothèque appartient déjà à un autre compte sur ce serveur. Utilisez l’adresse e-mail et le mot de passe de cet autre compte, ou un autre serveur.",
   "app.link_library.refused.second_factor": "Ce compte demande un code de connexion, ce que cette app ne gère pas encore. Associez-le avec le programme en ligne de commande capsule.",
   "app.link_library.refused.unreachable": "Le serveur n’a pas répondu. Vérifiez l’adresse et votre connexion, puis réessayez.",
   "app.link_library.refused.wrong_password": "Ce n’est pas le mot de passe de ce compte.",

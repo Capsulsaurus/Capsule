@@ -2543,6 +2543,10 @@
     "message": "The library couldn't be linked: {detail}",
     "context": "Any other error. {detail} is a technical message in English."
   },
+  "app.link_library.refused.other_account": {
+    "message": "This library already belongs to another account on this server. Use that account's email and password, or another server.",
+    "context": "Error when the library was tried with another account on the same server before, so that only that account can take it. “That account” is the earlier one."
+  },
   "app.link_library.refused.second_factor": {
     "message": "This account asks for a sign-in code, which this app can't do yet. Use the capsule command line to link it.",
     "context": "Error when the account has two-factor authentication. “capsule” is the name of a program and stays as it is."

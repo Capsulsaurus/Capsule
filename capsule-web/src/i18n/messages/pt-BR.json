@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "Não há nenhum servidor Capsule neste endereço.",
   "app.link_library.refused.expired": "O servidor não aceita mais esta conta. O prazo tinha terminado, então ela provavelmente foi excluída. Use outra conta.",
   "app.link_library.refused.other": "Não foi possível vincular a biblioteca: {detail}",
+  "app.link_library.refused.other_account": "Esta biblioteca já pertence a outra conta neste servidor. Use o e-mail e a senha dessa conta ou outro servidor.",
   "app.link_library.refused.second_factor": "Esta conta pede um código de acesso, o que este app ainda não faz. Vincule-a com o programa de linha de comando capsule.",
   "app.link_library.refused.unreachable": "O servidor não respondeu. Verifique o endereço e sua conexão e tente novamente.",
   "app.link_library.refused.wrong_password": "Essa não é a senha desta conta.",

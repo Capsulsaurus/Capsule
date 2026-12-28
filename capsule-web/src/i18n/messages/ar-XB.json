@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "\u200f\u202eThere is no Capsule server at this address.\u202c\u200f",
   "app.link_library.refused.expired": "\u200f\u202eThe server no longer accepts this account. The time to finish was over, so it was probably deleted. Use another account.\u202c\u200f",
   "app.link_library.refused.other": "\u200f\u202eThe library couldn't be linked: \u202c{detail}\u200f",
+  "app.link_library.refused.other_account": "\u200f\u202eThis library already belongs to another account on this server. Use that account's email and password, or another server.\u202c\u200f",
   "app.link_library.refused.second_factor": "\u200f\u202eThis account asks for a sign-in code, which this app can't do yet. Use the capsule command line to link it.\u202c\u200f",
   "app.link_library.refused.unreachable": "\u200f\u202eThe server didn't answer. Check the address and your connection, then try again.\u202c\u200f",
   "app.link_library.refused.wrong_password": "\u200f\u202eThat isn't the password of this account.\u202c\u200f",

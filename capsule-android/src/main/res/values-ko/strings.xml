@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">이 주소에는 Capsule 서버가 없습니다.</string>
     <string name="app_link_library_refused_expired">서버가 더 이상 이 계정을 받지 않습니다. 기한이 지나 삭제되었을 수 있습니다. 다른 계정을 사용하세요.</string>
     <string name="app_link_library_refused_other">보관함을 연결할 수 없습니다: %s</string>
+    <string name="app_link_library_refused_other_account">이 보관함은 이미 이 서버의 다른 계정에 속해 있습니다. 그 계정의 이메일과 암호를 사용하거나 다른 서버를 사용하세요.</string>
     <string name="app_link_library_refused_second_factor">이 계정은 로그인 코드를 요구하지만 이 앱은 아직 지원하지 않습니다. 명령줄 프로그램 capsule로 연결하세요.</string>
     <string name="app_link_library_refused_unreachable">서버가 응답하지 않았습니다. 주소와 연결 상태를 확인한 다음 다시 시도하세요.</string>
     <string name="app_link_library_refused_wrong_password">이 계정의 암호가 아닙니다.</string>

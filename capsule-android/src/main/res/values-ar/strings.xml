@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">لا يوجد خادم Capsule على هذا العنوان.</string>
     <string name="app_link_library_refused_expired">لم يعد الخادم يقبل هذا الحساب. انتهت المهلة، لذا فقد حُذف على الأرجح. استخدم حسابًا آخر.</string>
     <string name="app_link_library_refused_other">تعذّر ربط المكتبة: %s</string>
+    <string name="app_link_library_refused_other_account">هذه المكتبة تنتمي بالفعل إلى حساب آخر على هذا الخادم. استخدم البريد الإلكتروني وكلمة المرور لذلك الحساب، أو خادمًا آخر.</string>
     <string name="app_link_library_refused_second_factor">يطلب هذا الحساب رمز تسجيل دخول، وهو ما لا يدعمه هذا التطبيق بعد. اربطه باستخدام برنامج سطر الأوامر capsule.</string>
     <string name="app_link_library_refused_unreachable">لم يستجب الخادم. تحقّق من العنوان ومن اتصالك، ثم حاول مرة أخرى.</string>
     <string name="app_link_library_refused_wrong_password">هذه ليست كلمة مرور هذا الحساب.</string>

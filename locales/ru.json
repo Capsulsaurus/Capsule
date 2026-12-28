@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "Эта медиатека уже принадлежит другой учётной записи на этом сервере. Используйте адрес эл. почты и пароль той учётной записи или другой сервер.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "Эта учётная запись запрашивает код для входа, а это приложение пока его не поддерживает. Свяжите её с помощью программы командной строки capsule.",
     "origin": "machine",

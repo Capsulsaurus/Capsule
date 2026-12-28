@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">此地址没有 Capsule 服务器。</string>
     <string name="app_link_library_refused_expired">服务器不再接受此账户。期限已过，它可能已被删除。请使用其他账户。</string>
     <string name="app_link_library_refused_other">无法链接资料库：%s</string>
+    <string name="app_link_library_refused_other_account">此资料库在此服务器上已属于另一个账户。请使用那个账户的电子邮件和密码，或使用其他服务器。</string>
     <string name="app_link_library_refused_second_factor">此账户要求输入登录验证码，此 App 目前还不支持。请使用命令行程序 capsule 进行链接。</string>
     <string name="app_link_library_refused_unreachable">服务器没有响应。请检查地址和网络连接，然后重试。</string>
     <string name="app_link_library_refused_wrong_password">这不是此账户的密码。</string>

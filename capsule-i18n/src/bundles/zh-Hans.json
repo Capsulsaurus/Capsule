@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "此地址没有 Capsule 服务器。",
   "app.link_library.refused.expired": "服务器不再接受此账户。期限已过，它可能已被删除。请使用其他账户。",
   "app.link_library.refused.other": "无法链接资料库：{detail}",
+  "app.link_library.refused.other_account": "此资料库在此服务器上已属于另一个账户。请使用那个账户的电子邮件和密码，或使用其他服务器。",
   "app.link_library.refused.second_factor": "此账户要求输入登录验证码，此 App 目前还不支持。请使用命令行程序 capsule 进行链接。",
   "app.link_library.refused.unreachable": "服务器没有响应。请检查地址和网络连接，然后重试。",
   "app.link_library.refused.wrong_password": "这不是此账户的密码。",

@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">このアドレスに Capsule サーバーはありません。</string>
     <string name="app_link_library_refused_expired">サーバーはこのアカウントを受け付けなくなりました。期限が過ぎたため、削除された可能性があります。別のアカウントを使用してください。</string>
     <string name="app_link_library_refused_other">ライブラリをリンクできませんでした: %s</string>
+    <string name="app_link_library_refused_other_account">このライブラリは、このサーバーですでに別のアカウントのものになっています。そのアカウントのメールアドレスとパスワードを使うか、別のサーバーを使ってください。</string>
     <string name="app_link_library_refused_second_factor">このアカウントにはサインインコードが必要ですが、このアプリはまだ対応していません。コマンドラインの capsule でリンクしてください。</string>
     <string name="app_link_library_refused_unreachable">サーバーが応答しませんでした。アドレスと接続を確認して、もう一度お試しください。</string>
     <string name="app_link_library_refused_wrong_password">このアカウントのパスワードではありません。</string>

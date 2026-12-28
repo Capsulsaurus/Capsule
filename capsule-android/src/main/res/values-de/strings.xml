@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">Unter dieser Adresse gibt es keinen Capsule-Server.</string>
     <string name="app_link_library_refused_expired">Der Server akzeptiert dieses Konto nicht mehr. Die Frist war abgelaufen, daher wurde es wahrscheinlich gelöscht. Verwende ein anderes Konto.</string>
     <string name="app_link_library_refused_other">Die Mediathek konnte nicht verknüpft werden: %s</string>
+    <string name="app_link_library_refused_other_account">Diese Mediathek gehört auf diesem Server schon zu einem anderen Konto. Verwende die E-Mail-Adresse und das Passwort dieses anderen Kontos oder einen anderen Server.</string>
     <string name="app_link_library_refused_second_factor">Dieses Konto verlangt einen Anmeldecode, was diese App noch nicht kann. Verknüpfe es mit dem Befehlszeilenprogramm capsule.</string>
     <string name="app_link_library_refused_unreachable">Der Server hat nicht geantwortet. Prüfe die Adresse und deine Verbindung und versuche es erneut.</string>
     <string name="app_link_library_refused_wrong_password">Das ist nicht das Passwort dieses Kontos.</string>

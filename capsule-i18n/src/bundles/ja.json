@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "このアドレスに Capsule サーバーはありません。",
   "app.link_library.refused.expired": "サーバーはこのアカウントを受け付けなくなりました。期限が過ぎたため、削除された可能性があります。別のアカウントを使用してください。",
   "app.link_library.refused.other": "ライブラリをリンクできませんでした: {detail}",
+  "app.link_library.refused.other_account": "このライブラリは、このサーバーですでに別のアカウントのものになっています。そのアカウントのメールアドレスとパスワードを使うか、別のサーバーを使ってください。",
   "app.link_library.refused.second_factor": "このアカウントにはサインインコードが必要ですが、このアプリはまだ対応していません。コマンドラインの capsule でリンクしてください。",
   "app.link_library.refused.unreachable": "サーバーが応答しませんでした。アドレスと接続を確認して、もう一度お試しください。",
   "app.link_library.refused.wrong_password": "このアカウントのパスワードではありません。",

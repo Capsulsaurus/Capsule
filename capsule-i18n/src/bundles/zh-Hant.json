@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "此位址沒有 Capsule 伺服器。",
   "app.link_library.refused.expired": "伺服器不再接受此帳號。期限已過，它可能已被刪除。請使用其他帳號。",
   "app.link_library.refused.other": "無法連結圖庫：{detail}",
+  "app.link_library.refused.other_account": "此圖庫在此伺服器上已屬於另一個帳號。請使用那個帳號的電子郵件和密碼，或使用其他伺服器。",
   "app.link_library.refused.second_factor": "此帳號要求輸入登入驗證碼，此 App 目前還不支援。請使用命令列程式 capsule 進行連結。",
   "app.link_library.refused.unreachable": "伺服器沒有回應。請檢查位址和網路連線，然後再試一次。",
   "app.link_library.refused.wrong_password": "這不是此帳號的密碼。",

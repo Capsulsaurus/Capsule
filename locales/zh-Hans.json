@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "此资料库在此服务器上已属于另一个账户。请使用那个账户的电子邮件和密码，或使用其他服务器。",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "此账户要求输入登录验证码，此 App 目前还不支持。请使用命令行程序 capsule 进行链接。",
     "origin": "machine",

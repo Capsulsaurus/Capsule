@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "Diese Mediathek gehört auf diesem Server schon zu einem anderen Konto. Verwende die E-Mail-Adresse und das Passwort dieses anderen Kontos oder einen anderen Server.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "Dieses Konto verlangt einen Anmeldecode, was diese App noch nicht kann. Verknüpfe es mit dem Befehlszeilenprogramm capsule.",
     "origin": "machine",

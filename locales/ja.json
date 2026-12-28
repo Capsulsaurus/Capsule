@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "このライブラリは、このサーバーですでに別のアカウントのものになっています。そのアカウントのメールアドレスとパスワードを使うか、別のサーバーを使ってください。",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "このアカウントにはサインインコードが必要ですが、このアプリはまだ対応していません。コマンドラインの capsule でリンクしてください。",
     "origin": "machine",

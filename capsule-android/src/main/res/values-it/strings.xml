@@ -653,6 +653,7 @@
     <string name="app_link_library_refused_bad_server">A questo indirizzo non c’è nessun server Capsule.</string>
     <string name="app_link_library_refused_expired">Il server non accetta più questo account. Il tempo era scaduto, quindi probabilmente è stato eliminato. Usa un altro account.</string>
     <string name="app_link_library_refused_other">Impossibile collegare la libreria: %s</string>
+    <string name="app_link_library_refused_other_account">Questa libreria appartiene già a un altro account su questo server. Usa l’email e la password di quell’account, oppure un altro server.</string>
     <string name="app_link_library_refused_second_factor">Questo account chiede un codice di accesso, che questa app non gestisce ancora. Collegalo con il programma da riga di comando capsule.</string>
     <string name="app_link_library_refused_unreachable">Il server non ha risposto. Controlla l’indirizzo e la connessione, poi riprova.</string>
     <string name="app_link_library_refused_wrong_password">Non è la password di questo account.</string>

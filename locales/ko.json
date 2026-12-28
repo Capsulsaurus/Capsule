@@ -3294,6 +3294,11 @@
     "origin": "machine",
     "source": "2129b8e0d953c9cd"
   },
+  "app.link_library.refused.other_account": {
+    "message": "이 보관함은 이미 이 서버의 다른 계정에 속해 있습니다. 그 계정의 이메일과 암호를 사용하거나 다른 서버를 사용하세요.",
+    "origin": "machine",
+    "source": "cf11c7bf2e47ed05"
+  },
   "app.link_library.refused.second_factor": {
     "message": "이 계정은 로그인 코드를 요구하지만 이 앱은 아직 지원하지 않습니다. 명령줄 프로그램 capsule로 연결하세요.",
     "origin": "machine",

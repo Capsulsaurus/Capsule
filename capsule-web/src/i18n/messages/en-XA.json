@@ -658,6 +658,7 @@
   "app.link_library.refused.bad_server": "[Ţĥéŕé îš ñö Çåþšûļé šéŕṽéŕ åţ ţĥîš åððŕéšš. one two three four]",
   "app.link_library.refused.expired": "[Ţĥé šéŕṽéŕ ñö ļöñĝéŕ åççéþţš ţĥîš åççöûñţ. Ţĥé ţîɱé ţö ƒîñîšĥ ŵåš öṽéŕ, šö îţ ŵåš þŕöƀåƀļý ðéļéţéð. Ûšé åñöţĥéŕ åççöûñţ. one two three four five six seven eight]",
   "app.link_library.refused.other": "[Ţĥé ļîƀŕåŕý çöûļðñ'ţ ƀé ļîñķéð: {detail} one two three]",
+  "app.link_library.refused.other_account": "[Ţĥîš ļîƀŕåŕý åļŕéåðý ƀéļöñĝš ţö åñöţĥéŕ åççöûñţ öñ ţĥîš šéŕṽéŕ. Ûšé ţĥåţ åççöûñţ'š éɱåîļ åñð þåššŵöŕð, öŕ åñöţĥéŕ šéŕṽéŕ. one two three four five six seven eight nine]",
   "app.link_library.refused.second_factor": "[Ţĥîš åççöûñţ åšķš ƒöŕ å šîĝñ-îñ çöðé, ŵĥîçĥ ţĥîš åþþ çåñ'ţ ðö ýéţ. Ûšé ţĥé çåþšûļé çöɱɱåñð ļîñé ţö ļîñķ îţ. one two three four five six seven]",
   "app.link_library.refused.unreachable": "[Ţĥé šéŕṽéŕ ðîðñ'ţ åñšŵéŕ. Çĥéçķ ţĥé åððŕéšš åñð ýöûŕ çöññéçţîöñ, ţĥéñ ţŕý åĝåîñ. one two three four five six]",
   "app.link_library.refused.wrong_password": "[Ţĥåţ îšñ'ţ ţĥé þåššŵöŕð öƒ ţĥîš åççöûñţ. one two three]",
