@@ -582,6 +582,16 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
     app.wait_until("the photo's own pixels", || {
         picture.size_request() == (2000, 1000)
     });
+    // The whole photo can be asked for at the video too, though nothing changes there.
+    app.key(Key::Right);
+    app.wait_for(&app.strings.position(2, 3));
+    app.wait_for(&reason);
+    app.key(Key::_0);
+    app.key(Key::Left);
+    app.wait_for(&app.strings.position(1, 3));
+    app.wait_until("the whole photo again", || {
+        picture.size_request() == (-1, -1)
+    });
 
     // Back in the grid, the photo that was left is the selected one.
     app.wait_until("the page", || app.shown::<adw::NavigationView>()[0].pop());

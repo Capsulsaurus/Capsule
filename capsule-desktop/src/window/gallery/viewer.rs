@@ -164,11 +164,13 @@ impl Viewer {
         }
     }
 
-    /// Choose a zoom. Whether that is another than the current photo is shown at.
+    /// Choose a zoom, for the photos after this one too. Whether that is another than the current
+    /// photo is shown at.
     pub(super) fn zoom_to(&self, zoom: Zoom) -> bool {
         let is_new = self.zoom() != zoom;
+        // A photo that is only shown whole may hide another choice, which this replaces as well.
+        self.chosen.set(zoom);
         if is_new {
-            self.chosen.set(zoom);
             self.is_only_whole.set(false);
         }
         is_new
