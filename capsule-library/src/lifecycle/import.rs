@@ -712,7 +712,7 @@ impl ReadSource {
         let provisional = observer
             .and(decoded.decoded.as_ref().ok())
             .map(|frame| provisional_of(frame, derived.as_ref()).map_err(|e| e.to_string()));
-        let still = derived.map_or_else(|| Still::Decoded(decoded), Still::Derived);
+        let still = derived.map_or(Still::Decoded(decoded), Still::Derived);
         if let Some(allowance) = allowance {
             // The frame is gone, and with it all but the file's own bytes.
             allowance.give_back(taken);
