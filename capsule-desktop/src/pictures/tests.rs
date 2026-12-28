@@ -132,7 +132,10 @@ fn what_is_ahead_never_takes_the_last_reader() {
     let bench = Bench::new(1000);
     let ahead = [key(1), key(2), key(3), key(4)];
     bench.pictures.look_at(None, ahead);
-    assert_eq!([bench.next(), bench.next()], [1, 2]);
+    // Two readers take them in order, and may tell so in either order.
+    let mut first = [bench.next(), bench.next()];
+    first.sort_unstable();
+    assert_eq!(first, [1, 2]);
     // So a key press is answered at once.
     bench.pictures.look_at(Some(key(5)), ahead);
     assert_eq!(bench.next(), 5);
