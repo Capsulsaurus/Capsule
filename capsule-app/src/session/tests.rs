@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::mpsc;
 
 use capsule_core::sidecar::CullFlag::{Neutral, Pick, Reject};
+use capsule_library::lifecycle::CULL_BATCH;
 
 use super::*;
 use crate::catalogue::{Catalogue, View};
@@ -17,8 +18,12 @@ struct Desk {
 
 impl Desk {
     fn new(ws: Workspace) -> Self {
+        Self::with_cap(ws, BULK_CAP)
+    }
+
+    fn with_cap(ws: Workspace, cap: usize) -> Self {
         let (heard, events) = mpsc::channel();
-        let session = Session::start(ws, move |event| {
+        let session = Session::start_capped(ws, cap, move |event| {
             let _ = heard.send(event);
         });
         Self {
@@ -215,9 +220,15 @@ fn a_write_that_fails_is_heard_of_and_undoes_to_nothing() {
     let desk = Desk::new(ws);
     let unknown = alone(1, Uuid::now_v7(), Pick);
     desk.session.flag(unknown, false).unwrap();
-    let Event::NotSaved { serial: 1, error } = desk.next() else {
+    let Event::NotSaved {
+        serial: 1,
+        stored,
+        error,
+    } = desk.next()
+    else {
         panic!("an unknown photo was flagged");
     };
+    assert!(stored.is_empty());
     let not_found = matches!(error, WriteError::Library(LifecycleError::NotFound(_)));
     assert!(not_found, "{error}");
     let undo = Undo {
@@ -251,12 +262,124 @@ fn a_photo_of_a_newer_version_is_refused_and_keeps_its_flag() {
     assert_eq!(pass.flag_of(ids[1]), Some(Neutral), "shown as it is stored");
 }
 
+/// Make the library's index refuse every change of `asset`, or of any photo, from now on.
+fn break_index(scratch: &Scratch, asset: Option<Uuid>) {
+    let index = scratch.library().join("index/library.sqlite");
+    let when = asset.map_or(String::new(), |id| format!("WHEN NEW.uuid = '{id}'"));
+    let trigger = |verb: &str| {
+        format!(
+            "CREATE TRIGGER refuse_{verb} BEFORE {verb} ON assets {when}
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
+        )
+    };
+    let sql = [trigger("INSERT"), trigger("UPDATE")].concat();
+    let index = rusqlite::Connection::open(index).unwrap();
+    index.execute_batch(&sql).unwrap();
+}
+
+fn mend_index(scratch: &Scratch) {
+    let index = scratch.library().join("index/library.sqlite");
+    let index = rusqlite::Connection::open(index).unwrap();
+    let sql = "DROP TRIGGER refuse_INSERT; DROP TRIGGER refuse_UPDATE;";
+    index.execute_batch(sql).unwrap();
+}
+
+/// The photo's record is on disk before the index is written. So the flag is there when that fails,
+/// and is told, shown and undone as any other.
 #[test]
-fn more_photos_than_the_cap_want_a_word_from_the_user() {
-    assert!(within_cap(BULK_CAP, false).is_ok());
-    assert!(within_cap(BULK_CAP + 1, true).is_ok());
-    let over = within_cap(BULK_CAP + 1, false);
-    assert!(matches!(over, Err(WriteError::OverCap { changes }) if changes == BULK_CAP + 1));
+fn a_flag_that_failed_at_the_index_is_told_and_can_be_undone() {
+    let scratch = Scratch::new();
+    let (ws, ids) = scratch.with_photos(1);
+    let mut pass = pass_over(&ws);
+    let desk = Desk::new(ws);
+    break_index(&scratch, None);
+    let given = verdict(&mut pass, Reject);
+    desk.session.flag(given, false).unwrap();
+    let Event::NotSaved {
+        serial,
+        stored,
+        error,
+    } = desk.next()
+    else {
+        panic!("the index was written");
+    };
+    assert!(matches!(error, WriteError::Library(LifecycleError::Db(_))));
+    let there = Stored {
+        asset_id: ids[0],
+        before: Neutral,
+        flag: Reject,
+    };
+    assert_eq!(stored, [there]);
+    pass.revert(serial, &stored);
+    assert_eq!(pass.flag_of(ids[0]), Some(Reject));
+
+    mend_index(&scratch);
+    let undo = pass.undo().expect("a flag to put back");
+    let serial = undo.serial;
+    desk.session.undo(undo).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(pass.flag_of(ids[0]), Some(Neutral));
+    desk.session.close();
+    assert_eq!(scratch.open().cull_flag(&ids[0]), Neutral);
+}
+
+#[test]
+fn a_photo_in_the_trash_keeps_its_flag() {
+    let scratch = Scratch::new();
+    let (ws, ids) = scratch.with_photos(1);
+    let mut pass = pass_over(&ws);
+    let desk = Desk::new(ws);
+    let given = verdict(&mut pass, Reject);
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    desk.settle(&mut pass, serial);
+    let id = ids[0];
+    let written = desk.ask(move |ws| {
+        ws.soft_delete(&id, None).unwrap();
+        records(ws, &id)
+    });
+
+    let given = verdict(&mut pass, Pick);
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    let (stored, refused) = desk.settle(&mut pass, serial);
+    assert_eq!((stored[0].before, stored[0].flag), (Reject, Reject));
+    assert!(refused.is_empty());
+    assert_eq!(pass.flag_of(id), Some(Reject), "shown as it is stored");
+
+    // The newest decision changed nothing. The one before it did, and is not put back either.
+    for _ in 0..2 {
+        let undo = pass.undo().unwrap();
+        let serial = undo.serial;
+        desk.session.undo(undo).unwrap();
+        desk.settle(&mut pass, serial);
+    }
+    assert_eq!(pass.flag_of(id), Some(Reject));
+    assert_eq!(desk.flags(&ids), [Reject]);
+    assert_eq!(desk.ask(move |ws| records(ws, &id)), written);
+}
+
+#[test]
+fn an_undo_leaves_a_photo_this_device_may_not_change() {
+    let scratch = Scratch::new();
+    let (mut ws, ids) = scratch.with_photos(2);
+    burst(&mut ws, &ids);
+    let mut pass = pass_over(&ws);
+    let desk = Desk::new(ws);
+    let given = verdict(&mut pass, Pick);
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    desk.settle(&mut pass, serial);
+    let newer = ids[1];
+    desk.ask(move |ws| ws.hold_newer(vec![newer]));
+    let undo = pass.undo().unwrap();
+    let serial = undo.serial;
+    desk.session.undo(undo).unwrap();
+    let (_, refused) = desk.settle(&mut pass, serial);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].asset_id, newer);
+    assert_eq!(desk.flags(&ids), [Neutral, Pick]);
+    assert_eq!(pass.flag_of(newer), Some(Pick), "shown as it is stored");
 }
 
 // ── Sweep ────────────────────────────────────────────────────────────────────
@@ -288,6 +411,103 @@ fn a_sweep_takes_what_is_still_a_reject() {
     assert!(refused.is_empty() && error.is_none());
     let trashed = desk.ask(move |ws| ids.iter().map(|id| ws.is_trashed(id)).collect::<Vec<_>>());
     assert_eq!(trashed, [true, false, false]);
+}
+
+/// Ask for a sweep of `ids`, and hear how it went.
+fn swept(
+    desk: &Desk,
+    ids: &[Uuid],
+    confirmed: bool,
+) -> (Vec<Uuid>, Vec<Refused>, Option<WriteError>) {
+    let sweep = Sweep {
+        ids: ids.to_vec(),
+        confirmed,
+        ..Sweep::default()
+    };
+    desk.session.sweep(sweep).unwrap();
+    match desk.next() {
+        Event::Swept {
+            ids,
+            refused,
+            error,
+        } => (ids, refused, error),
+        event => panic!("{event:?}"),
+    }
+}
+
+fn in_trash(desk: &Desk, ids: &[Uuid]) -> usize {
+    let ids = ids.to_vec();
+    desk.ask(move |ws| ids.iter().filter(|id| ws.is_trashed(id)).count())
+}
+
+#[test]
+fn a_sweep_leaves_a_photo_this_device_may_not_change() {
+    let scratch = Scratch::new();
+    let (mut ws, ids) = scratch.with_photos(2);
+    for id in &ids {
+        ws.set_cull(id, Reject).unwrap();
+    }
+    ws.hold_newer(vec![ids[1]]);
+    let desk = Desk::new(ws);
+    let (gone, refused, error) = swept(&desk, &ids, false);
+    assert_eq!(gone, ids[..1]);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].asset_id, ids[1]);
+    assert!(error.is_none());
+    assert_eq!(in_trash(&desk, &ids), 1);
+}
+
+#[test]
+fn a_verdict_and_a_sweep_over_the_cap_wait_for_a_word_from_the_user() {
+    let scratch = Scratch::new();
+    let (ws, ids) = scratch.with_photos(3);
+    let desk = Desk::with_cap(ws, 2);
+    let reject = |serial| Verdict {
+        serial,
+        flag: Reject,
+        stack_id: None,
+        targets: ids.clone(),
+    };
+    desk.session.flag(reject(1), false).unwrap();
+    let Event::NotSaved { stored, error, .. } = desk.next() else {
+        panic!("nobody agreed to that many");
+    };
+    assert!(stored.is_empty());
+    assert!(matches!(error, WriteError::OverCap { changes: 3 }));
+    assert_eq!(desk.flags(&ids), [Neutral; 3]);
+    desk.session.flag(reject(2), true).unwrap();
+    assert!(matches!(desk.next(), Event::Saved { serial: 2, .. }));
+
+    let (gone, _, error) = swept(&desk, &ids, false);
+    assert!(gone.is_empty());
+    assert!(matches!(error, Some(WriteError::OverCap { changes: 3 })));
+    assert_eq!(in_trash(&desk, &ids), 0);
+    let (gone, _, error) = swept(&desk, &ids, true);
+    assert_eq!((gone.len(), error.is_none()), (3, true));
+}
+
+/// It stops in the first of its two batches, at the index. The photos of that batch are in the trash
+/// all the same, so they are told of.
+#[test]
+fn a_sweep_that_stops_part_way_tells_every_photo_in_the_trash() {
+    let scratch = Scratch::new();
+    let (mut ws, mut ids) = scratch.with_photos(CULL_BATCH + 1);
+    let flags = ids.iter().map(|id| (*id, Reject)).collect();
+    ws.write_cull(&flags, |_| {}).unwrap();
+    let desk = Desk::new(ws);
+    // Batches are filled in the order of the ids.
+    ids.sort();
+    break_index(&scratch, Some(ids[0]));
+    let (gone, _, error) = swept(&desk, &ids, false);
+    let failed = matches!(error, Some(WriteError::Library(LifecycleError::Db(_))));
+    assert!(failed, "{error:?}");
+    assert_eq!(gone, ids[..CULL_BATCH]);
+    assert_eq!(in_trash(&desk, &ids), CULL_BATCH);
+
+    mend_index(&scratch);
+    let (rest, _, error) = swept(&desk, &ids, false);
+    assert!(error.is_none());
+    assert_eq!(rest, ids[CULL_BATCH..]);
 }
 
 // ── The end ──────────────────────────────────────────────────────────────────

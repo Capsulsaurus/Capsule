@@ -106,7 +106,7 @@ fn neutral_clears_a_flag() {
 fn a_failed_write_is_taken_back_without_moving_the_user() {
     let mut pass = CullingPass::new([photo(1, CullFlag::Pick), photo(2, CullFlag::Neutral)]);
     let verdict = give(&mut pass, CullFlag::Reject);
-    pass.revert(verdict.serial);
+    pass.revert(verdict.serial, &[]);
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Pick));
     assert_eq!(at(&pass), Some(id(2)));
     assert!(!pass.accepts(Verb::Undo), "nothing was decided");
@@ -120,7 +120,7 @@ fn a_failed_write_leaves_a_later_written_verdict() {
     let second = give(&mut pass, CullFlag::Neutral);
     let stored = written(&second.targets, CullFlag::Pick, CullFlag::Neutral);
     pass.settle(second.serial, &stored);
-    pass.revert(first.serial);
+    pass.revert(first.serial, &[]);
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Neutral));
 }
 
@@ -130,13 +130,13 @@ fn a_failed_write_puts_back_what_is_stored_and_no_unwritten_verdict() {
     let first = give(&mut pass, CullFlag::Reject);
     pass.go_previous();
     let second = give(&mut pass, CullFlag::Neutral);
-    pass.revert(first.serial);
+    pass.revert(first.serial, &[]);
     assert_eq!(
         pass.flag_of(id(1)),
         Some(CullFlag::Neutral),
         "the later one"
     );
-    pass.revert(second.serial);
+    pass.revert(second.serial, &[]);
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Pick));
 }
 
@@ -159,7 +159,7 @@ fn an_outcome_after_a_later_verdict_leaves_the_later_one() {
 
     pass.go_previous();
     let third = give(&mut pass, CullFlag::Neutral);
-    pass.revert(third.serial);
+    pass.revert(third.serial, &[]);
     assert_eq!(
         pass.flag_of(id(1)),
         Some(CullFlag::Pick),
@@ -258,7 +258,7 @@ fn a_failed_write_of_a_stack_is_taken_back_on_late_members() {
     let mut pass = CullingPass::new([members[0].clone(), one]);
     let verdict = give(&mut pass, CullFlag::Reject);
     pass.append([members[1].clone()]);
-    pass.revert(verdict.serial);
+    pass.revert(verdict.serial, &[]);
     assert_eq!(flags(&pass)[..2], [CullFlag::Pick; 2]);
     pass.append([members[2].clone()]);
     assert_eq!(pass.flag_of(id(12)), Some(CullFlag::Pick), "not adopted");
@@ -439,7 +439,7 @@ fn a_failed_undo_shows_the_verdict_and_can_be_asked_for_again() {
         &written(&one, CullFlag::Neutral, CullFlag::Reject),
     );
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Neutral));
-    pass.revert(undo.serial);
+    pass.revert(undo.serial, &[]);
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Reject));
     let again = pass.undo().expect("it is back");
     assert_eq!(again.of, verdict.serial);
@@ -454,8 +454,8 @@ fn an_undo_of_an_unwritten_verdict_shows_what_is_on_disk() {
     let second = give(&mut pass, CullFlag::Reject);
     let undo = pass.undo().expect("a decision");
     assert_eq!(pass.flag_of(id(1)), Some(CullFlag::Pick));
-    pass.revert(first.serial);
-    pass.revert(second.serial);
+    pass.revert(first.serial, &[]);
+    pass.revert(second.serial, &[]);
     let one = [id(1)];
     pass.settle(
         undo.serial,
@@ -528,4 +528,37 @@ fn what_was_never_written_is_taken_back_whole() {
     assert_eq!(pass.unsaved(), 0);
     let left: BTreeSet<u64> = std::iter::from_fn(|| pass.undo().map(|undo| undo.of)).collect();
     assert_eq!(left, BTreeSet::from([first.serial]));
+}
+
+/// The write of a stack stops after one of its photos.
+#[test]
+fn a_verdict_written_in_part_shows_what_is_stored_and_can_be_undone() {
+    let mut pass = burst_and_one();
+    let all: Vec<Uuid> = pass.groups()[0]
+        .members
+        .iter()
+        .map(|m| m.asset_id)
+        .collect();
+    let before: Vec<CullFlag> = all.iter().filter_map(|id| pass.flag_of(*id)).collect();
+    assert_eq!(before, [CullFlag::Neutral; 3]);
+    let verdict = give(&mut pass, CullFlag::Reject);
+    let mut stored = written(&all, CullFlag::Neutral, CullFlag::Neutral);
+    stored[0].flag = CullFlag::Reject;
+    pass.revert(verdict.serial, &stored);
+    assert_eq!(pass.unsaved(), 0);
+    let expected = [CullFlag::Reject, CullFlag::Neutral, CullFlag::Neutral];
+    assert_eq!(flags(&pass)[..3], expected);
+
+    // The undo fails before it writes: the reject is still there, and so is the undo.
+    let undo = pass.undo().expect("a flag to put back");
+    let same = written(&all[..1], CullFlag::Reject, CullFlag::Reject);
+    pass.revert(undo.serial, &same);
+    assert_eq!(flags(&pass)[..3], expected);
+    // It fails after it wrote: nothing is left to undo.
+    let undo = pass.undo().expect("asked for again");
+    assert_eq!(undo.of, verdict.serial);
+    let back = written(&all[..1], CullFlag::Reject, CullFlag::Neutral);
+    pass.revert(undo.serial, &back);
+    assert_eq!(flags(&pass)[..3], [CullFlag::Neutral; 3]);
+    assert!(!pass.accepts(Verb::Undo));
 }

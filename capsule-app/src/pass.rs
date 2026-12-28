@@ -7,7 +7,8 @@
 //!
 //! - A verdict on a collapsed stack flags every member, those not loaded here too, and any verdict
 //!   goes on to the next step. The last step stays.
-//! - A failed write puts back the flag last known stored, on the photos no later verdict touched.
+//! - A failed write puts back the flag last known stored, on the photos no later verdict touched. What
+//!   it wrote before it failed is shown, and can be undone.
 //! - Undo takes back the newest decision and returns to its photo. It is a decision with a write of
 //!   its own, so the pass shows it at once and the flags on disk follow in order.
 //! - An open stack has a step per member, from the cover on. Closing it returns to the stack.
@@ -491,14 +492,8 @@ impl CullingPass {
         self.pending.remove(&serial);
         self.undoing.remove(&serial);
         for photo in stored {
-            let mark = Mark {
-                serial,
-                flag: photo.flag,
-            };
+            let mark = self.learn(serial, photo);
             let id = photo.asset_id;
-            if self.stored.get(&id).is_none_or(|held| held.serial < serial) {
-                self.stored.insert(id, mark);
-            }
             if self.shown.get(&id).is_none_or(|held| held.serial <= serial) {
                 self.show(id, mark);
             }
@@ -512,17 +507,34 @@ impl CullingPass {
     }
 
     /// Take back what the pass shows of `serial`, because its write failed: each photo without a
-    /// later decision shows the flag last known stored. The user stays where they are. An undo that
-    /// failed can be asked for again.
-    pub fn revert(&mut self, serial: u64) {
+    /// later decision shows the flag last known stored. The user stays where they are.
+    ///
+    /// `stored` is what is on disk now, as for [`settle`](Self::settle), or empty when nothing was
+    /// written. A verdict that changed some photos before it failed can be undone. An undo that
+    /// failed can be asked for again, unless each photo has its earlier flag.
+    pub fn revert(&mut self, serial: u64, stored: &[Stored]) {
+        let is_undo = self.undoing.contains_key(&serial);
+        if !is_undo && stored.iter().any(|photo| photo.before != photo.flag) {
+            self.settle(serial, stored);
+            return;
+        }
         self.pending.remove(&serial);
+        for photo in stored {
+            self.learn(serial, photo);
+        }
         if let Some(decision) = self.history.remove(&serial) {
             self.forget_stack_verdict(decision.stack_id, serial);
         }
         // Never written, so there is nothing an undo of it could be asked to take back again.
         self.undoing.retain(|_, (of, _)| *of != serial);
         if let Some((of, decision)) = self.undoing.remove(&serial) {
-            self.history.insert(of, decision);
+            let is_back = |photo: &Stored| {
+                let before = decision.before.get(&photo.asset_id);
+                before.is_none_or(|before| *before == photo.flag)
+            };
+            if stored.is_empty() || !stored.iter().all(is_back) {
+                self.history.insert(of, decision);
+            }
         }
         let showing: Vec<Uuid> = self
             .shown
@@ -541,7 +553,7 @@ impl CullingPass {
     /// them any more.
     pub fn revert_unsaved(&mut self) {
         while let Some(serial) = self.pending.last().copied() {
-            self.revert(serial);
+            self.revert(serial, &[]);
         }
     }
 
@@ -588,6 +600,19 @@ impl CullingPass {
         self.serial += 1;
         self.pending.insert(self.serial);
         self.serial
+    }
+
+    /// Remember what is on disk of a photo since the write of `serial`.
+    fn learn(&mut self, serial: u64, photo: &Stored) -> Mark {
+        let mark = Mark {
+            serial,
+            flag: photo.flag,
+        };
+        let held = self.stored.get(&photo.asset_id);
+        if held.is_none_or(|held| held.serial < serial) {
+            self.stored.insert(photo.asset_id, mark);
+        }
+        mark
     }
 
     /// Show `mark` on the photo, here now or when its page arrives.

@@ -5,7 +5,8 @@
 //! asked, and answers with an [`Event`]. A caller never waits for the disk.
 //!
 //! [`Event::Saved`] is sent when the flags are durable and not before: a client that shows a flag as
-//! saved on it is right after a crash too.
+//! saved on it is right after a crash too. [`Event::NotSaved`] tells what is on disk as well, because
+//! a write that fails may have changed some of the flags.
 //!
 //! An import runs in the same session. It is planned on a third thread, over a reader of its own,
 //! and between two files it lets the session do what was asked meanwhile. A flag then waits for one
@@ -85,11 +86,15 @@ pub enum Event {
         /// Photos this device may not change.
         refused: Vec<Refused>,
     },
-    /// A verdict or an undo was not written, and no flag changed.
+    /// The write of a verdict or an undo stopped. A flag may be on disk all the same: one of a batch
+    /// before the one that failed, or one whose photo was written and only the index was not.
     NotSaved {
         /// Its serial.
         serial: u64,
-        /// Why.
+        /// The flags on disk now, of every photo it was about. Empty when it was refused before
+        /// anything was written.
+        stored: Vec<Stored>,
+        /// What stopped it.
         error: WriteError,
     },
     /// A sweep is over.
@@ -181,6 +186,15 @@ impl Session {
         workspace: Workspace,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
+        Self::start_capped(workspace, BULK_CAP, on_event)
+    }
+
+    /// [`start`](Self::start) with another number than [`BULK_CAP`], for a test with few photos.
+    fn start_capped(
+        workspace: Workspace,
+        cap: usize,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (jobs, inbox) = channel();
         let running = Running::default();
         let worker = Worker {
@@ -190,6 +204,7 @@ impl Session {
                 inbox,
                 queue: VecDeque::new(),
                 written: HashMap::new(),
+                cap,
                 closing: false,
             },
             emit: Box::new(on_event),
@@ -301,6 +316,8 @@ struct Desk {
     queue: VecDeque<Job>,
     /// What each verdict changed, by its serial.
     written: HashMap<u64, Vec<Stored>>,
+    /// How many photos may change without a word from the user.
+    cap: usize,
     closing: bool,
 }
 
@@ -462,15 +479,22 @@ impl Desk {
         self.queue.extend(self.inbox.try_iter());
     }
 
+    fn cap_if(&self, confirmed: bool) -> usize {
+        if confirmed { usize::MAX } else { self.cap }
+    }
+
     fn serve(&mut self, job: Job, ws: &mut Workspace, emit: &Emit) {
         match job {
             Job::Flag { verdict, confirmed } => {
-                let outcome = flag(ws, &verdict, confirmed);
-                if let Ok((stored, _)) = &outcome {
-                    let changed = stored.iter().filter(|photo| photo.before != photo.flag);
-                    self.written
-                        .insert(verdict.serial, changed.copied().collect());
-                }
+                let outcome = flag(ws, &verdict, self.cap_if(confirmed));
+                // Of a write that failed too: what it changed is there to be undone.
+                let stored = match &outcome {
+                    Ok((stored, _)) => stored,
+                    Err(stopped) => &stopped.stored,
+                };
+                let changed = stored.iter().filter(|photo| photo.before != photo.flag);
+                self.written
+                    .insert(verdict.serial, changed.copied().collect());
                 report(verdict.serial, outcome, emit);
             }
             Job::Undo(undo) => {
@@ -482,7 +506,7 @@ impl Desk {
                 }
                 report(undo.serial, outcome, emit);
             }
-            Job::Sweep(asked) => emit(sweep(ws, &asked)),
+            Job::Sweep(asked) => emit(sweep(ws, &asked, self.cap_if(asked.confirmed))),
             Job::Run(task) => task(ws),
             Job::Close => self.closing = true,
             // `Session::import` lets one through at a time, and `Worker::run` takes both.
@@ -493,7 +517,23 @@ impl Desk {
     }
 }
 
-type Outcome = Result<(Vec<Stored>, Vec<Refused>), WriteError>;
+type Outcome = Result<(Vec<Stored>, Vec<Refused>), Stopped>;
+
+/// A write that failed, and the flags on disk after it.
+struct Stopped {
+    error: WriteError,
+    stored: Vec<Stored>,
+}
+
+impl<E: Into<WriteError>> From<E> for Stopped {
+    /// Refused before anything was written.
+    fn from(error: E) -> Self {
+        Self {
+            error: error.into(),
+            stored: Vec::new(),
+        }
+    }
+}
 
 fn report(serial: u64, outcome: Outcome, emit: &Emit) {
     emit(match outcome {
@@ -510,44 +550,60 @@ fn report(serial: u64, outcome: Outcome, emit: &Emit) {
                 refused,
             }
         }
-        Err(error) => {
-            tracing::warn!(serial, %error, "session: decision not saved");
-            Event::NotSaved { serial, error }
+        Err(Stopped { error, stored }) => {
+            let changed = stored.iter().filter(|photo| photo.before != photo.flag);
+            tracing::warn!(serial, changed = changed.count(), %error, "session: decision not saved");
+            Event::NotSaved {
+                serial,
+                stored,
+                error,
+            }
         }
     });
 }
 
-/// Refuse more than [`BULK_CAP`] `changes` that nobody confirmed.
-fn within_cap(changes: usize, confirmed: bool) -> Result<(), WriteError> {
-    if changes > BULK_CAP && !confirmed {
+/// Refuse more `changes` than `cap`.
+fn within_cap(changes: usize, cap: usize) -> Result<(), WriteError> {
+    if changes > cap {
         return Err(WriteError::OverCap { changes });
     }
     Ok(())
 }
 
-/// Write `flags`, and tell what is on disk then of them and of `about`.
+/// Write `flags`, and tell what is on disk then of them and of `about`, also when the write fails.
 fn write(
     ws: &mut Workspace,
     flags: &BTreeMap<Uuid, CullFlag>,
     about: impl IntoIterator<Item = Uuid>,
-) -> Result<Vec<Stored>, WriteError> {
+) -> Result<Vec<Stored>, Stopped> {
     let about: BTreeSet<Uuid> = about.into_iter().chain(flags.keys().copied()).collect();
     let before: Vec<(Uuid, CullFlag)> = about
         .into_iter()
         .map(|id| (id, ws.cull_flag(&id)))
         .collect();
-    if !flags.is_empty() {
-        ws.write_cull(flags, |_| {})?;
-    }
+    let done = if flags.is_empty() {
+        Ok(())
+    } else {
+        ws.write_cull(flags, |_| {})
+    };
+    // The workspace holds what is on disk: it takes a photo over once its files are written, and
+    // before the index is, which may fail.
     let now = before.into_iter().map(|(asset_id, before)| Stored {
         asset_id,
         before,
         flag: ws.cull_flag(&asset_id),
     });
-    Ok(now.collect())
+    let stored = now.collect();
+    match done {
+        Ok(()) => Ok(stored),
+        Err(error) => Err(Stopped {
+            error: error.into(),
+            stored,
+        }),
+    }
 }
 
-fn flag(ws: &mut Workspace, verdict: &Verdict, confirmed: bool) -> Outcome {
+fn flag(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
     let (changes, refused): (Vec<Uuid>, Vec<_>) = if verdict.stack_id.is_some() {
         let plan = ws.plan_cull(&verdict.targets, &BTreeSet::new(), verdict.flag, true)?;
         let changes = plan.changes.iter().map(|change| change.asset_id);
@@ -566,7 +622,7 @@ fn flag(ws: &mut Workspace, verdict: &Verdict, confirmed: bool) -> Outcome {
         }
         ws.split_editable(changes)
     };
-    within_cap(changes.len(), confirmed)?;
+    within_cap(changes.len(), cap)?;
     let refused: Vec<Refused> = refused.into_iter().map(Refused::from).collect();
     let flags = changes.into_iter().map(|id| (id, verdict.flag)).collect();
     let refused_ids = refused.iter().map(|photo| photo.asset_id);
@@ -590,7 +646,7 @@ fn put_back(ws: &mut Workspace, undo: &Undo, written: &[Stored]) -> Outcome {
     Ok((stored, refused.into_iter().map(Refused::from).collect()))
 }
 
-fn sweep(ws: &mut Workspace, asked: &Sweep) -> Event {
+fn sweep(ws: &mut Workspace, asked: &Sweep, cap: usize) -> Event {
     let rejects = asked
         .ids
         .iter()
@@ -598,13 +654,13 @@ fn sweep(ws: &mut Workspace, asked: &Sweep) -> Event {
         .filter(|id| ws.cull_flag(id) == CullFlag::Reject && !ws.is_trashed(id));
     let rejects: BTreeSet<Uuid> = rejects.collect();
     let (rejects, refused) = ws.split_editable(rejects);
-    let mut ids = Vec::new();
-    let done = within_cap(rejects.len(), asked.confirmed).and_then(|()| {
-        ws.sweep(&rejects, asked.retain_days, |batch| {
-            ids.extend_from_slice(batch);
-        })
-        .map_err(WriteError::from)
+    let done = within_cap(rejects.len(), cap).and_then(|()| {
+        ws.sweep(&rejects, asked.retain_days, |_| {})
+            .map_err(WriteError::from)
     });
+    // Asked of the workspace, because a batch that failed at the index is in the trash all the same.
+    let mut ids = rejects;
+    ids.retain(|id| ws.is_trashed(id));
     if let Err(error) = &done {
         tracing::warn!(swept = ids.len(), %error, "session: the sweep stopped");
     }
