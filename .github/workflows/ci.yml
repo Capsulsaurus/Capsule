@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      desktop: ${{ steps.filter.outputs.desktop }}
       web: ${{ steps.filter.outputs.web }}
       docs: ${{ steps.filter.outputs.docs }}
       docs-truth: ${{ steps.filter.outputs.docs-truth }}
@@ -60,6 +61,7 @@ jobs:
               - 'capsule-server/**'
               - 'capsule-i18n/**'
               - 'capsule-app/**'
+              - 'capsule-desktop/**'
               - 'capsule-cli/**'
               - 'capsule-e2e/**'
               - 'capsule-core/**'
@@ -107,6 +109,24 @@ jobs:
               - 'capsule-swift/App/**/*.swift'
               - 'capsule-swift/Modules/**/*.swift'
               - 'capsule-android/src/**/*.kt'
+              - '.github/workflows/ci.yml'
+            # What the Linux app is built from: itself, the crates under it, and the catalogs they
+            # embed.
+            desktop:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'mise.toml'
+              - '.config/nextest.toml'
+              - '.cargo/**'
+              - 'capsule-app/**'
+              - 'capsule-core/**'
+              - 'capsule-desktop/**'
+              - 'capsule-i18n/**'
+              - 'capsule-library/**'
+              - 'capsule-sdk/**'
+              - 'capsule-server/openapi.json'
+              - 'ptpip-rs/**'
               - '.github/workflows/ci.yml'
             web:
               - 'capsule-web/**'
@@ -443,6 +463,50 @@ jobs:
       - name: Disk after release build
         if: always()
         run: df -h /
+
+  # The Linux app with its widgets (#1911). The other jobs build the workspace on runners without
+  # GTK, which is what keeps `--workspace` free of it; this one installs GTK 4 and libadwaita. The
+  # smoke test draws on GTK's own display server, so no X server or compositor is installed.
+  desktop:
+    name: Linux app (clippy + docs + build + tests)
+    needs: changes
+    if: ${{ needs.changes.outputs.desktop == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GTK 4 and libadwaita
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libgtk-4-bin
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup component add clippy
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: nextest
+      - name: Set up mise (task runner)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+      - name: Lint
+        run: mise run lint-check-desktop
+      - name: Rustdoc
+        run: mise run doc-check-desktop
+      - name: Build
+        run: mise run build-desktop
+      - name: Test
+        env:
+          NEXTEST_PROFILE: ci
+        run: mise run test-desktop
 
   # The other half of "every device places a photo in the same cell" (Places, rule I3): the pinned
   # cells `rust-test` checks on x86_64, executed on arm64. `rust-cross` only builds for arm64, and
@@ -1073,7 +1137,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
+    needs: [changes, commit-lint, rust, desktop, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded

@@ -685,6 +685,32 @@
     <string name="app_onboarding_step_server">Подключение к серверу</string>
     <string name="app_onboarding_step_sign_in">Вход</string>
     <string name="app_onboarding_step_welcome">Добро пожаловать</string>
+    <string name="app_open_library_choose_create">Выберите пустую папку для новой медиатеки</string>
+    <string name="app_open_library_choose_open">Выберите медиатеку</string>
+    <string name="app_open_library_close">Закрыть медиатеку</string>
+    <string name="app_open_library_create">Создать медиатеку…</string>
+    <string name="app_open_library_new_action">Создать</string>
+    <string name="app_open_library_new_description">Придумайте парольную фразу для «%s».</string>
+    <string name="app_open_library_new_mismatch">Парольные фразы не совпадают.</string>
+    <string name="app_open_library_new_title">Новая медиатека</string>
+    <string name="app_open_library_new_warning">Храните её в надёжном месте. Никто не сможет её сбросить, а без неё Capsule не откроет эту медиатеку.</string>
+    <string name="app_open_library_open">Открыть медиатеку…</string>
+    <string name="app_open_library_passphrase_field">Парольная фраза</string>
+    <string name="app_open_library_passphrase_repeat">Повторите парольную фразу</string>
+    <string name="app_open_library_refused_in_use">Медиатека открыта в другой программе (процесс %1$s на %2$s). Закройте её там и повторите попытку.</string>
+    <string name="app_open_library_refused_in_use_here">Эта медиатека уже открыта в другом окне Capsule. Перейдите в то окно или закройте его и повторите попытку.</string>
+    <string name="app_open_library_refused_keys_missing">Отсутствует файл с ключами этой медиатеки (.library/account.cbor). Восстановите его из резервной копии медиатеки и повторите попытку.</string>
+    <string name="app_open_library_refused_network">Эта папка находится на сетевом диске (%s). Создайте медиатеку на диске этого компьютера. Импортировать фото с сетевого диска всё равно можно.</string>
+    <string name="app_open_library_refused_newer">Эту медиатеку изменила более новая версия Capsule. Обновите Capsule, чтобы открыть её.</string>
+    <string name="app_open_library_refused_no_library">В этой папке нет медиатеки Capsule.</string>
+    <string name="app_open_library_refused_not_empty">Эта папка не пуста. Выберите пустую папку для новой медиатеки.</string>
+    <string name="app_open_library_refused_other">Не удалось открыть медиатеку: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Эта парольная фраза не подходит к этой медиатеке.</string>
+    <string name="app_open_library_unlock_action">Разблокировать</string>
+    <string name="app_open_library_unlock_description">Введите парольную фразу для «%s».</string>
+    <string name="app_open_library_unlock_title">Разблокировка медиатеки</string>
+    <string name="app_open_library_welcome_description">Откройте медиатеку на этом компьютере или создайте новую.</string>
+    <string name="app_open_library_working">Открытие медиатеки…</string>
     <string name="app_passkey_done_authenticator">Хранится в</string>
     <string name="app_passkey_done_created">Добавлен</string>
     <string name="app_passkey_done_description">Теперь вы можете входить с этим ключом доступа вместо пароля.</string>
@@ -2333,6 +2359,12 @@
         <item quantity="few">Переместить %d отклонённых фото в корзину?</item>
         <item quantity="many">Переместить %d отклонённых фото в корзину?</item>
         <item quantity="other">Переместить %d отклонённого фото в корзину?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d фото или видео</item>
+        <item quantity="few">%d фото и видео</item>
+        <item quantity="many">%d фото и видео</item>
+        <item quantity="other">%d фото и видео</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d фото в этом месте</item>

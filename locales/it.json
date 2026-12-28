@@ -3444,6 +3444,141 @@
     "origin": "machine",
     "source": "0e2226b5235f0ff9"
   },
+  "app.open_library.choose.create": {
+    "message": "Scegli una cartella vuota per la nuova libreria",
+    "origin": "machine",
+    "source": "7432c16e9d83894d"
+  },
+  "app.open_library.choose.open": {
+    "message": "Scegli una libreria",
+    "origin": "machine",
+    "source": "a9d0f5a7fdd11291"
+  },
+  "app.open_library.close": {
+    "message": "Chiudi libreria",
+    "origin": "machine",
+    "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.create": {
+    "message": "Crea libreria…",
+    "origin": "machine",
+    "source": "339fbd848b144dad"
+  },
+  "app.open_library.new.action": {
+    "message": "Crea",
+    "origin": "machine",
+    "source": "4759498ac2a719c6"
+  },
+  "app.open_library.new.description": {
+    "message": "Scegli una passphrase per “{name}”.",
+    "origin": "machine",
+    "source": "42636dbf7099b0bb"
+  },
+  "app.open_library.new.mismatch": {
+    "message": "Le due passphrase sono diverse.",
+    "origin": "machine",
+    "source": "3953b53ad234c91b"
+  },
+  "app.open_library.new.title": {
+    "message": "Nuova libreria",
+    "origin": "machine",
+    "source": "d6d80b8b19a30107"
+  },
+  "app.open_library.new.warning": {
+    "message": "Conservala in un luogo sicuro. Nessuno può reimpostarla e, senza, Capsule non può aprire questa libreria.",
+    "origin": "machine",
+    "source": "633b4d240d55c0ba"
+  },
+  "app.open_library.open": {
+    "message": "Apri libreria…",
+    "origin": "machine",
+    "source": "837b558426d309ab"
+  },
+  "app.open_library.passphrase.field": {
+    "message": "Passphrase",
+    "origin": "machine",
+    "source": "e7611f0537df5fc5"
+  },
+  "app.open_library.passphrase.repeat": {
+    "message": "Ripeti la passphrase",
+    "origin": "machine",
+    "source": "b49025a25b87a513"
+  },
+  "app.open_library.photo_count": {
+    "message": "{count, plural, one {# foto o video} other {# foto e video}}",
+    "origin": "machine",
+    "source": "0cbaefa0aaa1ba57"
+  },
+  "app.open_library.refused.in_use": {
+    "message": "Un altro programma ha aperto questa libreria (processo {pid} su {host}). Chiudila lì, poi riprova.",
+    "origin": "machine",
+    "source": "57e5c9f052533e7d"
+  },
+  "app.open_library.refused.in_use_here": {
+    "message": "Questa libreria è già aperta in un’altra finestra di Capsule. Usa quella finestra, oppure chiudila e riprova.",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
+  "app.open_library.refused.keys_missing": {
+    "message": "Manca il file che contiene le chiavi di questa libreria (.library/account.cbor). Ripristinalo da un backup della libreria, poi riprova.",
+    "origin": "machine",
+    "source": "796ba20e0867b062"
+  },
+  "app.open_library.refused.network": {
+    "message": "Questa cartella si trova su un'unità di rete ({kind}). Crea la libreria su un disco di questo computer. Puoi comunque importare le foto dall'unità di rete.",
+    "origin": "machine",
+    "source": "4302eff1bbeab563"
+  },
+  "app.open_library.refused.newer": {
+    "message": "Una versione più recente di Capsule ha modificato questa libreria. Aggiorna Capsule per aprirla.",
+    "origin": "machine",
+    "source": "7992dc0b83561498"
+  },
+  "app.open_library.refused.no_library": {
+    "message": "In questa cartella non c'è nessuna libreria di Capsule.",
+    "origin": "machine",
+    "source": "34b8517e0696f369"
+  },
+  "app.open_library.refused.not_empty": {
+    "message": "Questa cartella non è vuota. Scegli una cartella vuota per una nuova libreria.",
+    "origin": "machine",
+    "source": "aab008b44f777dae"
+  },
+  "app.open_library.refused.other": {
+    "message": "Impossibile aprire la libreria: {detail}",
+    "origin": "machine",
+    "source": "ed5304ff16408c3b"
+  },
+  "app.open_library.refused.wrong_passphrase": {
+    "message": "Questa passphrase non apre questa libreria.",
+    "origin": "machine",
+    "source": "df8d4440cebe8321"
+  },
+  "app.open_library.unlock.action": {
+    "message": "Sblocca",
+    "origin": "machine",
+    "source": "4ac709aa58bcfe5d"
+  },
+  "app.open_library.unlock.description": {
+    "message": "Inserisci la passphrase di “{name}”.",
+    "origin": "machine",
+    "source": "52f4adb6a68d389a"
+  },
+  "app.open_library.unlock.title": {
+    "message": "Sblocca libreria",
+    "origin": "machine",
+    "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.welcome.description": {
+    "message": "Apri la libreria su questo computer o creane una nuova.",
+    "origin": "machine",
+    "source": "ba925f76f84cd16a"
+  },
+  "app.open_library.working": {
+    "message": "Apertura della libreria…",
+    "origin": "machine",
+    "source": "a7a909d350f9671b"
+  },
   "app.passkey.done.authenticator": {
     "message": "Conservata in",
     "origin": "machine",

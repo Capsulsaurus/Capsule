@@ -53,6 +53,10 @@ Frequently used tasks:
 - `audit-workflows`: zizmor over `.github/` with its online audits; needs `GH_TOKEN`. CI runs it when
   the workflows change and nightly.
 - `test-rust`: nextest over the workspace, then `capsule-sdk --features ffi`.
+- `build-desktop`, `lint-check-desktop`, `doc-check-desktop` and `test-desktop`: the Linux app with its
+  widgets, which the workspace tasks leave out. They need the GTK 4 and libadwaita development packages
+  ([capsule-desktop](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md)), and
+  CI runs them in its `desktop` job.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
 - `test-rust-containers`: see [](#the-container-tiers).
 - `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot. Then `build-wasm-decode`, the still decoder a worker loads and no page does.

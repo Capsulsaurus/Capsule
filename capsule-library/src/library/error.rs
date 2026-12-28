@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::library::lock::current_hostname;
+
 #[derive(Debug, Error)]
 pub enum LibraryError {
     #[error("library already exists at {0}")]
@@ -55,4 +57,17 @@ pub enum LibraryError {
 
     #[error("CBOR error: {0}")]
     Cbor(String),
+}
+
+impl LibraryError {
+    /// Whether this is [`Locked`](Self::Locked) by the process that asks, so by another part of
+    /// the same program. The number alone does not say: another computer has the same ones.
+    #[must_use]
+    pub fn is_locked_by_this_process(&self) -> bool {
+        matches!(
+            self,
+            Self::Locked { pid, hostname, .. }
+                if *pid == std::process::id() && *hostname == current_hostname()
+        )
+    }
 }

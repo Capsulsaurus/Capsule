@@ -685,6 +685,32 @@
     <string name="app_onboarding_step_server">Server verbinden</string>
     <string name="app_onboarding_step_sign_in">Anmelden</string>
     <string name="app_onboarding_step_welcome">Willkommen</string>
+    <string name="app_open_library_choose_create">Leeren Ordner für die neue Mediathek auswählen</string>
+    <string name="app_open_library_choose_open">Mediathek auswählen</string>
+    <string name="app_open_library_close">Mediathek schließen</string>
+    <string name="app_open_library_create">Mediathek anlegen …</string>
+    <string name="app_open_library_new_action">Anlegen</string>
+    <string name="app_open_library_new_description">Wähle eine Passphrase für „%s“.</string>
+    <string name="app_open_library_new_mismatch">Die beiden Passphrasen sind verschieden.</string>
+    <string name="app_open_library_new_title">Neue Mediathek</string>
+    <string name="app_open_library_new_warning">Bewahre sie sicher auf. Niemand kann sie zurücksetzen, und ohne sie kann Capsule diese Mediathek nicht öffnen.</string>
+    <string name="app_open_library_open">Mediathek öffnen …</string>
+    <string name="app_open_library_passphrase_field">Passphrase</string>
+    <string name="app_open_library_passphrase_repeat">Passphrase wiederholen</string>
+    <string name="app_open_library_refused_in_use">Ein anderes Programm hat diese Mediathek geöffnet (Prozess %1$s auf %2$s). Schließe sie dort und versuche es dann erneut.</string>
+    <string name="app_open_library_refused_in_use_here">Diese Mediathek ist bereits in einem anderen Capsule-Fenster geöffnet. Verwende dieses Fenster oder schließe es und versuche es dann erneut.</string>
+    <string name="app_open_library_refused_keys_missing">Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.</string>
+    <string name="app_open_library_refused_network">Dieser Ordner liegt auf einem Netzlaufwerk (%s). Lege die Mediathek auf einem Datenträger dieses Computers an. Fotos kannst du trotzdem vom Netzlaufwerk importieren.</string>
+    <string name="app_open_library_refused_newer">Eine neuere Version von Capsule hat diese Mediathek geändert. Aktualisiere Capsule, um sie zu öffnen.</string>
+    <string name="app_open_library_refused_no_library">In diesem Ordner ist keine Mediathek von Capsule.</string>
+    <string name="app_open_library_refused_not_empty">Dieser Ordner ist nicht leer. Wähle für eine neue Mediathek einen leeren Ordner.</string>
+    <string name="app_open_library_refused_other">Die Mediathek konnte nicht geöffnet werden: %s</string>
+    <string name="app_open_library_refused_wrong_passphrase">Diese Passphrase öffnet diese Mediathek nicht.</string>
+    <string name="app_open_library_unlock_action">Entsperren</string>
+    <string name="app_open_library_unlock_description">Gib die Passphrase von „%s“ ein.</string>
+    <string name="app_open_library_unlock_title">Mediathek entsperren</string>
+    <string name="app_open_library_welcome_description">Öffne die Mediathek auf diesem Computer oder lege eine neue an.</string>
+    <string name="app_open_library_working">Mediathek wird geöffnet …</string>
     <string name="app_passkey_done_authenticator">Gespeichert in</string>
     <string name="app_passkey_done_created">Hinzugefügt</string>
     <string name="app_passkey_done_description">Du kannst dich jetzt mit diesem Passkey statt mit deinem Passwort anmelden.</string>
@@ -2325,6 +2351,10 @@
     <plurals name="app_culling_sweep_title">
         <item quantity="one">%d abgelehntes Foto in den Papierkorb legen?</item>
         <item quantity="other">%d abgelehnte Fotos in den Papierkorb legen?</item>
+    </plurals>
+    <plurals name="app_open_library_photo_count">
+        <item quantity="one">%d Foto oder Video</item>
+        <item quantity="other">%d Fotos und Videos</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d Foto an diesem Ort</item>
