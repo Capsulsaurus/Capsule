@@ -90,6 +90,15 @@ hooks {
     }
   }
 
+  // Tell whoever committed, person or agent, that they changed code a person has audited
+  // (`.countersign/config.toml`), while undoing it is still cheap. Says nothing otherwise. A missing
+  // binary must not fail a commit that has already been made.
+  ["post-commit"] {
+    steps {
+      ["audited-code"] { check = "countersign notice || true" }
+    }
+  }
+
   // commit-msg: validate the in-progress message (Conventional Commits via convco).
   ["commit-msg"] {
     steps {
