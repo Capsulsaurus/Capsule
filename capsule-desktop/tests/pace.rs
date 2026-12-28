@@ -104,6 +104,8 @@ fn work_for(time: Duration) {
 
 /// Go through the library at `path`, waiting `pause` at each photo, and print what a step took.
 fn step_through(path: &Path, pause: Duration, what: &str) {
+    // The peak from here on: making the libraries took far more.
+    std::fs::write("/proc/self/clear_refs", "5").expect("Linux");
     let window = Window::new(Strings::for_languages(["en"]));
     window.link_with(None);
     window.set_default_size(1920, 1080);
