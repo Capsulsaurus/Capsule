@@ -8,6 +8,9 @@
 //! library at the next open.
 //!
 //! The paths can name people. Nothing here is uploaded.
+//!
+//! A purge of an asset leaves its lines (SSoT: organization/deletion, rule P8): they say what the run
+//! did, and a lookup adds that the asset is gone.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};

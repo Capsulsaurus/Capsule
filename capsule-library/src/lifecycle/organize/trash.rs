@@ -724,7 +724,8 @@ impl Workspace {
     /// Then the original, every derivative, every local cache entry, the signed sidecar and the
     /// sealed metadata blob are removed, and the asset leaves the index and this workspace. The
     /// provenance chain stays on disk: it is the record that the asset was deleted, and without
-    /// it the purge could not be told from a lost file. The original goes first, so a failure
+    /// it the purge could not be told from a lost file. The import records stay as they are too: they
+    /// are the history of the runs (organization/deletion, rule P8). The original goes first, so a failure
     /// part-way leaves the asset in the trash for a retry rather than its bytes behind a
     /// vanished row. A marker written before the first removal lets the next open finish a
     /// purge the process did not live to finish.
