@@ -85,12 +85,7 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
                 used.insert(path);
                 continue;
             }
-            Own::Sidecar(Err(reason)) => {
-                tracing::warn!(path = %path.display(), reason, "import scan: a sidecar of an export could not be read");
-                said.push((path, ScanNote::UnreadableSidecar(reason)));
-                continue;
-            }
-            Own::Sidecar(Ok(document)) => document,
+            Own::Sidecar(document) => document,
         };
         // `IMG.jpg.json` describes `IMG.jpg`.
         let photo = path.with_extension("");
@@ -98,7 +93,16 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
             .into_iter()
             .filter(|twin| present.contains(twin.as_path()))
             .filter(|twin| !originals.contains(twin) && is_exported_xmp(twin));
-        let its_files: Vec<PathBuf> = twins.chain([path]).collect();
+        let its_files: Vec<PathBuf> = twins.chain([path.clone()]).collect();
+        let document = match document {
+            Ok(document) => document,
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), files = its_files.len(), reason, "import scan: a sidecar of an export could not be read");
+                let note = ScanNote::UnreadableSidecar(reason);
+                said.extend(its_files.into_iter().map(|file| (file, note.clone())));
+                continue;
+            }
+        };
         if present.contains(photo.as_path()) {
             tracing::debug!(photo = %photo.display(), files = its_files.len(), "import scan: a photo has the sidecar of an export");
             used.extend(its_files);
@@ -307,7 +311,8 @@ impl Export {
     }
 }
 
-/// What a file that does not represent its stack is in it.
+/// What a file that does not represent its stack is in it. An XMP stays a sidecar, whose bytes do not
+/// say which photo it is of: two photos with equal ones are not one photo.
 fn member_role(path: &Path) -> MemberRole {
     let extension = path.extension().unwrap_or_default().to_string_lossy();
     let extension = extension.to_lowercase();
@@ -315,6 +320,8 @@ fn member_role(path: &Path) -> MemberRole {
         MemberRole::Video
     } else if RAW_EXTS.contains(&extension.as_str()) {
         MemberRole::Raw
+    } else if extension == "xmp" {
+        MemberRole::Sidecar
     } else {
         MemberRole::Alternate
     }
@@ -355,19 +362,19 @@ fn record(document: JsonSidecar<'static>) -> ExtractedMetadata {
             "import scan: an import makes no album of an exported one"
         );
     }
+    let gps = location.as_ref().map(|place| GeoPoint {
+        lat: place.latitude,
+        lon: place.longitude,
+    });
+    // A place made coarse for the export corrects nothing.
+    let exact = location.is_some_and(|place| place.precision_metres.is_none());
     ExtractedMetadata {
         taken_time: taken.map(|time| ResolvedCapture { time, tz: None }),
         taken_time_source: from(taken.is_some()),
         taken_time_correction: current.filter(|current| Some(*current) != taken),
-        gps_source: from(location.is_some()),
-        // A place made coarse for the export corrects nothing.
-        gps_is_users: location
-            .as_ref()
-            .is_some_and(|place| place.precision_metres.is_none()),
-        gps: location.map(|place| GeoPoint {
-            lat: place.latitude,
-            lon: place.longitude,
-        }),
+        gps_source: from(gps.is_some()),
+        gps_users: gps.filter(|_| exact).into_iter().collect(),
+        gps,
         description: document
             .caption
             .map(String::from)

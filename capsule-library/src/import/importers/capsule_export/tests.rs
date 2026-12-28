@@ -136,7 +136,10 @@ fn an_export_is_its_photos_and_what_the_sidecars_say_of_them() {
             lon: 2.25,
         }),
         gps_source: FoldSource::Exporter,
-        gps_is_users: true,
+        gps_users: vec![GeoPoint {
+            lat: 48.5,
+            lon: 2.25,
+        }],
         description: Some("Dinner".to_owned()),
         rating: Some(4),
         labels: vec!["Family".to_owned(), "Food".to_owned()],
@@ -198,8 +201,10 @@ fn a_sidecar_that_describes_nothing_or_cannot_be_read_is_reported() {
         ("gone.xmp", &xmp()),
         ("later.jpg", b"later"),
         ("later.jpg.json", unknown),
+        ("later.xmp", &xmp()),
         ("cut.jpg", b"cut"),
         ("cut.jpg.json", cut),
+        ("cut.jpg.xmp", &xmp()),
         ("clip.mov", b"clip"),
         ("clip.mov.json", &sidecar(json!({}))),
     ]);
@@ -212,13 +217,17 @@ fn a_sidecar_that_describes_nothing_or_cannot_be_read_is_reported() {
         let mut notes = read.notes.iter().filter(|(name, _)| name == file);
         notes.next().unwrap_or_else(|| panic!("{file}")).1.clone()
     };
-    assert_eq!(read.notes.len(), 6, "{:?}", read.notes);
+    assert_eq!(read.notes.len(), 8, "{:?}", read.notes);
     assert_eq!(of("gone.jpg.json"), ScanNote::SidecarWithoutPair);
     assert_eq!(of("gone.xmp"), ScanNote::SidecarWithoutPair);
     assert_eq!(of("clip.mov"), ScanNote::Excluded);
     assert_eq!(of("clip.mov.json"), ScanNote::Excluded);
-    assert!(matches!(of("later.jpg.json"), ScanNote::UnreadableSidecar(why) if why.contains("v9")));
-    assert!(matches!(of("cut.jpg.json"), ScanNote::UnreadableSidecar(_)));
+    for file in ["later.jpg.json", "later.xmp"] {
+        assert!(matches!(of(file), ScanNote::UnreadableSidecar(why) if why.contains("v9")));
+    }
+    for file in ["cut.jpg.json", "cut.jpg.xmp"] {
+        assert!(matches!(of(file), ScanNote::UnreadableSidecar(_)));
+    }
 }
 
 /// An earlier import took the sidecars of an export for originals. The export of that library gives
@@ -306,9 +315,9 @@ fn a_value_that_cannot_be_kept_is_dropped() {
     let place = |lat: f64, metres: Value| json!({ "location": { "latitude": lat, "longitude": 2.0, "precision_metres": metres } });
 
     let coarse = said(place(48.0, json!(1000)));
-    assert!(coarse.gps.is_some() && !coarse.gps_is_users);
+    assert!(coarse.gps.is_some() && coarse.gps_users.is_empty());
     let nowhere = said(place(91.0, Value::Null));
-    assert_eq!((nowhere.gps, nowhere.gps_is_users), (None, false));
+    assert_eq!((nowhere.gps, nowhere.gps_users), (None, vec![]));
     assert_eq!(nowhere.gps_source, FoldSource::Absent);
     assert_eq!(said(json!({ "rating": 9 })).rating, None);
     assert_eq!(said(json!({ "caption": "" })).description, None);
@@ -318,7 +327,7 @@ fn a_value_that_cannot_be_kept_is_dropped() {
 }
 
 /// Of identical files one is imported, with the labels of all of them and, of the rest, its own
-/// values first. A correction goes with the time it corrects.
+/// values first. A correction of the copy counts where this record has none.
 #[test]
 fn a_record_is_filled_in_from_the_record_of_a_copy() {
     let said = |with: Value| record(serde_json::from_slice(&sidecar(with)).unwrap());
@@ -327,6 +336,7 @@ fn a_record_is_filled_in_from_the_record_of_a_copy() {
         "caption": "theirs",
         "labels": ["b", "c"],
         "rating": 2,
+        "location": { "latitude": 1.0, "longitude": 2.0, "precision_metres": null },
     });
     let copy = said(corrected);
     let mut own = said(json!({ "labels": ["a", "b"], "caption": "mine" }));
@@ -336,7 +346,21 @@ fn a_record_is_filled_in_from_the_record_of_a_copy() {
     assert_eq!(own.labels, ["a", "b", "c"]);
     assert_eq!(own.description.as_deref(), Some("mine"));
     assert_eq!(own.rating, Some(2));
-    assert_eq!(own.taken_time_correction, None, "its own time stands");
+    assert_eq!(own.taken_time, said(json!({})).taken_time);
+    assert_eq!(own.taken_time_correction, copy.taken_time_correction);
+    assert_eq!((own.gps, &own.gps_users), (copy.gps, &copy.gps_users));
+    let mut both = said(json!({
+        "capture_time": "2021-01-01T00:00:00Z",
+        "location": { "latitude": 3.0, "longitude": 4.0, "precision_metres": null },
+    }));
+    let before = both.clone();
+    both.fill_from(&copy);
+    assert_eq!(both.taken_time_correction, before.taken_time_correction);
+    assert_eq!(both.gps, before.gps);
+    assert_eq!(
+        both.gps_users,
+        [before.gps_users, copy.gps_users.clone()].concat()
+    );
     let mut none = ExtractedMetadata::default();
     none.fill_from(&copy);
     assert_eq!(none, copy);

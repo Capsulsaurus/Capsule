@@ -379,6 +379,18 @@ fn same_place(a: &Gps, b: &Gps) -> bool {
     }
 }
 
+/// The place of `users` that corrects the `stored` fix. A fix the file itself carries is corrected by
+/// the first place that is another one, because the places before it are the file's own. Any other
+/// `stored` fix came from the records, whose first place is then the user's.
+fn corrected_place<'a>(users: &'a [Gps], stored: Option<&Gps>) -> Option<&'a Gps> {
+    let from_file = stored.is_some_and(|gps| gps.source == GpsSource::Exif);
+    let candidates = if from_file { users.len() } else { 1 };
+    users
+        .iter()
+        .take(candidates)
+        .find(|place| !stored.is_some_and(|gps| same_place(gps, place)))
+}
+
 /// The sidecar `content_type` for a file whose bytes named no still image Capsule models.
 ///
 /// The **fallback only**: [`Workspace::prepare_still`] sniffs the header first, so a still's
@@ -1251,9 +1263,8 @@ impl Workspace {
             capture_timestamp_user.set(time.to_string(), stamp.clone());
         }
         let mut gps_user = Lww::new();
-        if let Some(place) = enrichment.and_then(|e| e.gps_user.as_ref())
-            && !gps.as_ref().is_some_and(|gps| same_place(gps, place))
-        {
+        let users = enrichment.map_or(&[][..], |e| e.gps_users.as_slice());
+        if let Some(place) = corrected_place(users, gps.as_ref()) {
             gps_user.set(Some(place.clone()), stamp.clone());
         }
         // Each exporter tag becomes an asset label, so it passes through the one label rule

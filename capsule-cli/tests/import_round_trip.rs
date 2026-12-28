@@ -923,6 +923,8 @@ struct Written {
     taken_imported: String,
     taken: String,
     place: Option<(f64, f64)>,
+    /// Whether the user corrected the time, and the place.
+    corrected: (bool, bool),
     regions: Vec<(RegionShape, BTreeSet<String>)>,
     /// Its kind, and whether the photo stands for it.
     stack: Option<(StackType, bool)>,
@@ -941,6 +943,10 @@ fn written(fx: &Fixture) -> BTreeMap<String, Written> {
             taken_imported: sidecar.capture_timestamp.clone(),
             taken: sidecar.effective_capture_timestamp().to_owned(),
             place: sidecar.effective_gps().map(|gps| (gps.lat, gps.lon)),
+            corrected: (
+                sidecar.capture_timestamp_user.get().is_some(),
+                sidecar.gps_user.get().is_some(),
+            ),
             regions: sidecar
                 .regions
                 .values()
@@ -960,7 +966,10 @@ fn written(fx: &Fixture) -> BTreeMap<String, Written> {
 #[test]
 fn an_export_imported_into_another_library_brings_its_metadata() {
     let old = fixture();
-    let more: [(&str, &[u8]); 4] = [
+    // The bytes after the end of the image make it another photo with the same time and place.
+    let untouched = [&old.image[..], b"untouched"].concat();
+    let more: [(&str, &[u8]); 5] = [
+        ("untouched.jpg", &untouched),
         ("1.jpg", b"first of a burst"),
         ("2.jpg", b"second of a burst"),
         ("clip.mp4", b"a clip"),
@@ -1018,7 +1027,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
     args.extend(["--container", "folder", "--passphrase-stdin"]);
     old.run(&args, true);
     let exported = files_of(&out);
-    assert_eq!(exported.len(), 5 * 3 + 2, "{exported:?}");
+    assert_eq!(exported.len(), 6 * 3 + 2, "{exported:?}");
     let gone = exported.iter().find(|file| file.ends_with("gone.jpeg"));
     let gone = gone.unwrap_or_else(|| panic!("the photo is not in {exported:?}"));
     std::fs::remove_file(gone).expect("lose a photo");
@@ -1029,7 +1038,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
 
     for name in ["would_import", "imported"] {
         let report = if name == "imported" { &done } else { &dry };
-        assert_eq!(count(report, name), 4, "{report}");
+        assert_eq!(count(report, name), 5, "{report}");
         assert_eq!(count(report, "sidecars_without_pair"), 2, "{report}");
     }
     assert_eq!(count(&dry, "undated"), 0, "each sidecar has a date");
@@ -1050,7 +1059,63 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
     assert_eq!(photo.taken, "2019-03-02T01:00:00Z");
     assert_ne!(photo.taken, photo.taken_imported);
     assert_eq!(photo.regions.len(), 1);
+    assert_eq!(photo.corrected, (true, true));
+    let untouched = &expected[&hash::hash_bytes(&untouched).to_string()];
+    assert!(untouched.place.is_some(), "the file has a place");
+    assert_eq!(untouched.corrected, (false, false));
     assert_eq!(written(&new), expected);
+}
+
+/// Two photos whose XMP sidecars are the same bytes are two stacks of three, and are again after an
+/// export and an import: neither goes behind the other, and neither loses its sidecar.
+#[test]
+fn two_exported_stacks_with_equal_sidecars_stay_two() {
+    let old = fixture();
+    let files: [(&str, &[u8]); 6] = [
+        ("a/1.jpg", b"jpeg of the first"),
+        ("a/1.arw", b"raw of the first"),
+        ("a/1.xmp", b"<x:xmpmeta/>"),
+        ("b/2.jpg", b"jpeg of the second"),
+        ("b/2.arw", b"raw of the second"),
+        ("b/2.xmp", b"<x:xmpmeta/>"),
+    ];
+    write_files(&old.source, &files);
+    let import = |fx: &Fixture, from: &Path| {
+        let mut args = vec!["import", path(from), "--library", path(&fx.library)];
+        args.extend(["--passphrase-stdin", "--json"]);
+        let report = serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+        assert_eq!(count(&report, "imported"), 7, "{report}");
+    };
+    // The files of each stack, the one that stands for it first.
+    let stacks = |fx: &Fixture| {
+        let ws = reopened(fx);
+        let mut stacks: BTreeMap<Uuid, Vec<(bool, String)>> = BTreeMap::new();
+        for id in ws.asset_ids() {
+            let sidecar = &ws.asset(&id).expect("an asset").sidecar;
+            if let Some(of) = sidecar.stack_membership.get().and_then(Option::as_ref) {
+                let behind = of.role != StackRole::Primary;
+                let member = (behind, sidecar.hash.to_string());
+                stacks.entry(of.stack_id).or_default().push(member);
+            }
+        }
+        for members in stacks.values_mut() {
+            members.sort();
+        }
+        stacks.into_values().collect::<BTreeSet<_>>()
+    };
+    import(&old, &old.source);
+    let before = stacks(&old);
+    assert_eq!(before.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3]);
+    let out = old.home.join("leaving");
+    let mut args = vec!["export", "run", "--library", path(&old.library)];
+    args.extend(["--out", path(&out), "--preset", "archive"]);
+    args.extend(["--container", "folder", "--passphrase-stdin"]);
+    old.run(&args, true);
+
+    let new = fixture();
+    import(&new, &out);
+
+    assert_eq!(stacks(&new), before);
 }
 
 /// `--folders-as-albums` puts each file into the album of the top folder it is under: one the

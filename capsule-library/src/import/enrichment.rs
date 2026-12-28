@@ -20,7 +20,7 @@
 //! | `labels` | `tags_user` OR-set | exporter-authoritative |
 //! | `regions` | `regions` | exporter-authoritative |
 //! | `taken_time_correction` | `capture_timestamp_user` | the user's correction, where it differs from the time imported |
-//! | `gps`, when `gps_is_users` | `gps_user` | the user's correction, where it differs from the file's own fix |
+//! | `gps_users` | `gps_user` | the user's correction: the first that differs from the file's own fix |
 //! | `original_filename` | `original_filename`, of the primary member | wins over the archive's own file name |
 //!
 //! Two of those mappings are **not** stated by the design docs and are recorded here as the
@@ -67,7 +67,7 @@ use capsule_core::domain::{GpsDatum, MemberRole};
 use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
-use crate::import::importers::{ExtractedImport, ExtractedMetadata};
+use crate::import::importers::{ExtractedImport, ExtractedMetadata, GeoPoint};
 use crate::lifecycle::{MAX_RATING, SidecarEnrichment};
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
@@ -145,19 +145,19 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
     // fix is *not* tagged `Exif`: it was read out of the exporter's record, not out of these
     // file bytes, and the sidecar is signed — `Manual` is the honest provenance for a
     // service-held, user-editable location.
-    let gps = metadata.gps.map(|p| Gps {
+    let fix = |p: &GeoPoint| Gps {
         lat: p.lat,
         lon: p.lon,
         source: GpsSource::Manual,
         datum: GpsDatum::Wgs84,
         unknown: Default::default(),
-    });
+    };
     let tags = metadata.albums.iter().chain(&metadata.labels);
     let enrichment = SidecarEnrichment {
         capture_time: metadata.taken_time.clone(),
         capture_time_user: metadata.taken_time_correction,
-        gps_user: gps.clone().filter(|_| metadata.gps_is_users),
-        gps,
+        gps: metadata.gps.as_ref().map(fix),
+        gps_users: metadata.gps_users.iter().map(fix).collect(),
         caption: metadata.description.as_deref().map(bounded_caption),
         rating: metadata
             .rating

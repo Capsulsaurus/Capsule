@@ -115,7 +115,7 @@ fn stars_labels_and_corrections_have_their_own_fields() {
         albums: vec!["Alps".into()],
         taken_time_correction: corrected,
         gps: Some(GeoPoint { lat: 1.0, lon: 2.0 }),
-        gps_is_users: true,
+        gps_users: vec![GeoPoint { lat: 1.0, lon: 2.0 }],
         ..folded()
     };
     let e = sidecar_enrichment(&m).expect("a record with values enriches");
@@ -123,11 +123,12 @@ fn stars_labels_and_corrections_have_their_own_fields() {
     assert_eq!(e.tags, ["Alps", "Family"]);
     assert!(corrected.is_some());
     assert_eq!(e.capture_time_user, corrected);
-    assert_eq!((e.gps_user.is_some(), &e.gps_user), (true, &e.gps));
+    assert!(e.gps.is_some());
+    assert_eq!(e.gps_users, e.gps.into_iter().collect::<Vec<_>>());
 
-    m.gps_is_users = false;
+    m.gps_users.clear();
     let e = sidecar_enrichment(&m).expect("a record with values enriches");
-    assert_eq!((e.gps.is_some(), e.gps_user), (true, None));
+    assert_eq!((e.gps.is_some(), e.gps_users), (true, vec![]));
 }
 
 fn stacked_entry(primary: &str, alternate: &str, metadata: ExtractedMetadata) -> SourceEntry {

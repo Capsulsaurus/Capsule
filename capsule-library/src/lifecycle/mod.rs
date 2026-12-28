@@ -601,9 +601,10 @@ pub struct SidecarEnrichment {
     /// The time the user corrected the capture time to. It is written as the user's correction,
     /// unless the time imported is the same.
     pub capture_time_user: Option<CaptureTime>,
-    /// Where the user has the photo. It is written as the user's correction where the file's own
-    /// fix says otherwise.
-    pub gps_user: Option<Gps>,
+    /// Where the user has the photo, by the record of each identical file. The first that the
+    /// file's own fix does not say is written as the user's correction. Where the file has no fix,
+    /// only the first counts.
+    pub gps_users: Vec<Gps>,
     /// The exporter's user-typed description, bounded to the schema's caption limit.
     pub caption: Option<String>,
     /// The exporter's favorite/star flag, already mapped onto the sidecar's star scale.

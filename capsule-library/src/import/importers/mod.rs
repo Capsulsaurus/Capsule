@@ -147,9 +147,10 @@ pub struct ExtractedMetadata {
     /// The time the user corrected [`taken_time`](Self::taken_time) to, where the exporter records
     /// both — **exporter-authoritative**, and written as the user's correction.
     pub taken_time_correction: Option<CaptureTime>,
-    /// Whether [`gps`](Self::gps) is where the user has the photo, to full precision: it then
-    /// corrects a fix in the file that says otherwise, and is not only a fallback.
-    pub gps_is_users: bool,
+    /// Where the user has the photo, to full precision, and not only as a fallback: this record's
+    /// place, then those of the records of identical files. A record does not say whether the user
+    /// or the file put the photo there, so the write site compares them with the fix in the file.
+    pub gps_users: Vec<GeoPoint>,
     /// Favorite/starred flag — **exporter-authoritative**.
     pub favorite: bool,
     /// Stars, 0 to 5, from an exporter that has them — **exporter-authoritative**, and before
@@ -176,7 +177,7 @@ impl Default for ExtractedMetadata {
             gps_source: FoldSource::Absent,
             description: None,
             taken_time_correction: None,
-            gps_is_users: false,
+            gps_users: Vec::new(),
             favorite: false,
             rating: None,
             labels: Vec::new(),
@@ -189,7 +190,8 @@ impl Default for ExtractedMetadata {
 
 impl ExtractedMetadata {
     /// Fill in from `copy`, the record of an identical file: every album and label of either, a
-    /// favourite if either is one, and of the rest what this record does not have.
+    /// favourite if either is one, and of the rest what this record does not have. That includes
+    /// a correction of the time or the place this record has uncorrected.
     pub(crate) fn fill_from(&mut self, copy: &Self) {
         for (own, more) in [
             (&mut self.albums, &copy.albums),
@@ -204,12 +206,16 @@ impl ExtractedMetadata {
         if self.taken_time.is_none() {
             self.taken_time.clone_from(&copy.taken_time);
             self.taken_time_source = copy.taken_time_source;
-            self.taken_time_correction = copy.taken_time_correction;
         }
+        self.taken_time_correction = self.taken_time_correction.or(copy.taken_time_correction);
         if self.gps.is_none() {
             self.gps = copy.gps;
             self.gps_source = copy.gps_source;
-            self.gps_is_users = copy.gps_is_users;
+        }
+        for place in &copy.gps_users {
+            if !self.gps_users.contains(place) {
+                self.gps_users.push(*place);
+            }
         }
         if self.description.is_none() {
             self.description.clone_from(&copy.description);
