@@ -6,7 +6,8 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::DerivativeFormat;
 
-use super::super::super::{Previews, SignedImportOptions};
+use super::super::super::reseal::tests::record_receipt;
+use super::super::super::{Previews, SignedImportOptions, UploadBundle};
 use super::super::ahead::tests::{Asked, Recorded};
 use super::super::tests::{jpeg, workspace};
 use super::super::without_codecs;
@@ -49,6 +50,12 @@ fn held(ws: &Workspace, asset_id: Uuid) -> Vec<(DerivativeRole, String)> {
         .collect()
 }
 
+/// What `bundle` sends of its photo, as `(role, format)`.
+fn sent(bundle: &UploadBundle) -> Vec<(DerivativeRole, String)> {
+    let blobs = bundle.derivatives.iter();
+    blobs.map(|blob| (blob.role, blob.format.clone())).collect()
+}
+
 /// Every file under the library's `media/`, by name.
 fn files(ws: &Workspace, asset_id: Uuid) -> BTreeMap<String, Vec<u8>> {
     let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
@@ -73,10 +80,14 @@ fn encoded_formats() -> Vec<String> {
         .collect()
 }
 
+fn one_tier(role: DerivativeRole) -> Vec<(DerivativeRole, String)> {
+    encoded_formats().into_iter().map(|f| (role, f)).collect()
+}
+
 fn both_tiers() -> Vec<(DerivativeRole, String)> {
     [DerivativeRole::Thumbnail, DerivativeRole::Preview]
         .into_iter()
-        .flat_map(|role| encoded_formats().into_iter().map(move |f| (role, f)))
+        .flat_map(one_tier)
         .collect()
 }
 
@@ -120,11 +131,7 @@ fn an_import_leaves_the_preview_and_a_run_adds_it() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    let thumbnails: Vec<_> = both_tiers()
-        .into_iter()
-        .filter(|(role, _)| *role == DerivativeRole::Thumbnail)
-        .collect();
-    assert_eq!(held(&ws, id), thumbnails);
+    assert_eq!(held(&ws, id), one_tier(DerivativeRole::Thumbnail));
     let before = files(&ws, id);
 
     let report = run(&ws);
@@ -381,13 +388,80 @@ fn a_first_upload_carries_the_preview() {
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     let bundle = ws.upload_bundle(&id).unwrap();
-    let sent: Vec<_> = bundle
-        .derivatives
-        .iter()
-        .map(|blob| (blob.role, blob.format.clone()))
+    assert_eq!(sent(&bundle), both_tiers());
+    assert_eq!(bundle.derivative_manifests.len(), both_tiers().len());
+}
+
+/// A server that has the photo took its derivatives with the create, so none is made after that.
+#[test]
+fn an_upload_makes_no_preview_of_a_photo_with_a_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    // Recording the receipt builds a bundle too, which would make the preview first.
+    without_codecs(|| record_receipt(&ws, id));
+    let before = files(&ws, id);
+    assert_eq!(held(&ws, id), one_tier(DerivativeRole::Thumbnail));
+
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Thumbnail));
+    assert_eq!(files(&ws, id), before, "nothing is made");
+}
+
+/// An original that this build no longer decodes, though a thumbnail was made of it, is uploaded
+/// with that thumbnail alone.
+#[test]
+fn an_upload_goes_on_without_a_preview_that_cannot_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let good = import(&mut ws, album, dir.path(), "good.jpg", &large());
+    let broken = import(&mut ws, album, dir.path(), "broken.jpg", &large()[..200]);
+    let of_tier = |role| {
+        let mut wanted = missing_from(&[]);
+        wanted.retain(|(tier, _)| tier.role() == role);
+        wanted
+    };
+    let thumbnail = ws.job(&ws.assets[&good], of_tier(DerivativeRole::Thumbnail));
+    let Made::Encoded(thumbnail) = thumbnail.work(&()) else {
+        panic!("the good photo gives a thumbnail");
+    };
+    ws.keep_encoded(&ws.assets[&broken], Vec::new(), thumbnail)
+        .unwrap();
+    let preview = ws.job(&ws.assets[&broken], of_tier(DerivativeRole::Preview));
+    assert!(matches!(preview.work(&()), Made::Failed(_)));
+    let before = files(&ws, broken);
+
+    let bundle = ws.upload_bundle(&broken).unwrap();
+    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Thumbnail));
+    assert_eq!(files(&ws, broken), before, "nothing is made");
+}
+
+/// A preview that cannot be written costs the preview and not the upload. Once it can be, the next
+/// upload carries it.
+#[test]
+fn an_upload_goes_on_without_a_preview_that_cannot_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    // An error of the disk, as far as a test can make one: no file replaces a folder.
+    let derivatives = ws.derivatives_dir(&ws.assets[&id]);
+    let in_the_way: Vec<PathBuf> = DerivativeFormat::STILL_DELIVERY_ORDER
+        .into_iter()
+        .filter_map(DerivativeFormat::extension)
+        .map(|ext| derivatives.join(format!("{}.preview.{ext}", id.simple())))
         .collect();
-    assert_eq!(sent, both_tiers());
-    assert_eq!(bundle.derivative_manifests.len(), sent.len());
+    for path in &in_the_way {
+        fs::create_dir(path).unwrap();
+    }
+
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Thumbnail));
+    assert_eq!(held(&ws, id), one_tier(DerivativeRole::Thumbnail));
+
+    for path in &in_the_way {
+        fs::remove_dir(path).unwrap();
+    }
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), both_tiers());
 }
 
 /// Only this device's own photos: the derivatives of another's belong to the chain it began.
