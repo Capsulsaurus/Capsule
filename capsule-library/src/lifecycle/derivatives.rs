@@ -23,8 +23,8 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -397,29 +397,54 @@ pub(super) struct ExistingDerivatives {
 
 /// Read `asset_id`'s persisted derivative bundle, if it has one.
 ///
-/// A bundle that does not decode yields the empty answer *and a warning*: treating an
-/// unreadable bundle as "no constraints" is the safe direction for the chain (a role restarts)
-/// but the unsafe one for keys, so the warning says which risk is being taken.
+/// A bundle that cannot be read yields the empty answer *and a warning*: treating it as "no
+/// constraints" is the safe direction for the chain (a role restarts) but the unsafe one for keys,
+/// so the warning says which risk is being taken.
 pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDerivatives {
-    ExistingDerivatives::of(&stored_manifests(dir, asset_id))
-}
-
-/// The manifests of `asset_id`'s bundle in `dir`, oldest first. None, logged, where it does not
-/// decode, as after a crash that left half of it.
-fn stored_manifests(dir: &Path, asset_id: Uuid) -> Vec<DerivativeManifest> {
-    let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
-    let Ok(bytes) = fs::read(&path) else {
-        return Vec::new();
-    };
-    cbor::from_slice(&bytes).unwrap_or_else(|error| {
+    let manifests = stored_manifests(dir, asset_id).unwrap_or_else(|reason| {
         tracing::warn!(
-            path = %path.display(),
-            %error,
-            "derivatives: undecodable bundle; every role's chain restarts and no key used \
-             before can be excluded from the next draw"
+            %asset_id,
+            %reason,
+            "derivatives: unreadable bundle; every role's chain restarts and no key used before can \
+             be excluded from the next draw"
         );
         Vec::new()
-    })
+    });
+    ExistingDerivatives::of(&manifests)
+}
+
+/// The manifests of `asset_id`'s bundle in `dir`, oldest first. None where there is no bundle, or
+/// one that ends before it is complete, as after a crash that left half of it.
+///
+/// # Errors
+///
+/// Why any other bundle cannot be read. It may be whole and from a newer build, so a caller must not
+/// write over it.
+fn stored_manifests(
+    dir: &Path,
+    asset_id: Uuid,
+) -> std::result::Result<Vec<DerivativeManifest>, String> {
+    let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
+    };
+    match ciborium::de::from_reader(bytes.as_slice()) {
+        Ok(manifests) => Ok(manifests),
+        Err(ciborium::de::Error::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
+            tracing::warn!(
+                path = %path.display(),
+                size = bytes.len(),
+                "derivatives: the bundle was cut short; it counts as none"
+            );
+            Ok(Vec::new())
+        }
+        Err(error) => Err(format!(
+            "{} does not decode; it may be from a newer version of Capsule: {error}",
+            path.display()
+        )),
+    }
 }
 
 impl ExistingDerivatives {

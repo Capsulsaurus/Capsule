@@ -198,13 +198,17 @@ impl Workspace {
             if asset_is_deleted(asset) {
                 continue;
             }
-            let wanted = missing_from(&stored_manifests(&self.derivatives_dir(asset), asset_id));
-            if wanted.is_empty() {
+            let wanted = stored_manifests(&self.derivatives_dir(asset), asset_id)
+                .map(|manifests| missing_from(&manifests));
+            if wanted.as_ref().is_ok_and(Vec::is_empty) {
                 report.complete += 1;
-            } else if self.may_derive(asset) && self.has_original(&asset_id) {
-                jobs.push(self.job(asset, wanted));
-            } else {
+            } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
                 report.elsewhere += 1;
+            } else {
+                match wanted {
+                    Ok(wanted) => jobs.push(self.job(asset, wanted)),
+                    Err(reason) => report.failed.push(left_alone(asset_id, &reason)),
+                }
             }
         }
         on_event(MissingEvent::Found(jobs.len()));
@@ -217,11 +221,17 @@ impl Workspace {
                 let made = results.take(at).unwrap_or_else(|| job.work(&()));
                 match made {
                     Made::Encoded(encoded) => {
-                        let roles = self.keep_encoded(&self.assets[&job.asset_id], encoded)?;
-                        report.made += 1;
-                        report.thumbnails +=
-                            usize::from(roles.contains(&DerivativeRole::Thumbnail));
-                        report.previews += usize::from(roles.contains(&DerivativeRole::Preview));
+                        let asset = &self.assets[&job.asset_id];
+                        match stored_manifests(&self.derivatives_dir(asset), job.asset_id) {
+                            Ok(manifests) => {
+                                let roles = self.keep_encoded(asset, manifests, encoded)?;
+                                let has = |role| usize::from(roles.contains(&role));
+                                report.made += 1;
+                                report.thumbnails += has(DerivativeRole::Thumbnail);
+                                report.previews += has(DerivativeRole::Preview);
+                            }
+                            Err(reason) => report.failed.push(left_alone(job.asset_id, &reason)),
+                        }
                     }
                     Made::NoCodec => report.no_codec += 1,
                     Made::NotAPicture => report.not_pictures += 1,
@@ -249,7 +259,13 @@ impl Workspace {
     /// server takes the derivatives of an asset with its create, and no client sends one afterwards
     /// once the photo was edited. A failure costs the preview and not the upload, so it is logged.
     pub(in crate::lifecycle) fn make_preview_before_upload(&self, asset: &AssetState) {
-        let manifests = stored_manifests(&self.derivatives_dir(asset), asset.asset_id);
+        let manifests = match stored_manifests(&self.derivatives_dir(asset), asset.asset_id) {
+            Ok(manifests) => manifests,
+            Err(reason) => {
+                tracing::warn!(asset_id = %asset.asset_id, %reason, "derivatives: left alone");
+                return;
+            }
+        };
         let has = |role| manifests.iter().any(|m| m.core.role == role);
         if !has(DerivativeRole::Thumbnail) || has(DerivativeRole::Preview) {
             return;
@@ -262,7 +278,7 @@ impl Workspace {
         let mut wanted = missing_from(&manifests);
         wanted.retain(|(tier, _)| tier.role() == DerivativeRole::Preview);
         let kept = match self.job(asset, wanted).work(&()) {
-            Made::Encoded(encoded) => self.keep_encoded(asset, encoded).map(drop),
+            Made::Encoded(encoded) => self.keep_encoded(asset, manifests, encoded).map(drop),
             Made::Failed(reason) => Err(LifecycleError::Io(reason)),
             Made::NoCodec | Made::NotAPicture | Made::GivenUp => Ok(()),
         };
@@ -305,10 +321,12 @@ impl Workspace {
         }
     }
 
-    /// Seal, sign and store `encoded` beside what `asset` has. Returns the role of each one kept.
+    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has. Returns the role of
+    /// each one kept.
     fn keep_encoded(
         &self,
         asset: &AssetState,
+        mut manifests: Vec<DerivativeManifest>,
         encoded: EncodedStill,
     ) -> Result<Vec<DerivativeRole>> {
         let asset_id = asset.asset_id;
@@ -333,7 +351,6 @@ impl Workspace {
             spent: asset.chain.spent_originals(AmkVersion(epoch)),
         };
         let dir = self.derivatives_dir(asset);
-        let mut manifests = stored_manifests(&dir, asset_id);
         let existing = ExistingDerivatives::of(&manifests);
         let made = self
             .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?
@@ -363,6 +380,13 @@ impl Workspace {
         tracing::debug!(%asset_id, ?roles, "derivatives: missing ones made");
         Ok(roles)
     }
+}
+
+/// The report of a photo whose bundle is there and cannot be read, so that nothing is written over it.
+fn left_alone(asset_id: Uuid, reason: &str) -> (Uuid, String) {
+    tracing::warn!(%asset_id, %reason, "derivatives: a photo is left as it is");
+    let reason = format!("its thumbnails and previews were left as they are, because {reason}");
+    (asset_id, reason)
 }
 
 fn write_error(path: &Path, error: &std::io::Error) -> LifecycleError {

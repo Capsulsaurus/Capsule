@@ -240,4 +240,4 @@ pub(crate) fn ahead<J: Sync, T: Send, R>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

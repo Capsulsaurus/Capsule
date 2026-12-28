@@ -7,6 +7,7 @@ use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::DerivativeFormat;
 
 use super::super::super::{Previews, SignedImportOptions};
+use super::super::ahead::tests::{Asked, Recorded};
 use super::super::tests::{jpeg, workspace};
 use super::super::without_codecs;
 use super::*;
@@ -41,6 +42,7 @@ fn run(ws: &Workspace) -> MissingDerivatives {
 fn held(ws: &Workspace, asset_id: Uuid) -> Vec<(DerivativeRole, String)> {
     let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
     stored_manifests(&dir, asset_id)
+        .unwrap()
         .into_iter()
         .map(|m| (m.core.role, m.core.format))
         .collect()
@@ -54,6 +56,7 @@ fn files(ws: &Workspace, asset_id: Uuid) -> BTreeMap<String, Vec<u8>> {
     };
     entries
         .flatten()
+        .filter(|e| e.path().is_file())
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             (name, fs::read(e.path()).unwrap())
@@ -133,7 +136,7 @@ fn an_import_leaves_the_preview_and_a_run_adds_it() {
 
     let dir = ws.derivatives_dir(&ws.assets[&id]);
     let mut heads = std::collections::HashMap::new();
-    for manifest in stored_manifests(&dir, id) {
+    for manifest in stored_manifests(&dir, id).unwrap() {
         let prior = heads.insert(manifest.core.role, manifest.link_hash());
         assert_eq!(manifest.core.prior_provenance_hash, prior);
         let outcome = verify_derivative(
@@ -203,6 +206,91 @@ fn a_stopped_run_goes_on_where_it_ended() {
     assert_eq!((rest.thumbnails, rest.previews), (1, 2));
     for id in ids {
         assert_eq!(held(&ws, id), both_tiers());
+    }
+}
+
+/// A bundle that is there and cannot be read may be a newer build's. Neither a run nor a first upload
+/// writes over it or the pictures it names, and the run says so. The other photos get theirs.
+#[test]
+fn a_bundle_that_cannot_be_read_is_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let mut add = |n: u32| {
+        let photo = jpeg(3200, 40 + n, None);
+        import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo)
+    };
+    let (newer, no_file, good) = (add(0), add(1), add(2));
+    let bundle = |id: Uuid| {
+        ws.derivatives_dir(&ws.assets[&id])
+            .join(format!("{}.derivatives.cbor", id.simple()))
+    };
+    // A role this build does not know, in a bundle that is whole otherwise.
+    let mut bytes = fs::read(bundle(newer)).unwrap();
+    let role = b"thumbnail";
+    let at = bytes.windows(role.len()).position(|w| w == role).unwrap();
+    bytes[at..at + role.len()].copy_from_slice(b"animation");
+    fs::write(bundle(newer), &bytes).unwrap();
+    // An error of the disk, as far as a test can make one: a folder does not read as a file.
+    fs::remove_file(bundle(no_file)).unwrap();
+    fs::create_dir(bundle(no_file)).unwrap();
+
+    let of_newer = || {
+        let mut files = files(&ws, newer);
+        files.retain(|name, _| name.starts_with(&newer.simple().to_string()));
+        files
+    };
+    let before = of_newer();
+    let report = run(&ws);
+    let failed: Vec<Uuid> = report.failed.iter().map(|(id, _)| *id).collect();
+    assert_eq!(failed, [newer, no_file]);
+    assert!(report.failed[0].1.contains("newer version"));
+    assert!(report.failed[1].1.contains("cannot be read"));
+    assert_eq!((report.made, report.elsewhere), (1, 0));
+    assert_eq!(held(&ws, good), both_tiers());
+
+    ws.upload_bundle(&newer).unwrap();
+    assert_eq!(of_newer(), before);
+    assert!(bundle(no_file).is_dir());
+}
+
+/// One that stops being readable while its photo is decoded is found again before it is written.
+#[test]
+fn a_bundle_that_turns_unreadable_during_a_run_is_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let bundle = ws
+        .derivatives_dir(&ws.assets[&id])
+        .join(format!("{}.derivatives.cbor", id.simple()));
+    let report = ws
+        .make_missing_derivatives(&CancellationToken::new(), |event| {
+            if event == MissingEvent::Found(1) {
+                fs::write(&bundle, b"?").unwrap();
+            }
+        })
+        .unwrap();
+    assert_eq!((report.made, report.failed.len()), (0, 1));
+    assert_eq!(fs::read(&bundle).unwrap(), b"?");
+}
+
+/// A job takes memory for the file and then for decoding it, and stops where it gets none. Its share
+/// is given back when it is over.
+#[test]
+fn a_job_takes_memory_for_the_file_and_the_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let photo = jpeg(640, 48, None);
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &photo);
+    let job = ws.job(&ws.assets[&id], missing_from(&[]));
+    let asked = [Asked::Take(photo.len() as u64), Asked::Take(640 * 48 * 16)];
+
+    let plenty = Recorded::default();
+    assert!(matches!(job.work(&plenty), Made::Encoded(_)));
+    assert_eq!(plenty.asked(), asked);
+    for granted in 0..asked.len() {
+        let short = Recorded::granting(granted);
+        assert!(matches!(job.work(&short), Made::GivenUp));
+        assert_eq!(short.asked(), asked[..=granted]);
     }
 }
 

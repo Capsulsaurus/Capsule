@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::*;
@@ -6,6 +7,47 @@ const PLENTY: Limits = Limits {
     threads: 4,
     memory: u64::MAX,
 };
+
+/// What a job asked of its [`Allowance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Take(u64),
+    GiveBack(u64),
+}
+
+/// An [`Allowance`] that writes down what is asked of it, and refuses from a given share on.
+#[derive(Default)]
+pub(crate) struct Recorded {
+    asked: RefCell<Vec<Asked>>,
+    granted: Option<usize>,
+}
+
+impl Recorded {
+    /// One that is over after `granted` shares.
+    pub(crate) fn granting(granted: usize) -> Self {
+        Self {
+            granted: Some(granted),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn asked(&self) -> Vec<Asked> {
+        self.asked.borrow().clone()
+    }
+}
+
+impl Allowance for Recorded {
+    fn take(&self, bytes: u64) -> bool {
+        let mut asked = self.asked.borrow_mut();
+        let taken = asked.iter().filter(|a| matches!(a, Asked::Take(_))).count();
+        asked.push(Asked::Take(bytes));
+        self.granted.is_none_or(|granted| taken < granted)
+    }
+
+    fn give_back(&self, bytes: u64) {
+        self.asked.borrow_mut().push(Asked::GiveBack(bytes));
+    }
+}
 
 #[test]
 fn results_come_in_the_order_of_the_jobs() {
