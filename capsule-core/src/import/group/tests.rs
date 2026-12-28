@@ -290,11 +290,37 @@ fn a_file_beside_no_photo_of_its_name_is_on_its_own() {
 #[test]
 fn a_picture_is_never_a_sidecar() {
     let files = paths(&["/p/IMG.jpg", "/p/IMG.psd", "/p/IMG.IIQ", "/p/IMG.webm"]);
+    let more = paths(&["/p/IMG.qt", "/p/IMG.MPO", "/p/IMG.lrv"]);
+    let files = [files, more].concat();
     let candidates = group_by_stem(&files);
-    assert_eq!(candidates.len(), 4);
+    assert_eq!(candidates.len(), 7);
     assert!(
         candidates
             .iter()
             .all(|c| c.members[0].1 == MemberRole::Primary)
+    );
+}
+
+/// `name.ext.N.suffix`, which an export writes when the other names are taken, is of `name.ext`. A
+/// photo the whole name fits goes before it, and a number alone names nothing.
+#[test]
+fn a_numbered_file_goes_with_the_photo_before_the_number() {
+    let pair = [
+        "/p/a.jpeg",
+        "/p/a.arw",
+        "/p/a.jpeg.2.xmp",
+        "/p/A.ARW.10.xmp",
+    ];
+    assert_eq!(
+        attached(&pair),
+        [on("A.ARW.10.xmp", "a.arw"), on("a.jpeg.2.xmp", "a.jpeg")]
+    );
+    let whole = ["/p/a.arw", "/p/a.arw.2.jpg", "/p/a.arw.2.xmp"];
+    assert_eq!(attached(&whole), [on("a.arw.2.xmp", "a.arw.2.jpg")]);
+    let alone = ["/p/a.arw", "/p/a.2.xmp", "/p/a.arw.x2.xmp"];
+    let unattached = |name: &str| (name.to_owned(), None);
+    assert_eq!(
+        attached(&alone),
+        [unattached("a.2.xmp"), unattached("a.arw.x2.xmp")]
     );
 }

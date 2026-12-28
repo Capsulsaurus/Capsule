@@ -25,7 +25,11 @@ const OTHER_MEDIA_EXTS: &[&str] = &[
     "gif", "webp", "jxl", "bmp", "psd", "psb", "jp2", "j2k", "jxr", "svg", "tga", "exr", "hdr",
     "jpe", "jfif", "hif", "avifs", "ppm", "pgm", "pnm", "pfm", "xcf", "ico", "crw", "iiq", "sr2",
     "srf", "kdc", "gpr", "fff", "cap", "bay", "webm", "3gp", "3g2", "wmv", "flv", "mpg", "mpeg",
-    "m2v", "mxf", "insv", "insp", "vob", "ogv", "mod", "tod", "ts",
+    "m2v", "mxf", "insv", "insp", "vob", "ogv", "mod", "tod", "ts", "qt", "mpo", "lrv", "lrf",
+    "360", "m2t", "m1v", "mpe", "f4v", "asf", "rm", "rmvb", "divx", "dv", "ogm", "y4m", "ivf",
+    "h264", "h265", "264", "265", "hevc", "mjpg", "mjpeg", "r3d", "braw", "ari", "heics", "heifs",
+    "avci", "jpf", "jpx", "jpm", "j2c", "jpc", "jxs", "wdp", "hdp", "dib", "apng", "pbm", "pam",
+    "pcx", "raw", "rwz", "dcs", "drf", "k25", "mdc", "eip",
 ];
 
 pub(crate) fn is_raw(ext: &str) -> bool {
@@ -50,11 +54,20 @@ pub fn may_be_sidecar(path: &Path) -> bool {
     })
 }
 
+/// `name.ext` of `name.ext.N`, where `N` is a number.
+fn without_number(named: &str) -> Option<&str> {
+    let (name, number) = named.rsplit_once('.')?;
+    let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    is_number.then_some(name)
+}
+
 /// How the file `sidecar` names the photo `photo`, the best way first; `None` when it does not.
 ///
 /// 1. `name.ext.suffix` names `name.ext` and no other file.
 /// 2. `name.suffix` names a photo of that stem: the RAW, since that is what an editor writes such a
 ///    file for, else a still, else a video.
+/// 3. `name.ext.N.suffix`, with a number `N`, names `name.ext`. An export writes it where the names
+///    above are those of another file.
 ///
 /// Within each, a name in the same case goes before one that differs in case only.
 fn names(sidecar: &Path, photo: &Path) -> Option<(u8, bool)> {
@@ -63,7 +76,7 @@ fn names(sidecar: &Path, photo: &Path) -> Option<(u8, bool)> {
     }
     let text = |part: Option<&std::ffi::OsStr>| part.map(|p| p.to_string_lossy().into_owned());
     let named = text(sidecar.file_stem())?;
-    let ranked = |rank: u8, name: String| {
+    let same = |rank: u8, name: &str, named: &str| {
         (name.to_lowercase() == named.to_lowercase()).then_some((rank, name != named))
     };
     let ext = text(photo.extension()).unwrap_or_default();
@@ -72,7 +85,10 @@ fn names(sidecar: &Path, photo: &Path) -> Option<(u8, bool)> {
         () if is_video(&ext) => 3,
         () => 2,
     };
-    ranked(0, text(photo.file_name())?).or_else(|| ranked(by_stem, text(photo.file_stem())?))
+    let whole = text(photo.file_name())?;
+    same(0, &whole, &named)
+        .or_else(|| same(by_stem, &text(photo.file_stem())?, &named))
+        .or_else(|| same(4, &whole, without_number(&named)?))
 }
 
 /// The one of `photos` that the file `sidecar` is a sidecar of, by its name (see `names`). Of
@@ -113,8 +129,14 @@ pub fn attach_sidecars(candidates: &mut Vec<ImportCandidate>, mut files: Vec<Pat
     }
     for file in files {
         let called = file.file_stem().unwrap_or_default().to_string_lossy();
-        let key = (file.parent().map(PathBuf::from), called.to_lowercase());
-        let beside = by_name.get(&key).map_or(&[][..], Vec::as_slice);
+        let beside: Vec<&(PathBuf, usize)> = [Some(&*called), without_number(&called)]
+            .into_iter()
+            .flatten()
+            .filter_map(|name| {
+                by_name.get(&(file.parent().map(PathBuf::from), name.to_lowercase()))
+            })
+            .flatten()
+            .collect();
         let photo = photo_of_sidecar(&file, beside.iter().map(|(path, _)| path));
         let index = photo.and_then(|photo| {
             let found = beside.iter().find(|(path, _)| path == photo);
