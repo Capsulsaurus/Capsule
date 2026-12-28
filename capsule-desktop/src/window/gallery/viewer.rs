@@ -176,9 +176,15 @@ impl Viewer {
         self.stack.set_visible_child_name(WAITING);
     }
 
-    /// Say why there is no picture.
+    /// Say why there is no picture, once, and take away what zooms one.
     pub(super) fn refuse(&self, reason: &str) {
         self.wait();
+        self.say(None);
+        for (button, ask) in &self.buttons {
+            if !matches!(ask, Ask::Step(_)) {
+                button.set_sensitive(false);
+            }
+        }
         // A description is markup.
         let reason = glib::markup_escape_text(reason);
         self.refusal.set_description(Some(&reason));

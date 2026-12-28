@@ -720,9 +720,10 @@ impl Gallery {
             }
             (Err(reason), Size::Actual) => {
                 // What was there before is shown again, and why it cannot be larger.
+                // Without any picture the page itself says why, and takes this away.
                 viewer.zoom.set(Zoom::Fit);
-                self.show_current(viewer);
                 viewer.say(Some(&self.strings.unreadable(reason)));
+                self.show_current(viewer);
             }
             (Err(reason), _) => {
                 let reason = self.strings.unreadable(reason);

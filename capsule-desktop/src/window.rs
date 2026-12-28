@@ -1,8 +1,8 @@
 //! The app's window: choose a folder, give the passphrase, see the library, and link it to a server.
 //!
-//! A window shows one library, and its photos are drawn by [`gallery`]. The passphrase is hardened and the disk is read on a thread of the
-//! pool, so the window answers while a library opens. The window owns the open library, and lets it
-//! go when it is closed.
+//! A window shows one library, and its photos are drawn by `gallery`. The passphrase is hardened and
+//! the disk is read on a thread of the pool, so the window answers while a library opens. The window
+//! owns the open library, and lets it go when it is closed.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -531,8 +531,16 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
     // A video says why it is not shown, and the way on and back is open.
     app.press_icon("app.viewer.next_photo");
     app.wait_for(&app.strings.position(2, 3));
-    app.wait_for(&app.strings.unreadable(&Unreadable::Video));
+    let reason = app.strings.unreadable(&Unreadable::Video);
+    app.wait_for(&reason);
     assert!(!app.icon("app.viewer.next_photo").is_sensitive());
+    // There is nothing to zoom, and asking for it tells the reason once and not twice.
+    assert!(!app.icon("app.viewer.zoom_in").is_sensitive());
+    app.key(Key::_1);
+    app.wait_until("the reason, once", || {
+        let told = app.texts().iter().filter(|text| **text == reason).count();
+        told == 1 && !app.icon("app.viewer.zoom_in").is_sensitive()
+    });
     app.key(Key::Left);
     app.wait_for_picture(1536, 768);
 
