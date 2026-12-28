@@ -779,6 +779,42 @@ fn a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first() {
     assert_eq!(lines, ["duplicate", "imported"]);
 }
 
+/// An editor's file is on its photo in `capsule show --json`, in either direction, and goes to the
+/// trash with it.
+#[test]
+fn an_editors_file_is_shown_on_its_photo_and_follows_it() {
+    let fx = fixture();
+    let photo = std::fs::read_dir(&fx.source).unwrap().next().unwrap();
+    let mut name = photo.unwrap().path().into_os_string();
+    name.push(".dop");
+    let file = PathBuf::from(name);
+    std::fs::write(&file, b"settings").unwrap();
+    let json = |args: &[&str]| -> serde_json::Value {
+        let rest = [
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&[args, &rest].concat(), true)).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    assert_eq!(report["imported"], 2);
+    let dop = asset_of(&report, &file).to_string();
+    let shown = json(&["show", &dop]);
+    let photo = shown["attached_to"].as_str().expect("its photo").to_owned();
+    assert_eq!(
+        json(&["show", &photo])["attached_files"],
+        serde_json::json!([{
+            "asset_id": dop,
+            "original_filename": file.file_name().unwrap().to_str(),
+            "current": true,
+        }])
+    );
+    json(&["stack", "trash", "--asset", &photo]);
+    assert_eq!(json(&["show", &dop])["in_trash"], true);
+}
+
 /// The number `report` has under `name`.
 fn count(report: &serde_json::Value, name: &str) -> u64 {
     let value = &report[name];
@@ -1169,8 +1205,8 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
     assert_eq!(written(&new), expected);
 }
 
-/// Two photos whose XMP sidecars are the same bytes are two stacks of three, and are again after an
-/// export and an import: neither goes behind the other, and neither loses its sidecar.
+/// Two photos whose XMP sidecars are the same bytes are two stacks with a sidecar each, and are again
+/// after an export and an import: neither goes behind the other, and neither loses its sidecar.
 #[test]
 fn two_exported_stacks_with_equal_sidecars_stay_two() {
     let old = fixture();
@@ -1189,14 +1225,16 @@ fn two_exported_stacks_with_equal_sidecars_stay_two() {
         let report = serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
         assert_eq!(count(&report, "imported"), 7, "{report}");
     };
-    // The files of each stack, the one that stands for it first.
+    // The files of each stack and those attached to them, the one that stands for it first.
     let stacks = |fx: &Fixture| {
         let ws = reopened(fx);
         let mut stacks: BTreeMap<Uuid, Vec<(bool, String)>> = BTreeMap::new();
         for id in ws.asset_ids() {
             let sidecar = &ws.asset(&id).expect("an asset").sidecar;
-            if let Some(of) = sidecar.stack_membership.get().and_then(Option::as_ref) {
-                let behind = of.role != StackRole::Primary;
+            let photo = ws.photo_of(&id);
+            let shown = &ws.asset(&photo.unwrap_or(id)).expect("an asset").sidecar;
+            if let Some(of) = shown.stack_membership.get().and_then(Option::as_ref) {
+                let behind = photo.is_some() || of.role != StackRole::Primary;
                 let member = (behind, sidecar.hash.to_string());
                 stacks.entry(of.stack_id).or_default().push(member);
             }
