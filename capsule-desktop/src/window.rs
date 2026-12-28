@@ -1,10 +1,11 @@
 //! The app's window: choose a folder, give the passphrase, see the library, and link it to a server.
 //!
-//! A window shows one library. The passphrase is hardened and the disk is read on a thread of the
-//! pool, so the window answers while a library opens. The window owns the open library, and lets it
-//! go when it is closed.
+//! A window shows one library, and its photos are drawn by `gallery`. The passphrase is hardened and
+//! the disk is read on a thread of the pool, so the window answers while a library opens. The window
+//! owns the open library, and lets it go when it is closed.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use capsule_i18n::Value;
 use gtk4::prelude::*;
@@ -14,6 +15,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use zeroize::Zeroizing;
 
+use self::gallery::Gallery;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
 use crate::strings::Strings;
@@ -26,11 +28,14 @@ const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
 
+mod gallery;
 mod link;
 
 mod imp {
     use std::cell::{OnceCell, RefCell};
     use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     use adw::subclass::prelude::*;
     use capsule_app::session::Session;
@@ -48,7 +53,10 @@ mod imp {
         pub(super) notice: OnceCell<gtk::Label>,
         /// What the passphrase page holds, while it is shown.
         pub(super) form: RefCell<Option<super::Form>>,
-        pub(super) session: RefCell<Option<Session>>,
+        /// The open library. The gallery's reader has the other handle, until it lets go.
+        pub(super) session: RefCell<Option<Arc<Session>>>,
+        /// Shows its photos.
+        pub(super) gallery: RefCell<Option<Rc<super::gallery::Gallery>>>,
         /// Where the open library is.
         pub(super) path: RefCell<PathBuf>,
         /// Links it to a server. `None` where the system has no place to note how far that got.
@@ -75,8 +83,9 @@ mod imp {
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
-            // Waits until what was asked of the library is on disk, and for no server.
+            // Waits until what was asked of the library is on disk, for no server and no picture.
             drop(self.hold.take());
+            self.obj().let_gallery_go();
             drop(self.session.take());
             tracing::debug!("window closed");
             self.parent_close_request()
@@ -101,8 +110,8 @@ impl Window {
     pub fn new(strings: Strings) -> Self {
         let window: Self = glib::Object::builder()
             .property("title", NAME)
-            .property("default-width", 800)
-            .property("default-height", 600)
+            .property("default-width", 1100)
+            .property("default-height", 720)
             .build();
         let pages = &window.imp().pages;
         window.imp().strings.get_or_init(|| strings);
@@ -113,9 +122,13 @@ impl Window {
         pages.connect_popped(glib::clone!(
             #[weak]
             window,
-            move |_, _| {
+            move |_, page| {
                 window.imp().form.take();
                 window.forget_link_pages();
+                let gallery = window.imp().gallery.borrow().clone();
+                if let Some(gallery) = gallery {
+                    gallery.left(page);
+                }
             }
         ));
         adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(pages));
@@ -327,8 +340,8 @@ impl Window {
                 let (path, asked) = (form.path.clone(), form.step);
                 let entered = off_thread(move || library::enter(&path, asked, &passphrase)).await;
                 form.set_working(false);
-                match entered {
-                    Ok(opened) => window.show_library(opened),
+                match entered.and_then(|opened| window.show_library(opened)) {
+                    Ok(()) => {}
                     Err(refusal) => {
                         show_notice(&form.notice, Some(&window.strings().refusal(&refusal)));
                         form.first.grab_focus();
@@ -338,17 +351,9 @@ impl Window {
         ));
     }
 
-    fn show_library(&self, opened: Opened) {
+    fn show_library(&self, opened: Opened) -> Result<(), Refusal> {
         let strings = self.strings();
         let name = library::name_of(&opened.path);
-        self.imp().path.replace(opened.path);
-        let photos = i64::try_from(opened.photos).unwrap_or(i64::MAX);
-        let count = strings.with(
-            "app.open_library.photo_count",
-            &[("count", Value::Int(photos))],
-        );
-        self.imp().session.replace(Some(opened.session));
-        self.imp().form.take();
 
         let close = pill(&strings.get("app.open_library.close"));
         close.connect_clicked(glib::clone!(
@@ -365,21 +370,32 @@ impl Window {
         link.unparent();
         body.append(link);
         body.append(&close);
-        let status = adw::StatusPage::builder()
-            .title(&name)
-            .description(&count)
-            .child(&body)
-            .build();
+        let session = Arc::new(opened.session);
+        let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
+        let page = adw::NavigationPage::new(&gallery.view, &name);
+        page.set_tag(Some(LIBRARY));
+
+        self.imp().path.replace(opened.path);
+        self.imp().session.replace(Some(session));
+        self.imp().gallery.replace(Some(gallery));
+        self.imp().form.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
-        self.imp()
-            .pages
-            .replace(&[page(Some(LIBRARY), &name, &status)]);
+        self.imp().pages.replace(&[page]);
         self.show_link_status();
+        Ok(())
+    }
+
+    /// Read no more pictures, so that the session is the library's only owner.
+    fn let_gallery_go(&self) {
+        if let Some(gallery) = self.imp().gallery.take() {
+            gallery.let_go();
+        }
     }
 
     /// Let the library go, and show the first page once it is free to be opened again.
     fn close_library(&self) {
         drop(self.imp().hold.take());
+        self.let_gallery_go();
         let session = self.imp().session.take();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]

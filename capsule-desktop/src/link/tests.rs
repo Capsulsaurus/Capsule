@@ -167,7 +167,7 @@ async fn a_library_with_photos_is_linked_after_a_stop_half_way() {
     close(opened).await;
 
     let opened = set.open("Photos").await;
-    assert_eq!(opened.photos, 1);
+    assert_eq!(opened.shelves.len(), 1);
     assert_eq!(set.status(&opened).await, unfinished);
     let refused = set.resume(&opened, "not the password").await.unwrap_err();
     assert_eq!(refused, Refusal::WrongPassword);

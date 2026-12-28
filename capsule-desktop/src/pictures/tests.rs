@@ -1,0 +1,282 @@
+//! What is read first, what is kept, and why there is no picture.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use capsule_core::media::RawshiftDecoder;
+use tempfile::TempDir;
+
+use super::*;
+use crate::library::{self, Opened, Step};
+
+fn key(photo: u128) -> Key {
+    let photo = Uuid::from_u128(photo);
+    let size = Size::Tile;
+    Key { photo, size }
+}
+
+fn picture(bytes: usize) -> PreviewImage {
+    PreviewImage {
+        width: 1,
+        height: 1,
+        rgba: vec![0; bytes].into(),
+    }
+}
+
+#[test]
+fn a_small_photo_is_whole_and_a_thumbnail_that_stands_for_a_large_one_is_not() {
+    let is_whole = |size: Size, width, height| {
+        let rgba = Vec::new().into();
+        size.is_whole(&PreviewImage {
+            width,
+            height,
+            rgba,
+        })
+    };
+    let screen = Size::Screen(1536);
+    assert!(is_whole(screen, 300, 150));
+    assert!(is_whole(screen, 100, 200));
+    assert!(!is_whole(screen, 1536, 768));
+    assert!(!is_whole(screen, 256, 128));
+    assert!(!is_whole(screen, 128, 256));
+    assert!(is_whole(Size::Tile, 100, 50));
+    assert!(!is_whole(Size::Tile, 256, 128));
+}
+
+/// Pictures of ten bytes whose reading waits for a word, so that a test decides what is waiting.
+struct Bench {
+    pictures: Pictures,
+    /// The keys, as their reading starts.
+    started: Receiver<Key>,
+    /// One word lets one reading end.
+    go: Sender<()>,
+    ready: Receiver<Key>,
+}
+
+const SOON: Duration = Duration::from_secs(30);
+
+impl Bench {
+    fn new(limit: usize) -> Self {
+        let (starts, started) = channel();
+        let (go, gate) = channel::<()>();
+        let (done, ready) = channel();
+        let gate = Mutex::new(gate);
+        let pictures = Pictures::start(
+            limit,
+            move |key| {
+                starts.send(key).unwrap();
+                let _ = lock(&gate).recv();
+                Ok(picture(10))
+            },
+            move |key, _| {
+                let _ = done.send(key);
+            },
+        );
+        let pictures = pictures.unwrap();
+        Self {
+            pictures,
+            started,
+            go,
+            ready,
+        }
+    }
+
+    fn next(&self) -> u128 {
+        let key = self.started.recv_timeout(SOON).expect("one is read");
+        key.photo.as_u128()
+    }
+
+    /// Let `count` readings end.
+    fn end(&self, count: usize) {
+        for _ in 0..count {
+            self.go.send(()).unwrap();
+            self.ready.recv_timeout(SOON).expect("one is ready");
+        }
+    }
+
+    /// Let one reading end, and tell which key is read after it.
+    fn then(&self) -> u128 {
+        self.end(1);
+        self.next()
+    }
+}
+
+#[test]
+fn the_single_view_comes_first_then_the_cells_on_the_screen_then_what_is_ahead() {
+    let bench = Bench::new(1000);
+    // Every reader is busy.
+    let mut busy: Vec<u128> = Vec::new();
+    for at in 1..=READERS as u128 {
+        bench.pictures.want(key(at));
+        busy.push(bench.next());
+    }
+    assert_eq!(busy, [1, 2, 3]);
+    for at in [10, 11, 12, 13] {
+        bench.pictures.want(key(at));
+    }
+    // Asked for twice is read once, and a cell that left the screen is not read at all.
+    bench.pictures.want(key(10));
+    bench.pictures.want(key(1));
+    bench.pictures.forget(key(11));
+    bench.pictures.look_at(Some(key(19)), [key(18)]);
+    bench.pictures.look_at(Some(key(20)), [key(10), key(21)]);
+    assert_eq!([(); 4].map(|()| bench.then()), [20, 10, 12, 13]);
+    // One reader is kept free of what is only ahead.
+    bench.end(2);
+    assert_eq!(bench.next(), 21);
+}
+
+#[test]
+fn what_is_ahead_never_takes_the_last_reader() {
+    let bench = Bench::new(1000);
+    let ahead = [key(1), key(2), key(3), key(4)];
+    bench.pictures.look_at(None, ahead);
+    // Two readers take them in order, and may tell so in either order.
+    let mut first = [bench.next(), bench.next()];
+    first.sort_unstable();
+    assert_eq!(first, [1, 2]);
+    // So a key press is answered at once.
+    bench.pictures.look_at(Some(key(5)), ahead);
+    assert_eq!(bench.next(), 5);
+    bench.end(2);
+    assert_eq!(bench.next(), 3);
+}
+
+#[test]
+fn a_picture_that_was_read_is_there_without_another_reading() {
+    let bench = Bench::new(1000);
+    assert!(bench.pictures.get(key(1)).is_none());
+    bench.pictures.want(key(1));
+    bench.next();
+    bench.end(1);
+    assert_eq!(bench.pictures.get(key(1)), Some(Ok(picture(10))));
+    bench.pictures.want(key(1));
+    bench.pictures.look_at(Some(key(1)), [key(1)]);
+    bench.pictures.want(key(2));
+    assert_eq!(bench.next(), 2, "the first is not read again");
+}
+
+#[test]
+fn the_cache_lets_go_of_the_longest_unused_and_never_exceeds_its_limit() {
+    let mut cache = Cache {
+        limit: 100,
+        ..Cache::default()
+    };
+    for at in 0..10 {
+        cache.keep(key(at), Ok(picture(10)));
+    }
+    assert!(cache.get(key(0)).is_some());
+    cache.keep(key(10), Ok(picture(15)));
+    let gone: Vec<u128> = (0..=10)
+        .filter(|at| cache.get(key(*at)).is_none())
+        .collect();
+    assert_eq!((gone, cache.bytes), (vec![1, 2], 95));
+
+    // The same one again is counted once, and a too large one changes nothing.
+    cache.keep(key(10), Ok(picture(20)));
+    assert_eq!(cache.bytes, 100);
+    cache.keep(key(11), Ok(picture(101)));
+    assert!(cache.get(key(11)).is_none() && cache.kept.len() == 9);
+
+    // Refusals count too, or a library full of them would have no limit.
+    let mut cache = Cache {
+        limit: 100 * REFUSAL_COST,
+        ..Cache::default()
+    };
+    for at in 0..300_000 {
+        cache.keep(key(at), Err(Unreadable::Video));
+        assert!(cache.bytes <= cache.limit);
+    }
+    assert_eq!(cache.kept.len(), 100);
+}
+
+#[test]
+fn a_window_gets_no_more_pixels_than_the_next_of_a_few_sizes() {
+    for (pixels, edge) in [
+        (0, 1536),
+        (1536, 1536),
+        (1537, 2304),
+        (2560, 3072),
+        (3840, 3072),
+    ] {
+        assert_eq!(edge_for(pixels), Size::Screen(edge));
+    }
+}
+
+/// A library with the files at `files`, and their ids.
+fn with(scratch: &Path, files: Vec<PathBuf>) -> (Opened, Vec<Uuid>) {
+    let opened = library::enter(&scratch.join("Photos"), Step::Create, "correct horse").unwrap();
+    let (answer, ids) = channel();
+    let import = move |ws: &mut capsule_library::lifecycle::Workspace| {
+        let album = ws.default_album_id();
+        let ids = files.iter().map(|file| ws.import_asset(album, file));
+        answer.send(ids.map(Result::unwrap).collect()).unwrap();
+    };
+    opened.session.run(import).unwrap();
+    (opened, ids.recv().unwrap())
+}
+
+/// A picture of `width` by `height` with a colour that changes from left to right.
+fn photo(path: &Path, width: u32, height: u32) {
+    let shade = |x: u32, _| image::Rgb([u8::try_from(x * 255 / width).unwrap(), 80, 160]);
+    let image = image::RgbImage::from_fn(width, height, shade);
+    image.save(path).unwrap();
+}
+
+#[test]
+fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
+    let scratch = TempDir::new().unwrap();
+    let file = |name: &str| scratch.path().join(name);
+    photo(&file("wide.png"), 2000, 1000);
+    std::fs::write(file("clip.mov"), "a video").unwrap();
+    std::fs::write(file("phone.heic"), "a phone's photo").unwrap();
+    std::fs::write(file("canon.cr3"), "a camera's photo").unwrap();
+    std::fs::write(file("torn.jpg"), b"\xFF\xD8\xFF torn").unwrap();
+    let names = [
+        "wide.png",
+        "clip.mov",
+        "phone.heic",
+        "canon.cr3",
+        "torn.jpg",
+    ];
+    let (opened, ids) = with(scratch.path(), names.map(file).to_vec());
+    let session = Arc::new(opened.session);
+    let reader = Reader::new(Arc::clone(&session), RawshiftDecoder);
+    let read = |photo: Uuid, size| reader.read(Key { photo, size });
+
+    for (size, width) in [
+        (Size::Tile, 256),
+        (Size::Screen(1536), 1536),
+        (Size::Actual, 2000),
+    ] {
+        let picture = read(ids[0], size).unwrap();
+        assert_eq!((picture.width, picture.height), (width, width / 2));
+    }
+    for size in [Size::Tile, Size::Screen(1536), Size::Actual] {
+        assert_eq!(read(ids[1], size), Err(Unreadable::Video));
+        let format = |name: &str| Err(Unreadable::Format(name.to_owned()));
+        assert_eq!(read(ids[2], size), format("HEIC"));
+        assert_eq!(read(ids[3], size), format("CR3"));
+        assert!(matches!(read(ids[4], size), Err(Unreadable::Other(_))));
+        assert!(matches!(read(Uuid::nil(), size), Err(Unreadable::Other(_))));
+    }
+
+    // The stored tiers stand in for an original that is gone, but never as its pixels.
+    let (answer, original) = channel();
+    let id = ids[0];
+    session
+        .run(move |ws| answer.send(ws.original_path(&id).unwrap()).unwrap())
+        .unwrap();
+    std::fs::remove_file(original.recv().unwrap()).unwrap();
+    assert_eq!(read(id, Size::Tile).unwrap().width, 256);
+    assert_eq!(read(id, Size::Actual), Err(Unreadable::NotHere));
+
+    // Nothing is read once the library is let go, and nobody else holds it then.
+    reader.let_go();
+    assert!(matches!(
+        reader.read(key(1)),
+        Err(Unreadable::Other(reason)) if reason.contains("closed")
+    ));
+    assert!(Arc::into_inner(session).is_some());
+}

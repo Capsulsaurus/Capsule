@@ -23,7 +23,10 @@ fn a_library_is_made_let_go_and_unlocked() {
     assert_eq!(next_step(&path, Intent::Create), Ok(Step::Create));
 
     let opened = enter(&path, Step::Create, PASSPHRASE).unwrap();
-    assert_eq!((opened.path.as_path(), opened.photos), (path.as_path(), 0));
+    assert_eq!(
+        (opened.path.as_path(), opened.shelves.len()),
+        (path.as_path(), 0)
+    );
     opened.session.close();
 
     // Also for someone who came to make one: it is never made over.

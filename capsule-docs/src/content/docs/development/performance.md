@@ -108,11 +108,28 @@ The app build's 3,072 pixel preview, encoded as AVIF in pure Rust from a decoded
 under a load of about 30: the thumbnail alone took a median of 43 ms, and both tiers 3.2 s, in five runs each. The
 preview is therefore most of what an app import costs, and a phone will be slower. It has not been measured on one.
 
+The Linux app, from the key press to the next photo in its single view. Twenty-four noisy JPEGs of 24 megapixels, gone
+through once for each pause, 23 steps each, in a window of 1920 by 1080. A release build on the same machine, at a load
+between 1 and 6. A pause is the time between a photo that is shown and the next key press.
+
+| Library, and the pause at each photo | p50    | p95    | Slowest | Peak memory |
+| ------------------------------------ | ------ | ------ | ------- | ----------- |
+| With previews, 250 ms or 1 s         | 0.1 ms | 0.1 ms | 0.1 ms  | 563 MB      |
+| With previews, none                  | 11 ms  | 132 ms | 134 ms  | 688 MB      |
+| Without previews, 250 ms or 1 s      | 0.1 ms | 0.1 ms | 0.2 ms  | 913 MB      |
+| Without previews, none               | 43 ms  | 302 ms | 312 ms  | 1,076 MB    |
+
+With a pause, the photo was decoded before the key was pressed. The time ends when the picture is handed to GTK: the test
+has a display without a graphics card, so what a real screen adds is not measured. The runs share one process, whose
+memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
+alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
+
 ## Validation
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
-`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers'.
+`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
+`capsule-desktop/tests/pace.rs` the Linux app's.
 
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing
 enforces :rule[M8] today.
