@@ -609,7 +609,7 @@ const STEP_FINGERPRINTS: &[&str] = &[
     // v11 -> v12  v11_to_v12_embedding_generations
     "aaafe0fc31bb78f0a783d4dc41504008d0bf1063ff72061379a057bb6f7ac794",
     // v12 -> v13  v12_to_v13_attached_files
-    "5e68c2e48177501b29d33e078d30dcc7c31a6643b837fbcc17ba3fca3bd25241",
+    "6c53cc0e47bf40334d954125df1adcc1ecabd575ffae67c5de00540be27bb350",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────
