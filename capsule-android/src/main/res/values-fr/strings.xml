@@ -698,6 +698,7 @@
     <string name="app_open_library_passphrase_field">Phrase secrète</string>
     <string name="app_open_library_passphrase_repeat">Répéter la phrase secrète</string>
     <string name="app_open_library_refused_in_use">Un autre programme utilise cette photothèque (processus %1$s sur %2$s). Fermez-la dans ce programme, puis réessayez.</string>
+    <string name="app_open_library_refused_in_use_here">Cette photothèque est déjà ouverte dans une autre fenêtre de Capsule. Utilisez cette fenêtre, ou fermez-la et réessayez.</string>
     <string name="app_open_library_refused_keys_missing">Le fichier qui contient les clés de cette photothèque (.library/account.cbor) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez.</string>
     <string name="app_open_library_refused_network">Ce dossier se trouve sur un lecteur réseau (%s). Créez la photothèque sur un disque de cet ordinateur. Vous pourrez quand même importer des photos depuis le lecteur réseau.</string>
     <string name="app_open_library_refused_newer">Une version plus récente de Capsule a modifié cette photothèque. Mettez Capsule à jour pour l\'ouvrir.</string>

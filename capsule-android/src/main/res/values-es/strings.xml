@@ -698,6 +698,7 @@
     <string name="app_open_library_passphrase_field">Frase de contraseña</string>
     <string name="app_open_library_passphrase_repeat">Repetir la frase de contraseña</string>
     <string name="app_open_library_refused_in_use">Otro programa tiene abierta esta fototeca (proceso %1$s en %2$s). Ciérrala allí e inténtalo de nuevo.</string>
+    <string name="app_open_library_refused_in_use_here">Esta fototeca ya está abierta en otra ventana de Capsule. Usa esa ventana, o ciérrala e inténtalo de nuevo.</string>
     <string name="app_open_library_refused_keys_missing">Falta el archivo que contiene las claves de esta fototeca (.library/account.cbor). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.</string>
     <string name="app_open_library_refused_network">Esta carpeta está en una unidad de red (%s). Crea la fototeca en un disco de este ordenador. Aun así, puedes importar fotos desde la unidad de red.</string>
     <string name="app_open_library_refused_newer">Una versión más reciente de Capsule modificó esta fototeca. Actualiza Capsule para abrirla.</string>

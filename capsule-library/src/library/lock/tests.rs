@@ -24,6 +24,28 @@ fn test_double_acquire_fails() {
     LibraryLock::try_acquire(tmp.path()).expect("released on drop");
 }
 
+#[test]
+fn a_lock_is_this_process_s_own_by_its_number_and_its_computer() {
+    let tmp = library_dir();
+    let _held = LibraryLock::try_acquire(tmp.path()).unwrap();
+    let refused = LibraryLock::try_acquire(tmp.path()).unwrap_err();
+    assert!(refused.is_locked_by_this_process(), "{refused:?}");
+
+    let own = std::process::id();
+    for (pid, hostname) in [
+        (own + 1, current_hostname()),
+        (own, format!("not-{}", current_hostname())),
+    ] {
+        let other = LibraryError::Locked {
+            pid,
+            hostname,
+            locked_at: 0,
+        };
+        assert!(!other.is_locked_by_this_process(), "{other:?}");
+    }
+    assert!(!LibraryError::DirectoryNotEmpty.is_locked_by_this_process());
+}
+
 /// **The race.** An opener that finds the lock file empty, because its holder has created it and
 /// not yet written it, must be refused; it must not take the file for a corrupt leftover.
 #[test]

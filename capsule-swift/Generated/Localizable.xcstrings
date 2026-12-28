@@ -58419,6 +58419,88 @@
         }
       }
     },
+    "app.open_library.refused.in_use_here": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذه المكتبة مفتوحة بالفعل في نافذة أخرى من Capsule. استخدم تلك النافذة، أو أغلقها ثم حاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Mediathek ist bereits in einem anderen Capsule-Fenster geöffnet. Verwende dieses Fenster oder schließe es und versuche es dann erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This library is already open in another Capsule window. Use that window, or close it and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta fototeca ya está abierta en otra ventana de Capsule. Usa esa ventana, o ciérrala e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette photothèque est déjà ouverte dans une autre fenêtre de Capsule. Utilisez cette fenêtre, ou fermez-la et réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह लाइब्रेरी पहले से Capsule की दूसरी विंडो में खुली है। उसी विंडो का इस्तेमाल करें, या उसे बंद करके दोबारा कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa libreria è già aperta in un’altra finestra di Capsule. Usa quella finestra, oppure chiudila e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このライブラリは、Capsuleの別のウィンドウですでに開かれています。そのウィンドウを使うか、閉じてからもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 보관함은 이미 다른 Capsule 창에서 열려 있습니다. 그 창을 사용하거나, 닫은 다음 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta biblioteca já está aberta em outra janela do Capsule. Use essa janela ou feche-a e tente de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта медиатека уже открыта в другом окне Capsule. Перейдите в то окно или закройте его и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此资料库已在另一个 Capsule 窗口中打开。请使用那个窗口，或将其关闭后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此圖庫已在另一個 Capsule 視窗中打開。請使用那個視窗，或將其關閉後再試一次。"
+          }
+        }
+      }
+    },
     "app.open_library.refused.keys_missing": {
       "localizations": {
         "ar": {

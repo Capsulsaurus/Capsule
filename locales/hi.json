@@ -3514,6 +3514,11 @@
     "origin": "machine",
     "source": "57e5c9f052533e7d"
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "यह लाइब्रेरी पहले से Capsule की दूसरी विंडो में खुली है। उसी विंडो का इस्तेमाल करें, या उसे बंद करके दोबारा कोशिश करें।",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
   "app.open_library.refused.keys_missing": {
     "message": "इस लाइब्रेरी की कुंजियों वाली फ़ाइल (.library/account.cbor) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।",
     "origin": "machine",

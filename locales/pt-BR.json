@@ -3514,6 +3514,11 @@
     "origin": "machine",
     "source": "57e5c9f052533e7d"
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "Esta biblioteca já está aberta em outra janela do Capsule. Use essa janela ou feche-a e tente de novo.",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
   "app.open_library.refused.keys_missing": {
     "message": "O arquivo que guarda as chaves desta biblioteca (.library/account.cbor) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo.",
     "origin": "machine",

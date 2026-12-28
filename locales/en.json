@@ -2719,6 +2719,10 @@
     "message": "Another program has this library open (process {pid} on {host}). Close it there, then try again.",
     "context": "Error when a library is open already. {pid} is the number of the other program's process, and {host} the name of its computer."
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "This library is already open in another Capsule window. Use that window, or close it and try again.",
+    "context": "Error when the library that was chosen is open already in another window of the same Linux app."
+  },
   "app.open_library.refused.keys_missing": {
     "message": "The file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.",
     "context": "Error when the key file of a library is gone. .library/account.cbor is the file's path and stays as it is."

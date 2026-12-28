@@ -3514,6 +3514,11 @@
     "origin": "machine",
     "source": "57e5c9f052533e7d"
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "此圖庫已在另一個 Capsule 視窗中打開。請使用那個視窗，或將其關閉後再試一次。",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
   "app.open_library.refused.keys_missing": {
     "message": "存放此圖庫密鑰的檔案（.library/account.cbor）不見了。請從圖庫的備份中還原它，然後再試一次。",
     "origin": "machine",

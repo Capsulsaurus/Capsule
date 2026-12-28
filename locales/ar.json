@@ -3514,6 +3514,11 @@
     "origin": "machine",
     "source": "57e5c9f052533e7d"
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "هذه المكتبة مفتوحة بالفعل في نافذة أخرى من Capsule. استخدم تلك النافذة، أو أغلقها ثم حاول مرة أخرى.",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
   "app.open_library.refused.keys_missing": {
     "message": "الملف الذي يحتوي على مفاتيح هذه المكتبة (.library/account.cbor) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.",
     "origin": "machine",

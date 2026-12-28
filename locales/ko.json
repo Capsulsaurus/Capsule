@@ -3514,6 +3514,11 @@
     "origin": "machine",
     "source": "57e5c9f052533e7d"
   },
+  "app.open_library.refused.in_use_here": {
+    "message": "이 보관함은 이미 다른 Capsule 창에서 열려 있습니다. 그 창을 사용하거나, 닫은 다음 다시 시도하세요.",
+    "origin": "machine",
+    "source": "72791e3bca8ba703"
+  },
   "app.open_library.refused.keys_missing": {
     "message": "이 보관함의 키가 들어 있는 파일(.library/account.cbor)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요.",
     "origin": "machine",

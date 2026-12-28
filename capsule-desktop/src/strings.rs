@@ -47,6 +47,7 @@ impl Strings {
         let plain = |key| self.get(key);
         match refusal {
             Refusal::WrongPassphrase => plain("app.open_library.refused.wrong_passphrase"),
+            Refusal::InUseHere => plain("app.open_library.refused.in_use_here"),
             Refusal::InUse { pid, host } => self.with(
                 "app.open_library.refused.in_use",
                 &[

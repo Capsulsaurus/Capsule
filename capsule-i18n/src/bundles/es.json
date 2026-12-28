@@ -702,6 +702,7 @@
   "app.open_library.passphrase.repeat": "Repetir la frase de contraseña",
   "app.open_library.photo_count": "{count, plural, one {# foto o vídeo} other {# fotos y vídeos}}",
   "app.open_library.refused.in_use": "Otro programa tiene abierta esta fototeca (proceso {pid} en {host}). Ciérrala allí e inténtalo de nuevo.",
+  "app.open_library.refused.in_use_here": "Esta fototeca ya está abierta en otra ventana de Capsule. Usa esa ventana, o ciérrala e inténtalo de nuevo.",
   "app.open_library.refused.keys_missing": "Falta el archivo que contiene las claves de esta fototeca (.library/account.cbor). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.",
   "app.open_library.refused.network": "Esta carpeta está en una unidad de red ({kind}). Crea la fototeca en un disco de este ordenador. Aun así, puedes importar fotos desde la unidad de red.",
   "app.open_library.refused.newer": "Una versión más reciente de Capsule modificó esta fototeca. Actualiza Capsule para abrirla.",

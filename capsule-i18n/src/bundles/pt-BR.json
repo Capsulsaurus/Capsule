@@ -702,6 +702,7 @@
   "app.open_library.passphrase.repeat": "Repetir a frase secreta",
   "app.open_library.photo_count": "{count, plural, one {# foto ou vídeo} other {# fotos e vídeos}}",
   "app.open_library.refused.in_use": "Outro programa está com esta biblioteca aberta (processo {pid} em {host}). Feche-a lá e tente de novo.",
+  "app.open_library.refused.in_use_here": "Esta biblioteca já está aberta em outra janela do Capsule. Use essa janela ou feche-a e tente de novo.",
   "app.open_library.refused.keys_missing": "O arquivo que guarda as chaves desta biblioteca (.library/account.cbor) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo.",
   "app.open_library.refused.network": "Esta pasta está em uma unidade de rede ({kind}). Crie a biblioteca em um disco deste computador. Você ainda pode importar fotos da unidade de rede.",
   "app.open_library.refused.newer": "Uma versão mais recente do Capsule alterou esta biblioteca. Atualize o Capsule para abri-la.",

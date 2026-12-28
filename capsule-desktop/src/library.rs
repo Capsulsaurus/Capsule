@@ -44,6 +44,9 @@ pub enum Refusal {
     /// The passphrase is not the library's.
     #[error("the passphrase does not open this library")]
     WrongPassphrase,
+    /// Another window of this app has it open.
+    #[error("the library is open in another window")]
+    InUseHere,
     /// Another process has it open.
     #[error("the library is open in process {pid} on {host}")]
     InUse {
@@ -78,6 +81,7 @@ pub enum Refusal {
 impl From<LibraryError> for Refusal {
     fn from(error: LibraryError) -> Self {
         match error {
+            error if error.is_locked_by_this_process() => Self::InUseHere,
             LibraryError::Locked { pid, hostname, .. } => Self::InUse {
                 pid,
                 host: hostname,

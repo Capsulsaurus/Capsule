@@ -698,6 +698,7 @@
     <string name="app_open_library_passphrase_field">Passphrase</string>
     <string name="app_open_library_passphrase_repeat">Passphrase wiederholen</string>
     <string name="app_open_library_refused_in_use">Ein anderes Programm hat diese Mediathek geöffnet (Prozess %1$s auf %2$s). Schließe sie dort und versuche es dann erneut.</string>
+    <string name="app_open_library_refused_in_use_here">Diese Mediathek ist bereits in einem anderen Capsule-Fenster geöffnet. Verwende dieses Fenster oder schließe es und versuche es dann erneut.</string>
     <string name="app_open_library_refused_keys_missing">Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.</string>
     <string name="app_open_library_refused_network">Dieser Ordner liegt auf einem Netzlaufwerk (%s). Lege die Mediathek auf einem Datenträger dieses Computers an. Fotos kannst du trotzdem vom Netzlaufwerk importieren.</string>
     <string name="app_open_library_refused_newer">Eine neuere Version von Capsule hat diese Mediathek geändert. Aktualisiere Capsule, um sie zu öffnen.</string>

@@ -90,7 +90,7 @@ impl Drop for LibraryLock {
     }
 }
 
-fn current_hostname() -> String {
+pub(crate) fn current_hostname() -> String {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_to_string("/etc/hostname").map_or_else(

@@ -79,13 +79,21 @@ fn a_wrong_passphrase_is_told_and_the_library_can_be_tried_again() {
 fn a_library_that_is_open_names_who_has_it() {
     let (_scratch, path) = made();
     let held = enter(&path, Step::Unlock, PASSPHRASE).unwrap();
-    let Err(Refusal::InUse { pid, host }) = enter(&path, Step::Unlock, PASSPHRASE) else {
-        panic!("it was opened twice");
-    };
-    assert_eq!(pid, std::process::id());
-    assert!(!host.is_empty());
+    let refused = enter(&path, Step::Unlock, PASSPHRASE).unwrap_err();
+    assert_eq!(refused, Refusal::InUseHere, "this process is no other one");
     drop(held);
     enter(&path, Step::Unlock, PASSPHRASE).unwrap();
+
+    let other = LibraryError::Locked {
+        pid: std::process::id() + 1,
+        hostname: "workstation".to_owned(),
+        locked_at: 0,
+    };
+    let named = Refusal::InUse {
+        pid: std::process::id() + 1,
+        host: "workstation".to_owned(),
+    };
+    assert_eq!(Refusal::from(other), named);
 }
 
 #[test]

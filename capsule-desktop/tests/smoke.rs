@@ -173,9 +173,7 @@ fn a_library_that_does_not_open_is_told_why() {
     let held = make(&path);
     app.window.choose(path.clone(), Intent::Open);
     app.unlock_with(PASSPHRASE);
-    let host = library::enter(&path, Step::Unlock, PASSPHRASE).unwrap_err();
-    assert!(matches!(host, Refusal::InUse { .. }), "{host:?}");
-    app.wait_for(&app.strings.refusal(&host));
+    app.wait_for(&app.strings.refusal(&Refusal::InUseHere));
 
     // It can be tried again on the same page.
     drop(held);

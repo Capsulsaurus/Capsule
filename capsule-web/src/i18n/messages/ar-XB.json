@@ -702,6 +702,7 @@
   "app.open_library.passphrase.repeat": "\u200f\u202eRepeat Passphrase\u202c\u200f",
   "app.open_library.photo_count": "{count, plural, one {\u200f#\u202e photo or video\u202c\u200f} other {\u200f#\u202e photos and videos\u202c\u200f}}",
   "app.open_library.refused.in_use": "\u200f\u202eAnother program has this library open (process \u202c{pid}\u202e on \u202c{host}\u202e). Close it there, then try again.\u202c\u200f",
+  "app.open_library.refused.in_use_here": "\u200f\u202eThis library is already open in another Capsule window. Use that window, or close it and try again.\u202c\u200f",
   "app.open_library.refused.keys_missing": "\u200f\u202eThe file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.\u202c\u200f",
   "app.open_library.refused.network": "\u200f\u202eThis folder is on a network drive (\u202c{kind}\u202e). Create the library on a disk of this computer. You can still import photos from the network drive.\u202c\u200f",
   "app.open_library.refused.newer": "\u200f\u202eA newer version of Capsule changed this library. Update Capsule to open it.\u202c\u200f",

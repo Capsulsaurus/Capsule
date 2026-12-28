@@ -702,6 +702,7 @@
   "app.open_library.passphrase.repeat": "암호문 다시 입력",
   "app.open_library.photo_count": "{count, plural, other {사진 및 비디오 #개}}",
   "app.open_library.refused.in_use": "다른 프로그램에서 이 보관함을 열고 있습니다({host}의 프로세스 {pid}). 그곳에서 닫은 다음 다시 시도하세요.",
+  "app.open_library.refused.in_use_here": "이 보관함은 이미 다른 Capsule 창에서 열려 있습니다. 그 창을 사용하거나, 닫은 다음 다시 시도하세요.",
   "app.open_library.refused.keys_missing": "이 보관함의 키가 들어 있는 파일(.library/account.cbor)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요.",
   "app.open_library.refused.network": "이 폴더는 네트워크 드라이브({kind})에 있습니다. 보관함은 이 컴퓨터의 디스크에 만드세요. 네트워크 드라이브에서 사진을 가져오는 것은 가능합니다.",
   "app.open_library.refused.newer": "더 새로운 버전의 Capsule에서 이 보관함을 변경했습니다. 열려면 Capsule을 업데이트하세요.",

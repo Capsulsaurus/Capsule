@@ -698,6 +698,7 @@
     <string name="app_open_library_passphrase_field">عبارة المرور</string>
     <string name="app_open_library_passphrase_repeat">تكرار عبارة المرور</string>
     <string name="app_open_library_refused_in_use">هذه المكتبة مفتوحة في برنامج آخر (العملية %1$s على %2$s). أغلقها هناك ثم حاول مرة أخرى.</string>
+    <string name="app_open_library_refused_in_use_here">هذه المكتبة مفتوحة بالفعل في نافذة أخرى من Capsule. استخدم تلك النافذة، أو أغلقها ثم حاول مرة أخرى.</string>
     <string name="app_open_library_refused_keys_missing">الملف الذي يحتوي على مفاتيح هذه المكتبة (.library/account.cbor) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.</string>
     <string name="app_open_library_refused_network">هذا المجلد موجود على محرك أقراص شبكي (%s). أنشئ المكتبة على قرص في هذا الكمبيوتر. لا يزال بإمكانك استيراد الصور من محرك الأقراص الشبكي.</string>
     <string name="app_open_library_refused_newer">عدّل إصدار أحدث من Capsule هذه المكتبة. حدّث Capsule لفتحها.</string>

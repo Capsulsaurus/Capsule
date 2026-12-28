@@ -50,6 +50,7 @@ fn every_refusal_has_a_sentence_of_its_own_in_every_language() {
         Refusal::Newer,
         Refusal::KeysMissing,
         Refusal::Other("disk full".to_owned()),
+        Refusal::InUseHere,
     ];
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
