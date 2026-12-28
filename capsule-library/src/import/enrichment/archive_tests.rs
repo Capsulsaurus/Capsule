@@ -2,16 +2,20 @@ use std::fs;
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::{CaptureTime, CaptureTzSource};
+use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::SidecarV1;
 use jiff::Timestamp;
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::*;
+use crate::import::exclude::Exclusions;
 use crate::import::execute_with_source_metadata;
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::importers::SourceAdapter;
 use crate::import::importers::takeout::TakeoutAdapter;
 use crate::import::planner::{ImportConfig, plan};
+use crate::import::scanner::scan_with_records;
 use crate::lifecycle::{SidecarEnrichment, SignedImportOptions, Workspace};
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -388,6 +392,82 @@ fn an_edit_then_a_re_import_keeps_both_the_imported_and_the_user_values() {
         .expect("index")
         .expect("back in the rebuilt index");
     assert_eq!(rebuilt.capture_timestamp, 1_000_000_000);
+}
+
+/// Import `files` as a plain folder, and return the sidecar of the one photo it makes.
+fn sidecar_of_the_one_photo(files: &[(&str, &[u8])]) -> SidecarV1 {
+    let src = TempDir::new().expect("src");
+    let lib = TempDir::new().expect("lib");
+    for (name, bytes) in files {
+        let path = src.path().join(name);
+        write(&path, bytes);
+        // Of files of one time, the first in the order of their paths is imported.
+        let file = fs::File::options().append(true).open(path).expect("open");
+        file.set_modified(std::time::UNIX_EPOCH).expect("a time");
+    }
+    let sources = [src.path().to_path_buf()];
+    let (scan, index) = scan_with_records(&sources, &Exclusions::default()).expect("scan");
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let planned = plan(&scan, ws.db(), &config).expect("plan");
+    let token = CancellationToken::new();
+    execute_with_source_metadata(&planned, &mut ws, &config, &index, |_| {}, &token)
+        .expect("execution");
+    let ids = ws.asset_ids();
+    assert_eq!(ids.len(), 1, "one photo, and no file of the export");
+    ws.asset(&ids[0]).expect("asset").sidecar.clone()
+}
+
+/// The sidecar of an export of [`contested_jpeg`], at `time` and `place`.
+fn exported(time: &str, place: (f64, f64)) -> Vec<u8> {
+    format!(
+        r#"{{"format":"capsule-export-sidecar/v1","asset_id":"{}","capture_time_imported":"2021-06-01T12:00:00+01:00","capture_time":"{time}","caption":null,"labels":[],"rating":null,"location":{{"latitude":{},"longitude":{},"precision_metres":null}},"albums":[],"stack":null,"regions":[],"original_sha256":"00"}}"#,
+        Uuid::now_v7(),
+        place.0,
+        place.1
+    )
+    .into_bytes()
+}
+
+/// An exported time and place that are the file's own are no correction, and are not signed as one.
+#[test]
+fn an_exported_value_that_is_the_files_own_corrects_nothing() {
+    let photo = contested_jpeg();
+    let same = exported("2021-06-01T12:00:00+01:00", (10.0, 20.0));
+
+    let sidecar = sidecar_of_the_one_photo(&[("a.jpg", &photo), ("a.jpg.json", &same)]);
+
+    assert_eq!(sidecar.capture_timestamp, "2021-06-01T12:00:00+01:00");
+    assert_eq!(sidecar.gps.expect("a fix").source, GpsSource::Exif);
+    assert_eq!(sidecar.capture_timestamp_user, Lww::new());
+    assert_eq!(sidecar.gps_user, Lww::new());
+}
+
+/// A photo in two exported folders is imported once, with the correction that only the other entry
+/// has, and the file's own values stay the imported ones. Of two corrections its own stands.
+#[test]
+fn a_correction_on_the_copy_that_is_not_imported_is_kept() {
+    let photo = contested_jpeg();
+    let own = exported("2021-06-01T12:00:00+01:00", (10.0, 20.0));
+    let corrected = exported("2019-03-02T01:00:00Z", (-33.5, 151.25));
+    let other = exported("2018-01-01T00:00:00Z", (1.0, 2.0));
+    let import = |first: &[u8], second: &[u8]| {
+        let sidecar = sidecar_of_the_one_photo(&[
+            ("A/a.jpg", &photo),
+            ("A/a.jpg.json", first),
+            ("B/a.jpg", &photo),
+            ("B/a.jpg.json", second),
+        ]);
+        assert_eq!(sidecar.capture_timestamp, "2021-06-01T12:00:00+01:00");
+        let place = sidecar.effective_gps().expect("a place");
+        let at = (place.lat, place.lon);
+        (sidecar.effective_capture_timestamp().to_owned(), at)
+    };
+
+    let kept = ("2019-03-02T01:00:00Z".to_owned(), (-33.5, 151.25));
+    assert_eq!(import(&own, &corrected), kept);
+    assert_eq!(import(&corrected, &own), kept);
+    assert_eq!(import(&corrected, &other), kept);
 }
 
 /// A camera that wrote no offset: neither UTC, nor the exporter's instant, nor the import clock

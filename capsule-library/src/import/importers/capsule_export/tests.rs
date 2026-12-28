@@ -1,0 +1,367 @@
+use std::fs;
+
+use capsule_core::sidecar::RegionShape;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::*;
+use crate::import::exclude::Exclusions;
+use crate::import::scanner::scan_with_records;
+
+const ASSET: &str = "01937b3a-0000-7000-8000-000000000001";
+const STACK: &str = "01937b3a-0000-7000-8000-0000000000aa";
+
+/// A folder with the files of `files`.
+fn folder(files: &[(&str, &[u8])]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    for (name, bytes) in files {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    dir
+}
+
+/// A sidecar as an export writes one, with the keys of `with` over its own.
+fn sidecar(with: Value) -> Vec<u8> {
+    let mut document = json!({
+        "format": SIDECAR_FORMAT,
+        "asset_id": ASSET,
+        "capture_time_imported": "2024-06-01T10:00:00Z",
+        "capture_time": "2024-06-01T10:00:00Z",
+        "caption": null,
+        "labels": [],
+        "rating": null,
+        "location": null,
+        "albums": ["Trip"],
+        "stack": null,
+        "regions": [],
+        "original_sha256": "00",
+    });
+    let Value::Object(with) = with else {
+        panic!("an object")
+    };
+    let own = document.as_object_mut().unwrap();
+    own.remove("format");
+    own.extend(with);
+    // The map sorts its keys, and an export writes this one first.
+    let rest = serde_json::to_string_pretty(&document).unwrap();
+    format!("{{\n  \"format\": \"{SIDECAR_FORMAT}\",{}", &rest[1..]).into_bytes()
+}
+
+fn xmp() -> Vec<u8> {
+    format!("{XMP_HEAD}>\n  </rdf:Description>").into_bytes()
+}
+
+struct Read {
+    /// The files that would be imported.
+    kept: Vec<String>,
+    notes: Vec<(String, ScanNote)>,
+    candidates: Vec<ImportCandidate>,
+    records: BTreeMap<String, ExtractedMetadata>,
+}
+
+fn read(dir: &TempDir, exclude: &[&str]) -> Read {
+    let sources = [dir.path().to_path_buf()];
+    let patterns: Vec<String> = exclude.iter().map(|&p| p.to_owned()).collect();
+    let (scan, index) = scan_with_records(&sources, &Exclusions::new(&patterns).unwrap()).unwrap();
+    let name = |path: &Path| {
+        let below = path.strip_prefix(dir.path()).unwrap();
+        below.to_str().unwrap().to_owned()
+    };
+    let files = scan.candidates.iter().flat_map(|c| &c.source_paths);
+    let mut kept: Vec<String> = files.map(|path| name(path)).collect();
+    kept.sort();
+    let records = kept
+        .iter()
+        .filter_map(|file| Some((file.clone(), index.get(&dir.path().join(file))?.clone())))
+        .collect();
+    Read {
+        kept,
+        notes: scan
+            .notes
+            .iter()
+            .map(|(p, n)| (name(p), n.clone()))
+            .collect(),
+        candidates: scan.candidates,
+        records,
+    }
+}
+
+#[test]
+fn an_export_is_its_photos_and_what_the_sidecars_say_of_them() {
+    let document = sidecar(json!({
+        "capture_time": "2024-05-31T08:00:00+02:00",
+        "caption": "Dinner",
+        "labels": ["Family", "Food"],
+        "rating": 4,
+        "location": { "latitude": 48.5, "longitude": 2.25, "precision_metres": null },
+        "regions": [
+            { "shape": { "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2 } }, "labels": ["Alice"] },
+            { "shape": { "rect": { "x": 0.9, "y": 0.1, "w": 0.2, "h": 0.2 } }, "labels": ["outside"] },
+        ],
+    }));
+    let sums = format!(
+        "{}  a.jpg\n{}  {MANIFEST}\n",
+        "0".repeat(64),
+        "1".repeat(64)
+    );
+    let dir = folder(&[
+        ("Trip/a.jpg", b"photo"),
+        ("Trip/a.jpg.json", &document),
+        ("Trip/a.xmp", &xmp()),
+        ("Trip/b.arw", b"raw"),
+        ("Trip/b.arw.json", &sidecar(json!({}))),
+        ("Trip/b.arw.xmp", &xmp()),
+        (
+            MANIFEST,
+            b"{\n  \"format\": \"capsule-export/v1\",\n  \"parts\": 1\n}\n",
+        ),
+        (SUMS, sums.as_bytes()),
+    ]);
+
+    let read = read(&dir, &[]);
+
+    assert_eq!(read.kept, ["Trip/a.jpg", "Trip/b.arw"]);
+    assert_eq!(read.notes, []);
+    let expected = ExtractedMetadata {
+        taken_time: Some(ResolvedCapture {
+            time: "2024-06-01T10:00:00Z".parse().unwrap(),
+            tz: None,
+        }),
+        taken_time_source: FoldSource::Exporter,
+        taken_time_correction: Some("2024-05-31T08:00:00+02:00".parse().unwrap()),
+        gps: Some(GeoPoint {
+            lat: 48.5,
+            lon: 2.25,
+        }),
+        gps_source: FoldSource::Exporter,
+        gps_users: vec![GeoPoint {
+            lat: 48.5,
+            lon: 2.25,
+        }],
+        description: Some("Dinner".to_owned()),
+        rating: Some(4),
+        labels: vec!["Family".to_owned(), "Food".to_owned()],
+        regions: vec![ExtractedRegion {
+            shape: RegionShape::Rect {
+                x: 0.1,
+                y: 0.1,
+                w: 0.2,
+                h: 0.2,
+            },
+            labels: vec!["Alice".to_owned()],
+        }],
+        ..ExtractedMetadata::default()
+    };
+    assert_eq!(read.records["Trip/a.jpg"], expected);
+    let bare = &read.records["Trip/b.arw"];
+    assert_eq!(bare.taken_time_correction, None);
+    assert_eq!((bare.rating, &bare.description), (None, &None));
+}
+
+/// A file of the user's stays one to import, whatever it is called.
+#[test]
+fn a_file_that_only_looks_like_the_exports_is_kept() {
+    let dir = folder(&[
+        ("a.jpg", b"photo"),
+        ("a.jpg.json", br#"{ "title": "another program's" }"#),
+        ("b.jpg", b"photo b"),
+        ("b.jpg.json", &sidecar(json!({}))),
+        ("b.xmp", b"<x:xmpmeta x:xmptk=\"an editor's\"/>"),
+        ("c.json", b"no JSON"),
+        (MANIFEST, br#"{ "format": "something else" }"#),
+        (SUMS, b"0000  a.jpg\n"),
+        ("empty.json", b""),
+    ]);
+
+    let read = read(&dir, &[]);
+
+    let mut all = vec![
+        SUMS,
+        "a.jpg",
+        "a.jpg.json",
+        "b.jpg",
+        "b.xmp",
+        "c.json",
+        MANIFEST,
+        "empty.json",
+    ];
+    all.sort_unstable();
+    assert_eq!(read.kept, all);
+    assert_eq!(read.notes, []);
+}
+
+#[test]
+fn a_sidecar_that_describes_nothing_or_cannot_be_read_is_reported() {
+    let unknown = b"{\"format\":\"capsule-export-sidecar/v9\",\"caption\":\"later\"}";
+    let cut = &sidecar(json!({}))[..120];
+    let dir = folder(&[
+        ("gone.jpg.json", &sidecar(json!({ "caption": "lost" }))),
+        ("gone.xmp", &xmp()),
+        ("later.jpg", b"later"),
+        ("later.jpg.json", unknown),
+        ("later.xmp", &xmp()),
+        ("cut.jpg", b"cut"),
+        ("cut.jpg.json", cut),
+        ("cut.jpg.xmp", &xmp()),
+        ("clip.mov", b"clip"),
+        ("clip.mov.json", &sidecar(json!({}))),
+    ]);
+
+    let read = read(&dir, &["*.mov"]);
+
+    assert_eq!(read.kept, ["cut.jpg", "later.jpg"]);
+    assert!(read.records.is_empty());
+    let of = |file: &str| {
+        let mut notes = read.notes.iter().filter(|(name, _)| name == file);
+        notes.next().unwrap_or_else(|| panic!("{file}")).1.clone()
+    };
+    assert_eq!(read.notes.len(), 8, "{:?}", read.notes);
+    assert_eq!(of("gone.jpg.json"), ScanNote::SidecarWithoutPair);
+    assert_eq!(of("gone.xmp"), ScanNote::SidecarWithoutPair);
+    assert_eq!(of("clip.mov"), ScanNote::Excluded);
+    assert_eq!(of("clip.mov.json"), ScanNote::Excluded);
+    for file in ["later.jpg.json", "later.xmp"] {
+        assert!(matches!(of(file), ScanNote::UnreadableSidecar(why) if why.contains("v9")));
+    }
+    for file in ["cut.jpg.json", "cut.jpg.xmp"] {
+        assert!(matches!(of(file), ScanNote::UnreadableSidecar(_)));
+    }
+}
+
+/// An earlier import took the sidecars of an export for originals. The export of that library gives
+/// each of them a sidecar of its own, and they come back as the files they were.
+#[test]
+fn a_file_with_a_sidecar_of_its_own_is_an_original() {
+    let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
+    let dir = folder(&[
+        ("a.jpg.json", &sidecar(json!({}))),
+        ("a.jpg.json.json", &sidecar(json!({ "caption": "a file" }))),
+        ("a.jpg.xmp", &xmp()),
+        ("b.xmp", &xmp()),
+        ("b.xmp.json", &sidecar(json!({}))),
+        ("b.xmp.xmp", &xmp()),
+        ("SHA256SUMS.bin", sums.as_bytes()),
+        ("SHA256SUMS.bin.json", &sidecar(json!({}))),
+    ]);
+
+    let read = read(&dir, &[]);
+
+    assert_eq!(read.kept, ["SHA256SUMS.bin", "a.jpg.json", "b.xmp"]);
+    assert_eq!(read.notes, []);
+    let caption = &read.records["a.jpg.json"].description;
+    assert_eq!(caption.as_deref(), Some("a file"));
+}
+
+/// Files that were a stack are one again whatever they are called, in the order they had. An export
+/// that is there twice gives two stacks of different files, and a lone member gives none.
+#[test]
+fn a_stack_is_put_together_again() {
+    let member = |asset: u8, role: &str, id: &str| {
+        let asset = format!("01937b3a-0000-7000-8000-0000000000{asset:02}");
+        let stack = json!({ "id": id, "kind": "burst", "role": role });
+        sidecar(json!({ "asset_id": asset, "stack": stack }))
+    };
+    let (one, two) = (member(1, "member", STACK), member(2, "primary", STACK));
+    let dir = folder(&[
+        ("x/1.jpg", b"1"),
+        ("x/1.jpg.json", &one),
+        ("x/2.jpg", b"2"),
+        ("x/2.jpg.json", &two),
+        ("y/1.jpg", b"1"),
+        ("y/1.jpg.json", &one),
+        ("y/2.jpg", b"2"),
+        ("y/2.jpg.json", &two),
+        ("alone.jpg", b"3"),
+        ("alone.jpg.json", &member(3, "member", ASSET)),
+    ]);
+
+    let read = read(&dir, &[]);
+
+    let mut stacks: Vec<_> = read
+        .candidates
+        .iter()
+        .map(|c| {
+            let names = c.members.iter().map(|(path, role)| {
+                let path = path.strip_prefix(dir.path()).unwrap();
+                (path.to_str().unwrap(), *role)
+            });
+            (names.collect::<Vec<_>>(), c.stack_type)
+        })
+        .collect();
+    stacks.sort_by_key(|(names, _)| names[0].0);
+    let burst = |first, second| {
+        let members = vec![
+            (first, MemberRole::Primary),
+            (second, MemberRole::Alternate),
+        ];
+        (members, Some(StackType::Burst))
+    };
+    assert_eq!(
+        stacks,
+        [
+            (vec![("alone.jpg", MemberRole::Primary)], None),
+            burst("x/2.jpg", "x/1.jpg"),
+            burst("y/2.jpg", "y/1.jpg"),
+        ]
+    );
+}
+
+/// A coarse place corrects nothing, and what no library can hold is dropped.
+#[test]
+fn a_value_that_cannot_be_kept_is_dropped() {
+    let said = |with: Value| record(serde_json::from_slice(&sidecar(with)).unwrap());
+    let place = |lat: f64, metres: Value| json!({ "location": { "latitude": lat, "longitude": 2.0, "precision_metres": metres } });
+
+    let coarse = said(place(48.0, json!(1000)));
+    assert!(coarse.gps.is_some() && coarse.gps_users.is_empty());
+    let nowhere = said(place(91.0, Value::Null));
+    assert_eq!((nowhere.gps, nowhere.gps_users), (None, vec![]));
+    assert_eq!(nowhere.gps_source, FoldSource::Absent);
+    assert_eq!(said(json!({ "rating": 9 })).rating, None);
+    assert_eq!(said(json!({ "caption": "" })).description, None);
+    let odd = said(json!({ "capture_time_imported": "soon" }));
+    assert!(odd.taken_time.is_some(), "the current time stands in");
+    assert_eq!(odd.taken_time_correction, None);
+}
+
+/// Of identical files one is imported, with the labels of all of them and, of the rest, its own
+/// values first. A correction of the copy counts where this record has none.
+#[test]
+fn a_record_is_filled_in_from_the_record_of_a_copy() {
+    let said = |with: Value| record(serde_json::from_slice(&sidecar(with)).unwrap());
+    let corrected = json!({
+        "capture_time": "2020-01-01T00:00:00Z",
+        "caption": "theirs",
+        "labels": ["b", "c"],
+        "rating": 2,
+        "location": { "latitude": 1.0, "longitude": 2.0, "precision_metres": null },
+    });
+    let copy = said(corrected);
+    let mut own = said(json!({ "labels": ["a", "b"], "caption": "mine" }));
+
+    own.fill_from(&copy);
+
+    assert_eq!(own.labels, ["a", "b", "c"]);
+    assert_eq!(own.description.as_deref(), Some("mine"));
+    assert_eq!(own.rating, Some(2));
+    assert_eq!(own.taken_time, said(json!({})).taken_time);
+    assert_eq!(own.taken_time_correction, copy.taken_time_correction);
+    assert_eq!((own.gps, &own.gps_users), (copy.gps, &copy.gps_users));
+    let mut both = said(json!({
+        "capture_time": "2021-01-01T00:00:00Z",
+        "location": { "latitude": 3.0, "longitude": 4.0, "precision_metres": null },
+    }));
+    let before = both.clone();
+    both.fill_from(&copy);
+    assert_eq!(both.taken_time_correction, before.taken_time_correction);
+    assert_eq!(both.gps, before.gps);
+    assert_eq!(
+        both.gps_users,
+        [before.gps_users, copy.gps_users.clone()].concat()
+    );
+    let mut none = ExtractedMetadata::default();
+    none.fill_from(&copy);
+    assert_eq!(none, copy);
+}

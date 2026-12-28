@@ -384,7 +384,10 @@ pub(crate) fn member_enrichment(copies: &RunCopies<'_>, path: &Path) -> Option<S
             gps_source = ?folded.gps_source,
             description_bytes = folded.description.as_ref().map_or(0, String::len),
             favorite = folded.favorite,
+            rating = ?folded.rating,
             albums = folded.albums.len(),
+            labels = folded.labels.len(),
+            regions = folded.regions.len(),
             "import: exporter metadata folded for member"
         );
         sidecar_enrichment(&folded)
@@ -449,8 +452,7 @@ impl<'a> RunCopies<'a> {
         (workspace.asset(&id)?.sidecar.hash == *hash).then_some(id)
     }
 
-    /// The record of `path`, filled in from those of its copies: every album any is in, a
-    /// favourite if any is one, and of the rest what the file's own record does not have.
+    /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
         let first = self.first_of.get(path).copied().unwrap_or(path);
@@ -463,24 +465,7 @@ impl<'a> RunCopies<'a> {
                 folded = Some(record.clone());
                 continue;
             };
-            own.albums.extend(record.albums.iter().cloned());
-            own.albums.sort();
-            own.albums.dedup();
-            own.favorite |= record.favorite;
-            if own.taken_time.is_none() {
-                own.taken_time.clone_from(&record.taken_time);
-                own.taken_time_source = record.taken_time_source;
-            }
-            if own.gps.is_none() {
-                own.gps = record.gps;
-                own.gps_source = record.gps_source;
-            }
-            if own.description.is_none() {
-                own.description.clone_from(&record.description);
-            }
-            if own.original_filename.is_none() {
-                own.original_filename.clone_from(&record.original_filename);
-            }
+            own.fill_from(record);
         }
         folded
     }

@@ -15,8 +15,8 @@ use super::options::{Folders, NameScheme};
 /// a counter and the extensions.
 const LONGEST: usize = 220;
 /// The names of the files every export ends with.
-pub(super) const SUMS: &str = "SHA256SUMS";
-pub(super) const MANIFEST: &str = "capsule-export.json";
+pub(crate) const SUMS: &str = "SHA256SUMS";
+pub(crate) const MANIFEST: &str = "capsule-export.json";
 
 /// `text` as a name every common file system takes, or `None` when nothing of it is left.
 pub(super) fn component(text: &str) -> Option<String> {

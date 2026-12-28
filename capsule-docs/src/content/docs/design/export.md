@@ -13,9 +13,10 @@ governs:
   - capsule-cli/src/export.rs
   - capsule-cli/src/cli/export.rs
   - capsule-library/src/import/archive.rs
+  - capsule-library/src/import/importers/capsule_export.rs
 ---
 
-A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. `capsule export` does it today; the apps and the web client do not yet ([#1810](https://github.com/Capsulsaurus/Capsule/issues/1810)). It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Re-importing one makes new assets.
+A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. `capsule export` does it today; the apps and the web client do not yet ([#1810](https://github.com/Capsulsaurus/Capsule/issues/1810)). It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Importing one makes new assets, with the metadata that left ([](#reading-an-export-back)).
 
 ## Threat
 
@@ -133,7 +134,7 @@ S1. A sidecar is made from the stripped copy and never from the library's own.
 
 S2. XMP is `{stem}.xmp`, or `{name}.{ext}.xmp` where two files share a stem. It carries caption, title, labels, rating, effective capture time, location and, when kept, regions as Metadata Working Group regions.
 
-S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest.
+S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest. The format is its first key.
 
 :::
 
@@ -219,7 +220,27 @@ D1. A reader treats every archive as hostile. Names are cleaned, are only compar
 
 :::
 
+## Reading an Export Back
+
+A user who leaves an account exports, registers another and imports the folder. `capsule import` recognises the export without being told. An archive is extracted first.
+
+:::rules[Reading back]{complete}
+
+I1. An import reads each JSON sidecar and gives the photo beside it what it says: caption, labels, rating, regions and stack. The imported capture time and the place are used where the file has none of its own (:rule[design/import/pipeline#A1]). A corrected time that differs from the imported one becomes the user's correction again. So does a place in full precision that differs from the file's own. A coarse place corrects nothing. Of a photo that lies in several folders one copy is imported, and a correction made only on another copy is taken; of two corrections, that of the imported copy stands.
+
+I2. The sidecars, their XMP twins, the manifest and the checksums are not imported. Each is recognised by what it holds and never by its name alone, so another program's `.xmp` or `.json` beside a photo is a file like any other. A file of these kinds that has a sidecar of its own was an original, and is imported. An export with XMP sidecars alone is not read back: its XMP files are imported like any other.
+
+I3. A sidecar whose photo is not there is reported, with its XMP twin. So is one that cannot be read or has a later format, with its XMP twin, and its photo is imported without it. The sidecar of a photo the user left out is reported as left out.
+
+I4. The files that were one stack are one again, whatever their names say. The album names are not used, since an import invents no album: a folder per album, which the archive preset writes, becomes the albums again with `--folders-as-albums` ([](/design/import/pipeline/#folders-as-albums)).
+
+I5. A sidecar does not say whether a value was stripped, was removed by the user or never existed. So a caption, keyword, rating or place that the user removed, and that the file itself embeds, comes back.
+
+:::
+
 ## Validation
+
+- Reading back: :rule[I1]: `capsule-cli/tests/import_round_trip.rs::an_export_imported_into_another_library_brings_its_metadata`, `capsule-library/src/import/importers/capsule_export/tests.rs::an_export_is_its_photos_and_what_the_sidecars_say_of_them`, `capsule-library/src/import/importers/capsule_export/tests.rs::a_value_that_cannot_be_kept_is_dropped`, `capsule-library/src/import/enrichment/archive_tests.rs::an_exported_value_that_is_the_files_own_corrects_nothing`, `capsule-library/src/import/enrichment/archive_tests.rs::a_correction_on_the_copy_that_is_not_imported_is_kept`. :rule[I2]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_file_that_only_looks_like_the_exports_is_kept`, `capsule-library/src/import/importers/capsule_export/tests.rs::a_file_with_a_sidecar_of_its_own_is_an_original`. :rule[I3]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_sidecar_that_describes_nothing_or_cannot_be_read_is_reported`. :rule[I4]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_stack_is_put_together_again`, `capsule-cli/tests/import_round_trip.rs::two_exported_stacks_with_equal_sidecars_stay_two`. :rule[I5] is not tested.
 
 - Reading: `capsule-library/src/import/archive/tests.rs::an_entry_that_is_not_what_it_declares_is_refused`, `capsule-library/src/import/archive/tests.rs::names_never_leave_the_archive_and_never_merge`, `capsule-library/src/import/archive/tests.rs::arbitrary_bytes_never_panic`.
 

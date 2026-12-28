@@ -697,7 +697,7 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
             description: Some("Snowy morning".into()),
             favorite: true,
             albums: vec!["Vacation 2021".to_string()],
-            original_filename: None,
+            ..ExtractedMetadata::default()
         },
     };
     SourceMetadataIndex::from_extracted(&ExtractedImport {

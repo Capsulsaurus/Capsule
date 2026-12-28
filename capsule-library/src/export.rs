@@ -9,9 +9,9 @@
 //! [`Workspace::export`]: crate::lifecycle::Workspace::export
 
 mod archive;
-mod document;
+pub(crate) mod document;
 mod job;
-mod names;
+pub(crate) mod names;
 mod options;
 mod place;
 mod plan;

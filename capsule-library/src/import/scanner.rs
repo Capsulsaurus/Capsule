@@ -9,7 +9,9 @@ use capsule_core::metadata::AssetType;
 use walkdir::WalkDir;
 
 use self::content_identifier::extract_content_identifier;
+use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::exclude::{Excluder, Exclusions};
+use crate::import::importers::capsule_export;
 
 mod content_identifier;
 
@@ -46,10 +48,40 @@ pub fn scan(
 /// [`scan`], but for the files `exclusions` match. Each of those is named in
 /// [`ScanResult::notes`], and is neither read nor grouped with another file. A folder that is left
 /// out is still walked, to name what it holds.
+///
+/// It returns no metadata, so the sidecars of Capsule's own export are files like any other to it.
+/// [`scan_with_records`] reads them.
 pub fn scan_excluding(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
 ) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(walk(source_paths, exclusions).group())
+}
+
+/// [`scan_excluding`], and the metadata that the sidecars of Capsule's own export hold for the files
+/// beside them (`importers::capsule_export`). Those sidecars and the export's own files are no candidates.
+pub fn scan_with_records(
+    source_paths: &[PathBuf],
+    exclusions: &Exclusions,
+) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
+    let mut walked = walk(source_paths, exclusions);
+    let export = capsule_export::take(&mut walked.files, &mut walked.notes);
+    let mut scanned = walked.group();
+    export.restack(&mut scanned.candidates);
+    Ok((scanned, SourceMetadataIndex::from_records(export.records)))
+}
+
+/// What the walk of the sources found.
+struct Walked {
+    files: Vec<PathBuf>,
+    notes: BTreeMap<PathBuf, ScanNote>,
+    /// Content identifier to HEIC path, for Live Photo detection.
+    stills: HashMap<String, PathBuf>,
+    /// Content identifier to MOV path.
+    clips: HashMap<String, PathBuf>,
+}
+
+fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Walked {
     let excluder = exclusions.within(source_paths);
     let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
@@ -78,47 +110,64 @@ pub fn scan_excluding(
         notes = notes.len(),
         "import scan: sources walked"
     );
+    Walked {
+        files: all_files,
+        notes,
+        stills: content_id_map,
+        clips: mov_ci_map,
+    }
+}
 
-    // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
-    let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();
+impl Walked {
+    /// Group the files into candidates.
+    fn group(self) -> ScanResult {
+        let Self {
+            files: all_files,
+            notes,
+            stills: content_id_map,
+            clips: mov_ci_map,
+        } = self;
+        // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
+        let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();
 
-    for (ci, heic) in &content_id_map {
-        if let Some(mov) = mov_ci_map.get(ci) {
-            live_photo_pairs.push(ImportCandidate {
-                source_paths: vec![heic.clone(), mov.clone()],
-                detected_type: AssetType::Photo,
-                stack_type: Some(StackType::LivePhoto),
-                detection_method: Some(DetectionMethod::ContentIdentifier),
-                detection_key: Some(ci.clone()),
-                members: vec![
-                    (heic.clone(), MemberRole::Primary),
-                    (mov.clone(), MemberRole::Video),
-                ],
-            });
+        for (ci, heic) in &content_id_map {
+            if let Some(mov) = mov_ci_map.get(ci) {
+                live_photo_pairs.push(ImportCandidate {
+                    source_paths: vec![heic.clone(), mov.clone()],
+                    detected_type: AssetType::Photo,
+                    stack_type: Some(StackType::LivePhoto),
+                    detection_method: Some(DetectionMethod::ContentIdentifier),
+                    detection_key: Some(ci.clone()),
+                    members: vec![
+                        (heic.clone(), MemberRole::Primary),
+                        (mov.clone(), MemberRole::Video),
+                    ],
+                });
+            }
+        }
+
+        // Remove paired files from the flat list before stem grouping
+        let paired: HashSet<&PathBuf> = live_photo_pairs
+            .iter()
+            .flat_map(|pair| &pair.source_paths)
+            .collect();
+        let remaining: Vec<PathBuf> = all_files
+            .into_iter()
+            .filter(|p| !paired.contains(p))
+            .collect();
+
+        // Group remaining files by stem (RAW+JPEG detection, etc.)
+        let mut stem_candidates = group_by_stem(&remaining);
+
+        // Combine all candidates
+        let mut candidates = live_photo_pairs;
+        candidates.append(&mut stem_candidates);
+
+        ScanResult {
+            candidates,
+            notes: notes.into_iter().collect(),
         }
     }
-
-    // Remove paired files from the flat list before stem grouping
-    let paired: HashSet<&PathBuf> = live_photo_pairs
-        .iter()
-        .flat_map(|pair| &pair.source_paths)
-        .collect();
-    let remaining: Vec<PathBuf> = all_files
-        .into_iter()
-        .filter(|p| !paired.contains(p))
-        .collect();
-
-    // Group remaining files by stem (RAW+JPEG detection, etc.)
-    let mut stem_candidates = group_by_stem(&remaining);
-
-    // Combine all candidates
-    let mut candidates = live_photo_pairs;
-    candidates.append(&mut stem_candidates);
-
-    Ok(ScanResult {
-        candidates,
-        notes: notes.into_iter().collect(),
-    })
 }
 
 fn collect_files(

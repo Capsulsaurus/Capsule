@@ -153,8 +153,9 @@ async fn moves_in(ended: &Ended, folder: PathBuf) {
         done(&machine, &["push"], &root, PASS);
         let verified = done(&machine, &["verify"], &root, PASS);
         assert_eq!(verified["durable_assets"], verified["assets"], "{verified}");
-        // The import takes the metadata files for assets as well, so there are more than these.
-        assert!(photos(&root.join("media")).is_superset(&originals));
+        // The metadata files beside the photos are read and are no assets.
+        assert_eq!(verified["assets"], originals.len(), "{verified}");
+        assert_eq!(photos(&root.join("media")), originals);
     })
     .await;
 }

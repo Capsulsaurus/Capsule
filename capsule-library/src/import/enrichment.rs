@@ -16,6 +16,11 @@
 //! | `description` | `caption` LWW register | exporter-authoritative |
 //! | `favorite` | `rating` LWW register = [`FAVORITE_RATING`] | exporter-authoritative |
 //! | `albums` | `tags_user` OR-set | exporter-authoritative |
+//! | `rating` | `rating` LWW register | exporter-authoritative, before `favorite` |
+//! | `labels` | `tags_user` OR-set | exporter-authoritative |
+//! | `regions` | `regions` | exporter-authoritative |
+//! | `taken_time_correction` | `capture_timestamp_user` | the user's correction, where it differs from the time imported |
+//! | `gps_users` | `gps_user` | the user's correction: the first that differs from the file's own fix |
 //! | `original_filename` | `original_filename`, of the primary member | wins over the archive's own file name |
 //!
 //! Two of those mappings are **not** stated by the design docs and are recorded here as the
@@ -62,7 +67,7 @@ use capsule_core::domain::{GpsDatum, MemberRole};
 use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
-use crate::import::importers::{ExtractedImport, ExtractedMetadata};
+use crate::import::importers::{ExtractedImport, ExtractedMetadata, GeoPoint};
 use crate::lifecycle::{MAX_RATING, SidecarEnrichment};
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
@@ -103,6 +108,12 @@ impl SourceMetadataIndex {
         Self { by_path }
     }
 
+    /// Index records by the source file each describes.
+    #[must_use]
+    pub fn from_records(by_path: BTreeMap<PathBuf, ExtractedMetadata>) -> Self {
+        Self { by_path }
+    }
+
     /// The folded record for a source file, if the export carried one.
     #[must_use]
     pub fn get(&self, path: &Path) -> Option<&ExtractedMetadata> {
@@ -130,22 +141,29 @@ impl SourceMetadataIndex {
 /// plain filesystem import's.
 #[must_use]
 pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichment> {
+    // Takeout publishes WGS-84 coordinates, so the datum stays the wire-absent default. The
+    // fix is *not* tagged `Exif`: it was read out of the exporter's record, not out of these
+    // file bytes, and the sidecar is signed — `Manual` is the honest provenance for a
+    // service-held, user-editable location.
+    let fix = |p: &GeoPoint| Gps {
+        lat: p.lat,
+        lon: p.lon,
+        source: GpsSource::Manual,
+        datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
+    };
+    let tags = metadata.albums.iter().chain(&metadata.labels);
     let enrichment = SidecarEnrichment {
         capture_time: metadata.taken_time.clone(),
-        // Takeout publishes WGS-84 coordinates, so the datum stays the wire-absent default. The
-        // fix is *not* tagged `Exif`: it was read out of the exporter's record, not out of these
-        // file bytes, and the sidecar is signed — `Manual` is the honest provenance for a
-        // service-held, user-editable location.
-        gps: metadata.gps.map(|p| Gps {
-            lat: p.lat,
-            lon: p.lon,
-            source: GpsSource::Manual,
-            datum: GpsDatum::Wgs84,
-            unknown: Default::default(),
-        }),
+        capture_time_user: metadata.taken_time_correction,
+        gps: metadata.gps.as_ref().map(fix),
+        gps_users: metadata.gps_users.iter().map(fix).collect(),
         caption: metadata.description.as_deref().map(bounded_caption),
-        rating: metadata.favorite.then_some(FAVORITE_RATING),
-        tags: metadata.albums.clone(),
+        rating: metadata
+            .rating
+            .or(metadata.favorite.then_some(FAVORITE_RATING)),
+        tags: tags.cloned().collect(),
+        regions: metadata.regions.clone(),
         original_filename: metadata.original_filename.clone(),
     };
     (enrichment != SidecarEnrichment::default()).then_some(enrichment)
