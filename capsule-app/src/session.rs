@@ -21,9 +21,9 @@ use std::thread::{self, JoinHandle};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, ImportActionPlan, ImportConfig, ImportExecutionSummary,
-    ImportProgressEvent, Interlude, PlanCounts, SourceMetadataIndex, execute_beside, plan,
-    scan_paths,
+    CancellationToken, DefaultAlbumContext, Exclusions, ImportActionPlan, ImportConfig,
+    ImportExecutionSummary, ImportProgressEvent, Interlude, PlanCounts, SourceMetadataIndex,
+    execute_beside, plan, scan_paths_with_records,
 };
 use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
 use thiserror::Error;
@@ -148,6 +148,8 @@ pub struct Sweep {
 
 struct Planned {
     plan: ImportActionPlan,
+    /// What the sidecars of a Capsule export among the sources say of the files beside them.
+    source: SourceMetadataIndex,
     config: ImportConfig,
 }
 
@@ -392,10 +394,19 @@ fn start_planning(
     let index = ws.index_reader().map_err(|error| error.to_string())?;
     tracing::info!(sources = sources.len(), "session: import planning");
     plan_apart(token, planner, move || {
-        scan_paths(&sources)
-            .map_err(|error| error.to_string())
-            .and_then(|scan| plan(&scan, &index, &config).map_err(|error| error.to_string()))
-            .map(|plan| Planned { plan, config })
+        let (scan, source) = scan_paths_with_records(&sources, &Exclusions::default())
+            .map_err(|error| error.to_string())?;
+        tracing::info!(
+            candidates = scan.candidates.len(),
+            covered_files = source.len(),
+            "session: import scanned"
+        );
+        let plan = plan(&scan, &index, &config).map_err(|error| error.to_string())?;
+        Ok(Planned {
+            plan,
+            source,
+            config,
+        })
     })
 }
 
@@ -436,7 +447,7 @@ fn import(
         &planned.plan,
         ws,
         &planned.config,
-        &SourceMetadataIndex::empty(),
+        &planned.source,
         |progress| emit(Event::ImportProgress(progress)),
         token,
         &mut Beside { desk, emit },

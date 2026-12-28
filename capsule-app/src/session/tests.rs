@@ -1,10 +1,13 @@
 //! The session over a real library: what is written, in which order, and what is heard of it.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::mpsc;
 
 use capsule_core::sidecar::CullFlag::{Neutral, Pick, Reject};
-use capsule_library::lifecycle::CULL_BATCH;
+use capsule_library::export::{self, Container, ExportOptions, OriginalsHere, Selection};
+use capsule_library::lifecycle::{CULL_BATCH, Places};
+use capsule_library::places::Languages;
 
 use super::*;
 use crate::catalogue::{Catalogue, View};
@@ -627,6 +630,66 @@ fn a_cancelled_import_keeps_what_it_has_and_the_session_goes_on() {
     assert!(matches!(events.recv(), Ok(Event::Saved { .. })));
     session.close();
     assert_eq!(scratch.open().asset_ids().len(), 3);
+}
+
+/// What a user wrote on a photo.
+#[derive(Debug, PartialEq)]
+struct Written {
+    caption: Option<String>,
+    labels: BTreeSet<String>,
+    stars: Option<u8>,
+}
+
+/// [`Written`] of every photo, by the digest of its original.
+fn written(ws: &Workspace) -> BTreeMap<String, Written> {
+    let of = |id: &Uuid| {
+        let sidecar = &ws.asset(id).expect("a photo").sidecar;
+        let written = Written {
+            caption: sidecar.caption.get().cloned(),
+            labels: sidecar.tags_user.value(),
+            stars: sidecar.rating.get().copied(),
+        };
+        (sidecar.hash.to_string(), written)
+    };
+    ws.asset_ids().iter().map(of).collect()
+}
+
+/// The files that carry the metadata are read, and are no photos of their own.
+#[test]
+fn an_export_is_imported_with_its_captions_labels_and_ratings() {
+    let old = Scratch::new();
+    let (mut ws, ids) = old.with_photos(2);
+    ws.set_caption(&ids[0], "Dinner").unwrap();
+    ws.tag_add(&ids[0], "Family").unwrap();
+    ws.tag_add(&ids[0], "Food").unwrap();
+    ws.set_rating(&ids[0], 4).unwrap();
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.container = Container::Folder;
+    let languages = Languages::new(["en"]).unwrap();
+    let places = Places {
+        finder: &(),
+        languages: &languages,
+    };
+    let out = old.path("leaving");
+    let plan = ws.plan_export(options, out.clone(), places).unwrap();
+    let go_on = &mut |_: export::Event<'_>| ControlFlow::Continue(());
+    let report = ws.export(&plan, &mut OriginalsHere, go_on).unwrap();
+    // Each photo with its JSON and XMP sidecars.
+    assert_eq!((report.files, report.is_complete()), (6, true));
+
+    let new = Scratch::new();
+    let desk = Desk::new(new.create());
+    desk.session.import(import_of(&out)).unwrap();
+    let Event::ImportFinished { outcome, .. } = desk.next() else {
+        panic!("no end of the import");
+    };
+    let summary = outcome.unwrap();
+    assert_eq!((summary.outcomes.len(), summary.imported_count()), (2, 2));
+    desk.session.close();
+
+    let expected = written(&ws);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(written(&new.open()), expected);
 }
 
 #[test]
