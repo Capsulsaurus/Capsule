@@ -109,7 +109,10 @@ pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
-pub use self::derivatives::StoredDerivative;
+pub(crate) use self::derivatives::ahead;
+#[cfg(test)]
+pub(crate) use self::derivatives::tests as derivative_fixtures;
+pub use self::derivatives::{MissingDerivatives, MissingEvent, StoredDerivative};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{
@@ -119,7 +122,7 @@ pub use self::enrollment::{
 };
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
-pub(crate) use self::import::{outlook, scan_exif};
+pub(crate) use self::import::{ReadSource, outlook, scan_exif};
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
@@ -653,6 +656,20 @@ pub struct SignedImportOptions {
     /// yet. It is made once the file has been read whole, so a file that cannot be read makes none.
     /// `None` refuses an album the library does not have.
     pub new_album: Option<String>,
+    /// Whether the preview is made with the thumbnail or left for later.
+    pub previews: Previews,
+}
+
+/// When the preview of an imported still is made. Its thumbnail is always made at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Previews {
+    /// At import, for a caller that has nobody to make it later.
+    #[default]
+    Now,
+    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest:
+    /// a preview takes far longer than everything else an import does. A still that is its own
+    /// preview is marked so at import all the same.
+    Later,
 }
 
 /// What one signed import produced: the asset's id plus whether derivatives could be generated
@@ -673,6 +690,8 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
+    /// Whether the preview was left for later, as [`SignedImportOptions::previews`] asked.
+    pub preview_to_make: bool,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,

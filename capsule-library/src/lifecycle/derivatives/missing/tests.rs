@@ -1,0 +1,265 @@
+//! What a run makes, what it leaves alone, and that a stopped one goes on.
+
+use std::collections::BTreeMap;
+
+use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::crypto::verify_derivative::verify_derivative;
+use capsule_core::derivative_format::DerivativeFormat;
+
+use super::super::super::{Previews, SignedImportOptions};
+use super::super::tests::{jpeg, workspace};
+use super::super::without_codecs;
+use super::*;
+
+const LATER: SignedImportOptions = SignedImportOptions {
+    move_source: false,
+    defer_source_release: false,
+    stack: None,
+    enrichment: None,
+    cull: capsule_core::sidecar::sidecar_v1::CullFlag::Neutral,
+    new_album: None,
+    previews: Previews::Later,
+};
+
+/// Larger than a preview, and still quick to encode.
+fn large() -> Vec<u8> {
+    jpeg(3200, 40, None)
+}
+
+fn import(ws: &mut Workspace, album: Uuid, dir: &Path, name: &str, bytes: &[u8]) -> Uuid {
+    let path = dir.join(name);
+    fs::write(&path, bytes).unwrap();
+    ws.import_asset_with(album, &path, &LATER).unwrap().asset_id
+}
+
+fn run(ws: &Workspace) -> MissingDerivatives {
+    ws.make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .unwrap()
+}
+
+/// What `asset_id` has, as `(role, format)` in the order it was made.
+fn held(ws: &Workspace, asset_id: Uuid) -> Vec<(DerivativeRole, String)> {
+    let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
+    stored_manifests(&dir, asset_id)
+        .into_iter()
+        .map(|m| (m.core.role, m.core.format))
+        .collect()
+}
+
+/// Every file under the library's `media/`, by name.
+fn files(ws: &Workspace, asset_id: Uuid) -> BTreeMap<String, Vec<u8>> {
+    let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return BTreeMap::new();
+    };
+    entries
+        .flatten()
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name, fs::read(e.path()).unwrap())
+        })
+        .collect()
+}
+
+fn encoded_formats() -> Vec<String> {
+    DerivativeFormat::STILL_DELIVERY_ORDER
+        .into_iter()
+        .filter(|format| format.is_encodable())
+        .map(|format| format.mime().to_owned())
+        .collect()
+}
+
+fn both_tiers() -> Vec<(DerivativeRole, String)> {
+    [DerivativeRole::Thumbnail, DerivativeRole::Preview]
+        .into_iter()
+        .flat_map(|role| encoded_formats().into_iter().map(move |f| (role, f)))
+        .collect()
+}
+
+/// The issue's own acceptance: a photo that a build without its codec imported gets both tiers from
+/// one with it, each verifiable, and a second run has nothing to do.
+#[test]
+fn a_photo_imported_without_a_codec_gains_both_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
+    assert_eq!(held(&ws, id), [], "the build that imported it had no codec");
+    // On this thread, because a run's workers are other threads, and there the codec is on.
+    let job = ws.job(&ws.assets[&id], missing_from(&[]));
+    let made = without_codecs(|| job.work(&()));
+    assert!(matches!(made, Made::NoCodec), "still nothing without it");
+
+    let report = run(&ws);
+    let expected = MissingDerivatives {
+        made: 1,
+        thumbnails: 1,
+        previews: 1,
+        ..MissingDerivatives::default()
+    };
+    assert_eq!(report, expected);
+    assert_eq!(held(&ws, id), both_tiers());
+    for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+        let stored = ws.stored_derivative(&id, role).unwrap();
+        assert!(stored.is_some(), "{role:?} is the picture that was signed");
+    }
+
+    let before = files(&ws, id);
+    let again = run(&ws);
+    assert_eq!((again.complete, again.made), (1, 0));
+    assert_eq!(files(&ws, id), before, "a second run writes nothing");
+}
+
+/// The preview joins the thumbnail an import made: the thumbnail's files stay byte for byte, and
+/// every chain still verifies.
+#[test]
+fn an_import_leaves_the_preview_and_a_run_adds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let thumbnails: Vec<_> = both_tiers()
+        .into_iter()
+        .filter(|(role, _)| *role == DerivativeRole::Thumbnail)
+        .collect();
+    assert_eq!(held(&ws, id), thumbnails);
+    let before = files(&ws, id);
+
+    let report = run(&ws);
+    assert_eq!((report.thumbnails, report.previews), (0, 1));
+    assert_eq!(held(&ws, id), both_tiers());
+    let after = files(&ws, id);
+    for (name, bytes) in before.iter().filter(|(name, _)| name.contains("thumbnail")) {
+        assert_eq!(&after[name], bytes, "{name} is not replaced");
+    }
+
+    let dir = ws.derivatives_dir(&ws.assets[&id]);
+    let mut heads = std::collections::HashMap::new();
+    for manifest in stored_manifests(&dir, id) {
+        let prior = heads.insert(manifest.core.role, manifest.link_hash());
+        assert_eq!(manifest.core.prior_provenance_hash, prior);
+        let outcome = verify_derivative(
+            &manifest,
+            id,
+            &ws.directory,
+            ws.authority(&album).unwrap(),
+            prior,
+        );
+        assert_eq!(outcome, VerifyOutcome::Accept);
+    }
+}
+
+/// A thumbnail made of a photo that is its own preview needs no run: the import says so at once.
+#[test]
+fn a_photo_within_the_preview_has_all_it_needs_at_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let path = dir.path().join("a.jpg");
+    fs::write(&path, jpeg(600, 40, None)).unwrap();
+    let imported = ws.import_asset_with(album, &path, &LATER).unwrap();
+    assert!(!imported.preview_to_make);
+    assert_eq!(run(&ws).complete, 1);
+}
+
+/// A cancelled run keeps what it made, says what is left, and the next goes on from there. A bundle
+/// cut in half, which a power cut can leave of an import, counts as none.
+#[test]
+fn a_stopped_run_goes_on_where_it_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let ids: Vec<Uuid> = (0..4)
+        .map(|n| {
+            let photo = jpeg(3200, 40 + n, None);
+            import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo)
+        })
+        .collect();
+    let bundle = ws
+        .derivatives_dir(&ws.assets[&ids[3]])
+        .join(format!("{}.derivatives.cbor", ids[3].simple()));
+    let whole = fs::read(&bundle).unwrap();
+    fs::write(&bundle, &whole[..whole.len() / 2]).unwrap();
+
+    let cancel = CancellationToken::new();
+    let mut events = Vec::new();
+    let stopped = ws
+        .make_missing_derivatives(&cancel, |event| {
+            events.push(event);
+            if event == MissingEvent::Done(ids[1]) {
+                cancel.cancel();
+            }
+        })
+        .unwrap();
+    assert_eq!((stopped.made, stopped.remaining), (2, 2));
+    assert_eq!(
+        events,
+        [
+            MissingEvent::Found(4),
+            MissingEvent::Done(ids[0]),
+            MissingEvent::Done(ids[1])
+        ],
+        "in the order of the library"
+    );
+
+    let rest = run(&ws);
+    assert_eq!((rest.complete, rest.made, rest.remaining), (2, 2, 0));
+    assert_eq!((rest.thumbnails, rest.previews), (1, 2));
+    for id in ids {
+        assert_eq!(held(&ws, id), both_tiers());
+    }
+}
+
+/// What a run cannot make is counted by its reason, and costs nothing else.
+#[test]
+fn what_cannot_be_made_is_said_and_stops_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let mut add = |name: &str, bytes: &[u8]| import(&mut ws, album, dir.path(), name, bytes);
+    let changed = add("changed.jpg", &large());
+    let broken = add("broken.jpg", &large()[..200]);
+    let gone = add("gone.jpg", &jpeg(3200, 41, None));
+    let trashed = add("trashed.jpg", &jpeg(3200, 42, None));
+    add("clip.mp4", b"\0\0\0\x18ftypisom\0\0\0\0isommp42");
+    add("photo.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic");
+    add("notes.txt", b"words");
+    let good = add("good.jpg", &jpeg(3200, 43, None));
+    let original = |id: Uuid| ws.original_path(&id).unwrap();
+    fs::write(original(changed), jpeg(3200, 44, None)).unwrap();
+    fs::remove_file(original(gone)).unwrap();
+    ws.soft_delete(&trashed, 30).unwrap();
+
+    let report = run(&ws);
+    assert_eq!(
+        (report.no_codec, report.not_pictures, report.elsewhere),
+        (2, 1, 1)
+    );
+    let failed: Vec<Uuid> = report.failed.iter().map(|(id, _)| *id).collect();
+    assert_eq!(failed, [changed, broken]);
+    assert_eq!(report.made, 1);
+    assert_eq!(held(&ws, good), both_tiers());
+}
+
+/// A photo that goes to a server takes the preview along that its import left for later.
+#[test]
+fn a_first_upload_carries_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let bundle = ws.upload_bundle(&id).unwrap();
+    let sent: Vec<_> = bundle
+        .derivatives
+        .iter()
+        .map(|blob| (blob.role, blob.format.clone()))
+        .collect();
+    assert_eq!(sent, both_tiers());
+    assert_eq!(bundle.derivative_manifests.len(), sent.len());
+}
+
+/// Only this device's own photos: the derivatives of another's belong to the chain it began.
+#[test]
+fn a_photo_of_another_device_is_left_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    ws.account.device.device_id = Uuid::now_v7();
+    let report = run(&ws);
+    assert_eq!((report.elsewhere, report.made), (1, 0));
+    assert_eq!(held(&ws, id).len(), encoded_formats().len());
+}

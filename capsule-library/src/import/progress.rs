@@ -23,6 +23,9 @@ pub enum ImportOutcome {
         /// thumbnail still reports the AVIF delivery variant and WebP as deferred, and that
         /// count is how the gap shrinks visibly as codecs land rather than silently.
         deferred_formats: u32,
+        /// Whether its preview was left for later: a photo larger than the preview has a thumbnail
+        /// and no preview yet.
+        preview_to_make: bool,
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,
@@ -172,6 +175,21 @@ impl ImportExecutionSummary {
                 )
             })
             .count()
+    }
+
+    /// How many imported photos have a thumbnail and no preview yet, because an import leaves it to
+    /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
+    pub fn previews_to_make(&self) -> usize {
+        let to_make = |o: &ImportOutcome| {
+            matches!(
+                o,
+                ImportOutcome::Imported {
+                    preview_to_make: true,
+                    ..
+                }
+            )
+        };
+        self.outcomes.iter().filter(|(_, o)| to_make(o)).count()
     }
 
     /// Every source file the library now holds, paired with the asset that holds it: each

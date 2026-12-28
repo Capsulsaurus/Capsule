@@ -208,6 +208,7 @@ fn outcome(path: &str, status: FileImportStatus, error: Option<&str>) -> FileImp
         status,
         asset_id: None,
         derivatives: None,
+        preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
         error: error.map(str::to_owned),

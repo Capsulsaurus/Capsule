@@ -608,6 +608,8 @@ impl Workspace {
     /// cannot be regenerated, because `seal_metadata_blob` draws a fresh nonce per call — so an
     /// asset edited since its import carries the copy its first edit kept, not its current blob.
     ///
+    /// A preview the import left for later is made first, unless a server has the asset already.
+    ///
     /// # Errors
     ///
     /// [`LifecycleError::CreateMetadataSuperseded`] when the create binds a metadata blob the
@@ -625,6 +627,7 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        self.make_preview_before_upload(asset);
         let album = self.album(&asset.album_id)?;
         let create_record = asset
             .chain

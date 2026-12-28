@@ -66,7 +66,7 @@ fn encoded(encoder: &impl EncodeImage<Rgb8>, width: u32, height: u32) -> Vec<u8>
 
 /// A JPEG carrying an EXIF orientation tag, so the decode path has a transform to apply and
 /// the sidecar's dimensions have to disagree with the stored ones.
-pub(in crate::lifecycle) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8> {
+pub(crate) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8> {
     let mut encoder = JpegEncoder::new().with_quality(90);
     if let Some(orientation) = orientation {
         // A TIFF header, then a directory of one entry: tag 0x0112, one SHORT.

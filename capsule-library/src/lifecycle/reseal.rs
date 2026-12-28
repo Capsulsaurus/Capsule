@@ -276,16 +276,13 @@ impl Workspace {
         // (5) Regenerate the derivatives at the current epoch, as fresh chains, excluding every
         // earlier sealing. Never fatal over pixels, exactly as at import.
         history.push((old.amk_version, old.key_commitment));
-        let still = decode_still(
-            &StillSource {
-                plaintext: held.as_deref().unwrap_or(&head),
-                size,
-                ext: &asset.ext,
-                src: &media_path,
-                exif: &ExifExtract::default(),
-            },
-            *asset_id,
-        );
+        let still = decode_still(&StillSource {
+            plaintext: held.as_deref().unwrap_or(&head),
+            size,
+            ext: &asset.ext,
+            src: &media_path,
+            exif: &ExifExtract::default(),
+        });
         let PreparedStill { derivatives, .. } = self.prepare_still_with(
             still,
             *asset_id,

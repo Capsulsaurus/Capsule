@@ -16,9 +16,35 @@ fn imported(
             asset_id: Uuid::from_u128(name.len() as u128),
             derivatives,
             deferred_formats,
+            preview_to_make: false,
             left_out: Vec::new(),
         },
     )
+}
+
+/// A preview that was left for later is counted, named by file, and said with the command for it.
+#[test]
+fn the_report_names_the_photos_without_a_preview_yet() {
+    let (path, mut outcome) = imported("/src/photo.jpg", DerivativeStatus::Decoded, 0);
+    if let ImportOutcome::Imported {
+        preview_to_make, ..
+    } = &mut outcome
+    {
+        *preview_to_make = true;
+    }
+    let small = imported("/src/small.jpg", DerivativeStatus::Decoded, 0);
+    let summary = ImportExecutionSummary {
+        outcomes: vec![(path, outcome), small],
+    };
+    let report = ImportReport::new(2, 2, &PlanCounts::default(), &summary);
+    assert_eq!(report.previews_to_make, 1);
+    let named: Vec<bool> = report.outcomes.iter().map(|o| o.preview_to_make).collect();
+    assert_eq!(named, [true, false]);
+    assert!(
+        summary_line(&report).contains(
+            "1 with a thumbnail and no preview yet; 'capsule library previews' makes them."
+        )
+    );
 }
 
 /// What a file says of itself and the library did not take is counted, named by file, and said.

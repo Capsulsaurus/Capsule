@@ -19,6 +19,8 @@
 //! that mean the *workspace* is broken — a missing album, a signer that refused — not the ones
 //! that mean the pixels were unreadable.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -35,18 +37,24 @@ use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
-    DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative,
-    MediaError, RawshiftDecoder, SealedDerivative, StillFormat, decode_guarded,
-    generate_still_derivatives, guarded,
+    DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, EncodedStill,
+    GeneratedDerivative, MediaError, RawshiftDecoder, SealedDerivative, StillDerivatives,
+    StillFormat, decode_guarded, encode_still_derivatives, guarded, provisional_thumbnail,
+    sign_still_derivatives, still_variants,
 };
 use capsule_core::sidecar::sidecar_v1::{Dimensions, Lqip as SidecarLqip};
 use uuid::Uuid;
 
 use super::upload::{derivative_role_name, read_derivative_bytes};
 use super::{
-    AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Result, Workspace, media_dir,
+    AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Previews, Result, Workspace, media_dir,
 };
 use crate::exif::ExifExtract;
+
+pub(crate) mod ahead;
+mod missing;
+
+pub use missing::{MissingDerivatives, MissingEvent};
 
 /// The file under import, as [`prepare_still`](Workspace::prepare_still) needs to see it.
 ///
@@ -92,6 +100,8 @@ pub(super) struct PreparedStill {
     pub(super) deferred_formats: usize,
     /// Whether derivatives were generated, and if not, why.
     pub(super) status: DerivativeStatus,
+    /// Whether the preview was left for later ([`Previews::Later`]).
+    pub(super) preview_to_make: bool,
 }
 
 impl PreparedStill {
@@ -109,6 +119,7 @@ impl PreparedStill {
             derivatives: Vec::new(),
             deferred_formats: 0,
             status,
+            preview_to_make: false,
         }
     }
 }
@@ -134,11 +145,85 @@ impl DecodedStill {
             decoded: Err(DerivativeStatus::DeferredNoCodec),
         }
     }
+
+    /// Everything the pixels are needed for: the placeholder and the encoded tiers. It needs no key,
+    /// so it can be done on any thread.
+    pub(super) fn derive(&self, previews: Previews) -> DerivedStill {
+        let pixels = self
+            .decoded
+            .as_ref()
+            .map_err(|status| *status)
+            .map(|decoded| {
+                let preview_to_make = previews == Previews::Later && !preview_is_original(decoded);
+                let tiers = if preview_to_make {
+                    &[DerivativeTier::Thumbnail][..]
+                } else {
+                    DerivativeTier::GENERATED
+                };
+                DerivedPixels {
+                    format: decoded.format,
+                    width: decoded.width(),
+                    height: decoded.height(),
+                    orientation: decoded.orientation_applied,
+                    lqip: lqip_from(decoded, &self.src),
+                    encoded: encode_still_derivatives(decoded, &still_variants(tiers)),
+                    preview_to_make,
+                }
+            });
+        DerivedStill {
+            src: self.src.clone(),
+            sniffed: self.sniffed,
+            exif_dimensions: self.exif_dimensions.clone(),
+            pixels,
+        }
+    }
+}
+
+/// Whether the original is itself the preview, so that there is none to encode.
+fn preview_is_original(decoded: &DecodedImage) -> bool {
+    DerivativeTier::Preview
+        .max_long_edge()
+        .is_some_and(|cap| decoded.width().max(decoded.height()) <= cap)
+}
+
+/// What [`DecodedStill::derive`] made of a still. Only the sealing and the signatures are missing.
+pub(super) struct DerivedStill {
+    src: PathBuf,
+    sniffed: Option<StillFormat>,
+    exif_dimensions: Option<Dimensions>,
+    pixels: std::result::Result<DerivedPixels, DerivativeStatus>,
+}
+
+/// What a decoded frame gave.
+struct DerivedPixels {
+    format: StillFormat,
+    width: u32,
+    height: u32,
+    orientation: u16,
+    lqip: Option<SidecarLqip>,
+    encoded: std::result::Result<EncodedStill, MediaError>,
+    preview_to_make: bool,
+}
+
+/// The picture to show while the original of `decoded` is sealed. Where the thumbnail tier is
+/// encoded already, it is that one's bytes.
+pub(super) fn provisional_of(
+    decoded: &DecodedImage,
+    derived: Option<&DerivedStill>,
+) -> std::result::Result<Vec<u8>, MediaError> {
+    let encoded = derived
+        .and_then(|derived| derived.pixels.as_ref().ok())
+        .and_then(|pixels| pixels.encoded.as_ref().ok())
+        .and_then(|still| still.bytes(DerivativeTier::Thumbnail, DerivativeFormat::Avif));
+    encoded.map_or_else(
+        || provisional_thumbnail(decoded),
+        |bytes| Ok(bytes.to_vec()),
+    )
 }
 
 /// Decode `source` once, behind the pixel budget and the panic boundary. Never fails: bytes that
 /// yield no pixels carry the reason instead.
-pub(super) fn decode_still(source: &StillSource<'_>, asset_id: Uuid) -> DecodedStill {
+pub(super) fn decode_still(source: &StillSource<'_>) -> DecodedStill {
     let StillSource {
         plaintext,
         size,
@@ -163,7 +248,6 @@ pub(super) fn decode_still(source: &StillSource<'_>, asset_id: Uuid) -> DecodedS
         // failed decode, the bucket a still over the pixel budget lands in too: a
         // supported format that produced no derivative, worth someone looking at.
         tracing::warn!(
-            asset_id = %asset_id,
             path = %src.display(),
             format = ?sniffed,
             size,
@@ -178,14 +262,43 @@ pub(super) fn decode_still(source: &StillSource<'_>, asset_id: Uuid) -> DecodedS
         };
     }
 
-    let decoded = decode_guarded(&RawshiftDecoder, plaintext, ext)
-        .map_err(|error| classify(&error, src, sniffed));
+    let decoded = decode_with_this_build(plaintext, ext).map_err(|e| classify(&e, src, sniffed));
     DecodedStill {
         src: src.to_path_buf(),
         sniffed,
         exif_dimensions,
         decoded,
     }
+}
+
+fn decode_with_this_build(
+    plaintext: &[u8],
+    ext: &str,
+) -> std::result::Result<DecodedImage, MediaError> {
+    #[cfg(test)]
+    if NO_CODEC.with(Cell::get)
+        && let Some(format) = StillFormat::detect(plaintext, ext)
+    {
+        return Err(MediaError::UnsupportedFormat {
+            format,
+            op: capsule_core::media::FormatOp::Decode,
+        });
+    }
+    decode_guarded(&RawshiftDecoder, plaintext, ext)
+}
+
+#[cfg(test)]
+thread_local! {
+    static NO_CODEC: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `body` as a build that has no codec, on this thread.
+#[cfg(test)]
+pub(super) fn without_codecs<T>(body: impl FnOnce() -> T) -> T {
+    NO_CODEC.with(|off| off.set(true));
+    let out = body();
+    NO_CODEC.with(|off| off.set(false));
+    out
 }
 
 /// Map a decode failure onto the status the run summary counts, logging the distinction that
@@ -288,45 +401,62 @@ pub(super) struct ExistingDerivatives {
 /// unreadable bundle as "no constraints" is the safe direction for the chain (a role restarts)
 /// but the unsafe one for keys, so the warning says which risk is being taken.
 pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDerivatives {
-    let empty = ExistingDerivatives {
-        heads: HashMap::new(),
-        sealed: Vec::new(),
-    };
+    ExistingDerivatives::of(&stored_manifests(dir, asset_id))
+}
+
+/// The manifests of `asset_id`'s bundle in `dir`, oldest first. None, logged, where it does not
+/// decode, as after a crash that left half of it.
+fn stored_manifests(dir: &Path, asset_id: Uuid) -> Vec<DerivativeManifest> {
     let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
     let Ok(bytes) = fs::read(&path) else {
-        return empty;
+        return Vec::new();
     };
-    let Ok(manifests) = cbor::from_slice::<Vec<DerivativeManifest>>(&bytes) else {
+    cbor::from_slice(&bytes).unwrap_or_else(|error| {
         tracing::warn!(
             path = %path.display(),
+            %error,
             "derivatives: undecodable bundle; every role's chain restarts and no key used \
              before can be excluded from the next draw"
         );
-        return empty;
-    };
+        Vec::new()
+    })
+}
 
-    // Generation order is the chain order, so the last manifest of a role is that role's head.
-    let mut heads = HashMap::new();
-    let mut sealed = Vec::new();
-    for manifest in &manifests {
-        let epoch = manifest.core.amk_version.unwrap_or(AmkVersion(0));
-        sealed.push((epoch, manifest.core.key_commitment));
-        if is_original_marker(manifest) {
-            // It is never sent, so a link that named it would name nothing a receiver can find.
-            continue;
-        }
-        match cbor::to_canonical_vec(manifest) {
-            Ok(canonical) => {
-                heads.insert(manifest.core.role, hash::hash_bytes(&canonical));
+impl ExistingDerivatives {
+    fn of(manifests: &[DerivativeManifest]) -> Self {
+        // Generation order is the chain order, so the last manifest of a role is that role's head.
+        let mut heads = HashMap::new();
+        let mut sealed = Vec::new();
+        for manifest in manifests {
+            let epoch = manifest.core.amk_version.unwrap_or(AmkVersion(0));
+            sealed.push((epoch, manifest.core.key_commitment));
+            if is_original_marker(manifest) {
+                // It is never sent, so a link that named it would name nothing a receiver can find.
+                continue;
             }
-            Err(error) => tracing::warn!(
-                %error,
-                "derivatives: a persisted manifest did not re-serialise; its role's chain \
-                 restarts rather than linking to something unverifiable"
-            ),
+            match cbor::to_canonical_vec(manifest) {
+                Ok(canonical) => {
+                    heads.insert(manifest.core.role, hash::hash_bytes(&canonical));
+                }
+                Err(error) => tracing::warn!(
+                    %error,
+                    "derivatives: a persisted manifest did not re-serialise; its role's chain \
+                     restarts rather than linking to something unverifiable"
+                ),
+            }
         }
+        Self { heads, sealed }
     }
-    ExistingDerivatives { heads, sealed }
+}
+
+/// What the derivatives of one asset are sealed with.
+struct Sealing<'a> {
+    /// The key of the album's current epoch.
+    amk: &'a Amk,
+    /// What the original's own manifest commits to.
+    original: SealedDerivative,
+    /// The sealings the original has had.
+    spent: Spent,
 }
 
 /// The album-key half of derivative generation: `media` produces the bytes, this encrypts them.
@@ -440,7 +570,14 @@ impl Workspace {
             &media_dir(&self.root, capture_utc).join("derivatives"),
             asset_id,
         );
-        self.prepare_still_with(still, asset_id, album_id, amk, original, existing)
+        self.sign_still(
+            still.derive(Previews::Now),
+            asset_id,
+            album_id,
+            amk,
+            original,
+            existing,
+        )
     }
 
     /// [`prepare_still`](Self::prepare_still) over a caller-supplied [`ExistingDerivatives`]
@@ -460,20 +597,43 @@ impl Workspace {
         original: &AssetEncryption,
         existing: ExistingDerivatives,
     ) -> Result<PreparedStill> {
-        let DecodedStill {
+        let derived = still.derive(Previews::Now);
+        self.sign_still(derived, asset_id, album_id, amk, original, existing)
+    }
+
+    /// Seal and sign what [`DecodedStill::derive`] made: the part of
+    /// [`prepare_still_with`](Self::prepare_still_with) that needs the album's keys.
+    pub(super) fn sign_still(
+        &self,
+        still: DerivedStill,
+        asset_id: Uuid,
+        album_id: Uuid,
+        amk: &Amk,
+        original: &AssetEncryption,
+        existing: ExistingDerivatives,
+    ) -> Result<PreparedStill> {
+        let DerivedStill {
             src,
             sniffed,
             exif_dimensions,
-            decoded,
+            pixels,
         } = still;
-        let decoded = match decoded {
-            Ok(decoded) => decoded,
+        let DerivedPixels {
+            format,
+            width,
+            height,
+            orientation,
+            lqip,
+            encoded,
+            preview_to_make,
+        } = match pixels {
+            Ok(pixels) => pixels,
             Err(status) => return Ok(PreparedStill::undecoded(sniffed, exif_dimensions, status)),
         };
 
         let dimensions = Some(Dimensions {
-            width: decoded.width(),
-            height: decoded.height(),
+            width,
+            height,
             unknown: Default::default(),
         });
         if let (Some(pixels), Some(exif_dims)) = (dimensions.as_ref(), exif_dimensions.as_ref())
@@ -488,53 +648,35 @@ impl Workspace {
                 pixel_height = pixels.height,
                 exif_width = exif_dims.width,
                 exif_height = exif_dims.height,
-                orientation = decoded.orientation_applied,
+                orientation,
                 "derivatives: decoded dimensions differ from EXIF; the pixels are authoritative"
             );
         }
-        let lqip = lqip_from(&decoded, &src);
 
-        let album = self.album(&album_id)?;
-        let ExistingDerivatives { heads, sealed } = existing;
         // The original is a file of this id too.
-        let mut spent = Spent::new(AmkVersion(album.current_epoch));
+        let mut spent = Spent::new(AmkVersion(self.album(&album_id)?.current_epoch));
         spent.add(AmkVersion(original.key_epoch), original.key_commitment);
-        for (epoch, commitment) in sealed {
-            spent.add(epoch, commitment);
-        }
-
-        let ctx = DerivativeContext {
-            source_asset_id: asset_id,
-            crypto_suite_id: CRYPTO_SUITE_ID,
-            protocol_version: PROTOCOL_VERSION.into(),
-            amk_version: AmkVersion(album.current_epoch),
-            generated_by_device: self.account.device.device_id,
-            generated_by_client: self.client_version.clone(),
-            generated_at: super::now_rfc3339(),
-            device_signer: self.device_signer.as_ref(),
-            write_tier_signer: album.write_tier_signer()?,
-            sealer: &AlbumSealer {
+        // Not propagated unless the workspace is at fault. A codec refusing a frame the decoder
+        // just produced is a real defect, but it is this asset's derivative that is broken: the
+        // signed original, its dimensions and its placeholder are all still right, and failing the
+        // import would trade a missing thumbnail for a missing backup. A refusal on *some* pairs
+        // never reaches here, because it is a deferral and the rest ship. So this is the asset with
+        // no derivative at all, reported as `DecodeFailed`, "a supported path produced no derivative
+        // and somebody should look at it", and the run summary counts it.
+        let signed = encoded.and_then(|encoded| {
+            let sealing = Sealing {
                 amk,
-                asset_id,
-                spent: RefCell::new(spent),
-            },
-            // Empty on a create; a regeneration continues each role's chain from here.
-            prior_heads: &heads,
-            // The `original` sentinel references the original blob rather than encrypting
-            // anything, so it signs what the original's own manifest signs.
-            original: original.into(),
-        };
-        // Guarded, and **not** propagated on failure. A codec refusing a frame the decoder just
-        // produced is a real defect, but it is this asset's derivative that is broken, not the
-        // workspace: the signed original, its dimensions and its placeholder are all still
-        // right, and failing the import would trade a missing thumbnail for a missing backup.
-        // Reported as `DecodeFailed` — the "a supported path produced no derivative and somebody
-        // should look at it" bucket — so the run summary counts it instead of staying silent.
-        let generated = guarded("derivatives", || {
-            generate_still_derivatives(&decoded, DerivativeTier::GENERATED, &ctx)
+                original: original.into(),
+                spent,
+            };
+            self.sign_encoded(encoded, asset_id, album_id, sealing, existing)
         });
-        let derivatives = match generated {
-            Ok(derivatives) => derivatives,
+        let (derivatives, deferred_formats, status) = match signed {
+            Ok(made) => (
+                made.generated,
+                made.deferred.len(),
+                DerivativeStatus::Decoded,
+            ),
             // **A signing fault is the workspace's, not this asset's.** A hardware signer that
             // refuses, or a missing epoch write-tier key, is the same fault that would stop the
             // asset's own manifest being authored — degrading it to "no thumbnail" would hide a
@@ -548,46 +690,77 @@ impl Workspace {
                 );
                 return Err(LifecycleError::Io(format!("derivative signing: {error}")));
             }
-            // Everything else is about *pixels*: a codec refused a frame, a resize was rejected,
-            // a third-party encoder panicked. A refusal on *some* pairs never reaches here —
-            // generation records it as a deferral and ships the rest, so a failed preview AVIF
-            // does not cost the thumbnail JXL — this arm is the asset with no derivative at all.
-            // The signed original, its dimensions and its
-            // placeholder are all still right, and failing the import would trade a missing
-            // thumbnail for a missing backup — which is the whole of the no-codec reasoning
-            // and this module's stated contract. Reported as `DecodeFailed`, the "a supported path
-            // produced no derivative and somebody should look at it" bucket, so the run summary
-            // counts it instead of staying silent.
             Err(error) => {
                 tracing::warn!(
                     asset_id = %asset_id,
                     path = %src.display(),
-                    format = %decoded.format,
-                    width = decoded.width(),
-                    height = decoded.height(),
+                    %format,
+                    width,
+                    height,
                     %error,
                     "derivatives: the still decoded but no derivative could be produced from it; \
                      the original, its dimensions and its placeholder are committed regardless"
                 );
-                return Ok(PreparedStill {
-                    format: Some(decoded.format),
-                    dimensions,
-                    lqip,
-                    derivatives: Vec::new(),
-                    deferred_formats: 0,
-                    status: DerivativeStatus::DecodeFailed,
-                });
+                (Vec::new(), 0, DerivativeStatus::DecodeFailed)
             }
         };
-
         Ok(PreparedStill {
-            format: Some(decoded.format),
+            format: Some(format),
             dimensions,
             lqip,
-            deferred_formats: derivatives.deferred.len(),
-            derivatives: derivatives.generated,
-            status: DerivativeStatus::Decoded,
+            derivatives,
+            deferred_formats,
+            status,
+            preview_to_make: preview_to_make && status == DerivativeStatus::Decoded,
         })
+    }
+
+    /// Seal and sign `encoded` as derivatives of `asset_id` at its album's current epoch, after what
+    /// `existing` holds. [`MediaError::Sign`] is the workspace's fault, and any other error is this
+    /// still's.
+    fn sign_encoded(
+        &self,
+        encoded: EncodedStill,
+        asset_id: Uuid,
+        album_id: Uuid,
+        sealing: Sealing<'_>,
+        existing: ExistingDerivatives,
+    ) -> std::result::Result<StillDerivatives, MediaError> {
+        let Sealing {
+            amk,
+            original,
+            mut spent,
+        } = sealing;
+        let refused = |error: LifecycleError| MediaError::Sign {
+            detail: error.to_string(),
+        };
+        let album = self.album(&album_id).map_err(refused)?;
+        let ExistingDerivatives { heads, sealed } = existing;
+        for (epoch, commitment) in sealed {
+            spent.add(epoch, commitment);
+        }
+        let ctx = DerivativeContext {
+            source_asset_id: asset_id,
+            crypto_suite_id: CRYPTO_SUITE_ID,
+            protocol_version: PROTOCOL_VERSION.into(),
+            amk_version: AmkVersion(album.current_epoch),
+            generated_by_device: self.account.device.device_id,
+            generated_by_client: self.client_version.clone(),
+            generated_at: super::now_rfc3339(),
+            device_signer: self.device_signer.as_ref(),
+            write_tier_signer: album.write_tier_signer().map_err(refused)?,
+            sealer: &AlbumSealer {
+                amk,
+                asset_id,
+                spent: RefCell::new(spent),
+            },
+            // Empty on a create; a later run continues each role's chain from here.
+            prior_heads: &heads,
+            // The `original` sentinel references the original blob rather than encrypting
+            // anything, so it signs what the original's own manifest signs.
+            original,
+        };
+        guarded("derivatives", || sign_still_derivatives(encoded, &ctx))
     }
 
     /// Write the generated derivative bytes plus their signed manifest bundle under the asset's
@@ -814,7 +987,7 @@ impl Workspace {
 mod head_tests;
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;
 
 // ── The nonce-prefix reuse refusal (encryption.md, "Re-keying on Rewrite") ───
 
