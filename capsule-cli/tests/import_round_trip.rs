@@ -839,6 +839,29 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
     );
 }
 
+/// `"$DIR//sub"`, which `"$DIR/sub"` gives where `DIR` ends in a `/`, and `"$DIR/./sub"` leave out
+/// what the plain path does.
+#[cfg(unix)]
+#[test]
+fn an_absolute_exclude_pattern_is_matched_however_its_path_is_written() {
+    let fx = fixture();
+    let files: [(&str, &[u8]); 2] = [("sub/a.jpg", &fx.image), ("sub/deep/b.jpg", &fx.image)];
+    write_files(&fx.source, &files);
+    let source = path(&fx.source);
+    for pattern in [
+        format!("{source}/sub"),
+        format!("{source}//sub"),
+        format!("{source}/./sub"),
+    ] {
+        let args = ["import", source, "--library", path(&fx.library)];
+        let flags = ["--passphrase-stdin", "--json", "--dry-run", "--exclude"];
+        let out = fx.run(&[&args[..], &flags[..], &[&pattern]].concat(), true);
+        let report: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+        assert_eq!(count(&report, "excluded"), 2, "{pattern}");
+        assert_eq!(count(&report, "would_import"), 1, "{pattern}");
+    }
+}
+
 /// Write each of `files` below `root`, with the folders it needs.
 fn write_files(root: &Path, files: &[(&str, &[u8])]) {
     for (name, bytes) in files {

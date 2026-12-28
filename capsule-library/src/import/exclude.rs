@@ -61,7 +61,10 @@ impl Exclusions {
                 return Err(bad("it names nothing".to_owned()));
             }
             let (set, pattern) = if Path::new(pattern).is_absolute() {
-                let resolved = without_parents(Path::new(pattern));
+                let resolved = normalised(Path::new(pattern));
+                if resolved.parent().is_none() {
+                    return Err(bad("it names nothing".to_owned()));
+                }
                 (&mut whole, resolved.to_string_lossy().into_owned())
             } else if is_path {
                 (&mut below, pattern.to_owned())
@@ -164,16 +167,16 @@ fn unlike_names() -> impl Iterator<Item = String> {
 }
 
 fn absolute(path: &Path) -> PathBuf {
-    without_parents(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+    normalised(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
-/// `path`, which is absolute, with each `..` resolved as the file system does: the parent of a link
-/// to a folder is the one its target is in. Other links stay as they are written.
-fn without_parents(path: &Path) -> PathBuf {
-    if !path.components().any(|part| part == Component::ParentDir) {
-        return path.to_path_buf();
-    }
+/// `path`, which is absolute, in the one form a source, a file and a pattern are compared in. A
+/// repeated `/`, also at the start, and a `.` part are dropped. Each `..` is resolved as the file
+/// system does: the parent of a link to a folder is the one its target is in. Other links stay as
+/// they are written.
+fn normalised(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
+    // `components` gives no empty part and no `.` of an absolute path.
     for part in path.components() {
         if part != Component::ParentDir {
             resolved.push(part);
