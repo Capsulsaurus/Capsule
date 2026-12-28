@@ -225,6 +225,48 @@ fn purged_chain(provenance_path: &Path, stem: &str) -> Option<(Uuid, ProvenanceC
     headed_by_delete.then_some((asset_id, chain))
 }
 
+/// Where the library at `root` keeps its account: the sealed master key, identity and device keys.
+fn account_path(root: &Path) -> PathBuf {
+    root.join(".library").join("account.cbor")
+}
+
+/// Whether something is at `path`. A path that leads through a file is of nothing; one that cannot
+/// be looked at is an error, because taking it for absent is how an account is written over.
+fn is_there(path: &Path) -> Result<bool> {
+    match path.try_exists() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
+        found => found.map_err(|e| LifecycleError::Io(format!("{}: {e}", path.display()))),
+    }
+}
+
+/// The first thing found in the library at `root` that only an account can have made: the album
+/// keystore, the device directory, or any file of an asset, which is one under `media/` whose name
+/// starts with an asset id. Anything else there, such as what a file manager leaves, is not.
+///
+/// The account file is written before every one of them, so an open that was cut short leaves none
+/// of them without it.
+fn made_by_an_account(root: &Path) -> Result<Option<PathBuf>> {
+    for path in [AlbumStore::path(root), Workspace::directory_path(root)] {
+        if is_there(&path)? {
+            return Ok(Some(path));
+        }
+    }
+    let media = root.join("media");
+    if !is_there(&media)? {
+        return Ok(None);
+    }
+    for entry in WalkDir::new(&media) {
+        // A folder that cannot be read may hold assets, so the library is not taken for unused.
+        let entry = entry.map_err(|e| LifecycleError::Io(e.to_string()))?;
+        let name = entry.file_name().to_string_lossy();
+        let stem = name.split('.').next().unwrap_or_default();
+        if !entry.file_type().is_dir() && Uuid::parse_str(stem).is_ok() {
+            return Ok(Some(entry.into_path()));
+        }
+    }
+    Ok(None)
+}
+
 /// The asset at `provenance_path` and what of it a newer version wrote.
 fn newer_asset(provenance_path: &Path, stem: &str) -> Option<(Uuid, NewerVersion)> {
     let asset_id = Uuid::parse_str(stem).ok()?;
@@ -441,7 +483,7 @@ impl Workspace {
                 self.account.user_id
             )));
         }
-        let path = self.root.join(".library").join("account.cbor");
+        let path = account_path(&self.root);
         let bytes = fs::read(&path).map_err(|e| LifecycleError::Io(e.to_string()))?;
         let mut file: AccountFile =
             cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -622,7 +664,7 @@ impl Workspace {
         let file = account.to_file_with(passphrase, params)?;
         let acct_bytes =
             cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        write_durable(&root.join(".library").join("account.cbor"), &acct_bytes)
+        write_durable(&account_path(root), &acct_bytes)
             .map_err(|e| LifecycleError::Io(e.to_string()))?;
 
         // The album keystore exists from day one, even empty: a library whose `albums.cbor` is
@@ -681,6 +723,31 @@ impl Workspace {
         self
     }
 
+    /// Whether the library at `root` has an account, which its passphrase unlocks. `false` for one
+    /// that was made and never used: the first open gives it an account. Reads only, and needs no
+    /// passphrase.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::AccountFileMissing`] when there is no account file and the library was
+    /// used, and [`LifecycleError::Io`] when that cannot be told.
+    pub fn has_account(root: &Path) -> Result<bool> {
+        let account = account_path(root);
+        if is_there(&account)? {
+            return Ok(true);
+        }
+        if let Some(found) = made_by_an_account(root)? {
+            tracing::error!(
+                missing = %account.display(),
+                found = %found.display(),
+                "the library's account file is missing and the library was used; it is not opened"
+            );
+            return Err(LifecycleError::AccountFileMissing(account));
+        }
+        tracing::debug!(root = %root.display(), "the library has no account yet");
+        Ok(false)
+    }
+
     /// Open an **existing** library at `root` as a signed workspace, unlocking (or, on first use,
     /// creating + persisting) the account under `passphrase`. `params` sets the Argon2id cost for
     /// a first-time account and the share-link wrap tier.
@@ -708,6 +775,9 @@ impl Workspace {
     /// Still session-scoped by design, and dropped on close: the federation group assertions
     /// (re-delivered by the feed), the pending guest-drop inbox (server-authoritative), and the
     /// issued share/upload link records — see the [`Workspace`] fields for why each is deferred.
+    ///
+    /// A library that was used and has no account file is refused with
+    /// [`LifecycleError::AccountFileMissing`], by every `open*`, before anything is written.
     ///
     /// A library whose device signing key is hardware-bound is refused here; it opens through
     /// [`open_with_hardware_signer`](Self::open_with_hardware_signer).
@@ -771,6 +841,8 @@ impl Workspace {
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
     ) -> Result<Self> {
+        // Before anything that writes, so that a library whose account file comes back is as it was.
+        Self::has_account(root)?;
         let library = crate::library::open_library(root)?;
         // Before anything reads an asset. A record that cannot be settled does not close the
         // library: it is read as it stands, and no asset is rewritten until the record is.
@@ -782,7 +854,7 @@ impl Workspace {
                 "workspace open: an interrupted edit could not be undone; edits are refused until it is"
             ),
         }
-        let account_path = root.join(".library").join("account.cbor");
+        let account_path = account_path(root);
         let (account, device_signer) = if account_path.exists() {
             let bytes = fs::read(&account_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
             let file: AccountFile =

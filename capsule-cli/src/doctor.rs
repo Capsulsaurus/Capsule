@@ -98,6 +98,10 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
         LifecycleError::Library(LibraryError::Locked { .. }) => {
             Ok(("another process has it open", None))
         }
+        LifecycleError::AccountFileMissing(_) => Ok((
+            "its account file, .library/account.cbor, is missing; put it back from a backup",
+            None,
+        )),
         _ => Ok(("it did not open; the log says why", None)),
     }
 }

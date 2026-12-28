@@ -1707,3 +1707,109 @@ fn an_asset_whose_original_is_not_here_is_held_and_named_by_an_export() {
     ));
     assert!(!out.exists(), "nothing is written");
 }
+
+/// Every file and folder under `root`, with what each file holds.
+fn contents(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    WalkDir::new(root)
+        .into_iter()
+        .map(|entry| {
+            let path = entry.unwrap().into_path();
+            let bytes = path.is_file().then(|| fs::read(&path).unwrap());
+            (path, bytes)
+        })
+        .collect()
+}
+
+/// A library that was used and lost its account file is never given another account: any one thing
+/// the first one made is enough to refuse it. Nothing is written, so putting the file back is all it
+/// takes.
+#[test]
+fn a_used_library_without_its_account_file_is_refused_and_left_alone() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let photo = src.path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF kept").unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &photo).unwrap();
+    let user = ws.user_id();
+    drop(ws);
+
+    // An open that got as far as the lock would make this file again.
+    let state = lib.path().join(".library");
+    fs::remove_file(state.join("lock")).unwrap();
+    let account = state.join("account.cbor");
+    let whole = contents(lib.path());
+    let of_the_asset: Vec<PathBuf> = whole
+        .keys()
+        .filter(|path| path.is_file() && path.starts_with(lib.path().join("media")))
+        .cloned()
+        .collect();
+    let evidence = [state.join("albums.cbor"), state.join("directory.cbor")]
+        .into_iter()
+        .chain(of_the_asset.iter().cloned());
+    assert!(of_the_asset.len() >= 3, "original, sidecar and chain");
+
+    for kept in evidence.clone() {
+        for path in evidence.clone().chain([account.clone()]) {
+            if path != kept {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let before = contents(lib.path());
+        let refused = Workspace::open(lib.path(), b"another", FAST_PARAMS)
+            .map(drop)
+            .unwrap_err();
+        assert!(
+            matches!(&refused, LifecycleError::AccountFileMissing(path) if *path == account),
+            "{}: {refused:?}",
+            kept.display()
+        );
+        assert_eq!(contents(lib.path()), before, "{}", kept.display());
+        for (path, bytes) in &whole {
+            if let Some(bytes) = bytes {
+                fs::write(path, bytes).unwrap();
+            }
+        }
+    }
+
+    let reopened = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(reopened.user_id(), user);
+    assert_eq!(reopened.albums(), vec![(album, "Trip".to_owned())]);
+    assert_eq!(reopened.verify(&id).unwrap(), VerifyOutcome::Accept);
+}
+
+/// A library that was made and never used gets its account on the first open, also when something
+/// else left a file in it.
+#[test]
+fn an_unused_library_gets_its_account_on_the_first_open() {
+    let lib = TempDir::new().unwrap();
+    drop(crate::library::init::init_library(lib.path(), "Photos").unwrap());
+    fs::write(lib.path().join("media").join(".DS_Store"), b"finder").unwrap();
+    assert!(!Workspace::has_account(lib.path()).unwrap());
+
+    let user = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS)
+        .unwrap()
+        .user_id();
+    assert!(Workspace::has_account(lib.path()).unwrap());
+    let again = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(again.user_id(), user);
+}
+
+/// What cannot be looked at is not taken for absent.
+#[cfg(unix)]
+#[test]
+fn a_library_whose_photos_cannot_be_looked_at_is_not_taken_for_unused() {
+    let lib = TempDir::new().unwrap();
+    drop(crate::library::init::init_library(lib.path(), "Photos").unwrap());
+    let media = lib.path().join("media");
+    fs::remove_dir_all(&media).unwrap();
+    // A link to itself fails for every user, root included.
+    std::os::unix::fs::symlink(&media, &media).unwrap();
+
+    let refused = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS)
+        .map(drop)
+        .unwrap_err();
+    assert!(matches!(refused, LifecycleError::Io(_)), "{refused:?}");
+    assert!(!lib.path().join(".library/account.cbor").exists());
+}
