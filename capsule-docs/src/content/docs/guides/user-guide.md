@@ -217,6 +217,16 @@ walk are in the library; once they are gone, so is that context.
   trash until you do this. The space may stay in use: a snapshot of the file system still holds the
   files, and so does a source that was cloned at import. An original that is also in another album is
   kept there and not counted.
+- The import record keeps the path and the SHA-256 of a photo you deleted for good, so `capsule imports find`
+  still says that you had it. To remove that too, first collect every `run_id` that names the photo:
+  - `capsule imports find <source path> --json` gives the runs that met the file at that path, those where it failed
+    or was interrupted included.
+  - `capsule imports paths <asset id> --json` gives the runs and paths recorded for that id. A photo put in another
+    album has a new id there, and earlier records do not name it. So ask for the id it had before as well, which
+    `imports find` shows as `asset_id`. Then use `imports find` on each further path this gives.
+
+  Then delete `.library/imports/<run id>.jsonl` in the library for each of them, while Capsule is not running. This
+  forgets where every photo of those imports came from, and changes no photo.
 
 ## Share
 

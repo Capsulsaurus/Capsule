@@ -536,6 +536,41 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
     assert_eq!(decide(&ws, true).to_import, 1);
 }
 
+/// The record is the history of the run, so a purge does not reach into it. A user who wants the
+/// path gone too deletes the file.
+#[test]
+fn a_purge_leaves_the_record_as_it_was() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(src.path().join("a.jpg"), b"one").unwrap();
+    fs::write(src.path().join("b.jpg"), b"four").unwrap();
+    let mut ws = create(lib.path());
+    import(&mut ws, src.path());
+    let run = runs(lib.path()).remove(0);
+    let record = record_path(lib.path(), run.run_id);
+    let before = fs::read(&record).unwrap();
+    let gone = outcome_of(&run, "a.jpg").1.unwrap();
+    let kept = outcome_of(&run, "b.jpg").1.unwrap();
+    let hash = ws.asset(&gone).unwrap().sidecar.hash.to_hex();
+
+    ws.soft_delete(&gone, 30).unwrap();
+    ws.purge(&gone).unwrap();
+    drop(ws);
+    let ws = reopen(lib.path());
+
+    assert!(ws.asset(&gone).is_none());
+    assert_eq!(fs::read(&record).unwrap(), before);
+    let run = runs(lib.path()).remove(0);
+    let file = run.files.iter().find(|f| f.asset_id == Some(gone)).unwrap();
+    assert_eq!(file.path, src.path().join("a.jpg"));
+    assert_eq!(file.sha256, Some(hash));
+    drop(ws);
+
+    fs::remove_file(&record).unwrap();
+    let ws = reopen(lib.path());
+    assert!(runs(lib.path()).is_empty());
+    assert_eq!(ws.asset_ids(), [kept]);
+}
+
 /// Blocks the import for good when the second file reaches the stage named.
 struct HangAt {
     stage: ImportStage,

@@ -163,6 +163,47 @@ fn a_parent_in_the_source_or_the_pattern_is_resolved() {
     assert!(excludes("photos", "/photos/sub/..", "/photos/sub/../a.jpg"));
 }
 
+/// `"$DIR//sub"` is what `"$DIR/sub"` gives where `DIR` ends in a `/`.
+#[cfg(unix)]
+#[test]
+fn a_repeated_separator_and_a_dot_part_in_an_absolute_pattern_are_dropped() {
+    for pattern in [
+        "/photos//sub",
+        "/photos/./sub",
+        "//photos/sub",
+        "/./photos/sub",
+        "/photos/.//./sub",
+        "/photos//sub//",
+        "/photos/./sub/./",
+        "/photos/x/..//./sub",
+        "/photos//sub/*",
+        "/photos/./sub/**",
+    ] {
+        assert!(left_out(pattern, "/photos/sub/a.jpg"), "{pattern}");
+        assert!(folder_left_out(pattern, "/photos/sub"), "{pattern}");
+        assert!(!left_out(pattern, "/photos/other/a.jpg"), "{pattern}");
+    }
+    // The `/` at the end still matches folders only.
+    assert!(left_out("/photos//sub", "/photos/sub"));
+    assert!(!left_out("/photos//sub//", "/photos/sub"));
+    // A name that starts with a full stop is no `.` part.
+    assert!(left_out("/photos//.sub", "/photos/.sub/a.jpg"));
+    assert!(!left_out("/photos//.sub", "/photos/sub/a.jpg"));
+}
+
+/// `std::path::absolute` keeps two `/` at the start of a path.
+#[cfg(unix)]
+#[test]
+fn a_source_written_with_repeated_separators_matches_the_plain_pattern() {
+    for source in ["//photos", "/photos//", "/./photos"] {
+        let within = Exclusions::new(&["/photos/sub"])
+            .unwrap()
+            .within(&[source.into()]);
+        let file = Path::new(source).join("sub/a.jpg");
+        assert!(within.excludes(&file), "{source}");
+    }
+}
+
 /// The parent of a link to a folder is not the folder the link is in.
 #[cfg(unix)]
 #[test]
@@ -211,6 +252,15 @@ fn overlapping_sources_agree_on_a_file() {
 fn a_pattern_that_is_no_glob_is_refused_by_name() {
     for pattern in ["[a", "", "/", ".", "./", "././"] {
         let error = Exclusions::new(&["*.mov", pattern]).unwrap_err();
+        assert_eq!(error.pattern, pattern);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pattern_that_comes_down_to_the_root_is_refused_as_the_root_is() {
+    for pattern in ["//", "/.", "/./", "/..", "/photos/.."] {
+        let error = Exclusions::new(&[pattern]).unwrap_err();
         assert_eq!(error.pattern, pattern);
     }
 }
