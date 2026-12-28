@@ -10,7 +10,7 @@ use crate::library::{self, Opened, Step};
 
 const CLIP: &[u8] = b"what the camera wrote";
 
-const GO: AtomicBool = AtomicBool::new(false);
+static GO: AtomicBool = AtomicBool::new(false);
 
 /// An open library.
 fn library() -> (TempDir, Opened) {
