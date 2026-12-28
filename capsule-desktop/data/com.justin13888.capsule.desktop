@@ -4,5 +4,4 @@ Name=Capsule
 Exec=capsule-desktop %F
 Icon=com.justin13888.capsule
 Categories=Graphics;Photography;GTK;
-MimeType=inode/directory;
 StartupNotify=true
