@@ -1,6 +1,7 @@
 //! The metadata that leaves: the stripped copy, and the sidecars and the manifest made of it
 //! (rules S1 to S3 and M2).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -9,7 +10,7 @@ use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet};
 use capsule_core::sidecar::{
     ExportPrivacy, Region, RegionShape, SidecarV1, StackRole, sidecar_for_export,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::names::local_time;
@@ -18,10 +19,11 @@ use super::options::{ExportOptions, LocationDetail, Version};
 /// The coarse grid's pitch, in metres (design/metadata/privacy, rule G1).
 const COARSE_METRES: u32 = 1_000;
 
+/// The `format` of a JSON sidecar.
+pub(crate) const SIDECAR_FORMAT: &str = "capsule-export-sidecar/v1";
+
 /// What an export takes away, in the report's words.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stripped {
     /// The imported file name.
@@ -118,12 +120,12 @@ fn regions(sidecar: &SidecarV1) -> impl Iterator<Item = &Region> {
 }
 
 /// A place on the map every tool reads, which is WGS-84.
-#[derive(Debug, Serialize)]
-struct Place {
-    latitude: f64,
-    longitude: f64,
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Place {
+    pub(crate) latitude: f64,
+    pub(crate) longitude: f64,
     /// `null` for the place as recorded.
-    precision_metres: Option<u32>,
+    pub(crate) precision_metres: Option<u32>,
 }
 
 fn place(copy: &SidecarV1, detail: LocationDetail) -> Option<Place> {
@@ -135,52 +137,53 @@ fn place(copy: &SidecarV1, detail: LocationDetail) -> Option<Place> {
     })
 }
 
-#[derive(Debug, Serialize)]
-struct Stack {
-    id: Uuid,
-    kind: StackType,
-    role: StackRole,
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Stack {
+    pub(crate) id: Uuid,
+    pub(crate) kind: StackType,
+    pub(crate) role: StackRole,
 }
 
-#[derive(Debug, Serialize)]
-struct NamedRegion {
-    shape: RegionShape,
-    labels: BTreeSet<String>,
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct NamedRegion {
+    pub(crate) shape: RegionShape,
+    pub(crate) labels: BTreeSet<String>,
 }
 
-/// `capsule-export-sidecar/v1`.
-#[derive(Debug, Serialize)]
-struct JsonSidecar<'a> {
-    format: &'static str,
-    asset_id: Uuid,
+/// `capsule-export-sidecar/v1`, as an export writes it and an import reads it back. `format` is the
+/// first key, which is how an import tells the document from any other JSON file.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct JsonSidecar<'a> {
+    pub(crate) format: Cow<'a, str>,
+    pub(crate) asset_id: Uuid,
     /// As the camera or the source recorded it.
-    capture_time_imported: Option<&'a str>,
+    pub(crate) capture_time_imported: Option<Cow<'a, str>>,
     /// As the user corrected it, or else the same.
-    capture_time: &'a str,
-    caption: Option<&'a str>,
-    labels: BTreeSet<String>,
-    rating: Option<u8>,
-    location: Option<Place>,
-    albums: Vec<&'a str>,
-    stack: Option<Stack>,
-    regions: Vec<NamedRegion>,
+    pub(crate) capture_time: Cow<'a, str>,
+    pub(crate) caption: Option<Cow<'a, str>>,
+    pub(crate) labels: BTreeSet<String>,
+    pub(crate) rating: Option<u8>,
+    pub(crate) location: Option<Place>,
+    pub(crate) albums: Vec<Cow<'a, str>>,
+    pub(crate) stack: Option<Stack>,
+    pub(crate) regions: Vec<NamedRegion>,
     /// Of the imported file.
-    original_sha256: String,
+    pub(crate) original_sha256: String,
 }
 
 /// The JSON sidecar of the photo `copy` describes.
 pub(super) fn json(copy: &SidecarV1, albums: Vec<&str>, detail: LocationDetail) -> Vec<u8> {
     let stack = copy.stack_membership.get().and_then(Option::as_ref);
     let document = JsonSidecar {
-        format: "capsule-export-sidecar/v1",
+        format: SIDECAR_FORMAT.into(),
         asset_id: copy.uuid,
-        capture_time_imported: Some(&copy.capture_timestamp),
-        capture_time: copy.effective_capture_timestamp(),
-        caption: caption(copy),
+        capture_time_imported: Some(copy.capture_timestamp.as_str().into()),
+        capture_time: copy.effective_capture_timestamp().into(),
+        caption: caption(copy).map(Cow::from),
         labels: copy.tags_user.value(),
         rating: copy.rating.get().copied(),
         location: place(copy, detail),
-        albums,
+        albums: albums.into_iter().map(Cow::from).collect(),
         stack: stack.map(|of| Stack {
             id: of.stack_id,
             kind: of.stack_type,
@@ -226,6 +229,22 @@ fn degrees(value: f64, positive: char, negative: char) -> String {
     let whole = (total / 60.0).floor();
     format!("{whole},{:.6}{hemisphere}", total - whole * 60.0)
 }
+
+/// How every XMP sidecar of an export begins. A program that rewrites one writes its own beginning, so
+/// an import takes a file that has this one for the export's, and any other for the user's.
+///
+/// **A change here must leave the old text recognised**, or older exports import their XMP as files.
+pub(crate) const XMP_HEAD: &str = "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">
+ <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
+  <rdf:Description rdf:about=\"\"
+    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"
+    xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"
+    xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"
+    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"
+    xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\"
+    xmlns:stArea=\"http://ns.adobe.com/xmp/sType/Area#\"
+    xmlns:stDim=\"http://ns.adobe.com/xap/1.0/sType/Dimensions#\"";
 
 /// The XMP sidecar of the photo `copy` describes, or as much of it as XMP has a word for.
 pub(super) fn xmp(copy: &SidecarV1, detail: LocationDetail) -> Vec<u8> {
@@ -276,17 +295,7 @@ pub(super) fn xmp(copy: &SidecarV1, detail: LocationDetail) -> Vec<u8> {
     }
     push_regions(&mut elements, copy);
     format!(
-        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
-<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">
- <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
-  <rdf:Description rdf:about=\"\"
-    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"
-    xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"
-    xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"
-    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"
-    xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\"
-    xmlns:stArea=\"http://ns.adobe.com/xmp/sType/Area#\"
-    xmlns:stDim=\"http://ns.adobe.com/xap/1.0/sType/Dimensions#\"{attributes}>{elements}
+        "{XMP_HEAD}{attributes}>{elements}
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>

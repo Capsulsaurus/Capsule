@@ -103,6 +103,33 @@ fn album_membership_maps_to_user_tags() {
     );
 }
 
+/// What only an exporter with stars, labels and corrections says. A place that is a fallback and no
+/// more corrects nothing.
+#[test]
+fn stars_labels_and_corrections_have_their_own_fields() {
+    let corrected = "2024-05-31T08:00:00+02:00".parse().ok();
+    let mut m = ExtractedMetadata {
+        rating: Some(3),
+        favorite: true,
+        labels: vec!["Family".into()],
+        albums: vec!["Alps".into()],
+        taken_time_correction: corrected,
+        gps: Some(GeoPoint { lat: 1.0, lon: 2.0 }),
+        gps_is_users: true,
+        ..folded()
+    };
+    let e = sidecar_enrichment(&m).expect("a record with values enriches");
+    assert_eq!(e.rating, Some(3), "the stars say more than a favourite");
+    assert_eq!(e.tags, ["Alps", "Family"]);
+    assert!(corrected.is_some());
+    assert_eq!(e.capture_time_user, corrected);
+    assert_eq!((e.gps_user.is_some(), &e.gps_user), (true, &e.gps));
+
+    m.gps_is_users = false;
+    let e = sidecar_enrichment(&m).expect("a record with values enriches");
+    assert_eq!((e.gps.is_some(), e.gps_user), (true, None));
+}
+
 fn stacked_entry(primary: &str, alternate: &str, metadata: ExtractedMetadata) -> SourceEntry {
     SourceEntry {
         candidate: ImportCandidate {

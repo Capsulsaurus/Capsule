@@ -29,7 +29,7 @@ use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
-use capsule_core::sidecar::{clean_file_name, normalize_label};
+use capsule_core::sidecar::{Region, Regions, clean_file_name, normalize_label, write_region};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -365,6 +365,18 @@ fn folded_capture(
 /// exporter's record, which fills in only where the bytes carried none.
 fn folded_gps(embedded: Option<Gps>, folded: Option<&Gps>) -> Option<Gps> {
     embedded.or_else(|| folded.cloned())
+}
+
+/// Whether two fixes are one place, to about a decimetre: the text of an export, and the way from
+/// one datum to another, move a coordinate by less.
+fn same_place(a: &Gps, b: &Gps) -> bool {
+    const DEGREES: f64 = 1e-6;
+    match (a.normalized(), b.normalized()) {
+        (Some(a), Some(b)) => {
+            (a.lat() - b.lat()).abs() < DEGREES && (a.lon() - b.lon()).abs() < DEGREES
+        }
+        _ => false,
+    }
 }
 
 /// The sidecar `content_type` for a file whose bytes named no still image Capsule models.
@@ -1230,6 +1242,20 @@ impl Workspace {
         if opts.cull != CullFlag::Neutral {
             cull.set(opts.cull, stamp.clone());
         }
+        // What the user corrected in the library the photo comes from is a correction here too. The
+        // file's own record stays what was imported.
+        let mut capture_timestamp_user = Lww::new();
+        if let Some(time) = enrichment.and_then(|e| e.capture_time_user)
+            && time != capture.time
+        {
+            capture_timestamp_user.set(time.to_string(), stamp.clone());
+        }
+        let mut gps_user = Lww::new();
+        if let Some(place) = enrichment.and_then(|e| e.gps_user.as_ref())
+            && !gps.as_ref().is_some_and(|gps| same_place(gps, place))
+        {
+            gps_user.set(Some(place.clone()), stamp.clone());
+        }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
         // (`normalize_label`: NFC, trimmed, 1–256 bytes) exactly as `tag_add` does. A title the
         // rule refuses is dropped rather than failing the import: the photo itself is the thing
@@ -1248,6 +1274,16 @@ impl Workspace {
                     "import: exporter tag refused by the label rule; dropped"
                 ),
             }
+        }
+        let mut regions = Regions::new();
+        for marked in enrichment.map_or(&[][..], |e| e.regions.as_slice()) {
+            let mut region = Region::new(marked.shape);
+            for label in marked.labels.iter().filter_map(|l| normalize_label(l).ok()) {
+                region.labels.add(label, self.counter.issue());
+            }
+            let mut register = Lww::new();
+            write_region(&mut register, Some(region), stamp.clone());
+            regions.insert(Uuid::now_v7(), register);
         }
         let labelled = tags_user.value();
         for keyword in embedded.keywords.iter().filter(|k| !labelled.contains(*k)) {
@@ -1274,6 +1310,9 @@ impl Workspace {
             caption_bytes = caption.get().map_or(0, String::len),
             rating = ?rating.get(),
             tags = tags_user.value().len(),
+            regions = regions.len(),
+            capture_corrected = capture_timestamp_user.get().is_some(),
+            gps_corrected = gps_user.get().is_some(),
             "import: sidecar metadata resolved"
         );
 
@@ -1382,8 +1421,7 @@ impl Workspace {
             hash: plaintext_hash,
             capture_timestamp: capture.time.to_string(),
             capture_tz: capture.tz,
-            // An import records what the file says; a user correction is a later write.
-            capture_timestamp_user: Lww::new(),
+            capture_timestamp_user,
             import_timestamp: now_rfc3339(),
             content_type,
             dimensions,
@@ -1401,7 +1439,7 @@ impl Workspace {
                 opts.stack.clone(),
                 self.account.device.device_id,
             ),
-            regions: Default::default(),
+            regions,
             cull,
             hidden: Lww::new(),
             copied_from: None,
@@ -1413,7 +1451,7 @@ impl Workspace {
             session_id: Uuid::now_v7(),
             gps_capture,
             gps,
-            gps_user: Lww::new(),
+            gps_user,
             provenance_chain_hash: None,
             signed_by_user: None,
             signed_by_device: None,

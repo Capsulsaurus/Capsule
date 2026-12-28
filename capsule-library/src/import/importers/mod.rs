@@ -20,17 +20,23 @@
 //! (description, favorites, album membership) unconditionally — so a migrated library keeps what
 //! the exporting service carried instead of discarding it once the plan is built.
 //!
+//! Capsule's own export needs no adapter and no `--provider`: the plain scan recognises its files
+//! ([`capsule_export`]) and folds them into the same [`ExtractedMetadata`].
+//!
 //! The committed adapters are [`takeout::TakeoutAdapter`] (Google Takeout) and the
 //! [camera adapter](crate::import::camera::CameraAdapter) (PTP/IP); the iCloud and Immich
 //! adapters are post-v1 and land on this same seam.
 //!
 //! [Scan & Extract]: https://docs/design/import/pipeline/#scan--extract
 
+pub(crate) mod capsule_export;
 pub(crate) mod takeout;
 
 use std::path::{Path, PathBuf};
 
+use capsule_core::domain::CaptureTime;
 use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
+use capsule_core::sidecar::RegionShape;
 use thiserror::Error;
 
 use crate::exif::ResolvedCapture;
@@ -138,8 +144,21 @@ pub struct ExtractedMetadata {
     pub gps_source: FoldSource,
     /// User-typed description — **exporter-authoritative** (it comes before one in the file).
     pub description: Option<String>,
+    /// The time the user corrected [`taken_time`](Self::taken_time) to, where the exporter records
+    /// both — **exporter-authoritative**, and written as the user's correction.
+    pub taken_time_correction: Option<CaptureTime>,
+    /// Whether [`gps`](Self::gps) is where the user has the photo, to full precision: it then
+    /// corrects a fix in the file that says otherwise, and is not only a fallback.
+    pub gps_is_users: bool,
     /// Favorite/starred flag — **exporter-authoritative**.
     pub favorite: bool,
+    /// Stars, 0 to 5, from an exporter that has them — **exporter-authoritative**, and before
+    /// [`favorite`](Self::favorite).
+    pub rating: Option<u8>,
+    /// Labels, from an exporter that has them — **exporter-authoritative**.
+    pub labels: Vec<String>,
+    /// Labelled regions of the image — **exporter-authoritative**.
+    pub regions: Vec<ExtractedRegion>,
     /// Album memberships this entry belongs to — **exporter-authoritative**. Deterministically
     /// ordered (sorted, de-duplicated).
     pub albums: Vec<String>,
@@ -156,11 +175,61 @@ impl Default for ExtractedMetadata {
             gps: None,
             gps_source: FoldSource::Absent,
             description: None,
+            taken_time_correction: None,
+            gps_is_users: false,
             favorite: false,
+            rating: None,
+            labels: Vec::new(),
+            regions: Vec::new(),
             albums: Vec::new(),
             original_filename: None,
         }
     }
+}
+
+impl ExtractedMetadata {
+    /// Fill in from `copy`, the record of an identical file: every album and label of either, a
+    /// favourite if either is one, and of the rest what this record does not have.
+    pub(crate) fn fill_from(&mut self, copy: &Self) {
+        for (own, more) in [
+            (&mut self.albums, &copy.albums),
+            (&mut self.labels, &copy.labels),
+        ] {
+            own.extend(more.iter().cloned());
+            own.sort();
+            own.dedup();
+        }
+        self.favorite |= copy.favorite;
+        self.rating = self.rating.or(copy.rating);
+        if self.taken_time.is_none() {
+            self.taken_time.clone_from(&copy.taken_time);
+            self.taken_time_source = copy.taken_time_source;
+            self.taken_time_correction = copy.taken_time_correction;
+        }
+        if self.gps.is_none() {
+            self.gps = copy.gps;
+            self.gps_source = copy.gps_source;
+            self.gps_is_users = copy.gps_is_users;
+        }
+        if self.description.is_none() {
+            self.description.clone_from(&copy.description);
+        }
+        if self.regions.is_empty() {
+            self.regions.clone_from(&copy.regions);
+        }
+        if self.original_filename.is_none() {
+            self.original_filename.clone_from(&copy.original_filename);
+        }
+    }
+}
+
+/// One labelled region of an image, as an exporter records it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractedRegion {
+    /// The outline.
+    pub shape: RegionShape,
+    /// Its labels.
+    pub labels: Vec<String>,
 }
 
 /// One normalized import entry: the [`ImportCandidate`] the pure planner consumes plus the folded

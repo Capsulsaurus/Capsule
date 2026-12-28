@@ -257,6 +257,7 @@ fn fold(
         favorite: sidecar.is_some_and(|s| s.favorited),
         albums,
         original_filename: sidecar.and_then(|s| s.title.clone()),
+        ..ExtractedMetadata::default()
     }
 }
 

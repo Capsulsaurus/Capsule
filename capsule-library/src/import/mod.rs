@@ -31,8 +31,8 @@ pub use executor_cancellation::CancellationToken;
 pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
 pub use importers::takeout::TakeoutAdapter;
 pub use importers::{
-    AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
-    SourceAdapter, SourceEntry,
+    AdapterError, ExtractedImport, ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint,
+    ImportProvider, SourceAdapter, SourceEntry,
 };
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
@@ -43,7 +43,10 @@ pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,
 };
-pub use scanner::{scan as scan_paths, scan_excluding as scan_paths_excluding};
+pub use scanner::{
+    scan as scan_paths, scan_excluding as scan_paths_excluding,
+    scan_with_records as scan_paths_with_records,
+};
 pub use stages::{ImportStage, StageEvent, StageObserver};
 pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,

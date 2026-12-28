@@ -92,6 +92,7 @@ use capsule_core::crypto::provenance::{ProvenanceChain, trashed_by};
 use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
+use capsule_core::domain::CaptureTime;
 use capsule_core::drop::{DropId, UploadLinkId};
 use capsule_core::exif::LeftOut;
 use capsule_core::federation::AlbumGroupAssertion;
@@ -150,7 +151,7 @@ pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
-use crate::import::StageObserver;
+use crate::import::{ExtractedRegion, StageObserver};
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -597,6 +598,12 @@ pub struct SidecarEnrichment {
     pub capture_time: Option<ResolvedCapture>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
+    /// The time the user corrected the capture time to. It is written as the user's correction,
+    /// unless the time imported is the same.
+    pub capture_time_user: Option<CaptureTime>,
+    /// Where the user has the photo. It is written as the user's correction where the file's own
+    /// fix says otherwise.
+    pub gps_user: Option<Gps>,
     /// The exporter's user-typed description, bounded to the schema's caption limit.
     pub caption: Option<String>,
     /// The exporter's favorite/star flag, already mapped onto the sidecar's star scale.
@@ -606,6 +613,8 @@ pub struct SidecarEnrichment {
     /// ([`normalize_label`](capsule_core::sidecar::normalize_label)); a tag the rule refuses is
     /// dropped and the import proceeds.
     pub tags: Vec<String>,
+    /// The exporter's labelled regions. A label the label rule refuses is dropped.
+    pub regions: Vec<ExtractedRegion>,
     /// The name the original had, where the source path does not carry it: a buffer staged under
     /// a name of the library's own, or a file an exporter renamed. `None` records the source
     /// path's own name.
