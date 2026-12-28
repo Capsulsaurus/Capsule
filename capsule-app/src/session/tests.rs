@@ -9,7 +9,7 @@ use capsule_library::lifecycle::CULL_BATCH;
 use super::*;
 use crate::catalogue::{Catalogue, View};
 use crate::pass::{CullingPass, Photo};
-use crate::testing::{Scratch, burst};
+use crate::testing::{Scratch, break_index, burst, mend_index};
 
 struct Desk {
     session: Session,
@@ -260,28 +260,6 @@ fn a_photo_of_a_newer_version_is_refused_and_keeps_its_flag() {
     assert_eq!(refused[0].asset_id, ids[1]);
     assert_eq!(pass.flag_of(ids[0]), Some(Pick));
     assert_eq!(pass.flag_of(ids[1]), Some(Neutral), "shown as it is stored");
-}
-
-/// Make the library's index refuse every change of `asset`, or of any photo, from now on.
-fn break_index(scratch: &Scratch, asset: Option<Uuid>) {
-    let index = scratch.library().join("index/library.sqlite");
-    let when = asset.map_or(String::new(), |id| format!("WHEN NEW.uuid = '{id}'"));
-    let trigger = |verb: &str| {
-        format!(
-            "CREATE TRIGGER refuse_{verb} BEFORE {verb} ON assets {when}
-             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
-        )
-    };
-    let sql = [trigger("INSERT"), trigger("UPDATE")].concat();
-    let index = rusqlite::Connection::open(index).unwrap();
-    index.execute_batch(&sql).unwrap();
-}
-
-fn mend_index(scratch: &Scratch) {
-    let index = scratch.library().join("index/library.sqlite");
-    let index = rusqlite::Connection::open(index).unwrap();
-    let sql = "DROP TRIGGER refuse_INSERT; DROP TRIGGER refuse_UPDATE;";
-    index.execute_batch(sql).unwrap();
 }
 
 /// The photo's record is on disk before the index is written. So the flag is there when that fails,
