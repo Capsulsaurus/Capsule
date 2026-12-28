@@ -986,6 +986,11 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Cull {
             library,
             passphrase_stdin,
+            flag,
+            what,
+            overwrite,
+            dry_run,
+            confirm_many,
             pick,
             neutral,
             reject,
@@ -998,19 +1003,33 @@ async fn dispatch(command: Commands) -> Result<()> {
                 pick,
                 neutral,
                 reject,
+                select: flag.map(|flag| cull::Select {
+                    flag: flag.into(),
+                    what: what.into(),
+                    overwrite,
+                }),
                 filter: filter.map(Into::into),
                 sweep,
                 retain_days,
+                dry_run,
+                confirm_many,
             };
             let mut ws = open_workspace(&library, passphrase_stdin)?;
-            match cull::apply(&mut ws, &request) {
-                Ok(summary) if json => print_json(&summary)?,
-                Ok(summary) => cull::render(&request, &summary),
+            // Only a search asks for places.
+            let finder: Box<dyn capsule_library::places::PlaceFinder> = if request.searches() {
+                Box::new(dataset_store()?.geocoder()?)
+            } else {
+                Box::new(())
+            };
+            let languages = Languages::new::<&str>([])?;
+            let places = Places {
+                finder: finder.as_ref(),
+                languages: &languages,
+            };
+            match cull::apply(&mut ws, &request, places) {
+                Ok(summary) => finish(json, &summary, |summary| cull::render(&request, summary))?,
                 Err(error) => {
-                    return Err(failed(
-                        &error,
-                        format!("Cull failed: {}", cull::describe_error(&error)),
-                    ));
+                    return Err(failed(&error, format!("Cull failed: {error}")));
                 }
             }
         }

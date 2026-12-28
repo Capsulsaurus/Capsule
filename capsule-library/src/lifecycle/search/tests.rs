@@ -179,6 +179,7 @@ fn the_index_equals_brute_force_and_a_saved_search_equals_the_live_one() {
         "beach OR meer",
         "trip -(beach OR is:pick)",
         "is:pick",
+        "is:neutral",
         "rating:<1",
         "after:2024-06-02 before:2024-06-08",
         "on:2024-06-04 has:location",

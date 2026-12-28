@@ -824,7 +824,19 @@ impl Classify for EditError {
 
 impl Classify for CullError {
     fn classify(&self) -> Class {
-        (Kind::Failed, None)
+        let kind = match self {
+            Self::NoSuchRun(_)
+            | Self::UnknownAlbum(_)
+            | Self::EmptySearch
+            | Self::Misread(_)
+            | Self::ClearsNothing
+            | Self::OverCap { .. } => Kind::Usage,
+            Self::UnknownAsset(_)
+            | Self::ImportRun { .. }
+            | Self::Lifecycle(_)
+            | Self::Cut { .. } => Kind::Failed,
+        };
+        (kind, None)
     }
 }
 

@@ -21,7 +21,9 @@ use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 mod bulk;
 mod trash;
 
-pub use bulk::{BULK_CAP, BulkChange, BulkVerb};
+pub use bulk::{
+    BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection, Uneditable,
+};
 pub use trash::{
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
     fetch_staging_name,
@@ -216,14 +218,12 @@ impl Workspace {
     /// asset to trash — a soft delete carrying the signed `retain_days` retention window, or each its
     /// album's for `None`. This is the *only* destructive step of culling and is reversible via
     /// [`restore`](Self::restore) until the retention window elapses. Returns the swept asset
-    /// ids (sorted).
+    /// ids (sorted). Written in batches ([`sweep`](Self::sweep)), so a failure leaves whole ones.
     #[tracing::instrument(skip_all)]
     pub fn reject_sweep(&mut self, retain_days: impl Into<Option<i64>>) -> Result<Vec<Uuid>> {
         let retain_days = retain_days.into();
         let targets = self.assets_by_cull(CullFlag::Reject);
-        for id in &targets {
-            self.soft_delete(id, retain_days)?;
-        }
+        self.sweep(&targets, retain_days, |_| {})?;
         tracing::info!(swept = targets.len(), "cull: reject sweep complete");
         Ok(targets)
     }

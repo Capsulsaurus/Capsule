@@ -94,6 +94,7 @@ fn every_filter_has_its_term() {
         ),
         ("is:favorite", term("rating", json!({"eq": 5}))),
         ("is:pick", term("cull", json!({"is": "pick"}))),
+        ("is:neutral", term("cull", json!({"is": "neutral"}))),
         ("is:reject", term("cull", json!({"is": "reject"}))),
         ("is:raw", term("content_type", json!({"eq": "raw"}))),
         ("is:photo", term("media_kind", json!({"eq": "photo"}))),

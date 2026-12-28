@@ -168,22 +168,22 @@ comparison= ( ">=" | "<=" | ">" | "<" | "=" ) word
 phrase    = '"' { char | '\"' | '\\' } '"'
 ```
 
-| Syntax                                                                       | Meaning                                   | Compiles to                               |
-| ---------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------- |
-| `word`, `"a phrase"`                                                         | free text                                 | `text` and name terms                     |
-| `@name`                                                                      | a person or label                         | `Any` of the terms that resolve           |
-| `#name`, `tag:name`, `label:name`                                            | a label at any level                      | `tags_user contains`                      |
-| `person:name`                                                                | a named person                            | `people_cluster contains`                 |
-| `in:name`, `album:name`                                                      | an album                                  | `album_id contains`                       |
-| `from:name`                                                                  | the camera or device it came from         | `Any(camera matches, device_id contains)` |
-| `camera:name`, `lens:name`                                                   | make or model                             | `camera matches`, `lens matches`          |
-| `before:D`, `after:D`, `on:D`, `during:D`                                    | before D starts; after it ends; within it | `capture_time` range                      |
-| `near:place`                                                                 | in or near a named place                  | `gps near` or `gps within`                |
-| `has:location`, `caption`, `label`, `video`                                  | has one; `video` includes a Live Photo    | `exists` or kind terms                    |
-| `is:favorite`                                                                | rating 5; there is no separate flag       | `rating eq 5`                             |
-| `is:pick`, `reject`, `raw`, `photo`, `video`, `live`, `screenshot`, `hidden` | that state or kind                        | the matching term                         |
-| `rating:>=4`, `iso:>3200`                                                    | a numeric comparison                      | numeric term                              |
-| `-x`                                                                         | not x                                     | `Not`                                     |
+| Syntax                                                                                  | Meaning                                   | Compiles to                               |
+| --------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------- |
+| `word`, `"a phrase"`                                                                    | free text                                 | `text` and name terms                     |
+| `@name`                                                                                 | a person or label                         | `Any` of the terms that resolve           |
+| `#name`, `tag:name`, `label:name`                                                       | a label at any level                      | `tags_user contains`                      |
+| `person:name`                                                                           | a named person                            | `people_cluster contains`                 |
+| `in:name`, `album:name`                                                                 | an album                                  | `album_id contains`                       |
+| `from:name`                                                                             | the camera or device it came from         | `Any(camera matches, device_id contains)` |
+| `camera:name`, `lens:name`                                                              | make or model                             | `camera matches`, `lens matches`          |
+| `before:D`, `after:D`, `on:D`, `during:D`                                               | before D starts; after it ends; within it | `capture_time` range                      |
+| `near:place`                                                                            | in or near a named place                  | `gps near` or `gps within`                |
+| `has:location`, `caption`, `label`, `video`                                             | has one; `video` includes a Live Photo    | `exists` or kind terms                    |
+| `is:favorite`                                                                           | rating 5; there is no separate flag       | `rating eq 5`                             |
+| `is:pick`, `neutral`, `reject`, `raw`, `photo`, `video`, `live`, `screenshot`, `hidden` | that state or kind; `neutral` has no flag | the matching term                         |
+| `rating:>=4`, `iso:>3200`                                                               | a numeric comparison                      | numeric term                              |
+| `-x`                                                                                    | not x                                     | `Not`                                     |
 
 :::rules[Grammar]{complete}
 

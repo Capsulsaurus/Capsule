@@ -229,7 +229,9 @@ L9. A label term matches at any level attached to the asset: its own, its live r
 
 ## Culling
 
-Culling is a pass over new photos that marks what to keep. The mark is `pick`, `neutral` or `reject`, in the sidecar, and is independent of the star rating.
+Culling is a pass over new photos that marks what to keep. The mark is `pick`, `neutral` or `reject`, in the sidecar, and is independent of the star rating. `pick` means reviewed and kept. `reject` means to the trash. `neutral` is no flag: the photo is still to review.
+
+A whole album or a run of videos is marked in one command, and that can take in more photos than anyone looks at. So such a mark never replaces a decision made before, unless the user asks for it.
 
 ::source{file="capsule-core/src/culling.rs" symbol="GroupCullState"}
 
@@ -240,6 +242,12 @@ U1. The flag is a register on the asset, `neutral` when absent, and merges like 
 U2. A stack has no flag. Its state is derived from its members, and flagging a collapsed stack flags each member.
 
 U3. The only destructive step moves the rejects to trash, under the ordinary retention window.
+
+U4. One flag can be given to a selection: photos by id, albums, a search, a range of days, or what an import run added. Each photo is flagged with its stack. By default only photos without a flag change, and the user can ask to replace the flags of the others. A hidden or trashed photo is not selected, except that a hidden one can be given by its id. A search that was not read as written flags nothing, because it may find other photos than were meant.
+
+U5. What a flag or a sweep would change can be listed first, and a change of more than 200 photos waits until the user confirms the number.
+
+U6. Flags for many photos, and the sweep, are written in bounded batches, each as one, and a stack is never split between two. A run that is cut off leaves whole batches. A flag that is already set is not written again, so the same run again does only what is left.
 
 :::
 
@@ -294,6 +302,7 @@ The signed window, counted from the server's receipt of the delete, which no ser
 - Whole stacks: :rule[H3]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_stands_for_its_whole_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_whole_stack_goes_or_none_of_it_does`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_past_its_time_does_not_block_the_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_change_over_the_cap_waits_for_confirmation`, `capsule-cli/tests/json_contract.rs::stack_json_changes_every_member_and_shows_it_first`.
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
+- Culling many photos: :rule[U4]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_selection_flags_whole_stacks_and_keeps_other_flags`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::every_selection_takes_in_what_it_names_and_nothing_hidden_or_trashed`, `capsule-cli/tests/json_contract.rs::cull_json_marks_what_each_selector_chooses`, `capsule-cli/tests/json_contract.rs::cull_json_refuses_a_selection_that_is_not_what_was_meant`. :rule[U5]: `capsule-cli/tests/json_contract.rs::cull_json_marks_whole_stacks_and_shows_it_first`, `capsule-cli/tests/cull_round_trip.rs::a_killed_run_leaves_whole_batches_and_the_same_command_finishes`. :rule[U6]: that last test, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_cut_leaves_whole_batches_and_the_same_run_again_finishes`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_stack_is_never_split_between_batches`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
 - Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 

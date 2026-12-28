@@ -184,8 +184,15 @@ walk are in the library; once they are gone, so is that context.
 - `capsule library list --library ./photos --near 48.8584,2.2945,5km` lists the timeline's photos
   taken within 5 km of a point, and `--bbox S,W,N,E` those taken in a box of degrees. Both read the
   library on this machine and ask no server.
-- `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
-- `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
+- `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag. `pick`
+  means reviewed and kept, `reject` means to the trash, and `neutral` is no flag: still to review.
+- To flag many photos at once, give `--flag` and say which: `--album <id>`, `--search 'is:video'`,
+  `--from 2024-06-01 --to 2024-06-30`, `--import-run <id>` (from `capsule imports list`), or `--asset <id>`
+  for one photo with its whole stack. Only photos without a flag change, unless you add `--overwrite`.
+  A photo you name with `--pick`, `--neutral` or `--reject` in the same command gets that flag instead.
+  `--dry-run` shows what would change, and more than 200 photos need `--confirm-many`. If a run is cut
+  off, run it again: it does what is left. `capsule search query is:neutral` finds what has no flag yet.
+- `capsule cull --sweep` moves rejects to the trash, and with `--dry-run` lists them first. Trashed assets stay recoverable for the
   retention window before they are purged: `--retain-days`, or without it as long as their album
   keeps deleted photos.
 - `capsule trash delete --asset <id>` moves an asset to the trash on the server as well as in the

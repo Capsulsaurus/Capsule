@@ -14,12 +14,14 @@
 //! wrapped blob and `unwrap` reads them back, so every `capsule cull` unlock below runs at the
 //! recorded cost regardless of the `DeviceTier` the CLI passes for a *first-time* account.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use capsule_cli::cull::{self, CullError, CullRequest, CullSummary};
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_library::lifecycle::Workspace;
+use capsule_library::lifecycle::{BULK_CAP, CULL_BATCH, Places, Workspace};
+use capsule_library::places::Languages;
 use uuid::Uuid;
 
 const PASSPHRASE: &str = "cull-round-trip-passphrase";
@@ -90,6 +92,12 @@ fn cull(library: &Path, args: &[&str]) -> String {
 
 /// Build a fixture library holding three signed assets and return their ids (sorted).
 fn fixture_library(root: &Path) -> Vec<Uuid> {
+    fixture_library_of(root, 3).1
+}
+
+/// Build a fixture library holding `count` signed assets in one album and return the album and
+/// their ids (sorted).
+fn fixture_library_of(root: &Path, count: usize) -> (Uuid, Vec<Uuid>) {
     let src = root.join("src");
     std::fs::create_dir_all(&src).expect("create source dir");
     let library = root.join("library");
@@ -99,15 +107,15 @@ fn fixture_library(root: &Path) -> Vec<Uuid> {
     let album = ws.create_album("Shoot").expect("create album");
 
     let mut ids = Vec::new();
-    for n in 0..3u8 {
+    for n in 0..count {
         let file = src.join(format!("frame-{n}.jpg"));
         let mut bytes = b"\xFF\xD8\xFF cull fixture frame ".to_vec();
-        bytes.push(n);
+        bytes.extend(n.to_be_bytes());
         std::fs::write(&file, &bytes).expect("write fixture image");
         ids.push(ws.import_asset(album, &file).expect("import fixture asset"));
     }
     ids.sort();
-    ids
+    (album, ids)
 }
 
 /// Flag in one process, read the filtered view back in a second, sweep in a
@@ -231,4 +239,143 @@ fn flagging_an_unknown_asset_fails_the_command() {
         stderr.contains(&stray.to_string()),
         "the failure must name the offending asset\nstderr:\n{stderr}"
     );
+}
+
+/// Marking an album, killed once a batch is written: a later process finds whole batches and
+/// nothing half-written, and the same command does the rest. The number is over what is changed
+/// without a confirmation, so both runs also prove that one is asked for.
+#[test]
+fn a_killed_run_leaves_whole_batches_and_the_same_command_finishes() {
+    let scratch = ScratchDir::new();
+    let count = BULK_CAP + 3;
+    let (album, _) = fixture_library_of(scratch.path(), count);
+    let library = scratch.path().join("library");
+    let album = album.to_string();
+    let mark = ["--album", &album, "--flag", "reject"];
+    let confirmed = [&mark[..], &["--confirm-many"]].concat();
+    let command = |args: &[&str], log: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_capsule"))
+            .arg("cull")
+            .arg("--library")
+            .arg(&library)
+            .arg("--passphrase-stdin")
+            .args(args)
+            // With --json the log goes to stderr.
+            .arg("--json")
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", log)
+            .env("LC_ALL", "en_US.UTF-8")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn capsule cull");
+        let mut stdin = child.stdin.take().expect("stdin piped");
+        stdin
+            .write_all(format!("{PASSPHRASE}\n").as_bytes())
+            .expect("write passphrase");
+        child
+    };
+
+    let unconfirmed = command(&mark, "off").wait_with_output().expect("wait");
+    assert_eq!(unconfirmed.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&unconfirmed.stderr).into_owned();
+    assert!(said.contains("--confirm-many"), "stderr:\n{said}");
+
+    let mut cut = command(&confirmed, "capsule_library=info");
+    let stderr = BufReader::new(cut.stderr.take().expect("stderr piped"));
+    let batch = stderr
+        .lines()
+        .map(|line| line.expect("read stderr"))
+        .find(|line| line.contains("batch written"));
+    assert!(batch.is_some(), "the run told of no batch");
+    cut.kill().expect("kill capsule cull");
+    let _ = cut.wait().expect("wait for the killed run");
+
+    let view = |args: &[&str]| -> serde_json::Value {
+        let out = command(args, "off").wait_with_output().expect("wait");
+        assert!(out.status.success(), "{args:?}");
+        serde_json::from_slice(&out.stdout).expect("one document")
+    };
+    let rejects = |document: &serde_json::Value| document["rejects"].as_array().unwrap().len();
+    let marked = rejects(&view(&[]));
+    assert!(marked >= CULL_BATCH && marked < count, "{marked} marked");
+    assert_eq!(marked % CULL_BATCH, 0, "{marked} is not whole batches");
+
+    let rest = view(&confirmed);
+    assert_eq!(rest["already"], marked);
+    assert_eq!(rest["flagged"], count - marked);
+    assert_eq!(rejects(&rest), count);
+
+    // The sweep of as many asks as well, and a dry run of it does not.
+    let unconfirmed = command(&["--sweep"], "off")
+        .wait_with_output()
+        .expect("wait");
+    assert_eq!(unconfirmed.status.code(), Some(2));
+    let planned = view(&["--sweep", "--dry-run"]);
+    assert_eq!(planned["swept"].as_array().unwrap().len(), count);
+    let swept = view(&["--sweep", "--confirm-many"]);
+    assert_eq!(swept["swept"], planned["swept"]);
+}
+
+/// A batch that cannot be written ends the run with what was done before it, for the flags and for
+/// the sweep. Once the disk is well again, the same request does the rest.
+#[test]
+fn a_batch_that_fails_ends_the_run_with_what_was_written() {
+    let scratch = ScratchDir::new();
+    let count = CULL_BATCH + 2;
+    let (_, ids) = fixture_library_of(scratch.path(), count);
+    let library = scratch.path().join("library");
+    let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    let last = ids[count - 1];
+    let chain = ws
+        .original_path(&last)
+        .expect("the last photo")
+        .with_file_name(format!("{}.provenance.cbor", last.simple()));
+    let aside = chain.with_extension("aside");
+    // A directory where the file belongs: nothing can be renamed over it.
+    let obstruct = || {
+        std::fs::rename(&chain, &aside).expect("move the chain aside");
+        std::fs::create_dir(&chain).expect("obstruct the chain");
+    };
+    let clear = || {
+        std::fs::remove_dir(&chain).expect("clear the way");
+        std::fs::rename(&aside, &chain).expect("put the chain back");
+    };
+    let languages = Languages::new(["en"]).expect("a language");
+    let run = |ws: &mut Workspace, request: &CullRequest| -> Result<CullSummary, CullError> {
+        let places = Places {
+            finder: &(),
+            languages: &languages,
+        };
+        cull::apply(ws, request, places)
+    };
+    let cut = |result: Result<CullSummary, CullError>| match result {
+        Err(CullError::Cut {
+            flagged,
+            flags,
+            swept,
+            ..
+        }) => (flagged, flags, swept),
+        other => panic!("not cut: {other:?}"),
+    };
+
+    let mark = CullRequest {
+        reject: ids,
+        ..CullRequest::default()
+    };
+    obstruct();
+    assert_eq!(cut(run(&mut ws, &mark)), (CULL_BATCH, count, 0));
+    clear();
+    let rest = run(&mut ws, &mark).expect("the rest");
+    assert_eq!((rest.flagged, rest.already), (2, CULL_BATCH));
+
+    let sweep = CullRequest {
+        sweep: true,
+        ..CullRequest::default()
+    };
+    obstruct();
+    assert_eq!(cut(run(&mut ws, &sweep)), (0, 0, CULL_BATCH));
+    clear();
+    assert_eq!(run(&mut ws, &sweep).expect("the rest").swept.len(), 2);
 }

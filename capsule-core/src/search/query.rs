@@ -122,6 +122,8 @@ words! {
         Favorite = "favorite",
         /// Culled as a keeper.
         Pick = "pick",
+        /// Without a culling flag, so still to review.
+        Neutral = "neutral",
         /// Culled for removal.
         Reject = "reject",
         /// A RAW original.
