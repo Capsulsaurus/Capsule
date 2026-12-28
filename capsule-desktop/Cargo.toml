@@ -25,6 +25,10 @@ name = "smoke"
 required-features = ["gtk"]
 
 [[test]]
+name = "start"
+required-features = ["gtk"]
+
+[[test]]
 name = "linkage"
 required-features = ["gtk"]
 

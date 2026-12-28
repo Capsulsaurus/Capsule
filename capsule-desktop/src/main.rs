@@ -26,15 +26,17 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    gtk4::Window::set_default_icon_name(APP_ID);
+    // GTK is there from startup on, and a call to it before that ends the app.
+    app.connect_startup(|_| gtk4::Window::set_default_icon_name(APP_ID));
     app.connect_activate(|app| match app.active_window() {
         Some(window) => window.present(),
-        None => new_window(app).present(),
+        None => {
+            show_window(app);
+        }
     });
     app.connect_open(|app, folders, _| {
         for folder in folders {
-            let window = new_window(app);
-            window.present();
+            let window = show_window(app);
             if let Some(path) = folder.path() {
                 window.choose(path, Intent::Open);
             } else {
@@ -45,7 +47,7 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-fn new_window(app: &adw::Application) -> Window {
+fn show_window(app: &adw::Application) -> Window {
     let strings = Strings::for_languages(glib::language_names());
     gtk4::Widget::set_default_direction(if strings.is_right_to_left() {
         gtk4::TextDirection::Rtl
@@ -54,5 +56,7 @@ fn new_window(app: &adw::Application) -> Window {
     });
     let window = Window::new(strings);
     window.set_application(Some(app));
+    window.present();
+    tracing::debug!("window shown");
     window
 }
