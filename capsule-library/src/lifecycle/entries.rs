@@ -121,7 +121,12 @@ impl Workspace {
         let mut entries: Vec<PhotoEntry> = ids
             .iter()
             .filter_map(|id| self.assets.get(id))
-            .filter(|asset| self.photo_identity(asset) == identity)
+            // An attached file that was put into an album by itself is attached to nothing there.
+            .filter(|other| {
+                self.photo_identity(other) == identity
+                    || other.sidecar.is_copy_of(asset_id)
+                    || asset.sidecar.is_copy_of(&other.asset_id)
+            })
             .map(|asset| PhotoEntry {
                 asset_id: asset.asset_id,
                 album_id: asset.album_id,

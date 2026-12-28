@@ -92,6 +92,8 @@ pub struct AttachedHash {
     pub attached_to: Option<String>,
     /// The digest of that photo's original, when the library has it.
     pub photo_hash: Option<String>,
+    /// The name it was imported under. `None` when that is unknown.
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

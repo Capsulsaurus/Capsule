@@ -11,7 +11,7 @@ use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::upload::{
     StagedStreamingConflict, UploadPolicy, ensure_streaming_compatible,
 };
-use capsule_core::sidecar::CullFlag;
+use capsule_core::sidecar::{CullFlag, clean_file_name};
 use thiserror::Error;
 
 use crate::db::DatabaseDriver;
@@ -412,9 +412,11 @@ type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
 ///
 /// Editors write the same bytes for many photos, so an asset counts only when it is attached to one
 /// of these, or to nothing: a file that was imported before its photo, which the executor then
-/// attaches. `claimed` are those the plan has already given to a photo, with its files.
+/// attaches. That one must have the name of `path` too, since the photo would lose the name
+/// otherwise. `claimed` are those the plan has already given to a photo, with its files.
 fn held_sidecar(
     db: &DatabaseDriver,
+    path: &Path,
     hash: &Hash32,
     photos: &[Hash32],
     claimed: &mut HashMap<String, Vec<String>>,
@@ -425,10 +427,16 @@ fn held_sidecar(
     if let Some(own) = same.iter().find(|file| is_of(&file.photo_hash)) {
         return Ok(Some(own.uuid.clone()));
     }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = clean_file_name(&name).map(|name| name.to_lowercase());
+    let is_named = |held: &Option<String>| {
+        name.is_some() && held.as_ref().map(|held| held.to_lowercase()) == name
+    };
     let free = same.iter().find(|file| {
         let taken = claimed.get(&file.uuid);
         file.attached_to.is_none()
             && !file.is_deleted
+            && is_named(&file.file_name)
             && taken.is_none_or(|by| by.iter().any(|photo| photos.contains(photo)))
     });
     let free = free.map(|file| file.uuid.clone());
@@ -447,8 +455,10 @@ pub(crate) fn identifies_photo(role: MemberRole, hash: &Hash32) -> bool {
 
 /// Every key a member has in [`PlannedFiles`]. Two members are copies when they share one.
 ///
-/// `photos` are the hashes of the members of its candidate that identify a photo. One in common is
-/// enough, because a folder may hold only the RAW of a pair that another holds whole.
+/// `photos` are the hashes that say which photo it is of. For a sidecar that is the photo its name
+/// resolves to, so that `a.arw.dop` and an equal `a.jpg.dop` are two files. For an empty file it is
+/// every member of its candidate that identifies a photo, and one in common is enough, because a
+/// folder may hold only the RAW of a pair that another holds whole.
 fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<(Hash32, Option<Hash32>)> {
     if photos.is_empty() || identifies_photo(role, &hash) {
         vec![(hash, None)]
@@ -519,15 +529,24 @@ fn decide(
         .filter(|(_, role, hash)| identifies_photo(*role, hash))
         .map(|(_, _, hash)| *hash)
         .collect();
+    let own_photo = |path: &PathBuf, role: MemberRole| -> Vec<Hash32> {
+        let photo = candidate
+            .photo_of(path)
+            .filter(|_| role == MemberRole::Sidecar);
+        let own = photo.and_then(|photo| hashed.iter().find(|(member, ..)| *member == photo));
+        own.filter(|(_, role, hash)| identifies_photo(*role, hash))
+            .map_or_else(|| photos.clone(), |(_, _, hash)| vec![*hash])
+    };
     let mut held = Vec::new();
-    for (path, role, hash) in hashed {
+    for &(path, role, hash) in &hashed {
+        let photos = own_photo(path, role);
         let mut keys = copy_keys(role, hash, &photos);
         let earlier = keys.iter().find_map(|key| planned.get(key)).cloned();
         let existing = if role == MemberRole::Sidecar && !photos.is_empty() {
             // A copy of a file this plan gives to the same photo is that one's, not a second one's.
             match earlier {
                 Some(_) => None,
-                None => held_sidecar(db, &hash, &photos, claimed)?,
+                None => held_sidecar(db, path, &hash, &photos, claimed)?,
             }
         } else {
             db.find_by_hash(&hash.to_hex())?.map(|row| row.uuid)

@@ -44,7 +44,7 @@
 ///     state.
 /// v13: added `assets.attached_to`, the index projection of the sidecar `attached_to` LWW register,
 ///     and left attached files out of `idx_assets_album_recency` (SSoT: design/organization §
-///     Attached Files).
+///     Attached Files), and `assets.file_name`, the name an asset was imported under.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
@@ -83,7 +83,9 @@ CREATE TABLE IF NOT EXISTS assets (
     latitude          REAL,
     longitude         REAL,
     -- Projection of the sidecar `attached_to` LWW register: the photo this file is a sidecar of.
-    attached_to       TEXT
+    attached_to       TEXT,
+    -- Projection of the sidecar's `original_filename`. NULL is unknown.
+    file_name         TEXT
 );
 
 CREATE TABLE IF NOT EXISTS asset_stacks (

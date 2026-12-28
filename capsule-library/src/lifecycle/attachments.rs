@@ -226,9 +226,15 @@ impl Workspace {
                 }
                 next.push(if *trashed {
                     // To the copy that the move made of it, as the photo to its own.
-                    let copy = departed.and_then(|_| {
+                    // A photo added to a third album has a copy of the file there too.
+                    let copy = departed.and_then(|to| {
+                        let there = |asset: &&AssetState| {
+                            let photo_there = asset.sidecar.photo();
+                            photo_there.is_some_and(|entry| link(&photo, &entry) == to)
+                        };
                         let mut all = self.assets.values();
-                        let copy = all.find(|asset| asset.sidecar.is_copy_of(id))?;
+                        let copy =
+                            all.find(|asset| asset.sidecar.is_copy_of(id) && there(asset))?;
                         Some(link(id, &copy.asset_id))
                     });
                     let deletion = Deletion {

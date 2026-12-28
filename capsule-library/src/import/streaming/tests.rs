@@ -1216,7 +1216,12 @@ fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
 fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
     let src = TempDir::new().unwrap();
     let lib = TempDir::new().unwrap();
-    for (name, bytes) in [("a/1.jpg", b"one"), ("a/2.jpg", b"two"), ("3.jpg", b"333")] {
+    for (name, bytes) in [
+        ("a/1.jpg", b"one"),
+        ("a/2.jpg", b"two"),
+        ("a/2.jpg.dop", b"dop"),
+        ("3.jpg", b"333"),
+    ] {
         let path = src.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
@@ -1224,10 +1229,18 @@ fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
     let mut ws = signed_workspace(lib.path());
     let report = stream_folders(&mut ws, src.path(), || ());
 
-    assert_eq!(report.released_count(), 3);
+    assert_eq!(report.released_count(), 4);
     for outcome in &report.outcomes {
         let id = outcome.asset_id.unwrap();
-        assert_eq!(ws.cull_flag(&id), CullFlag::Pick);
+        // A file attached to a photo is not culled for itself.
+        let attached = outcome.source_path.ends_with("2.jpg.dop");
+        assert_eq!(ws.photo_of(&id).is_some(), attached);
+        let flag = if attached {
+            CullFlag::Neutral
+        } else {
+            CullFlag::Pick
+        };
+        assert_eq!(ws.cull_flag(&id), flag);
         let album = ws.asset(&id).unwrap().album_id;
         let expected = if outcome.source_path.ends_with("3.jpg") {
             "Imports"

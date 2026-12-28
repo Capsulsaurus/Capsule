@@ -1755,7 +1755,7 @@ impl Workspace {
         }
         asset.chain = chain;
         let fetched = self.original_is_fetched(&asset_id);
-        if let Err(error) = self.commit_states(vec![asset]) {
+        if let Err(error) = self.commit_adopted(vec![asset]) {
             self.restore_superseded();
             return Err(error);
         }

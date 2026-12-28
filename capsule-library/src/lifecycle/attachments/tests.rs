@@ -94,11 +94,14 @@ impl Fixture {
 }
 
 fn import(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
-    let config = ImportConfig::default();
+    import_with(ws, src, &ImportConfig::default())
+}
+
+fn import_with(ws: &mut Workspace, src: &Path, config: &ImportConfig) -> ImportExecutionSummary {
     let sources = [src.to_path_buf()];
     let (found, _) = scan_with_records(&sources, &Exclusions::new::<&str>(&[]).unwrap()).unwrap();
-    let planned = plan(&found, ws.db(), &config).unwrap();
-    let summary = execute(&planned, ws, &config, |_| {}, &CancellationToken::new()).unwrap();
+    let planned = plan(&found, ws.db(), config).unwrap();
+    let summary = execute(&planned, ws, config, |_| {}, &CancellationToken::new()).unwrap();
     let failed = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::CorruptUnreadable(_));
     assert!(
         !summary.outcomes.iter().any(|(_, outcome)| failed(outcome)),
@@ -400,8 +403,16 @@ fn files_go_with_their_photo_to_another_album() {
 
     let best = lib.ws.create_album("Best").unwrap();
     let moved = lib.ws.move_to_album(&photo, best).unwrap().asset_id;
-    assert_eq!(lib.ws.attached_files(&moved).len(), 1);
+    let there = lib.ws.attached_files(&moved);
+    assert_eq!(there.len(), 1);
     assert!(lib.ws.trash_entry(&file).unwrap().departed);
+    // It went to the copy in Best and not to the older one in Trip, and so does a later edit.
+    let gone = last_delete(lib.ws.asset(&file).unwrap()).unwrap();
+    assert_eq!(gone.1, Some(link(&file, &there[0].asset_id)));
+    lib.ws.set_caption(&file, "late").unwrap();
+    let caption = |id: &Uuid| lib.ws.asset(id).unwrap().sidecar.caption.get().cloned();
+    assert_eq!(caption(&there[0].asset_id), Some("late".to_owned()));
+    assert_eq!(caption(&copy), None);
     assert_eq!(lib.ws.trash_listing(), []);
 }
 
@@ -473,6 +484,33 @@ fn a_stray_file_is_never_opened_as_the_original() {
     assert!(!ws.has_original(&photo));
 }
 
+/// The same where the stray is the only file there: its name must be the original's own, or its bytes.
+#[test]
+fn a_stray_file_alone_is_not_the_original() {
+    let lib = Fixture::with(&["a.jpg", "a.dop", "b.jpg"]);
+    let (photo, file, other) = (
+        lib.holding("a.jpg"),
+        lib.holding("a.dop"),
+        lib.holding("b.jpg"),
+    );
+    let beside = |id: &Uuid, ext: &str| {
+        let original = lib.ws.original_path(id).unwrap();
+        original.with_file_name(format!("{}.{ext}", id.simple()))
+    };
+    for (id, stray) in [(&photo, "gif"), (&file, "xmp")] {
+        fs::write(beside(id, stray), "stray").unwrap();
+        fs::remove_file(lib.ws.original_path(id).unwrap()).unwrap();
+    }
+    // The signed bytes are the original under any name.
+    let renamed = beside(&other, "gif");
+    fs::rename(lib.ws.original_path(&other).unwrap(), &renamed).unwrap();
+    let Fixture { ws, root, .. } = lib;
+    drop(ws);
+    let ws = Workspace::open(root.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(!ws.has_original(&photo) && !ws.has_original(&file));
+    assert_eq!(ws.original_path(&other).unwrap(), renamed);
+}
+
 /// The window a file has in the trash is the photo's, so the two expire at once.
 #[test]
 fn a_file_is_restorable_for_as_long_as_its_photo() {
@@ -483,4 +521,219 @@ fn a_file_is_restorable_for_as_long_as_its_photo() {
     let until = entry.retention_until.unwrap();
     assert!(!entry.is_restorable_at(until));
     assert!(entry.is_restorable_at(until - SignedDuration::from_secs(1)));
+}
+
+/// A file held on its own is a photo's only when its name says so too. Otherwise the photo would
+/// have the bytes under the wrong name, and an edit would not be a version of them.
+#[test]
+fn a_file_of_another_name_is_not_taken_for_a_photos_own() {
+    for rebuilt in [false, true] {
+        let mut lib = Fixture::new();
+        lib.write("z/z.xmp", "<preset/>");
+        lib.write("a/b.xmp", "<other/>");
+        lib.import();
+        if rebuilt {
+            crate::library::rebuild_index(&lib.ws.library).unwrap();
+        }
+        lib.write("a/a.arw", "raw");
+        lib.write("a/a.xmp", "<preset/>");
+        lib.write("a/b.arw", "raw b");
+        lib.import();
+        assert_eq!(lib.files_of("raw"), current(&["a.xmp"]));
+        assert_eq!(lib.files_of("raw b"), current(&["b.xmp"]));
+        assert_eq!(
+            lib.all_holding("<other/>").len(),
+            1,
+            "that one had the name"
+        );
+        lib.write("a/a.xmp", "<edited/>");
+        lib.import();
+        let versions = [("a.xmp".to_owned(), true), ("a.xmp".to_owned(), false)];
+        assert_eq!(lib.files_of("raw"), versions);
+    }
+}
+
+/// Equal files of the two photos of a pair are two files, in the run that brings them and later.
+#[test]
+fn both_photos_of_a_pair_have_their_own_of_two_equal_files() {
+    let mut lib = Fixture::new();
+    for (name, bytes) in [("a.arw", "raw"), ("a.jpg", "jpeg")] {
+        lib.write(name, bytes);
+        lib.write(&format!("{name}.dop"), "<same/>");
+    }
+    for _ in 0..2 {
+        lib.import();
+        assert_eq!(lib.files_of("raw"), current(&["a.arw.dop"]));
+        assert_eq!(lib.files_of("jpeg"), current(&["a.jpg.dop"]));
+        assert_eq!(lib.all_holding("<same/>").len(), 2);
+    }
+}
+
+/// An attached file put into an album by itself is there once, however often it is asked for.
+#[test]
+fn a_file_added_to_an_album_by_itself_is_added_once() {
+    let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+    let file = lib.holding("a.dop");
+    let trip = lib.ws.create_album("Trip").unwrap();
+    let first = lib.ws.add_to_album(&file, trip).unwrap();
+    let again = lib.ws.add_to_album(&file, trip).unwrap();
+    assert!(first.created && !again.created);
+    assert_eq!(first.asset_id, again.asset_id);
+    assert_eq!(lib.ws.photo_of(&first.asset_id), None);
+    // A move goes to that entry, and leaves nothing for the trash to show.
+    let moved = lib.ws.move_to_album(&file, trip).unwrap();
+    assert_eq!((moved.asset_id, moved.trashed), (first.asset_id, None));
+    assert_eq!(lib.ws.trash_listing(), []);
+}
+
+/// A flag for the whole run is for the photos. The file beside one has none.
+#[test]
+fn a_flag_for_the_run_is_not_given_to_an_attached_file() {
+    let mut lib = Fixture::new();
+    for name in ["a.arw", "a.dop", "alone.dop"] {
+        lib.write(name, name);
+    }
+    let config = ImportConfig {
+        cull: CullFlag::Reject,
+        ..ImportConfig::default()
+    };
+    import_with(&mut lib.ws, lib.src.path(), &config);
+    let flag = |name: &str| lib.ws.cull_flag(&lib.holding(name));
+    assert_eq!(flag("a.arw"), CullFlag::Reject);
+    assert_eq!(flag("a.dop"), CullFlag::Neutral);
+    assert_eq!(flag("alone.dop"), CullFlag::Reject);
+}
+
+/// An archive of `lib` in a plain folder, with the sidecars Capsule writes.
+fn archive(lib: &Fixture, out: &TempDir) -> std::path::PathBuf {
+    let to = out.path().join("export");
+    let options = ExportOptions {
+        container: Container::Folder,
+        ..ExportOptions::archive(Selection::Library)
+    };
+    assert!(options.sidecars.xmp && options.sidecars.json);
+    let planned = plan_of(&lib.ws, options, &to);
+    let go_on = &mut |_: crate::export::Event<'_>| std::ops::ControlFlow::Continue(());
+    let report = lib.ws.export(&planned, &mut OriginalsHere, go_on).unwrap();
+    assert!(report.is_complete());
+    to
+}
+
+fn plan_of(ws: &Workspace, options: ExportOptions, to: &Path) -> crate::export::Plan {
+    let languages = Languages::new(["en"]).unwrap();
+    let places = Places {
+        finder: &(),
+        languages: &languages,
+    };
+    ws.plan_export(options, to.to_path_buf(), places).unwrap()
+}
+
+/// Capsule's own XMP may have both names an attached `.xmp` could have. The number it then gets
+/// still says which photo it is of.
+#[test]
+fn an_exported_xmp_is_attached_again_beside_capsules_own() {
+    for names in [
+        &["a.jpg", "a.arw", "a.jpg.xmp", "a.arw.xmp"][..],
+        &["a.arw", "a.arw.xmp", "a.xmp"][..],
+    ] {
+        let lib = Fixture::with(names);
+        let out = TempDir::new().unwrap();
+        let to = archive(&lib, &out);
+        let mut back = Fixture::new();
+        import(&mut back.ws, &to);
+        assert_eq!(back.shown(), lib.shown(), "{names:?}");
+        for name in names.iter().filter(|name| name.ends_with("xmp")) {
+            let photo = |lib: &Fixture| {
+                let photo = lib.ws.photo_of(&lib.holding(name)).unwrap();
+                lib.ws.asset(&photo).unwrap().sidecar.hash
+            };
+            assert_eq!(photo(&back), photo(&lib), "{name}");
+        }
+    }
+}
+
+/// A hidden photo hides its files: one that is named alone is refused, and one that was planned
+/// before the photo was hidden is not written.
+#[test]
+fn a_file_of_a_hidden_photo_does_not_leave() {
+    let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+    let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+    let out = TempDir::new().unwrap();
+    let alone = |include_hidden| ExportOptions {
+        container: Container::Folder,
+        include_hidden,
+        ..ExportOptions::archive(Selection::Assets(vec![file]))
+    };
+    let before = plan_of(&lib.ws, alone(false), &out.path().join("before"));
+    assert!(before.entries().any(|entry| entry.asset == file));
+    lib.ws.set_hidden(&photo, true).unwrap();
+
+    let go_on = &mut |_: crate::export::Event<'_>| std::ops::ControlFlow::Continue(());
+    let report = lib.ws.export(&before, &mut OriginalsHere, go_on).unwrap();
+    assert!(!report.is_complete() && !report.failed.is_empty());
+
+    let after = plan_of(&lib.ws, alone(false), &out.path().join("after"));
+    assert_eq!(after.entries().count(), 0);
+    let refused: Vec<_> = after.refused.iter().map(|r| (r.asset, r.reason)).collect();
+    assert_eq!(refused, [(file, crate::export::RefusalReason::Hidden)]);
+    let asked = plan_of(&lib.ws, alone(true), &out.path().join("asked"));
+    assert!(asked.entries().any(|entry| entry.asset == file));
+}
+
+/// The device that trashes or restores a photo signs that for its files as well. Another device
+/// takes those records and adds none of its own, in whichever order they come.
+#[test]
+fn a_device_that_hears_of_a_delete_signs_none_for_the_files() {
+    use crate::lifecycle::sync_apply::tests::{
+        Pair, adopted_pair, entry as sent, history_of, live_wire,
+    };
+
+    fn pull(pair: &mut Pair, asset: Uuid) {
+        let wire = live_wire(&pair.a, asset);
+        let state = pair.a.asset(&asset).unwrap();
+        let prior = state.chain.records().last().unwrap().prior_provenance_hash;
+        let original = pair.a.original_path(&asset).unwrap();
+        let feed = sent(state.album_id, &wire, prior);
+        let history = history_of(&pair.a, asset);
+        let done = pair
+            .b
+            .adopt_remote_history(feed.head(), &history, &original);
+        assert!(done.unwrap().0.facts().is_some());
+    }
+
+    for photo_first in [true, false] {
+        let (mut pair, _) = adopted_pair();
+        let photo = pair.asset;
+        let path = pair.staging.path().join("photo.jpg.dop");
+        fs::write(&path, "settings").unwrap();
+        let options = crate::lifecycle::SignedImportOptions {
+            attached_to: Some(photo),
+            ..Default::default()
+        };
+        let imported = pair.a.import_asset_with(pair.album, &path, &options);
+        let file = imported.unwrap().asset_id;
+        pull(&mut pair, file);
+        assert_eq!(pair.b.photo_of(&file), Some(photo));
+
+        let order = if photo_first {
+            [photo, file]
+        } else {
+            [file, photo]
+        };
+        for trashed in [true, false] {
+            if trashed {
+                pair.a.soft_delete(&photo, 30).unwrap();
+            } else {
+                pair.a.restore(&photo).unwrap();
+            }
+            for asset in order {
+                pull(&mut pair, asset);
+            }
+            for asset in order {
+                assert_eq!(pair.b.is_trashed(&asset), trashed, "{photo_first}");
+                let head = |ws: &Workspace| ws.asset(&asset).unwrap().chain.head();
+                assert_eq!(head(&pair.b), head(&pair.a), "{photo_first} {trashed}");
+            }
+        }
+    }
 }

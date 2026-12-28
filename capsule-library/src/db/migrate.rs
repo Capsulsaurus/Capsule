@@ -536,7 +536,8 @@ const STEP_11_TO_12: Step = Step {
 /// album.
 ///
 /// Existing rows read `NULL`, which is right for every asset an earlier build wrote: none of them is
-/// attached.
+/// attached. `assets.file_name` is `NULL` too until the asset is written again, and a file of an
+/// unknown name is never taken for a photo's sidecar.
 const STEP_12_TO_13: Step = Step {
     from: 12,
     to: 13,
@@ -546,6 +547,11 @@ const STEP_12_TO_13: Step = Step {
             table: "assets",
             column: "attached_to",
             sql: "ALTER TABLE assets ADD COLUMN attached_to TEXT;",
+        },
+        Ddl::IfColumnMissing {
+            table: "assets",
+            column: "file_name",
+            sql: "ALTER TABLE assets ADD COLUMN file_name TEXT;",
         },
         Ddl::Always(
             "CREATE INDEX IF NOT EXISTS idx_assets_attached ON assets(attached_to);

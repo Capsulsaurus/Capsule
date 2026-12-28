@@ -202,6 +202,14 @@ impl Workspace {
         self.write_states(next)
     }
 
+    /// [`Self::commit_states`] of what another device signed. That device signed for the attached
+    /// files too, and its records of them come on their own: signed here as well, every device would
+    /// add a delete of its own to each file.
+    pub(super) fn commit_adopted(&mut self, next: Vec<AssetState>) -> Result<()> {
+        let next = self.with_heirs(next)?;
+        self.write_states(next)
+    }
+
     /// [`Self::commit_states`] of `next` and nothing else.
     pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;

@@ -27,7 +27,6 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use super::import::content_type_for;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::unanchored::{UnanchoredShape, find_unanchored};
 use super::{
@@ -160,17 +159,26 @@ pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> 
 }
 
 /// As [`original_extension`], for an asset whose sidecar is known. Another program can write
-/// `{uuid}.xmp` beside an original, or where one was. Such a file is the original only when it has
-/// the signed digest, and it is read only when its name leaves that open.
+/// `{uuid}.xmp` beside an original, or where one was. A file is the original without being read only
+/// when it is the only one and has a name an original is filed under: the extension it was imported
+/// with, or the one its type has on a device that fetched it. Any other must have the signed digest.
+///
+/// Where none has it, a file under such a name is the original, damaged, and is answered so that a
+/// check reports it.
 pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Option<String> {
-    let found = original_extensions(dir, &sidecar.uuid);
-    let expected = |ext: &String| content_type_for(ext) == sidecar.content_type;
-    let plausible = |ext: &&String| expected(ext) || !is_foreign(ext);
+    let mut found = original_extensions(dir, &sidecar.uuid);
+    let imported = sidecar.original_filename.as_deref().map(Path::new);
+    let imported = imported
+        .and_then(Path::extension)
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    let fetched = extension_for(&sidecar.content_type);
+    let is_filed = |ext: &String| imported.as_ref() == Some(ext) || ext == fetched;
     if let [only] = found.as_slice()
-        && plausible(&only)
+        && is_filed(only)
     {
         return Some(only.clone());
     }
+    found.sort_by_key(|ext| (!is_filed(ext), imported.as_ref() != Some(ext)));
     let signed = found.iter().find(|ext| {
         let path = dir.join(format!("{}.{ext}", sidecar.uuid.simple()));
         let digest = fs::File::open(path).and_then(hash_reader);
@@ -179,12 +187,9 @@ pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Opti
     if !found.is_empty() {
         tracing::warn!(asset_id = %sidecar.uuid, files = found.len(), signed = signed.is_some(), "workspace: files under an asset's name that may not be its original");
     }
-    let damaged = || {
-        let mut plausible = found.iter().filter(plausible);
-        let best = found.iter().find(|ext| expected(ext));
-        best.or_else(|| plausible.next())
-    };
-    signed.or_else(damaged).cloned()
+    signed
+        .or_else(|| found.first().filter(|ext| is_filed(ext)))
+        .cloned()
 }
 
 /// Whether a file with the extension `ext` may be one another program wrote about a photo.

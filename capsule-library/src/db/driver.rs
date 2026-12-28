@@ -306,7 +306,7 @@ impl DatabaseDriver {
     /// attached to. By id.
     pub fn attachments_by_hash(&self, hash: &str) -> Result<Vec<AttachedHash>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT a.uuid, a.is_deleted, a.attached_to, photo.hash_sha256
+            "SELECT a.uuid, a.is_deleted, a.attached_to, photo.hash_sha256, a.file_name
              FROM assets a LEFT JOIN assets photo ON photo.uuid = a.attached_to
              WHERE a.hash_sha256 = ?1 ORDER BY a.uuid",
         )?;
@@ -316,9 +316,20 @@ impl DatabaseDriver {
                 is_deleted: row.get::<_, i64>(1)? != 0,
                 attached_to: row.get(2)?,
                 photo_hash: row.get(3)?,
+                file_name: row.get(4)?,
             })
         })?;
         rows.collect()
+    }
+
+    /// Set the name `uuid` was imported under. An [`AssetRow`] does not carry it, so it is written
+    /// after each upsert of one.
+    pub fn set_file_name(&self, uuid: &str, name: Option<&str>) -> Result<(), rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("UPDATE assets SET file_name = ?2 WHERE uuid = ?1")?;
+        stmt.execute(params![uuid, name])?;
+        Ok(())
     }
 
     pub fn query_timeline(
