@@ -48,7 +48,7 @@ flowchart TB
   android --> kotlin
   web --> wasm
   cli --> app
-  desktop --> app
+  desktop --> cli
   app --> sdk
   ffi --> sdk
   kotlin --> sdk
@@ -130,7 +130,7 @@ quota, lifecycle and retrieval.
 | [`capsule-wasm`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-wasm)                   | The browser surface over the core, for share links and guest uploads, and the web client's generated API client.                                                                                                  |
 | [`capsule-swift`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-swift)                 | The SwiftUI app for iPhone, iPad and Mac.                                                                                                                                                                         |
 | [`capsule-android`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-android)             | The Jetpack Compose app.                                                                                                                                                                                          |
-| [`capsule-desktop`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-desktop)             | The Linux app, on the GTK 4 and libadwaita of the system. Its widgets are behind a feature, so a workspace build needs neither.                                                                                   |
+| [`capsule-desktop`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-desktop)             | The Linux app, on the GTK 4 and libadwaita of the system. Its widgets are behind a feature, so a workspace build needs neither. It links a library to an account with the code of `capsule-cli`.                  |
 | [`capsule-web`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-web)                     | The web client: share links, guest upload, and an account's albums and counts. It cannot show a signed-in user's photos yet.                                                                                      |
 | [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                     | The `capsule` binary and the reference client: every user flow lands here first, except the Linux app's cull screen (:rule[design/clients#G2]). Every command has `--json` ([](/reference/cli/#in-a-script)).     |
 | [`capsule-server`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-server)               | The Kynos REST/OpenAPI server, holding ciphertext and a key-free index ([](#data-flow)).                                                                                                                          |

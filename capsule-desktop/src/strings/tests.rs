@@ -4,6 +4,10 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+fn account() -> Account {
+    Account::typed("photos.example.com", "me@example.com").unwrap()
+}
+
 fn locale_for(languages: &[&str]) -> String {
     Strings::for_languages(languages).0.locale().to_owned()
 }
@@ -67,5 +71,60 @@ fn every_refusal_has_a_sentence_of_its_own_in_every_language() {
             }
         }
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+#[test]
+fn every_reason_not_to_link_has_a_sentence_of_its_own_in_every_language() {
+    let refusals = [
+        link::Refusal::BadServer,
+        link::Refusal::Unreachable,
+        link::Refusal::AddressTaken,
+        link::Refusal::WrongPassword,
+        link::Refusal::Expired,
+        link::Refusal::SecondFactor,
+        link::Refusal::AccountInUse,
+        link::Refusal::Server("error.auth.rate_limited".to_owned()),
+        link::Refusal::Server("error.of.a.newer.server".to_owned()),
+        link::Refusal::Other("disk full".to_owned()),
+    ];
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let said: Vec<String> = refusals.iter().map(|r| strings.link_refusal(r)).collect();
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), refusals.len());
+        assert_eq!(said[7], strings.get("error.auth.rate_limited"));
+        assert!(said[8].contains("error.of.a.newer.server"), "{}", said[8]);
+        assert!(said[9].contains("disk full"), "{}", said[9]);
+        assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+#[test]
+fn the_state_of_a_link_names_the_account_and_the_time_left() {
+    let unfinished = |left| Status::Unfinished {
+        account: account(),
+        left,
+    };
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let named = [
+            Status::Linked(Some(account())),
+            unfinished(None),
+            unfinished(Some(Left::Days(6))),
+            unfinished(Some(Left::Hours(30))),
+            unfinished(Some(Left::Nothing)),
+        ];
+        let said: Vec<_> = named.iter().map(|s| strings.link_status(s)).collect();
+        for sentences in &said {
+            assert!(sentences[0].contains("me@example.com"), "{sentences:?}");
+            assert!(sentences[0].contains("photos.example.com"), "{sentences:?}");
+        }
+        let counts: Vec<usize> = said.iter().map(Vec::len).collect();
+        assert_eq!(counts, [1, 1, 2, 2, 2]);
+        assert!(said[2][1].contains('6') && said[3][1].contains("30"));
+        for unnamed in [Status::Linked(None), Status::Unlinked(Some(account()))] {
+            let sentences = strings.link_status(&unnamed).concat();
+            assert!(!sentences.contains('@') && !sentences.contains('{'));
+        }
     }
 }

@@ -3,6 +3,7 @@
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 
 use crate::library::Refusal;
+use crate::link::{self, Account, Left, Status};
 
 /// The app's strings in one language.
 #[derive(Debug, Clone)]
@@ -69,6 +70,76 @@ impl Strings {
             ),
         }
     }
+}
+
+impl Strings {
+    /// Where a library stands with a server, a sentence for each thing there is to say.
+    #[must_use]
+    pub fn link_status(&self, status: &Status) -> Vec<String> {
+        let named = |key, account: &Account| self.with(key, &account_args(account));
+        match status {
+            Status::Unlinked(_) => vec![self.get("app.link_library.status.unlinked")],
+            Status::Unfinished { account, left } => {
+                let mut said = vec![named("app.link_library.status.unfinished", account)];
+                said.extend(left.map(|left| self.left(left)));
+                said
+            }
+            Status::Linked(Some(account)) => {
+                vec![named("app.link_library.status.linked", account)]
+            }
+            Status::Linked(None) => vec![self.get("app.link_library.status.linked_unnamed")],
+        }
+    }
+
+    /// How long there is to finish a link.
+    #[must_use]
+    pub fn left(&self, left: Left) -> String {
+        let count = |key, count| self.with(key, &[("count", Value::Int(count))]);
+        match left {
+            Left::Days(days) => count("app.link_library.left.days", days),
+            Left::Hours(hours) => count("app.link_library.left.hours", hours),
+            Left::Nothing => self.get("app.link_library.left.nothing"),
+        }
+    }
+
+    /// Whose password is asked for.
+    #[must_use]
+    pub fn whose_password(&self, account: &Account) -> String {
+        self.with(
+            "app.link_library.resume.description",
+            &account_args(account),
+        )
+    }
+
+    /// Why a library is not linked, and what to do about it.
+    #[must_use]
+    pub fn link_refusal(&self, refusal: &link::Refusal) -> String {
+        let plain = |key| self.get(key);
+        let other = |detail: &str| {
+            let detail = [("detail", Value::Str(detail))];
+            self.with("app.link_library.refused.other", &detail)
+        };
+        match refusal {
+            link::Refusal::BadServer => plain("app.link_library.refused.bad_server"),
+            link::Refusal::Unreachable => plain("app.link_library.refused.unreachable"),
+            link::Refusal::AddressTaken => plain("app.link_library.refused.address_taken"),
+            link::Refusal::WrongPassword => plain("app.link_library.refused.wrong_password"),
+            link::Refusal::Expired => plain("app.link_library.refused.expired"),
+            link::Refusal::SecondFactor => plain("app.link_library.refused.second_factor"),
+            link::Refusal::AccountInUse => plain("app.link_library.refused.account_in_use"),
+            // A newer server can have a reason that this app has no words for.
+            link::Refusal::Server(code) if self.0.message(code).is_some() => plain(code),
+            link::Refusal::Server(detail) | link::Refusal::Other(detail) => other(detail),
+            link::Refusal::Interrupted => other(&refusal.to_string()),
+        }
+    }
+}
+
+fn account_args(account: &Account) -> [(&str, Value<'_>); 2] {
+    [
+        ("email", Value::Str(&account.email)),
+        ("server", Value::Str(&account.server)),
+    ]
 }
 
 /// The BCP 47 tag of a POSIX locale name. The script says which Chinese it is, and the name only
