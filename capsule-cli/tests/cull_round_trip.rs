@@ -18,8 +18,10 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use capsule_cli::cull::{self, CullError, CullRequest, CullSummary};
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_library::lifecycle::{BULK_CAP, CULL_BATCH, Workspace};
+use capsule_library::lifecycle::{BULK_CAP, CULL_BATCH, Places, Workspace};
+use capsule_library::places::Languages;
 use uuid::Uuid;
 
 const PASSPHRASE: &str = "cull-round-trip-passphrase";
@@ -314,4 +316,66 @@ fn a_killed_run_leaves_whole_batches_and_the_same_command_finishes() {
     assert_eq!(planned["swept"].as_array().unwrap().len(), count);
     let swept = view(&["--sweep", "--confirm-many"]);
     assert_eq!(swept["swept"], planned["swept"]);
+}
+
+/// A batch that cannot be written ends the run with what was done before it, for the flags and for
+/// the sweep. Once the disk is well again, the same request does the rest.
+#[test]
+fn a_batch_that_fails_ends_the_run_with_what_was_written() {
+    let scratch = ScratchDir::new();
+    let count = CULL_BATCH + 2;
+    let (_, ids) = fixture_library_of(scratch.path(), count);
+    let library = scratch.path().join("library");
+    let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    let last = ids[count - 1];
+    let chain = ws
+        .original_path(&last)
+        .expect("the last photo")
+        .with_file_name(format!("{}.provenance.cbor", last.simple()));
+    let aside = chain.with_extension("aside");
+    // A directory where the file belongs: nothing can be renamed over it.
+    let obstruct = || {
+        std::fs::rename(&chain, &aside).expect("move the chain aside");
+        std::fs::create_dir(&chain).expect("obstruct the chain");
+    };
+    let clear = || {
+        std::fs::remove_dir(&chain).expect("clear the way");
+        std::fs::rename(&aside, &chain).expect("put the chain back");
+    };
+    let languages = Languages::new(["en"]).expect("a language");
+    let run = |ws: &mut Workspace, request: &CullRequest| -> Result<CullSummary, CullError> {
+        let places = Places {
+            finder: &(),
+            languages: &languages,
+        };
+        cull::apply(ws, request, places)
+    };
+    let cut = |result: Result<CullSummary, CullError>| match result {
+        Err(CullError::Cut {
+            flagged,
+            flags,
+            swept,
+            ..
+        }) => (flagged, flags, swept),
+        other => panic!("not cut: {other:?}"),
+    };
+
+    let mark = CullRequest {
+        reject: ids,
+        ..CullRequest::default()
+    };
+    obstruct();
+    assert_eq!(cut(run(&mut ws, &mark)), (CULL_BATCH, count, 0));
+    clear();
+    let rest = run(&mut ws, &mark).expect("the rest");
+    assert_eq!((rest.flagged, rest.already), (2, CULL_BATCH));
+
+    let sweep = CullRequest {
+        sweep: true,
+        ..CullRequest::default()
+    };
+    obstruct();
+    assert_eq!(cut(run(&mut ws, &sweep)), (0, 0, CULL_BATCH));
+    clear();
+    assert_eq!(run(&mut ws, &sweep).expect("the rest").swept.len(), 2);
 }
