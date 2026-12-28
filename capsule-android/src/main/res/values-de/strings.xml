@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">Keine laufenden Uploads.</string>
     <string name="app_viewer_delete">Löschen</string>
     <string name="app_viewer_favorite">Favorit</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %3$s von %4$s</string>
+    <string name="app_viewer_grid_undated">Kein Datum</string>
     <string name="app_viewer_info">Info</string>
     <string name="app_viewer_info_adjust">Anpassen</string>
     <string name="app_viewer_info_adjust_date_accessibility">Datum und Uhrzeit anpassen</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">Vorheriges Foto</string>
     <string name="app_viewer_sample_description">Ein Platzhalterfoto zum Zeichnen von Bereichen</string>
     <string name="app_viewer_sample_title">Beispielfoto</string>
+    <string name="app_viewer_search_failed">Die Suche ist fehlgeschlagen: %s</string>
+    <string name="app_viewer_search_more">Es gibt vielleicht weitere Treffer. Versuche es mit einem längeren Wort.</string>
+    <string name="app_viewer_sidebar">Seitenleiste ein- oder ausblenden</string>
+    <string name="app_viewer_unreadable_format">Capsule kann %s-Dateien nicht anzeigen. Die Datei bleibt unverändert erhalten.</string>
+    <string name="app_viewer_unreadable_not_here">Das Original ist nicht auf diesem Gerät.</string>
+    <string name="app_viewer_unreadable_other">Die Datei konnte nicht gelesen werden: %s</string>
+    <string name="app_viewer_unreadable_title">Datei kann nicht angezeigt werden</string>
+    <string name="app_viewer_unreadable_video">Capsule kann keine Videos anzeigen. Die Datei bleibt unverändert erhalten.</string>
+    <string name="app_viewer_zoom_actual">Originalgröße</string>
+    <string name="app_viewer_zoom_fit">An Fenster anpassen</string>
+    <string name="app_viewer_zoom_in">Vergrößern</string>
+    <string name="app_viewer_zoom_out">Verkleinern</string>
     <string name="app_name">Capsule-App</string>
     <string name="apple_menu_close_window">Fenster schließen</string>
     <string name="apple_menu_culling">Sichten</string>

@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">没有正在进行的上传。</string>
     <string name="app_viewer_delete">删除</string>
     <string name="app_viewer_favorite">个人收藏</string>
+    <string name="app_viewer_grid_cell">%1$s，%2$s，第 %3$s 项，共 %4$s 项</string>
+    <string name="app_viewer_grid_undated">无日期</string>
     <string name="app_viewer_info">信息</string>
     <string name="app_viewer_info_adjust">调整</string>
     <string name="app_viewer_info_adjust_date_accessibility">调整日期和时间</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">上一张照片</string>
     <string name="app_viewer_sample_description">用于绘制区域的示例照片</string>
     <string name="app_viewer_sample_title">示例照片</string>
+    <string name="app_viewer_search_failed">搜索失败：%s</string>
+    <string name="app_viewer_search_more">可能还有更多匹配项。请尝试更长的词。</string>
+    <string name="app_viewer_sidebar">显示或隐藏边栏</string>
+    <string name="app_viewer_unreadable_format">Capsule 无法显示 %s 文件。文件会原样保留。</string>
+    <string name="app_viewer_unreadable_not_here">原件不在此设备上。</string>
+    <string name="app_viewer_unreadable_other">无法读取文件：%s</string>
+    <string name="app_viewer_unreadable_title">无法显示此文件</string>
+    <string name="app_viewer_unreadable_video">Capsule 无法显示视频。文件会原样保留。</string>
+    <string name="app_viewer_zoom_actual">实际大小</string>
+    <string name="app_viewer_zoom_fit">适合窗口</string>
+    <string name="app_viewer_zoom_in">放大</string>
+    <string name="app_viewer_zoom_out">缩小</string>
     <string name="app_name">Capsule 应用</string>
     <string name="apple_menu_close_window">关闭窗口</string>
     <string name="apple_menu_culling">筛选</string>

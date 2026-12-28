@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">No hay subidas en curso.</string>
     <string name="app_viewer_delete">Eliminar</string>
     <string name="app_viewer_favorite">Favorito</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %3$s de %4$s</string>
+    <string name="app_viewer_grid_undated">Sin fecha</string>
     <string name="app_viewer_info">Información</string>
     <string name="app_viewer_info_adjust">Ajustar</string>
     <string name="app_viewer_info_adjust_date_accessibility">Ajustar fecha y hora</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">Foto anterior</string>
     <string name="app_viewer_sample_description">Una foto de muestra para dibujar zonas</string>
     <string name="app_viewer_sample_title">Foto de muestra</string>
+    <string name="app_viewer_search_failed">La búsqueda ha fallado: %s</string>
+    <string name="app_viewer_search_more">Puede haber más resultados. Prueba con una palabra más larga.</string>
+    <string name="app_viewer_sidebar">Mostrar u ocultar la barra lateral</string>
+    <string name="app_viewer_unreadable_format">Capsule no puede mostrar archivos %s. El archivo se conserva tal como está.</string>
+    <string name="app_viewer_unreadable_not_here">El original no está en este dispositivo.</string>
+    <string name="app_viewer_unreadable_other">No se ha podido leer el archivo: %s</string>
+    <string name="app_viewer_unreadable_title">No se puede mostrar este archivo</string>
+    <string name="app_viewer_unreadable_video">Capsule no puede mostrar vídeos. El archivo se conserva tal como está.</string>
+    <string name="app_viewer_zoom_actual">Tamaño real</string>
+    <string name="app_viewer_zoom_fit">Ajustar a la ventana</string>
+    <string name="app_viewer_zoom_in">Ampliar</string>
+    <string name="app_viewer_zoom_out">Reducir</string>
     <string name="app_name">Aplicación Capsule</string>
     <string name="apple_menu_close_window">Cerrar ventana</string>
     <string name="apple_menu_culling">Criba</string>

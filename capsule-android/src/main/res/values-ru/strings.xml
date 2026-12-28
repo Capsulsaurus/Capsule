@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">Нет текущих загрузок.</string>
     <string name="app_viewer_delete">Удалить</string>
     <string name="app_viewer_favorite">Избранное</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %3$s из %4$s</string>
+    <string name="app_viewer_grid_undated">Без даты</string>
     <string name="app_viewer_info">Информация</string>
     <string name="app_viewer_info_adjust">Изменить</string>
     <string name="app_viewer_info_adjust_date_accessibility">Изменить дату и время</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">Предыдущее фото</string>
     <string name="app_viewer_sample_description">Временное фото для рисования областей</string>
     <string name="app_viewer_sample_title">Пример фото</string>
+    <string name="app_viewer_search_failed">Не удалось выполнить поиск: %s</string>
+    <string name="app_viewer_search_more">Возможно, есть и другие совпадения. Попробуйте слово подлиннее.</string>
+    <string name="app_viewer_sidebar">Показать или скрыть боковую панель</string>
+    <string name="app_viewer_unreadable_format">Capsule не может показывать файлы %s. Файл хранится без изменений.</string>
+    <string name="app_viewer_unreadable_not_here">Оригинала нет на этом устройстве.</string>
+    <string name="app_viewer_unreadable_other">Не удалось прочитать файл: %s</string>
+    <string name="app_viewer_unreadable_title">Не удаётся показать этот файл</string>
+    <string name="app_viewer_unreadable_video">Capsule не может показывать видео. Файл хранится без изменений.</string>
+    <string name="app_viewer_zoom_actual">Реальный размер</string>
+    <string name="app_viewer_zoom_fit">По размеру окна</string>
+    <string name="app_viewer_zoom_in">Увеличить</string>
+    <string name="app_viewer_zoom_out">Уменьшить</string>
     <string name="app_name">Приложение Capsule</string>
     <string name="apple_menu_close_window">Закрыть окно</string>
     <string name="apple_menu_culling">Отбор</string>

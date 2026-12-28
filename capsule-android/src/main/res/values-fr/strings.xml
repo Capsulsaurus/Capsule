@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">Aucun téléversement en cours.</string>
     <string name="app_viewer_delete">Supprimer</string>
     <string name="app_viewer_favorite">Favori</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %3$s sur %4$s</string>
+    <string name="app_viewer_grid_undated">Sans date</string>
     <string name="app_viewer_info">Infos</string>
     <string name="app_viewer_info_adjust">Ajuster</string>
     <string name="app_viewer_info_adjust_date_accessibility">Ajuster la date et l\'heure</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">Photo précédente</string>
     <string name="app_viewer_sample_description">Une photo d\'exemple pour dessiner des zones</string>
     <string name="app_viewer_sample_title">Photo d\'exemple</string>
+    <string name="app_viewer_search_failed">La recherche a échoué : %s</string>
+    <string name="app_viewer_search_more">Il y a peut-être d’autres résultats. Essayez un mot plus long.</string>
+    <string name="app_viewer_sidebar">Afficher ou masquer la barre latérale</string>
+    <string name="app_viewer_unreadable_format">Capsule ne peut pas afficher les fichiers %s. Le fichier est conservé tel quel.</string>
+    <string name="app_viewer_unreadable_not_here">L’original n’est pas sur cet appareil.</string>
+    <string name="app_viewer_unreadable_other">Impossible de lire le fichier : %s</string>
+    <string name="app_viewer_unreadable_title">Impossible d’afficher ce fichier</string>
+    <string name="app_viewer_unreadable_video">Capsule ne peut pas afficher les vidéos. Le fichier est conservé tel quel.</string>
+    <string name="app_viewer_zoom_actual">Taille réelle</string>
+    <string name="app_viewer_zoom_fit">Ajuster à la fenêtre</string>
+    <string name="app_viewer_zoom_in">Zoom avant</string>
+    <string name="app_viewer_zoom_out">Zoom arrière</string>
     <string name="app_name">Application Capsule</string>
     <string name="apple_menu_close_window">Fermer la fenêtre</string>
     <string name="apple_menu_culling">Tri</string>

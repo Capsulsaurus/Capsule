@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">進行中のアップロードはありません。</string>
     <string name="app_viewer_delete">削除</string>
     <string name="app_viewer_favorite">お気に入り</string>
+    <string name="app_viewer_grid_cell">%1$s、%2$s、%4$s件中%3$s件目</string>
+    <string name="app_viewer_grid_undated">日付なし</string>
     <string name="app_viewer_info">情報</string>
     <string name="app_viewer_info_adjust">調整</string>
     <string name="app_viewer_info_adjust_date_accessibility">日付と時刻を調整</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">前の写真</string>
     <string name="app_viewer_sample_description">領域を描くためのサンプル写真</string>
     <string name="app_viewer_sample_title">サンプル写真</string>
+    <string name="app_viewer_search_failed">検索できませんでした: %s</string>
+    <string name="app_viewer_search_more">ほかにも一致するものがあるかもしれません。もっと長い語句で試してください。</string>
+    <string name="app_viewer_sidebar">サイドバーを表示/非表示</string>
+    <string name="app_viewer_unreadable_format">Capsuleでは%sファイルを表示できません。ファイルはそのまま保管されています。</string>
+    <string name="app_viewer_unreadable_not_here">オリジナルはこのデバイスにありません。</string>
+    <string name="app_viewer_unreadable_other">ファイルを読み込めませんでした: %s</string>
+    <string name="app_viewer_unreadable_title">このファイルは表示できません</string>
+    <string name="app_viewer_unreadable_video">Capsuleではビデオを表示できません。ファイルはそのまま保管されています。</string>
+    <string name="app_viewer_zoom_actual">実際のサイズ</string>
+    <string name="app_viewer_zoom_fit">ウインドウに合わせる</string>
+    <string name="app_viewer_zoom_in">拡大</string>
+    <string name="app_viewer_zoom_out">縮小</string>
     <string name="app_name">Capsule アプリ</string>
     <string name="apple_menu_close_window">ウインドウを閉じる</string>
     <string name="apple_menu_culling">選別</string>
