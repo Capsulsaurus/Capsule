@@ -23,4 +23,4 @@ status: 8
 }
 --- stderr ---
 Making previews of 1 photo(s)...
-{"error":{"code":null,"exit_status":8,"kind":"partial","message":"library previews: 1 photo(s) could not be done."},"schema":1}
+{"error":{"code":null,"exit_status":8,"kind":"partial","message":"library previews: 1 photo(s) could not be done, or not in full."},"schema":1}
