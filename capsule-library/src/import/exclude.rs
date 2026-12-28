@@ -19,7 +19,8 @@ pub struct BadPattern {
 ///
 /// A pattern without a `/` is matched with the name of every file and folder, and of each source
 /// itself. One with a `/`, also `./*.mov`, is matched with the path below the source, or, where the
-/// pattern is an absolute path, with the whole path. `*` stops at a `/` and `**` does not. A folder
+/// pattern is an absolute path, with the whole path. A repeated `/` and a `.` part are dropped. A
+/// `..` part is resolved in an absolute pattern and refused in any other. `*` stops at a `/` and `**` does not. A folder
 /// that matches is left out with all it holds, and a `/` at the end matches folders only. The case
 /// of ASCII letters makes no difference, because cameras write `.MOV` where a user types `.mov`.
 #[derive(Debug, Clone, Default)]
@@ -37,7 +38,7 @@ impl Exclusions {
     ///
     /// # Errors
     ///
-    /// The first of `patterns` that is empty or no glob.
+    /// The first of `patterns` that is empty, no glob, or not absolute and holds a `..` part.
     pub fn new<S: AsRef<str>>(patterns: &[S]) -> Result<Self, BadPattern> {
         let mut names = GlobSetBuilder::new();
         let mut below = GlobSetBuilder::new();
@@ -47,29 +48,39 @@ impl Exclusions {
                 pattern: given.to_owned(),
                 reason,
             };
-            let (pattern, folders_only) = match given.strip_suffix('/') {
-                Some(folder) => (folder, true),
-                None => (given, false),
-            };
+            let pattern = given.trim_end_matches('/');
+            let folders_only = pattern.len() < given.len();
             // `./*.mov` is the path of a file right in the source, not a name.
             let is_path = pattern.contains('/');
-            let mut pattern = pattern;
-            while let Some(rest) = pattern.strip_prefix("./") {
-                pattern = rest.trim_start_matches('/');
-            }
-            if pattern.is_empty() || pattern == "." {
-                return Err(bad("it names nothing".to_owned()));
-            }
-            let (set, pattern) = if Path::new(pattern).is_absolute() {
+            // Not `is_absolute`: on Windows `/x` has no drive, and it is not below the source either.
+            let (set, pattern) = if Path::new(pattern).has_root() {
                 let resolved = normalised(Path::new(pattern));
                 if resolved.parent().is_none() {
                     return Err(bad("it names nothing".to_owned()));
                 }
                 (&mut whole, resolved.to_string_lossy().into_owned())
-            } else if is_path {
-                (&mut below, pattern.to_owned())
             } else {
-                (&mut names, format!("**/{pattern}"))
+                let parts: Vec<&str> = pattern
+                    .split('/')
+                    .filter(|part| !matches!(*part, "" | "."))
+                    .collect();
+                if parts.is_empty() {
+                    return Err(bad("it names nothing".to_owned()));
+                }
+                // Where it leads depends on the source, and on links in it.
+                if parts.contains(&"..") {
+                    return Err(bad(
+                        "`..` is allowed only in an absolute path; write the path below the source \
+                         without it"
+                            .to_owned(),
+                    ));
+                }
+                let pattern = parts.join("/");
+                if is_path {
+                    (&mut below, pattern)
+                } else {
+                    (&mut names, format!("**/{pattern}"))
+                }
             };
             let itself = (!folders_only).then(|| pattern.clone());
             for glob in itself.into_iter().chain([format!("{pattern}/**")]) {

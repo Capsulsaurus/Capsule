@@ -191,6 +191,62 @@ fn a_repeated_separator_and_a_dot_part_in_an_absolute_pattern_are_dropped() {
     assert!(!left_out("/photos//.sub", "/photos/sub/a.jpg"));
 }
 
+#[test]
+fn a_repeated_separator_and_a_dot_part_in_a_relative_pattern_are_dropped() {
+    for pattern in [
+        "2019//raw",
+        "2019/./raw",
+        ".//2019/raw",
+        "./2019/.//./raw",
+        "2019/raw/.",
+        "2019//raw//",
+        "2019/./raw/./",
+        "2019//raw/*",
+        "2019/./raw/**",
+    ] {
+        assert!(left_out(pattern, "/photos/2019/raw/a.arw"), "{pattern}");
+        assert!(folder_left_out(pattern, "/photos/2019/raw"), "{pattern}");
+        assert!(!left_out(pattern, "/photos/2019/a.arw"), "{pattern}");
+        // It is still matched from the source.
+        assert!(
+            !left_out(pattern, "/photos/old/2019/raw/a.arw"),
+            "{pattern}"
+        );
+    }
+    // The `/` at the end still matches folders only.
+    assert!(left_out("2019//raw", "/photos/2019/raw"));
+    assert!(!left_out("2019//raw//", "/photos/2019/raw"));
+    // A name that starts with full stops is no `.` or `..` part.
+    assert!(left_out("2019//.raw", "/photos/2019/.raw/a.arw"));
+    assert!(!left_out("2019//.raw", "/photos/2019/raw/a.arw"));
+    assert!(left_out("2019/..raw", "/photos/2019/..raw/a.arw"));
+}
+
+/// `cache//` is `cache/`, which is a name and not a path.
+#[test]
+fn a_repeated_separator_at_the_end_leaves_a_name_a_name() {
+    assert!(left_out("cache//", "/photos/x/cache/a.jpg"));
+    assert!(!left_out("cache//", "/photos/x/cache"));
+}
+
+/// Taken as it is written it would match nothing, and the files would be imported.
+#[test]
+fn a_parent_in_a_relative_pattern_is_refused() {
+    for pattern in [
+        "..",
+        "../",
+        "../raw",
+        "./../raw",
+        "2019/x/../raw",
+        "2019//..",
+        "*/../raw",
+    ] {
+        let error = Exclusions::new(&["*.mov", pattern]).unwrap_err();
+        assert_eq!(error.pattern, pattern);
+        assert!(error.reason.contains("`..`"), "{}", error.reason);
+    }
+}
+
 /// `std::path::absolute` keeps two `/` at the start of a path.
 #[cfg(unix)]
 #[test]
@@ -250,7 +306,7 @@ fn overlapping_sources_agree_on_a_file() {
 
 #[test]
 fn a_pattern_that_is_no_glob_is_refused_by_name() {
-    for pattern in ["[a", "", "/", ".", "./", "././"] {
+    for pattern in ["[a", "", "/", ".", "./", "././", ".//"] {
         let error = Exclusions::new(&["*.mov", pattern]).unwrap_err();
         assert_eq!(error.pattern, pattern);
     }
