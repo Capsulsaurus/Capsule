@@ -1,9 +1,8 @@
 //! Library browser tests: the open form, navigation over a hand-built catalogue, the
-//! one-at-a-time preview, the preview decode, and the frames it draws.
+//! one-at-a-time preview, and the frames it draws.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use capsule_core::media::{DecodedImage, MediaError, MediaMetadata, RawshiftDecoder};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -567,123 +566,6 @@ fn a_large_library_draws_and_moves_with_the_selection_in_view() {
     let frame = draw(&state);
     assert!(frame.contains(&selected.to_string()), "{frame}");
     assert!(frame.contains("› "), "{frame}");
-}
-
-// ── The preview decode ────────────────────────────────────────────────────
-
-#[test]
-fn only_a_decodable_still_is_read_for_a_preview() {
-    assert_eq!(previewable("jpg"), Ok(()));
-    assert_eq!(previewable("png"), Ok(()));
-    assert_eq!(
-        previewable("heic"),
-        Err("this build has no decoder for image/heic stills".to_owned())
-    );
-    assert_eq!(
-        previewable("mov"),
-        Err("a .mov original is not a still this build decodes".to_owned())
-    );
-}
-
-struct Panicking;
-
-impl Decoder for Panicking {
-    fn probe(&self, _: &[u8], _: &str) -> Result<MediaMetadata, MediaError> {
-        panic!("a hostile original")
-    }
-
-    fn decode(&self, _: &[u8], _: &str) -> Result<DecodedImage, MediaError> {
-        panic!("a hostile original")
-    }
-}
-
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .expect("encode a PNG");
-    bytes.into_inner()
-}
-
-#[test]
-fn a_preview_is_decoded_and_downscaled_to_the_edge() {
-    let preview =
-        decode_preview(&RawshiftDecoder, &png(400, 200), "png", 100).expect("a PNG decodes");
-    assert_eq!((preview.width, preview.height), (100, 50));
-    assert_eq!(preview.rgba.len(), 100 * 50 * 4);
-    // Smaller than the edge: kept as it is.
-    let preview = decode_preview(&RawshiftDecoder, &png(40, 20), "png", 100).expect("decodes");
-    assert_eq!((preview.width, preview.height), (40, 20));
-}
-
-#[test]
-fn a_panicking_codec_costs_the_preview_only() {
-    let reason = decode_preview(&Panicking, b"bytes", "jpg", 100).expect_err("no preview");
-    assert_eq!(reason, MediaError::DecoderPanic.to_string());
-}
-
-#[test]
-fn bytes_that_are_no_image_say_why() {
-    let reason =
-        decode_preview(&RawshiftDecoder, b"not an image", "jpg", 100).expect_err("no preview");
-    assert!(!reason.is_empty());
-}
-
-/// A 16x8 baseline JPEG, flat orange: the embedded preview the pane tests stand in for one a
-/// RAW original carries (`capsule-core` tests the extraction itself over real ARW and DNG
-/// fixtures).
-const PREVIEW_JPEG: &str = "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080008001003012200021101031101ffc4001500010100000000000000000000000000000002ffc40014100100000000000000000000000000000000ffc40014010100000000000000000000000000000005ffc40014110100000000000000000000000000000000ffda000c03010002110311003f009005997fffd9";
-
-fn embedded(width: u32, height: u32, jpeg: Vec<u8>) -> media::EmbeddedPreview {
-    media::EmbeddedPreview {
-        jpeg,
-        width,
-        height,
-        orientation: 1,
-    }
-}
-
-#[test]
-fn the_ladder_picks_an_embedded_preview_that_covers_the_pane() {
-    assert_eq!(preview_source(None, 1024), PreviewSource::Original);
-    let covering = embedded(1024, 683, Vec::new());
-    assert_eq!(
-        preview_source(Some(&covering), 1024),
-        PreviewSource::Embedded
-    );
-    // Large enough for a grid thumbnail, not for the pane: the original is decoded.
-    let small = embedded(800, 600, Vec::new());
-    assert_eq!(preview_source(Some(&small), 1024), PreviewSource::Original);
-}
-
-#[test]
-fn a_covering_embedded_preview_is_shown_without_decoding_the_original() {
-    let jpeg = hex::decode(PREVIEW_JPEG).expect("hex");
-    let preview = embedded(16, 8, jpeg);
-    // The panicking decoder proves the original is never touched.
-    let shown = decode_preview_from(&Panicking, Some(&preview), b"bytes", "arw", 16)
-        .expect("the embedded preview decodes");
-    assert_eq!((shown.width, shown.height), (16, 8));
-    let shown = decode_preview_from(&Panicking, Some(&preview), b"bytes", "arw", 8)
-        .expect("downscaled to the pane");
-    assert_eq!((shown.width, shown.height), (8, 4));
-}
-
-#[test]
-fn an_embedded_preview_that_does_not_decode_falls_back_to_the_original() {
-    let broken = embedded(400, 200, b"\xFF\xD8 not a JPEG".to_vec());
-    let shown = decode_preview_from(&RawshiftDecoder, Some(&broken), &png(40, 20), "png", 100)
-        .expect("the original decodes");
-    assert_eq!((shown.width, shown.height), (40, 20));
-}
-
-#[test]
-fn preview_debug_leaves_out_the_pixels() {
-    assert_eq!(
-        format!("{:?}", image(2, 1)),
-        "PreviewImage { width: 2, height: 1, .. }"
-    );
 }
 
 // ── Frames ────────────────────────────────────────────────────────────────

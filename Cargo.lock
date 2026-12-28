@@ -677,10 +677,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "capsule-app"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "capsule-core",
+ "capsule-library",
+ "capsule-sdk",
+ "directories",
+ "hex",
+ "image",
+ "jiff",
+ "rusqlite",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "capsule-cli"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "capsule-app",
  "capsule-core",
  "capsule-e2e",
  "capsule-i18n",

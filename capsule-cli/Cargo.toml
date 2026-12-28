@@ -47,6 +47,9 @@ capsule-library = { path = "../capsule-library", features = [
     "media-linked-codecs",
     "media-avif-decode",
 ] }
+# Opening a library, its catalogue, the choice of a preview and culling: what the CLI and the TUI
+# share with the other Rust clients.
+capsule-app = { path = "../capsule-app" }
 # `capsule camera import`: the in-house PTP/IP initiator the camera adapter speaks through. The
 # CLI names it for the TCP bring-up (`ptpip::tcp::connect`), the initiator identity it persists,
 # and the event-channel reader it runs beside the session.

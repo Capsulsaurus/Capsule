@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "capsule-app",
     "capsule-cli",
     "capsule-core",
     "capsule-core-ffi",
@@ -18,6 +19,7 @@ members = [
 # capsule-sdk's REST client is generated at build time by spargen from the committed
 # capsule-server/openapi.json; regenerate it with `mise run openapi-kynos`.
 default-members = [
+    "capsule-app",
     "capsule-cli",
     "capsule-core",
     "capsule-core-ffi",

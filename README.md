@@ -75,6 +75,7 @@ establish.
 | `capsule-core` | Stateless shared code: cryptography, formats, metadata, media |
 | `capsule-library` | The local library: catalog, import, organization, backup |
 | `capsule-sdk` | The network path: transfer, sync, peering, app bindings |
+| `capsule-app` | What the Rust clients share without a screen: opening, listing, previews, culling |
 | `capsule-server` | The server: REST API, blob store, PostgreSQL |
 | `capsule-cli` | The `capsule` command line and terminal UI, the reference client |
 | `capsule-e2e` | End-to-end and kill-anywhere tests over the real binaries |

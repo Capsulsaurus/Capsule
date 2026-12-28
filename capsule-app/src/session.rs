@@ -1,0 +1,619 @@
+//! The one owner of an open library.
+//!
+//! A [`Workspace`] cannot be shared between threads, and the library's lock admits one process. So a
+//! [`Session`] gives it to a thread of its own, which does what it is asked in the order it was
+//! asked, and answers with an [`Event`]. A caller never waits for the disk.
+//!
+//! [`Event::Saved`] is sent when the flags are durable and not before: a client that shows a flag as
+//! saved on it is right after a crash too.
+//!
+//! An import runs in the same session. It is planned on a third thread, over a reader of its own,
+//! and between two files it lets the session do what was asked meanwhile. A flag then waits for one
+//! file at most.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+
+use capsule_core::sidecar::CullFlag;
+use capsule_library::import::{
+    CancellationToken, DefaultAlbumContext, ImportActionPlan, ImportConfig, ImportExecutionSummary,
+    ImportProgressEvent, Interlude, PlanCounts, SourceMetadataIndex, execute_beside, plan,
+    scan_paths,
+};
+use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::cull::Refused;
+use crate::pass::{Stored, Undo, Verdict};
+
+/// Why a write was not made.
+#[derive(Debug, Error)]
+pub enum WriteError {
+    /// More photos than one word of the user may change. Ask, and send it again as confirmed.
+    #[error("{changes} photos would change, more than {BULK_CAP}")]
+    OverCap {
+        /// How many.
+        changes: usize,
+    },
+    /// The library refused it.
+    #[error(transparent)]
+    Library(#[from] LifecycleError),
+}
+
+/// The session's thread has ended, so nothing it is asked will happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the library session has ended")]
+pub struct Ended;
+
+/// Why an import did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ImportRefused {
+    /// One is running.
+    #[error("an import is running already")]
+    Running,
+    /// The session is over.
+    #[error(transparent)]
+    Ended(#[from] Ended),
+}
+
+/// Files to import.
+#[derive(Debug, Clone, Default)]
+pub struct Import {
+    /// The files and folders to read.
+    pub sources: Vec<PathBuf>,
+    /// The album to put them in, or `None` for the one the owner's settings give.
+    pub album: Option<Uuid>,
+    /// How. Its `album` is filled in from the library.
+    pub config: ImportConfig,
+}
+
+/// What a session has to tell. Sent from its thread, in the order things happened.
+#[derive(Debug)]
+pub enum Event {
+    /// A verdict or an undo is on disk.
+    Saved {
+        /// Its serial.
+        serial: u64,
+        /// The flags on disk now, of every photo it was about: the members of a stack that the pass
+        /// never loaded, and those that could not be changed, included.
+        stored: Vec<Stored>,
+        /// Photos this device may not change.
+        refused: Vec<Refused>,
+    },
+    /// A verdict or an undo was not written, and no flag changed.
+    NotSaved {
+        /// Its serial.
+        serial: u64,
+        /// Why.
+        error: WriteError,
+    },
+    /// A sweep is over.
+    Swept {
+        /// The photos that are in the trash now.
+        ids: Vec<Uuid>,
+        /// Photos this device may not change.
+        refused: Vec<Refused>,
+        /// What stopped it before the end.
+        error: Option<WriteError>,
+    },
+    /// The files of an import were read, and this is what it is going to do.
+    ImportPlanned(PlanCounts),
+    /// How far the import is.
+    ImportProgress(ImportProgressEvent),
+    /// The import is over, and another can start.
+    ImportFinished {
+        /// What became of each file, or why it stopped.
+        outcome: Result<ImportExecutionSummary, String>,
+        /// Whether it was cancelled. What it imported before stays.
+        cancelled: bool,
+    },
+    /// The session is over and the library closed. The last event, sent after a crash of the thread
+    /// too: a write without an outcome by now was not reported saved.
+    Ended,
+}
+
+type Task = Box<dyn FnOnce(&mut Workspace) + Send>;
+
+enum Job {
+    Flag { verdict: Verdict, confirmed: bool },
+    Undo(Undo),
+    Sweep(Sweep),
+    Run(Task),
+    Import(Import, CancellationToken),
+    Planned(Result<Planned, String>, CancellationToken),
+    Close,
+}
+
+/// Rejects to move to the trash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sweep {
+    /// The photos. One that is no reject any more by the time it is done stays.
+    pub ids: Vec<Uuid>,
+    /// For how many days, or `None` for each album's own.
+    pub retain_days: Option<i64>,
+    /// Whether the user agreed to more than [`BULK_CAP`].
+    pub confirmed: bool,
+}
+
+struct Planned {
+    plan: ImportActionPlan,
+    config: ImportConfig,
+}
+
+/// The token of the import that runs.
+type Running = Arc<Mutex<Option<CancellationToken>>>;
+
+fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
+    // The value is one word, whole whatever thread died.
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An open library, and the thread that owns it.
+///
+/// Dropping it cancels an import, writes what was asked before, and waits for that.
+pub struct Session {
+    jobs: Sender<Job>,
+    running: Running,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("importing", &lock(&self.running).is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Hand `workspace` to a thread of its own. `on_event` is called there, so it should pass the
+    /// event on and return.
+    ///
+    /// # Errors
+    ///
+    /// The system gave no thread.
+    pub fn start(
+        workspace: Workspace,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (jobs, inbox) = channel();
+        let running = Running::default();
+        let worker = Worker {
+            planner: jobs.clone(),
+            running: Arc::clone(&running),
+            desk: Desk {
+                inbox,
+                queue: VecDeque::new(),
+                written: HashMap::new(),
+                closing: false,
+            },
+            emit: Box::new(on_event),
+        };
+        let thread = thread::Builder::new()
+            .name("capsule-library".to_owned())
+            .spawn(move || worker.run(workspace))?;
+        Ok(Self {
+            jobs,
+            running,
+            thread: Some(thread),
+        })
+    }
+
+    fn send(&self, job: Job) -> Result<(), Ended> {
+        self.jobs.send(job).map_err(|_| Ended)
+    }
+
+    /// Write a verdict. A stack is flagged whole but for its members that are hidden or in the trash,
+    /// as `capsule cull` does it. `confirmed` is the user's word for more than [`BULK_CAP`] photos.
+    ///
+    /// # Errors
+    ///
+    /// [`Ended`].
+    pub fn flag(&self, verdict: Verdict, confirmed: bool) -> Result<(), Ended> {
+        self.send(Job::Flag { verdict, confirmed })
+    }
+
+    /// Put back the flags a verdict replaced. A flag that was changed since is left alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Ended`].
+    pub fn undo(&self, undo: Undo) -> Result<(), Ended> {
+        self.send(Job::Undo(undo))
+    }
+
+    /// Move rejects to the trash.
+    ///
+    /// # Errors
+    ///
+    /// [`Ended`].
+    pub fn sweep(&self, sweep: Sweep) -> Result<(), Ended> {
+        self.send(Job::Sweep(sweep))
+    }
+
+    /// Do anything else with the library, in turn: read a catalogue, collect the sources of a
+    /// preview, give stars. The answer goes wherever `task` sends it.
+    ///
+    /// # Errors
+    ///
+    /// [`Ended`].
+    pub fn run(&self, task: impl FnOnce(&mut Workspace) + Send + 'static) -> Result<(), Ended> {
+        self.send(Job::Run(Box::new(task)))
+    }
+
+    /// Import files while the session goes on. One import at a time; the token cancels it.
+    ///
+    /// # Errors
+    ///
+    /// [`ImportRefused`].
+    pub fn import(&self, import: Import) -> Result<CancellationToken, ImportRefused> {
+        let mut running = lock(&self.running);
+        if running.is_some() {
+            return Err(ImportRefused::Running);
+        }
+        let token = CancellationToken::new();
+        self.send(Job::Import(import, token.clone()))?;
+        *running = Some(token.clone());
+        Ok(token)
+    }
+
+    /// End the session: what dropping it does, by name.
+    pub fn close(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(token) = lock(&self.running).as_ref() {
+            token.cancel();
+        }
+        // It ended by itself otherwise.
+        let _ = self.send(Job::Close);
+        if let Some(thread) = self.thread.take() {
+            // The last handle was dropped by an event handler: the thread cannot wait for itself.
+            if thread.thread().id() != thread::current().id() && thread.join().is_err() {
+                tracing::error!("session: the library thread panicked");
+            }
+        }
+    }
+}
+
+type Emit = dyn Fn(Event) + Send;
+
+struct Worker {
+    /// Where the planning thread sends its plan.
+    planner: Sender<Job>,
+    running: Running,
+    desk: Desk,
+    emit: Box<Emit>,
+}
+
+/// What was asked, and what is remembered to undo it.
+struct Desk {
+    inbox: Receiver<Job>,
+    /// Taken from the inbox and not done yet.
+    queue: VecDeque<Job>,
+    /// What each verdict changed, by its serial.
+    written: HashMap<u64, Vec<Stored>>,
+    closing: bool,
+}
+
+/// Says that the session is over, however it ends.
+struct Farewell(Box<Emit>);
+
+impl Drop for Farewell {
+    fn drop(&mut self) {
+        tracing::info!("session: ended");
+        (self.0)(Event::Ended);
+    }
+}
+
+impl Worker {
+    fn run(self, workspace: Workspace) {
+        let Self {
+            planner,
+            running,
+            mut desk,
+            emit,
+        } = self;
+        let farewell = Farewell(emit);
+        let emit = &*farewell.0;
+        // After `farewell`, so the library is closed when that speaks.
+        let mut ws = workspace;
+        tracing::info!(library = %ws.root().display(), "session: started");
+        while !desk.closing {
+            let Some(job) = desk.next() else { break };
+            match job {
+                Job::Import(import, token) => {
+                    if let Err(reason) = start_planning(&ws, import, &token, &planner) {
+                        finish_import(&running, emit, Err(reason), &token);
+                    }
+                }
+                Job::Planned(planned, token) => {
+                    let outcome = planned
+                        .and_then(|planned| import(&mut ws, &planned, &token, &mut desk, emit));
+                    finish_import(&running, emit, outcome, &token);
+                }
+                job => desk.serve(job, &mut ws, emit),
+            }
+        }
+        // Still planning: its plan will find nobody.
+        let planning = lock(&running).take();
+        if let Some(token) = planning {
+            emit(Event::ImportFinished {
+                outcome: Ok(ImportExecutionSummary::default()),
+                cancelled: token.is_cancelled(),
+            });
+        }
+    }
+}
+
+/// Read and plan the files on a thread of their own: it hashes every one of them, which takes hours
+/// for a large collection.
+fn start_planning(
+    ws: &Workspace,
+    import: Import,
+    token: &CancellationToken,
+    planner: &Sender<Job>,
+) -> Result<(), String> {
+    let Import {
+        sources,
+        album,
+        mut config,
+    } = import;
+    config.album = ws.default_albums(&DefaultAlbumContext {
+        explicit_pick: album,
+        ..DefaultAlbumContext::default()
+    });
+    let index = ws.index_reader().map_err(|error| error.to_string())?;
+    let (planner, token) = (planner.clone(), token.clone());
+    tracing::info!(sources = sources.len(), "session: import planning");
+    let read = move || {
+        let planned = scan_paths(&sources)
+            .map_err(|error| error.to_string())
+            .and_then(|scan| plan(&scan, &index, &config).map_err(|error| error.to_string()))
+            .map(|plan| Planned { plan, config });
+        // The session may be over.
+        let _ = planner.send(Job::Planned(planned, token));
+    };
+    let thread = thread::Builder::new().name("capsule-import-plan".to_owned());
+    thread.spawn(read).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn import(
+    ws: &mut Workspace,
+    planned: &Planned,
+    token: &CancellationToken,
+    desk: &mut Desk,
+    emit: &Emit,
+) -> Result<ImportExecutionSummary, String> {
+    if token.is_cancelled() {
+        return Ok(ImportExecutionSummary::default());
+    }
+    emit(Event::ImportPlanned(planned.plan.counts.clone()));
+    execute_beside(
+        &planned.plan,
+        ws,
+        &planned.config,
+        &SourceMetadataIndex::empty(),
+        |progress| emit(Event::ImportProgress(progress)),
+        token,
+        &mut Beside { desk, emit },
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn finish_import(
+    running: &Running,
+    emit: &Emit,
+    outcome: Result<ImportExecutionSummary, String>,
+    token: &CancellationToken,
+) {
+    match &outcome {
+        Ok(summary) => {
+            tracing::info!(imported = summary.imported_count(), "session: import over");
+        }
+        Err(error) => tracing::error!(%error, "session: import failed"),
+    }
+    // Before the event, so that a client that hears it can start the next.
+    lock(running).take();
+    emit(Event::ImportFinished {
+        outcome,
+        cancelled: token.is_cancelled(),
+    });
+}
+
+/// The desk, served between the files of an import.
+struct Beside<'a> {
+    desk: &'a mut Desk,
+    emit: &'a Emit,
+}
+
+impl Interlude for Beside<'_> {
+    fn waiting(&mut self) -> bool {
+        self.desk.collect();
+        !self.desk.closing && !self.desk.queue.is_empty()
+    }
+
+    fn serve(&mut self, workspace: &mut Workspace) {
+        while !self.desk.closing
+            && let Some(job) = self.desk.queue.pop_front()
+        {
+            self.desk.serve(job, workspace, self.emit);
+        }
+    }
+}
+
+impl Desk {
+    /// The next job, waiting for one.
+    fn next(&mut self) -> Option<Job> {
+        self.queue.pop_front().or_else(|| self.inbox.recv().ok())
+    }
+
+    /// Take in what was asked, without waiting.
+    fn collect(&mut self) {
+        self.queue.extend(self.inbox.try_iter());
+    }
+
+    fn serve(&mut self, job: Job, ws: &mut Workspace, emit: &Emit) {
+        match job {
+            Job::Flag { verdict, confirmed } => {
+                let outcome = flag(ws, &verdict, confirmed);
+                if let Ok((stored, _)) = &outcome {
+                    let changed = stored.iter().filter(|photo| photo.before != photo.flag);
+                    self.written
+                        .insert(verdict.serial, changed.copied().collect());
+                }
+                report(verdict.serial, outcome, emit);
+            }
+            Job::Undo(undo) => {
+                // A verdict that was never written left nothing to put back.
+                let written = self.written.get(&undo.of).map_or(&[][..], Vec::as_slice);
+                let outcome = put_back(ws, &undo, written);
+                if outcome.is_ok() {
+                    self.written.remove(&undo.of);
+                }
+                report(undo.serial, outcome, emit);
+            }
+            Job::Sweep(asked) => emit(sweep(ws, &asked)),
+            Job::Run(task) => task(ws),
+            Job::Close => self.closing = true,
+            // `Session::import` lets one through at a time, and `Worker::run` takes both.
+            Job::Import(..) | Job::Planned(..) => {
+                tracing::error!("session: an import inside another was left out");
+            }
+        }
+    }
+}
+
+type Outcome = Result<(Vec<Stored>, Vec<Refused>), WriteError>;
+
+fn report(serial: u64, outcome: Outcome, emit: &Emit) {
+    emit(match outcome {
+        Ok((stored, refused)) => {
+            tracing::info!(
+                serial,
+                photos = stored.len(),
+                refused = refused.len(),
+                "session: decision saved"
+            );
+            Event::Saved {
+                serial,
+                stored,
+                refused,
+            }
+        }
+        Err(error) => {
+            tracing::warn!(serial, %error, "session: decision not saved");
+            Event::NotSaved { serial, error }
+        }
+    });
+}
+
+/// Refuse more than [`BULK_CAP`] `changes` that nobody confirmed.
+fn within_cap(changes: usize, confirmed: bool) -> Result<(), WriteError> {
+    if changes > BULK_CAP && !confirmed {
+        return Err(WriteError::OverCap { changes });
+    }
+    Ok(())
+}
+
+/// Write `flags`, and tell what is on disk then of them and of `about`.
+fn write(
+    ws: &mut Workspace,
+    flags: &BTreeMap<Uuid, CullFlag>,
+    about: impl IntoIterator<Item = Uuid>,
+) -> Result<Vec<Stored>, WriteError> {
+    let about: BTreeSet<Uuid> = about.into_iter().chain(flags.keys().copied()).collect();
+    let before: Vec<(Uuid, CullFlag)> = about
+        .into_iter()
+        .map(|id| (id, ws.cull_flag(&id)))
+        .collect();
+    if !flags.is_empty() {
+        ws.write_cull(flags, |_| {})?;
+    }
+    let now = before.into_iter().map(|(asset_id, before)| Stored {
+        asset_id,
+        before,
+        flag: ws.cull_flag(&asset_id),
+    });
+    Ok(now.collect())
+}
+
+fn flag(ws: &mut Workspace, verdict: &Verdict, confirmed: bool) -> Outcome {
+    let (changes, refused): (Vec<Uuid>, Vec<_>) = if verdict.stack_id.is_some() {
+        let plan = ws.plan_cull(&verdict.targets, &BTreeSet::new(), verdict.flag, true)?;
+        let changes = plan.changes.iter().map(|change| change.asset_id);
+        (changes.collect(), plan.uneditable)
+    } else {
+        // Without the rest of a stack that is open.
+        let mut changes = Vec::new();
+        for id in &verdict.targets {
+            if ws.asset(id).is_none() {
+                let unknown = LifecycleError::NotFound(format!("asset {id}"));
+                return Err(unknown.into());
+            }
+            if !ws.is_trashed(id) && ws.cull_flag(id) != verdict.flag {
+                changes.push(*id);
+            }
+        }
+        ws.split_editable(changes)
+    };
+    within_cap(changes.len(), confirmed)?;
+    let refused: Vec<Refused> = refused.into_iter().map(Refused::from).collect();
+    let flags = changes.into_iter().map(|id| (id, verdict.flag)).collect();
+    let refused_ids = refused.iter().map(|photo| photo.asset_id);
+    let about = verdict.targets.iter().copied().chain(refused_ids);
+    let stored = write(ws, &flags, about)?;
+    Ok((stored, refused))
+}
+
+fn put_back(ws: &mut Workspace, undo: &Undo, written: &[Stored]) -> Outcome {
+    let replaced: BTreeMap<Uuid, CullFlag> = written
+        .iter()
+        .filter(|photo| {
+            ws.cull_flag(&photo.asset_id) == photo.flag && !ws.is_trashed(&photo.asset_id)
+        })
+        .map(|photo| (photo.asset_id, photo.before))
+        .collect();
+    let (editable, refused) = ws.split_editable(replaced.keys().copied());
+    let flags = editable.into_iter().map(|id| (id, replaced[&id])).collect();
+    let all = written.iter().map(|photo| photo.asset_id);
+    let stored = write(ws, &flags, undo.targets.iter().copied().chain(all))?;
+    Ok((stored, refused.into_iter().map(Refused::from).collect()))
+}
+
+fn sweep(ws: &mut Workspace, asked: &Sweep) -> Event {
+    let rejects = asked
+        .ids
+        .iter()
+        .copied()
+        .filter(|id| ws.cull_flag(id) == CullFlag::Reject && !ws.is_trashed(id));
+    let rejects: BTreeSet<Uuid> = rejects.collect();
+    let (rejects, refused) = ws.split_editable(rejects);
+    let mut ids = Vec::new();
+    let done = within_cap(rejects.len(), asked.confirmed).and_then(|()| {
+        ws.sweep(&rejects, asked.retain_days, |batch| {
+            ids.extend_from_slice(batch);
+        })
+        .map_err(WriteError::from)
+    });
+    if let Err(error) = &done {
+        tracing::warn!(swept = ids.len(), %error, "session: the sweep stopped");
+    }
+    tracing::info!(swept = ids.len(), refused = refused.len(), "session: swept");
+    Event::Swept {
+        ids,
+        refused: refused.into_iter().map(Refused::from).collect(),
+        error: done.err(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

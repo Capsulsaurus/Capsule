@@ -59,6 +59,7 @@ jobs:
               - 'capsule-sandbox/**'
               - 'capsule-server/**'
               - 'capsule-i18n/**'
+              - 'capsule-app/**'
               - 'capsule-cli/**'
               - 'capsule-e2e/**'
               - 'capsule-core/**'

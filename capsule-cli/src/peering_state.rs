@@ -327,14 +327,9 @@ impl DirectoryVersions for DbDirectoryVersions {
 
 // ─── Tombstones ──────────────────────────────────────────────────────────────
 
-/// The peering asset id a sync feed id names: its 16 raw bytes, or its UTF-8 text when that is a
-/// UUID. Any other id cannot be offered by a peer, which names assets by UUID.
-#[must_use]
-pub fn feed_asset_uuid(id: &[u8]) -> Option<Uuid> {
-    Uuid::from_slice(id)
-        .ok()
-        .or_else(|| std::str::from_utf8(id).ok()?.parse().ok())
-}
+/// The peering asset id a sync feed id names: a peer names assets by UUID, so no other id can be
+/// offered by one.
+pub use capsule_app::open::feed_asset_uuid;
 
 /// Record a tombstone for each of `assets`, purged at `at`: the asset has left the trash for
 /// good, so no `trash-restore` can bring it back and no peer may. An
