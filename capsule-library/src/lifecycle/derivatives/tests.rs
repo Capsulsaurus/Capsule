@@ -401,6 +401,65 @@ fn a_large_still_persists_a_preview_held_to_the_cap() {
     assert_eq!(previews, delivery_formats_encoded());
 }
 
+/// A stored derivative is read back in the first format this build writes, and only while its file
+/// is the one its manifest signed for.
+#[test]
+fn a_stored_derivative_is_read_back_while_its_file_is_the_signed_one() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, album) = workspace(lib.path());
+    let id = import(&mut ws, album, src.path(), "wide.png", &png(3200, 64)).asset_id;
+    let (format, extension) = first_format();
+    let dir = derivatives_dir(lib.path(), id);
+    let file =
+        |tier: &str, extension: &str| dir.join(format!("{}.{tier}.{extension}", id.simple()));
+
+    for (role, tier) in [
+        (DerivativeRole::Thumbnail, "thumbnail"),
+        (DerivativeRole::Preview, "preview"),
+    ] {
+        let stored = ws.stored_derivative(&id, role).unwrap().expect("held");
+        assert_eq!((stored.role, stored.format), (role, format));
+        assert_eq!(stored.bytes, fs::read(file(tier, extension)).unwrap());
+    }
+
+    // The next format this build wrote stands in for a file that was changed.
+    fs::write(file("preview", extension), b"not what was signed").unwrap();
+    let next = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
+    let next = next.map(|stored| stored.format);
+    let other = (delivery_formats_encoded() == 2).then_some(DerivativeFormat::Avif);
+    assert_eq!(next, other);
+
+    for format in DerivativeFormat::STILL_DELIVERY_ORDER {
+        let _ = fs::remove_file(file("thumbnail", format.extension().unwrap()));
+    }
+    let gone = ws
+        .stored_derivative(&id, DerivativeRole::Thumbnail)
+        .unwrap();
+    assert_eq!(gone, None, "a manifest without its file");
+
+    fs::write(dir.join(format!("{}.derivatives.cbor", id.simple())), b"?").unwrap();
+    let torn = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
+    assert_eq!(torn, None, "a bundle that does not decode");
+}
+
+/// Where the original serves as the tier, or nothing was made, there is nothing stored to read.
+#[test]
+fn an_original_that_is_its_own_tier_has_no_stored_derivative() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, album) = workspace(lib.path());
+    let small = import(&mut ws, album, src.path(), "small.png", &png(128, 96)).asset_id;
+    let broken = import(&mut ws, album, src.path(), "broken.jpg", b"no picture").asset_id;
+    for id in [small, broken] {
+        for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+            assert_eq!(ws.stored_derivative(&id, role).unwrap(), None);
+        }
+    }
+    let unknown = ws.stored_derivative(&Uuid::now_v7(), DerivativeRole::Preview);
+    assert!(matches!(unknown, Err(LifecycleError::NotFound(_))));
+}
+
 /// **Decision 22's degradation path, through the real import.** A codec that refuses a frame
 /// the decoder accepted costs this asset its thumbnail and **nothing else**: the original
 /// commits, signed and self-verifying, with real pixel dimensions and a real placeholder,

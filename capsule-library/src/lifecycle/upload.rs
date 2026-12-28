@@ -18,7 +18,7 @@ use std::sync::Arc;
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
     AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, HEADER_LEN, StreamError, StreamId,
-    TAG_LEN, blob_ciphertext_hash, ciphertext_len, rederive_asset, rederive_asset_vec,
+    TAG_LEN, blob_ciphertext_hash, ciphertext_len, rederive_asset,
 };
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
@@ -992,39 +992,9 @@ impl Workspace {
                 continue;
             };
 
-            // Re-derive the ciphertext from the prefix the manifest signed. The prefix is
-            // folded into the file-key salt, so it selects the key as well as the nonces —
-            // there is exactly one ciphertext this manifest can be describing.
-            //
-            // The epoch is **checked**, not indexed. It comes off an unverified `.cbor` on
-            // disk, and `file_key` reaches `album.amks[&epoch]`, which panics on a missing key
-            // — inside a function whose whole contract is that it never fails the bundle. An
-            // album recovered from a backup holds only the epochs it escrowed, so a manifest
-            // naming one it does not hold is reachable without any tampering at all.
-            let key_epoch = core.amk_version.map_or(epoch, |v| v.0);
-            if !album.amks.contains_key(&key_epoch) {
-                tracing::warn!(
-                    asset_id = %asset.asset_id,
-                    role = role_name,
-                    epoch = key_epoch,
-                    "upload bundle: derivative manifest names an AMK epoch this album does not \
-                     hold; skipping"
-                );
-                continue;
-            }
-            let file_key = self.file_key(album, key_epoch, &asset.asset_id, &core.nonce_prefix);
-            let id = StreamId {
-                key_epoch,
-                nonce_prefix: core.nonce_prefix,
-            };
-            let Ok(ciphertext) =
-                rederive_asset_vec(&file_key, id, &core.ciphertext_hash, &plaintext)
+            let Some(ciphertext) =
+                self.derivative_ciphertext(asset, album, epoch, &manifest, &plaintext)
             else {
-                tracing::warn!(
-                    asset_id = %asset.asset_id,
-                    role = role_name,
-                    "upload bundle: derivative bytes do not match their signed manifest; skipping"
-                );
                 continue;
             };
             let Some(encoded) = encode_manifest(&manifest, asset, role_name) else {
@@ -1077,7 +1047,7 @@ fn encode_manifest(
 }
 
 /// The on-disk / wire name of a derivative role (mirrors `persist_derivatives`' file naming).
-fn derivative_role_name(role: DerivativeRole) -> &'static str {
+pub(super) fn derivative_role_name(role: DerivativeRole) -> &'static str {
     match role {
         DerivativeRole::Thumbnail => "thumbnail",
         DerivativeRole::Preview => "preview",
@@ -1099,7 +1069,7 @@ fn derivative_role_name(role: DerivativeRole) -> &'static str {
 /// panics on a manifest it merely does not understand is worse than one that ships nothing. A stale file left by a
 /// retired format is simply never read — nothing enumerates the directory any more, so an
 /// orphan is inert rather than a candidate, and it is regenerable by design.
-fn read_derivative_bytes(
+pub(super) fn read_derivative_bytes(
     dir: &std::path::Path,
     stem: &str,
     role_name: &str,

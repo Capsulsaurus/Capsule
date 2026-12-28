@@ -25,12 +25,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
-use capsule_core::crypto::encryption::{AssetEncryption, Spent, encrypt_asset_rekey};
+use capsule_core::crypto::encryption::{
+    AssetEncryption, Spent, StreamId, encrypt_asset_rekey, rederive_asset_vec,
+};
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
-use capsule_core::derivative_format::is_original_marker;
+use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
     DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative,
@@ -40,7 +42,10 @@ use capsule_core::media::{
 use capsule_core::sidecar::sidecar_v1::{Dimensions, Lqip as SidecarLqip};
 use uuid::Uuid;
 
-use super::{AssetState, DerivativeStatus, LifecycleError, Result, Workspace, media_dir};
+use super::upload::{derivative_role_name, read_derivative_bytes};
+use super::{
+    AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Result, Workspace, media_dir,
+};
 use crate::exif::ExifExtract;
 
 /// The file under import, as [`prepare_still`](Workspace::prepare_still) needs to see it.
@@ -678,6 +683,130 @@ impl Workspace {
                 "derivatives: the manifest bundle did not serialise; skipping persistence"
             ),
         }
+    }
+}
+
+/// A derivative this device holds, read back and checked against its signed manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDerivative {
+    /// Which derivative it is.
+    pub role: DerivativeRole,
+    /// The encoding of [`bytes`](Self::bytes).
+    pub format: DerivativeFormat,
+    /// The encoded picture.
+    pub bytes: Vec<u8>,
+}
+
+impl Workspace {
+    /// The stored thumbnail or preview of `asset_id`, in the format of
+    /// [`DerivativeFormat::STILL_DELIVERY_ORDER`] that comes first. `None` where this device holds
+    /// none that its manifest describes: it was never made, its file is gone or is not the one that
+    /// was signed for, or the original itself serves as this tier. The caller shows the original
+    /// then, because every derivative can be made again.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] for an asset, or the album of one, that is not here.
+    #[tracing::instrument(level = "debug", skip(self), fields(%asset_id))]
+    pub fn stored_derivative(
+        &self,
+        asset_id: &Uuid,
+        role: DerivativeRole,
+    ) -> Result<Option<StoredDerivative>> {
+        let asset = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        let album = self.album(&asset.album_id)?;
+        let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let stem = asset_id.simple().to_string();
+        let bundle = match fs::read(dir.join(format!("{stem}.derivatives.cbor"))) {
+            Ok(bundle) => bundle,
+            Err(error) => {
+                tracing::debug!(%error, "derivatives: no bundle to read one from");
+                return Ok(None);
+            }
+        };
+        let manifests: Vec<DerivativeManifest> = match cbor::from_slice(&bundle) {
+            Ok(manifests) => manifests,
+            Err(error) => {
+                tracing::warn!(%error, "derivatives: the bundle does not decode; none is read");
+                return Ok(None);
+            }
+        };
+        for format in DerivativeFormat::STILL_DELIVERY_ORDER {
+            // The last manifest of a role and format describes the file, which each run replaces.
+            let Some(manifest) = manifests
+                .iter()
+                .rfind(|m| m.core.role == role && m.core.format == format.mime())
+            else {
+                continue;
+            };
+            let name = derivative_role_name(role);
+            let Some(bytes) = read_derivative_bytes(&dir, &stem, name, &manifest.core.format)
+            else {
+                tracing::debug!(%format, "derivatives: a signed derivative has no file here");
+                continue;
+            };
+            if self
+                .derivative_ciphertext(asset, album, album.current_epoch, manifest, &bytes)
+                .is_some()
+            {
+                return Ok(Some(StoredDerivative {
+                    role,
+                    format,
+                    bytes,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The ciphertext `manifest` signs, made again from the `plaintext` on disk, or `None`, logged,
+    /// where that is not the picture it describes. `epoch` is used where the manifest names none.
+    ///
+    /// The prefix the manifest signed is folded into the file-key salt, so it selects the key as
+    /// well as the nonces: there is exactly one ciphertext it can be describing.
+    ///
+    /// The epoch is **checked**, not indexed. It comes off an unverified `.cbor` on disk, and
+    /// `file_key` panics on an epoch the album does not hold. An album recovered from a backup
+    /// holds only the epochs it escrowed, so a manifest naming one it does not hold is reachable
+    /// without any tampering at all.
+    pub(super) fn derivative_ciphertext(
+        &self,
+        asset: &AssetState,
+        album: &AlbumKeys,
+        epoch: u32,
+        manifest: &DerivativeManifest,
+        plaintext: &[u8],
+    ) -> Option<Vec<u8>> {
+        let core = &manifest.core;
+        let role = derivative_role_name(core.role);
+        let key_epoch = core.amk_version.map_or(epoch, |v| v.0);
+        if !album.amks.contains_key(&key_epoch) {
+            tracing::warn!(
+                asset_id = %asset.asset_id,
+                role,
+                epoch = key_epoch,
+                "derivatives: a manifest names an AMK epoch this album does not hold; skipping"
+            );
+            return None;
+        }
+        let file_key = self.file_key(album, key_epoch, &asset.asset_id, &core.nonce_prefix);
+        let id = StreamId {
+            key_epoch,
+            nonce_prefix: core.nonce_prefix,
+        };
+        rederive_asset_vec(&file_key, id, &core.ciphertext_hash, plaintext)
+            .inspect_err(|error| {
+                tracing::warn!(
+                    asset_id = %asset.asset_id,
+                    role,
+                    %error,
+                    "derivatives: the bytes do not match their signed manifest; skipping"
+                );
+            })
+            .ok()
     }
 }
 

@@ -102,10 +102,60 @@ pub fn execute_with_source_metadata(
         on_event,
         cancel,
         IMPORT_BATCH_SIZE,
+        &mut (),
     )
 }
 
-/// [`execute_with_source_metadata`] with the catalog batch size as a parameter, so tests can
+/// What the owner of the workspace does to it while an import runs, between two candidates.
+///
+/// The library's lock admits one process and the import holds the [`Workspace`], so a client that
+/// goes on editing during an import is served here. No candidate is half done and no catalog
+/// transaction is open at that point, so what [`serve`](Self::serve) writes is as durable when it
+/// returns as it is without an import.
+pub trait Interlude {
+    /// Whether there is anything to do now. Asked before each candidate, so it must not block.
+    fn waiting(&mut self) -> bool;
+
+    /// Do all of it.
+    fn serve(&mut self, workspace: &mut Workspace);
+}
+
+/// Nothing to do: an import that nobody shares the workspace with.
+impl Interlude for () {
+    fn waiting(&mut self) -> bool {
+        false
+    }
+
+    fn serve(&mut self, _: &mut Workspace) {}
+}
+
+/// [`execute_with_source_metadata`], letting `interlude` use the workspace between candidates.
+///
+/// # Errors
+///
+/// As [`execute_with_source_metadata`].
+pub fn execute_beside(
+    plan: &ImportActionPlan,
+    workspace: &mut Workspace,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    on_event: impl Fn(ImportProgressEvent),
+    cancel: &CancellationToken,
+    interlude: &mut dyn Interlude,
+) -> Result<ImportExecutionSummary, ExecError> {
+    execute_batched(
+        plan,
+        workspace,
+        config,
+        source,
+        on_event,
+        cancel,
+        IMPORT_BATCH_SIZE,
+        interlude,
+    )
+}
+
+/// [`execute_beside`] with the catalog batch size as a parameter, so tests can
 /// cross a batch boundary without importing [`IMPORT_BATCH_SIZE`] files.
 #[tracing::instrument(
     skip_all,
@@ -116,6 +166,10 @@ pub fn execute_with_source_metadata(
         batch_size,
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments of the public entry points, and what only tests choose"
+)]
 pub(crate) fn execute_batched(
     plan: &ImportActionPlan,
     workspace: &mut Workspace,
@@ -124,6 +178,7 @@ pub(crate) fn execute_batched(
     on_event: impl Fn(ImportProgressEvent),
     cancel: &CancellationToken,
     batch_size: usize,
+    interlude: &mut dyn Interlude,
 ) -> Result<ImportExecutionSummary, ExecError> {
     // The library knows the owner's albums (rules 2 and 3), so bind them here and run the *same* resolution the planner ran — one policy, never two. The plan's
     // recorded `album` is the explainability trail; this is the authoritative destination.
@@ -166,15 +221,21 @@ pub(crate) fn execute_batched(
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
-    for (batch_no, batch) in plan.actions.chunks(batch_size).enumerate() {
+    // The next candidate. A batch ends early when the interlude has something to do.
+    let mut next = 0;
+    while next < plan.actions.len() {
+        if interlude.waiting() {
+            tracing::debug!(next, "import: the workspace is lent out between candidates");
+            interlude.serve(workspace);
+        }
         if cancel.is_cancelled() {
             completed = false;
             break;
         }
-        let base = batch_no * batch_size;
+        let first = next;
+        let batch = &plan.actions[first..plan.actions.len().min(first + batch_size)];
         tracing::debug!(
-            batch = batch_no,
-            first_candidate = base,
+            first_candidate = first,
             candidates = batch.len(),
             "import: catalog batch starting"
         );
@@ -183,7 +244,10 @@ pub(crate) fn execute_batched(
                 if cancel.is_cancelled() {
                     return Ok(true);
                 }
-                let i = base + offset;
+                let i = first + offset;
+                if offset > 0 && interlude.waiting() {
+                    return Ok(false);
+                }
 
                 let primary_path = candidate.primary_path().clone();
                 on_event(ImportProgressEvent::CandidateStarted {
@@ -221,6 +285,7 @@ pub(crate) fn execute_batched(
                     outcomes: outcomes.clone(),
                 });
                 summary.outcomes.extend(outcomes);
+                next = i + 1;
             }
             Ok(false)
         })?;
