@@ -149,6 +149,7 @@ impl SidecarV1 {
             _ => fork.join_latest(&mut out.rating, &mine.rating),
         }
         fork.join(&mut out.stack_membership, &mine.stack_membership);
+        fork.join(&mut out.attached_to, &mine.attached_to);
         fork.join(&mut out.cull, &mine.cull);
         fork.join(&mut out.hidden, &mine.hidden);
         fork.join(&mut out.gps_user, &mine.gps_user);
@@ -195,6 +196,7 @@ impl SidecarV1 {
         settle(&mut out.capture_timestamp_user, shared);
         settle(&mut out.caption, shared);
         settle(&mut out.stack_membership, shared);
+        settle(&mut out.attached_to, shared);
         settle(&mut out.cull, shared);
         settle(&mut out.hidden, shared);
         settle(&mut out.gps_user, shared);
@@ -218,6 +220,7 @@ impl SidecarV1 {
             self.caption.deepest(),
             self.rating.deepest(),
             self.stack_membership.deepest(),
+            self.attached_to.deepest(),
             self.cull.deepest(),
             self.hidden.deepest(),
             self.gps_user.deepest(),

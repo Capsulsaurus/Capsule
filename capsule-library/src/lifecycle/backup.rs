@@ -1386,6 +1386,7 @@ impl Workspace {
             caption: Default::default(),
             rating: Default::default(),
             stack_membership: Lww::new(),
+            attached_to: Lww::new(),
             regions: Default::default(),
             cull: Lww::new(),
             hidden: Lww::new(),

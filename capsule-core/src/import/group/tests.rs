@@ -139,23 +139,6 @@ fn a_video_beside_a_same_stem_still_is_its_own_candidate() {
     }
 }
 
-/// Issue #695: an XMP beside a lone video has no still to ride with, so it is kept as its
-/// own candidate rather than dropped.
-#[test]
-fn an_xmp_beside_a_lone_video_is_its_own_candidate() {
-    let files = paths(&["/p/clip.MOV", "/p/clip.xmp"]);
-    let candidates = group_by_stem(&files);
-    assert_eq!(candidates.len(), 2);
-    let mut expected = files.clone();
-    expected.sort();
-    assert_eq!(grouped_paths(&candidates), expected);
-    assert!(
-        candidates.iter().any(
-            |c| c.detected_type == AssetType::Sidecar && c.primary_path().ends_with("clip.xmp")
-        )
-    );
-}
-
 /// Issue #788: an XMP beside several unpaired same-stem stills lands in exactly one
 /// candidate, the first still in path order, whatever order the files were listed in.
 #[test]
@@ -200,4 +183,118 @@ fn an_xmp_beside_several_stills_rides_with_the_first_only() {
                 .any(|(p, r)| p.ends_with("IMG.xmp") && *r == MemberRole::Sidecar)
         );
     }
+}
+
+/// Which photo each sidecar of `names` was put with, by file name; `None` for one on its own.
+fn attached(names: &[&str]) -> Vec<(String, Option<String>)> {
+    let files = paths(names);
+    let candidates = group_by_stem(&files);
+    let mut expected = files.clone();
+    expected.sort();
+    assert_eq!(grouped_paths(&candidates), expected, "each file once");
+    let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut all = Vec::new();
+    for candidate in &candidates {
+        for (path, role) in &candidate.members {
+            if *role == MemberRole::Sidecar {
+                all.push((name(path), candidate.photo_of(path).map(|p| name(p))));
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+fn on(sidecar: &str, photo: &str) -> (String, Option<String>) {
+    (sidecar.to_owned(), Some(photo.to_owned()))
+}
+
+/// Issue #1904: both forms of the name attach a file of any type, and nothing is dropped.
+#[test]
+fn a_file_of_any_type_goes_with_the_photo_it_is_named_after() {
+    for suffix in [
+        "dop",
+        "xmp",
+        "XMP",
+        "pp3",
+        "cos",
+        "wav",
+        "json",
+        "unheard-of",
+    ] {
+        let long = format!("IMG.ARW.{suffix}");
+        let short = format!("IMG.{suffix}");
+        let files = [
+            "/p/IMG.ARW".to_owned(),
+            format!("/p/{long}"),
+            format!("/p/{short}"),
+        ];
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut expected = vec![on(&long, "IMG.ARW"), on(&short, "IMG.ARW")];
+        expected.sort();
+        assert_eq!(attached(&files), expected);
+    }
+}
+
+/// `name.ext.suffix` names one file. `name.suffix` is of the RAW, then of a still, then of a video.
+#[test]
+fn of_several_photos_the_name_decides_and_then_the_raw() {
+    let files = [
+        "/p/IMG.JPG",
+        "/p/IMG.ARW",
+        "/p/IMG.JPG.dop",
+        "/p/IMG.ARW.dop",
+        "/p/IMG.dop",
+    ];
+    assert_eq!(
+        attached(&files),
+        [
+            on("IMG.ARW.dop", "IMG.ARW"),
+            on("IMG.JPG.dop", "IMG.JPG"),
+            on("IMG.dop", "IMG.ARW"),
+        ]
+    );
+    let still = ["/p/A.MP4", "/p/A.gif", "/p/A.xmp"];
+    assert_eq!(attached(&still), [on("A.xmp", "A.gif")]);
+    assert_eq!(attached(&["/p/A.MP4", "/p/A.xmp"]), [on("A.xmp", "A.MP4")]);
+}
+
+/// Case is ignored, but a name that agrees in it goes first.
+#[test]
+fn a_name_in_the_same_case_goes_first() {
+    let files = ["/p/IMG.jpg", "/p/img.jpg", "/p/img.jpg.dop", "/p/Img.dop"];
+    assert_eq!(
+        attached(&files),
+        [on("Img.dop", "IMG.jpg"), on("img.jpg.dop", "img.jpg")]
+    );
+}
+
+#[test]
+fn a_file_beside_no_photo_of_its_name_is_on_its_own() {
+    let files = [
+        "/p/IMG.jpg",
+        "/q/IMG.dop",
+        "/p/IMG_2.dop",
+        "/p/IMG.jpg.dop.bak",
+        "/p/README",
+    ];
+    let mut expected: Vec<(String, Option<String>)> =
+        ["IMG.dop", "IMG.jpg.dop.bak", "IMG_2.dop", "README"]
+            .map(|name| (name.to_owned(), None))
+            .to_vec();
+    expected.sort();
+    assert_eq!(attached(&files), expected);
+}
+
+/// A picture this build cannot decode is a photo, not a sidecar of the one beside it.
+#[test]
+fn a_picture_is_never_a_sidecar() {
+    let files = paths(&["/p/IMG.jpg", "/p/IMG.psd", "/p/IMG.IIQ", "/p/IMG.webm"]);
+    let candidates = group_by_stem(&files);
+    assert_eq!(candidates.len(), 4);
+    assert!(
+        candidates
+            .iter()
+            .all(|c| c.members[0].1 == MemberRole::Primary)
+    );
 }

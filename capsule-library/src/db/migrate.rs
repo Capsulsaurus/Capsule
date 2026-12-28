@@ -531,6 +531,32 @@ const STEP_11_TO_12: Step = Step {
     )],
 };
 
+/// v12 → v13. Adds `assets.attached_to`, the index projection of the sidecar `attached_to` LWW
+/// register, and puts it into the album-recency index, so that a sidecar file does not date its
+/// album.
+///
+/// Existing rows read `NULL`, which is right for every asset an earlier build wrote: none of them is
+/// attached.
+const STEP_12_TO_13: Step = Step {
+    from: 12,
+    to: 13,
+    name: "v12_to_v13_attached_files",
+    ddl: &[
+        Ddl::IfColumnMissing {
+            table: "assets",
+            column: "attached_to",
+            sql: "ALTER TABLE assets ADD COLUMN attached_to TEXT;",
+        },
+        Ddl::Always(
+            "CREATE INDEX IF NOT EXISTS idx_assets_attached ON assets(attached_to);
+             DROP INDEX IF EXISTS idx_assets_album_recency;
+             CREATE INDEX IF NOT EXISTS idx_assets_album_recency
+                 ON assets(album_id, is_deleted, is_hidden, attached_to, capture_utc,
+                           capture_timestamp);",
+        ),
+    ],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_1_TO_2,
@@ -544,6 +570,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_9_TO_10,
     STEP_10_TO_11,
     STEP_11_TO_12,
+    STEP_12_TO_13,
 ];
 
 /// SHA-256 (hex) of each shipped step's canonical rendering, parallel to [`STEPS`].
@@ -575,6 +602,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "f9875845a44f3fd90a130dc9ec85a354e01bffab2c0755fbd65794a7147db0ea",
     // v11 -> v12  v11_to_v12_embedding_generations
     "aaafe0fc31bb78f0a783d4dc41504008d0bf1063ff72061379a057bb6f7ac794",
+    // v12 -> v13  v12_to_v13_attached_files
+    "5e68c2e48177501b29d33e078d30dcc7c31a6643b837fbcc17ba3fca3bd25241",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────

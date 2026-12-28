@@ -179,6 +179,35 @@ pub struct StackMembership {
 
 open_record!(StackMembership { required stack_id, required stack_type, required role, optional member_index, });
 
+/// The photo a file is attached to. The file is kept as it is and is not read.
+///
+/// A record and not a bare id, so that a later version can say more about the file (what wrote it,
+/// what it asks for) without a new key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Attachment {
+    /// The asset of the photo, in the same album.
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "UUIDv7")))]
+    pub asset_id: Uuid,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+open_record!(Attachment { required asset_id, });
+
+impl Attachment {
+    /// The attachment to the photo `asset_id`.
+    #[must_use]
+    pub fn to(asset_id: Uuid) -> Self {
+        Self {
+            asset_id,
+            unknown: Unknown::default(),
+        }
+    }
+}
+
 /// Trinary culling flag ([Culling](/design/organization/#culling)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -372,6 +401,13 @@ sidecar_fields! {
         /// construction, not convention. Wire-absent default = the never-written
         /// register (distinct from an explicit removal, which is a stamped `None`).
         register stack_membership: Lww<Option<StackMembership>>,
+        /// The photo this file is a sidecar of
+        /// ([Attached files](/design/organization/#attached-files)). Absent on anything that is not
+        /// attached.
+        ///
+        /// Attached file: an LWW register over `Option<Attachment>`, so a file imported before its
+        /// photo can be attached later. Wire-absent default = never attached.
+        register attached_to: Lww<Option<Attachment>>,
         /// Labelled image regions by region id. Deleting one is a stamped `None`, and is final.
         /// Merged as a semilattice, not as plain LWW (F1). Absent when empty.
         ///
@@ -500,6 +536,13 @@ impl SidecarV1 {
         self.capture_timestamp_user
             .get()
             .map_or(self.capture_timestamp.as_str(), String::as_str)
+    }
+
+    /// The asset of the photo this file is attached to, if it is a sidecar file of one.
+    #[must_use]
+    pub fn photo(&self) -> Option<Uuid> {
+        let attachment = self.attached_to.get()?.as_ref()?;
+        Some(attachment.asset_id)
     }
 
     /// The location the asset is placed at: the user's edit when one was ever written (a

@@ -19,7 +19,9 @@ use super::entry::CopiedFrom;
 use super::gps_capture::{Altitude, Bearing, GpsAccuracy, GpsCapture};
 use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo};
 use super::region::Region;
-use super::sidecar_v1::{self, AiTag, CameraId, Dimensions, Gps, Lqip, StackMembership};
+use super::sidecar_v1::{
+    self, AiTag, Attachment, CameraId, Dimensions, Gps, Lqip, StackMembership,
+};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, SigWire};
 use crate::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamped};
@@ -220,6 +222,7 @@ fn record_orders() -> BTreeMap<String, Vec<&'static str>> {
         Lqip,
         AiTag,
         StackMembership,
+        Attachment,
         Region,
         CopiedFrom,
         CameraId,
@@ -601,6 +604,7 @@ fn modules() -> BTreeMap<String, String> {
         Lqip,
         AiTag,
         StackMembership,
+        Attachment,
         Region,
         CopiedFrom,
         CameraId,

@@ -1046,6 +1046,20 @@ fn a_catalog_with_embeddings_keeps_them_and_names_the_one_that_answers() {
     assert_eq!(answering("face_recognition"), "2");
 }
 
+/// The v13 step attaches nothing: every file of an older catalog keeps standing for itself.
+#[test]
+fn v10_rows_are_attached_to_no_photo() {
+    let f = FIXTURES[11];
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    let outcome = migrate(&conn).unwrap();
+    let step = outcome.applied.iter().find(|step| step.to == 13).unwrap();
+    assert_eq!(step.name, "v12_to_v13_attached_files");
+    let sql = "SELECT COUNT(*) FROM assets WHERE attached_to IS NULL";
+    let alone: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+    assert_eq!(alone, 1);
+}
+
 fn table_exists(conn: &Connection, name: &str) -> bool {
     conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",

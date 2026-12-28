@@ -780,6 +780,25 @@ fn a_streamed_import_carries_the_exporter_metadata_into_the_signed_sidecar() {
     );
 }
 
+/// A streamed run attaches a photo's files as the bulk one does, whichever run brings them.
+#[test]
+fn a_streamed_file_is_attached_to_its_photo() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let none = SourceMetadataIndex::empty();
+    for (new, bytes) in [("a.dop", "alone"), ("a.arw", "raw"), ("a.arw.dop", "later")] {
+        fs::write(src.path().join(new), bytes).unwrap();
+        stream_with(&none, src.path(), &mut ws);
+    }
+    let shown = ws.db().query_timeline(0, 10).unwrap();
+    assert_eq!(shown.len(), 1, "the photo alone");
+    let photo = shown[0].uuid.parse().unwrap();
+    let files = ws.attached_files(&photo).into_iter();
+    let names: Vec<_> = files.map(|file| file.name.unwrap()).collect();
+    assert_eq!(names, ["a.arw.dop", "a.dop"]);
+}
+
 #[test]
 fn a_streamed_import_the_index_does_not_cover_is_unenriched() {
     let src = TempDir::new().unwrap();

@@ -61,7 +61,8 @@ impl Workspace {
 
     /// The cull-**filtered** view: managed, non-trashed assets currently carrying `flag`
     /// (sorted for determinism). Filtering by [`CullFlag::Neutral`] returns the never-flagged
-    /// assets too, since an unwritten register reads as `Neutral`.
+    /// assets too, since an unwritten register reads as `Neutral`. A file attached to a photo is
+    /// not among them: it is not culled for itself.
     pub fn assets_by_cull(&self, flag: CullFlag) -> Vec<Uuid> {
         let mut ids: Vec<Uuid> = self
             .assets
@@ -70,6 +71,7 @@ impl Workspace {
                 a.sidecar.cull.get().copied().unwrap_or_default() == flag && !asset_is_deleted(a)
             })
             .map(|a| a.asset_id)
+            .filter(|id| self.photo_of(id).is_none())
             .collect();
         ids.sort();
         ids

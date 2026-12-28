@@ -7,7 +7,9 @@ use rusqlite::{Connection, params};
 
 use crate::db::album_order::AlbumRecency;
 use crate::db::migrate::{self, MigrationError};
-use crate::db::rows::{AlbumRow, AssetRow, AssetStackRow, CachedRepresentationRow, StackMemberRow};
+use crate::db::rows::{
+    AlbumRow, AssetRow, AssetStackRow, AttachedHash, CachedRepresentationRow, StackMemberRow,
+};
 
 pub struct DatabaseDriver {
     pub(in crate::db) conn: Connection,
@@ -226,8 +228,8 @@ impl DatabaseDriver {
             "INSERT INTO assets (uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
+             caption, latitude, longitude, attached_to)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
             params![
                 row.uuid, row.asset_type, row.capture_timestamp, row.capture_utc,
                 row.capture_tz_source, row.import_timestamp, row.hash_sha256,
@@ -235,7 +237,7 @@ impl DatabaseDriver {
                 row.is_stack_hidden as i64, row.chromahash, row.dominant_color,
                 row.album_id, row.rating, row.is_deleted as i64, row.deleted_at,
                 row.is_hidden as i64, stored_caption(row.caption.as_deref()),
-                row.latitude, row.longitude,
+                row.latitude, row.longitude, row.attached_to,
             ],
         )?;
         Ok(())
@@ -246,8 +248,8 @@ impl DatabaseDriver {
             "INSERT OR REPLACE INTO assets (uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
+             caption, latitude, longitude, attached_to)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
             params![
                 row.uuid, row.asset_type, row.capture_timestamp, row.capture_utc,
                 row.capture_tz_source, row.import_timestamp, row.hash_sha256,
@@ -255,7 +257,7 @@ impl DatabaseDriver {
                 row.is_stack_hidden as i64, row.chromahash, row.dominant_color,
                 row.album_id, row.rating, row.is_deleted as i64, row.deleted_at,
                 row.is_hidden as i64, stored_caption(row.caption.as_deref()),
-                row.latitude, row.longitude,
+                row.latitude, row.longitude, row.attached_to,
             ],
         )?;
         Ok(())
@@ -266,7 +268,7 @@ impl DatabaseDriver {
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets WHERE uuid = ?1 LIMIT 1",
         )?;
         let mut rows = stmt.query_map(params![uuid], map_asset_row)?;
@@ -290,7 +292,7 @@ impl DatabaseDriver {
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets WHERE hash_sha256 = ?1 LIMIT 1",
         )?;
         let mut rows = stmt.query_map(params![hash], map_asset_row)?;
@@ -300,21 +302,41 @@ impl DatabaseDriver {
         }
     }
 
+    /// The assets whose original has the plaintext digest `hash`, in hex, each with the photo it is
+    /// attached to. By id.
+    pub fn attachments_by_hash(&self, hash: &str) -> Result<Vec<AttachedHash>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT a.uuid, a.is_deleted, a.attached_to, photo.hash_sha256
+             FROM assets a LEFT JOIN assets photo ON photo.uuid = a.attached_to
+             WHERE a.hash_sha256 = ?1 ORDER BY a.uuid",
+        )?;
+        let rows = stmt.query_map([hash], |row| {
+            Ok(AttachedHash {
+                uuid: row.get(0)?,
+                is_deleted: row.get::<_, i64>(1)? != 0,
+                attached_to: row.get(2)?,
+                photo_hash: row.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
     pub fn query_timeline(
         &self,
         offset: usize,
         limit: usize,
     ) -> Result<Vec<AssetRow>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets
              WHERE is_deleted = 0 AND is_stack_hidden = 0 AND is_hidden = 0
+               AND {STANDS_ALONE}
              ORDER BY COALESCE(capture_utc, capture_timestamp) DESC
-             LIMIT ?1 OFFSET ?2",
-        )?;
+             LIMIT ?1 OFFSET ?2"
+        ))?;
         let rows = stmt.query_map(params![limit as i64, offset as i64], map_asset_row)?;
         rows.collect()
     }
@@ -331,19 +353,20 @@ impl DatabaseDriver {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<AssetRow>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets
              WHERE is_deleted = 0 AND is_stack_hidden = 0 AND is_hidden = 0
+               AND {STANDS_ALONE}
                AND (?1 IS NULL OR asset_type = ?1)
                AND (?2 IS NULL OR COALESCE(capture_utc, capture_timestamp) >= ?2)
                AND (?3 IS NULL OR COALESCE(capture_utc, capture_timestamp) <= ?3)
              ORDER BY COALESCE(capture_utc, capture_timestamp) DESC
-             LIMIT ?4 OFFSET ?5",
-        )?;
+             LIMIT ?4 OFFSET ?5"
+        ))?;
         let rows = stmt.query_map(
             params![asset_type, after, before, limit as i64, offset as i64],
             map_asset_row,
@@ -470,7 +493,7 @@ impl DatabaseDriver {
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets WHERE is_deleted = 1
              ORDER BY deleted_at DESC
              LIMIT ?1 OFFSET ?2",
@@ -498,7 +521,7 @@ impl DatabaseDriver {
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets WHERE is_hidden = 1 AND is_deleted = 0
              ORDER BY COALESCE(capture_utc, capture_timestamp) DESC
              LIMIT ?1 OFFSET ?2",
@@ -705,17 +728,18 @@ impl DatabaseDriver {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<AssetRow>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
              import_timestamp, hash_sha256, width, height, duration_ms, stack_id, is_stack_hidden,
              chromahash, dominant_color, album_id, rating, is_deleted, deleted_at, is_hidden,
-             caption, latitude, longitude
+             caption, latitude, longitude, attached_to
              FROM assets
              WHERE is_deleted = 0 AND is_stack_hidden = 0 AND is_hidden = 0
+               AND {STANDS_ALONE}
                AND album_id = ?1
              ORDER BY COALESCE(capture_utc, capture_timestamp) DESC
-             LIMIT ?2 OFFSET ?3",
-        )?;
+             LIMIT ?2 OFFSET ?3"
+        ))?;
         let rows = stmt.query_map(
             params![album_id, limit as i64, offset as i64],
             map_asset_row,
@@ -869,12 +893,19 @@ impl DatabaseDriver {
     }
 }
 
+/// Whether an asset is shown for itself: it is not attached to a photo the library has. A file whose
+/// photo is gone is shown, so that nothing in the library is out of reach (SSoT: design/organization
+/// § Attached Files).
+const STANDS_ALONE: &str = "(attached_to IS NULL
+         OR NOT EXISTS (SELECT 1 FROM assets photo
+                        WHERE photo.uuid = assets.attached_to AND photo.attached_to IS NULL))";
+
 /// The album order's index read: the latest effective capture per album over its assets that
-/// are neither hidden nor trashed. `INDEXED BY` makes a missing or unusable
+/// are neither hidden nor trashed nor attached to a photo. `INDEXED BY` makes a missing or unusable
 /// `idx_assets_album_recency` an error rather than a silent table scan.
 const ALBUM_RECENCY_SQL: &str = "SELECT album_id, MAX(COALESCE(capture_utc, capture_timestamp))
      FROM assets INDEXED BY idx_assets_album_recency
-     WHERE album_id IS NOT NULL AND is_deleted = 0 AND is_hidden = 0
+     WHERE album_id IS NOT NULL AND is_deleted = 0 AND is_hidden = 0 AND attached_to IS NULL
      GROUP BY album_id";
 
 fn now_secs() -> i64 {
@@ -908,6 +939,7 @@ fn map_asset_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetRow> {
         caption: row.get(19)?,
         latitude: row.get(20)?,
         longitude: row.get(21)?,
+        attached_to: row.get(22)?,
     })
 }
 

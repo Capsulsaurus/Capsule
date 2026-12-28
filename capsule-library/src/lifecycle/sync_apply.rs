@@ -131,7 +131,7 @@ use capsule_core::sidecar::shape::newer_schema;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::open::original_extension;
+use super::open::signed_original_extension;
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, media_file_path,
 };
@@ -1662,7 +1662,7 @@ impl Workspace {
     /// and removed when it is not.
     fn place_adopted_original(&self, asset: &mut AssetState, plaintext: &Path) -> Result<u64> {
         let dir = media_dir(&self.root, asset.capture_utc);
-        if let Some(found) = original_extension(&dir, &asset.asset_id) {
+        if let Some(found) = signed_original_extension(&dir, &asset.sidecar) {
             let held = media_file_path(&self.root, asset.capture_utc, asset.asset_id, &found);
             let (digest, len) = std::fs::File::open(&held)
                 .map_err(|e| LifecycleError::Io(format!("open {}: {e}", held.display())))

@@ -41,6 +41,7 @@ export const SECTIONS = [
             'Lqip',
             'CameraId',
             'StackMembership',
+            'Attachment',
             'Region',
             'CopiedFrom',
             'RegionShape',

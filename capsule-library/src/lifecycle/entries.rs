@@ -104,9 +104,10 @@ impl Workspace {
     /// oldest entry first. Empty for an unknown id.
     #[must_use]
     pub fn photo_entries(&self, asset_id: &Uuid) -> Vec<PhotoEntry> {
-        let Some(digest) = self.assets.get(asset_id).map(|asset| asset.sidecar.hash) else {
+        let Some(asset) = self.assets.get(asset_id) else {
             return Vec::new();
         };
+        let digest = asset.sidecar.hash;
         // The catalog has an index on the digest. What it names is checked against the signed
         // metadata, and it is only passed over when it cannot be read.
         let ids: Vec<Uuid> = match self.library.db.ids_by_hash(&digest.to_hex()) {
@@ -116,10 +117,11 @@ impl Workspace {
                 self.assets.keys().copied().collect()
             }
         };
+        let identity = self.photo_identity(asset);
         let mut entries: Vec<PhotoEntry> = ids
             .iter()
             .filter_map(|id| self.assets.get(id))
-            .filter(|asset| asset.sidecar.hash == digest)
+            .filter(|asset| self.photo_identity(asset) == identity)
             .map(|asset| PhotoEntry {
                 asset_id: asset.asset_id,
                 album_id: asset.album_id,
@@ -151,14 +153,15 @@ impl Workspace {
             .filter(|id| {
                 self.assets
                     .get(id)
-                    .is_none_or(|asset| seen.insert(asset.sidecar.hash))
+                    .is_none_or(|asset| seen.insert(self.photo_identity(asset)))
             })
             .collect()
     }
 
     /// Put the photo of `asset_id` in `album_id` as well: a new entry there, over the same stored
     /// original, whose file key is wrapped for that album. It starts with what the user wrote on
-    /// `asset_id`, but for its stack, and from then on the two are edited apart.
+    /// `asset_id`, but for its stack, and from then on the two are edited apart. The files attached to
+    /// `asset_id` get entries beside it.
     ///
     /// An album that has the photo already answers its entry and nothing is written, so a caller
     /// that was cut off asks again.
@@ -183,6 +186,7 @@ impl Workspace {
             .find(|entry| entry.album_id == album_id && !entry.trashed)
         {
             tracing::debug!(entry = %held.asset_id, "the album has the photo already");
+            self.carry_attached(asset_id, &held.asset_id)?;
             return Ok(AddedEntry {
                 asset_id: held.asset_id,
                 created: false,
@@ -198,8 +202,21 @@ impl Workspace {
         })
     }
 
-    /// Make an entry in `album_id` over the original of `asset_id`, whatever the album has.
+    /// Make an entry in `album_id` over the original of `asset_id`, whatever the album has, with the
+    /// files attached to it.
     pub(super) fn new_entry(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<Uuid> {
+        let entry = self.new_entry_on(asset_id, album_id, None)?;
+        self.carry_attached(asset_id, &entry)?;
+        Ok(entry)
+    }
+
+    /// Make an entry of `asset_id` alone in `album_id`, attached to `photo`.
+    pub(super) fn new_entry_on(
+        &mut self,
+        asset_id: &Uuid,
+        album_id: Uuid,
+        photo: Option<Uuid>,
+    ) -> Result<Uuid> {
         let source = self
             .assets
             .get(asset_id)
@@ -218,7 +235,8 @@ impl Workspace {
         let media = self.media_path(&source);
         let entry_id = Uuid::now_v7();
         let epoch = AmkVersion(self.album(&album_id)?.current_epoch);
-        let sidecar = source.sidecar.copied_to(entry_id);
+        let mut sidecar = source.sidecar.copied_to(entry_id);
+        sidecar.attached_to = self.attached_register(photo);
         let (entry, derivatives) = self.seal_wrapped_create(WrappedCreate {
             asset_id: entry_id,
             album_id,

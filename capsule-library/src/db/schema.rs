@@ -42,10 +42,13 @@
 /// v12: an asset may have one embedding per model generation, and the `embedding_generations` table
 ///     names the generation that answers queries (SSoT: design/ai § Generation Cutover). Derived
 ///     state.
+/// v13: added `assets.attached_to`, the index projection of the sidecar `attached_to` LWW register,
+///     and left attached files out of `idx_assets_album_recency` (SSoT: design/organization §
+///     Attached Files).
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 12;
+pub(crate) const SCHEMA_VERSION: u32 = 13;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;
@@ -78,7 +81,9 @@ CREATE TABLE IF NOT EXISTS assets (
     -- Projection of the sidecar's effective location (`gps_user` over `gps`), verbatim in
     -- the sidecar's datum; both NULL when the asset has no location.
     latitude          REAL,
-    longitude         REAL
+    longitude         REAL,
+    -- Projection of the sidecar `attached_to` LWW register: the photo this file is a sidecar of.
+    attached_to       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS asset_stacks (
@@ -125,7 +130,8 @@ CREATE INDEX IF NOT EXISTS idx_assets_type       ON assets(asset_type);
 CREATE INDEX IF NOT EXISTS idx_assets_hidden     ON assets(is_hidden);
 CREATE INDEX IF NOT EXISTS idx_assets_timeline   ON assets(is_deleted, is_stack_hidden, is_hidden, capture_utc, capture_timestamp);
 CREATE INDEX IF NOT EXISTS idx_assets_album_recency
-    ON assets(album_id, is_deleted, is_hidden, capture_utc, capture_timestamp);
+    ON assets(album_id, is_deleted, is_hidden, attached_to, capture_utc, capture_timestamp);
+CREATE INDEX IF NOT EXISTS idx_assets_attached   ON assets(attached_to);
 CREATE INDEX IF NOT EXISTS idx_stacks_type       ON asset_stacks(stack_type);
 CREATE INDEX IF NOT EXISTS idx_stacks_primary    ON asset_stacks(primary_asset_id);
 CREATE INDEX IF NOT EXISTS idx_stack_members_stack  ON stack_members(stack_id);

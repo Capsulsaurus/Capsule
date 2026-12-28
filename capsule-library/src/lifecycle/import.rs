@@ -543,6 +543,7 @@ fn asset_row_from_state(asset: &AssetState) -> AssetRow {
             .cloned(),
         latitude: asset.sidecar.effective_gps().map(|g| g.lat),
         longitude: asset.sidecar.effective_gps().map(|g| g.lon),
+        attached_to: asset.sidecar.photo().map(|photo| photo.to_string()),
     }
 }
 
@@ -1626,6 +1627,7 @@ impl Workspace {
                 opts.stack.clone(),
                 self.account.device.device_id,
             ),
+            attached_to: self.attached_register(opts.attached_to),
             regions,
             cull,
             hidden: Lww::new(),

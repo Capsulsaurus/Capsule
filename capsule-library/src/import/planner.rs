@@ -342,13 +342,14 @@ pub fn plan(
     ordered.sort_by_cached_key(|c| import_priority(c));
 
     let mut planned = PlannedFiles::new();
+    let mut claimed = HashMap::new();
     let mut seen = HashMap::new();
     for (path, _) in &scan.notes {
         let stat = SourceStat::of(path).ok();
         seen.insert(path.clone(), SeenSource { stat, hash: None });
     }
     for candidate in ordered {
-        let decision = decide(candidate, db, config, &mut planned, &mut seen)?;
+        let decision = decide(candidate, db, config, &mut planned, &mut claimed, &mut seen)?;
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
@@ -407,6 +408,36 @@ pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision
 /// which photo it is of, by the hash of each file beside it that does ([`copy_keys`]).
 type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
 
+/// The asset that holds the sidecar with the bytes of `hash` that stands beside one of `photos`.
+///
+/// Editors write the same bytes for many photos, so an asset counts only when it is attached to one
+/// of these, or to nothing: a file that was imported before its photo, which the executor then
+/// attaches. `claimed` are those the plan has already given to a photo, with its files.
+fn held_sidecar(
+    db: &DatabaseDriver,
+    hash: &Hash32,
+    photos: &[Hash32],
+    claimed: &mut HashMap<String, Vec<String>>,
+) -> Result<Option<String>, rusqlite::Error> {
+    let same = db.attachments_by_hash(&hash.to_hex())?;
+    let photos: Vec<String> = photos.iter().map(Hash32::to_hex).collect();
+    let is_of = |photo: &Option<String>| photo.as_ref().is_some_and(|hash| photos.contains(hash));
+    if let Some(own) = same.iter().find(|file| is_of(&file.photo_hash)) {
+        return Ok(Some(own.uuid.clone()));
+    }
+    let free = same.iter().find(|file| {
+        let taken = claimed.get(&file.uuid);
+        file.attached_to.is_none()
+            && !file.is_deleted
+            && taken.is_none_or(|by| by.iter().any(|photo| photos.contains(photo)))
+    });
+    let free = free.map(|file| file.uuid.clone());
+    if let Some(uuid) = &free {
+        claimed.entry(uuid.clone()).or_insert(photos);
+    }
+    Ok(free)
+}
+
 /// Whether the bytes of a member say which photo it is of. A metadata sidecar's do not, because
 /// editors write the same one for many photos, and neither do those of an empty file, which a
 /// failed copy leaves behind under any name.
@@ -431,7 +462,8 @@ fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<(Hash32, 
 /// The files it imports are added to `planned`.
 ///
 /// A member whose bytes do not identify a photo is a copy only of one beside the same photo.
-/// Otherwise the second of two photos with equal sidecars would lose its own.
+/// Otherwise the second of two photos with equal sidecars would lose its own, in this run or in a
+/// later one ([`held_sidecar`]).
 ///
 /// A primary that cannot be read fails the candidate. Any other unreadable member counts as not
 /// held: the executor then reports that file's own failure and imports the rest.
@@ -440,6 +472,7 @@ fn decide(
     db: &DatabaseDriver,
     config: &ImportConfig,
     planned: &mut PlannedFiles,
+    claimed: &mut HashMap<String, Vec<String>>,
     seen: &mut HashMap<PathBuf, SeenSource>,
 ) -> Result<ImportDecision, Box<dyn std::error::Error + Send + Sync>> {
     let primary_path = candidate.primary_path();
@@ -488,15 +521,24 @@ fn decide(
         .collect();
     let mut held = Vec::new();
     for (path, role, hash) in hashed {
-        if let Some(existing) = db.find_by_hash(&hash.to_hex())? {
+        let mut keys = copy_keys(role, hash, &photos);
+        let earlier = keys.iter().find_map(|key| planned.get(key)).cloned();
+        let existing = if role == MemberRole::Sidecar && !photos.is_empty() {
+            // A copy of a file this plan gives to the same photo is that one's, not a second one's.
+            match earlier {
+                Some(_) => None,
+                None => held_sidecar(db, &hash, &photos, claimed)?,
+            }
+        } else {
+            db.find_by_hash(&hash.to_hex())?.map(|row| row.uuid)
+        };
+        if let Some(uuid) = existing {
             held.push(HeldMember {
                 path: path.clone(),
-                by: Holder::Asset(existing.uuid),
+                by: Holder::Asset(uuid),
             });
             continue;
         }
-        let mut keys = copy_keys(role, hash, &photos);
-        let earlier = keys.iter().find_map(|key| planned.get(key)).cloned();
         if let Some(earlier) = &earlier {
             tracing::debug!(
                 path = %path.display(),

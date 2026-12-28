@@ -26,6 +26,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         caption: Lww::new(),
         rating: LwwLatest::new(),
         stack_membership: Lww::new(),
+        attached_to: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
@@ -139,6 +140,26 @@ fn unknown_fields_are_preserved_and_signed() {
     let mut stripped = back.clone();
     stripped.unknown.clear();
     assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+}
+
+/// What a later version says of an attached file is kept by this one, and signed.
+#[test]
+fn an_attachment_keeps_what_a_later_version_says_of_the_file() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut s = minimal();
+    assert_eq!(s.photo(), None);
+    let photo = Uuid::from_u128(7);
+    let mut attachment = Attachment::to(photo);
+    let later = BTreeMap::from([("written_by".to_owned(), Value::Text("an editor".into()))]);
+    attachment.unknown = later.try_into().unwrap();
+    let stamp = Stamp::new(1, "2026-01-01T00:00:00Z", Uuid::from_u128(8));
+    s.attached_to.set(Some(attachment), stamp);
+    s.sign(Author::TEST, &ik).unwrap();
+
+    let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.photo(), Some(photo));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+    assert_eq!(back.attached_to, s.attached_to);
 }
 
 #[test]

@@ -99,6 +99,7 @@ impl SidecarV1 {
             cull: Lww::new(),
             hidden: Lww::new(),
             stack_membership: Lww::new(),
+            attached_to: Lww::new(),
             provenance_chain_hash: None,
             copied_from: Some(CopiedFrom {
                 link: link(&self.uuid, &entry),
