@@ -342,7 +342,7 @@ impl Window {
         let strings = self.strings();
         let name = library::name_of(&opened.path);
         self.imp().path.replace(opened.path);
-        let photos = i64::try_from(opened.photos).unwrap_or(i64::MAX);
+        let photos = i64::try_from(opened.shelves.len()).unwrap_or(i64::MAX);
         let count = strings.with(
             "app.open_library.photo_count",
             &[("count", Value::Int(photos))],

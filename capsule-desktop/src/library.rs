@@ -6,13 +6,14 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use capsule_app::catalogue::Catalogue;
 use capsule_app::open::{OpenError, Opener, sync_store_path};
 use capsule_app::session::Session;
 use capsule_core::crypto::CryptoError;
 use capsule_library::library::{LibraryError, init_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use thiserror::Error;
+
+use crate::browse::Shelves;
 
 /// The product that every record the app writes names as its author.
 pub const CLIENT_ID: &str = "capsule-desktop";
@@ -175,8 +176,8 @@ pub struct Opened {
     pub session: Session,
     /// Where it is.
     pub path: PathBuf,
-    /// How many photos and videos the timeline has.
-    pub photos: usize,
+    /// Its photos and albums.
+    pub shelves: Shelves,
 }
 
 /// What a library at `path` is called: its folder's name.
@@ -207,7 +208,7 @@ pub fn enter(path: &Path, asked: Step, passphrase: &str) -> Result<Opened, Refus
         (_, Err(refusal)) => Err(refusal),
     };
     match &opened {
-        Ok(opened) => tracing::info!(photos = opened.photos, "library open"),
+        Ok(opened) => tracing::info!(photos = opened.shelves.len(), "library open"),
         Err(refusal) => tracing::warn!(%refusal, "the library did not open"),
     }
     opened
@@ -227,14 +228,14 @@ fn unlock(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
         sync_store: sync_store_path(),
     };
     let workspace = opener.open(path, passphrase)?;
-    let photos = Catalogue::read(&workspace).timeline().len();
+    let shelves = Shelves::read(&workspace);
     let session = Session::start(workspace, |event| {
         tracing::debug!(?event, "library session");
     })?;
     Ok(Opened {
         session,
         path: path.to_owned(),
-        photos,
+        shelves,
     })
 }
 

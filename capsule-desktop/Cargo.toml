@@ -52,6 +52,8 @@ thiserror = { workspace = true }
 # The network calls run on the library's own thread, on a runtime that lives as long as the call.
 tokio = { workspace = true }
 tracing = { workspace = true }
+# The ids of photos and albums.
+uuid = { workspace = true }
 # The passphrase is wiped when the app is done with it.
 zeroize = { workspace = true }
 
@@ -66,4 +68,6 @@ tracing-subscriber = { workspace = true, optional = true }
 [dev-dependencies]
 # A real server, in process (`src/link/tests.rs`, `tests/smoke.rs`), as the CLI's tests have it.
 capsule-e2e = { path = "../capsule-e2e" }
+# The pictures of the tests; no product code here names it.
+image = { workspace = true }
 tempfile = "3"

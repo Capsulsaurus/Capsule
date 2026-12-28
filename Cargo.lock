@@ -862,6 +862,7 @@ dependencies = [
  "capsule-library",
  "capsule-sdk",
  "gtk4",
+ "image",
  "jiff",
  "libadwaita",
  "serde",
@@ -871,6 +872,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "zeroize",
 ]
 
