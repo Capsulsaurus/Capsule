@@ -476,7 +476,13 @@ fn pass_order(
         .filter(|(id, _)| in_view(id))
         .collect();
     // The timeline comes first, so a member that is kept is a photo that the timeline does not have.
-    let candidates = index.timeline().iter().chain(elsewhere.keys()).copied();
+    // The members follow in the order of `entries`, not of the map: of two stacks that share such a
+    // photo, every read then has the same one.
+    let members = entries
+        .iter()
+        .map(|entry| entry.asset_id)
+        .filter(|id| elsewhere.contains_key(id));
+    let candidates = index.timeline().iter().copied().chain(members);
     let whole: HashSet<Uuid> = ws
         .one_per_photo(candidates)
         .into_iter()

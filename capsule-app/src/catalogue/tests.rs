@@ -142,3 +142,37 @@ fn a_pass_has_a_stack_whose_cover_the_timeline_has_from_another_album() {
     assert_eq!(catalogue.timeline(), [copy, second]);
     assert_eq!(ids(&catalogue.page(View::Pass, 0, 9)), [copy, second]);
 }
+
+/// Both stacks have their cover in the timeline from a third album, and share a photo that the
+/// timeline lacks. One of them is enough to review it: the one whose entry of it sorts first, on
+/// every read.
+#[test]
+fn a_pass_has_the_same_one_of_two_stacks_that_share_a_photo() {
+    // A read that took the order of a hash map would pick either, so one read proves nothing.
+    const READS: usize = 16;
+    let scratch = Scratch::new();
+    let (mut ws, photos) = scratch.with_photos(3);
+    let [cover, second, shared] = photos[..] else {
+        panic!("three photos");
+    };
+    let [trips, best] = [Uuid::now_v7(), Uuid::now_v7()];
+    ws.create_album_with_id(trips, "Trips").unwrap();
+    ws.create_album_with_id(best, "Best").unwrap();
+    let mut add = |id: Uuid, album| ws.add_to_album(&id, album).unwrap().asset_id;
+    let (trips_cover, trips_shared) = (add(second, trips), add(shared, trips));
+    let shown = [add(cover, best), add(second, best)];
+    burst(&mut ws, &[cover, shared]);
+    burst(&mut ws, &[trips_cover, trips_shared]);
+
+    let stacks = [[cover, shared], [trips_cover, trips_shared]];
+    for [first, other] in [stacks, [stacks[1], stacks[0]]] {
+        let order = [shown.as_slice(), &first, &other, &[second]].concat();
+        newest_first(&mut ws, &order);
+        for _ in 0..READS {
+            let catalogue = Catalogue::read(&ws);
+            assert_eq!(catalogue.timeline(), shown);
+            let pass = ids(&catalogue.page(View::Pass, 0, 9));
+            assert_eq!(pass, [shown, first].concat());
+        }
+    }
+}
