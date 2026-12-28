@@ -2368,9 +2368,9 @@
         <item quantity="other">هل تريد نقل %d صورة مرفوضة إلى سلة المهملات؟</item>
     </plurals>
     <plurals name="app_open_library_photo_count">
-        <item quantity="zero">لا صور أو فيديوهات</item>
-        <item quantity="one">صورة أو فيديو واحد</item>
-        <item quantity="two">صورتان أو فيديوهان</item>
+        <item quantity="zero">%d صورة وفيديو</item>
+        <item quantity="one">%d صورة أو فيديو</item>
+        <item quantity="two">%d صورة وفيديو</item>
         <item quantity="few">%d صور وفيديوهات</item>
         <item quantity="many">%d صورة وفيديو</item>
         <item quantity="other">%d صورة وفيديو</item>

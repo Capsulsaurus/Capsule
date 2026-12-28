@@ -58107,7 +58107,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "صورة أو فيديو واحد"
+                  "value": "%lld صورة أو فيديو"
                 }
               },
               "other": {
@@ -58119,13 +58119,13 @@
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "صورتان أو فيديوهان"
+                  "value": "%lld صورة وفيديو"
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "لا صور أو فيديوهات"
+                  "value": "%lld صورة وفيديو"
                 }
               }
             }

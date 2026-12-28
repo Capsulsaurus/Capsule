@@ -3505,7 +3505,7 @@
     "source": "b49025a25b87a513"
   },
   "app.open_library.photo_count": {
-    "message": "{count, plural, zero {لا صور أو فيديوهات} one {صورة أو فيديو واحد} two {صورتان أو فيديوهان} few {# صور وفيديوهات} many {# صورة وفيديو} other {# صورة وفيديو}}",
+    "message": "{count, plural, zero {# صورة وفيديو} one {# صورة أو فيديو} two {# صورة وفيديو} few {# صور وفيديوهات} many {# صورة وفيديو} other {# صورة وفيديو}}",
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
