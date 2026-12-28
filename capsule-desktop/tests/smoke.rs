@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use capsule_desktop::library::{self, Intent, Refusal, Step};
 use capsule_desktop::link::{self, Account, Linker, Status};
+use capsule_desktop::pictures::Unreadable;
 use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
 use capsule_e2e::Server;
 use capsule_i18n::Value;
 use gtk4::glib;
+use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use tempfile::TempDir;
@@ -66,13 +68,18 @@ impl App {
 
     /// Let the app work until `text` is on the window.
     fn wait_for(&self, text: &str) {
+        self.wait_until(text, || self.texts().iter().any(|shown| shown == text));
+    }
+
+    /// Let the app work until `is_so`, which `what` describes.
+    fn wait_until(&self, what: &str, is_so: impl Fn() -> bool) {
         let late = Rc::new(Cell::new(false));
         let timer = glib::timeout_add_local_once(Duration::from_secs(60), {
             let late = Rc::clone(&late);
             move || late.set(true)
         });
-        while !self.texts().iter().any(|shown| shown == text) {
-            assert!(!late.get(), "no {text:?} in {:?}", self.texts());
+        while !is_so() {
+            assert!(!late.get(), "no {what:?} in {:?}", self.texts());
             glib::MainContext::default().iteration(true);
         }
         if !late.get() {
@@ -119,10 +126,136 @@ impl App {
         let key = "app.open_library.photo_count";
         self.strings.with(key, &[("count", Value::Int(count))])
     }
+
+    /// Open the library at `path`, with nothing that asks for a server.
+    fn open(path: &Path) -> Self {
+        let app = Self::start("en");
+        app.window.link_with(None);
+        app.window.choose(path.to_owned(), Intent::Open);
+        app.unlock_with(PASSPHRASE);
+        app.wait_for(&app.strings.get("app.sidebar.albums"));
+        app
+    }
+
+    /// Choose the row of the sidebar that says `text`.
+    fn choose_list(&self, text: &str) {
+        let rows = self.shown::<gtk4::ListBoxRow>();
+        let row = rows.iter().find(|row| {
+            let line = row.child().and_then(|line| line.first_child());
+            line.and_downcast::<gtk4::Label>()
+                .is_some_and(|label| label.text() == text)
+        });
+        let row = row.unwrap_or_else(|| panic!("no row {text:?} in {:?}", self.texts()));
+        let list = row
+            .parent()
+            .and_downcast::<gtk4::ListBox>()
+            .expect("a list");
+        list.emit_by_name::<()>("row-activated", &[row]);
+    }
+
+    fn search(&self, text: &str) {
+        let field = &self.shown::<gtk4::SearchEntry>()[0];
+        field.set_text(text);
+        field.emit_by_name::<()>("activate", &[]);
+    }
+
+    fn grid(&self) -> gtk4::GridView {
+        self.shown::<gtk4::GridView>().remove(0)
+    }
+
+    /// The pictures on the window, by their size in pixels.
+    fn pictures(&self) -> Vec<(i32, i32)> {
+        let pictures = self.shown::<gtk4::Picture>();
+        let drawn = pictures.iter().filter_map(gtk4::Picture::paintable);
+        drawn
+            .map(|picture| (picture.intrinsic_width(), picture.intrinsic_height()))
+            .collect()
+    }
+
+    fn wait_for_picture(&self, width: i32, height: i32) {
+        self.wait_until(&format!("picture of {width} by {height}"), || {
+            self.pictures().contains(&(width, height))
+        });
+    }
+
+    /// Press the button that a screen reader calls `key`.
+    fn press_icon(&self, key: &str) {
+        let button = self.icon(key);
+        assert!(button.is_sensitive(), "{key:?} cannot be pressed");
+        button.emit_clicked();
+    }
+
+    fn icon(&self, key: &str) -> gtk4::Button {
+        let name = self.strings.get(key);
+        let buttons = self.shown::<gtk4::Button>();
+        let mut found = buttons.into_iter();
+        let found = found.find(|button| button.tooltip_text().as_deref() == Some(&name));
+        found.unwrap_or_else(|| panic!("no button {name:?}"))
+    }
+
+    /// Press a key on the page of one photo.
+    fn key(&self, key: gtk4::gdk::Key) {
+        let pages = self.shown::<adw::NavigationPage>();
+        let controllers = pages.iter().flat_map(|page| {
+            let controllers = page.observe_controllers();
+            controllers.into_iter().flatten().collect::<Vec<_>>()
+        });
+        let mut keys = controllers.filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok());
+        let state = gtk4::gdk::ModifierType::empty();
+        let taken = keys.any(|keys| {
+            let key: u32 = key.into_glib();
+            keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &state])
+        });
+        assert!(taken, "nobody answers {key:?}");
+    }
+}
+
+/// A library at `path` with the files that `make` writes into a folder, each a day older than the
+/// one before.
+fn filled(scratch: &Path, names: &[&str], make: impl Fn(&Path)) -> std::path::PathBuf {
+    let path = scratch.join("Library");
+    let opened = make_library(&path);
+    let files: Vec<_> = names.iter().map(|name| scratch.join(name)).collect();
+    for file in &files {
+        make(file);
+    }
+    let (answer, done) = std::sync::mpsc::channel();
+    opened
+        .session
+        .run(move |ws| {
+            let album = ws.default_album_id();
+            for (at, file) in (0i64..).zip(&files) {
+                let id = ws.import_asset(album, file).expect("an import");
+                let taken = jiff::Timestamp::from_second(1_700_000_000 - at * 86_400);
+                ws.set_capture_timestamp(&id, taken.expect("a time"))
+                    .expect("its date");
+                let name = file.file_stem().expect("a name").to_string_lossy();
+                ws.set_caption(&id, &name).expect("a caption");
+            }
+            answer.send(()).expect("it is waited for");
+        })
+        .expect("the library is open");
+    done.recv().expect("the photos are imported");
+    path
+}
+
+/// A photo by its extension: a picture of 2000 by 1000 pixels, or a few bytes that are none. Each
+/// name has another content, because two files of one content are one photo.
+fn write_photo(path: &Path) {
+    if path.extension().is_some_and(|ext| ext == "png") {
+        let name = path.file_name().expect("a name").as_encoded_bytes();
+        let blue = name.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        let shade = |x: u32, y: u32| image::Rgb([(x % 251) as u8, (y % 241) as u8, blue]);
+        image::RgbImage::from_fn(2000, 1000, shade)
+            .save(path)
+            .expect("a picture");
+    } else {
+        std::fs::write(path, path.to_string_lossy().as_bytes()).expect("a file");
+    }
 }
 
 /// Make a library at `path` without the app's window.
-fn make(path: &Path) -> library::Opened {
+fn make_library(path: &Path) -> library::Opened {
     library::enter(path, Step::Create, PASSPHRASE).expect("a library is made")
 }
 
@@ -177,7 +310,7 @@ fn a_library_that_does_not_open_is_told_why() {
     app.wait_for(&app.strings.refusal(&Refusal::NoLibrary));
 
     let path = scratch.path().join("Photos");
-    let held = make(&path);
+    let held = make_library(&path);
     app.window.choose(path.clone(), Intent::Open);
     app.unlock_with(PASSPHRASE);
     app.wait_for(&app.strings.refusal(&Refusal::InUseHere));
@@ -216,7 +349,7 @@ fn a_library_is_linked_to_a_server_after_the_window_was_closed_half_way() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Photos");
     let linker = Linker::new(scratch.path().join("accounts"));
-    drop(make(&path));
+    drop(make_library(&path));
     let open = || {
         let app = App::start("en");
         app.window.link_with(Some(linker.clone()));
@@ -280,7 +413,7 @@ fn an_account_with_no_time_left_can_be_left_for_another() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Photos");
     let accounts = scratch.path().join("accounts");
-    let opened = make(&path);
+    let opened = make_library(&path);
     let (hold, device) = link::on_session(&opened.session, async |ws| Ok(ws.device_id()));
     let device = device.recv().unwrap().unwrap();
     drop((hold, opened));
@@ -307,4 +440,111 @@ fn an_account_with_no_time_left_can_be_left_for_another() {
     app.press(&app.link_say("resume.start_over"));
     app.wait_for(&app.link_say("form.action"));
     assert_eq!(std::fs::read_dir(&accounts).unwrap().count(), 0);
+}
+
+#[gtk4::test]
+fn photos_are_gone_through_by_album_by_month_and_as_a_search_finds_them() {
+    let scratch = TempDir::new().unwrap();
+    let names = ["harbour.png", "clip.mp4", "phone.heic"];
+    let path = filled(scratch.path(), &names, write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(3));
+    app.wait_for(&app.strings.position(0, 3));
+    app.wait_for_picture(256, 128);
+    // The others say why there is no picture, and can be selected all the same.
+    for reason in [Unreadable::Video, Unreadable::Format("HEIC".to_owned())] {
+        let reason = app.strings.unreadable(&reason);
+        app.wait_until(&reason, || {
+            let cells = app.shown::<adw::Bin>();
+            let mut told = cells.iter().filter_map(WidgetExt::tooltip_text);
+            told.any(|told| told == reason)
+        });
+    }
+    let selection = app.grid().model().unwrap();
+    let selection = selection.downcast::<gtk4::SingleSelection>().unwrap();
+    for at in [2, 1] {
+        selection.set_selected(at);
+        app.wait_for(&app.strings.position(at as usize, 3));
+    }
+
+    app.search("harbour");
+    app.wait_for(&app.photos(1));
+    app.wait_for(&app.strings.position(0, 1));
+    app.search("submarine");
+    app.wait_for(&app.strings.get("app.search.empty.title"));
+    app.wait_for(&app.photos(0));
+    // The three were taken on three days in a row, in one month.
+    let month = gtk4::glib::DateTime::from_utc(2023, 11, 1, 0, 0, 0.0).unwrap();
+    let month = month.format("%OB %Y").unwrap();
+    for list in [month.as_str(), &app.strings.get("app.timeline.level.all")] {
+        app.choose_list(list);
+        app.wait_for(list);
+        app.wait_for(&app.strings.position(0, 3));
+        app.search("harbour");
+        app.wait_for(&app.strings.position(0, 1));
+    }
+    // An emptied search goes back to all photos.
+    app.shown::<gtk4::SearchEntry>()[0].set_text("");
+    app.wait_for(&app.photos(3));
+}
+
+#[gtk4::test]
+fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
+    use gtk4::gdk::Key;
+    let scratch = TempDir::new().unwrap();
+    let names = ["one.png", "two.png", "clip.mp4"];
+    let path = filled(scratch.path(), &names, write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(3));
+    app.wait_for_picture(256, 128);
+
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    // The window is 1100 wide, and has a picture that fills it on any screen of its scale.
+    app.wait_for_picture(1536, 768);
+    app.wait_for(&app.strings.position(0, 3));
+    assert!(!app.icon("app.viewer.previous_photo").is_sensitive());
+    assert!(!app.icon("app.viewer.zoom_out").is_sensitive());
+
+    // Actual size is every pixel of the original, and twice that is the same picture.
+    app.key(Key::_1);
+    app.wait_for_picture(2000, 1000);
+    let picture = app.shown::<gtk4::Picture>().into_iter().find(|picture| {
+        picture
+            .paintable()
+            .is_some_and(|p| p.intrinsic_width() == 2000)
+    });
+    let picture = picture.unwrap();
+    assert_eq!(picture.size_request(), (2000, 1000));
+    app.key(Key::plus);
+    assert_eq!(picture.size_request(), (4000, 2000));
+    app.press_icon("app.viewer.zoom_out");
+    assert_eq!(picture.size_request(), (2000, 1000));
+    // The zoom stays for the next photo.
+    app.key(Key::Right);
+    app.wait_for(&app.strings.position(1, 3));
+    app.wait_until("the next one's pixels", || {
+        picture.size_request() == (2000, 1000)
+    });
+    app.key(Key::_0);
+    app.wait_until("the whole photo", || picture.size_request() == (-1, -1));
+
+    // A video says why it is not shown, and the way on and back is open.
+    app.press_icon("app.viewer.next_photo");
+    app.wait_for(&app.strings.position(2, 3));
+    app.wait_for(&app.strings.unreadable(&Unreadable::Video));
+    assert!(!app.icon("app.viewer.next_photo").is_sensitive());
+    app.key(Key::Left);
+    app.wait_for_picture(1536, 768);
+
+    // Back in the grid, the photo that was left is the selected one.
+    app.wait_until("the page", || app.shown::<adw::NavigationView>()[0].pop());
+    app.wait_until("the grid", || !app.shown::<gtk4::GridView>().is_empty());
+    let selection = app.grid().model().unwrap();
+    let selection = selection.downcast::<gtk4::SingleSelection>().unwrap();
+    assert_eq!(selection.selected(), 1);
+
+    // The window lets the library go, whatever is still being read.
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.window.close();
+    library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
 }

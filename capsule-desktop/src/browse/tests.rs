@@ -12,22 +12,23 @@ use crate::library::{self, Step as Ask};
 
 const PASSPHRASE: &str = "correct horse";
 
-/// `count` photos, newest first, seven to a day, the last ten without a date. Every 50th is a video.
-fn photos(count: usize) -> Vec<Photo> {
+/// `count` photos, newest first, `a_day` of them each day, the last ten without a date. Every 50th is
+/// a video.
+fn photos(count: usize, a_day: usize) -> Vec<Photo> {
     let newest = date(2026, 12, 28);
     (0..count)
         .map(|at| Photo {
             id: Uuid::from_u128(at as u128 + 1),
             day: (at + 10 < count)
-                .then(|| newest.saturating_sub(i32::try_from(at / 7).unwrap().days())),
+                .then(|| newest.saturating_sub(i32::try_from(at / a_day).unwrap().days())),
             is_video: at % 50 == 0,
         })
         .collect()
 }
 
 /// A library of `count` photos, a tenth of them hidden from the timeline, in albums of 1,000.
-fn shelves(count: usize) -> Arc<Shelves> {
-    let photos = photos(count);
+fn shelves(count: usize, a_day: usize) -> Arc<Shelves> {
+    let photos = photos(count, a_day);
     let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
     let timeline: Vec<Uuid> = ids
         .iter()
@@ -46,7 +47,7 @@ fn shelves(count: usize) -> Arc<Shelves> {
 
 #[test]
 fn a_library_of_300_000_photos_is_gone_through_without_a_scan() {
-    let shelves = shelves(300_000);
+    let shelves = shelves(300_000, 70);
     assert_eq!((shelves.len(), shelves.albums().len()), (270_000, 300));
     let in_months: usize = shelves.months().iter().map(|month| month.photos).sum();
     assert_eq!(in_months, 270_000);
@@ -77,7 +78,7 @@ fn a_library_of_300_000_photos_is_gone_through_without_a_scan() {
 
 #[test]
 fn months_come_newest_first_and_photos_without_a_date_last() {
-    let shelves = shelves(700);
+    let shelves = shelves(700, 7);
     let months: Vec<Option<Date>> = shelves.months().iter().map(|month| month.first).collect();
     let expected = [
         Some(date(2026, 12, 1)),
@@ -95,7 +96,7 @@ fn months_come_newest_first_and_photos_without_a_date_last() {
 
 #[test]
 fn the_current_photo_stays_when_the_new_list_has_it() {
-    let mut browser = Browser::new(shelves(700));
+    let mut browser = Browser::new(shelves(700, 7));
     assert!(browser.go_to(20));
     let current = browser.current().copied().unwrap();
     browser.choose(&Choice::Month(current.day.map(Date::first_of_month)));
@@ -118,7 +119,7 @@ fn the_current_photo_stays_when_the_new_list_has_it() {
 
 #[test]
 fn what_is_made_ready_is_where_the_user_is_heading() {
-    let mut browser = Browser::new(shelves(100));
+    let mut browser = Browser::new(shelves(100, 7));
     browser.choose(&Choice::Album(Uuid::from_u128(u128::MAX)));
     let ahead = |browser: &Browser| -> Vec<u128> {
         browser.ahead().iter().map(|id| id.as_u128() - 1).collect()

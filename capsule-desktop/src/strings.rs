@@ -2,8 +2,10 @@
 
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 
+use crate::browse::Photo;
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
+use crate::pictures::Unreadable;
 
 /// The app's strings in one language.
 #[derive(Debug, Clone)]
@@ -132,6 +134,70 @@ impl Strings {
             link::Refusal::Server(code) if self.0.message(code).is_some() => plain(code),
             link::Refusal::Server(detail) | link::Refusal::Other(detail) => other(detail),
             link::Refusal::Interrupted => other(&refusal.to_string()),
+        }
+    }
+}
+
+impl Strings {
+    /// How many photos and videos there are.
+    #[must_use]
+    pub fn photo_count(&self, count: usize) -> String {
+        let count = i64::try_from(count).unwrap_or(i64::MAX);
+        self.with(
+            "app.open_library.photo_count",
+            &[("count", Value::Int(count))],
+        )
+    }
+
+    /// Which of `count` photos the one at `at` is, the first being 0.
+    #[must_use]
+    pub fn position(&self, at: usize, count: usize) -> String {
+        let (position, total) = ((at + 1).to_string(), count.to_string());
+        self.with(
+            "app.culling.position",
+            &[
+                ("position", Value::Str(&position)),
+                ("total", Value::Str(&total)),
+            ],
+        )
+    }
+
+    /// What a screen reader says of a photo: what it is, the `day` it was taken as the user's region
+    /// writes it, and where it is among `count`.
+    #[must_use]
+    pub fn cell(&self, photo: &Photo, day: Option<&str>, at: usize, count: usize) -> String {
+        let kind = self.get(if photo.is_video {
+            "app.media.video"
+        } else {
+            "app.media.photo"
+        });
+        let undated = self.get("app.viewer.grid.undated");
+        let (position, total) = ((at + 1).to_string(), count.to_string());
+        self.with(
+            "app.viewer.grid.cell",
+            &[
+                ("kind", Value::Str(&kind)),
+                ("date", Value::Str(day.unwrap_or(&undated))),
+                ("position", Value::Str(&position)),
+                ("total", Value::Str(&total)),
+            ],
+        )
+    }
+
+    /// Why there is no picture of a photo.
+    #[must_use]
+    pub fn unreadable(&self, reason: &Unreadable) -> String {
+        match reason {
+            Unreadable::Video => self.get("app.viewer.unreadable.video"),
+            Unreadable::Format(format) => self.with(
+                "app.viewer.unreadable.format",
+                &[("format", Value::Str(format))],
+            ),
+            Unreadable::NotHere => self.get("app.viewer.unreadable.not_here"),
+            Unreadable::Other(detail) => self.with(
+                "app.viewer.unreadable.other",
+                &[("detail", Value::Str(detail))],
+            ),
         }
     }
 }

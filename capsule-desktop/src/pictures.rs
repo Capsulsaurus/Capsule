@@ -29,7 +29,7 @@ pub enum Size {
 }
 
 /// The long edge of a tile, which is that of the stored thumbnail.
-const TILE_EDGE: u32 = 256;
+pub const TILE_EDGE: u32 = 256;
 
 /// The long edges that a picture for the window has. Few, so that a window that is made a little
 /// larger does not read its picture again; the largest is that of the stored preview.
