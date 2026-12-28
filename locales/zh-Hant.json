@@ -9239,6 +9239,16 @@
     "origin": "machine",
     "source": "ea713ecd8537f77e"
   },
+  "app.viewer.grid.cell": {
+    "message": "{kind}，{date}，第 {position} 項，共 {total} 項",
+    "origin": "machine",
+    "source": "f60db57fb97118b0"
+  },
+  "app.viewer.grid.undated": {
+    "message": "無日期",
+    "origin": "machine",
+    "source": "a2cec8c8a4fa9a22"
+  },
   "app.viewer.info": {
     "message": "資訊",
     "origin": "machine",
@@ -9403,6 +9413,66 @@
     "message": "範例照片",
     "origin": "machine",
     "source": "14d7e17542233309"
+  },
+  "app.viewer.search.failed": {
+    "message": "搜尋失敗：{detail}",
+    "origin": "machine",
+    "source": "d046349af0803d8c"
+  },
+  "app.viewer.search.more": {
+    "message": "可能還有更多符合的項目。請嘗試較長的字詞。",
+    "origin": "machine",
+    "source": "4257c0008c3de1ba"
+  },
+  "app.viewer.sidebar": {
+    "message": "顯示或隱藏側邊欄",
+    "origin": "machine",
+    "source": "22210629d4e93878"
+  },
+  "app.viewer.unreadable.format": {
+    "message": "Capsule 無法顯示 {format} 檔案。檔案會原樣保留。",
+    "origin": "machine",
+    "source": "b721325053774636"
+  },
+  "app.viewer.unreadable.not_here": {
+    "message": "原始檔不在此裝置上。",
+    "origin": "machine",
+    "source": "14d19232e8217fb7"
+  },
+  "app.viewer.unreadable.other": {
+    "message": "無法讀取檔案：{detail}",
+    "origin": "machine",
+    "source": "48c8f7601adc6b78"
+  },
+  "app.viewer.unreadable.title": {
+    "message": "無法顯示此檔案",
+    "origin": "machine",
+    "source": "d22c7a9a673b2ea3"
+  },
+  "app.viewer.unreadable.video": {
+    "message": "Capsule 無法顯示影片。檔案會原樣保留。",
+    "origin": "machine",
+    "source": "924a8871518bc687"
+  },
+  "app.viewer.zoom_actual": {
+    "message": "實際大小",
+    "origin": "machine",
+    "source": "ef37f4e061bb04ce"
+  },
+  "app.viewer.zoom_fit": {
+    "message": "符合視窗大小",
+    "origin": "machine",
+    "source": "19707cae1f79be2d"
+  },
+  "app.viewer.zoom_in": {
+    "message": "放大",
+    "origin": "machine",
+    "source": "5a982cf9dc11b4ec"
+  },
+  "app.viewer.zoom_out": {
+    "message": "縮小",
+    "origin": "machine",
+    "source": "24649ee0c7a92fd8"
   },
   "app_name": {
     "message": "Capsule 應用程式",

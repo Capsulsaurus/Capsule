@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">कोई अपलोड प्रगति में नहीं।</string>
     <string name="app_viewer_delete">हटाएँ</string>
     <string name="app_viewer_favorite">पसंदीदा</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %4$s में से %3$s</string>
+    <string name="app_viewer_grid_undated">कोई तारीख़ नहीं</string>
     <string name="app_viewer_info">जानकारी</string>
     <string name="app_viewer_info_adjust">समायोजित करें</string>
     <string name="app_viewer_info_adjust_date_accessibility">तारीख़ और समय समायोजित करें</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">पिछली फ़ोटो</string>
     <string name="app_viewer_sample_description">क्षेत्र बनाने के लिए एक नमूना फ़ोटो</string>
     <string name="app_viewer_sample_title">नमूना फ़ोटो</string>
+    <string name="app_viewer_search_failed">खोज विफल रही: %s</string>
+    <string name="app_viewer_search_more">और भी नतीजे हो सकते हैं। कोई लंबा शब्द आज़माएँ।</string>
+    <string name="app_viewer_sidebar">साइडबार दिखाएँ या छिपाएँ</string>
+    <string name="app_viewer_unreadable_format">Capsule %s फ़ाइलें नहीं दिखा सकता। फ़ाइल जैसी है वैसी ही रखी गई है।</string>
+    <string name="app_viewer_unreadable_not_here">मूल फ़ाइल इस डिवाइस पर नहीं है।</string>
+    <string name="app_viewer_unreadable_other">फ़ाइल पढ़ी नहीं जा सकी: %s</string>
+    <string name="app_viewer_unreadable_title">यह फ़ाइल नहीं दिखाई जा सकती</string>
+    <string name="app_viewer_unreadable_video">Capsule वीडियो नहीं दिखा सकता। फ़ाइल जैसी है वैसी ही रखी गई है।</string>
+    <string name="app_viewer_zoom_actual">वास्तविक आकार</string>
+    <string name="app_viewer_zoom_fit">विंडो में फ़िट करें</string>
+    <string name="app_viewer_zoom_in">ज़ूम इन करें</string>
+    <string name="app_viewer_zoom_out">ज़ूम आउट करें</string>
     <string name="app_name">Capsule ऐप</string>
     <string name="apple_menu_close_window">विंडो बंद करें</string>
     <string name="apple_menu_culling">छँटाई</string>

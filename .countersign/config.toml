@@ -1,0 +1,23 @@
+# Code a person must have read before a release. `countersign` opens the review, and
+# `mise run check-audits` says what is waiting. Merges never wait for it.
+# How it works: https://github.com/getkono/countersign
+
+base = "origin/master"
+
+# Reported when they change, but never block: the release pull request rewrites versions in the manifests.
+# They can still change which code runs, so read these warnings before a release.
+warn = [
+  "Cargo.toml",
+  "capsule-core/Cargo.toml",
+  "rust-toolchain.toml",
+  ".cargo/**",
+]
+
+# Never signed: nobody reads a lock file line by line. A change in one can still change what ships, so
+# review the dependency graph it pins before a release.
+generated = ["Cargo.lock"]
+
+# The canonical encoding that signed and hashed data is written in.
+# Add more in dependency order, each in the pull request that brings its first audit.
+[scope.cbor]
+paths = ["capsule-core/src/cbor/**"]

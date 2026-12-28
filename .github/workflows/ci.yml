@@ -1121,6 +1121,30 @@ jobs:
         timeout-minutes: 45
         run: mise run check-swift
 
+  # Lists code in the scopes of .countersign/config.toml that changed since a person signed it. On the
+  # release pull request this must pass, so nothing ships before that person has reviewed or waived
+  # every change. Everywhere else it only reports, so it never holds a merge.
+  audits:
+    name: Human audits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # what was signed before, to compare with
+          persist-credentials: false
+      - name: Set up mise (task runner + countersign)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: github:getkono/countersign
+      - name: Check
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          case "$BRANCH" in
+            release/v*) mise run check-audits ;;
+            *) mise run check-audits --report ;;
+          esac
+
   # Single aggregated status check. Mark THIS ("CI / required") as the required
   # check in branch protection — path-filtered jobs report "skipped", which this
   # treats as a pass. Every job in `needs` is verified below, and only "success" and
@@ -1139,7 +1163,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, desktop, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
+    needs: [changes, commit-lint, rust, desktop, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy, audits]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded

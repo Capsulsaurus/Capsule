@@ -7543,6 +7543,62 @@
     "message": "Previous Photo",
     "context": "Accessibility label for the Mac viewer's back chevron. macOS has no swipe pager, so paging is arrow keys plus these two buttons."
   },
+  "app.viewer.grid.cell": {
+    "message": "{kind}, {date}, {position} of {total}",
+    "context": "What a screen reader says of one photo in the grid. {kind} is \"Photo\" or \"Video\", {date} the day it was taken, {position} its number in the list and {total} how many there are."
+  },
+  "app.viewer.grid.undated": {
+    "message": "No Date",
+    "context": "Stands where the day or the month would be, for photos that nobody knows the date of. Also a row in the list of months."
+  },
+  "app.viewer.search.failed": {
+    "message": "The search failed: {detail}",
+    "context": "Error below the search field of the photo grid. {detail} is a technical message in English."
+  },
+  "app.viewer.search.more": {
+    "message": "There may be more matches. Try a longer word.",
+    "context": "Below the search field of the photo grid, when a search for a very short word stopped before the end."
+  },
+  "app.viewer.sidebar": {
+    "message": "Show or Hide Sidebar",
+    "context": "Tooltip and accessibility label of the button (verb phrase) that shows or hides the list of albums and months beside the photo grid."
+  },
+  "app.viewer.unreadable.format": {
+    "message": "Capsule can't show {format} files. The file is kept as it is.",
+    "context": "Shown in place of a photo in a format that Capsule has no decoder for. {format} is the format's usual name, such as HEIC or CR3."
+  },
+  "app.viewer.unreadable.not_here": {
+    "message": "The original isn't on this device.",
+    "context": "Shown in place of a photo whose file is not on this computer, and nothing smaller is either."
+  },
+  "app.viewer.unreadable.other": {
+    "message": "The file couldn't be read: {detail}",
+    "context": "Shown in place of a photo whose file is damaged or can't be read. {detail} is a technical message in English."
+  },
+  "app.viewer.unreadable.title": {
+    "message": "Can't Show This File",
+    "context": "Title shown in place of a photo or video that Capsule can't show. The reason follows below."
+  },
+  "app.viewer.unreadable.video": {
+    "message": "Capsule can't show videos. The file is kept as it is.",
+    "context": "Shown in place of a video, in an app that has no video player."
+  },
+  "app.viewer.zoom_actual": {
+    "message": "Actual Size",
+    "context": "Button in the photo viewer: one pixel of the photo on each pixel of the screen (100%)."
+  },
+  "app.viewer.zoom_fit": {
+    "message": "Fit to Window",
+    "context": "Button (verb phrase) in the photo viewer: draw the whole photo as large as the window allows."
+  },
+  "app.viewer.zoom_in": {
+    "message": "Zoom In",
+    "context": "Button (verb phrase) in the photo viewer that makes the photo larger."
+  },
+  "app.viewer.zoom_out": {
+    "message": "Zoom Out",
+    "context": "Button (verb phrase) in the photo viewer that makes the photo smaller."
+  },
   "app_name": {
     "message": "Capsule App",
     "context": "Application name shown in titles and the about screen."

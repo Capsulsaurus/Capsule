@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">لا توجد عمليات رفع جارية.</string>
     <string name="app_viewer_delete">حذف</string>
     <string name="app_viewer_favorite">مفضّلة</string>
+    <string name="app_viewer_grid_cell">%1$s، %2$s، %3$s من %4$s</string>
+    <string name="app_viewer_grid_undated">بلا تاريخ</string>
     <string name="app_viewer_info">معلومات</string>
     <string name="app_viewer_info_adjust">تعديل</string>
     <string name="app_viewer_info_adjust_date_accessibility">تعديل التاريخ والوقت</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">الصورة السابقة</string>
     <string name="app_viewer_sample_description">صورة بديلة لرسم المناطق عليها</string>
     <string name="app_viewer_sample_title">صورة نموذجية</string>
+    <string name="app_viewer_search_failed">فشل البحث: %s</string>
+    <string name="app_viewer_search_more">قد توجد نتائج أخرى. جرّب كلمة أطول.</string>
+    <string name="app_viewer_sidebar">إظهار الشريط الجانبي أو إخفاؤه</string>
+    <string name="app_viewer_unreadable_format">لا يستطيع Capsule عرض ملفات %s. يبقى الملف محفوظًا كما هو.</string>
+    <string name="app_viewer_unreadable_not_here">الملف الأصلي ليس على هذا الجهاز.</string>
+    <string name="app_viewer_unreadable_other">تعذّرت قراءة الملف: %s</string>
+    <string name="app_viewer_unreadable_title">يتعذّر عرض هذا الملف</string>
+    <string name="app_viewer_unreadable_video">لا يستطيع Capsule عرض الفيديوهات. يبقى الملف محفوظًا كما هو.</string>
+    <string name="app_viewer_zoom_actual">الحجم الفعلي</string>
+    <string name="app_viewer_zoom_fit">ملاءمة النافذة</string>
+    <string name="app_viewer_zoom_in">تكبير</string>
+    <string name="app_viewer_zoom_out">تصغير</string>
     <string name="app_name">تطبيق Capsule</string>
     <string name="apple_menu_close_window">إغلاق النافذة</string>
     <string name="apple_menu_culling">الفرز</string>

@@ -60,6 +60,8 @@ zizmor = "1.33.1"
 # holds the result to the Kubernetes schemas.
 kubeconform = "0.8.0"
 kubectl = "1.37.2"
+# Signed human audits of settled code (`check-audits`); config in .countersign/. No macOS binaries yet.
+"github:getkono/countersign" = { version = "0.1.0-rc.3", os = ["linux"] }
 
 [env]
 # Curated clippy lint set, applied `--workspace` so every crate gets identical rules
@@ -948,6 +950,12 @@ run = "cargo run --locked -q -p xtask -- set-version {{arg(name='version')}}"
 [tasks.changelog]
 description = "Regenerate CHANGELOG.md from Conventional Commits"
 run = "convco changelog --unreleased {{arg(name='title', default='Unreleased')}} > CHANGELOG.md"
+
+# Which audited files changed since a person last signed them. The scopes are in
+# `.countersign/config.toml`; `countersign` with no arguments opens the review itself.
+[tasks.check-audits]
+description = "List audited code that changed since a person signed it (exit 1 when any did; `--report` always exits 0)"
+run = "countersign check"
 
 # ── Setup ────────────────────────────────────────────────────────────────────
 

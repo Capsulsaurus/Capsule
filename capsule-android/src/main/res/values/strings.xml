@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">No uploads in progress.</string>
     <string name="app_viewer_delete">Delete</string>
     <string name="app_viewer_favorite">Favorite</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %3$s of %4$s</string>
+    <string name="app_viewer_grid_undated">No Date</string>
     <string name="app_viewer_info">Info</string>
     <string name="app_viewer_info_adjust">Adjust</string>
     <string name="app_viewer_info_adjust_date_accessibility">Adjust date and time</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">Previous Photo</string>
     <string name="app_viewer_sample_description">A stand-in photo for drawing regions</string>
     <string name="app_viewer_sample_title">Sample Photo</string>
+    <string name="app_viewer_search_failed">The search failed: %s</string>
+    <string name="app_viewer_search_more">There may be more matches. Try a longer word.</string>
+    <string name="app_viewer_sidebar">Show or Hide Sidebar</string>
+    <string name="app_viewer_unreadable_format">Capsule can\'t show %s files. The file is kept as it is.</string>
+    <string name="app_viewer_unreadable_not_here">The original isn\'t on this device.</string>
+    <string name="app_viewer_unreadable_other">The file couldn\'t be read: %s</string>
+    <string name="app_viewer_unreadable_title">Can\'t Show This File</string>
+    <string name="app_viewer_unreadable_video">Capsule can\'t show videos. The file is kept as it is.</string>
+    <string name="app_viewer_zoom_actual">Actual Size</string>
+    <string name="app_viewer_zoom_fit">Fit to Window</string>
+    <string name="app_viewer_zoom_in">Zoom In</string>
+    <string name="app_viewer_zoom_out">Zoom Out</string>
     <string name="app_name">Capsule App</string>
     <string name="apple_menu_close_window">Close Window</string>
     <string name="apple_menu_culling">Culling</string>

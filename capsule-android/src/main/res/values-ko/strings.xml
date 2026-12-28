@@ -1829,6 +1829,8 @@
     <string name="app_transfer_uploads_empty">진행 중인 업로드가 없습니다.</string>
     <string name="app_viewer_delete">삭제</string>
     <string name="app_viewer_favorite">즐겨찾기</string>
+    <string name="app_viewer_grid_cell">%1$s, %2$s, %4$s개 중 %3$s번째</string>
+    <string name="app_viewer_grid_undated">날짜 없음</string>
     <string name="app_viewer_info">정보</string>
     <string name="app_viewer_info_adjust">조절</string>
     <string name="app_viewer_info_adjust_date_accessibility">날짜 및 시간 조절</string>
@@ -1862,6 +1864,18 @@
     <string name="app_viewer_previous_photo">이전 사진</string>
     <string name="app_viewer_sample_description">영역을 그리기 위한 샘플 사진</string>
     <string name="app_viewer_sample_title">샘플 사진</string>
+    <string name="app_viewer_search_failed">검색하지 못했습니다: %s</string>
+    <string name="app_viewer_search_more">일치하는 항목이 더 있을 수 있습니다. 더 긴 단어로 검색해 보세요.</string>
+    <string name="app_viewer_sidebar">사이드바 표시 또는 가리기</string>
+    <string name="app_viewer_unreadable_format">Capsule에서 %s 파일을 표시할 수 없습니다. 파일은 그대로 보관됩니다.</string>
+    <string name="app_viewer_unreadable_not_here">원본이 이 기기에 없습니다.</string>
+    <string name="app_viewer_unreadable_other">파일을 읽을 수 없습니다: %s</string>
+    <string name="app_viewer_unreadable_title">이 파일을 표시할 수 없음</string>
+    <string name="app_viewer_unreadable_video">Capsule에서 비디오를 표시할 수 없습니다. 파일은 그대로 보관됩니다.</string>
+    <string name="app_viewer_zoom_actual">실제 크기</string>
+    <string name="app_viewer_zoom_fit">윈도우에 맞추기</string>
+    <string name="app_viewer_zoom_in">확대</string>
+    <string name="app_viewer_zoom_out">축소</string>
     <string name="app_name">Capsule 앱</string>
     <string name="apple_menu_close_window">윈도우 닫기</string>
     <string name="apple_menu_culling">선별</string>

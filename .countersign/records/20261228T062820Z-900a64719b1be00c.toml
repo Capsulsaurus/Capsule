@@ -1,0 +1,9 @@
+version = 1
+kind = "audit"
+created = "2026-12-28T06:28:20.29721585Z"
+
+[[file]]
+path = "capsule-core/src/cbor/unknown.rs"
+mode = "100644"
+blob = "579679a3f33a3c3728ed4947c8f6cfc4f8f9e0de"
+sha256 = "7a7866dedd075a36a42fbe88f470140175818d284e36d2de4afbd38013ac09a2"
