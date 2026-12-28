@@ -2404,16 +2404,16 @@
     </plurals>
     <plurals name="app_link_library_left_days">
         <item quantity="zero">أكمِل الربط خلال %d يوم، وإلا سيحذف الخادم الحساب.</item>
-        <item quantity="one">أكمِل الربط خلال يوم واحد، وإلا سيحذف الخادم الحساب.</item>
-        <item quantity="two">أكمِل الربط خلال يومين، وإلا سيحذف الخادم الحساب.</item>
+        <item quantity="one">أكمِل الربط خلال %d يوم، وإلا سيحذف الخادم الحساب.</item>
+        <item quantity="two">أكمِل الربط خلال %d يوم، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="few">أكمِل الربط خلال %d أيام، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="many">أكمِل الربط خلال %d يومًا، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="other">أكمِل الربط خلال %d يوم، وإلا سيحذف الخادم الحساب.</item>
     </plurals>
     <plurals name="app_link_library_left_hours">
         <item quantity="zero">أكمِل الربط خلال %d ساعة، وإلا سيحذف الخادم الحساب.</item>
-        <item quantity="one">أكمِل الربط خلال ساعة واحدة، وإلا سيحذف الخادم الحساب.</item>
-        <item quantity="two">أكمِل الربط خلال ساعتين، وإلا سيحذف الخادم الحساب.</item>
+        <item quantity="one">أكمِل الربط خلال %d ساعة، وإلا سيحذف الخادم الحساب.</item>
+        <item quantity="two">أكمِل الربط خلال %d ساعة، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="few">أكمِل الربط خلال %d ساعات، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="many">أكمِل الربط خلال %d ساعة، وإلا سيحذف الخادم الحساب.</item>
         <item quantity="other">أكمِل الربط خلال %d ساعة، وإلا سيحذف الخادم الحساب.</item>
