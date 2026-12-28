@@ -117,3 +117,28 @@ fn a_photo_in_two_albums_is_in_the_pass_once() {
     assert_eq!(pass.total, 1);
     assert_eq!(ids(&catalogue.page(View::AlbumPass(trips), 0, 9)), [other]);
 }
+
+/// The timeline has the cover as its entry in another album. The other member is in no other view,
+/// so the pass has the stack, with the cover that a verdict on it writes too.
+#[test]
+fn a_pass_has_a_stack_whose_cover_the_timeline_has_from_another_album() {
+    let scratch = Scratch::new();
+    let (mut ws, photos) = scratch.with_photos(2);
+    let trips = Uuid::now_v7();
+    ws.create_album_with_id(trips, "Trips").unwrap();
+    let copy = ws.add_to_album(&photos[0], trips).unwrap().asset_id;
+    // The timeline keeps the entry that sorts first: here the one in no stack.
+    newest_first(&mut ws, &[copy, photos[0], photos[1]]);
+    burst(&mut ws, &photos);
+    let catalogue = Catalogue::read(&ws);
+    assert_eq!(catalogue.timeline(), [copy]);
+    let pass = catalogue.page(View::Pass, 0, 9);
+    assert_eq!(ids(&pass), [copy, photos[0], photos[1]]);
+
+    // With the other member there from that album too, no photo of the stack is missing.
+    let second = ws.add_to_album(&photos[1], trips).unwrap().asset_id;
+    newest_first(&mut ws, &[copy, second, photos[0], photos[1]]);
+    let catalogue = Catalogue::read(&ws);
+    assert_eq!(catalogue.timeline(), [copy, second]);
+    assert_eq!(ids(&catalogue.page(View::Pass, 0, 9)), [copy, second]);
+}

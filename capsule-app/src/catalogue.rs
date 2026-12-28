@@ -199,7 +199,8 @@ pub enum View {
     /// An album's photos that are not in the trash.
     Album(Uuid),
     /// What a culling pass goes through: the timeline with every member of each stack, because the
-    /// pass groups them itself ([`crate::pass::CullingPass`]).
+    /// pass groups them itself ([`crate::pass::CullingPass`]). A stack is left out when each of its
+    /// photos is in the timeline as an entry of another album.
     Pass,
     /// The same of one album.
     AlbumPass(Uuid),
@@ -272,7 +273,7 @@ impl Catalogue {
             stacks.iter().map(|stack| stack.stack_id),
         );
         index.keep_timeline(ws.one_per_photo(index.timeline().iter().copied()));
-        let pass = pass_order(&entries, &stacks, &index);
+        let pass = pass_order(ws, &entries, &stacks, &index);
         tracing::debug!(
             entries = entries.len(),
             albums = albums.len(),
@@ -445,15 +446,23 @@ fn stacks(
 /// The photos of [`View::Pass`]: the timeline's, and the other members of the stacks it shows. A
 /// stack whose primary is hidden or in the trash is in no timeline, and its other members are here
 /// all the same, because nobody would review them otherwise.
-fn pass_order(entries: &[Entry], stacks: &[StackEntry], index: &Index) -> Vec<Uuid> {
+///
+/// The timeline may have the photo of a primary as an entry of another album. The stack is then here
+/// if a photo of it is nowhere in the timeline, and whole, because a verdict writes its primary too.
+fn pass_order(
+    ws: &Workspace,
+    entries: &[Entry],
+    stacks: &[StackEntry],
+    index: &Index,
+) -> Vec<Uuid> {
     let shown: HashSet<Uuid> = index.timeline().iter().copied().collect();
     let in_view = |id: &Uuid| {
         let entry = index.asset_at(*id).map(|at| &entries[at]);
         entry.is_some_and(|entry| !entry.hidden && !entry.in_trash)
     };
-    // Left out of the timeline, because the photo of its primary is there as an entry of another
-    // album.
-    let elsewhere: HashSet<Uuid> = stacks
+    // The members in view of the stacks whose primary is in the timeline from another album, each
+    // with its stack.
+    let elsewhere: HashMap<Uuid, Uuid> = stacks
         .iter()
         .filter(|stack| {
             let mut primaries = stack
@@ -463,17 +472,29 @@ fn pass_order(entries: &[Entry], stacks: &[StackEntry], index: &Index) -> Vec<Uu
                 .peekable();
             primaries.peek().is_some() && !primaries.any(|(id, _)| shown.contains(id))
         })
-        .map(|stack| stack.stack_id)
+        .flat_map(|stack| stack.members.iter().map(|(id, _)| (*id, stack.stack_id)))
+        .filter(|(id, _)| in_view(id))
+        .collect();
+    // The timeline comes first, so a member that is kept is a photo that the timeline does not have.
+    let candidates = index.timeline().iter().chain(elsewhere.keys()).copied();
+    let whole: HashSet<Uuid> = ws
+        .one_per_photo(candidates)
+        .into_iter()
+        .filter(|id| !shown.contains(id))
+        .filter_map(|id| elsewhere.get(&id).copied())
         .collect();
     entries
         .iter()
-        .filter(|entry| !entry.hidden && !entry.in_trash)
-        .filter(|entry| match entry.stack {
-            Some(place) => {
-                shown.contains(&entry.asset_id)
-                    || (place.role != StackRole::Primary && !elsewhere.contains(&place.stack_id))
-            }
-            None => shown.contains(&entry.asset_id),
+        .filter(|entry| in_view(&entry.asset_id))
+        .filter(|entry| {
+            shown.contains(&entry.asset_id)
+                || entry.stack.is_some_and(|place| {
+                    if elsewhere.contains_key(&entry.asset_id) {
+                        whole.contains(&place.stack_id)
+                    } else {
+                        place.role != StackRole::Primary
+                    }
+                })
         })
         .map(|entry| entry.asset_id)
         .collect()
