@@ -59,6 +59,8 @@
 //! - `cache_budget_set_and_reset_is_a_usage_error` — the parser's exit status 2.
 //! - `cache_sweep_json_on_an_empty_library_evicts_nothing` — exit 0, one JSON document: the plan
 //!   and an empty eviction list.
+//! - `library_previews_json_reports_what_was_made` — exit 8, one JSON document: the counts of a run
+//!   and the photo that does not decode, with the reason.
 //! - `cache_sweep_json_without_a_library_is_a_usage_error` — the parser's exit status 2.
 //! - `cache_fetch_json_with_every_original_present_asks_nothing` — exit 0 without a session, one
 //!   JSON document: nothing fetched and an empty list.
@@ -2476,6 +2478,24 @@ fn library_check_json_reports_repairs_and_lists_the_quarantine() {
         verb("check", &["--content", "--repair"])
     );
     insta::assert_snapshot!("library_quarantine", verb("quarantine", &[]));
+}
+
+/// Every count of a run, and a photo that could not be done by its reason, which exits 8.
+#[test]
+fn library_previews_json_reports_what_was_made() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    insta::assert_snapshot!(redact_asset_ids(&run(
+        &scratch,
+        &[
+            "library",
+            "previews",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    )));
 }
 
 #[test]

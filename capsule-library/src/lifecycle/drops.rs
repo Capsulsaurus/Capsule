@@ -543,7 +543,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             Some(format) if format.needs_platform_decoder() => {
                 DecodedStill::left_undecoded(&source, format)
             }
-            _ => decode_still(&source, file_id),
+            _ => decode_still(&source),
         };
         let PreparedStill {
             format,
@@ -552,6 +552,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
+            preview_to_make: _,
         } = self
             .prepare_still(decoded, file_id, album_id, capture_utc, &amk, &canonical)
             .map_err(|e| {

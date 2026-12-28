@@ -18,6 +18,7 @@
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -37,7 +38,10 @@ use crate::import::planner::{
 };
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
 use crate::import::record::{RunRecorder, RunState};
-use crate::lifecycle::{LifecycleError, SidecarEnrichment, SignedImportOptions, Workspace};
+use crate::lifecycle::ahead::{Allowance, Limits, Results, ahead};
+use crate::lifecycle::{
+    LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
+};
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -102,6 +106,7 @@ pub fn execute_with_source_metadata(
         on_event,
         cancel,
         IMPORT_BATCH_SIZE,
+        Limits::default(),
         &mut (),
     )
 }
@@ -151,6 +156,7 @@ pub fn execute_beside(
         on_event,
         cancel,
         IMPORT_BATCH_SIZE,
+        Limits::default(),
         interlude,
     )
 }
@@ -178,6 +184,7 @@ pub(crate) fn execute_batched(
     on_event: impl Fn(ImportProgressEvent),
     cancel: &CancellationToken,
     batch_size: usize,
+    limits: Limits,
     interlude: &mut dyn Interlude,
 ) -> Result<ImportExecutionSummary, ExecError> {
     // The library knows the owner's albums (rules 2 and 3), so bind them here and run the *same* resolution the planner ran — one policy, never two. The plan's
@@ -221,79 +228,100 @@ pub(crate) fn execute_batched(
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
-    // The next candidate. A batch ends early when the interlude has something to do.
-    let mut next = 0;
-    while next < plan.actions.len() {
-        if interlude.waiting() {
-            tracing::debug!(next, "import: the workspace is lent out between candidates");
-            interlude.serve(workspace);
-        }
-        if cancel.is_cancelled() {
-            completed = false;
-            break;
-        }
-        let first = next;
-        let batch = &plan.actions[first..plan.actions.len().min(first + batch_size)];
-        tracing::debug!(
-            first_candidate = first,
-            candidates = batch.len(),
-            "import: catalog batch starting"
-        );
-        let cancelled = in_catalog_batch(workspace, |workspace| {
-            for (offset, (candidate, decision)) in batch.iter().enumerate() {
-                if cancel.is_cancelled() {
-                    return Ok(true);
-                }
-                let i = first + offset;
-                if offset > 0 && interlude.waiting() {
-                    return Ok(false);
-                }
-
-                let primary_path = candidate.primary_path().clone();
-                on_event(ImportProgressEvent::CandidateStarted {
-                    index: i as u64,
-                    total,
-                    primary_path,
-                });
-
-                let settled = decision.settled_outcomes(candidate);
-                for (path, outcome) in &settled {
-                    record.skipped(path, plan.seen(path), outcome);
-                }
-                let outcomes = if decision.imports() || decision.awaits_earlier_file() {
-                    let run = Run {
-                        plan,
-                        config,
-                        destinations: &mut destinations,
-                        copies: &mut copies,
-                        record: &mut record,
-                    };
-                    let outcomes = execute_candidate(candidate, decision, workspace, run, settled)?;
-                    // One that turned out to be only copies carried nothing into the library.
-                    let imported = outcomes
-                        .iter()
-                        .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
-                    enriched_candidates +=
-                        u64::from(imported && copies.folded(candidate.primary_path()).is_some());
-                    outcomes
-                } else {
-                    settled
-                };
-
-                on_event(ImportProgressEvent::CandidateCompleted {
-                    index: i as u64,
-                    outcomes: outcomes.clone(),
-                });
-                summary.outcomes.extend(outcomes);
-                next = i + 1;
+    // Every file is read, decoded and given its thumbnail ahead of its turn, on all cores. This
+    // thread commits them one after the other, in the order of the plan.
+    let files = files_to_read(plan);
+    let observer = workspace.shared_observer();
+    let read = |path: &&Path, allowance: &dyn Allowance| {
+        ReadSource::read_ahead(path, Previews::Later, observer.as_deref(), allowance)
+    };
+    ahead(&files, limits, read, |results| -> Result<(), ExecError> {
+        let mut sources = Sources {
+            turns: files
+                .iter()
+                .zip(0..)
+                .map(|(path, at)| (*path, at))
+                .collect(),
+            results,
+        };
+        // The next candidate. A batch ends early when the interlude has something to do.
+        let mut next = 0;
+        while next < plan.actions.len() {
+            if interlude.waiting() {
+                tracing::debug!(next, "import: the workspace is lent out between candidates");
+                interlude.serve(workspace);
             }
-            Ok(false)
-        })?;
-        if cancelled {
-            completed = false;
-            break;
+            if cancel.is_cancelled() {
+                completed = false;
+                break;
+            }
+            let first = next;
+            let batch = &plan.actions[first..plan.actions.len().min(first + batch_size)];
+            tracing::debug!(
+                first_candidate = first,
+                candidates = batch.len(),
+                "import: catalog batch starting"
+            );
+            let cancelled = in_catalog_batch(workspace, |workspace| {
+                for (offset, (candidate, decision)) in batch.iter().enumerate() {
+                    if cancel.is_cancelled() {
+                        return Ok(true);
+                    }
+                    let i = first + offset;
+                    if offset > 0 && interlude.waiting() {
+                        return Ok(false);
+                    }
+
+                    let primary_path = candidate.primary_path().clone();
+                    on_event(ImportProgressEvent::CandidateStarted {
+                        index: i as u64,
+                        total,
+                        primary_path,
+                    });
+
+                    let settled = decision.settled_outcomes(candidate);
+                    for (path, outcome) in &settled {
+                        record.skipped(path, plan.seen(path), outcome);
+                    }
+                    let outcomes = if decision.imports() || decision.awaits_earlier_file() {
+                        let run = Run {
+                            plan,
+                            config,
+                            destinations: &mut destinations,
+                            copies: &mut copies,
+                            record: &mut record,
+                            sources: &mut sources,
+                        };
+                        let outcomes =
+                            execute_candidate(candidate, decision, workspace, run, settled)?;
+                        // One that turned out to be only copies carried nothing into the library.
+                        let imported = outcomes
+                            .iter()
+                            .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
+                        enriched_candidates += u64::from(
+                            imported && copies.folded(candidate.primary_path()).is_some(),
+                        );
+                        outcomes
+                    } else {
+                        settled
+                    };
+
+                    on_event(ImportProgressEvent::CandidateCompleted {
+                        index: i as u64,
+                        outcomes: outcomes.clone(),
+                    });
+                    summary.outcomes.extend(outcomes);
+                    next = i + 1;
+                }
+                Ok(false)
+            })?;
+            if cancelled {
+                completed = false;
+                break;
+            }
         }
-    }
+        Ok(())
+    })?;
 
     record.end(if completed {
         RunState::Completed
@@ -474,12 +502,40 @@ impl<'a> RunCopies<'a> {
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
 /// What one candidate's execution needs of the run it is in.
-struct Run<'r, 'p> {
+struct Run<'r, 'p, 's> {
     plan: &'p ImportActionPlan,
     config: &'r ImportConfig,
     destinations: &'r mut Destinations<'p>,
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
+    sources: &'r mut Sources<'p, 's>,
+}
+
+/// The files of a run that are read ahead of their turn.
+struct Sources<'p, 's> {
+    /// Which of the results each file is.
+    turns: HashMap<&'p Path, usize>,
+    results: Results<'s, Option<io::Result<ReadSource>>>,
+}
+
+impl Sources<'_, '_> {
+    /// The file at `path`, if it was read ahead. Waits until it is.
+    fn take(&mut self, path: &Path) -> Option<io::Result<ReadSource>> {
+        self.results.take(*self.turns.get(path)?).flatten()
+    }
+}
+
+/// The files `plan` imports, in its order. A copy of an earlier file is not among them, because it is
+/// read only if that file cannot be imported.
+fn files_to_read(plan: &ImportActionPlan) -> Vec<&Path> {
+    plan.actions
+        .iter()
+        .filter(|(_, decision)| decision.imports())
+        .flat_map(|(candidate, decision)| {
+            let paths = candidate.members.iter().map(|(path, _)| path.as_path());
+            paths.filter(|path| decision.holder(path).is_none())
+        })
+        .collect()
 }
 
 /// Import every member of `candidate` that is not held through the signed path, then persist its
@@ -489,7 +545,7 @@ fn execute_candidate(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     workspace: &mut Workspace,
-    run: Run<'_, '_>,
+    run: Run<'_, '_, '_>,
     settled: Vec<(PathBuf, ImportOutcome)>,
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
     let Run {
@@ -498,6 +554,7 @@ fn execute_candidate(
         destinations,
         copies,
         record,
+        sources,
     } = run;
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
@@ -535,6 +592,7 @@ fn execute_candidate(
             enrichment,
             cull: config.cull,
             new_album,
+            previews: Previews::Later,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -548,7 +606,8 @@ fn execute_candidate(
             continue;
         }
 
-        match workspace.import_asset_as(asset_id, album_id, path, &opts) {
+        let read = sources.take(path);
+        match workspace.import_read_asset(asset_id, album_id, path, &opts, read) {
             Ok(receipt) => {
                 record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
                 copies.imported(decision, path, receipt.asset_id);
@@ -559,6 +618,7 @@ fn execute_candidate(
                         asset_id: receipt.asset_id,
                         derivatives: receipt.derivatives,
                         deferred_formats: receipt.deferred_formats,
+                        preview_to_make: receipt.preview_to_make,
                         left_out: receipt.left_out,
                     },
                 ));

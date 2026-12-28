@@ -415,6 +415,68 @@ pub(super) fn generate_with(
     ctx: &DerivativeContext<'_>,
     encode: impl Fn(&RgbaImage, DerivativeFormat, DerivativeTier) -> Result<Vec<u8>, MediaError>,
 ) -> Result<StillDerivatives, MediaError> {
+    sign_still_derivatives(encode_with(decoded, &still_variants(tiers), encode)?, ctx)
+}
+
+/// One variant of a still: a tier in a format.
+pub type StillVariant = (DerivativeTier, DerivativeFormat);
+
+/// Every variant the tier table commits `tiers` to, in the order they are made.
+#[must_use]
+pub fn still_variants(tiers: &[DerivativeTier]) -> Vec<StillVariant> {
+    tiers
+        .iter()
+        .flat_map(|tier| DerivativeFormat::STILL_DELIVERY_ORDER.map(|format| (*tier, format)))
+        .collect()
+}
+
+/// The encoded variants of one still, not yet sealed or signed: the part of
+/// [`generate_still_derivatives`] that needs no key, and nearly all of its time. It can be made on
+/// any thread, and [`sign_still_derivatives`] does the rest where the keys are.
+#[derive(Debug, Clone, Default)]
+pub struct EncodedStill {
+    /// Each variant with its bytes, in order. [`DerivativeFormat::Original`] has none.
+    encoded: Vec<(DerivativeTier, DerivativeFormat, Vec<u8>)>,
+    /// As [`StillDerivatives::deferred`].
+    deferred: Vec<StillVariant>,
+}
+
+impl EncodedStill {
+    /// Whether nothing was made.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.encoded.is_empty()
+    }
+
+    /// The bytes of `tier` in `format`, if they were made.
+    #[must_use]
+    pub fn bytes(&self, tier: DerivativeTier, format: DerivativeFormat) -> Option<&[u8]> {
+        self.encoded
+            .iter()
+            .find(|(t, f, _)| (*t, *f) == (tier, format))
+            .map(|(_, _, bytes)| &bytes[..])
+    }
+}
+
+/// Encode the `wanted` variants of `decoded`, as [`generate_still_derivatives`] describes. A tier
+/// that the source is within gives the one `original` marker, whichever formats of it are wanted.
+///
+/// # Errors
+/// [`MediaError::ZeroDimension`], and [`MediaError::Encode`] or [`MediaError::DecoderPanic`] where
+/// every variant attempted failed.
+#[tracing::instrument(level = "debug", skip_all, fields(wanted = wanted.len()))]
+pub fn encode_still_derivatives(
+    decoded: &DecodedImage,
+    wanted: &[StillVariant],
+) -> Result<EncodedStill, MediaError> {
+    encode_with(decoded, wanted, encode)
+}
+
+fn encode_with(
+    decoded: &DecodedImage,
+    wanted: &[StillVariant],
+    encode: impl Fn(&RgbaImage, DerivativeFormat, DerivativeTier) -> Result<Vec<u8>, MediaError>,
+) -> Result<EncodedStill, MediaError> {
     if decoded.width() == 0 || decoded.height() == 0 {
         return Err(MediaError::ZeroDimension {
             width: decoded.width(),
@@ -422,38 +484,24 @@ pub(super) fn generate_with(
         });
     }
 
-    let mut out = StillDerivatives::default();
+    let mut out = EncodedStill::default();
     // The first per-pair encode failure, reported only if no derivative was produced at all.
     let mut first_failure: Option<MediaError> = None;
     let source_long_edge = decoded.width().max(decoded.height());
 
-    for &tier in tiers {
-        // Each tier records a distinct role, so its manifests form their own chain — continued
-        // from wherever that role left off, not restarted.
-        let mut prior: Option<Hash32> = ctx.prior_heads.get(&tier.role()).copied();
-
+    for of_tier in wanted.chunk_by(|a, b| a.0 == b.0) {
+        let tier = of_tier[0].0;
         if let Some(cap) = tier.max_long_edge()
             && source_long_edge <= cap
         {
             tracing::debug!(
-                asset_id = %ctx.source_asset_id,
                 %tier,
                 source_long_edge,
                 cap,
-                "media: source is within the tier cap; signing the `original` sentinel"
+                "media: source is within the tier cap; the `original` sentinel stands for it"
             );
-            // A reference to the original blob: no bytes of its own, and **nothing encrypted**
-            // — it commits to the original's own ciphertext address and nonce prefix, and the
-            // receiver resolves it against the blob it already holds. See
-            // `DerivativeFormat::Original`.
-            out.generated.push(sign_derivative(
-                ctx,
-                tier,
-                DerivativeFormat::Original,
-                Vec::new(),
-                ctx.original,
-                &mut prior,
-            )?);
+            out.encoded
+                .push((tier, DerivativeFormat::Original, Vec::new()));
             continue;
         }
 
@@ -461,10 +509,9 @@ pub(super) fn generate_with(
             Some(cap) => downscale_rgba8(&decoded.image, cap),
             None => decoded.image.clone(),
         };
-        for format in DerivativeFormat::STILL_DELIVERY_ORDER {
+        for &(_, format) in of_tier {
             if !format.is_encodable() {
                 tracing::warn!(
-                    asset_id = %ctx.source_asset_id,
                     %tier,
                     %format,
                     "media: no encoder for this (tier, format) in this build; the tier still \
@@ -474,20 +521,19 @@ pub(super) fn generate_with(
                 continue;
             }
             // Guarded: the encoders here are a pre-1.0 Rust crate or a C/C++ library behind
-            // a pre-1.0 binding, and a panic inside one must not abort an import that may hold the only copy of a file. The
-            // stage name makes a caught unwind attributable to the encoder rather than to the
-            // decoder that ran before it.
+            // a pre-1.0 binding, and a panic inside one must not abort an import that may hold the
+            // only copy of a file. The stage name makes a caught unwind attributable to the encoder
+            // rather than to the decoder that ran before it.
             //
             // A refusal here is **this pair's** failure, not the asset's: one encoder can refuse a
             // frame that the other takes. The pair is recorded as a deferral — backfillable like
             // any other — and the tier's remaining formats still run. Only a call that produced
             // nothing at all reports the failure, below, so an asset with no renderable derivative
             // is still counted as one somebody should look at.
-            let bytes = match super::decode::guarded("encode", || encode(&work, format, tier)) {
-                Ok(bytes) => bytes,
+            match super::decode::guarded("encode", || encode(&work, format, tier)) {
+                Ok(bytes) => out.encoded.push((tier, format, bytes)),
                 Err(error) => {
                     tracing::warn!(
-                        asset_id = %ctx.source_asset_id,
                         %tier,
                         %format,
                         width = work.width,
@@ -498,29 +544,58 @@ pub(super) fn generate_with(
                     );
                     out.deferred.push((tier, format));
                     first_failure.get_or_insert(error);
-                    continue;
                 }
-            };
-            // Encrypt before signing: the manifest's content address is the ciphertext's, so
-            // the ciphertext has to exist first. A fresh prefix per derivative, so two
-            // derivatives of one asset never share a key even for identical plaintext.
-            let sealed = ctx.sealer.seal(&bytes)?;
-            out.generated.push(sign_derivative(
-                ctx, tier, format, bytes, sealed, &mut prior,
-            )?);
+            }
         }
     }
 
     // Every pair that was attempted failed, so nothing renderable exists: that is the asset's
     // failure, and the caller degrades it to `DecodeFailed` as before.
-    if out.generated.is_empty()
+    if out.encoded.is_empty()
         && let Some(error) = first_failure
     {
         return Err(error);
     }
+    Ok(out)
+}
 
+/// Encrypt and sign what [`encode_still_derivatives`] made, in its order, as
+/// [`generate_still_derivatives`] describes.
+///
+/// # Errors
+/// What [`DerivativeContext::sealer`] returns, and [`MediaError::Sign`] where a signer refused.
+#[tracing::instrument(level = "debug", skip_all, fields(asset_id = %ctx.source_asset_id))]
+pub fn sign_still_derivatives(
+    still: EncodedStill,
+    ctx: &DerivativeContext<'_>,
+) -> Result<StillDerivatives, MediaError> {
+    let mut out = StillDerivatives {
+        generated: Vec::with_capacity(still.encoded.len()),
+        deferred: still.deferred,
+    };
+    // Each tier records a distinct role, so its manifests form their own chain — continued from
+    // wherever that role left off, not restarted.
+    let mut heads = ctx.prior_heads.clone();
+    for (tier, format, bytes) in still.encoded {
+        let sealed = if format == DerivativeFormat::Original {
+            // A reference to the original blob: no bytes of its own, and **nothing encrypted**
+            // — it commits to the original's own ciphertext address and nonce prefix, and the
+            // receiver resolves it against the blob it already holds. See
+            // `DerivativeFormat::Original`.
+            ctx.original
+        } else {
+            // Encrypt before signing: the manifest's content address is the ciphertext's, so
+            // the ciphertext has to exist first. A fresh prefix per derivative, so two
+            // derivatives of one asset never share a key even for identical plaintext.
+            ctx.sealer.seal(&bytes)?
+        };
+        let mut prior = heads.get(&tier.role()).copied();
+        out.generated.push(sign_derivative(
+            ctx, tier, format, bytes, sealed, &mut prior,
+        )?);
+        heads.extend(prior.map(|head| (tier.role(), head)));
+    }
     tracing::debug!(
-        asset_id = %ctx.source_asset_id,
         generated = out.generated.len(),
         deferred = out.deferred.len(),
         "media: still derivatives generated"

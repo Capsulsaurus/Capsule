@@ -21,6 +21,7 @@ use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope,
 };
 use capsule_cli::session::SessionStore;
+use capsule_e2e::fixtures::synthetic_jpeg_sized;
 use capsule_e2e::{Device, Server};
 use capsule_library::import::{
     CancellationToken, ImportConfig, ImportOutcome, execute, plan, scan_paths,
@@ -225,6 +226,61 @@ async fn e2e_case_17_every_original_round_trips_whatever_the_codecs_support() {
             written.len()
         );
     }
+}
+
+/// A photo that was uploaded without its derivatives, as a build without its codec leaves one, gains
+/// them later: the next push sends them for the asset the server has, and custody covers them.
+#[tokio::test]
+async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
+    let server = Server::boot().await;
+    let mut device = Device::register(&server, "later-derivatives").await;
+    let asset_id = device.import_file("photo.jpg", &synthetic_jpeg_sized(3200, 48));
+    let original = device
+        .workspace
+        .original_path(&asset_id)
+        .expect("its original");
+    std::fs::remove_dir_all(original.with_file_name("derivatives")).expect("it has none");
+
+    let signed_in = device.login_again(&server).await;
+    let home = tempfile::tempdir().expect("a temp CLI home");
+    let store = SessionStore::new(home.path().join("session.json"));
+    store
+        .save(&signed_in.export().await.expect("a live session exports"))
+        .expect("the session persists");
+    let remote = RemoteConfig {
+        auth_endpoint: server.auth_base(),
+        sync_endpoint: server.base_url().to_owned(),
+        upload_endpoint: server.upload_base(),
+        albums_endpoint: server.albums_base(),
+    };
+    let first = remote::push(
+        &remote,
+        &store,
+        &mut device.workspace,
+        PushOptions::default(),
+    )
+    .await
+    .expect("the first push runs");
+    assert_eq!(first.verified_assets, 1, "{first:#?}");
+
+    let made = device
+        .workspace
+        .make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .expect("the run ends");
+    assert_eq!((made.thumbnails, made.previews), (1, 1), "{made:?}");
+    let second = remote::push(
+        &remote,
+        &store,
+        &mut device.workspace,
+        PushOptions::default(),
+    )
+    .await
+    .expect("the second push runs");
+    assert_eq!(second.verified_assets, 1, "{second:#?}");
+    assert!(
+        second.receipts > first.receipts,
+        "the server holds the derivatives too: {second:#?}"
+    );
 }
 
 /// The original types the client declares by name must stay inside the server's default closed

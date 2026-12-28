@@ -1,0 +1,179 @@
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use super::*;
+
+const PLENTY: Limits = Limits {
+    threads: 4,
+    memory: u64::MAX,
+};
+
+/// What a job asked of its [`Allowance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Take(u64),
+    GiveBack(u64),
+}
+
+/// An [`Allowance`] that writes down what is asked of it, and refuses from a given share on.
+#[derive(Default)]
+pub(crate) struct Recorded {
+    asked: RefCell<Vec<Asked>>,
+    granted: Option<usize>,
+}
+
+impl Recorded {
+    /// One that is over after `granted` shares.
+    pub(crate) fn granting(granted: usize) -> Self {
+        Self {
+            granted: Some(granted),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn asked(&self) -> Vec<Asked> {
+        self.asked.borrow().clone()
+    }
+}
+
+impl Allowance for Recorded {
+    fn take(&self, bytes: u64) -> bool {
+        let mut asked = self.asked.borrow_mut();
+        let taken = asked.iter().filter(|a| matches!(a, Asked::Take(_))).count();
+        asked.push(Asked::Take(bytes));
+        self.granted.is_none_or(|granted| taken < granted)
+    }
+
+    fn give_back(&self, bytes: u64) {
+        self.asked.borrow_mut().push(Asked::GiveBack(bytes));
+    }
+}
+
+#[test]
+fn results_come_in_the_order_of_the_jobs() {
+    let jobs: Vec<u64> = (0..50).collect();
+    let others = AtomicUsize::new(0);
+    // The first job ends after three others, so an unordered queue would give those first.
+    let work = |job: &u64, _: &dyn Allowance| {
+        while *job == 0 && others.load(Ordering::SeqCst) < 3 {
+            thread::yield_now();
+        }
+        others.fetch_add(1, Ordering::SeqCst);
+        job * 2
+    };
+    let taken: Vec<_> = ahead(&jobs, PLENTY, work, |mut results| {
+        (0..jobs.len()).map(|job| results.take(job)).collect()
+    });
+    let expected: Vec<_> = jobs.iter().map(|job| Some(job * 2)).collect();
+    assert_eq!(taken, expected);
+}
+
+/// The allowance holds for everything but the job in turn, which needs none of it to go on. Each job
+/// here needs most of the allowance, and keeps half of that until its result is taken.
+#[test]
+fn memory_stays_within_the_allowance_and_one_job_more() {
+    let (in_use, most) = (AtomicU64::new(0), AtomicU64::new(0));
+    let limits = Limits {
+        threads: 8,
+        memory: 100,
+    };
+    let jobs = [80_u64; 40];
+    ahead(
+        &jobs,
+        limits,
+        |bytes, allowance| {
+            assert!(allowance.take(*bytes), "the run goes on to the last job");
+            most.fetch_max(
+                in_use.fetch_add(*bytes, Ordering::SeqCst) + bytes,
+                Ordering::SeqCst,
+            );
+            thread::yield_now();
+            in_use.fetch_sub(bytes / 2, Ordering::SeqCst);
+            allowance.give_back(bytes / 2);
+        },
+        |mut results| {
+            for (job, bytes) in jobs.iter().enumerate() {
+                assert_eq!(results.take(job), Some(()));
+                in_use.fetch_sub(bytes / 2, Ordering::SeqCst);
+            }
+        },
+    );
+    // A taken result is subtracted here a moment after its share is given back: one more half.
+    let most = most.load(Ordering::SeqCst);
+    assert!(most <= 100 + 80 + 40, "{most} in use at once");
+}
+
+#[test]
+fn only_a_window_of_jobs_is_begun() {
+    let begun = AtomicUsize::new(0);
+    let limits = Limits {
+        threads: 2,
+        memory: u64::MAX,
+    };
+    ahead(
+        &[(); 100],
+        limits,
+        |(), _| {
+            begun.fetch_add(1, Ordering::SeqCst);
+        },
+        |mut results| {
+            results.take(0);
+            // The one in turn and the three after it.
+            while begun.load(Ordering::SeqCst) < 5 {
+                thread::yield_now();
+            }
+        },
+    );
+    let begun = begun.load(Ordering::SeqCst);
+    assert_eq!(begun, 5, "with two threads and one result used");
+}
+
+/// A job nobody asks for gives its share back, and a panic costs its own job alone.
+#[test]
+fn a_job_passed_over_or_panicking_stops_no_other() {
+    let jobs: Vec<usize> = (0..20).collect();
+    let limits = Limits {
+        threads: 3,
+        memory: 10,
+    };
+    let taken: Vec<_> = ahead(
+        &jobs,
+        limits,
+        |job, allowance| {
+            assert!(allowance.take(10));
+            assert_ne!(*job, 4, "a job that panics");
+            *job
+        },
+        |mut results| {
+            let taken = [3, 4, 5, 12, 6, 19, 20].map(|job| results.take(job));
+            taken.to_vec()
+        },
+    );
+    assert_eq!(
+        taken,
+        [Some(3), None, Some(5), Some(12), None, Some(19), None]
+    );
+}
+
+#[test]
+fn a_run_that_is_left_early_ends() {
+    let limits = Limits {
+        threads: 4,
+        memory: 1,
+    };
+    ahead(
+        &[(); 50],
+        limits,
+        // All but the one in turn wait for memory that never comes free.
+        |(), allowance| allowance.take(1),
+        |mut results| assert_eq!(results.take(0), Some(true)),
+    );
+    ahead(
+        &[(); 0],
+        limits,
+        |(), _| (),
+        |mut results| {
+            assert_eq!(results.take(0), None);
+        },
+    );
+}

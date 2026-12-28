@@ -78,6 +78,9 @@ pub struct FileImportOutcome {
     pub asset_id: Option<String>,
     /// For an imported file, whether its derivatives exist yet.
     pub derivatives: Option<DerivativeReport>,
+    /// For an imported file, whether it has a thumbnail and waits for `capsule library previews`
+    /// to make its preview.
+    pub preview_to_make: bool,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
     /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
@@ -113,6 +116,8 @@ pub struct ImportReport {
     pub links_not_followed: usize,
     /// Imported files whose derivatives are deferred until a build has their codec.
     pub derivatives_deferred: usize,
+    /// Imported files with a thumbnail whose preview `capsule library previews` makes.
+    pub previews_to_make: usize,
     /// Imported files in a decodable format whose bytes did not decode.
     pub derivatives_decode_failed: usize,
     /// `(tier, format)` variants across the run this build cannot encode.
@@ -159,6 +164,7 @@ impl ImportReport {
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
+            previews_to_make: summary.previews_to_make(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
@@ -215,6 +221,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         status: FileImportStatus::Skipped,
         asset_id: None,
         derivatives: None,
+        preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
         error: None,
@@ -224,11 +231,13 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             asset_id,
             derivatives,
             deferred_formats,
+            preview_to_make,
             left_out,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
             line.derivatives = Some((*derivatives).into());
+            line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
             line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
@@ -307,6 +316,12 @@ pub fn summary_line(report: &ImportReport) -> String {
         parts.push(format!(
             "{} without previews until a build has their codec.",
             report.derivatives_deferred
+        ));
+    }
+    if report.previews_to_make > 0 {
+        parts.push(format!(
+            "{} with a thumbnail and no preview yet; 'capsule library previews' makes them.",
+            report.previews_to_make
         ));
     }
     if report.derivatives_decode_failed > 0 {

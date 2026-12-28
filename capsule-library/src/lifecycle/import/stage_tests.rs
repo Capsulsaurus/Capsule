@@ -93,11 +93,9 @@ fn a_thumbnail_shows_before_the_original_is_committed_and_goes_with_the_commit()
     );
     let seen = recorder.seen.lock().unwrap();
     assert!(seen.iter().all(|(e, ..)| e.asset_id == asset));
-    assert!(
-        seen.iter()
-            .map(|(e, ..)| e.at_us)
-            .eq((0..6).map(|t| t * 1000))
-    );
+    // The first two are one moment: the file is waited for no longer, and its work begins.
+    let times: Vec<u64> = seen.iter().map(|(e, ..)| e.at_us).collect();
+    assert_eq!(times, [0, 0, 1000, 2000, 3000, 4000]);
     let (_, provisional, original) = seen[2];
     assert!(
         provisional && !original,

@@ -24,11 +24,13 @@ status: 8
       "error": "failed to hash [SCRATCH]/not-there: No such file or directory (os error 2)",
       "not_taken": [],
       "path": "[SCRATCH]/not-there",
+      "preview_to_make": false,
       "status": "failed"
     }
   ],
   "planned": 0,
   "planned_bytes": 0,
+  "previews_to_make": 0,
   "schema": 1,
   "sidecars_without_pair": 0,
   "text_not_taken": 0,

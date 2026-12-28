@@ -36,7 +36,7 @@ use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{RunRecorder, RunState};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
-use crate::lifecycle::{SignedImportOptions, StreamedImport, Workspace};
+use crate::lifecycle::{Previews, SignedImportOptions, StreamedImport, Workspace};
 
 // ── The injected network seam ─────────────────────────────────────────────────
 
@@ -539,6 +539,8 @@ where
                 enrichment,
                 cull: config.cull,
                 new_album,
+                // The original leaves this device once it is uploaded, so there is no later.
+                previews: Previews::Now,
             },
         ) {
             Ok(i) => i,

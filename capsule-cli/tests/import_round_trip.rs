@@ -637,6 +637,109 @@ fn a_stage_log_times_each_stage_and_names_no_file() {
     assert_eq!(std::fs::read_to_string(&log).expect("the log"), text);
 }
 
+/// The media files of `library`'s derivatives by tier, and how many manifests bundle them.
+fn derivative_tiers(library: &Path) -> (usize, usize, usize) {
+    let files = files_of(library);
+    let having = |part: &str| {
+        let name = |p: &&PathBuf| p.to_string_lossy().contains(part);
+        files.iter().filter(name).count()
+    };
+    (
+        having(".thumbnail."),
+        having(".preview."),
+        having(".derivatives.cbor"),
+    )
+}
+
+/// An import makes the thumbnail and says that the preview is still to make; the command makes it.
+/// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
+/// do changes no file.
+#[test]
+fn the_previews_command_makes_what_an_import_left() {
+    let fx = fixture();
+    // Larger than a preview. A PPM is the one format that needs no encoder to write.
+    let pixels = (0..3200 * 48).flat_map(|n: u32| [(n % 251) as u8, (n / 3200 * 5) as u8, 90]);
+    let photo: Vec<u8> = b"P6\n3200 48\n255\n"
+        .iter()
+        .copied()
+        .chain(pixels)
+        .collect();
+    std::fs::remove_file(fx.source.join("photo.jpg")).expect("clear the source");
+    std::fs::write(fx.source.join("photo.ppm"), photo).expect("write the photo");
+    let report: serde_json::Value = serde_json::from_str(&fx.run(
+        &[
+            "import",
+            path(&fx.source),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    ))
+    .expect("the import report");
+    assert_eq!(count(&report, "previews_to_make"), 1);
+    assert_eq!(report["outcomes"][0]["preview_to_make"], true);
+    let (thumbnails, previews, bundles) = derivative_tiers(&fx.library);
+    assert!(thumbnails > 0 && previews == 0 && bundles == 1);
+
+    let make = || -> serde_json::Value {
+        let args = [
+            "library",
+            "previews",
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+    let made = make();
+    assert_eq!(
+        (count(&made, "thumbnails"), count(&made, "previews")),
+        (0, 1)
+    );
+    assert_eq!(derivative_tiers(&fx.library), (thumbnails, thumbnails, 1));
+
+    let (bucket, asset_id) = sole_asset_on_disk(&fx.library);
+    let derivatives = bucket.join("derivatives");
+    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    let made = make();
+    assert_eq!(
+        (count(&made, "thumbnails"), count(&made, "previews")),
+        (1, 1)
+    );
+    assert_eq!(derivative_tiers(&fx.library), (thumbnails, thumbnails, 1));
+
+    let before = files_of(&fx.library);
+    let nothing = make();
+    assert_eq!(
+        (count(&nothing, "made"), count(&nothing, "complete")),
+        (0, 1)
+    );
+    assert_eq!(files_of(&fx.library), before);
+
+    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    let original = bucket.join(format!("{}.ppm", asset_id.simple()));
+    std::fs::write(&original, b"not what was imported").expect("damage the original");
+    let failed = spawn(
+        &fx.home,
+        &[
+            "library",
+            "previews",
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    );
+    assert_eq!(failed.status.code(), Some(8), "part of the work failed");
+    let report: serde_json::Value =
+        serde_json::from_slice(&failed.stdout).expect("the report is there all the same");
+    assert_eq!(report["failed"].as_array().map(Vec::len), Some(1));
+}
+
 /// Two copies of one photo in the sources are one asset, whatever they are called. The report
 /// names the asset for both paths, and the plan counts the photo's bytes once.
 #[test]

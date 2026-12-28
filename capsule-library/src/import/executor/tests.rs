@@ -459,6 +459,7 @@ fn the_catalog_commits_per_batch_and_before_execute_returns() {
         },
         &CancellationToken::new(),
         2,
+        Limits::default(),
         &mut (),
     )
     .unwrap();
@@ -1458,4 +1459,89 @@ fn an_album_without_its_label_record_takes_the_files() {
     assert_eq!((summary.imported_count(), summary.error_count()), (2, 0));
     let albums = ws.albums();
     assert_eq!(albums.iter().filter(|(_, name)| name == "a").count(), 1);
+}
+
+/// How many threads read ahead, and how little memory they have, changes nothing of what is kept: the
+/// outcomes come in the order of the plan, every asset has the same pictures, and a later asset has a
+/// later id.
+#[test]
+fn what_is_kept_does_not_depend_on_the_threads() {
+    use capsule_core::crypto::provenance::DerivativeRole;
+
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    for n in 0..12_u32 {
+        let photo = jpeg(300 + 40 * (12 - n), 40 + n, None);
+        fs::write(src.path().join(format!("{n:02}.jpg")), photo).unwrap();
+    }
+    fs::write(src.path().join("large.jpg"), jpeg(3200, 40, None)).unwrap();
+    fs::write(src.path().join("broken.jpg"), b"no picture").unwrap();
+    fs::write(src.path().join("clip.mov"), b"no video").unwrap();
+
+    let import = |limits| {
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig::default();
+        let plan = plan(
+            &scan(&[src.path().to_path_buf()]).unwrap(),
+            ws.db(),
+            &config,
+        )
+        .unwrap();
+        let summary = execute_batched(
+            &plan,
+            &mut ws,
+            &config,
+            &SourceMetadataIndex::empty(),
+            noop_event,
+            &CancellationToken::new(),
+            IMPORT_BATCH_SIZE,
+            limits,
+            &mut (),
+        )
+        .unwrap();
+        assert_eq!(summary.previews_to_make(), 1, "that of the large photo");
+        let mut last = Uuid::nil();
+        let kept: Vec<_> = summary
+            .outcomes
+            .iter()
+            .map(|(path, outcome)| {
+                let ImportOutcome::Imported {
+                    asset_id,
+                    derivatives,
+                    preview_to_make,
+                    ..
+                } = outcome
+                else {
+                    panic!("{} is imported, not {outcome:?}", path.display());
+                };
+                assert!(*asset_id > last, "ids follow the plan");
+                last = *asset_id;
+                let thumbnail = ws
+                    .stored_derivative(asset_id, DerivativeRole::Thumbnail)
+                    .unwrap()
+                    .map(|stored| stored.bytes);
+                (path.clone(), *derivatives, *preview_to_make, thumbnail)
+            })
+            .collect();
+        kept
+    };
+    let alone = import(Limits {
+        threads: 1,
+        memory: 0,
+    });
+    assert_eq!(alone.iter().filter(|(.., t)| t.is_some()).count(), 13);
+    for limits in [
+        Limits {
+            threads: 8,
+            memory: 0,
+        },
+        Limits {
+            threads: 8,
+            memory: 4 << 30,
+        },
+    ] {
+        assert!(import(limits) == alone, "{limits:?}");
+    }
 }

@@ -7,6 +7,8 @@ use std::io::Read;
 use tempfile::TempDir;
 
 use super::*;
+use crate::lifecycle::derivatives::ahead::tests::{Asked, Recorded};
+use crate::lifecycle::derivatives::tests::jpeg;
 use crate::lifecycle::fast_workspace;
 
 /// The head read identifies a file without consuming it: the stream that follows starts at
@@ -163,4 +165,36 @@ fn an_import_records_the_camera_and_the_file_name() {
     let settings = sidecar.capture_settings.as_ref().unwrap();
     assert_eq!(settings.camera_make.as_deref(), Some("Cap"));
     assert_eq!(sidecar.camera_id, None, "a maker alone names no body");
+}
+
+/// A photo read ahead takes memory for the file, for decoding it and for its placeholder, each before
+/// it is used, and is left with the file's own. Where it gets none it stops.
+#[test]
+fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("a.jpg");
+    let photo = jpeg(640, 48, None);
+    fs::write(&src, &photo).unwrap();
+    let pixels = 640 * 48;
+    let asked = [
+        Asked::Take(photo.len() as u64),
+        Asked::Take(pixels * 16),
+        // The decoded frame, 4 bytes for each pixel, stays for the placeholder.
+        Asked::GiveBack(pixels * 12),
+        Asked::Take(pixels * 80),
+        Asked::GiveBack(pixels * 84),
+    ];
+    let read = |allowance: &Recorded| {
+        ReadSource::read_ahead(&src, Previews::Later, None, allowance).map(|read| read.unwrap())
+    };
+
+    let plenty = Recorded::default();
+    let source = read(&plenty).expect("it is read");
+    assert_eq!(source.held.as_deref(), Some(photo.as_slice()));
+    assert_eq!(plenty.asked(), asked);
+    for (granted, asked_until) in [(0, 1), (1, 2), (2, 4)] {
+        let short = Recorded::granting(granted);
+        assert!(read(&short).is_none(), "the run is over");
+        assert_eq!(short.asked(), asked[..asked_until]);
+    }
 }

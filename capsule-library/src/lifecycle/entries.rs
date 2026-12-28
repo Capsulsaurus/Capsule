@@ -401,16 +401,13 @@ impl Workspace {
         let amk = Amk::from_bytes(album.amks[&epoch.0]);
 
         let (enc, still) = self.reread_original(asset_id, original, file_key, media, ext)?;
-        let decoded = decode_still(
-            &StillSource {
-                plaintext: &still,
-                size: enc.plaintext_size,
-                ext,
-                src: media,
-                exif: &ExifExtract::default(),
-            },
-            asset_id,
-        );
+        let decoded = decode_still(&StillSource {
+            plaintext: &still,
+            size: enc.plaintext_size,
+            ext,
+            src: media,
+            exif: &ExifExtract::default(),
+        });
         let PreparedStill { derivatives, .. } = self.prepare_still_with(
             decoded,
             asset_id,

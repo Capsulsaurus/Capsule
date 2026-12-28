@@ -42,8 +42,9 @@ use super::decode::{
 use super::derivative::jxl_distance;
 use super::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratorStanding,
-    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode,
+    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode, encode_still_derivatives,
     generate_still_derivatives, generate_with, rgb8, still_generator, still_standing,
+    still_variants,
 };
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
@@ -4140,6 +4141,41 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
         .collect();
     assert_eq!(previews, [DerivativeFormat::Original]);
     assert_eq!(DerivativeFormat::Original.extension(), None);
+}
+
+/// Only what is wanted is encoded, whichever formats that is, and the bytes can be had before they
+/// are signed. A tier the source is within gives its one marker, wanted in one format or in all.
+#[test]
+fn only_the_wanted_variants_are_encoded() {
+    let avif = |tier| (tier, DerivativeFormat::Avif);
+    let decoded = |width| {
+        let png = png_bytes(&gradient(width, 96));
+        RawshiftDecoder.decode(&png, "png").unwrap()
+    };
+    let one = encode_still_derivatives(&decoded(400), &[avif(DerivativeTier::Thumbnail)]).unwrap();
+    let bytes = one
+        .bytes(DerivativeTier::Thumbnail, DerivativeFormat::Avif)
+        .expect("it was wanted");
+    assert_eq!(StillFormat::detect(bytes, ""), Some(StillFormat::Avif));
+    for (tier, format) in still_variants(DerivativeTier::GENERATED) {
+        let wanted = (tier, format) == avif(DerivativeTier::Thumbnail);
+        assert_eq!(one.bytes(tier, format).is_some(), wanted, "{tier} {format}");
+    }
+
+    let small = encode_still_derivatives(
+        &decoded(200),
+        &[
+            avif(DerivativeTier::Thumbnail),
+            avif(DerivativeTier::Preview),
+        ],
+    )
+    .unwrap();
+    for tier in [DerivativeTier::Thumbnail, DerivativeTier::Preview] {
+        assert_eq!(small.bytes(tier, DerivativeFormat::Avif), None);
+        assert_eq!(small.bytes(tier, DerivativeFormat::Original), Some(&[][..]));
+    }
+    let nothing = encode_still_derivatives(&decoded(400), &[]).unwrap();
+    assert!(nothing.is_empty());
 }
 
 /// Manifests of the same role chain by content hash over the previous one's canonical CBOR,

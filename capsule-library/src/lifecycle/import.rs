@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -24,7 +25,7 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
-use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat, provisional_thumbnail};
+use capsule_core::media::{Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
@@ -34,13 +35,17 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::commit::Rewrite;
-use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
+use super::derivatives::ahead::Allowance;
+use super::derivatives::{
+    DecodedStill, DerivedStill, PreparedStill, StillSource, decode_still, existing_derivatives,
+    provisional_of,
+};
 use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
-    AssetState, DerivativeStatus, LifecycleError, Result, SidecarEnrichment, SignedImport,
-    SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted, media_dir,
-    media_file_path, now_rfc3339,
+    AssetState, DerivativeStatus, LifecycleError, Previews, Result, SidecarEnrichment,
+    SignedImport, SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted,
+    media_dir, media_file_path, now_rfc3339,
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
@@ -557,6 +562,173 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
     ))
 }
 
+/// What decoding a pixel and encoding its tiers may allocate, at most: the decoder's 16-bit RGB, the
+/// 8-bit RGBA made of it, and what a RAW is developed through. An estimate to share memory by, not a
+/// bound on a hostile file, which [`MAX_DECODE_PIXELS`] is.
+const DECODE_BYTES_PER_PIXEL: u64 = 16;
+
+/// What is left of that once a frame is decoded: its RGBA.
+const FRAME_BYTES_PER_PIXEL: u64 = 4;
+
+/// What the placeholder takes for each pixel beside the frame. Its encoder keeps ten `f64` channels
+/// of the whole frame at once, far more than any codec here.
+/// [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972) is to end that.
+const PLACEHOLDER_BYTES_PER_PIXEL: u64 = 80;
+
+/// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
+/// over. A still whose header does not read takes nothing, because its decoder stops there too.
+pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
+    let probed = guarded("probe", || RawshiftDecoder.probe(bytes, ext));
+    let pixels = probed.map_or(0, |still| {
+        let (width, height) = still.stored_dimensions;
+        u64::from(width) * u64::from(height)
+    });
+    let needed = pixels.saturating_mul(DECODE_BYTES_PER_PIXEL);
+    allowance.take(needed).then_some(needed)
+}
+
+/// A source as far as it can be taken without the workspace: read, scanned and decoded. An import
+/// does this for many files at once, ahead of the one it commits.
+pub(crate) struct ReadSource {
+    /// Where the bytes come from, unless they are [`held`](Self::held).
+    file: SourceFile,
+    ext: String,
+    exif: ExifExtract,
+    /// The whole file, for a still that was decoded from it.
+    held: Option<Vec<u8>>,
+    still: Still,
+    /// The picture to show meanwhile, or why there is none.
+    provisional: Option<std::result::Result<Vec<u8>, String>>,
+    /// When the reading began, on the observer's clock.
+    began: Option<Duration>,
+}
+
+/// How far a still has come.
+enum Still {
+    Decoded(DecodedStill),
+    Derived(DerivedStill),
+}
+
+impl Still {
+    fn derived(self, previews: Previews) -> DerivedStill {
+        match self {
+            Self::Decoded(decoded) => decoded.derive(previews),
+            Self::Derived(derived) => derived,
+        }
+    }
+}
+
+impl ReadSource {
+    /// [`read`](Self::read) `src` ahead of its turn. `None` where the run is over.
+    pub(crate) fn read_ahead(
+        src: &Path,
+        previews: Previews,
+        observer: Option<&dyn StageObserver>,
+        allowance: &dyn Allowance,
+    ) -> Option<io::Result<Self>> {
+        Self::read(src, observer, Some((allowance, previews))).transpose()
+    }
+
+    /// Read `src` and decode it. With `ahead`, the tiers are encoded as well, and memory is taken
+    /// from it first; `None` is then a run that is over. An `observer` that listens gets a picture
+    /// to show.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be read.
+    fn read(
+        src: &Path,
+        observer: Option<&dyn StageObserver>,
+        ahead: Option<(&dyn Allowance, Previews)>,
+    ) -> io::Result<Option<Self>> {
+        let observer = observer.filter(|o| o.is_observed());
+        let began = observer.map(StageObserver::now);
+        let ext = source_extension(src);
+
+        // **Bounded memory, whatever the file's size.** The original is never read whole for
+        // its own sake: it is hashed, encrypted and copied into the library in one streamed
+        // pass by the commit. The one exception is a still this build can decode, which the decoder
+        // takes as a buffer — at most `MAX_HELD_STILL_BYTES` — and which is then streamed from
+        // that same buffer, so the pixels and the signed hash come from the same bytes. Whether
+        // a file is such a still is settled from its head alone, exactly as the decoder's own
+        // gate settles it.
+        let mut file = SourceFile::open(src)?;
+        let size = file.len()?;
+        let head = read_head(&mut file)?;
+        let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
+        let allowance = ahead.map(|(allowance, _)| allowance);
+        let held = if decodable && size <= MAX_HELD_STILL_BYTES {
+            if !allowance.is_none_or(|allowance| allowance.take(size)) {
+                return Ok(None);
+            }
+            let mut whole = Vec::new();
+            file.read_to_end(&mut whole)?;
+            Some(whole)
+        } else {
+            None
+        };
+        tracing::debug!(
+            decodable,
+            size,
+            held_bytes = held.as_ref().map_or(0, Vec::len),
+            "import: source identified"
+        );
+        let decoding = match (&held, allowance) {
+            (Some(bytes), Some(allowance)) => match allow_decode(bytes, &ext, allowance) {
+                Some(taken) => taken,
+                None => return Ok(None),
+            },
+            _ => 0,
+        };
+
+        // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
+        // degrade cleanly (capture → now; dimensions/GPS → absent).
+        let exif = scan_exif(src, size);
+        // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
+        // derivatives.
+        let decoded = decode_still(&StillSource {
+            // The whole file for a held still; for anything else its head, which is all
+            // the decoder's gate reads before it refuses.
+            plaintext: held.as_deref().unwrap_or(&head),
+            size,
+            ext: &ext,
+            src,
+            exif: &exif,
+        });
+        let mut taken = decoding;
+        if let (Some(allowance), Ok(frame)) = (allowance, &decoded.decoded) {
+            let pixels = u64::from(frame.width()) * u64::from(frame.height());
+            let freed = decoding.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
+            allowance.give_back(freed);
+            let placeholder = pixels * PLACEHOLDER_BYTES_PER_PIXEL;
+            if !allowance.take(placeholder) {
+                return Ok(None);
+            }
+            taken = decoding - freed + placeholder;
+        }
+        // Encoded now when read ahead, because the frame is large and has to go. Where the import
+        // waits for this very file, the picture shows first.
+        let derived = ahead.map(|(_, previews)| decoded.derive(previews));
+        let provisional = observer
+            .and(decoded.decoded.as_ref().ok())
+            .map(|frame| provisional_of(frame, derived.as_ref()).map_err(|e| e.to_string()));
+        let still = derived.map_or(Still::Decoded(decoded), Still::Derived);
+        if let Some(allowance) = allowance {
+            // The frame is gone, and with it all but the file's own bytes.
+            allowance.give_back(taken);
+        }
+        Ok(Some(Self {
+            file,
+            ext,
+            exif,
+            held,
+            still,
+            provisional,
+            began,
+        }))
+    }
+}
+
 /// One signed create, as [`Workspace::commit_signed_create`] takes it: everything a caller
 /// decides *before* the sealing order starts.
 pub(super) struct CreateRequest<'a> {
@@ -1013,7 +1185,30 @@ impl Workspace {
         src: &Path,
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
-        self.stage(asset_id, ImportStage::Queued);
+        self.import_read_asset(asset_id, album_id, src, opts, None)
+    }
+
+    /// Read `src` in its turn, on this thread.
+    fn read_now(&self, src: &Path) -> io::Result<ReadSource> {
+        ReadSource::read(src, self.stage_observer(), None)
+            .map(|read| read.expect("a read without an allowance is not given up"))
+    }
+
+    /// [`import_asset_as`](Self::import_asset_as) of a `src` that was `read` already. Without
+    /// `read`, it is read now.
+    pub(crate) fn import_read_asset(
+        &mut self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        src: &Path,
+        opts: &SignedImportOptions,
+        read: Option<io::Result<ReadSource>>,
+    ) -> Result<SignedImport> {
+        let read = read.unwrap_or_else(|| self.read_now(src));
+        // The clock is read where the work was done, which may be a while before its turn.
+        let began = read.as_ref().ok().and_then(|read| read.began);
+        self.stage_at(asset_id, ImportStage::Queued, began);
+        self.stage_at(asset_id, ImportStage::Processing, began);
         let request = CreateRequest {
             asset_id,
             album_id,
@@ -1021,8 +1216,10 @@ impl Workspace {
             opts,
         };
         let committed = match opts.new_album.as_deref() {
-            Some(name) if !self.has_album(&album_id) => self.commit_into_new_album(&request, name),
-            _ => self.commit_signed_create(&request, &mut false),
+            Some(name) if !self.has_album(&album_id) => {
+                self.commit_into_new_album(&request, name, read)
+            }
+            _ => self.commit_signed_create(&request, read, &mut false),
         };
         // The signed derivative stands in for the provisional one from here, or nothing does.
         self.drop_provisional(asset_id);
@@ -1043,12 +1240,13 @@ impl Workspace {
         &mut self,
         request: &CreateRequest<'_>,
         name: &str,
+        read: io::Result<ReadSource>,
     ) -> Result<SignedImport> {
         let album_id = request.album_id;
         self.stage_album(album_id, name)
             .map_err(|error| album_not_made(&album_id, &error))?;
         let mut staged = true;
-        let committed = self.commit_signed_create(request, &mut staged);
+        let committed = self.commit_signed_create(request, read, &mut staged);
         if staged {
             tracing::debug!(%album_id, "import: the file was not read; no album is made for it");
             self.drop_staged_album(&album_id);
@@ -1066,9 +1264,20 @@ impl Workspace {
         self.stages.as_deref().filter(|o| o.is_observed())
     }
 
+    /// Whoever is told of the stages, for a thread that has no workspace.
+    pub(crate) fn shared_observer(&self) -> Option<Arc<dyn StageObserver>> {
+        self.stages.clone()
+    }
+
     fn stage(&self, asset_id: Uuid, stage: ImportStage) {
+        self.stage_at(asset_id, stage, None);
+    }
+
+    /// Report a `stage` reached at `at`, or now.
+    fn stage_at(&self, asset_id: Uuid, stage: ImportStage, at: Option<Duration>) {
         if let Some(observer) = self.stage_observer() {
-            let at_us = u64::try_from(observer.now().as_micros()).unwrap_or(u64::MAX);
+            let at = at.unwrap_or_else(|| observer.now());
+            let at_us = u64::try_from(at.as_micros()).unwrap_or(u64::MAX);
             tracing::trace!(%asset_id, at_us, ?stage, "import stage");
             observer.stage(StageEvent {
                 asset_id,
@@ -1078,21 +1287,14 @@ impl Workspace {
         }
     }
 
-    /// Put a thumbnail of a decoded still where an observer can show it, and say so. A failure
+    /// Put the `thumbnail` of a decoded still where an observer can show it, and say so. A failure
     /// costs the early thumbnail and nothing else, so it is only logged.
-    fn offer_provisional(&self, asset_id: Uuid, still: &DecodedStill) {
-        let (Some(_), Ok(decoded)) = (self.stage_observer(), &still.decoded) else {
-            return;
-        };
-        let written = provisional_thumbnail(decoded)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                fs::create_dir_all(provisional_dir(&self.root))
-                    .and_then(|()| {
-                        fs::write(provisional_thumbnail_path(&self.root, &asset_id), bytes)
-                    })
-                    .map_err(|e| e.to_string())
-            });
+    fn offer_provisional(&self, asset_id: Uuid, thumbnail: std::result::Result<Vec<u8>, String>) {
+        let written = thumbnail.and_then(|bytes| {
+            fs::create_dir_all(provisional_dir(&self.root))
+                .and_then(|()| fs::write(provisional_thumbnail_path(&self.root, &asset_id), bytes))
+                .map_err(|e| e.to_string())
+        });
         match written {
             Ok(()) => self.stage(asset_id, ImportStage::ThumbnailReady),
             Err(error) => {
@@ -1127,6 +1329,7 @@ impl Workspace {
     pub(super) fn commit_signed_create(
         &mut self,
         req: &CreateRequest<'_>,
+        read: io::Result<ReadSource>,
         staged_album: &mut bool,
     ) -> Result<SignedImport> {
         let src = req.src;
@@ -1134,53 +1337,18 @@ impl Workspace {
         let album_id = req.album_id;
         let opts = req.opts;
         let read_err = |e: io::Error| LifecycleError::Io(format!("read {}: {e}", src.display()));
-        self.stage(asset_id, ImportStage::Processing);
-        let ext = source_extension(src);
-
-        // **Bounded memory, whatever the file's size.** The original is never read whole for
-        // its own sake: it is hashed, encrypted and copied into the library in one streamed
-        // pass below. The one exception is a still this build can decode, which the decoder
-        // takes as a buffer — at most `MAX_HELD_STILL_BYTES` — and which is then streamed from
-        // that same buffer, so the pixels and the signed hash come from the same bytes. Whether
-        // a file is such a still is settled from its head alone, exactly as the decoder's own
-        // gate settles it.
-        let mut source = SourceFile::open(src).map_err(read_err)?;
-        let size = source.len().map_err(read_err)?;
-        let head = read_head(&mut source).map_err(read_err)?;
-        let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
-        let held = if decodable && size <= MAX_HELD_STILL_BYTES {
-            let mut whole = Vec::new();
-            source.read_to_end(&mut whole).map_err(read_err)?;
-            Some(whole)
-        } else {
-            None
-        };
-        tracing::debug!(
-            asset_id = %asset_id,
-            decodable,
-            size,
-            held_bytes = held.as_ref().map_or(0, Vec::len),
-            "import: source identified; streaming the original"
-        );
-
-        // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
-        // degrade cleanly (capture → now; dimensions/GPS → absent).
-        let exif = scan_exif(src, size);
-        // Decoded before the original is sealed, so a thumbnail can show meanwhile. The one pass
-        // over the pixels serves the signed derivatives too.
-        let still = decode_still(
-            &StillSource {
-                // The whole file for a held still; for anything else its head, which is all
-                // the decoder's gate reads before it refuses.
-                plaintext: held.as_deref().unwrap_or(&head),
-                size,
-                ext: &ext,
-                src,
-                exif: &exif,
-            },
-            asset_id,
-        );
-        self.offer_provisional(asset_id, &still);
+        let ReadSource {
+            file: mut source,
+            ext,
+            exif,
+            held,
+            still,
+            provisional,
+            ..
+        } = read.map_err(read_err)?;
+        if let Some(thumbnail) = provisional {
+            self.offer_provisional(asset_id, thumbnail);
+        }
         // A third-party import arrives with the adapter's folded exporter record. Its
         // capture time and GPS are *fallbacks* — the file's own EXIF wins wherever it yields a
         // value, which is the pipeline doc's precedence rule applied at the write site.
@@ -1417,7 +1585,15 @@ impl Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
-        } = self.prepare_still(still, asset_id, album_id, bucket, &amk, &enc)?;
+            preview_to_make,
+        } = self.sign_still(
+            still.derived(opts.previews),
+            asset_id,
+            album_id,
+            &amk,
+            &enc,
+            existing_derivatives(&media_dir(&self.root, bucket).join("derivatives"), asset_id),
+        )?;
         // Header-derived wherever the bytes name a still Capsule models; the extension table is
         // the fallback for everything else (video, unknown suffixes).
         let content_type = format.map_or_else(|| content_type_for(&ext), |f| f.mime().to_string());
@@ -1603,6 +1779,7 @@ impl Workspace {
             asset_id,
             derivatives: derivative_status,
             deferred_formats: deferred_formats as u32,
+            preview_to_make,
             left_out,
         })
     }

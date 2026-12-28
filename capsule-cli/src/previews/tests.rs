@@ -1,0 +1,52 @@
+use super::*;
+use crate::failure::Kind;
+
+fn report() -> PreviewsReport {
+    PreviewsReport::from(MissingDerivatives {
+        complete: 4,
+        made: 2,
+        thumbnails: 1,
+        previews: 2,
+        ..MissingDerivatives::default()
+    })
+}
+
+/// A run with nothing left undone succeeds and says only what there is to say.
+#[test]
+fn a_finished_run_is_no_failure() {
+    assert!(report().shortfall().is_none());
+    assert_eq!(
+        render(&report()),
+        "Done: 1 thumbnail(s) and 2 preview(s) made; 4 photo(s) had theirs.\n"
+    );
+}
+
+/// A stopped run and a failed photo each make it a partial one that says what to do.
+#[test]
+fn what_is_left_is_a_partial_failure() {
+    let mut stopped = report();
+    stopped.remaining = 7;
+    let failure = stopped.shortfall().expect("it is not finished");
+    assert_eq!(failure.kind, Kind::Partial);
+    assert!(failure.message.contains("7 photo(s) to go; run it again"));
+
+    let mut broken = report();
+    broken.failed.push(FailedPhoto {
+        asset_id: Uuid::nil(),
+        reason: "the original does not decode".to_owned(),
+    });
+    let failure = broken.shortfall().expect("a photo failed");
+    assert!(failure.message.contains("1 photo(s) could not be done"));
+    assert!(render(&broken).contains("the original does not decode"));
+}
+
+/// Why a photo still has no preview is said by its reason.
+#[test]
+fn what_no_run_can_make_is_said() {
+    let mut other = report();
+    (other.no_codec, other.not_pictures, other.elsewhere) = (3, 2, 1);
+    let text = render(&other);
+    assert!(text.contains("3 without one until a build has their codec."));
+    assert!(text.contains("2 that are no pictures."));
+    assert!(text.contains("1 whose original is not on this device"));
+}

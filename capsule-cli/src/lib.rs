@@ -93,6 +93,7 @@ pub mod peer;
 pub mod peering_state;
 pub mod place;
 pub mod places;
+mod previews;
 pub mod reannounce;
 mod recovery_kit;
 pub mod remote;
@@ -620,6 +621,14 @@ async fn dispatch(command: Commands) -> Result<()> {
             } => {
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
                 check_workspace(&mut ws, content, repair, json).await?;
+            }
+            LibraryCommands::Previews {
+                library,
+                passphrase_stdin,
+                json,
+            } => {
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                previews::make(&ws, &library, json)?;
             }
             LibraryCommands::Quarantine {
                 library,

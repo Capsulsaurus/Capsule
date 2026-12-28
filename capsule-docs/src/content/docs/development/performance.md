@@ -86,7 +86,23 @@ three taking turns, in one release build on the same machine under a load betwee
 | Preview, 3,072 px                    | 4.1 s  | 5.7 s  | 3.9 to 6.0 s       | 57,750  |
 | Preview at the source's 6,000 pixels | 16.9 s | 26.0 s | 15.4 to 26.4 s     | 222,120 |
 
-The 24 s above were measured with previews of the source's size. The import has not been timed again.
+The 24 s above were measured with previews of the source's size.
+
+An import on all cores that leaves the preview for later, against the build before it, which made both tiers of one photo
+after the other. Twelve noisy JPEGs of 24 megapixels, four rounds with the two builds taking turns, the command line's
+release builds on the same machine with 31 GB of memory. The machine did little else: the load was between 1 and 8 as each
+run began.
+
+| For each photo                           | Median | Fastest to slowest | Processor time | Peak memory of the run |
+| ---------------------------------------- | ------ | ------------------ | -------------- | ---------------------- |
+| Import with both tiers, one at a time    | 9.7 s  | 9.7 to 9.8 s       | 9.6 s          | 2.3 GB                 |
+| Import with the thumbnail, on all cores  | 2.8 s  | 2.6 to 3.1 s       | 4.9 s          | 5.4 GB                 |
+| `capsule library previews`, on all cores | 1.0 s  | 1.0 to 1.1 s       | 5.9 s          | 4.8 GB                 |
+| The last two together                    | 3.8 s  | 3.6 to 4.2 s       |                |                        |
+
+Half of the photos had their early thumbnail 25 s after the start, against 49 s before. The first one came after 4.9 s,
+against 0.7 s, because it now waits for its placeholder. By the stage log of a run at a load of 7, a photo's placeholder
+takes about 4 s of one core, and its decoding 0.4 s.
 
 The app build's 3,072 pixel preview, encoded as AVIF in pure Rust from a decoded 24 megapixel frame, on the same machine
 under a load of about 30: the thumbnail alone took a median of 43 ms, and both tiers 3.2 s, in five runs each. The
@@ -103,6 +119,8 @@ enforces :rule[M8] today.
 
 ## Gaps
 
+- The placeholder is most of an import's time and memory, and holds the import below the cores it could use:
+  [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:
