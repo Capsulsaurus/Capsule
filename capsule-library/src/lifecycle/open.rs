@@ -226,7 +226,7 @@ fn purged_chain(provenance_path: &Path, stem: &str) -> Option<(Uuid, ProvenanceC
 }
 
 /// Where the library at `root` keeps its account: the sealed master key, identity and device keys.
-fn account_path(root: &Path) -> PathBuf {
+pub(super) fn account_path(root: &Path) -> PathBuf {
     root.join(".library").join("account.cbor")
 }
 
