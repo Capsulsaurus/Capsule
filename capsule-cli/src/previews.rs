@@ -77,7 +77,10 @@ impl Report for PreviewsReport {
     fn shortfall(&self) -> Option<Failure> {
         let mut parts = Vec::new();
         if !self.failed.is_empty() {
-            parts.push(format!("{} photo(s) could not be done", self.failed.len()));
+            parts.push(format!(
+                "{} photo(s) could not be done, or not in full",
+                self.failed.len()
+            ));
         }
         if self.remaining > 0 {
             parts.push(format!(

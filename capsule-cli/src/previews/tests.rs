@@ -36,7 +36,11 @@ fn what_is_left_is_a_partial_failure() {
         reason: "the original does not decode".to_owned(),
     });
     let failure = broken.shortfall().expect("a photo failed");
-    assert!(failure.message.contains("1 photo(s) could not be done"));
+    assert!(
+        failure
+            .message
+            .contains("1 photo(s) could not be done, or not in full")
+    );
     assert!(render(&broken).contains("the original does not decode"));
 }
 
@@ -51,6 +55,10 @@ fn a_photo_made_in_part_is_a_partial_failure() {
     });
     let failure = run.shortfall().expect("the photo has no preview");
     assert_eq!(failure.kind, Kind::Partial);
+    assert_eq!(
+        failure.message,
+        "library previews: 1 photo(s) could not be done, or not in full."
+    );
     let text = render(&run);
     assert!(text.contains("1 thumbnail(s) and 0 preview(s) made"));
     assert!(text.contains("the encoder refused: preview"));
