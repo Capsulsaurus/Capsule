@@ -1072,6 +1072,24 @@ pub(crate) enum LibraryCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Make the thumbnails and previews the library does not have yet
+    ///
+    /// An import makes each photo's thumbnail and leaves its preview to this command. It also makes
+    /// what an older version could not, such as those of a photo in a format it did not read. What
+    /// exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from
+    /// there. Exits non-zero when a photo could not be done.
+    Previews {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the report as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// List the damaged files set aside, with the reason and where each one is, or delete one
     /// for good
     Quarantine {

@@ -4980,6 +4980,43 @@
           "name": "list"
         },
         {
+          "about": "Make the thumbnails and previews the library does not have yet",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the report as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Make the thumbnails and previews the library does not have yet\n\nAn import makes each photo's thumbnail and leaves its preview to this command. It also makes what an older version could not, such as those of a photo in a format it did not read. What exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from there. Exits non-zero when a photo could not be done.",
+          "name": "previews"
+        },
+        {
           "about": "List the damaged files set aside, with the reason and where each one is, or delete one for good",
           "args": [
             {

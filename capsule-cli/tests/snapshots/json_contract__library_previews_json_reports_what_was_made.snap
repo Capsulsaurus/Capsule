@@ -1,0 +1,26 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "redact_asset_ids(&run(&scratch,\n&[\"library\", \"previews\", \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],))"
+---
+status: 8
+--- stdout ---
+{
+  "complete": 0,
+  "elsewhere": 0,
+  "failed": [
+    {
+      "asset_id": "[ASSET_ID]",
+      "reason": "the original does not decode"
+    }
+  ],
+  "made": 0,
+  "no_codec": 0,
+  "not_pictures": 0,
+  "previews": 0,
+  "remaining": 0,
+  "schema": 1,
+  "thumbnails": 0
+}
+--- stderr ---
+Making previews of 1 photo(s)...
+{"error":{"code":null,"exit_status":8,"kind":"partial","message":"library previews: 1 photo(s) could not be done."},"schema":1}
