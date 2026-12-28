@@ -40,6 +40,22 @@ fn what_is_left_is_a_partial_failure() {
     assert!(render(&broken).contains("the original does not decode"));
 }
 
+/// A photo that gained only a part of what it lacked is counted as made, and the run is still partial.
+#[test]
+fn a_photo_made_in_part_is_a_partial_failure() {
+    let run = PreviewsReport::from(MissingDerivatives {
+        made: 1,
+        thumbnails: 1,
+        failed: vec![(Uuid::nil(), "the encoder refused: preview".to_owned())],
+        ..MissingDerivatives::default()
+    });
+    let failure = run.shortfall().expect("the photo has no preview");
+    assert_eq!(failure.kind, Kind::Partial);
+    let text = render(&run);
+    assert!(text.contains("1 thumbnail(s) and 0 preview(s) made"));
+    assert!(text.contains("the encoder refused: preview"));
+}
+
 /// Why a photo still has no preview is said by its reason.
 #[test]
 fn what_no_run_can_make_is_said() {

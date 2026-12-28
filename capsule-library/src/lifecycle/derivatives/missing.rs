@@ -36,7 +36,8 @@ use crate::utils::paths::write_durable;
 pub struct MissingDerivatives {
     /// Files that already have all this build can make.
     pub complete: usize,
-    /// Photos that gained a thumbnail or a preview.
+    /// Photos that gained a thumbnail or a preview. One that did not gain all it lacked is in
+    /// `failed` too.
     pub made: usize,
     /// Thumbnails made, one for each photo however many formats it has.
     pub thumbnails: usize,
@@ -85,6 +86,14 @@ enum Made {
     Failed(String),
     /// The run ended first.
     GivenUp,
+}
+
+/// What [`Workspace::keep_encoded`] stored, and what there was nothing to store of.
+struct Kept {
+    /// The role of each derivative stored.
+    roles: Vec<DerivativeRole>,
+    /// The variants the encoder refused.
+    refused: Vec<StillVariant>,
 }
 
 /// The variants that `manifests` name none of and this build can encode. A tier the original stands
@@ -219,26 +228,7 @@ impl Workspace {
                     break;
                 }
                 let made = results.take(at).unwrap_or_else(|| job.work(&()));
-                match made {
-                    Made::Encoded(encoded) => {
-                        let asset = &self.assets[&job.asset_id];
-                        match stored_manifests(&self.derivatives_dir(asset), job.asset_id) {
-                            Ok(manifests) => {
-                                let roles = self.keep_encoded(asset, manifests, encoded)?;
-                                let has = |role| usize::from(roles.contains(&role));
-                                report.made += 1;
-                                report.thumbnails += has(DerivativeRole::Thumbnail);
-                                report.previews += has(DerivativeRole::Preview);
-                            }
-                            Err(reason) => report.failed.push(left_alone(job.asset_id, &reason)),
-                        }
-                    }
-                    Made::NoCodec => report.no_codec += 1,
-                    Made::NotAPicture => report.not_pictures += 1,
-                    Made::Failed(reason) => report.failed.push((job.asset_id, reason)),
-                    // Only a run that is over gives a job up, and this one is not.
-                    Made::GivenUp => report.remaining += 1,
-                }
+                self.settle(job, made, &mut report)?;
                 on_event(MissingEvent::Done(job.asset_id));
             }
             Ok(())
@@ -253,6 +243,35 @@ impl Workspace {
             "derivatives: the missing ones were made"
         );
         Ok(report)
+    }
+
+    /// Store what was made for `job`, and count in `report` what became of it.
+    fn settle(&self, job: &Job, made: Made, report: &mut MissingDerivatives) -> Result<()> {
+        match made {
+            Made::Encoded(encoded) => {
+                let asset = &self.assets[&job.asset_id];
+                match stored_manifests(&self.derivatives_dir(asset), job.asset_id) {
+                    Ok(manifests) => {
+                        let Kept { roles, refused } =
+                            self.keep_encoded(asset, manifests, encoded)?;
+                        let has = |role| usize::from(roles.contains(&role));
+                        report.made += 1;
+                        report.thumbnails += has(DerivativeRole::Thumbnail);
+                        report.previews += has(DerivativeRole::Preview);
+                        if !refused.is_empty() {
+                            report.failed.push((job.asset_id, made_in_part(&refused)));
+                        }
+                    }
+                    Err(reason) => report.failed.push(left_alone(job.asset_id, &reason)),
+                }
+            }
+            Made::NoCodec => report.no_codec += 1,
+            Made::NotAPicture => report.not_pictures += 1,
+            Made::Failed(reason) => report.failed.push((job.asset_id, reason)),
+            // Only a run that is over gives a job up, and this one is not.
+            Made::GivenUp => report.remaining += 1,
+        }
+        Ok(())
     }
 
     /// Make the preview an import left for later, before `asset` is uploaded for the first time. The
@@ -321,14 +340,14 @@ impl Workspace {
         }
     }
 
-    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has. Returns the role of
-    /// each one kept.
+    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has. Returns what
+    /// was kept, and what the encoder refused.
     fn keep_encoded(
         &self,
         asset: &AssetState,
         mut manifests: Vec<DerivativeManifest>,
         encoded: EncodedStill,
-    ) -> Result<Vec<DerivativeRole>> {
+    ) -> Result<Kept> {
         let asset_id = asset.asset_id;
         let album = self.album(&asset.album_id)?;
         let epoch = album.current_epoch;
@@ -377,9 +396,25 @@ impl Workspace {
         let bundle =
             cbor::to_canonical_vec(&manifests).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         write_durable(&path, &bundle).map_err(|e| write_error(&path, &e))?;
+        let refused = made.deferred;
+        if !refused.is_empty() {
+            tracing::warn!(%asset_id, ?refused, "derivatives: the encoder refused some of the missing");
+        }
         tracing::debug!(%asset_id, ?roles, "derivatives: missing ones made");
-        Ok(roles)
+        Ok(Kept { roles, refused })
     }
+}
+
+/// The report of a photo that gained something, but not the `refused` variants.
+fn made_in_part(refused: &[StillVariant]) -> String {
+    let refused: Vec<String> = refused
+        .iter()
+        .map(|(tier, format)| format!("{} as {}", tier.role_name(), format.mime()))
+        .collect();
+    format!(
+        "not all it lacks could be made; the encoder refused: {}",
+        refused.join(", ")
+    )
 }
 
 /// The report of a photo whose bundle is there and cannot be read, so that nothing is written over it.

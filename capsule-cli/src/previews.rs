@@ -21,7 +21,7 @@ use crate::{export, failed, finish, progress};
 /// Between how many photos a line says how far the run is.
 const PROGRESS_EVERY: usize = 100;
 
-/// A photo that could not be done, and why.
+/// A photo that could not be done, or not in full, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FailedPhoto {
     /// The photo's asset.
@@ -35,7 +35,8 @@ pub(crate) struct FailedPhoto {
 pub(crate) struct PreviewsReport {
     /// Files that already had all this build can make.
     pub complete: usize,
-    /// Photos that gained a thumbnail or a preview.
+    /// Photos that gained a thumbnail or a preview. One that did not gain all it lacked is in
+    /// `failed` too.
     pub made: usize,
     /// Photos that gained a thumbnail.
     pub thumbnails: usize,
@@ -49,7 +50,7 @@ pub(crate) struct PreviewsReport {
     pub elsewhere: usize,
     /// Photos the run did not come to before it was stopped.
     pub remaining: usize,
-    /// Photos that could not be done.
+    /// Photos that could not be done, or not in full.
     pub failed: Vec<FailedPhoto>,
 }
 

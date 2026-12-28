@@ -324,6 +324,55 @@ fn what_cannot_be_made_is_said_and_stops_nothing() {
     assert_eq!(held(&ws, good), both_tiers());
 }
 
+/// A photo whose encoder refuses one variant keeps the others and counts as made, and the run still
+/// says what it lacks. A format no build encodes stands for the refusal: both are deferred alike.
+#[test]
+fn a_refused_variant_is_reported_and_the_others_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
+    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
+    assert!(avif.is_encodable() && !webp.is_encodable());
+    let settle = |wanted: Vec<StillVariant>| {
+        let job = ws.job(&ws.assets[&id], wanted);
+        let mut report = MissingDerivatives::default();
+        ws.settle(&job, job.work(&()), &mut report).unwrap();
+        report
+    };
+    let reason = "not all it lacks could be made; the encoder refused: preview as image/webp";
+    let failed = vec![(id, reason.to_owned())];
+
+    // The preview is refused whole, so only the thumbnail is counted.
+    let report = settle(vec![
+        (DerivativeTier::Thumbnail, avif),
+        (DerivativeTier::Preview, webp),
+    ]);
+    let expected = MissingDerivatives {
+        made: 1,
+        thumbnails: 1,
+        failed: failed.clone(),
+        ..MissingDerivatives::default()
+    };
+    assert_eq!(report, expected);
+    let thumbnail = (DerivativeRole::Thumbnail, avif.mime().to_owned());
+    assert_eq!(held(&ws, id), std::slice::from_ref(&thumbnail));
+
+    // The preview is made in one format of two, so it is counted, and the other is still said.
+    let report = settle(vec![
+        (DerivativeTier::Preview, avif),
+        (DerivativeTier::Preview, webp),
+    ]);
+    let expected = MissingDerivatives {
+        made: 1,
+        previews: 1,
+        failed,
+        ..MissingDerivatives::default()
+    };
+    assert_eq!(report, expected);
+    let preview = (DerivativeRole::Preview, avif.mime().to_owned());
+    assert_eq!(held(&ws, id), [thumbnail, preview]);
+}
+
 /// A photo that goes to a server takes the preview along that its import left for later.
 #[test]
 fn a_first_upload_carries_the_preview() {
