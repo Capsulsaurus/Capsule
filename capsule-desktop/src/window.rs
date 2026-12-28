@@ -1,0 +1,499 @@
+//! The app's window: choose a folder, give the passphrase, and see the library.
+//!
+//! A window shows one library. The passphrase is hardened and the disk is read on a thread of the
+//! pool, so the window answers while a library opens. The window owns the open library, and lets it
+//! go when it is closed.
+
+use std::path::PathBuf;
+
+use capsule_i18n::Value;
+use gtk4::prelude::*;
+use gtk4::subclass::prelude::ObjectSubclassIsExt;
+use gtk4::{Align, gio, glib};
+use libadwaita as adw;
+use libadwaita::prelude::*;
+use zeroize::Zeroizing;
+
+use crate::library::{self, Intent, Opened, Refusal, Step};
+use crate::strings::Strings;
+
+/// The tags of the pages, in the order they are met.
+const WELCOME: &str = "welcome";
+const PASSPHRASE: &str = "passphrase";
+const LIBRARY: &str = "library";
+
+mod imp {
+    use std::cell::{OnceCell, RefCell};
+
+    use adw::subclass::prelude::*;
+    use capsule_app::session::Session;
+    use gtk4::{self as gtk, glib};
+    use libadwaita as adw;
+
+    use crate::strings::Strings;
+
+    #[derive(Debug, Default)]
+    pub struct Window {
+        pub(super) strings: OnceCell<Strings>,
+        pub(super) pages: adw::NavigationView,
+        /// Why nothing was opened, on the first page.
+        pub(super) notice: OnceCell<gtk::Label>,
+        /// What the passphrase page holds, while it is shown.
+        pub(super) form: RefCell<Option<super::Form>>,
+        pub(super) session: RefCell<Option<Session>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Window {
+        const NAME: &'static str = "CapsuleWindow";
+        type Type = super::Window;
+        type ParentType = adw::ApplicationWindow;
+    }
+
+    impl ObjectImpl for Window {}
+    impl WidgetImpl for Window {}
+
+    impl WindowImpl for Window {
+        fn close_request(&self) -> glib::Propagation {
+            // Waits until what was asked of the library is on disk.
+            drop(self.session.take());
+            tracing::debug!("window closed");
+            self.parent_close_request()
+        }
+    }
+
+    impl ApplicationWindowImpl for Window {}
+    impl AdwApplicationWindowImpl for Window {}
+}
+
+glib::wrapper! {
+    /// A window of the app.
+    pub struct Window(ObjectSubclass<imp::Window>)
+        @extends adw::ApplicationWindow, gtk4::ApplicationWindow, gtk4::Window, gtk4::Widget,
+        @implements gio::ActionGroup, gio::ActionMap, gtk4::Accessible, gtk4::Buildable,
+            gtk4::ConstraintTarget, gtk4::Native, gtk4::Root, gtk4::ShortcutManager;
+}
+
+impl Window {
+    /// A window with the first page, speaking `strings`.
+    #[must_use]
+    pub fn new(strings: Strings) -> Self {
+        let window: Self = glib::Object::builder()
+            .property("title", strings.get("app_name"))
+            .property("default-width", 800)
+            .property("default-height", 600)
+            .build();
+        let pages = &window.imp().pages;
+        window.imp().strings.get_or_init(|| strings);
+        // Added and not pushed, so it is there to come back to.
+        pages.add(&window.welcome());
+        // Whoever goes back leaves no passphrase behind.
+        pages.connect_popped(glib::clone!(
+            #[weak]
+            window,
+            move |_, _| {
+                window.imp().form.take();
+            }
+        ));
+        adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(pages));
+        window
+    }
+
+    /// Do `intent` with the folder at `path`: ask for the passphrase, or say why not.
+    pub fn choose(&self, path: PathBuf, intent: Intent) {
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let folder = path.clone();
+                let step = off_thread(move || library::next_step(&folder, intent)).await;
+                window.say(step.as_ref().err());
+                if let Ok(step) = step {
+                    window.imp().pages.push(&window.passphrase(path, step));
+                }
+            }
+        ));
+    }
+
+    fn strings(&self) -> &Strings {
+        // Set before the first page is made.
+        self.imp()
+            .strings
+            .get_or_init(|| Strings::for_languages::<&str>([]))
+    }
+
+    /// Say on the first page why nothing was opened, or take that away.
+    fn say(&self, refusal: Option<&Refusal>) {
+        let text = refusal.map(|refusal| self.strings().refusal(refusal));
+        if let Some(notice) = self.imp().notice.get() {
+            show_notice(notice, text.as_deref());
+        }
+    }
+
+    fn welcome(&self) -> adw::NavigationPage {
+        let strings = self.strings();
+        let open = pill(&strings.get("app.open_library.open"));
+        open.add_css_class("suggested-action");
+        let create = pill(&strings.get("app.open_library.create"));
+        for (button, intent) in [(&open, Intent::Open), (&create, Intent::Create)] {
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| window.ask_for_folder(intent)
+            ));
+        }
+        let notice = self.imp().notice.get_or_init(notice);
+
+        let body = column();
+        body.append(&open);
+        body.append(&create);
+        body.append(notice);
+        let title = strings.get("app_name");
+        let status = adw::StatusPage::builder()
+            .title(&title)
+            .description(strings.get("app.open_library.welcome.description"))
+            .child(&body)
+            .build();
+        page(WELCOME, &title, &status)
+    }
+
+    fn ask_for_folder(&self, intent: Intent) {
+        let title = self.strings().get(match intent {
+            Intent::Open => "app.open_library.choose.open",
+            Intent::Create => "app.open_library.choose.create",
+        });
+        let dialog = gtk4::FileDialog::builder().title(title).modal(true).build();
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                match dialog.select_folder_future(Some(&window)).await {
+                    Ok(folder) => match folder.path() {
+                        Some(path) => window.choose(path, intent),
+                        // A place that the system does not mount, such as a phone.
+                        None => window.say(Some(&Refusal::NoLibrary)),
+                    },
+                    Err(error) if error.matches(gtk4::DialogError::Dismissed) => {}
+                    Err(error) => {
+                        tracing::error!(%error, "the folder chooser failed");
+                        window.say(Some(&Refusal::Other(error.to_string())));
+                    }
+                }
+            }
+        ));
+    }
+
+    /// The page that asks for the passphrase of the library at `path`.
+    fn passphrase(&self, path: PathBuf, step: Step) -> adw::NavigationPage {
+        let strings = self.strings();
+        let is_new = step != Step::Unlock;
+        let (title, description, action) = if is_new {
+            ("new.title", "new.description", "new.action")
+        } else {
+            ("unlock.title", "unlock.description", "unlock.action")
+        };
+        let own = |key: &str| format!("app.open_library.{key}");
+        let title = strings.get(&own(title));
+        let name = library::name_of(&path);
+        let description = strings.with(&own(description), &[("name", Value::Str(&name))]);
+
+        let body = column();
+        body.append(&paragraph(&description));
+        if is_new {
+            body.append(&paragraph(&strings.get("app.open_library.new.warning")));
+        }
+        let first = field(&strings.get("app.open_library.passphrase.field"));
+        let second = is_new.then(|| field(&strings.get("app.open_library.passphrase.repeat")));
+        let list = gtk4::ListBox::builder()
+            .selection_mode(gtk4::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        list.append(&first);
+        if let Some(second) = &second {
+            list.append(second);
+        }
+        body.append(&list);
+        let notice = notice();
+        body.append(&notice);
+        let submit = pill(&strings.get(&own(action)));
+        submit.add_css_class("suggested-action");
+        submit.set_sensitive(false);
+        body.append(&submit);
+        let working = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        working.set_halign(Align::Center);
+        working.set_visible(false);
+        working.append(&gtk4::Spinner::builder().spinning(true).build());
+        working.append(&gtk4::Label::new(Some(
+            &strings.get("app.open_library.working"),
+        )));
+        body.append(&working);
+
+        let clamp = adw::Clamp::builder()
+            .maximum_size(460)
+            .valign(Align::Center)
+            .child(&body)
+            .build();
+        let page = page(PASSPHRASE, &title, &clamp);
+        let form = Form {
+            page: page.clone(),
+            path,
+            step,
+            first,
+            second,
+            notice,
+            submit,
+            working,
+        };
+        self.connect(&form);
+        self.imp().form.replace(Some(form));
+        page
+    }
+
+    /// Make the passphrase page answer. The window holds the form, and what the form's widgets call
+    /// holds neither.
+    fn connect(&self, form: &Form) {
+        for field in form.fields() {
+            field.connect_changed(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| {
+                    if let Some(form) = &*window.imp().form.borrow() {
+                        form.edited();
+                    }
+                }
+            ));
+        }
+        // Enter goes to the next field, and in the last one it is the button.
+        if let Some(second) = &form.second {
+            form.first.connect_entry_activated(glib::clone!(
+                #[weak]
+                second,
+                move |_| {
+                    second.grab_focus();
+                }
+            ));
+        }
+        let last = form.second.as_ref().unwrap_or(&form.first);
+        last.connect_entry_activated(glib::clone!(
+            #[weak(rename_to = submit)]
+            form.submit,
+            move |_| submit.emit_clicked()
+        ));
+        form.submit.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.submit()
+        ));
+        form.page.connect_shown(glib::clone!(
+            #[weak(rename_to = first)]
+            form.first,
+            move |_| {
+                first.grab_focus();
+            }
+        ));
+    }
+
+    /// Try the passphrase that was typed.
+    fn submit(&self) {
+        let Some(form) = self.imp().form.borrow().clone() else {
+            return;
+        };
+        // Also reached by the Enter key, which does not ask whether the button is there to press.
+        if !form.submit.is_sensitive() {
+            return;
+        }
+        let passphrase = form.first.passphrase();
+        if let Some(second) = &form.second
+            && second.passphrase() != passphrase
+        {
+            let different = self.strings().get("app.open_library.new.mismatch");
+            show_notice(&form.notice, Some(&different));
+            second.grab_focus();
+            return;
+        }
+        form.set_working(true);
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let (path, asked) = (form.path.clone(), form.step);
+                let entered = off_thread(move || library::enter(&path, asked, &passphrase)).await;
+                form.set_working(false);
+                match entered {
+                    Ok(opened) => window.show_library(opened),
+                    Err(refusal) => {
+                        show_notice(&form.notice, Some(&window.strings().refusal(&refusal)));
+                        form.first.grab_focus();
+                    }
+                }
+            }
+        ));
+    }
+
+    fn show_library(&self, opened: Opened) {
+        let strings = self.strings();
+        let name = library::name_of(&opened.path);
+        let photos = i64::try_from(opened.photos).unwrap_or(i64::MAX);
+        let count = strings.with(
+            "app.open_library.photo_count",
+            &[("count", Value::Int(photos))],
+        );
+        self.imp().session.replace(Some(opened.session));
+        self.imp().form.take();
+
+        let close = pill(&strings.get("app.open_library.close"));
+        close.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |close| {
+                close.set_sensitive(false);
+                window.close_library();
+            }
+        ));
+        let body = column();
+        body.append(&close);
+        let status = adw::StatusPage::builder()
+            .title(&name)
+            .description(&count)
+            .child(&body)
+            .build();
+        // Without the page that asked for the passphrase, so nothing leads back to it.
+        self.imp().pages.replace(&[page(LIBRARY, &name, &status)]);
+    }
+
+    /// Let the library go, and show the first page once it is free to be opened again.
+    fn close_library(&self) {
+        let session = self.imp().session.take();
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let closed = off_thread(move || {
+                    drop(session);
+                    Ok(())
+                })
+                .await;
+                window.imp().pages.replace_with_tags(&[WELCOME]);
+                window.say(closed.err().as_ref());
+            }
+        ));
+    }
+}
+
+/// The passphrase page's parts, and what it asks for.
+#[derive(Debug, Clone)]
+struct Form {
+    page: adw::NavigationPage,
+    path: PathBuf,
+    step: Step,
+    first: adw::PasswordEntryRow,
+    second: Option<adw::PasswordEntryRow>,
+    notice: gtk4::Label,
+    submit: gtk4::Button,
+    working: gtk4::Box,
+}
+
+impl Form {
+    fn fields(&self) -> impl Iterator<Item = &adw::PasswordEntryRow> {
+        std::iter::once(&self.first).chain(&self.second)
+    }
+
+    /// Something was typed: what was said of the passphrase before is old.
+    fn edited(&self) {
+        show_notice(&self.notice, None);
+        self.submit
+            .set_sensitive(self.fields().all(|field| !field.text().is_empty()));
+    }
+
+    /// Show that the library is opening. The page stays until the answer is here.
+    fn set_working(&self, working: bool) {
+        self.working.set_visible(working);
+        self.submit.set_sensitive(!working);
+        self.page.set_can_pop(!working);
+        for field in self.fields() {
+            field.set_sensitive(!working);
+        }
+    }
+}
+
+trait Passphrase {
+    fn passphrase(&self) -> Zeroizing<String>;
+}
+
+impl Passphrase for adw::PasswordEntryRow {
+    fn passphrase(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.text().into())
+    }
+}
+
+/// Do `work` on a thread of the pool. A crash of it is a refusal like any other.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    gio::spawn_blocking(work).await.unwrap_or_else(|_| {
+        tracing::error!("a task of the library crashed");
+        Err(Refusal::Other("internal error".to_owned()))
+    })
+}
+
+fn page(tag: &str, title: &str, content: &impl IsA<gtk4::Widget>) -> adw::NavigationPage {
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(content));
+    adw::NavigationPage::builder()
+        .tag(tag)
+        .title(title)
+        .child(&view)
+        .build()
+}
+
+fn column() -> gtk4::Box {
+    gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(18)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build()
+}
+
+fn pill(label: &str) -> gtk4::Button {
+    gtk4::Button::builder()
+        .label(label)
+        .halign(Align::Center)
+        .css_classes(["pill"])
+        .build()
+}
+
+fn field(title: &str) -> adw::PasswordEntryRow {
+    adw::PasswordEntryRow::builder().title(title).build()
+}
+
+fn paragraph(text: &str) -> gtk4::Label {
+    gtk4::Label::builder()
+        .label(text)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .justify(gtk4::Justification::Center)
+        .build()
+}
+
+/// A label for what went wrong: hidden while there is nothing.
+fn notice() -> gtk4::Label {
+    gtk4::Label::builder()
+        // Read out when it appears.
+        .accessible_role(gtk4::AccessibleRole::Alert)
+        .css_classes(["error"])
+        .justify(gtk4::Justification::Center)
+        .selectable(true)
+        .visible(false)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .build()
+}
+
+fn show_notice(notice: &gtk4::Label, text: Option<&str>) {
+    notice.set_label(text.unwrap_or_default());
+    notice.set_visible(text.is_some());
+}

@@ -1,0 +1,58 @@
+//! `capsule-desktop [FOLDER]...`: the Linux app. Each folder is a library, and gets a window.
+
+use capsule_desktop::library::Intent;
+use capsule_desktop::strings::Strings;
+use capsule_desktop::window::Window;
+use gtk4::prelude::*;
+use gtk4::{gio, glib};
+use libadwaita as adw;
+use tracing_subscriber::EnvFilter;
+
+/// The name the desktop knows the app by, which its `.desktop` file and its icon carry too.
+const APP_ID: &str = "com.justin13888.capsule";
+
+fn main() -> glib::ExitCode {
+    let default = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "warn"
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into()))
+        .with_writer(std::io::stderr)
+        .init();
+
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
+    gtk4::Window::set_default_icon_name(APP_ID);
+    app.connect_activate(|app| match app.active_window() {
+        Some(window) => window.present(),
+        None => new_window(app).present(),
+    });
+    app.connect_open(|app, folders, _| {
+        for folder in folders {
+            let window = new_window(app);
+            window.present();
+            if let Some(path) = folder.path() {
+                window.choose(path, Intent::Open);
+            } else {
+                tracing::warn!(uri = %folder.uri(), "not a local folder");
+            }
+        }
+    });
+    app.run()
+}
+
+fn new_window(app: &adw::Application) -> Window {
+    let strings = Strings::for_languages(glib::language_names());
+    gtk4::Widget::set_default_direction(if strings.is_right_to_left() {
+        gtk4::TextDirection::Rtl
+    } else {
+        gtk4::TextDirection::Ltr
+    });
+    let window = Window::new(strings);
+    window.set_application(Some(app));
+    window
+}

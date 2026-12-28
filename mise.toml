@@ -566,6 +566,47 @@ run = "cargo clippy --locked -p capsule-sdk --features ffi --all-targets -- $CLI
 [tasks.build-http3]
 run = "cargo build --locked -p capsule-sdk --features http3"
 
+# ── The Linux app ────────────────────────────────────────────────────────────
+# `capsule-desktop` with its widgets, which no workspace task builds: they need the GTK 4 and
+# libadwaita development packages (capsule-desktop/README.md). CI's `desktop` job runs the four.
+[tasks.build-desktop]
+description = "Build the Linux app"
+run = "cargo build --locked -p capsule-desktop --features gtk"
+
+[tasks.lint-check-desktop]
+run = "cargo clippy --locked -p capsule-desktop --features gtk --all-targets -- $CLIPPY_FLAGS"
+
+[tasks.doc-check-desktop]
+description = "Rustdoc gate for the Linux app with its widgets"
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = "cargo doc --locked -p capsule-desktop --features gtk --no-deps --document-private-items"
+
+# The display is GTK's own server for a browser, which comes with GTK and shows nothing here. It
+# listens on sockets in a directory of its own, so it takes no port and meets no other run. The app
+# waits for no session bus, settings store or accessibility bus.
+[tasks.test-desktop]
+description = "Test the Linux app, its window included, without a screen"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+command -v gtk4-broadwayd >/dev/null || {
+  echo "test-desktop: gtk4-broadwayd is missing; it is in the gtk4 (Fedora) or libgtk-4-bin (Ubuntu) package" >&2
+  exit 1
+}
+runtime=$(mktemp -d)
+server=
+trap 'test -z "$server" || kill "$server" 2>/dev/null || true; rm -rf "$runtime"' EXIT
+XDG_RUNTIME_DIR="$runtime" gtk4-broadwayd --unixsocket "$runtime/http" :0 &
+server=$!
+for _ in $(seq 100); do
+  test -S "$runtime/broadway1.socket" && break
+  sleep 0.1
+done
+test -S "$runtime/broadway1.socket" || { echo "test-desktop: gtk4-broadwayd did not start" >&2; exit 1; }
+XDG_RUNTIME_DIR="$runtime" GDK_BACKEND=broadway BROADWAY_DISPLAY=:0 GTK_A11Y=none \
+  GSETTINGS_BACKEND=memory cargo nextest run --locked -p capsule-desktop --features gtk
+'''
+
 # The known answers the Rust and browser crypto tests read. The generator is Python over hashlib and
 # OpenSSL, written from the design pages: never point it at the Rust code. Needs `uv`,
 # which fetches the one dependency.

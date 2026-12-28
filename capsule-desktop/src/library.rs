@@ -1,0 +1,241 @@
+//! A library as the app meets it: a folder that someone chose.
+//!
+//! [`next_step`] looks at the folder and changes nothing. [`enter`] takes a second or so, because the
+//! passphrase is hardened on purpose: never call it on the thread that draws.
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use capsule_app::catalogue::Catalogue;
+use capsule_app::open::{OpenError, Opener, sync_store_path};
+use capsule_app::session::Session;
+use capsule_core::crypto::CryptoError;
+use capsule_core::crypto::keys::ALBUM_STORE_FILE;
+use capsule_library::library::{LibraryError, init_library};
+use capsule_library::lifecycle::LifecycleError;
+use thiserror::Error;
+
+/// The product that every record the app writes names as its author.
+pub const CLIENT_ID: &str = "capsule-desktop";
+
+/// What the user came to do with a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// Open the library in it.
+    Open,
+    /// Make a library in it.
+    Create,
+}
+
+/// What has to be asked before a library can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The passphrase it has.
+    Unlock,
+    /// A new passphrase, for a library that is still to be made.
+    Create,
+    /// A new passphrase, for a library that was made without one, as `capsule library init` does.
+    Protect,
+}
+
+/// Why a library is not open.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum Refusal {
+    /// The passphrase is not the library's.
+    #[error("the passphrase does not open this library")]
+    WrongPassphrase,
+    /// Another process has it open.
+    #[error("the library is open in process {pid} on {host}")]
+    InUse {
+        /// The process.
+        pid: u32,
+        /// Its computer.
+        host: String,
+    },
+    /// A library was to be made on a network filesystem.
+    #[error("the folder is on a network filesystem ({kind})")]
+    NetworkFilesystem {
+        /// The filesystem's type, as the system names it.
+        kind: String,
+    },
+    /// A library was to be made in a folder that holds something.
+    #[error("the folder is not empty")]
+    NotEmpty,
+    /// There is no library in the folder.
+    #[error("there is no library in the folder")]
+    NoLibrary,
+    /// A newer version of Capsule wrote it.
+    #[error("a newer version of Capsule wrote the library")]
+    Newer,
+    /// The file that holds its keys is gone, and there is something they opened.
+    #[error("the library's account file is missing")]
+    KeysMissing,
+    /// Anything else, in English.
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<LibraryError> for Refusal {
+    fn from(error: LibraryError) -> Self {
+        match error {
+            LibraryError::Locked { pid, hostname, .. } => Self::InUse {
+                pid,
+                host: hostname,
+            },
+            LibraryError::NetworkFilesystem { kind, .. } => Self::NetworkFilesystem { kind },
+            LibraryError::AlreadyExists(_) | LibraryError::DirectoryNotEmpty => Self::NotEmpty,
+            LibraryError::CatalogTooNew { .. } => Self::Newer,
+            LibraryError::VersionMismatch { found, expected } if found > expected => Self::Newer,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<LifecycleError> for Refusal {
+    fn from(error: LifecycleError) -> Self {
+        match error {
+            LifecycleError::Crypto(CryptoError::Auth(_)) => Self::WrongPassphrase,
+            LifecycleError::Library(error) => error.into(),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<OpenError> for Refusal {
+    fn from(error: OpenError) -> Self {
+        match error {
+            OpenError::Library(error) => error.into(),
+            // The library is unlocked by then, so no failure here is about the passphrase.
+            error @ OpenError::DefaultAlbum(_) => Self::Other(error.to_string()),
+        }
+    }
+}
+
+impl From<io::Error> for Refusal {
+    fn from(error: io::Error) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
+/// What has to be asked to do `intent` with the folder at `path`. Reads only.
+///
+/// # Errors
+///
+/// [`Refusal`], when the answer cannot change what comes next.
+pub fn next_step(path: &Path, intent: Intent) -> Result<Step, Refusal> {
+    let step = look(path, intent);
+    tracing::info!(path = %path.display(), ?intent, ?step, "a folder was chosen");
+    step
+}
+
+fn look(path: &Path, intent: Intent) -> Result<Step, Refusal> {
+    let state = path.join(".library");
+    if exists(&state.join("version.cbor"))? {
+        // A library that is there is opened, also by someone who came to make one: the folder
+        // chooser remembers the last folder.
+        return if exists(&state.join("account.cbor"))? {
+            Ok(Step::Unlock)
+        } else if exists(&state.join(ALBUM_STORE_FILE))? {
+            // Opening it would write a new account and an empty album store over this one.
+            Err(Refusal::KeysMissing)
+        } else {
+            Ok(Step::Protect)
+        };
+    }
+    match intent {
+        Intent::Open => Err(Refusal::NoLibrary),
+        Intent::Create if is_vacant(path)? => Ok(Step::Create),
+        Intent::Create => Err(Refusal::NotEmpty),
+    }
+}
+
+/// Whether something is at `path`. A path that leads through a file is of nothing.
+fn exists(path: &Path) -> io::Result<bool> {
+    match path.try_exists() {
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(false),
+        found => found,
+    }
+}
+
+/// Whether nothing is at `path`, or an empty folder.
+fn is_vacant(path: &Path) -> io::Result<bool> {
+    match fs::read_dir(path) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// A library that is open, and what the first screen says of it.
+#[derive(Debug)]
+pub struct Opened {
+    /// Its owner until the window lets it go.
+    pub session: Session,
+    /// Where it is.
+    pub path: PathBuf,
+    /// How many photos and videos the timeline has.
+    pub photos: usize,
+}
+
+/// What a library at `path` is called: its folder's name.
+#[must_use]
+pub fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+/// Open the library at `path` with the `passphrase` that `asked` asked for, making it first where
+/// that was the question. The folder is looked at again, because it can have changed meanwhile, and
+/// because an attempt that stopped half-way left a library that only needs its passphrase.
+///
+/// # Errors
+///
+/// [`Refusal`]. A library that was made and not opened stays, and [`next_step`] asks for a
+/// passphrase for it the next time.
+#[tracing::instrument(skip_all, fields(path = %path.display(), ?asked))]
+pub fn enter(path: &Path, asked: Step, passphrase: &str) -> Result<Opened, Refusal> {
+    let opened = match (asked, look(path, Intent::Create)) {
+        (Step::Create, Ok(Step::Create)) => create(path, passphrase),
+        (_, Ok(Step::Unlock)) | (Step::Create | Step::Protect, Ok(Step::Protect)) => {
+            unlock(path, passphrase)
+        }
+        // The library went away. A passphrase typed to open one never makes one.
+        (Step::Unlock, Ok(Step::Protect)) => Err(Refusal::KeysMissing),
+        (_, Ok(Step::Create)) => Err(Refusal::NoLibrary),
+        (_, Err(refusal)) => Err(refusal),
+    };
+    match &opened {
+        Ok(opened) => tracing::info!(photos = opened.photos, "library open"),
+        Err(refusal) => tracing::warn!(%refusal, "the library did not open"),
+    }
+    opened
+}
+
+/// The two steps of the CLI: `capsule library init`, and the first command to use the library.
+fn create(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
+    init_library(path, &name_of(path))?.close()?;
+    tracing::info!("library made");
+    unlock(path, passphrase)
+}
+
+fn unlock(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
+    let opener = Opener {
+        client_id: CLIENT_ID,
+        client_version: env!("CARGO_PKG_VERSION"),
+        sync_store: sync_store_path(),
+    };
+    let workspace = opener.open(path, passphrase)?;
+    let photos = Catalogue::read(&workspace).timeline().len();
+    let session = Session::start(workspace, |event| {
+        tracing::debug!(?event, "library session");
+    })?;
+    Ok(Opened {
+        session,
+        path: path.to_owned(),
+        photos,
+    })
+}
+
+#[cfg(test)]
+mod tests;
