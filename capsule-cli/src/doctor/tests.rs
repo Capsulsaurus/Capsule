@@ -46,6 +46,12 @@ fn a_library_that_did_not_open_is_refused_or_reported_by_why() {
     let (_, found) = unopened(root.path(), newer.into()).unwrap();
     assert_eq!(found.unwrap().code, Code::CatalogNewer);
 
+    let missing = root.path().join(".library/account.cbor");
+    let (reason, found) =
+        unopened(root.path(), LifecycleError::AccountFileMissing(missing)).unwrap();
+    assert!(reason.contains(".library/account.cbor"), "{reason}");
+    assert_eq!(found, None);
+
     let damaged = LifecycleError::Cbor("torn".to_owned());
     assert_eq!(unopened(root.path(), damaged).unwrap().1, None);
 }

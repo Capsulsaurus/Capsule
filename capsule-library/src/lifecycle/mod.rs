@@ -296,6 +296,11 @@ pub enum LifecycleError {
     /// build ([`LibraryError::CatalogTooNew`]) — instead of matching on text.
     #[error("open library: {0}")]
     Library(#[from] LibraryError),
+    /// The library has no account file, and holds something that an account made: its albums'
+    /// keys, its device directory or a file of an asset. A new account could open none of it, and
+    /// would write over the keys. Nothing was written; the file has to be put back.
+    #[error("the library was used, and its account file is missing: {}", .0.display())]
+    AccountFileMissing(PathBuf),
     /// The durable album-key store could not be read or written. Never
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]

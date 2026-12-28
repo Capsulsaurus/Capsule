@@ -10,9 +10,8 @@ use capsule_app::catalogue::Catalogue;
 use capsule_app::open::{OpenError, Opener, sync_store_path};
 use capsule_app::session::Session;
 use capsule_core::crypto::CryptoError;
-use capsule_core::crypto::keys::ALBUM_STORE_FILE;
 use capsule_library::library::{LibraryError, init_library};
-use capsule_library::lifecycle::LifecycleError;
+use capsule_library::lifecycle::{LifecycleError, Workspace};
 use thiserror::Error;
 
 /// The product that every record the app writes names as its author.
@@ -100,6 +99,7 @@ impl From<LifecycleError> for Refusal {
         match error {
             LifecycleError::Crypto(CryptoError::Auth(_)) => Self::WrongPassphrase,
             LifecycleError::Library(error) => error.into(),
+            LifecycleError::AccountFileMissing(_) => Self::KeysMissing,
             other => Self::Other(other.to_string()),
         }
     }
@@ -137,11 +137,8 @@ fn look(path: &Path, intent: Intent) -> Result<Step, Refusal> {
     if exists(&state.join("version.cbor"))? {
         // A library that is there is opened, also by someone who came to make one: the folder
         // chooser remembers the last folder.
-        return if exists(&state.join("account.cbor"))? {
+        return if Workspace::has_account(path)? {
             Ok(Step::Unlock)
-        } else if exists(&state.join(ALBUM_STORE_FILE))? {
-            // Opening it would write a new account and an empty album store over this one.
-            Err(Refusal::KeysMissing)
         } else {
             Ok(Step::Protect)
         };

@@ -1874,8 +1874,12 @@ async fn auth_register(
     )?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
     let mut workspace = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| failed(&e, format!("Could not create the account: {e}")))?,
+        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params()).map_err(
+            |e| {
+                let why = describe_open_error(&e);
+                failed(&e, format!("Could not create the account: {why}"))
+            },
+        )?,
     );
 
     progress(json, "Creating your Capsule account…".green());
@@ -2504,7 +2508,7 @@ async fn auth_escrow(
     )?;
     let mut workspace = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| failed(&e, escrow_failed(&e.to_string())))?,
+            .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
     );
 
     let current = match current {
@@ -3745,12 +3749,25 @@ fn opener() -> Opener<'static> {
     }
 }
 
+/// Why a library did not open, with what to do where the user can do something.
+fn describe_open_error(error: &LifecycleError) -> String {
+    match error {
+        LifecycleError::AccountFileMissing(path) => format!(
+            "the file that holds this library's keys is missing. Nothing was changed. Put {} back \
+             from a backup of the library, then try again.",
+            path.display()
+        ),
+        other => other.to_string(),
+    }
+}
+
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
     opener().open(library, passphrase).map_err(|e| match &e {
         OpenError::Library(cause) => {
-            failed(cause, format!("Failed to open signed workspace: {cause}"))
+            let why = describe_open_error(cause);
+            failed(cause, format!("Failed to open signed workspace: {why}"))
         }
         OpenError::DefaultAlbum(cause) => failed(
             cause,

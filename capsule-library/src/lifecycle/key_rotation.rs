@@ -8,7 +8,6 @@
 //! [Keys — Replacing the Account's Keys]: https://docs/design/cryptography/keys/#replacing-the-accounts-keys
 
 use std::fs;
-use std::path::PathBuf;
 
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
@@ -23,6 +22,7 @@ use capsule_core::crypto::pwkdf::{self, WrapPurpose};
 use capsule_core::crypto::recovery_key::{ChangedKey, KeyChange};
 use uuid::Uuid;
 
+use super::open::account_path;
 use super::{LifecycleError, Result, Workspace, now_rfc3339};
 use crate::account::DeviceSignerRecord;
 use crate::album_store::AlbumStoreFile;
@@ -358,12 +358,8 @@ impl Workspace {
         Ok(())
     }
 
-    fn account_file_path(&self) -> PathBuf {
-        self.root.join(".library").join("account.cbor")
-    }
-
     fn account_file(&self) -> Result<AccountFile> {
-        let bytes = fs::read(self.account_file_path())
+        let bytes = fs::read(account_path(&self.root))
             .map_err(|error| LifecycleError::Io(error.to_string()))?;
         cbor::from_slice(&bytes).map_err(|error| LifecycleError::Cbor(error.to_string()))
     }
@@ -371,7 +367,7 @@ impl Workspace {
     fn write_account_file(&self, file: &AccountFile) -> Result<()> {
         let bytes = cbor::to_canonical_vec(file)
             .map_err(|error| LifecycleError::Cbor(error.to_string()))?;
-        write_durable(&self.account_file_path(), &bytes)
+        write_durable(&account_path(&self.root), &bytes)
             .map_err(|error| LifecycleError::Io(error.to_string()))
     }
 }
