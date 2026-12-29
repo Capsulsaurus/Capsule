@@ -598,10 +598,14 @@ fn a_stack_that_is_opened_or_closed_on_its_page_is_counted_in_the_name() {
         app.wait_for(&app.strings.position(2, count));
         let name = app.name_of("app.media.photo", 2, 2, count);
         let photo = line(AccessibleRole::Img, &name, &app.strings.graded(flag, 0), "");
-        // Its picture may still be on the way, which a progress bar beside it tells.
-        let mut found = controls(page.upcast_ref()).into_iter();
+        // While its picture is on the way, a spinner stands in its place.
         let image = format!("{:?} ", AccessibleRole::Img);
-        assert_eq!(found.find(|line| line.starts_with(&image)), Some(photo));
+        let shown = || {
+            let mut found = controls(page.upcast_ref()).into_iter();
+            found.find(|line| line.starts_with(&image))
+        };
+        app.wait_until("the picture", || shown().is_some());
+        assert_eq!(shown(), Some(photo));
     };
     let whole = StepFlag::Stack {
         state: GroupCullState::Mixed,
