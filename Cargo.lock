@@ -790,6 +790,7 @@ dependencies = [
  "gamut-core 2.0.1",
  "gamut-core 4.0.0",
  "gamut-icc",
+ "gamut-isobmff 4.0.0",
  "gamut-jpeg",
  "gamut-jxl",
  "gamut-png",
@@ -6316,7 +6317,14 @@ name = "rawshift-image-cr3"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
 dependencies = [
+ "gamut-core 4.0.0",
+ "gamut-ifd",
+ "gamut-isobmff 4.0.0",
  "rawshift-image-core",
+ "rawshift-image-ifd",
+ "rawshift-image-ljpeg",
+ "rayon",
+ "tracing",
 ]
 
 [[package]]
@@ -6324,7 +6332,10 @@ name = "rawshift-image-crw"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
 dependencies = [
+ "gamut-core 4.0.0",
  "rawshift-image-core",
+ "rawshift-image-ifd",
+ "rawshift-image-ljpeg",
 ]
 
 [[package]]

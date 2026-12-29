@@ -16,11 +16,13 @@
 //!    decode there and nothing to fake: the assertion is that they are *recognised* and refused
 //!    with a typed error.
 //! 4. **Synthetic RAW files** ([`dng_cfa`], [`dng_linear_jxl`], [`sony_arw`], [`canon_cr2`],
-//!    [`nikon_nef`], [`fujifilm_raf`]) for the RAW families that decode. The container is written by
+//!    [`nikon_nef`], [`fujifilm_raf`], [`Cr3`], [`Crw`]) for the RAW families that decode. The
+//!    container of the TIFF-based ones is written by
 //!    [`TiffWriter`], a minimal little-endian IFD serialiser kept here (the RAW reader no longer
 //!    exports one), which only serialises the IFDs this suite specifies; the ARW's and the CR2's raw
 //!    frame is a lossless-JPEG stream encoded here ([`ljpeg_encode`]), so like the hand-built PNG its
-//!    scan data owes nothing to the decoder under test.
+//!    scan data owes nothing to the decoder under test. So are the CR3's ([`crx_encode`]) and the
+//!    CRW's ([`crw_encode`]).
 //!
 //! [`fixture`] has one of these for every format, which holds the table on the Thumbnails page.
 
@@ -33,6 +35,7 @@ use gamut_jxl::{Container, JxlEncoder};
 use gamut_png::PngEncoder;
 use uuid::Uuid;
 
+use super::canon::crw_orientation;
 use super::decode::{
     Decoder, RawshiftDecoder, balanced_color, check_decoded_budget, decode_embedded_preview,
     decode_error, decode_frame, decode_guarded, decode_standard, embedded_preview_within,
@@ -417,8 +420,8 @@ fn fixture(format: StillFormat) -> (Vec<u8>, &'static str) {
         StillFormat::Heic => (isobmff(b"heic"), "heic"),
         StillFormat::Arw => (sony_arw(16, 8, &samples, |_| {}, |_| {}), "arw"),
         StillFormat::Cr2 => (canon_cr2(16, 8, &samples, |_| {}), "cr2"),
-        StillFormat::Cr3 => (isobmff(b"crx "), "cr3"),
-        StillFormat::Crw => (b"II\x1A\x00\x00\x00HEAPCCDR".to_vec(), "crw"),
+        StillFormat::Cr3 => (Cr3::new(64, 48).file(), "cr3"),
+        StillFormat::Crw => (Crw::new().file(), "crw"),
         StillFormat::Dng => (dng_cfa(16, 8, &samples, |_| {}), "dng"),
         StillFormat::Nef => (nikon_nef(16, 8, &samples, |_| {}), "nef"),
         StillFormat::Raf => (
@@ -1767,6 +1770,309 @@ fn fujifilm_raf_of_area(
     raf
 }
 
+/// A synthetic Canon CR3 of a scene whose left half is bright: the boxes that state the camera and
+/// locate the sensor data, and the data as one tile of lossless CRX. Each field is something a test
+/// makes the file lie about.
+#[derive(Clone)]
+struct Cr3 {
+    /// What the codec configuration states, and the picture holds unless a test changes it.
+    size: (u32, u32),
+    /// The first and the last column and row of the picture, as `[left, top, right, bottom]`.
+    area: Option<[u16; 4]>,
+    /// The IFD0 in the `CMT1` box.
+    ifd0: Vec<u8>,
+    /// The encoding type: 0 for a photo, 3 for a RAW burst.
+    encoding: u8,
+    /// Whether the track says how its data is coded.
+    configured: bool,
+    /// Bytes of sensor data stated beyond the ones there.
+    excess: u32,
+    data: Vec<u8>,
+}
+
+impl Cr3 {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            size: (width, height),
+            area: None,
+            ifd0: exif(1, "Canon Synthetic"),
+            encoding: 0,
+            configured: true,
+            excess: 0,
+            data: crx_encode(width, height, 12_000, 1_200),
+        }
+    }
+
+    fn turned(orientation: u16) -> Self {
+        Self {
+            ifd0: oriented(orientation),
+            ..Self::new(64, 48)
+        }
+    }
+
+    fn file(&self) -> Vec<u8> {
+        let words = |values: &[u32]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_be_bytes())
+                .collect()
+        };
+        let (width, height) = self.size;
+        // The version 0x100, one tile, 14 bits in four planes, and the size of the header.
+        let mut codec = words(&[0, 0x0100_0000, width, height, width, height]);
+        codec.extend([14, 0x40, self.encoding << 4, 0]);
+        codec.extend((CRX_HEADER_BYTES as u32).to_be_bytes());
+        // The fields of the sample entry, of which only the size of the picture is read.
+        let mut entry = vec![0; 82];
+        if self.configured {
+            entry.extend(bmff_box(b"CMP1", &codec));
+        }
+        if let Some(area) = self.area {
+            let mut fields = vec![0; 16];
+            fields.extend(area.iter().flat_map(|side| side.to_be_bytes()));
+            let area = [vec![0; 4], bmff_box(b"IAD1", &fields)].concat();
+            entry.extend(bmff_box(b"CDI1", &area));
+        }
+        let stated = self.data.len() as u32 + self.excess;
+        let head = |offset: usize| {
+            let samples = [
+                bmff_box(
+                    b"stsd",
+                    &[words(&[0, 1]), bmff_box(b"CRAW", &entry)].concat(),
+                ),
+                bmff_box(b"stsz", &words(&[0, stated, 1])),
+                bmff_box(b"stco", &words(&[0, 1, offset as u32])),
+            ];
+            let table = bmff_box(b"minf", &bmff_box(b"stbl", &samples.concat()));
+            let canon = [
+                b"\x85\xC0\xB6\x87\x82\x0F\x11\xE0\x81\x11\xF4\xCE\x46\x2B\x6A\x48".to_vec(),
+                bmff_box(b"CNCV", b"CanonCR3_001/00.09.00/00.00.00"),
+                bmff_box(b"CMT1", &self.ifd0),
+            ];
+            let movie = [
+                bmff_box(b"uuid", &canon.concat()),
+                bmff_box(b"trak", &bmff_box(b"mdia", &table)),
+            ];
+            [
+                bmff_box(b"ftyp", b"crx \0\0\0\x01crx isom"),
+                bmff_box(b"moov", &movie.concat()),
+            ]
+            .concat()
+        };
+        let mut file = head(head(0).len());
+        file.extend(&self.data);
+        file
+    }
+}
+
+/// An ISO-BMFF box.
+fn bmff_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let size = 8 + body.len() as u32;
+    [&size.to_be_bytes()[..], kind, body].concat()
+}
+
+/// The header of [`crx_encode`]: a record for the tile, and two for each of the four planes.
+const CRX_HEADER_BYTES: usize = 12 + 4 * (12 + 12);
+
+/// A scene of 14 bits as the lossless kind of Canon's CRX: four planes of a quarter of the picture,
+/// each coded as differences to its median edge prediction in adaptive Golomb-Rice codes. The scene
+/// is grey, `bright` on the left and `dark` on the right. Every second column of a plane is one level
+/// up, so that no two neighbours are equal and the run mode never starts.
+fn crx_encode(width: u32, height: u32, bright: i32, dark: i32) -> Vec<u8> {
+    let (width, height) = (width as usize / 2, height as usize / 2);
+    let mut low_bits = 0u32;
+    // The first row looks flat to the decoder, which asks for a run there: one of length 0.
+    let mut bits = vec![false];
+    let row: Vec<i32> = (0..width)
+        .map(|x| if x < width / 2 { bright } else { dark } + (x % 2) as i32 - (1 << 13))
+        .collect();
+    for y in 0..height {
+        // All rows are alike, and what is above the first is 0.
+        let above = |x: usize| if y == 0 { 0 } else { row[x] };
+        for x in 0..width {
+            let prediction = if x == 0 {
+                above(0)
+            } else {
+                let (left, up) = (row[x - 1], above(x));
+                (left + up - above(x - 1)).clamp(left.min(up), left.max(up))
+            };
+            let difference = row[x] - prediction;
+            let code = (difference << 1 ^ difference >> 31) as u32;
+            let mut put = |value: u32, count: u32| {
+                bits.extend((0..count).rev().map(|bit| u64::from(value) >> bit & 1 == 1));
+            };
+            let zeros = code >> low_bits;
+            if zeros < 41 {
+                put(0, zeros);
+                put(1, 1);
+                put(code & ((1 << low_bits) - 1), low_bits);
+            } else {
+                put(0, 41);
+                put(1, 1);
+                put(code, 21);
+            }
+            let seen = if y > 0 && x + 1 < width {
+                (code + 2 * above(x).abs_diff(above(x + 1))) / 2
+            } else {
+                code
+            };
+            let scaled = seen >> low_bits;
+            let falls = seen < (1 << low_bits) / 2;
+            low_bits =
+                (low_bits - u32::from(falls) + u32::from(scaled > 2) + u32::from(scaled > 5))
+                    .min(15);
+        }
+    }
+    let plane: Vec<u8> = bits
+        .chunks(8)
+        .map(|byte| {
+            let set = byte.iter().enumerate().filter(|(_, bit)| **bit);
+            set.fold(0, |byte, (at, _)| byte | 0x80 >> at)
+        })
+        .collect();
+
+    let mut data = Vec::new();
+    let mut record = |kind: u8, size: usize, fields: u32| {
+        data.extend([0xFF, kind, 0, 8]);
+        data.extend((size as u32).to_be_bytes());
+        data.extend(fields.to_be_bytes());
+    };
+    record(1, 4 * plane.len(), 0);
+    for index in 0..4 {
+        // The plane is predicted, and its one subband has the quantiser of step 1.
+        record(2, plane.len(), index << 28 | 1 << 27);
+        record(3, plane.len(), 4 << 19);
+    }
+    assert_eq!(data.len(), CRX_HEADER_BYTES);
+    for _ in 0..4 {
+        data.extend(&plane);
+    }
+    data
+}
+
+/// A synthetic Canon CRW of 64x16 samples of 12 bits whose left quarter is bright: CIFF blocks that
+/// state the camera, the sensor and the rotation, and the compressed sensor data.
+#[derive(Clone)]
+struct Crw {
+    /// What SensorInfo states, and the picture holds unless a test changes it.
+    size: (u16, u16),
+    /// The borders of the picture on the sensor: left, top, right and bottom.
+    borders: [u16; 4],
+    /// Clockwise, in degrees.
+    rotation: i32,
+    /// The first value of ColorInfo2, which is above 512 for filters in complementary colours.
+    filters: Option<u16>,
+}
+
+impl Crw {
+    fn new() -> Self {
+        Self {
+            size: (64, 16),
+            borders: [0, 0, 63, 15],
+            rotation: 0,
+            filters: None,
+        }
+    }
+
+    fn file(&self) -> Vec<u8> {
+        let shorts = |values: &[u16]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        let longs = |values: &[u32]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        let sensor = crw_encode();
+        let (width, height) = self.size;
+        let [left, top, right, bottom] = self.borders;
+        let aspect = 1.0_f32.to_bits();
+        let picture = [
+            u32::from(width),
+            u32::from(height),
+            aspect,
+            self.rotation as u32,
+        ];
+        let mut properties = vec![
+            (
+                0x1031,
+                shorts(&[34, width, height, 1, 1, left, top, right, bottom]),
+            ),
+            (0x1835, longs(&[0, 0, 514, sensor.len() as u32])),
+        ];
+        if let Some(kind) = self.filters {
+            properties.push((0x102C, shorts(&[kind, 0, 0, 0])));
+        }
+        let camera = ciff_block(&[(0x080A, b"Canon\0Canon Synthetic\0".to_vec())]);
+        let image = ciff_block(&[
+            (0x2807, camera),
+            (0x1810, longs(&picture)),
+            (0x300B, ciff_block(&properties)),
+        ]);
+        let mut file = b"II\x1A\0\0\0HEAPCCDR\x02\0\x01\0\0\0\0\0\0\0\0\0".to_vec();
+        file.extend(ciff_block(&[(0x2005, sensor), (0x300A, image)]));
+        file
+    }
+}
+
+/// A block of a CIFF file: the values, the directory that locates them, and where that is.
+fn ciff_block(values: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    let mut block = Vec::new();
+    let mut directory = (values.len() as u16).to_le_bytes().to_vec();
+    for (tag, value) in values {
+        directory.extend(tag.to_le_bytes());
+        directory.extend((value.len() as u32).to_le_bytes());
+        directory.extend((block.len() as u32).to_le_bytes());
+        block.extend(value);
+    }
+    let at = block.len() as u32;
+    block.extend(directory);
+    block.extend(at.to_le_bytes());
+    block
+}
+
+/// The sensor data of [`Crw`]: the lowest two bits of each sample, which are 0, then 514 bytes that
+/// nothing reads, then the upper ten bits in the Huffman codes of Canon's table 0. Each row is a block
+/// of 64 and starts from 512 again: 750 in 32 columns and 75 in the others.
+fn crw_encode() -> Vec<u8> {
+    let mut bits = Vec::new();
+    let mut put = |value: u32, count: u32| {
+        bits.extend((0..count).rev().map(|bit| value >> bit & 1 == 1));
+    };
+    for row in 0..16 {
+        // The first column is 238 up. That difference carries over, so later rows state none.
+        if row == 0 {
+            put(0b11100, 5); // 8 bits follow.
+            put(238, 8);
+        } else {
+            put(0b11110, 5); // No bits follow.
+        }
+        put(0b11_1010, 6); // The second column, 8 bits.
+        put(238, 8);
+        // 14 columns alike, and then the first two that are 675 down, of 10 bits each.
+        put(0xFFF7, 16);
+        put(1023 - 675, 10);
+        put(0b11_1111_1010, 10);
+        put(1023 - 675, 10);
+        put(0b1_1111_1011, 9); // The rest of the block is alike.
+    }
+    bits.resize(bits.len().next_multiple_of(8), true);
+    let mut data = vec![0; 64 * 16 / 4 + 514];
+    for byte in bits.as_chunks::<8>().0 {
+        let byte = byte.iter().fold(0, |byte, bit| byte << 1 | u8::from(*bit));
+        data.push(byte);
+        // As in a JPEG, a zero follows it.
+        if byte == 0xFF {
+            data.push(0);
+        }
+    }
+    data
+}
+
 /// The mean luminance (red channel; the scenes are grey) of each half of a frame, as
 /// `(left, right, top, bottom)`.
 fn half_means(image: &RgbaImage) -> (u32, u32, u32, u32) {
@@ -1834,8 +2140,16 @@ fn every_raw_family_decodes_through_the_raw_pipeline() {
         ),
         (raf(false), "raf", StillFormat::Raf, 14),
         (raf(true), "raf", StillFormat::Raf, 14),
+        (Cr3::new(64, 48).file(), "cr3", StillFormat::Cr3, 14),
+        (Crw::new().file(), "crw", StillFormat::Crw, 12),
     ];
     for (bytes, ext, format, bit_depth) in cases {
+        // Canon's codecs have a smallest picture, and the CRW's seam is at a quarter of the row.
+        let (width, height, seam) = match format {
+            StillFormat::Cr3 => (64, 48, 32),
+            StillFormat::Crw => (64, 16, 16),
+            _ => (width, height, width / 2),
+        };
         let probed = RawshiftDecoder
             .probe(&bytes, ext)
             .unwrap_or_else(|e| panic!("probing the .{ext} fixture: {e}"));
@@ -1843,10 +2157,8 @@ fn every_raw_family_decodes_through_the_raw_pipeline() {
         assert_eq!(probed.stored_dimensions, (width, height));
         assert_eq!(probed.bit_depth, Some(bit_depth));
         assert_eq!(probed.gamut, Gamut::Srgb);
-        assert_eq!(
-            probed.orientation, None,
-            "the fixture carries no orientation tag"
-        );
+        // The two Canon fixtures state that they are upright, and the others state nothing.
+        assert!(matches!(probed.orientation, None | Some(1)), ".{ext}");
 
         let decoded = decode_guarded(&RawshiftDecoder, &bytes, ext)
             .unwrap_or_else(|e| panic!("decoding the .{ext} fixture: {e}"));
@@ -1883,7 +2195,7 @@ fn every_raw_family_decodes_through_the_raw_pipeline() {
             .enumerate()
             .filter(|(i, _)| {
                 let (x, y) = (i % w, i / w);
-                x.abs_diff(w / 2) > 3 && (2..w - 2).contains(&x) && (2..h - 2).contains(&y)
+                x.abs_diff(seam as usize) > 3 && (2..w - 2).contains(&x) && (2..h - 2).contains(&y)
             });
         for (i, px) in interior {
             assert!(
@@ -1907,8 +2219,8 @@ fn a_raw_is_the_size_of_its_image_area() {
     assert_eq!((decoded.width(), decoded.height()), (16, 8));
 }
 
-/// `process` applies the orientation its reader reports, and Capsule the one a CR2, NEF or RAF states
-/// and its reader does not. Either way it is applied once: a quarter turn transposes the frame once, and the bright left half lands on top.
+/// `process` applies the orientation its reader reports, and Capsule the one a CR2, CR3, CRW, NEF or RAF
+/// states and its reader does not. Either way it is applied once: a quarter turn transposes the frame once, and the bright left half lands on top.
 #[test]
 fn a_raw_orientation_is_applied_exactly_once() {
     let (width, height) = (16u32, 8u32);
@@ -1939,7 +2251,21 @@ fn a_raw_orientation_is_applied_exactly_once() {
         (cr2, "cr2"),
         (nef, "nef"),
         (raf, "raf"),
+        (Cr3::turned(6).file(), "cr3"),
+        (
+            Crw {
+                rotation: 90,
+                ..Crw::new()
+            }
+            .file(),
+            "crw",
+        ),
     ] {
+        let (width, height) = match ext {
+            "cr3" => (64, 48),
+            "crw" => (64, 16),
+            _ => (width, height),
+        };
         let probed = RawshiftDecoder.probe(&bytes, ext).expect("probe");
         assert_eq!(probed.orientation, Some(6));
         assert_eq!(probed.stored_dimensions, (width, height));
@@ -2735,20 +3061,181 @@ fn an_unsupported_raw_variant_defers() {
     }
 }
 
-/// A family with no decoder is recognised and refused at the gate, before any decoder runs. It is fed
-/// a file the ARW reader *would* decode, so the refusal is provably the gate's and not a parse
-/// failure that happens to look like one.
+/// A CR3 or CRW that states which part of its sensor is the picture is that size.
 #[test]
-fn canon_crw_is_recognised_and_refused() {
-    let bytes = decodable_arw();
-    assert_eq!(StillFormat::detect(&bytes, "crw"), Some(StillFormat::Crw));
-    let refused = MediaError::UnsupportedFormat {
-        format: StillFormat::Crw,
-        op: FormatOp::Decode,
+fn a_canon_raw_is_the_size_of_its_image_area() {
+    let cr3 = Cr3 {
+        area: Some([8, 4, 47, 35]),
+        ..Cr3::new(64, 48)
     };
-    assert_eq!(RawshiftDecoder.probe(&bytes, "crw"), Err(refused.clone()));
-    assert_eq!(RawshiftDecoder.decode(&bytes, "crw"), Err(refused.clone()));
-    assert_eq!(extract_embedded_preview(&bytes, "crw"), Err(refused));
+    let crw = Crw {
+        borders: [4, 2, 51, 13],
+        ..Crw::new()
+    };
+    for (bytes, ext, size) in [(cr3.file(), "cr3", (40, 32)), (crw.file(), "crw", (48, 12))] {
+        let probed = RawshiftDecoder.probe(&bytes, ext).expect("probe");
+        assert_eq!(probed.stored_dimensions, size, ".{ext}");
+        let decoded = RawshiftDecoder.decode(&bytes, ext).expect("decode");
+        assert_eq!((decoded.width(), decoded.height()), size, ".{ext}");
+    }
+}
+
+/// The sensor size a CR3's codec box or a CRW's SensorInfo states is what the decoder allocates, so it
+/// is held to the budget by the probe. So is the place of the sensor data to the file.
+#[test]
+fn a_canon_raw_is_held_to_the_budget_and_its_file() {
+    let cr3 = |size| Cr3 {
+        size,
+        ..Cr3::new(64, 48)
+    };
+    let crw = |size| Crw { size, ..Crw::new() };
+    for (bytes, ext, pixels) in [
+        (cr3((20_000, 20_000)).file(), "cr3", 400_000_000),
+        // The product does not fit in 32 bits.
+        (cr3((1 << 31, 1 << 31)).file(), "cr3", 1 << 62),
+        (crw((65_534, 65_534)).file(), "crw", 65_534 * 65_534),
+        // A RAF is no TIFF either.
+        (
+            fujifilm_raf(65_534, 65_534, &[0; 64], &[], false),
+            "raf",
+            65_534 * 65_534,
+        ),
+    ] {
+        let refused = MediaError::PixelBudgetExceeded {
+            pixels,
+            limit: MAX_DECODE_PIXELS,
+        };
+        assert_eq!(RawshiftDecoder.probe(&bytes, ext), Err(refused.clone()));
+        assert_eq!(RawshiftDecoder.decode(&bytes, ext), Err(refused));
+    }
+
+    for excess in [1, u32::MAX - 100_000] {
+        let past = Cr3 {
+            excess,
+            ..Cr3::new(64, 48)
+        };
+        assert_raw_decode_failure(&past.file(), "cr3", StillFormat::Cr3, "runs past the");
+    }
+    let no_size = cr3((0, 48)).file();
+    assert_raw_decode_failure(&no_size, "cr3", StillFormat::Cr3, "no sensor size");
+    let no_codec = Cr3 {
+        configured: false,
+        ..Cr3::new(64, 48)
+    };
+    assert_raw_decode_failure(&no_codec.file(), "cr3", StillFormat::Cr3, "no sensor size");
+    assert_raw_decode_failure(
+        &crw((0, 16)).file(),
+        "crw",
+        StillFormat::Crw,
+        "no valid sensor size",
+    );
+}
+
+/// Neither container is a TIFF, so nothing walks it first. A file cut short or damaged anywhere is
+/// refused with a typed error or decodes, and never panics.
+#[test]
+fn a_damaged_canon_raw_never_panics() {
+    for (whole, ext) in [(Cr3::turned(6).file(), "cr3"), (Crw::new().file(), "crw")] {
+        for length in (0..whole.len()).step_by(7) {
+            let cut = RawshiftDecoder.decode(&whole[..length], ext);
+            assert!(cut.is_err(), ".{ext} of {length} bytes: {cut:?}");
+        }
+        for at in 0..whole.len() {
+            let mut damaged = whole.clone();
+            damaged[at] ^= 0xFF;
+            if RawshiftDecoder.probe(&damaged, ext).is_ok() {
+                let _ = RawshiftDecoder.decode(&damaged, ext);
+            }
+        }
+    }
+}
+
+/// What upstream has no decoder for defers: a RAW burst, a sensor with filters in complementary
+/// colours, and a raw dump of CHDK, which is samples from the first byte on.
+#[test]
+fn a_canon_raw_without_a_decoder_defers() {
+    let burst = Cr3 {
+        encoding: 3,
+        ..Cr3::new(64, 48)
+    };
+    let complementary = Crw {
+        filters: Some(1028),
+        ..Crw::new()
+    };
+    let dump = [0x01, 0x08, 0x84, 0xF0, 0x07, 0x20].repeat(100);
+    for (bytes, ext, format) in [
+        (burst.file(), "cr3", StillFormat::Cr3),
+        (complementary.file(), "crw", StillFormat::Crw),
+        (dump, "crw", StillFormat::Crw),
+    ] {
+        assert_eq!(StillFormat::detect(&bytes, ext), Some(format));
+        assert_eq!(
+            RawshiftDecoder.decode(&bytes, ext),
+            Err(MediaError::UnsupportedFormat {
+                format,
+                op: FormatOp::Decode,
+            })
+        );
+    }
+}
+
+/// A CR3 states its orientation as EXIF does, and a CRW as degrees clockwise. What means nothing, or
+/// cannot be read, turns nothing and refuses nothing.
+#[test]
+fn a_canon_orientation_is_read_from_its_own_container() {
+    let probe = |bytes: Vec<u8>, ext| RawshiftDecoder.probe(&bytes, ext).expect(ext).orientation;
+    for orientation in 1..=8 {
+        assert_eq!(
+            probe(Cr3::turned(orientation).file(), "cr3"),
+            Some(orientation)
+        );
+    }
+    assert_eq!(probe(Cr3::turned(9).file(), "cr3"), None);
+    // An IFD0 whose first entry claims more than its box holds.
+    let mut unsound = Cr3::turned(6);
+    let entry = u32::from_le_bytes(*unsound.ifd0[4..].first_chunk().expect("a header")) as usize;
+    unsound.ifd0[entry + 2 + 4..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(probe(unsound.file(), "cr3"), None);
+
+    let crw = |rotation| Crw {
+        rotation,
+        ..Crw::new()
+    };
+    for (degrees, orientation) in [
+        (0, Some(1)),
+        (90, Some(6)),
+        (180, Some(3)),
+        (270, Some(8)),
+        (-90, Some(8)),
+        (450, Some(6)),
+        (45, None),
+        (i32::MIN, None),
+    ] {
+        assert_eq!(probe(crw(degrees).file(), "crw"), orientation, "{degrees}");
+    }
+}
+
+/// Every entry of the root block names nearly all of it as a nested block, so each level holds the
+/// same thousand entries again. Without a bound on the entries visited, this would not end.
+#[test]
+fn a_crw_whose_blocks_contain_themselves_is_walked_once() {
+    const ENTRIES: u16 = 1000;
+    let directory = 2 + u32::from(ENTRIES) * 10;
+    let mut bytes = b"II\x1A\0\0\0HEAPCCDR".to_vec();
+    bytes.resize(26, 0);
+    bytes.extend(ENTRIES.to_le_bytes());
+    for index in 0..u32::from(ENTRIES) {
+        bytes.extend(0x300A_u16.to_le_bytes());
+        // Any four of the zeros at the end put the directory of the block at its start.
+        bytes.extend((directory + 4 * (1 + index % 8)).to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+    }
+    bytes.extend([0; 4 * 9]);
+    assert_eq!(crw_orientation(&bytes), None);
+    assert!(matches!(
+        RawshiftDecoder.probe(&bytes, "crw"),
+        Err(MediaError::Decode { .. })
+    ));
 }
 
 /// A decodable ARW, for a test to rename.
@@ -2901,6 +3388,12 @@ fn a_tagged_embedded_preview_keeps_its_own_orientation() {
 #[test]
 fn a_still_without_an_embedded_preview_has_none() {
     assert_eq!(extract_embedded_preview(&decodable_arw(), "arw"), Ok(None));
+    let cr3 = Cr3::new(64, 48).file();
+    assert_eq!(extract_embedded_preview(&cr3, "cr3"), Ok(None));
+    assert_eq!(
+        extract_embedded_preview(&Crw::new().file(), "crw"),
+        Ok(None)
+    );
     let jpeg = preview_jpeg();
     assert_eq!(extract_embedded_preview(&jpeg, "jpg"), Ok(None));
     assert_eq!(

@@ -33,6 +33,7 @@ media = [
     "dep:gamut-core",
     "dep:gamut-core-2",
     "dep:gamut-icc",
+    "dep:gamut-isobmff",
     "dep:gamut-jpeg",
     "dep:gamut-png",
     "dep:gamut-xmp",
@@ -168,6 +169,8 @@ rawshift-image = { workspace = true, features = [
     "ppm-decode",
     "arw-decode",
     "cr2-decode",
+    "cr3-decode",
+    "crw-decode",
     "dng-decode",
     "nef-decode",
     "raf-decode",
@@ -183,9 +186,12 @@ rawshift-video = { workspace = true, features = ["mp4"], optional = true }
 # The encoders of a plaintext export (`media::rendition`) and, for JXL, of the master derivative,
 # called directly because rawshift only decodes. They are the crates rawshift decodes with, at the
 # commit `[patch.crates-io]` in the root manifest names. `gamut-icc` writes the sRGB profile of an
-# export whose source has none.
+# export whose source has none. `gamut-isobmff` is not an encoder: it is the box reader rawshift opens
+# a CR3 with, and finds the orientation that rawshift does not report yet (`media/canon.rs`). Drop it
+# when rawshift does. Refused: a box walk of our own.
 gamut-core = { version = "4.0.0", optional = true }
 gamut-icc = { version = "3.0.0", optional = true }
+gamut-isobmff = { version = "4.0.0", optional = true }
 gamut-jpeg = { version = "1.0.0", optional = true }
 gamut-jxl = { version = "1.0.0", default-features = false, features = ["encode"], optional = true }
 gamut-png = { version = "1.0.0", optional = true }

@@ -27,10 +27,10 @@
 //!
 //! 1. **RAW refinement.** ARW, CR2, DNG and NEF are TIFF containers and CR3 is ISO-BMFF; their
 //!    headers are their container's, so only the extension distinguishes a Sony ARW from a
-//!    scanner's TIFF. A misrefinement costs a deferral, never wrong pixels: the RAW families that
-//!    decode do so through `rawshift-image`'s RAW reader, which identifies the file again from its
-//!    own IFD0 (`DNGVersion`, then `Make`) and refuses one it cannot place as an unsupported
-//!    variant, and the others do not decode at all.
+//!    scanner's TIFF. A misrefinement costs a deferral, never wrong pixels: the RAW families
+//!    decode through `rawshift-image`'s RAW reader, which identifies the file again from its
+//!    own header and IFD0 (`DNGVersion`, then `Make`) and refuses one it cannot place as an
+//!    unsupported variant.
 //! 2. **Fallback.** When the header sniffs to nothing at all.
 
 use std::fmt;
@@ -87,9 +87,10 @@ pub enum StillFormat {
     Arw,
     /// Canon CR2. Decoded like an ARW; the reduced sRAW and mRAW sizes defer.
     Cr2,
-    /// Canon CR3. Recognised, not decoded: this build does not turn on upstream's decoder.
+    /// Canon CR3. Decoded like an ARW, lossless RAW or lossy C-RAW; a RAW burst defers.
     Cr3,
-    /// Canon CRW. Recognised, not decoded, like a CR3.
+    /// Canon CRW, the CIFF files before CR2. Decoded like an ARW; a sensor with filters in
+    /// complementary colours defers, and so does a raw dump of CHDK, which shares the extension.
     Crw,
     /// Adobe DNG (including Apple ProRAW). Decoded by `rawshift-image`'s RAW pipeline where the raw
     /// IFD is uncompressed, Deflate, lossless JPEG or JPEG XL (ProRAW).
@@ -105,8 +106,7 @@ pub enum StillFormat {
 ///
 /// Logged verbatim on a deferral so the gap is legible in the field rather than only in a doc.
 /// Every one is pure Rust, so the table is the same in every `media` build. HEIC is out by licence
-/// policy, and CR3 and CRW because their decoders are not turned on (issue #1987). The table a reader
-/// sees is in Thumbnails, and a test holds it to this one.
+/// policy. The table a reader sees is in Thumbnails, and a test holds it to this one.
 pub const SUPPORTED_STILL_FORMATS: &[StillFormat] = &[
     StillFormat::Jpeg,
     StillFormat::Png,
@@ -118,12 +118,14 @@ pub const SUPPORTED_STILL_FORMATS: &[StillFormat] = &[
     StillFormat::Avif,
     StillFormat::Arw,
     StillFormat::Cr2,
+    StillFormat::Cr3,
+    StillFormat::Crw,
     StillFormat::Dng,
     StillFormat::Nef,
     StillFormat::Raf,
 ];
 
-/// The RAW families, all of them recognised. CR3 and CRW are the two that do not decode.
+/// The RAW families, all of which decode.
 const RAW_FORMATS: &[StillFormat] = &[
     StillFormat::Arw,
     StillFormat::Cr2,
@@ -149,9 +151,8 @@ impl StillFormat {
     }
 
     /// Whether the format is one of the RAW families, which decode through `rawshift-image`'s RAW
-    /// pipeline rather than its standard-image one. Their container is TIFF or ISO-BMFF, so the
-    /// extension is what names the family. Not all are
-    /// [decodable](Self::is_decodable).
+    /// pipeline rather than its standard-image one. Most are a TIFF, so the extension is what names
+    /// the family.
     pub fn is_raw(self) -> bool {
         RAW_FORMATS.contains(&self)
     }
