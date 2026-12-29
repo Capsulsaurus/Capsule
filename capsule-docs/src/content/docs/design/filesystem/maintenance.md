@@ -63,7 +63,7 @@ The server's order is [](/design/transfer/upload/#finalization-and-integrity): n
 
 S1. On opening, at most once per interval, a client removes `.tmp` files under `media/` older than an age floor, so it never races a write in flight. It does not log each removal yet.
 
-S2. Every open removes what an interrupted import of in-memory bytes left in `.library/staging/`. Those are plaintext copies of photos that no command lists. The library lock is held, so no import is writing there, and the caller that staged the bytes still had them.
+S2. Every open removes what an interrupted import of in-memory bytes, or a crash of the Linux app while a video was lent to a player (:rule[design/clients#G4]), left in `.library/staging/`. Those are plaintext copies of photos and videos that no command lists. The library lock is held, so no import and no app is writing there. Nothing is lost: the caller that staged the bytes still had them, and the original of a lent video is in the library.
 
 :::
 

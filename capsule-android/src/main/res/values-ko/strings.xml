@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">슬라이드쇼 일시 정지</string>
     <string name="app_viewer_play">재생</string>
     <string name="app_viewer_play_slideshow">슬라이드쇼 재생</string>
+    <string name="app_viewer_player_failed">비디오를 열 수 없습니다: %s</string>
+    <string name="app_viewer_player_from_guest">이 비디오는 업로드 링크를 통해 받은 것입니다. Capsule은 모르는 사람의 파일을 다른 앱에서 열지 않습니다.</string>
+    <string name="app_viewer_player_none">이 비디오를 열 수 있는 앱이 없습니다. 비디오 플레이어를 설치한 후 다시 시도하세요.</string>
+    <string name="app_viewer_player_open">비디오 플레이어에서 열기</string>
+    <string name="app_viewer_player_opening">비디오 플레이어에서 여는 중…</string>
     <string name="app_viewer_previous_photo">이전 사진</string>
     <string name="app_viewer_sample_description">영역을 그리기 위한 샘플 사진</string>
     <string name="app_viewer_sample_title">샘플 사진</string>

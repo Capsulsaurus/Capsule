@@ -9399,6 +9399,31 @@
     "origin": "machine",
     "source": "47369692f6c2d4bb"
   },
+  "app.viewer.player.failed": {
+    "message": "비디오를 열 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "이 비디오는 업로드 링크를 통해 받은 것입니다. Capsule은 모르는 사람의 파일을 다른 앱에서 열지 않습니다.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "이 비디오를 열 수 있는 앱이 없습니다. 비디오 플레이어를 설치한 후 다시 시도하세요.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "비디오 플레이어에서 열기",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "비디오 플레이어에서 여는 중…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
+  },
   "app.viewer.previous_photo": {
     "message": "이전 사진",
     "origin": "machine",

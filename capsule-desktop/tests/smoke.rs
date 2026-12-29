@@ -4,16 +4,17 @@
 //! The folder chooser alone is left out. It is a window of the desktop, not of the app.
 
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
-use capsule_desktop::browse;
 use capsule_desktop::library::{self, Intent, Refusal, Step};
 use capsule_desktop::link::{self, Account, Linker, Status};
 use capsule_desktop::pictures::Unreadable;
 use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
+use capsule_desktop::{browse, play};
 use capsule_e2e::Server;
 use capsule_i18n::Value;
 use capsule_library::lifecycle::Workspace;
@@ -202,6 +203,16 @@ impl App {
             let controllers = page.observe_controllers();
             controllers.into_iter().flatten().collect::<Vec<_>>()
         });
+        Self::press_on(controllers, key);
+    }
+
+    /// Press a key on the grid.
+    fn key_on_grid(&self, key: gtk4::gdk::Key) {
+        let controllers = self.grid().observe_controllers();
+        Self::press_on(controllers.into_iter().flatten(), key);
+    }
+
+    fn press_on(controllers: impl Iterator<Item = glib::Object>, key: gtk4::gdk::Key) {
         let mut keys = controllers.filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok());
         let state = gtk4::gdk::ModifierType::empty();
         let taken = keys.any(|keys| {
@@ -692,4 +703,177 @@ fn the_answer_of_a_search_waits_for_the_grid_and_is_dropped_with_an_emptied_fiel
     look_at_the_first();
     app.wait_for(&app.photos(1));
     app.wait_for(&app.strings.position(0, 1));
+}
+
+/// The folder of the run of a test that knows which players there are.
+const PLAYERS: &str = "CAPSULE_TEST_PLAYERS";
+
+/// Run the test called `name` again, in a process that finds the default apps in a folder of its own
+/// and no other: one that runs `player` for videos, or none. `keys` are more lines of its entry. In
+/// that process, its folder.
+///
+/// GTK reads where the apps are from the environment, once.
+fn with_player(name: &str, player: Option<&str>, keys: &str) -> Option<PathBuf> {
+    if let Some(scratch) = std::env::var_os(PLAYERS) {
+        return Some(scratch.into());
+    }
+    let scratch = TempDir::new().expect("a folder");
+    let at = |path: &str| {
+        let path = scratch.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("it is written");
+        path
+    };
+    // What tells a video by its name is the system's.
+    std::os::unix::fs::symlink("/usr/share/mime", at("system/mime")).expect("it is written");
+    if let Some(player) = player {
+        let script = at("player.sh");
+        std::fs::write(&script, player).expect("it is written");
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Player\nMimeType=video/mp4;\nExec=sh {} %f\n{keys}\n",
+            script.display()
+        );
+        std::fs::write(at("data/applications/player.desktop"), entry).expect("it is written");
+        let default = "[Default Applications]\nvideo/mp4=player.desktop\n";
+        std::fs::write(at("config/mimeapps.list"), default).expect("it is written");
+    }
+    let run = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", name, "--nocapture"])
+        .env(PLAYERS, scratch.path())
+        .env("XDG_DATA_HOME", at("data"))
+        .env("XDG_DATA_DIRS", at("system"))
+        .env("XDG_CONFIG_HOME", at("config"))
+        .env("XDG_CONFIG_DIRS", at("system"))
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        .status()
+        .expect("it runs");
+    assert!(run.success(), "{run}");
+    None
+}
+
+/// The library of `filled`, and where the original of the photo that `text` finds is.
+fn original_in(path: &Path, text: &'static str) -> PathBuf {
+    let opened = library::enter(path, Step::Unlock, PASSPHRASE).expect("it opens");
+    let original = change(&opened, move |ws| ws.original_path(&photo(ws, text)));
+    original.expect("a place")
+}
+
+fn copies_in(library: &Path) -> usize {
+    std::fs::read_dir(library.join(".library/staging")).map_or(0, Iterator::count)
+}
+
+#[gtk4::test]
+fn a_video_opens_in_a_player_that_cannot_change_the_original() {
+    use gtk4::gdk::Key;
+    // It does what it can to the file it is given, and then tells which that was.
+    let player = r#"chmod u+w "$1" && printf XXXX > "$1" && : > "$1.beside"
+rm "$1.beside" && printf %s "$1" > "$0.new" && mv "$0.new" "$0.saw""#;
+    let name = "a_video_opens_in_a_player_that_cannot_change_the_original";
+    let Some(scratch) = with_player(name, Some(player), "") else {
+        return;
+    };
+    let path = filled(&scratch, &["clip.mp4", "one.png"], write_photo);
+    let original = original_in(&path, "clip");
+    let before = std::fs::read(&original).unwrap();
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+
+    let saw = scratch.join("player.sh.saw");
+    let wait_for_player = || {
+        // Another process does not wake this one.
+        let tick =
+            glib::timeout_add_local(Duration::from_millis(20), || glib::ControlFlow::Continue);
+        app.wait_until("a word of the player", || saw.exists());
+        tick.remove();
+        let copy = PathBuf::from(std::fs::read_to_string(&saw).unwrap());
+        std::fs::remove_file(&saw).unwrap();
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            b"XXXX",
+            "the player can write"
+        );
+        assert_ne!(copy, original);
+        assert_eq!(std::fs::read(&original).unwrap(), before);
+        copy
+    };
+    app.key_on_grid(Key::o);
+    let first = wait_for_player();
+
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.wait_for(&app.strings.unreadable(&Unreadable::Video));
+    app.key(Key::o);
+    let second = wait_for_player();
+    assert!(!first.exists(), "one copy at a time");
+    app.press_icon("app.viewer.player.open");
+    let third = wait_for_player();
+    assert!(!second.exists() && third.exists());
+    let opening = app.strings.get("app.viewer.player.opening");
+    app.wait_until("no notice", || !app.texts().contains(&opening));
+
+    // A photo is not for a player.
+    app.key(Key::Right);
+    app.wait_for(&app.strings.position(1, 2));
+    assert!(!app.icon("app.viewer.player.open").is_sensitive());
+    app.key(Key::o);
+    assert!(!app.texts().contains(&opening));
+
+    app.window.close();
+    assert_eq!(copies_in(&path), 0, "the copy goes with the window");
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+}
+
+#[gtk4::test]
+fn a_video_that_cannot_be_opened_is_told_why() {
+    use gtk4::gdk::Key;
+    let name = "a_video_that_cannot_be_opened_is_told_why";
+    let Some(scratch) = with_player(name, None, "") else {
+        return;
+    };
+    let path = filled(&scratch, &["clip.mp4", "gone.mp4"], write_photo);
+    std::fs::remove_file(original_in(&path, "gone")).unwrap();
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    let no_player = app.strings.unopened(&play::Refusal::NoPlayer);
+    let not_here = app.strings.unopened(&play::Refusal::NotHere);
+    let told = |text: &String| app.texts().iter().filter(|told| *told == text).count();
+
+    // Below the grid, and on the page that is opened over it.
+    app.key_on_grid(Key::o);
+    app.wait_for(&no_player);
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.wait_until("the reason on the page", || {
+        app.shown::<gtk4::GridView>().is_empty() && told(&no_player) == 1
+    });
+    assert_eq!(copies_in(&path), 0, "nothing is copied for nobody");
+
+    // What was said of one video is not said of the next.
+    app.key(Key::Right);
+    app.wait_for(&app.strings.position(1, 2));
+    assert_eq!(told(&no_player), 0);
+    app.key(Key::o);
+    app.wait_for(&not_here);
+}
+
+#[gtk4::test]
+fn a_player_that_does_not_start_is_told_and_its_copy_goes() {
+    use gtk4::gdk::Key;
+    let name = "a_player_that_does_not_start_is_told_and_its_copy_goes";
+    // The system finds the player, and cannot start it in a folder that is not there.
+    let Some(scratch) = with_player(name, Some(""), "Path=/nowhere/at/all") else {
+        return;
+    };
+    let path = filled(&scratch, &["clip.mp4"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    let failed = app.strings.unopened(&play::Refusal::Other(String::new()));
+    let is_told = || app.texts().iter().any(|text| text.starts_with(&failed));
+
+    app.key_on_grid(Key::o);
+    app.wait_until("why it did not start", is_told);
+    assert_eq!(copies_in(&path), 1);
+
+    // It can be tried again. The window is closed before that is done.
+    app.key_on_grid(Key::o);
+    assert!(!is_told());
+    app.window.close();
+    assert_eq!(copies_in(&path), 0);
 }

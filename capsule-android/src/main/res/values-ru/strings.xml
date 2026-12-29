@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">Приостановить слайд-шоу</string>
     <string name="app_viewer_play">Воспроизвести</string>
     <string name="app_viewer_play_slideshow">Запустить слайд-шоу</string>
+    <string name="app_viewer_player_failed">Не удалось открыть видео: %s</string>
+    <string name="app_viewer_player_from_guest">Это видео получено по ссылке для загрузки. Capsule не открывает файлы незнакомцев в других приложениях.</string>
+    <string name="app_viewer_player_none">Нет приложения для этого видео. Установите видеоплеер и повторите попытку.</string>
+    <string name="app_viewer_player_open">Открыть в видеоплеере</string>
+    <string name="app_viewer_player_opening">Открывается в видеоплеере…</string>
     <string name="app_viewer_previous_photo">Предыдущее фото</string>
     <string name="app_viewer_sample_description">Временное фото для рисования областей</string>
     <string name="app_viewer_sample_title">Пример фото</string>

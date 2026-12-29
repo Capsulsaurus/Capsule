@@ -23,6 +23,8 @@ use crate::zoom::Zoom;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask {
     Step(Step),
+    /// Open the video in the system's player.
+    Play,
     Zoom(Zoom),
     Closer,
     Farther,
@@ -39,6 +41,8 @@ pub(super) struct Viewer {
     refusal: adw::StatusPage,
     /// What was asked for and cannot be, while a picture is shown.
     notice: gtk4::Label,
+    /// What became of opening a video in the system's player.
+    pub(super) player: gtk4::Label,
     position: gtk4::Label,
     /// Each with what it asks for.
     pub(super) buttons: Vec<(gtk4::Button, Ask)>,
@@ -103,6 +107,11 @@ impl Viewer {
                 "app.viewer.next_photo",
                 Ask::Step(Step::Next),
             ),
+            (
+                "media-playback-start-symbolic",
+                "app.viewer.player.open",
+                Ask::Play,
+            ),
             ("zoom-out-symbolic", "app.viewer.zoom_out", Ask::Farther),
             (
                 "zoom-fit-best-symbolic",
@@ -137,6 +146,8 @@ impl Viewer {
         let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         body.append(&stack);
         body.append(&trouble);
+        let player = notice();
+        body.append(&player);
         body.append(&bar);
         Self {
             page: page(None, title, &body),
@@ -145,6 +156,7 @@ impl Viewer {
             picture,
             refusal,
             notice: trouble,
+            player,
             position,
             buttons: buttons.into(),
             chosen: Cell::default(),
@@ -206,7 +218,7 @@ impl Viewer {
         self.wait();
         self.say(None);
         for (button, ask) in &self.buttons {
-            if !matches!(ask, Ask::Step(_)) {
+            if !matches!(ask, Ask::Step(_) | Ask::Play) {
                 button.set_sensitive(false);
             }
         }
