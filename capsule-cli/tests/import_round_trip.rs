@@ -1656,6 +1656,48 @@ fn until_a_file_is_imported(log: &Path) {
     }
 }
 
+/// A folder with `count` files, each with bytes of its own.
+#[cfg(unix)]
+fn numbered_photos(fx: &Fixture, count: u64) -> PathBuf {
+    let photos = fx.home.join("photos");
+    for at in 0..count {
+        let (name, bytes) = (format!("{at}.jpg"), format!("photo {at}"));
+        write_files(&photos, &[(&name, bytes.as_bytes())]);
+    }
+    photos
+}
+
+/// Run the import `args`, and press Ctrl-C once a file is in the library.
+#[cfg(unix)]
+fn interrupted(fx: &Fixture, args: &[&str]) -> Output {
+    let log = fx.home.join("stages.jsonl");
+    let args = [args, &["--stage-log", path(&log)]].concat();
+    let child = start(&fx.home, &args, true);
+    until_a_file_is_imported(&log);
+    let pid = libc::pid_t::try_from(child.id()).expect("a process id");
+    // SAFETY: `pid` is a child that has not been waited for, so it names no other process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    child.wait_with_output().expect("the import ends")
+}
+
+/// Ctrl-C during an import with `--push` skips the push too. There is no session, so a push that was
+/// tried would fail and say so.
+#[cfg(unix)]
+#[test]
+fn an_import_that_is_interrupted_does_not_push() {
+    let fx = fixture();
+    let photos = numbered_photos(&fx, 300);
+    let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
+    args.extend(["--passphrase-stdin", "--push"]);
+
+    let out = interrupted(&fx, &args);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("Stopped with"), "stdout:\n{stdout}");
+    assert_eq!(out.status.code(), Some(8), "stderr:\n{stderr}");
+    assert!(!stderr.contains("Not authenticated"), "{stderr}");
+}
+
 /// Ctrl-C during an import: the run finishes the file in hand, prints its whole report, says how to
 /// go on, and leaves a library that opens clean. The same command then imports the rest.
 #[cfg(unix)]
@@ -1663,30 +1705,11 @@ fn until_a_file_is_imported(log: &Path) {
 fn an_import_that_is_interrupted_reports_and_the_next_goes_on() {
     const FILES: u64 = 300;
     let fx = fixture();
-    let photos = fx.home.join("photos");
-    let bytes: Vec<String> = (0..FILES).map(|at| format!("photo {at}")).collect();
-    let names: Vec<String> = (0..FILES).map(|at| format!("{at}.jpg")).collect();
-    let files: Vec<(&str, &[u8])> = names
-        .iter()
-        .zip(&bytes)
-        .map(|(name, bytes)| (name.as_str(), bytes.as_bytes()))
-        .collect();
-    write_files(&photos, &files);
+    let photos = numbered_photos(&fx, FILES);
     let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
     args.extend(["--passphrase-stdin", "--json"]);
 
-    let log = fx.home.join("stages.jsonl");
-    let child = start(
-        &fx.home,
-        &[&args[..], &["--stage-log", path(&log)]].concat(),
-        true,
-    );
-    until_a_file_is_imported(&log);
-    let pid = libc::pid_t::try_from(child.id()).expect("a process id");
-    // SAFETY: `pid` is a child that has not been waited for, so it names no other process.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-    let out = child.wait_with_output().expect("the import ends");
-
+    let out = interrupted(&fx, &args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(8), "stderr:\n{stderr}");
     assert!(stderr.contains("run the same command again"), "{stderr}");

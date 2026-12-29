@@ -18,12 +18,13 @@
 //! own, because it was an original in the library that wrote the export.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
-use capsule_core::import::scan::{ImportCandidate, ScanNote};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::sidecar::{Gps, GpsSource, StackRole};
 use uuid::Uuid;
 
@@ -32,6 +33,7 @@ use crate::export::document::{JsonSidecar, SIDECAR_FORMAT, Stack, XMP_HEAD};
 use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
+use crate::import::roots::{SourceGone, unless_gone};
 use crate::lifecycle::MAX_RATING;
 
 /// The largest sidecar that is read. A real one is a few kilobytes.
@@ -62,13 +64,23 @@ enum Own {
 
 /// Remove the files that Capsule's own export wrote beside the photos from `files`, and return what
 /// they say. One that describes no file, or that cannot be read, is named in `notes`.
-pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanNote>) -> Export {
-    let mut own: BTreeMap<PathBuf, Own> = files
-        .iter()
-        .filter_map(|path| Some((path.clone(), recognise(path)?)))
-        .collect();
+///
+/// # Errors
+///
+/// [`SourceGone`], when a file could not be read and the one of `roots` it is in is no longer there.
+pub(crate) fn take(
+    files: &mut Vec<PathBuf>,
+    notes: &mut BTreeMap<PathBuf, ScanNote>,
+    roots: &[SourceRoot],
+) -> Result<Export, SourceGone> {
+    let mut own: BTreeMap<PathBuf, Own> = BTreeMap::new();
+    for path in files.iter() {
+        if let Some(recognised) = recognise(path, roots)? {
+            own.insert(path.clone(), recognised);
+        }
+    }
     if own.is_empty() {
-        return Export::default();
+        return Ok(Export::default());
     }
     let originals = originals_among(&own);
     own.retain(|path, _| !originals.contains(path));
@@ -89,11 +101,16 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
         };
         // `IMG.jpg.json` describes `IMG.jpg`.
         let photo = path.with_extension("");
-        let twins = twins_of(&photo)
-            .into_iter()
-            .filter(|twin| present.contains(twin.as_path()))
-            .filter(|twin| !originals.contains(twin) && is_exported_xmp(twin));
-        let its_files: Vec<PathBuf> = twins.chain([path.clone()]).collect();
+        let mut its_files: Vec<PathBuf> = Vec::new();
+        for twin in twins_of(&photo) {
+            if present.contains(twin.as_path())
+                && !originals.contains(&twin)
+                && is_exported_xmp(&twin, roots)?
+            {
+                its_files.push(twin);
+            }
+        }
+        its_files.push(path.clone());
         let document = match document {
             Ok(document) => document,
             Err(reason) => {
@@ -127,7 +144,7 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
         "import scan: a Capsule export was read"
     );
     notes.extend(said);
-    export
+    Ok(export)
 }
 
 /// The files of `own` that have a sidecar themselves. `a.json.json` makes `a.json` one, and is then
@@ -155,32 +172,42 @@ fn twins_of(photo: &Path) -> BTreeSet<PathBuf> {
     BTreeSet::from([long.into(), photo.with_extension("xmp")])
 }
 
-fn recognise(path: &Path) -> Option<Own> {
-    let name = path.file_name()?.to_str()?;
+fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGone> {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return Ok(None);
+    };
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
     {
-        let sums = name.starts_with(SUMS) && ends_with_manifest(path).unwrap_or(false);
-        return sums.then_some(Own::Closing);
+        if !name.starts_with(SUMS) {
+            return Ok(None);
+        }
+        let sums = unless_gone(roots, path, ends_with_manifest(path))?.unwrap_or(false);
+        return Ok(sums.then_some(Own::Closing));
     }
     // A file that cannot be read stays a file to import, which reports it.
-    let head = head(path, HEAD_BYTES).ok()?;
-    let format = format_of(&head)?;
+    let Ok(head) = unless_gone(roots, path, head(path, HEAD_BYTES))? else {
+        return Ok(None);
+    };
+    let Some(format) = format_of(&head) else {
+        return Ok(None);
+    };
     if format.starts_with(MANIFEST_FAMILY) {
-        return Some(Own::Closing);
+        return Ok(Some(Own::Closing));
     }
     if format == SIDECAR_FORMAT {
-        let read = read_bounded(path, MAX_SIDECAR_BYTES).map_err(|error| error.to_string());
-        return Some(Own::Sidecar(read.and_then(|bytes| {
+        let read = unless_gone(roots, path, read_bounded(path, MAX_SIDECAR_BYTES))?;
+        let read = read.map_err(|error| error.to_string());
+        return Ok(Some(Own::Sidecar(read.and_then(|bytes| {
             serde_json::from_slice(&bytes).map_err(|error| error.to_string())
-        })));
+        }))));
     }
-    format.starts_with(SIDECAR_FAMILY).then(|| {
+    Ok(format.starts_with(SIDECAR_FAMILY).then(|| {
         Own::Sidecar(Err(format!(
             "its format is {format}, which this version does not know"
         )))
-    })
+    }))
 }
 
 /// The value of `format` where it is the first key of the JSON object that starts with `head`.
@@ -212,8 +239,9 @@ fn ends_with_manifest(path: &Path) -> io::Result<bool> {
     Ok(end == line.as_bytes())
 }
 
-fn is_exported_xmp(path: &Path) -> bool {
-    head(path, XMP_HEAD.len() as u64).is_ok_and(|head| head == XMP_HEAD.as_bytes())
+fn is_exported_xmp(path: &Path, roots: &[SourceRoot]) -> Result<bool, SourceGone> {
+    let head = unless_gone(roots, path, head(path, XMP_HEAD.len() as u64))?;
+    Ok(head.is_ok_and(|head| head == XMP_HEAD.as_bytes()))
 }
 
 impl Export {

@@ -69,6 +69,7 @@ fn the_forecast_is_what_the_import_then_does() {
     let source = SourceMetadataIndex::empty();
 
     let mut foreseen: Vec<(PathBuf, &str)> = foresee(&plan, &source)
+        .unwrap()
         .into_iter()
         .map(|(path, file)| match file {
             FileForecast::Import {
@@ -100,6 +101,34 @@ fn the_forecast_is_what_the_import_then_does() {
     }
 }
 
+/// Pipeline S11 in the forecast: a file that cannot be read is one file, and a source that went
+/// away ends it.
+#[test]
+fn a_forecast_ends_when_its_source_is_gone() {
+    use crate::import::steady::faults::{Op, fail, lose};
+
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let photo = src.path().join("photo.jpg");
+    fs::write(&photo, b"photo").unwrap();
+    let ws = library(lib.path());
+    let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+    let plan = plan(&scan, ws.db(), &ImportConfig::default()).unwrap();
+    let source = SourceMetadataIndex::empty();
+
+    fail(&photo, Op::Open, 4);
+    let foreseen = foresee(&plan, &source).unwrap();
+    let unreadable = ImportOutcome::CorruptUnreadable(String::new());
+    assert!(
+        matches!(&foreseen[..], [(path, FileForecast::Skip(outcome))]
+            if *path == photo && word(outcome) == word(&unreadable)),
+        "{foreseen:?}"
+    );
+
+    lose(src.path(), &photo, Op::Open, 0);
+    let gone = foresee(&plan, &source).unwrap_err();
+    assert_eq!(gone, SourceGone(src.path().to_path_buf()));
+}
+
 /// A photo without EXIF is dated by the exporter's record, its own or that of its copy.
 #[test]
 fn a_date_of_the_exporter_is_a_date() {
@@ -125,6 +154,7 @@ fn a_date_of_the_exporter_is_a_date() {
     )
     .unwrap();
     let dated: Vec<(String, bool)> = foresee(&plan, &source)
+        .unwrap()
         .into_iter()
         .filter_map(|(path, file)| match file {
             FileForecast::Import { dated, .. } => {

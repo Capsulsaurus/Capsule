@@ -6,7 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::exif::live_photo::{clip_live_photo_id, still_live_photo_id};
+use capsule_core::import::scan::SourceRoot;
 
+use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::steady::SteadyFile;
 
 /// The still and the clip of one Live Photo.
@@ -22,8 +24,12 @@ pub(super) struct Pair {
 /// that could go together in several ways go with those beside them and of their own name first.
 ///
 /// The stills are read only if there is a clip for them to belong to.
-pub(super) fn pairs(files: &[PathBuf]) -> Vec<Pair> {
-    pairs_read_by(files, clip_live_photo_id, still_live_photo_id)
+///
+/// # Errors
+///
+/// [`SourceGone`], when a file could not be read and the one of `roots` it is in is no longer there.
+pub(super) fn pairs(files: &[PathBuf], roots: &[SourceRoot]) -> Result<Vec<Pair>, SourceGone> {
+    pairs_read_by(files, roots, clip_live_photo_id, still_live_photo_id)
 }
 
 /// How the identifier of an open file is read.
@@ -32,14 +38,16 @@ type ReadIdentifier = fn(SteadyFile) -> io::Result<Option<String>>;
 /// [`pairs`], with the readers of a clip and of a still, so that a test can see which files are read.
 pub(super) fn pairs_read_by(
     files: &[PathBuf],
+    roots: &[SourceRoot],
     read_clip: ReadIdentifier,
     read_still: ReadIdentifier,
-) -> Vec<Pair> {
-    let clips = by_identifier(files, &["mov", "mp4"], read_clip);
+) -> Result<Vec<Pair>, SourceGone> {
+    let clips = by_identifier(files, roots, &["mov", "mp4"], read_clip)?;
     if clips.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut stills = by_identifier(files, &["heic", "heif", "jpg", "jpeg"], read_still);
+    let still_extensions = ["heic", "heif", "jpg", "jpeg"];
+    let mut stills = by_identifier(files, roots, &still_extensions, read_still)?;
     let mut pairs = Vec::new();
     for (identifier, clips) in clips {
         let Some(stills) = stills.remove(&identifier) else {
@@ -60,21 +68,22 @@ pub(super) fn pairs_read_by(
                 }),
         );
     }
-    pairs
+    Ok(pairs)
 }
 
 /// The files with one of `extensions` that carry an identifier, under it.
 ///
 /// A file that cannot be read is a candidate all the same, so a failed read costs the pairing alone
-/// and is logged.
+/// and is logged, as long as the source is there.
 fn by_identifier(
     files: &[PathBuf],
+    roots: &[SourceRoot],
     extensions: &[&str],
     read: ReadIdentifier,
-) -> BTreeMap<String, Vec<PathBuf>> {
+) -> Result<BTreeMap<String, Vec<PathBuf>>, SourceGone> {
     let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for path in files.iter().filter(|path| has_extension(path, extensions)) {
-        match SteadyFile::open(path).and_then(read) {
+        match unless_gone(roots, path, SteadyFile::open(path).and_then(read))? {
             Ok(Some(identifier)) => {
                 tracing::trace!(path = %path.display(), "import scan: Live Photo identifier found");
                 found.entry(identifier).or_default().push(path.clone());
@@ -89,7 +98,7 @@ fn by_identifier(
             ),
         }
     }
-    found
+    Ok(found)
 }
 
 /// Give each of `stills` one of `clips`, which all carry one identifier.

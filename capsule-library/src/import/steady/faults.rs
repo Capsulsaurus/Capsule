@@ -17,8 +17,12 @@ struct Fault {
     op: Op,
     /// Only a read that starts here or later fails.
     from: u64,
+    /// How many attempts are let through first.
+    passes: u32,
     /// How many more times.
     left: u32,
+    /// The source that is gone from the first failure on.
+    takes: Option<PathBuf>,
 }
 
 static FAULTS: Mutex<Vec<Fault>> = Mutex::new(Vec::new());
@@ -38,7 +42,22 @@ pub(crate) fn fail_from(path: &Path, op: Op, from: u64, times: u32) {
         path: path.to_path_buf(),
         op,
         from,
+        passes: 0,
         left: times,
+        takes: None,
+    });
+}
+
+/// Let `source` go away when `op` on `path`, a file in it, is attempted after `passes` attempts that
+/// succeed.
+pub(crate) fn lose(source: &Path, path: &Path, op: Op, passes: u32) {
+    all().push(Fault {
+        path: path.to_path_buf(),
+        op,
+        from: 0,
+        passes,
+        left: u32::MAX,
+        takes: Some(source.to_path_buf()),
     });
 }
 
@@ -50,6 +69,20 @@ pub(crate) fn check(path: &Path, op: Op, at: u64) -> io::Result<()> {
     let Some(fault) = fault else {
         return Ok(());
     };
+    if fault.passes > 0 {
+        fault.passes -= 1;
+        return Ok(());
+    }
     fault.left -= 1;
+    if let Some(source) = fault.takes.take() {
+        faults.push(Fault {
+            path: source,
+            op: Op::Stat,
+            from: 0,
+            passes: 0,
+            left: u32::MAX,
+            takes: None,
+        });
+    }
     Err(io::Error::from_raw_os_error(super::PASSING_CODES[0]))
 }

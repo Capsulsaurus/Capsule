@@ -31,6 +31,8 @@ mod ended_account;
 mod library_sync;
 mod move_release;
 mod older_backup;
+#[cfg(unix)]
+mod stream_interrupt;
 
 const NEW_PASSPHRASE: &str = "the new device's passphrase";
 

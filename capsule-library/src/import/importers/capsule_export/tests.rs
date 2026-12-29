@@ -365,3 +365,35 @@ fn a_record_is_filled_in_from_the_record_of_a_copy() {
     none.fill_from(&copy);
     assert_eq!(none, copy);
 }
+
+/// Pipeline S11: whichever read of the export's own files finds that the source went away ends the
+/// scan.
+#[test]
+fn an_export_that_goes_away_ends_the_scan_at_any_read() {
+    use crate::import::roots::SourceGone;
+    use crate::import::steady::faults::{Op, lose};
+
+    let manifest = b"{\n  \"format\": \"capsule-export/v1\"\n}\n";
+    let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
+    // A sidecar is read to find its format, and then whole.
+    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 1), (SUMS, 1)] {
+        for passes in 0..=reads {
+            let dir = folder(&[
+                ("a.jpg", b"photo"),
+                ("a.jpg.json", &sidecar(json!({}))),
+                ("a.xmp", &xmp()),
+                (MANIFEST, manifest),
+                (SUMS, sums.as_bytes()),
+            ]);
+            let source = dir.path().to_path_buf();
+            lose(&source, &source.join(name), Op::Open, passes);
+            let scanned = scan_with_records(std::slice::from_ref(&source), &Exclusions::default());
+            if passes == reads {
+                assert!(scanned.is_ok(), "{name} is read {reads} times");
+            } else {
+                let error = scanned.unwrap_err();
+                assert_eq!(error.downcast_ref(), Some(&SourceGone(source)), "{name}");
+            }
+        }
+    }
+}

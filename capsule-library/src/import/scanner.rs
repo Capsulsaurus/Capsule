@@ -54,7 +54,7 @@ pub fn scan_excluding(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
 ) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(walk(source_paths, exclusions)?.group())
+    Ok(walk(source_paths, exclusions)?.group()?)
 }
 
 /// [`scan_excluding`], and the metadata that the sidecars of Capsule's own export hold for the files
@@ -64,8 +64,8 @@ pub fn scan_with_records(
     exclusions: &Exclusions,
 ) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
     let mut walked = walk(source_paths, exclusions)?;
-    let export = capsule_export::take(&mut walked.files, &mut walked.notes);
-    let mut scanned = walked.group();
+    let export = capsule_export::take(&mut walked.files, &mut walked.notes, &walked.roots)?;
+    let mut scanned = walked.group()?;
     export.restack(&mut scanned.candidates);
     Ok((scanned, SourceMetadataIndex::from_records(export.records)))
 }
@@ -111,13 +111,13 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
 
 impl Walked {
     /// Group the files into candidates.
-    fn group(self) -> ScanResult {
+    fn group(self) -> Result<ScanResult, SourceGone> {
         let Self {
             files: all_files,
             notes,
             roots,
         } = self;
-        let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files)
+        let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files, &roots)?
             .into_iter()
             .map(|pair| ImportCandidate {
                 source_paths: vec![pair.still.clone(), pair.clip.clone()],
@@ -150,11 +150,11 @@ impl Walked {
         candidates.append(&mut group_by_stem(&media));
         attach_sidecars(&mut candidates, sidecars);
 
-        ScanResult {
+        Ok(ScanResult {
             candidates,
             notes: notes.into_iter().collect(),
             roots,
-        }
+        })
     }
 }
 

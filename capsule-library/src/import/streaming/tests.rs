@@ -965,6 +965,49 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
     assert!(ws.asset_ids().is_empty());
 }
 
+/// Pipeline E11 in this drive mode: a run that is cancelled during a file finishes that file, comes
+/// to no other, and the next run goes on.
+#[test]
+fn a_streamed_run_that_is_cancelled_finishes_the_file_in_hand() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 3);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let cancel = CancellationToken::new();
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &cancel,
+        },
+        |event| {
+            if matches!(event, StreamingEvent::Imported { .. }) {
+                cancel.cancel();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(report.halted, Some(StreamHalt::Cancelled));
+    let states: Vec<_> = report.outcomes.iter().map(|o| &o.state).collect();
+    assert_eq!(states, [&StreamedState::Released]);
+    assert_eq!(ws.asset_ids().len(), 1);
+
+    let rest = stream_with(&SourceMetadataIndex::empty(), src.path(), &mut ws);
+    assert_eq!(rest.halted, None);
+    assert_eq!(ws.asset_ids().len(), 3);
+}
+
 /// The record does not depend on the drive mode: imported, a second copy, and a paused run.
 #[test]
 fn a_streamed_run_is_recorded_like_any_other() {

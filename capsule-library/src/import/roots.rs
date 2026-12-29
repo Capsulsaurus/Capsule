@@ -60,6 +60,26 @@ pub(crate) fn gone(roots: &[SourceRoot], path: &Path) -> Option<SourceGone> {
     Some(SourceGone(root.path.clone()))
 }
 
+/// Give back `read`, what came of reading `path`, unless it failed because the source is gone. For
+/// the reads whose failure costs only what they would have told, so that a lost source does not
+/// cost the wait of each of them.
+///
+/// # Errors
+///
+/// [`SourceGone`], when `read` failed and the source is no longer there.
+pub(crate) fn unless_gone<T>(
+    roots: &[SourceRoot],
+    path: &Path,
+    read: io::Result<T>,
+) -> Result<io::Result<T>, SourceGone> {
+    if read.is_err()
+        && let Some(gone) = gone(roots, path)
+    {
+        return Err(gone);
+    }
+    Ok(read)
+}
+
 fn root(path: &Path, meta: &Metadata) -> SourceRoot {
     SourceRoot {
         path: path.to_path_buf(),

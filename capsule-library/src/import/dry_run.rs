@@ -7,6 +7,7 @@ use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::RunCopies;
 use crate::import::planner::{Holder, ImportActionPlan};
 use crate::import::progress::ImportOutcome;
+use crate::import::roots::{SourceGone, unless_gone};
 use crate::lifecycle::outlook;
 
 /// What would become of one source file.
@@ -31,11 +32,15 @@ pub enum FileForecast {
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
 /// each file of `plan`, if no file changes and none fails to be written. It writes nothing. Each
 /// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
+///
+/// # Errors
+///
+/// [`SourceGone`], when a file could not be read and its source is no longer there.
 #[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
 pub fn foresee(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
-) -> Vec<(PathBuf, FileForecast)> {
+) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
     let copies = RunCopies::new(plan, source);
     let mut files: Vec<(PathBuf, FileForecast)> = plan
         .notes
@@ -55,7 +60,7 @@ pub fn foresee(
             continue;
         }
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
-            let forecast = match outlook(path) {
+            let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
                 Ok(_) if plan.seen(path).hash.is_none() => FileForecast::Skip(
                     ImportOutcome::CorruptUnreadable("it could not be read whole".to_owned()),
@@ -76,7 +81,7 @@ pub fn foresee(
         }
     }
     tracing::info!(files = files.len(), "import: foretold, and nothing written");
-    files
+    Ok(files)
 }
 
 #[cfg(test)]

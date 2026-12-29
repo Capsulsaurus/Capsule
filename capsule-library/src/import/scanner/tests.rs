@@ -342,9 +342,46 @@ fn no_still_is_read_without_a_clip_to_pair() {
     let still = create_file(tmp.path(), "IMG_1.HEIC");
     let clip = create_file(tmp.path(), "IMG_1.MOV");
 
-    let pairs =
-        live_photo::pairs_read_by(&[still, clip], |_| Ok(None), |_| panic!("a still was read"));
-    assert!(pairs.is_empty());
+    let pairs = live_photo::pairs_read_by(
+        &[still, clip],
+        &[],
+        |_| Ok(None),
+        |_| panic!("a still was read"),
+    );
+    assert!(pairs.unwrap().is_empty());
+}
+
+/// Pipeline S11 while the files are read to pair them: the first clip or still that cannot be read
+/// ends the scan when the source went away, and costs only the pairing when it did not.
+#[test]
+fn a_scan_ends_when_its_source_goes_away_while_live_photos_are_paired() {
+    use crate::import::steady::faults::{Op, fail, lose};
+
+    for lost in ["IMG_1.HEIC", "IMG_1.MOV"] {
+        let tmp = TempDir::new().unwrap();
+        write_all(
+            tmp.path(),
+            &[
+                ("IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+                ("IMG_1.MOV", iphone_mov(IDENTIFIER)),
+            ],
+        );
+        let path = tmp.path().join(lost);
+        fail(&path, Op::Open, 4);
+        let unpaired = found(tmp.path());
+        let is_pair = |kind: &Option<StackType>| *kind == Some(StackType::LivePhoto);
+        assert!(!unpaired.iter().any(|(kind, _)| is_pair(kind)), "{lost}");
+        assert_eq!(
+            found(tmp.path()),
+            [live(["IMG_1.HEIC", "IMG_1.MOV"])],
+            "{lost}"
+        );
+
+        lose(tmp.path(), &path, Op::Open, 0);
+        let error = scan(&[tmp.path().to_path_buf()]).unwrap_err();
+        let gone = SourceGone(tmp.path().to_path_buf());
+        assert_eq!(error.downcast_ref(), Some(&gone), "{lost}");
+    }
 }
 
 /// A path that two sources reach is one file, and pairs once.
