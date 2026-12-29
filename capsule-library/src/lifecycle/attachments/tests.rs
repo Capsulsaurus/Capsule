@@ -652,6 +652,48 @@ fn an_exported_xmp_is_attached_again_beside_capsules_own() {
     }
 }
 
+/// Issue #1991: an attached `.xmp` that an export of Capsule once wrote is no twin of its photo,
+/// whichever of the two names it gets and whether or not a twin is written.
+#[test]
+fn an_attached_xmp_that_capsule_once_wrote_comes_back() {
+    let capsules = format!(
+        "{}>\n  </rdf:Description>",
+        crate::export::document::XMP_HEAD
+    );
+    for (photos, name, xmp) in [
+        (&["a.jpg"][..], "a.xmp", true),
+        (&["a.jpg", "a.arw"][..], "a.arw.xmp", true),
+        (&["a.jpg"][..], "a.xmp", false),
+    ] {
+        let mut lib = Fixture::with(photos);
+        lib.write(name, &capsules);
+        lib.import();
+        assert_eq!(lib.all_holding(&capsules).len(), 1);
+        let out = TempDir::new().unwrap();
+        let to = out.path().join("export");
+        let mut options = ExportOptions {
+            container: Container::Folder,
+            ..ExportOptions::archive(Selection::Library)
+        };
+        options.sidecars.xmp = xmp;
+        let planned = plan_of(&lib.ws, options, &to);
+        let go_on = &mut |_: crate::export::Event<'_>| std::ops::ControlFlow::Continue(());
+        lib.ws.export(&planned, &mut OriginalsHere, go_on).unwrap();
+
+        let mut back = Fixture::new();
+        import(&mut back.ws, &to);
+
+        let names: Vec<_> = planned.entries().map(|entry| &entry.path).collect();
+        let photo_of = |lib: &Fixture| {
+            let photo = lib.ws.photo_of(&lib.holding(&capsules)).unwrap();
+            lib.ws.asset(&photo).unwrap().sidecar.hash
+        };
+        assert_eq!(photo_of(&back), photo_of(&lib), "{names:?}");
+        // The photos and the attached file, and no twin.
+        assert_eq!(back.ws.asset_ids().len(), photos.len() + 1, "{names:?}");
+    }
+}
+
 /// A hidden photo hides its files: one that is named alone is refused, and one that was planned
 /// before the photo was hidden is not written.
 #[test]
