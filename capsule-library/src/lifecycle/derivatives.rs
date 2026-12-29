@@ -33,7 +33,7 @@ use capsule_core::crypto::encryption::{
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
-use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
+use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole, KeyMode, ManifestCore};
 use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
@@ -137,7 +137,7 @@ pub(super) struct DecodedStill {
 
 impl DecodedStill {
     /// `source` in a `format` that is not to be decoded here. The asset gets no derivatives.
-    pub(super) fn left_undecoded(source: &StillSource<'_>, format: StillFormat) -> Self {
+    fn left_undecoded(source: &StillSource<'_>, format: StillFormat) -> Self {
         Self {
             src: source.src.to_path_buf(),
             sniffed: Some(format),
@@ -219,6 +219,50 @@ pub(super) fn provisional_of(
         || provisional_thumbnail(decoded),
         |bytes| Ok(bytes.to_vec()),
     )
+}
+
+/// Whether a guest sealed the original `core` names. Its key is then wrapped for the album, and its
+/// blob names no epoch. The other wrapped keys are those of a photo in several albums, whose blob
+/// names the epoch it was sealed at in the first; an entry made of a guest's file names none either.
+fn sealed_by_guest(core: &ManifestCore) -> bool {
+    core.key_mode == KeyMode::Wrapped && core.sealed_epoch.is_none()
+}
+
+impl AssetState {
+    /// Whether the original came through an upload link, so that someone outside the account chose
+    /// its bytes. No decoder outside this program may read them
+    /// ([Thumbnails](https://docs/design/thumbnails/#decode-and-encode-limits), B5).
+    #[must_use]
+    pub fn is_from_guest(&self) -> bool {
+        let head = self.chain.records().last();
+        head.is_some_and(|record| sealed_by_guest(&record.manifest.core))
+    }
+}
+
+/// [`decode_still`] for the original `core` names, unless a guest sealed it and the platform's
+/// decoder would read it.
+pub(super) fn decode_original(source: &StillSource<'_>, core: &ManifestCore) -> DecodedStill {
+    decode_from(source, sealed_by_guest(core))
+}
+
+/// [`decode_still`] for a file a guest chose, unless the platform's decoder would read it.
+pub(super) fn decode_guests(source: &StillSource<'_>) -> DecodedStill {
+    decode_from(source, true)
+}
+
+fn decode_from(source: &StillSource<'_>, from_guest: bool) -> DecodedStill {
+    match StillFormat::detect(source.plaintext, source.ext) {
+        Some(format) if from_guest && format.needs_platform_decoder() => {
+            tracing::info!(
+                path = %source.src.display(),
+                %format,
+                "derivatives: a guest's file is not given to the platform's decoder; it gets no \
+                 thumbnail"
+            );
+            DecodedStill::left_undecoded(source, format)
+        }
+        _ => decode_still(source),
+    }
 }
 
 /// Decode `source` once, behind the pixel budget and the panic boundary. Never fails: bytes that

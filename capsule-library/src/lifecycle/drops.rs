@@ -34,7 +34,7 @@ use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
+use super::derivatives::{PreparedStill, StillSource, decode_guests};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -538,13 +538,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             src: &source_label,
             exif: &ExifExtract::default(),
         };
-        let decoded = match StillFormat::detect(&still, &ext) {
-            // A guest chose these bytes, so no decoder outside this program reads them.
-            Some(format) if format.needs_platform_decoder() => {
-                DecodedStill::left_undecoded(&source, format)
-            }
-            _ => decode_still(&source),
-        };
+        let decoded = decode_guests(&source);
         let PreparedStill {
             format,
             dimensions,
@@ -774,4 +768,4 @@ impl capsule_core::drop::DropAdopter for Workspace {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::lifecycle) mod tests;

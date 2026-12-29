@@ -55,7 +55,38 @@ pub fn previewable(ext: &str) -> Result<(), String> {
     }
 }
 
-/// Decode `bytes` (an original with extension `ext`) into a preview no larger than
+/// An original to decode for a preview.
+#[derive(Debug, Clone, Copy)]
+pub struct Original<'a> {
+    /// The whole file.
+    pub bytes: &'a [u8],
+    /// Its extension, which the decoder's format gate reads.
+    pub ext: &'a str,
+    /// Whether it came through an upload link ([`AssetState::is_from_guest`]).
+    ///
+    /// [`AssetState::is_from_guest`]: capsule_library::lifecycle::AssetState::is_from_guest
+    pub from_guest: bool,
+}
+
+impl Original<'_> {
+    /// Decode the original itself, unless that would show a guest's file to a decoder outside this
+    /// program ([Thumbnails](https://docs/design/thumbnails/#decode-and-encode-limits), B5). The
+    /// bytes say what the format is, and not the name the guest gave.
+    fn decode(&self, decoder: &dyn Decoder) -> Result<media::DecodedImage, String> {
+        if self.from_guest
+            && let Some(format) = media::StillFormat::detect(self.bytes, self.ext)
+            && format.needs_platform_decoder()
+        {
+            tracing::info!(%format, "preview: a guest's file is not given to the platform's decoder");
+            return Err(format!(
+                "it came through an upload link, and {format} stills from there are not decoded"
+            ));
+        }
+        media::decode_guarded(decoder, self.bytes, self.ext).map_err(|e| e.to_string())
+    }
+}
+
+/// Decode `original` into a preview no larger than
 /// `max_edge` on its long edge, behind the media module's unwind guard: a codec that panics on
 /// a hostile original costs the preview, never the client. A format with no codec in this build
 /// is the reason the pane shows.
@@ -67,18 +98,21 @@ pub fn previewable(ext: &str) -> Result<(), String> {
 /// # Errors
 ///
 /// The media module's reason the original does not decode.
-#[tracing::instrument(level = "debug", skip(decoder, bytes), fields(bytes = bytes.len()))]
+#[tracing::instrument(
+    level = "debug",
+    skip(decoder, original),
+    fields(bytes = original.bytes.len(), ext = original.ext, from_guest = original.from_guest)
+)]
 pub fn decode_preview(
     decoder: &dyn Decoder,
-    bytes: &[u8],
-    ext: &str,
+    original: Original<'_>,
     max_edge: u32,
 ) -> Result<PreviewImage, String> {
-    let embedded = media::extract_embedded_preview(bytes, ext).unwrap_or_else(|error| {
+    let embedded = media::extract_embedded_preview(original.bytes, original.ext).unwrap_or_else(|error| {
         tracing::debug!(%error, "the original's embedded preview does not read; decoding the original");
         None
     });
-    decode_preview_from(decoder, embedded.as_ref(), bytes, ext, max_edge)
+    decode_preview_from(decoder, embedded.as_ref(), original, max_edge)
 }
 
 /// Where a preview pane's pixels come from.
@@ -124,8 +158,7 @@ pub fn preview_source(embedded: Option<&media::EmbeddedPreview>, max_edge: u32) 
 pub fn decode_preview_from(
     decoder: &dyn Decoder,
     embedded: Option<&media::EmbeddedPreview>,
-    bytes: &[u8],
-    ext: &str,
+    original: Original<'_>,
     max_edge: u32,
 ) -> Result<PreviewImage, String> {
     let source = preview_source(embedded, max_edge);
@@ -143,7 +176,7 @@ pub fn decode_preview_from(
             ),
         }
     }
-    let decoded = media::decode_guarded(decoder, bytes, ext).map_err(|e| e.to_string())?;
+    let decoded = original.decode(decoder)?;
     downscaled(&decoded, max_edge)
 }
 
@@ -176,6 +209,8 @@ pub struct Sources {
     pub original: Option<PathBuf>,
     /// The original's extension, which the decoder's format gate reads.
     pub ext: String,
+    /// Whether the original came through an upload link ([`Original::from_guest`]).
+    pub from_guest: bool,
     /// The stored derivatives that can stand for it, the smaller first.
     pub stored: Vec<StoredDerivative>,
 }
@@ -201,6 +236,7 @@ impl Sources {
         Ok(Self {
             original: ws.original_path(asset_id).filter(|path| path.is_file()),
             ext: asset.ext.clone(),
+            from_guest: asset.is_from_guest(),
             stored,
         })
     }
@@ -260,7 +296,12 @@ impl Sources {
             .ok_or_else(|| "the original is not on this device".to_owned())?;
         let bytes =
             std::fs::read(original).map_err(|e| format!("could not read the original: {e}"))?;
-        decode_preview(decoder, &bytes, &self.ext, max_edge)
+        let original = Original {
+            bytes: &bytes,
+            ext: &self.ext,
+            from_guest: self.from_guest,
+        };
+        decode_preview(decoder, original, max_edge)
     }
 }
 

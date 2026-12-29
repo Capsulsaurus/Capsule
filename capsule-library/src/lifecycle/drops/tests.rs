@@ -587,3 +587,63 @@ fn a_failed_adoption_leaves_no_plaintext() {
     let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
     assert_eq!(ws.read_plaintext(&adopted.asset_id()).unwrap(), plaintext);
 }
+
+/// An AVIF of a picture this high, wide enough that its thumbnail is another file.
+fn avif(height: u32) -> Vec<u8> {
+    use capsule_core::derivative_format::DerivativeFormat;
+    use capsule_core::media::{
+        DerivativeTier, RawshiftDecoder, decode_guarded, encode_still_derivatives,
+    };
+
+    let picture = crate::lifecycle::derivatives::tests::jpeg(3200, height, None);
+    let decoded = decode_guarded(&RawshiftDecoder, &picture, "jpg").unwrap();
+    let (tier, format) = (DerivativeTier::Preview, DerivativeFormat::Avif);
+    let encoded = encode_still_derivatives(&decoded, &[(tier, format)]).unwrap();
+    let bytes = encoded.bytes(tier, format);
+    bytes.expect("every build makes AVIF").to_vec()
+}
+
+/// Put an AVIF into `album` through an upload link.
+pub(in crate::lifecycle) fn adopt_avif(ws: &mut Workspace, album: Uuid) -> Uuid {
+    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop};
+
+    let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).unwrap();
+    let (key, name) = (&link.drop_pubkey, Some("harbour.avif"));
+    let sealed = seal_drop(&avif(64), key, link.link_id, "image/avif", name).unwrap();
+    let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
+    DropAdopter::adopt(ws, drop_id, album).unwrap().asset_id()
+}
+
+/// Import an AVIF of other bytes into `album` as the user's own.
+pub(in crate::lifecycle) fn import_avif(ws: &mut Workspace, album: Uuid) -> Uuid {
+    let source = TempDir::new().unwrap();
+    let file = source.path().join("harbour.avif");
+    std::fs::write(&file, avif(96)).unwrap();
+    ws.import_asset(album, &file).unwrap()
+}
+
+/// Whether `asset` has a thumbnail. An AVIF offered to the platform's decoder gets one, from that or
+/// from the software behind it, so one that has none was not offered.
+pub(in crate::lifecycle) fn was_decoded(ws: &Workspace, asset: &Uuid) -> bool {
+    use capsule_core::crypto::provenance::DerivativeRole;
+
+    let stored = ws.stored_derivative(asset, DerivativeRole::Thumbnail);
+    stored.unwrap().is_some()
+}
+
+/// A guest's AVIF is adopted undecoded where the platform's decoder would read it.
+#[test]
+fn an_adopted_avif_reaches_no_platform_decoder() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let guests = adopt_avif(&mut ws, album);
+    assert!(ws.asset(&guests).unwrap().is_from_guest());
+    assert_eq!(
+        was_decoded(&ws, &guests),
+        !StillFormat::Avif.needs_platform_decoder()
+    );
+    let own = import_avif(&mut ws, album);
+    assert!(!ws.asset(&own).unwrap().is_from_guest());
+    assert!(was_decoded(&ws, &own));
+}

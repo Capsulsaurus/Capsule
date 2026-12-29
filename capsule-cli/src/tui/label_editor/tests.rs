@@ -825,3 +825,17 @@ fn the_port_reports_an_edit_it_cannot_make() {
         )))
     );
 }
+
+/// The request says when the original is a guest's, so that the port keeps it from the platform's
+/// decoder.
+#[test]
+fn opening_on_a_guests_photo_says_whose_it_is() {
+    let mut state = browsing();
+    let guests = catalogue().with_guests([ASSET].into());
+    state.update(Action::Library(LibraryAction::Opened(Ok(guests))));
+    let effects = state.update(Action::EditLabels);
+    let [Effect::Labels(LabelEffect::Preview(request))] = effects.as_slice() else {
+        panic!("a preview request: {effects:?}");
+    };
+    assert!(request.from_guest);
+}

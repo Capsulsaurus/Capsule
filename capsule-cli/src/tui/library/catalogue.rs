@@ -20,7 +20,7 @@ pub use capsule_app::catalogue::{AlbumEntry, StackEntry};
 use capsule_app::catalogue::{Entry, Index, Placed};
 use capsule_core::domain::GpsDatum;
 use capsule_core::sidecar::{GpsSource, RegionShape, StackRole};
-use capsule_library::lifecycle::Workspace;
+use capsule_library::lifecycle::{AssetState, Workspace};
 use capsule_library::places::Languages;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -50,6 +50,8 @@ pub struct Catalogue {
     delegations: BTreeMap<Uuid, String>,
     /// The assets a newer version of Capsule wrote, those this one cannot read among them.
     newer: BTreeSet<Uuid>,
+    /// The assets whose original came through an upload link.
+    guests: BTreeSet<Uuid>,
     /// The lookups by id, boxed so a catalogue in flight as an action stays small.
     index: Box<Index>,
 }
@@ -218,6 +220,7 @@ impl Catalogue {
             stacks,
             delegations: BTreeMap::new(),
             newer: BTreeSet::new(),
+            guests: BTreeSet::new(),
             index: Box::new(index),
         }
     }
@@ -255,6 +258,20 @@ impl Catalogue {
     #[must_use]
     pub fn is_newer(&self, asset_id: Uuid) -> bool {
         self.newer.contains(&asset_id)
+    }
+
+    /// This catalogue with `guests` as the assets whose original came through an upload link.
+    #[must_use]
+    pub fn with_guests(mut self, guests: BTreeSet<Uuid>) -> Self {
+        self.guests = guests;
+        self
+    }
+
+    /// Whether the original of `asset_id` came through an upload link, so that no decoder outside
+    /// this program may read it.
+    #[must_use]
+    pub fn is_from_guest(&self, asset_id: Uuid) -> bool {
+        self.guests.contains(&asset_id)
     }
 
     /// The assets a newer version wrote that this one cannot read: no view has an entry for them.
@@ -585,13 +602,20 @@ pub fn collect(ws: &Workspace) -> Catalogue {
         .iter()
         .filter_map(|listed| entry(ws, listed, &region))
         .collect();
+    let guests: BTreeSet<Uuid> = assets
+        .iter()
+        .map(|asset| asset.asset_id)
+        .filter(|id| ws.asset(id).is_some_and(AssetState::is_from_guest))
+        .collect();
     tracing::debug!(
         target: "capsule_cli::tui",
         assets = assets.len(),
+        guests = guests.len(),
         "library catalogue collected"
     );
     Catalogue::new(assets, shared.albums().to_vec(), shared.stacks().to_vec())
         .with_newer(shared.newer().clone())
+        .with_guests(guests)
         .with_timeline(shared.timeline().to_vec())
 }
 
