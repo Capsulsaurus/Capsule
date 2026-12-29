@@ -919,7 +919,7 @@ fn an_export_that_goes_away_stops_the_run_at_any_read() {
     for name in names {
         for op in [Op::Open, Op::Stat] {
             // How often the file was read before a run ended well.
-            let reads = (0..).find(|passes| {
+            let reads = (0..20).find(|passes| {
                 let tmp = TempDir::new().unwrap();
                 tree(&tmp.path().join(part), &files);
                 zip_part(&tmp.path().join(&zip), &files.iter().collect::<Vec<_>>());
