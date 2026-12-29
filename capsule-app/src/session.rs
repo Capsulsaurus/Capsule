@@ -30,7 +30,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::cull::Refused;
-use crate::pass::{Stored, Undo, Verdict};
+use crate::pass::{Give, Grade, Stored, Undo, Verdict};
 
 /// Why a write was not made.
 #[derive(Debug, Error)]
@@ -81,8 +81,8 @@ pub enum Event {
     Saved {
         /// Its serial.
         serial: u64,
-        /// The flags on disk now, of every photo it was about: the members of a stack that the pass
-        /// never loaded, and those that could not be changed, included.
+        /// What is on disk now of every photo it was about: the members of a stack that the pass never
+        /// loaded, and those that could not be changed, included.
         stored: Vec<Stored>,
         /// Photos this device may not change.
         refused: Vec<Refused>,
@@ -92,7 +92,7 @@ pub enum Event {
     NotSaved {
         /// Its serial.
         serial: u64,
-        /// The flags on disk now, of every photo it was about. Empty when it was refused before
+        /// What is on disk now of every photo it was about. Empty when it was refused before
         /// anything was written.
         stored: Vec<Stored>,
         /// What stopped it.
@@ -227,7 +227,7 @@ impl Session {
     }
 
     /// Write a verdict. A stack is flagged whole but for its members that are hidden or in the trash,
-    /// as `capsule cull` does it. `confirmed` is the user's word for more than [`BULK_CAP`] photos.
+    /// as `capsule cull` does it. Stars are given to the targets alone. `confirmed` is the user's word for more than [`BULK_CAP`] photos.
     ///
     /// # Errors
     ///
@@ -236,7 +236,7 @@ impl Session {
         self.send(Job::Flag { verdict, confirmed })
     }
 
-    /// Put back the flags a verdict replaced. A flag that was changed since is left alone.
+    /// Put back the flags or the stars a verdict replaced. One that was changed since is left alone.
     ///
     /// # Errors
     ///
@@ -255,7 +255,7 @@ impl Session {
     }
 
     /// Do anything else with the library, in turn: read a catalogue, collect the sources of a
-    /// preview, give stars. The answer goes wherever `task` sends it.
+    /// preview. The answer goes wherever `task` sends it.
     ///
     /// # Errors
     ///
@@ -514,13 +514,13 @@ impl Desk {
     fn serve(&mut self, job: Job, ws: &mut Workspace, emit: &Emit) {
         match job {
             Job::Flag { verdict, confirmed } => {
-                let outcome = flag(ws, &verdict, self.cap_if(confirmed));
+                let outcome = decide(ws, &verdict, self.cap_if(confirmed));
                 // Of a write that failed too: what it changed is there to be undone.
                 let stored = match &outcome {
                     Ok((stored, _)) => stored,
                     Err(stopped) => &stopped.stored,
                 };
-                let changed = stored.iter().filter(|photo| photo.before != photo.flag);
+                let changed = stored.iter().filter(|photo| photo.is_changed());
                 self.written
                     .insert(verdict.serial, changed.copied().collect());
                 report(verdict.serial, outcome, emit);
@@ -579,7 +579,7 @@ fn report(serial: u64, outcome: Outcome, emit: &Emit) {
             }
         }
         Err(Stopped { error, stored }) => {
-            let changed = stored.iter().filter(|photo| photo.before != photo.flag);
+            let changed = stored.iter().filter(|photo| photo.is_changed());
             tracing::warn!(serial, changed = changed.count(), %error, "session: decision not saved");
             Event::NotSaved {
                 serial,
@@ -598,28 +598,51 @@ fn within_cap(changes: usize, cap: usize) -> Result<(), WriteError> {
     Ok(())
 }
 
-/// Write `flags`, and tell what is on disk then of them and of `about`, also when the write fails.
+/// What to write: flags, stars, or both.
+#[derive(Default)]
+struct Change {
+    flags: BTreeMap<Uuid, CullFlag>,
+    stars: BTreeMap<Uuid, u8>,
+}
+
+impl Change {
+    fn len(&self) -> usize {
+        self.flags.len() + self.stars.len()
+    }
+}
+
+/// What the photo has on disk.
+fn grade(ws: &Workspace, id: &Uuid) -> Grade {
+    let stars = ws.asset(id).and_then(|a| a.sidecar.rating.get().copied());
+    Grade {
+        flag: ws.cull_flag(id),
+        stars: stars.unwrap_or_default(),
+    }
+}
+
+/// Write `change`, and tell what is on disk then of its photos and of `about`, also when the write
+/// fails.
 fn write(
     ws: &mut Workspace,
-    flags: &BTreeMap<Uuid, CullFlag>,
+    change: &Change,
     about: impl IntoIterator<Item = Uuid>,
 ) -> Result<Vec<Stored>, Stopped> {
-    let about: BTreeSet<Uuid> = about.into_iter().chain(flags.keys().copied()).collect();
-    let before: Vec<(Uuid, CullFlag)> = about
-        .into_iter()
-        .map(|id| (id, ws.cull_flag(&id)))
-        .collect();
-    let done = if flags.is_empty() {
-        Ok(())
-    } else {
-        ws.write_cull(flags, |_| {})
-    };
+    let written = change.flags.keys().chain(change.stars.keys()).copied();
+    let about: BTreeSet<Uuid> = about.into_iter().chain(written).collect();
+    let before: Vec<(Uuid, Grade)> = about.into_iter().map(|id| (id, grade(ws, &id))).collect();
+    let mut done = Ok(());
+    if !change.flags.is_empty() {
+        done = ws.write_cull(&change.flags, |_| {});
+    }
+    if done.is_ok() && !change.stars.is_empty() {
+        done = ws.write_ratings(&change.stars, |_| {});
+    }
     // The workspace holds what is on disk: it takes a photo over once its files are written, and
     // before the index is, which may fail.
     let now = before.into_iter().map(|(asset_id, before)| Stored {
         asset_id,
         before,
-        flag: ws.cull_flag(&asset_id),
+        now: grade(ws, &asset_id),
     });
     let stored = now.collect();
     match done {
@@ -631,46 +654,65 @@ fn write(
     }
 }
 
-fn flag(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
-    let (changes, refused): (Vec<Uuid>, Vec<_>) = if verdict.stack_id.is_some() {
-        let plan = ws.plan_cull(&verdict.targets, &BTreeSet::new(), verdict.flag, true)?;
-        let changes = plan.changes.iter().map(|change| change.asset_id);
-        (changes.collect(), plan.uneditable)
-    } else {
-        // Without the rest of a stack that is open.
-        let mut changes = Vec::new();
-        for id in &verdict.targets {
-            if ws.asset(id).is_none() {
-                let unknown = LifecycleError::NotFound(format!("asset {id}"));
-                return Err(unknown.into());
-            }
-            if !ws.is_trashed(id) && ws.cull_flag(id) != verdict.flag {
-                changes.push(*id);
-            }
-        }
-        ws.split_editable(changes)
+fn decide(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
+    if let Some(id) = verdict.targets.iter().find(|id| ws.asset(id).is_none()) {
+        return Err(LifecycleError::NotFound(format!("asset {id}")).into());
+    }
+    let is_whole = |id: &Uuid| {
+        let asset = ws.asset(id);
+        let stack = asset.and_then(|asset| asset.sidecar.stack_membership.get()?.as_ref());
+        stack.is_some_and(|stack| verdict.stacks.contains(&stack.stack_id))
     };
-    within_cap(changes.len(), cap)?;
+    // Those apart are flagged without the rest of a stack that is open.
+    let (whole, apart): (Vec<Uuid>, Vec<Uuid>) =
+        verdict.targets.iter().partition(|id| is_whole(id));
+    let differs = |id: &Uuid| {
+        let has = grade(ws, id);
+        !ws.is_trashed(id) && has.with(verdict.give) != has
+    };
+    let apart = apart.into_iter().filter(differs);
+    let (mut ids, mut refused) = ws.split_editable(apart);
+    let mut change = Change::default();
+    match verdict.give {
+        Give::Flag(flag) => {
+            if !whole.is_empty() {
+                let plan = ws.plan_cull(&whole, &BTreeSet::new(), flag, true)?;
+                ids.extend(plan.changes.iter().map(|change| change.asset_id));
+                refused.extend(plan.uneditable);
+            }
+            change.flags = ids.into_iter().map(|id| (id, flag)).collect();
+        }
+        Give::Stars(stars) => change.stars = ids.into_iter().map(|id| (id, stars)).collect(),
+    }
+    within_cap(change.len(), cap)?;
     let refused: Vec<Refused> = refused.into_iter().map(Refused::from).collect();
-    let flags = changes.into_iter().map(|id| (id, verdict.flag)).collect();
     let refused_ids = refused.iter().map(|photo| photo.asset_id);
     let about = verdict.targets.iter().copied().chain(refused_ids);
-    let stored = write(ws, &flags, about)?;
+    let stored = write(ws, &change, about)?;
     Ok((stored, refused))
 }
 
 fn put_back(ws: &mut Workspace, undo: &Undo, written: &[Stored]) -> Outcome {
-    let replaced: BTreeMap<Uuid, CullFlag> = written
-        .iter()
-        .filter(|photo| {
-            ws.cull_flag(&photo.asset_id) == photo.flag && !ws.is_trashed(&photo.asset_id)
-        })
-        .map(|photo| (photo.asset_id, photo.before))
-        .collect();
-    let (editable, refused) = ws.split_editable(replaced.keys().copied());
-    let flags = editable.into_iter().map(|id| (id, replaced[&id])).collect();
+    let live = written.iter().filter(|p| !ws.is_trashed(&p.asset_id));
+    let (editable, refused) = ws.split_editable(live.map(|photo| photo.asset_id));
+    let editable: BTreeSet<Uuid> = editable.into_iter().collect();
+    let mut change = Change::default();
+    for Stored {
+        asset_id: id,
+        before,
+        now,
+    } in written.iter().filter(|p| editable.contains(&p.asset_id))
+    {
+        let has = grade(ws, id);
+        if before.flag != now.flag && has.flag == now.flag {
+            change.flags.insert(*id, before.flag);
+        }
+        if before.stars != now.stars && has.stars == now.stars {
+            change.stars.insert(*id, before.stars);
+        }
+    }
     let all = written.iter().map(|photo| photo.asset_id);
-    let stored = write(ws, &flags, undo.targets.iter().copied().chain(all))?;
+    let stored = write(ws, &change, undo.targets.iter().copied().chain(all))?;
     Ok((stored, refused.into_iter().map(Refused::from).collect()))
 }
 

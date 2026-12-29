@@ -11,7 +11,7 @@ use capsule_library::places::Languages;
 
 use super::*;
 use crate::catalogue::{Catalogue, View};
-use crate::pass::{CullingPass, Photo};
+use crate::pass::{CullingPass, Grade, Photo};
 use crate::testing::{Scratch, break_index, burst, mend_index};
 
 struct Desk {
@@ -85,11 +85,15 @@ fn verdict(pass: &mut CullingPass, flag: CullFlag) -> Verdict {
     pass.verdict(flag).expect("the pass is not empty")
 }
 
+fn flag_of(pass: &CullingPass, id: Uuid) -> Option<CullFlag> {
+    pass.grade_of(id).map(|grade| grade.flag)
+}
+
 fn alone(serial: u64, id: Uuid, flag: CullFlag) -> Verdict {
     Verdict {
         serial,
-        flag,
-        stack_id: None,
+        give: flag.into(),
+        stacks: vec![],
         targets: vec![id],
     }
 }
@@ -121,7 +125,7 @@ fn verdicts_are_written_in_order_and_stay() {
         desk.settle(&mut pass, serial);
     }
     assert_eq!(pass.unsaved(), 0);
-    let shown: Vec<CullFlag> = ids.iter().filter_map(|id| pass.flag_of(*id)).collect();
+    let shown: Vec<CullFlag> = ids.iter().filter_map(|id| flag_of(&pass, *id)).collect();
     desk.session.close();
     let ws = scratch.open();
     let stored: Vec<CullFlag> = ids.iter().map(|id| ws.cull_flag(id)).collect();
@@ -165,7 +169,7 @@ fn a_stack_is_written_whole_and_undone_whole() {
     let expected = [Reject, Reject, Reject, Neutral, Neutral];
     assert_eq!(desk.flags(&ids), expected);
     pass.append(late);
-    assert_eq!(pass.flag_of(ids[1]), Some(Reject));
+    assert_eq!(flag_of(&pass, ids[1]), Some(Reject));
 
     let undo = pass.undo().unwrap();
     let serial = undo.serial;
@@ -173,7 +177,7 @@ fn a_stack_is_written_whole_and_undone_whole() {
     desk.settle(&mut pass, serial);
     let expected = [Neutral, Pick, Neutral, Neutral, Neutral];
     assert_eq!(desk.flags(&ids), expected);
-    assert_eq!(pass.flag_of(ids[1]), Some(Pick));
+    assert_eq!(flag_of(&pass, ids[1]), Some(Pick));
 }
 
 #[test]
@@ -209,7 +213,7 @@ fn an_undo_leaves_a_flag_that_was_changed_since() {
     desk.settle(&mut pass, serial);
     assert_eq!(desk.flags(&ids), [Pick]);
     assert_eq!(
-        pass.flag_of(id),
+        flag_of(&pass, id),
         Some(Pick),
         "the pass shows what is stored"
     );
@@ -237,6 +241,7 @@ fn a_write_that_fails_is_heard_of_and_undoes_to_nothing() {
     let undo = Undo {
         serial: 2,
         of: 1,
+        at: ids[0],
         targets: ids.clone(),
     };
     desk.session.undo(undo).unwrap();
@@ -244,7 +249,10 @@ fn a_write_that_fails_is_heard_of_and_undoes_to_nothing() {
         panic!("there was nothing to put back");
     };
     assert_eq!(stored.len(), 1);
-    assert_eq!((stored[0].before, stored[0].flag), (Neutral, Neutral));
+    assert_eq!(
+        (stored[0].before.flag, stored[0].now.flag),
+        (Neutral, Neutral)
+    );
 }
 
 #[test]
@@ -261,8 +269,12 @@ fn a_photo_of_a_newer_version_is_refused_and_keeps_its_flag() {
     let (_, refused) = desk.settle(&mut pass, serial);
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].asset_id, ids[1]);
-    assert_eq!(pass.flag_of(ids[0]), Some(Pick));
-    assert_eq!(pass.flag_of(ids[1]), Some(Neutral), "shown as it is stored");
+    assert_eq!(flag_of(&pass, ids[0]), Some(Pick));
+    assert_eq!(
+        flag_of(&pass, ids[1]),
+        Some(Neutral),
+        "shown as it is stored"
+    );
 }
 
 /// The photo's record is on disk before the index is written. So the flag is there when that fails,
@@ -287,19 +299,22 @@ fn a_flag_that_failed_at_the_index_is_told_and_can_be_undone() {
     assert!(matches!(error, WriteError::Library(LifecycleError::Db(_))));
     let there = Stored {
         asset_id: ids[0],
-        before: Neutral,
-        flag: Reject,
+        before: Grade::default(),
+        now: Grade {
+            flag: Reject,
+            stars: 0,
+        },
     };
     assert_eq!(stored, [there]);
     pass.revert(serial, &stored);
-    assert_eq!(pass.flag_of(ids[0]), Some(Reject));
+    assert_eq!(flag_of(&pass, ids[0]), Some(Reject));
 
     mend_index(&scratch);
     let undo = pass.undo().expect("a flag to put back");
     let serial = undo.serial;
     desk.session.undo(undo).unwrap();
     desk.settle(&mut pass, serial);
-    assert_eq!(pass.flag_of(ids[0]), Some(Neutral));
+    assert_eq!(flag_of(&pass, ids[0]), Some(Neutral));
     desk.session.close();
     assert_eq!(scratch.open().cull_flag(&ids[0]), Neutral);
 }
@@ -324,9 +339,12 @@ fn a_photo_in_the_trash_keeps_its_flag() {
     let serial = given.serial;
     desk.session.flag(given, false).unwrap();
     let (stored, refused) = desk.settle(&mut pass, serial);
-    assert_eq!((stored[0].before, stored[0].flag), (Reject, Reject));
+    assert_eq!(
+        (stored[0].before.flag, stored[0].now.flag),
+        (Reject, Reject)
+    );
     assert!(refused.is_empty());
-    assert_eq!(pass.flag_of(id), Some(Reject), "shown as it is stored");
+    assert_eq!(flag_of(&pass, id), Some(Reject), "shown as it is stored");
 
     // The newest decision changed nothing. The one before it did, and is not put back either.
     for _ in 0..2 {
@@ -335,7 +353,7 @@ fn a_photo_in_the_trash_keeps_its_flag() {
         desk.session.undo(undo).unwrap();
         desk.settle(&mut pass, serial);
     }
-    assert_eq!(pass.flag_of(id), Some(Reject));
+    assert_eq!(flag_of(&pass, id), Some(Reject));
     assert_eq!(desk.flags(&ids), [Reject]);
     assert_eq!(desk.ask(move |ws| records(ws, &id)), written);
 }
@@ -360,7 +378,85 @@ fn an_undo_leaves_a_photo_this_device_may_not_change() {
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].asset_id, newer);
     assert_eq!(desk.flags(&ids), [Neutral, Pick]);
-    assert_eq!(pass.flag_of(newer), Some(Pick), "shown as it is stored");
+    assert_eq!(flag_of(&pass, newer), Some(Pick), "shown as it is stored");
+}
+
+/// Stars go to the cover of a stack alone, are written beside the flag, and are put back without it.
+#[test]
+fn stars_are_written_and_undone_and_leave_the_flag() {
+    let scratch = Scratch::new();
+    let (mut ws, ids) = scratch.with_photos(3);
+    burst(&mut ws, &ids[..2]);
+    ws.set_rating(&ids[0], 2).unwrap();
+    let mut pass = pass_over(&ws);
+    pass.go_to(ids[0]);
+    let desk = Desk::new(ws);
+    let stars = |desk: &Desk| {
+        let ids = ids.clone();
+        desk.ask(move |ws| ids.iter().map(|id| grade(ws, id).stars).collect::<Vec<_>>())
+    };
+    let given = pass.verdict(Give::Stars(5)).unwrap();
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(stars(&desk), [5, 0, 0]);
+
+    // The flag came by another way after the stars, so undoing them leaves it.
+    let id = ids[0];
+    desk.ask(move |ws| ws.set_cull(&id, Pick).unwrap());
+    let undo = pass.undo().unwrap();
+    let serial = undo.serial;
+    desk.session.undo(undo).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(stars(&desk), [2, 0, 0]);
+    let left = Grade {
+        flag: Pick,
+        stars: 2,
+    };
+    assert_eq!(pass.grade_of(id), Some(left));
+
+    // More than the scale has are refused, and nothing is claimed.
+    let given = pass.verdict(Give::Stars(6)).unwrap();
+    desk.session.flag(given, false).unwrap();
+    let Event::NotSaved { stored, error, .. } = desk.next() else {
+        panic!("six stars were written");
+    };
+    assert!(matches!(
+        error,
+        WriteError::Library(LifecycleError::InvalidRating(6))
+    ));
+    assert!(stored.iter().all(|photo| !photo.is_changed()));
+}
+
+/// One decision over a stack, a member of an open one, and a photo alone.
+#[test]
+fn a_range_is_written_and_undone_as_one() {
+    let scratch = Scratch::new();
+    let (mut ws, ids) = scratch.with_photos(5);
+    burst(&mut ws, &ids[..2]);
+    burst(&mut ws, &ids[2..4]);
+    let mut pass = pass_over(&ws);
+    pass.go_to(ids[2]);
+    pass.expand_stack();
+    // Every step but the second member of the open stack.
+    let steps: Vec<usize> = (0..pass.steps().len())
+        .filter(|at| {
+            pass.photo(*at)
+                .is_some_and(|photo| photo.asset_id != ids[3])
+        })
+        .collect();
+    assert_eq!(steps.len(), 3);
+    let desk = Desk::new(ws);
+    let given = pass.verdict_on(&steps, Reject).unwrap();
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(desk.flags(&ids), [Reject, Reject, Reject, Neutral, Reject]);
+    let undo = pass.undo().unwrap();
+    let serial = undo.serial;
+    desk.session.undo(undo).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(desk.flags(&ids), [Neutral; 5]);
 }
 
 // ── Sweep ────────────────────────────────────────────────────────────────────
@@ -445,8 +541,8 @@ fn a_verdict_and_a_sweep_over_the_cap_wait_for_a_word_from_the_user() {
     let desk = Desk::with_cap(ws, 2);
     let reject = |serial| Verdict {
         serial,
-        flag: Reject,
-        stack_id: None,
+        give: Reject.into(),
+        stacks: vec![],
         targets: ids.clone(),
     };
     desk.session.flag(reject(1), false).unwrap();
@@ -582,7 +678,7 @@ fn a_pass_goes_on_while_an_import_runs() {
                 order.push("file");
             }
             Event::Saved { stored, .. } => {
-                assert_eq!(stored[0].flag, Reject);
+                assert_eq!(stored[0].now.flag, Reject);
                 order.push("flag");
             }
             Event::ImportFinished { outcome, cancelled } => {

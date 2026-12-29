@@ -1,6 +1,11 @@
-//! A cell of the grid: the photo, or an icon where there is no picture of it.
+//! A cell of the grid: the photo, or an icon where there is no picture of it, and what it was given.
+//!
+//! Each flag has a sign of its own, a tick or a cross, and none is told by a colour alone.
 
+use capsule_app::pass::StepFlag;
 use capsule_app::preview::PreviewImage;
+use capsule_core::culling::GroupCullState;
+use capsule_core::sidecar::CullFlag;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use gtk4::{gdk, glib};
@@ -10,8 +15,12 @@ use uuid::Uuid;
 /// The side of a cell, in the window's units.
 const SIDE: i32 = 168;
 
+/// The signs of a pick and of a reject, here and on the buttons.
+pub(super) const PICKED: &str = "object-select-symbolic";
+pub(super) const REJECTED: &str = "window-close-symbolic";
+
 mod imp {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use adw::prelude::*;
     use adw::subclass::prelude::*;
@@ -24,6 +33,14 @@ mod imp {
         pub(super) photo: Cell<Option<Uuid>>,
         pub(super) picture: gtk::Picture,
         pub(super) icon: gtk::Image,
+        /// Why there is no picture.
+        pub(super) reason: RefCell<String>,
+        /// What the photo was given.
+        pub(super) signs: gtk::Box,
+        pub(super) flag: gtk::Image,
+        pub(super) stars: gtk::Label,
+        /// How many photos a stack has.
+        pub(super) members: gtk::Label,
     }
 
     #[glib::object_subclass]
@@ -42,6 +59,14 @@ mod imp {
             let layers = gtk::Overlay::new();
             layers.set_child(Some(&self.picture));
             layers.add_overlay(&self.icon);
+            self.signs.set_spacing(6);
+            self.signs.set_halign(gtk::Align::Start);
+            self.signs.set_valign(gtk::Align::End);
+            self.signs.set_css_classes(&["osd", "caption"]);
+            self.signs.append(&self.flag);
+            self.signs.append(&self.stars);
+            self.signs.append(&self.members);
+            layers.add_overlay(&self.signs);
             layers.set_size_request(super::SIDE, super::SIDE);
             self.obj().set_child(Some(&layers));
         }
@@ -73,7 +98,46 @@ impl Tile {
         self.imp().photo.set(photo);
         self.imp().picture.set_paintable(gdk::Paintable::NONE);
         self.imp().icon.set_visible(false);
+        self.imp().reason.take();
         self.set_tooltip_text(None);
+    }
+
+    /// Why there is no picture, or nothing.
+    pub(super) fn reason(&self) -> String {
+        self.imp().reason.borrow().clone()
+    }
+
+    /// Show what the photo, or the stack it stands for, was given.
+    pub(super) fn grade(&self, flag: StepFlag, stars: u8) {
+        let parts = self.imp();
+        let (flag, members) = match flag {
+            StepFlag::Photo(flag) => (flag, 0),
+            StepFlag::Stack { state, members } => {
+                let flag = match state {
+                    GroupCullState::AnyPick => CullFlag::Pick,
+                    GroupCullState::AllRejected => CullFlag::Reject,
+                    GroupCullState::Mixed => CullFlag::Neutral,
+                };
+                (flag, members)
+            }
+        };
+        let sign = match flag {
+            CullFlag::Pick => Some(PICKED),
+            CullFlag::Neutral => None,
+            CullFlag::Reject => Some(REJECTED),
+        };
+        parts.flag.set_icon_name(sign);
+        parts.flag.set_visible(sign.is_some());
+        parts.stars.set_label(&"★".repeat(stars.into()));
+        parts.stars.set_visible(stars > 0);
+        parts.members.set_label(&format!("⧉ {members}"));
+        parts.members.set_visible(members > 0);
+        let is_given = sign.is_some() || stars > 0 || members > 0;
+        parts.signs.set_visible(is_given);
+        let is_rejected = flag == CullFlag::Reject;
+        parts
+            .picture
+            .set_opacity(if is_rejected { 0.4 } else { 1.0 });
     }
 
     pub(super) fn show(&self, picture: &PreviewImage) {
@@ -89,6 +153,7 @@ impl Tile {
             "image-missing-symbolic"
         }));
         self.imp().icon.set_visible(true);
+        self.imp().reason.replace(reason.to_owned());
         self.set_tooltip_text(Some(reason));
     }
 }
