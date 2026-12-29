@@ -70,6 +70,11 @@ impl From<&ScanNote> for ImportOutcome {
             ScanNote::UnreadableSidecar(reason) => {
                 Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
             }
+            ScanNote::UnreadableManifest(reason) => Self::CorruptUnreadable(format!(
+                "the manifest of the export could not be read, so names alone decided which XMP \
+                 files are the export's own, and one that you attached may have been left out: \
+                 {reason}"
+            )),
             ScanNote::Excluded => Self::Excluded,
             ScanNote::LinkedFolder => Self::LinkNotFollowed,
             ScanNote::UnreadableFolder(reason) => Self::CorruptUnreadable(format!(
@@ -87,8 +92,8 @@ pub enum ImportProgressEvent {
         total_files: u64,
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
-    /// nothing or that could not be parsed, a file the run was told to leave out, or a link to a
-    /// folder.
+    /// nothing or that could not be parsed, the manifest of an export that could not be read, a
+    /// file the run was told to leave out, or a link to a folder.
     SourceNoted {
         path: PathBuf,
         outcome: ImportOutcome,

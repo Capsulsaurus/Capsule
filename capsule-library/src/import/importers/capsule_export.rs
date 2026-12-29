@@ -253,7 +253,7 @@ fn roles_in<'a>(
                     error.kind(),
                     io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
                 ) {
-                    let note = ScanNote::UnreadableSidecar(error.to_string());
+                    let note = ScanNote::UnreadableManifest(error.to_string());
                     said.push((path.to_path_buf(), note));
                 }
                 continue;
