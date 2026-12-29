@@ -444,7 +444,10 @@ impl LabelEditor {
             self.preview = Some(kept);
             return Vec::new();
         }
-        let Some(asset) = library.ready().and_then(|c| c.asset(asset_id)) else {
+        let Some(catalogue) = library.ready() else {
+            return Vec::new();
+        };
+        let Some(asset) = catalogue.asset(asset_id) else {
             return Vec::new();
         };
         let Some(original) = asset.original.clone() else {
@@ -459,6 +462,7 @@ impl LabelEditor {
             asset_id,
             original,
             ext: asset.ext.clone(),
+            from_guest: catalogue.is_from_guest(asset_id),
         }))]
     }
 

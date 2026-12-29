@@ -39,7 +39,7 @@ use capsule_core::sidecar::{live_region, write_region};
 use uuid::Uuid;
 
 pub(super) use self::carry::went_to;
-use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_still};
+use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_original};
 use super::duplicates::{TextField, left_behind};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
@@ -424,13 +424,14 @@ impl Workspace {
         let amk = Amk::from_bytes(album.amks[&epoch.0]);
 
         let (enc, still) = self.reread_original(asset_id, original, file_key, media, ext)?;
-        let decoded = decode_still(&StillSource {
+        let source = StillSource {
             plaintext: &still,
             size: enc.plaintext_size,
             ext,
             src: media,
             exif: &ExifExtract::default(),
-        });
+        };
+        let decoded = decode_original(&source, original);
         let PreparedStill { derivatives, .. } = self.prepare_still_with(
             decoded,
             asset_id,
