@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::cbor;
-use capsule_core::content_type::extension_for;
+use capsule_core::content_type::{extension_for, is_extension_of};
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::hash::{hash_bytes, hash_reader};
 use capsule_core::crypto::keys::albumstore::AlbumStore;
@@ -160,8 +160,9 @@ pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> 
 
 /// As [`original_extension`], for an asset whose sidecar is known. Another program can write
 /// `{uuid}.xmp` beside an original, or where one was. A file is the original without being read only
-/// when it is the only one and has a name an original is filed under: the extension it was imported
-/// with, or the one its type has on a device that fetched it. Any other must have the signed digest.
+/// when it is the only one and has a name an original is filed under: the extension of the name it was
+/// imported with, or one of its type's. That name may be an exporter's title, whose extension is
+/// another or none, so it alone does not tell. Any other file must have the signed digest.
 ///
 /// Where none has it, a file under such a name is the original, damaged, and is answered so that a
 /// check reports it.
@@ -171,8 +172,9 @@ pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Opti
     let imported = imported
         .and_then(Path::extension)
         .map(|ext| ext.to_string_lossy().to_lowercase());
-    let fetched = extension_for(&sidecar.content_type);
-    let is_filed = |ext: &String| imported.as_ref() == Some(ext) || ext == fetched;
+    let is_filed = |ext: &String| {
+        imported.as_ref() == Some(ext) || is_extension_of(&sidecar.content_type, ext)
+    };
     if let [only] = found.as_slice()
         && is_filed(only)
     {

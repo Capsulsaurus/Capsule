@@ -180,27 +180,41 @@ impl StillFormat {
     }
 
     /// The lowercase extension table — the *fallback*, used only where a header cannot settle
-    /// the question (see the module docs). Extensions arrive lowercased.
+    /// the question (see the module docs).
+    pub(crate) const EXTENSIONS: [(&str, Self); 27] = [
+        ("jpg", Self::Jpeg),
+        ("jpeg", Self::Jpeg),
+        ("jpe", Self::Jpeg),
+        ("jfif", Self::Jpeg),
+        ("png", Self::Png),
+        ("webp", Self::WebP),
+        ("jxl", Self::Jxl),
+        ("tif", Self::Tiff),
+        ("tiff", Self::Tiff),
+        ("gif", Self::Gif),
+        ("ppm", Self::Ppm),
+        ("pgm", Self::Ppm),
+        ("pnm", Self::Ppm),
+        ("pfm", Self::Ppm),
+        ("avif", Self::Avif),
+        ("avifs", Self::Avif),
+        ("heic", Self::Heic),
+        ("heif", Self::Heic),
+        ("hif", Self::Heic),
+        ("arw", Self::Arw),
+        ("cr2", Self::Cr2),
+        ("cr3", Self::Cr3),
+        ("crw", Self::Crw),
+        ("dng", Self::Dng),
+        ("nef", Self::Nef),
+        ("nrw", Self::Nef),
+        ("raf", Self::Raf),
+    ];
+
+    /// The format the extension table gives `ext`, which arrives lowercased.
     pub fn from_extension(ext: &str) -> Option<Self> {
-        Some(match ext {
-            "jpg" | "jpeg" | "jpe" | "jfif" => Self::Jpeg,
-            "png" => Self::Png,
-            "webp" => Self::WebP,
-            "jxl" => Self::Jxl,
-            "tif" | "tiff" => Self::Tiff,
-            "gif" => Self::Gif,
-            "ppm" | "pgm" | "pnm" | "pfm" => Self::Ppm,
-            "avif" | "avifs" => Self::Avif,
-            "heic" | "heif" | "hif" => Self::Heic,
-            "arw" => Self::Arw,
-            "cr2" => Self::Cr2,
-            "cr3" => Self::Cr3,
-            "crw" => Self::Crw,
-            "dng" => Self::Dng,
-            "nef" | "nrw" => Self::Nef,
-            "raf" => Self::Raf,
-            _ => return None,
-        })
+        let known = Self::EXTENSIONS.iter().find(|(known, _)| *known == ext);
+        known.map(|(_, format)| *format)
     }
 
     /// Sniff the format from the file header alone.
