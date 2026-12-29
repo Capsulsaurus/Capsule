@@ -11,10 +11,10 @@
 //! not in it, because there is no card behind this display.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use capsule_app::pass::Grade;
 use capsule_desktop::browse::{Browser, Photo, Shelves, Step as Go};
 use capsule_desktop::library::{self, Intent, Step};
 use capsule_desktop::strings::Strings;
@@ -168,11 +168,13 @@ fn measures_the_next_photo_and_the_memory() {
             id: Uuid::from_u128(at),
             day: None,
             is_video: false,
+            grade: Grade::default(),
+            stack: None,
         })
         .collect();
     let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
     let album = (Uuid::nil(), String::new(), ids.clone());
-    let mut browser = Browser::new(Arc::new(Shelves::new(photos, &ids, [album])));
+    let mut browser = Browser::new(Shelves::new(photos, &ids, [album]));
     assert!(browser.step(Go::Next));
     drop(ids);
     println!(

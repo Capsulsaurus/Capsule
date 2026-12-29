@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">اختيار</string>
     <string name="app_culling_action_previous">الصورة السابقة</string>
     <string name="app_culling_action_reject">رفض</string>
+    <string name="app_culling_action_review">مراجعة الصور المرفوضة</string>
     <string name="app_culling_action_shortcuts">اختصارات لوحة المفاتيح</string>
     <string name="app_culling_action_sweep">نقل المرفوضة إلى سلة المهملات</string>
+    <string name="app_culling_action_undo">تراجع</string>
     <string name="app_culling_action_unflag">إزالة العلامة</string>
     <string name="app_culling_announcement">%1$s، %2$s</string>
     <string name="app_culling_empty_body">تظهر الصور في هذا العرض هنا لمراجعتها.</string>
     <string name="app_culling_empty_title">لا شيء للفرز</string>
     <string name="app_culling_error_flag">تعذّر حفظ العلامة، لذا تحتفظ الصورة بعلامتها السابقة.</string>
     <string name="app_culling_error_load">تعذّر تحميل الصور.</string>
+    <string name="app_culling_error_save">تعذّر حفظ التغيير بالكامل. تعرض كل صورة العلامة والنجوم التي لديها.</string>
     <string name="app_culling_error_sweep">تعذّر نقل الصور المرفوضة إلى سلة المهملات.</string>
+    <string name="app_culling_filter_any">الكل</string>
+    <string name="app_culling_filter_flag">العلامة</string>
+    <string name="app_culling_filter_stars">النجوم</string>
+    <string name="app_culling_filter_title">تصفية</string>
+    <string name="app_culling_filter_type">النوع</string>
     <string name="app_culling_flag_pick">مختارة</string>
     <string name="app_culling_flag_reject">مرفوضة</string>
     <string name="app_culling_flag_unflagged">بلا علامة</string>
+    <string name="app_culling_graded">%1$s، %2$s</string>
+    <string name="app_culling_many_confirm">تغيير</string>
+    <string name="app_culling_many_message">يمكنك التراجع عن كل ذلك مرة واحدة.</string>
     <string name="app_culling_open">فرز</string>
     <string name="app_culling_position">%1$s من %2$s</string>
+    <string name="app_culling_saved">تم الحفظ</string>
+    <string name="app_culling_shortcuts">اختصارات لوحة المفاتيح</string>
     <string name="app_culling_stack_all_rejected">مجموعة، كلها مرفوضة</string>
     <string name="app_culling_stack_any_pick">مجموعة بها صورة مختارة</string>
     <string name="app_culling_stack_mixed">مجموعة، لم يُحسم أمرها</string>
     <string name="app_culling_stack_summary">%1$s، %2$s</string>
+    <string name="app_culling_stars_give">منح نجوم</string>
+    <string name="app_culling_stars_none">بلا نجوم</string>
+    <string name="app_culling_sweep_command">حتى انتهاء مدة الاحتفاظ بها، يمكنك استعادتها بالأمر «capsule trash restore».</string>
     <string name="app_culling_sweep_confirm">نقل إلى سلة المهملات</string>
     <string name="app_culling_sweep_message">يمكنك استعادتها من المحذوفة مؤخرًا حتى تنتهي مدة الاحتفاظ بها.</string>
     <string name="app_culling_title">الفرز</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">الغالق</string>
     <string name="app_viewer_info_title">معلومات</string>
     <string name="app_viewer_info_type">النوع</string>
+    <string name="app_viewer_keys">عرض صورة واحدة</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">إعادة تشغيل حركة صورة Live Photo</string>
     <string name="app_viewer_more">المزيد</string>
@@ -1861,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">إيقاف عرض الشرائح مؤقتًا</string>
     <string name="app_viewer_play">تشغيل</string>
     <string name="app_viewer_play_slideshow">تشغيل عرض الشرائح</string>
+    <string name="app_viewer_player_failed">تعذّر فتح الفيديو: %s</string>
+    <string name="app_viewer_player_from_guest">وصل هذا الفيديو عبر رابط رفع. لا يفتح Capsule ملفات الغرباء في تطبيق آخر.</string>
+    <string name="app_viewer_player_none">لا يوجد تطبيق لهذا الفيديو. ثبّت مشغّل فيديو ثم حاول مرة أخرى.</string>
+    <string name="app_viewer_player_open">فتح في مشغّل الفيديو</string>
+    <string name="app_viewer_player_opening">جارٍ الفتح في مشغّل الفيديو…</string>
     <string name="app_viewer_previous_photo">الصورة السابقة</string>
     <string name="app_viewer_sample_description">صورة بديلة لرسم المناطق عليها</string>
     <string name="app_viewer_sample_title">صورة نموذجية</string>
@@ -2393,6 +2415,14 @@
         <item quantity="many">%d صورة</item>
         <item quantity="other">%d صورة</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="zero">هل تريد تغيير %d صورة؟</item>
+        <item quantity="one">هل تريد تغيير %d صورة؟</item>
+        <item quantity="two">هل تريد تغيير %d صورة؟</item>
+        <item quantity="few">هل تريد تغيير %d صور؟</item>
+        <item quantity="many">هل تريد تغيير %d صورة؟</item>
+        <item quantity="other">هل تريد تغيير %d صورة؟</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="zero">%d صورة</item>
         <item quantity="one">%d صورة</item>
@@ -2400,6 +2430,22 @@
         <item quantity="few">%d صور</item>
         <item quantity="many">%d صورة</item>
         <item quantity="other">%d صورة</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="zero">%d نجمة أو أكثر</item>
+        <item quantity="one">%d نجمة أو أكثر</item>
+        <item quantity="two">%d نجمة أو أكثر</item>
+        <item quantity="few">%d نجوم أو أكثر</item>
+        <item quantity="many">%d نجمة أو أكثر</item>
+        <item quantity="other">%d نجمة أو أكثر</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="zero">%d نجمة</item>
+        <item quantity="one">%d نجمة</item>
+        <item quantity="two">%d نجمة</item>
+        <item quantity="few">%d نجوم</item>
+        <item quantity="many">%d نجمة</item>
+        <item quantity="other">%d نجمة</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="zero">تم نقل %d صورة إلى سلة المهملات</item>

@@ -136,6 +136,8 @@ fn a_photo_is_told_by_its_kind_its_day_and_its_place_in_every_language() {
         id: uuid::Uuid::nil(),
         day: None,
         is_video,
+        grade: capsule_app::pass::Grade::default(),
+        stack: None,
     };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
@@ -169,6 +171,23 @@ fn every_reason_for_no_picture_has_a_sentence_of_its_own_in_every_language() {
         assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), reasons.len());
         assert!(said[1].contains("CR3"), "{locale}: {}", said[1]);
         assert!(said[3].contains("a torn header"), "{locale}: {}", said[3]);
+        assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+#[test]
+fn every_reason_not_to_open_a_video_has_a_sentence_of_its_own_in_every_language() {
+    let reasons = [
+        play::Refusal::NotHere,
+        play::Refusal::FromGuest,
+        play::Refusal::NoPlayer,
+        play::Refusal::Other("a full disk".to_owned()),
+    ];
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let said: Vec<String> = reasons.iter().map(|r| strings.unopened(r)).collect();
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), reasons.len());
+        assert!(said[3].contains("a full disk"), "{locale}: {}", said[3]);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
     }
 }

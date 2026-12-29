@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "Просмотреть отклонённые",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "Сочетания клавиш",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "Переместить отклонённые в корзину",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "Отменить действие",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "Снять отметку",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "Не удалось сохранить изменение полностью. У каждого фото показаны те отметка и звёзды, которые у него есть.",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "Не удалось переместить отклонённые фото в корзину.",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "Любые",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "Отметка",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "Звёзды",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "Фильтр",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "Тип",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "Отобрано",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}, {stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "Изменить",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "Всё это можно отменить одним действием.",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, one {Изменить # фото?} few {Изменить # фото?} many {Изменить # фото?} other {Изменить # фото?}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "Отбор",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position} из {total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "Сохранено",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "Сочетания клавиш",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "Стопка, все отклонены",
@@ -858,6 +928,31 @@
     "message": "{state}, {members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, one {# звезда или больше} few {# звезды или больше} many {# звёзд или больше} other {# звезды или больше}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, one {# звезда} few {# звезды} many {# звёзд} other {# звезды}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "Поставить звёзды",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "Без звёзд",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "Пока не истёк срок хранения, их можно вернуть командой «capsule trash restore».",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "Переместить в корзину",
@@ -9359,6 +9454,11 @@
     "origin": "machine",
     "source": "baaddf70fb5d432b"
   },
+  "app.viewer.keys": {
+    "message": "Просмотр одного фото",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
+  },
   "app.viewer.live.replay": {
     "message": "LIVE",
     "origin": "machine",
@@ -9398,6 +9498,31 @@
     "message": "Запустить слайд-шоу",
     "origin": "machine",
     "source": "47369692f6c2d4bb"
+  },
+  "app.viewer.player.failed": {
+    "message": "Не удалось открыть видео: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "Это видео получено по ссылке для загрузки. Capsule не открывает файлы незнакомцев в других приложениях.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "Нет приложения для этого видео. Установите видеоплеер и повторите попытку.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "Открыть в видеоплеере",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "Открывается в видеоплеере…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
   },
   "app.viewer.previous_photo": {
     "message": "Предыдущее фото",

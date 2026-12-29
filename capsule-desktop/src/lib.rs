@@ -2,8 +2,11 @@
 //!
 //! - [`library`]: what a folder is, and how a library in it is made, unlocked or refused;
 //! - [`link`]: how an open library gets an account on a server;
-//! - [`browse`]: the photos by date, album or search, and which is the current one;
+//! - [`browse`]: the photos by date, album or search, the culling pass over them, and which is the
+//!   current one;
+//! - [`keys`]: the keys of that pass;
 //! - [`pictures`]: their pixels, decoded ahead of the user on other threads, in a bounded cache;
+//! - [`play`]: a video, copied for the system's player so that its original stays as it is;
 //! - [`zoom`]: how large the single view draws one;
 //! - [`strings`]: what the app says, from the catalogs, in the user's language;
 //! - `window`: the screens, only with the `gtk` feature.
@@ -13,9 +16,11 @@
 //! [Clients — The Linux App](https://docs/design/clients/#the-linux-app).
 
 pub mod browse;
+pub mod keys;
 pub mod library;
 pub mod link;
 pub mod pictures;
+pub mod play;
 pub mod strings;
 #[cfg(feature = "gtk")]
 pub mod window;

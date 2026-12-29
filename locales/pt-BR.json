@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "Revisar Rejeitadas",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "Atalhos de Teclado",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "Mover Rejeitadas para a Lixeira",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "Desfazer",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "Remover Marcação",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "Não foi possível salvar toda a alteração. Cada foto mostra a marcação e as estrelas que tem.",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "Não foi possível mover as fotos rejeitadas para a Lixeira.",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "Qualquer",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "Marcação",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "Estrelas",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "Filtrar",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "Tipo",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "Escolhida",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}, {stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "Alterar",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "Você pode desfazer tudo de uma só vez.",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, one {Alterar # foto?} other {Alterar # fotos?}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "Triar",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position} de {total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "Salvo",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "Atalhos do teclado",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "Pilha, todas rejeitadas",
@@ -858,6 +928,31 @@
     "message": "{state}, {members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, one {# estrela ou mais} other {# estrelas ou mais}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, one {# estrela} other {# estrelas}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "Dar estrelas",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "Sem estrelas",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "Até o fim do período de retenção, você pode recuperá-las com o comando “capsule trash restore”.",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "Mover para a Lixeira",
@@ -9359,6 +9454,11 @@
     "origin": "machine",
     "source": "baaddf70fb5d432b"
   },
+  "app.viewer.keys": {
+    "message": "Ver uma foto",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
+  },
   "app.viewer.live.replay": {
     "message": "LIVE",
     "origin": "machine",
@@ -9398,6 +9498,31 @@
     "message": "Reproduzir Apresentação",
     "origin": "machine",
     "source": "47369692f6c2d4bb"
+  },
+  "app.viewer.player.failed": {
+    "message": "Não foi possível abrir o vídeo: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "Este vídeo chegou por um link de envio. O Capsule não abre arquivos de desconhecidos em outro app.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "Não há um app para este vídeo. Instale um reprodutor de vídeo e tente novamente.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "Abrir no reprodutor de vídeo",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "Abrindo no reprodutor de vídeo…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
   },
   "app.viewer.previous_photo": {
     "message": "Foto Anterior",

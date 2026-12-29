@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "檢視已排除的照片",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "鍵盤快速鍵",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "將已排除的照片移到垃圾桶",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "還原",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "取消標記",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "變更未能全部儲存。每張照片顯示的是它目前的標記和星級。",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "無法將已排除的照片移到垃圾桶。",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "不限",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "標記",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "星級",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "篩選",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "類型",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "已留用",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}，{stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "變更",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "還原一次即可全部復原。",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, other {要變更 # 張照片嗎？}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "篩選",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "第 {position} 張，共 {total} 張",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "已儲存",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "鍵盤快速鍵",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "堆疊，全部已排除",
@@ -858,6 +928,31 @@
     "message": "{state}，{members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, other {# 星以上}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, other {# 星}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "評星級",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "無星級",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "在保留期結束之前，你可以用指令「capsule trash restore」復原它們。",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "移到垃圾桶",
@@ -9359,6 +9454,11 @@
     "origin": "machine",
     "source": "baaddf70fb5d432b"
   },
+  "app.viewer.keys": {
+    "message": "檢視單張照片",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
+  },
   "app.viewer.live.replay": {
     "message": "LIVE",
     "origin": "machine",
@@ -9398,6 +9498,31 @@
     "message": "播放幻燈片秀",
     "origin": "machine",
     "source": "47369692f6c2d4bb"
+  },
+  "app.viewer.player.failed": {
+    "message": "無法打開影片：{detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "此影片來自上傳連結。Capsule 不會用其他 App 打開陌生人的檔案。",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "沒有可打開此影片的 App。請安裝影片播放器後再試一次。",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "在影片播放器中打開",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "正在影片播放器中打開…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
   },
   "app.viewer.previous_photo": {
     "message": "上一張照片",

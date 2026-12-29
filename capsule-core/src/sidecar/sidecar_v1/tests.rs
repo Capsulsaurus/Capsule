@@ -39,6 +39,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         capture_settings: None,
         media_subtype: None,
         original_filename: None,
+        source_times: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: Some(Gps {
@@ -820,6 +821,66 @@ fn an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign() {
     assert!(back.unknown.is_empty());
 }
 
+/// Every asset imported before the key existed encodes as it did.
+#[test]
+fn absent_source_times_are_wire_absent_and_byte_stable() {
+    let bytes = minimal().to_canonical_vec();
+    assert_eq!(holding(&bytes, "source_times"), 0);
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.source_times, None);
+    assert_eq!(back.to_canonical_vec(), bytes);
+}
+
+/// A reader from before `source_times` holds it as an unknown key and signs it again with an edit
+/// of its own. A current one reads the times back, and what a later version adds to them.
+#[test]
+fn an_old_client_preserves_source_times_as_an_unknown_key_through_a_re_sign() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut current = minimal();
+    let text = |text: &str| Value::Text(text.into());
+    let times = Value::Map(vec![
+        (text("modified"), text("2019-03-04T05:06:07.123456789Z")),
+        (text("created"), text("2019-03-04T05:06:07")),
+        (text("later"), text("from a later version")),
+    ]);
+    current.unknown.insert("source_times".into(), times);
+    current.sign(Author::TEST, &ik).unwrap();
+    let bytes = current.to_canonical_vec();
+
+    let mut old = current;
+    old.caption.set(
+        "seen by an old client".into(),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
+    );
+    old.sign(Author::TEST, &ik).unwrap();
+
+    for bytes in [bytes, old.to_canonical_vec()] {
+        let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+        assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+        assert!(back.unknown.is_empty());
+        let times = back.source_times.as_ref().unwrap();
+        assert_eq!(
+            times.modified.as_deref(),
+            Some("2019-03-04T05:06:07.123456789Z")
+        );
+        assert_eq!(times.created.as_deref(), Some("2019-03-04T05:06:07"));
+        assert_eq!(times.unknown.iter().count(), 1);
+        assert_eq!(back.to_canonical_vec(), bytes, "re-emits byte for byte");
+    }
+}
+
+/// They are facts of the file: neither time stands in for the capture time.
+#[test]
+fn source_times_never_date_the_asset() {
+    let mut s = minimal();
+    s.capture_timestamp = "not a time".into();
+    s.source_times = Some(SourceTimes {
+        modified: Some("2019-03-04T05:06:07Z".into()),
+        ..SourceTimes::default()
+    });
+    assert_eq!(s.effective_capture_time(), None);
+}
+
 /// The capture metadata belongs to the as-imported fix: a user's location edit leaves it in
 /// place, beside the edited location.
 #[test]
@@ -1237,6 +1298,11 @@ mod published {
         let stamp = Stamp::new(1, "2026-01-01T00:00:00Z", Uuid::from_u128(0x22));
         s.attached_to
             .set(Some(Attachment::to(Uuid::from_u128(0x33))), stamp);
+        s.source_times = Some(SourceTimes {
+            modified: Some("2026-05-31T12:00:00.5Z".into()),
+            created: Some("2026-05-31T12:00:01Z".into()),
+            unknown: Unknown::default(),
+        });
         s.copied_from = Some(CopiedFrom {
             link: Uuid::from_u128(0x11),
             taken: [Hash32([0xCD; 32])].into(),

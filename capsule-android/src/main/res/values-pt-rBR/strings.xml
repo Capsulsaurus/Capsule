@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">Escolher</string>
     <string name="app_culling_action_previous">Foto Anterior</string>
     <string name="app_culling_action_reject">Rejeitar</string>
+    <string name="app_culling_action_review">Revisar Rejeitadas</string>
     <string name="app_culling_action_shortcuts">Atalhos de Teclado</string>
     <string name="app_culling_action_sweep">Mover Rejeitadas para a Lixeira</string>
+    <string name="app_culling_action_undo">Desfazer</string>
     <string name="app_culling_action_unflag">Remover Marcação</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">As fotos desta visualização aparecem aqui para revisão.</string>
     <string name="app_culling_empty_title">Nada para Triar</string>
     <string name="app_culling_error_flag">Não foi possível salvar a marcação, então a foto mantém a marcação que tinha.</string>
     <string name="app_culling_error_load">Não foi possível carregar as fotos.</string>
+    <string name="app_culling_error_save">Não foi possível salvar toda a alteração. Cada foto mostra a marcação e as estrelas que tem.</string>
     <string name="app_culling_error_sweep">Não foi possível mover as fotos rejeitadas para a Lixeira.</string>
+    <string name="app_culling_filter_any">Qualquer</string>
+    <string name="app_culling_filter_flag">Marcação</string>
+    <string name="app_culling_filter_stars">Estrelas</string>
+    <string name="app_culling_filter_title">Filtrar</string>
+    <string name="app_culling_filter_type">Tipo</string>
     <string name="app_culling_flag_pick">Escolhida</string>
     <string name="app_culling_flag_reject">Rejeitada</string>
     <string name="app_culling_flag_unflagged">Sem marcação</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">Alterar</string>
+    <string name="app_culling_many_message">Você pode desfazer tudo de uma só vez.</string>
     <string name="app_culling_open">Triar</string>
     <string name="app_culling_position">%1$s de %2$s</string>
+    <string name="app_culling_saved">Salvo</string>
+    <string name="app_culling_shortcuts">Atalhos do teclado</string>
     <string name="app_culling_stack_all_rejected">Pilha, todas rejeitadas</string>
     <string name="app_culling_stack_any_pick">Pilha com uma escolhida</string>
     <string name="app_culling_stack_mixed">Pilha, indefinida</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">Dar estrelas</string>
+    <string name="app_culling_stars_none">Sem estrelas</string>
+    <string name="app_culling_sweep_command">Até o fim do período de retenção, você pode recuperá-las com o comando “capsule trash restore”.</string>
     <string name="app_culling_sweep_confirm">Mover para a Lixeira</string>
     <string name="app_culling_sweep_message">Você pode restaurá-las de Apagados Recentemente até o fim do período de retenção.</string>
     <string name="app_culling_title">Triagem</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">Obturador</string>
     <string name="app_viewer_info_title">Informações</string>
     <string name="app_viewer_info_type">Tipo</string>
+    <string name="app_viewer_keys">Ver uma foto</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Reproduzir novamente o movimento da Live Photo</string>
     <string name="app_viewer_more">Mais</string>
@@ -1861,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">Pausar Apresentação</string>
     <string name="app_viewer_play">Reproduzir</string>
     <string name="app_viewer_play_slideshow">Reproduzir Apresentação</string>
+    <string name="app_viewer_player_failed">Não foi possível abrir o vídeo: %s</string>
+    <string name="app_viewer_player_from_guest">Este vídeo chegou por um link de envio. O Capsule não abre arquivos de desconhecidos em outro app.</string>
+    <string name="app_viewer_player_none">Não há um app para este vídeo. Instale um reprodutor de vídeo e tente novamente.</string>
+    <string name="app_viewer_player_open">Abrir no reprodutor de vídeo</string>
+    <string name="app_viewer_player_opening">Abrindo no reprodutor de vídeo…</string>
     <string name="app_viewer_previous_photo">Foto Anterior</string>
     <string name="app_viewer_sample_description">Uma foto de exemplo para desenhar áreas</string>
     <string name="app_viewer_sample_title">Foto de Exemplo</string>
@@ -2390,10 +2412,22 @@
         <item quantity="many">%d de fotos</item>
         <item quantity="other">%d fotos</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">Alterar %d foto?</item>
+        <item quantity="other">Alterar %d fotos?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d foto</item>
         <item quantity="many">%d de fotos</item>
         <item quantity="other">%d fotos</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d estrela ou mais</item>
+        <item quantity="other">%d estrelas ou mais</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d estrela</item>
+        <item quantity="other">%d estrelas</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">%d foto movida para a Lixeira</item>

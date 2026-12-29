@@ -1,4 +1,5 @@
-//! The page of one photo: the picture, or why there is none, and how to go on and to zoom.
+//! The page of one photo: the picture, or why there is none, and how to go on, to zoom and
+//! to cull.
 //!
 //! It draws what [`super::Gallery`] tells it to and decides nothing.
 
@@ -13,6 +14,7 @@ use gtk4::{Align, glib};
 use libadwaita as adw;
 
 use super::super::{notice, page, show_notice};
+use super::bar::Bar;
 use super::tile::texture;
 use crate::browse::Step;
 use crate::pictures::Key;
@@ -23,6 +25,8 @@ use crate::zoom::Zoom;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask {
     Step(Step),
+    /// Open the video in the system's player.
+    Play,
     Zoom(Zoom),
     Closer,
     Farther,
@@ -39,7 +43,11 @@ pub(super) struct Viewer {
     refusal: adw::StatusPage,
     /// What was asked for and cannot be, while a picture is shown.
     notice: gtk4::Label,
+    /// What became of opening a video in the system's player.
+    pub(super) player: gtk4::Label,
     position: gtk4::Label,
+    /// Culls the photo.
+    pub(super) culling: Bar,
     /// Each with what it asks for.
     pub(super) buttons: Vec<(gtk4::Button, Ask)>,
     /// The zoom that was chosen, which is kept from photo to photo.
@@ -103,6 +111,11 @@ impl Viewer {
                 "app.viewer.next_photo",
                 Ask::Step(Step::Next),
             ),
+            (
+                "media-playback-start-symbolic",
+                "app.viewer.player.open",
+                Ask::Play,
+            ),
             ("zoom-out-symbolic", "app.viewer.zoom_out", Ask::Farther),
             (
                 "zoom-fit-best-symbolic",
@@ -134,9 +147,13 @@ impl Viewer {
         bar.set_end_widget(Some(&zooms));
 
         let trouble = notice();
+        let culling = Bar::new(strings);
         let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         body.append(&stack);
         body.append(&trouble);
+        let player = notice();
+        body.append(&player);
+        body.append(&culling.root);
         body.append(&bar);
         Self {
             page: page(None, title, &body),
@@ -145,7 +162,9 @@ impl Viewer {
             picture,
             refusal,
             notice: trouble,
+            player,
             position,
+            culling,
             buttons: buttons.into(),
             chosen: Cell::default(),
             is_only_whole: Cell::default(),
@@ -206,7 +225,7 @@ impl Viewer {
         self.wait();
         self.say(None);
         for (button, ask) in &self.buttons {
-            if !matches!(ask, Ask::Step(_)) {
+            if !matches!(ask, Ask::Step(_) | Ask::Play) {
                 button.set_sensitive(false);
             }
         }
@@ -314,6 +333,6 @@ fn middle(side: &gtk4::Adjustment) -> f64 {
 }
 
 /// Give `widget` the name that a screen reader says.
-fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
+pub(super) fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
     widget.update_property(&[gtk4::accessible::Property::Label(label)]);
 }

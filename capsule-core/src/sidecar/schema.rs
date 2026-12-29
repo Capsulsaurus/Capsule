@@ -14,7 +14,7 @@ use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, forward_to_deserialize_any};
 use serde_json::{Map, Value};
 
-use super::capture_facts::{CaptureSettings, CaptureTz};
+use super::capture_facts::{CaptureSettings, CaptureTz, SourceTimes};
 use super::entry::CopiedFrom;
 use super::gps_capture::{Altitude, Bearing, GpsAccuracy, GpsCapture};
 use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo};
@@ -239,6 +239,7 @@ fn record_orders() -> BTreeMap<String, Vec<&'static str>> {
         OrSet<Placeholder>,
         CaptureSettings,
         CaptureTz,
+        SourceTimes,
         VideoInfo,
         EditRecipe,
         CropRect,
@@ -621,6 +622,7 @@ fn modules() -> BTreeMap<String, String> {
         OrSet<Placeholder>,
         CaptureSettings,
         CaptureTz,
+        SourceTimes,
         VideoInfo,
         EditRecipe,
         CropRect,

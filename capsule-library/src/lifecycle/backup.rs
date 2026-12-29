@@ -1395,6 +1395,7 @@ impl Workspace {
             capture_settings: None,
             media_subtype: None,
             original_filename: None,
+            source_times: None,
             device_id: head.core.created_by_device,
             session_id: Uuid::now_v7(),
             gps: None,

@@ -253,6 +253,7 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             capture_settings: None,
             media_subtype: None,
             original_filename: None,
+            source_times: None,
             device_id: Uuid::from_u128(0xD1),
             session_id: Uuid::from_u128(0x5E),
             gps: None,

@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "Vérifier les photos rejetées",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "Raccourcis clavier",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "Placer les rejets dans la corbeille",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "Annuler la dernière action",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "Retirer le marqueur",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "La modification n'a pas pu être entièrement enregistrée. Chaque photo affiche le marqueur et les étoiles qu'elle a.",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "Impossible de placer les photos rejetées dans la corbeille.",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "Tous",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "Marqueur",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "Étoiles",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "Filtrer",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "Type",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "Retenue",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}, {stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "Modifier",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "Vous pouvez tout annuler en une seule fois.",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, one {Modifier # photo ?} other {Modifier # photos ?}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "Trier",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position} sur {total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "Enregistré",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "Raccourcis clavier",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "Pile, toutes rejetées",
@@ -858,6 +928,31 @@
     "message": "{state}, {members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, one {# étoile ou plus} other {# étoiles ou plus}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, one {# étoile} other {# étoiles}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "Attribuer des étoiles",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "Aucune étoile",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "Jusqu'à la fin de leur délai de conservation, vous pouvez les récupérer avec la commande « capsule trash restore ».",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "Placer dans la corbeille",
@@ -9359,6 +9454,11 @@
     "origin": "machine",
     "source": "baaddf70fb5d432b"
   },
+  "app.viewer.keys": {
+    "message": "Affichage d'une photo",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
+  },
   "app.viewer.live.replay": {
     "message": "LIVE",
     "origin": "machine",
@@ -9398,6 +9498,31 @@
     "message": "Lancer le diaporama",
     "origin": "machine",
     "source": "47369692f6c2d4bb"
+  },
+  "app.viewer.player.failed": {
+    "message": "Impossible d’ouvrir la vidéo : {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "Cette vidéo est arrivée par un lien de téléversement. Capsule n’ouvre pas le fichier d’un inconnu dans une autre app.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "Aucune app ne peut lire cette vidéo. Installez un lecteur vidéo et réessayez.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "Ouvrir dans le lecteur vidéo",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "Ouverture dans le lecteur vidéo…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
   },
   "app.viewer.previous_photo": {
     "message": "Photo précédente",

@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">Отобрать</string>
     <string name="app_culling_action_previous">Предыдущее фото</string>
     <string name="app_culling_action_reject">Отклонить</string>
+    <string name="app_culling_action_review">Просмотреть отклонённые</string>
     <string name="app_culling_action_shortcuts">Сочетания клавиш</string>
     <string name="app_culling_action_sweep">Переместить отклонённые в корзину</string>
+    <string name="app_culling_action_undo">Отменить действие</string>
     <string name="app_culling_action_unflag">Снять отметку</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">Здесь для просмотра появятся фото из этого вида.</string>
     <string name="app_culling_empty_title">Нечего отбирать</string>
     <string name="app_culling_error_flag">Не удалось сохранить отметку, поэтому у фото осталась прежняя.</string>
     <string name="app_culling_error_load">Не удалось загрузить фото.</string>
+    <string name="app_culling_error_save">Не удалось сохранить изменение полностью. У каждого фото показаны те отметка и звёзды, которые у него есть.</string>
     <string name="app_culling_error_sweep">Не удалось переместить отклонённые фото в корзину.</string>
+    <string name="app_culling_filter_any">Любые</string>
+    <string name="app_culling_filter_flag">Отметка</string>
+    <string name="app_culling_filter_stars">Звёзды</string>
+    <string name="app_culling_filter_title">Фильтр</string>
+    <string name="app_culling_filter_type">Тип</string>
     <string name="app_culling_flag_pick">Отобрано</string>
     <string name="app_culling_flag_reject">Отклонено</string>
     <string name="app_culling_flag_unflagged">Без отметки</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">Изменить</string>
+    <string name="app_culling_many_message">Всё это можно отменить одним действием.</string>
     <string name="app_culling_open">Отбор</string>
     <string name="app_culling_position">%1$s из %2$s</string>
+    <string name="app_culling_saved">Сохранено</string>
+    <string name="app_culling_shortcuts">Сочетания клавиш</string>
     <string name="app_culling_stack_all_rejected">Стопка, все отклонены</string>
     <string name="app_culling_stack_any_pick">Стопка с отобранным фото</string>
     <string name="app_culling_stack_mixed">Стопка, без решения</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">Поставить звёзды</string>
+    <string name="app_culling_stars_none">Без звёзд</string>
+    <string name="app_culling_sweep_command">Пока не истёк срок хранения, их можно вернуть командой «capsule trash restore».</string>
     <string name="app_culling_sweep_confirm">Переместить в корзину</string>
     <string name="app_culling_sweep_message">Их можно восстановить из «Недавно удалённых», пока не истечёт срок хранения.</string>
     <string name="app_culling_title">Отбор</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">Выдержка</string>
     <string name="app_viewer_info_title">Информация</string>
     <string name="app_viewer_info_type">Тип</string>
+    <string name="app_viewer_keys">Просмотр одного фото</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Воспроизвести движение Live Photo</string>
     <string name="app_viewer_more">Ещё</string>
@@ -1861,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">Приостановить слайд-шоу</string>
     <string name="app_viewer_play">Воспроизвести</string>
     <string name="app_viewer_play_slideshow">Запустить слайд-шоу</string>
+    <string name="app_viewer_player_failed">Не удалось открыть видео: %s</string>
+    <string name="app_viewer_player_from_guest">Это видео получено по ссылке для загрузки. Capsule не открывает файлы незнакомцев в других приложениях.</string>
+    <string name="app_viewer_player_none">Нет приложения для этого видео. Установите видеоплеер и повторите попытку.</string>
+    <string name="app_viewer_player_open">Открыть в видеоплеере</string>
+    <string name="app_viewer_player_opening">Открывается в видеоплеере…</string>
     <string name="app_viewer_previous_photo">Предыдущее фото</string>
     <string name="app_viewer_sample_description">Временное фото для рисования областей</string>
     <string name="app_viewer_sample_title">Пример фото</string>
@@ -2391,11 +2413,29 @@
         <item quantity="many">%d фотографий</item>
         <item quantity="other">%d фотографии</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">Изменить %d фото?</item>
+        <item quantity="few">Изменить %d фото?</item>
+        <item quantity="many">Изменить %d фото?</item>
+        <item quantity="other">Изменить %d фото?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d фото</item>
         <item quantity="few">%d фото</item>
         <item quantity="many">%d фото</item>
         <item quantity="other">%d фото</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d звезда или больше</item>
+        <item quantity="few">%d звезды или больше</item>
+        <item quantity="many">%d звёзд или больше</item>
+        <item quantity="other">%d звезды или больше</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d звезда</item>
+        <item quantity="few">%d звезды</item>
+        <item quantity="many">%d звёзд</item>
+        <item quantity="other">%d звезды</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">%d фото перемещено в корзину</item>

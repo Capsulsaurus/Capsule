@@ -14,7 +14,7 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype};
+use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype, SourceTimes};
 use super::entry::CopiedFrom;
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
@@ -373,6 +373,9 @@ sidecar_fields! {
         /// The name the original had when it entered the library (N1–N5). Absent when unknown.
         /// Stripped on export.
         optional original_filename: Option<String>,
+        /// The dates the file had when it entered the library, which are not when it was taken
+        /// (M1–M5). Absent when nothing gave one that can be true. Stripped on export.
+        optional source_times: Option<SourceTimes>,
         /// Pixel dimensions. Absent when unknown.
         optional dimensions: Option<Dimensions>,
     }

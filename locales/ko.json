@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "제외한 사진 검토",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "키보드 단축키",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "제외한 사진을 휴지통으로 이동",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "실행 취소",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "플래그 해제",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "변경 사항을 모두 저장하지 못했습니다. 각 사진에는 현재 플래그와 별점이 표시됩니다.",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "제외한 사진을 휴지통으로 이동할 수 없습니다.",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "전체",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "플래그",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "별점",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "필터",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "유형",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "채택됨",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}, {stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "변경",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "실행 취소 한 번으로 모두 되돌릴 수 있습니다.",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, other {사진 #장을 변경할까요?}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "선별",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position}/{total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "저장됨",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "키보드 단축키",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "스택, 모두 제외됨",
@@ -858,6 +928,31 @@
     "message": "{state}, {members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, other {별 #개 이상}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, other {별 #개}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "별점 주기",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "별점 없음",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "보존 기간이 끝나기 전까지는 ‘capsule trash restore’ 명령으로 되돌릴 수 있습니다.",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "휴지통으로 이동",
@@ -9359,6 +9454,11 @@
     "origin": "machine",
     "source": "baaddf70fb5d432b"
   },
+  "app.viewer.keys": {
+    "message": "사진 한 장 보기",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
+  },
   "app.viewer.live.replay": {
     "message": "LIVE",
     "origin": "machine",
@@ -9398,6 +9498,31 @@
     "message": "슬라이드쇼 재생",
     "origin": "machine",
     "source": "47369692f6c2d4bb"
+  },
+  "app.viewer.player.failed": {
+    "message": "비디오를 열 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "이 비디오는 업로드 링크를 통해 받은 것입니다. Capsule은 모르는 사람의 파일을 다른 앱에서 열지 않습니다.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "이 비디오를 열 수 있는 앱이 없습니다. 비디오 플레이어를 설치한 후 다시 시도하세요.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "비디오 플레이어에서 열기",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "비디오 플레이어에서 여는 중…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
   },
   "app.viewer.previous_photo": {
     "message": "이전 사진",

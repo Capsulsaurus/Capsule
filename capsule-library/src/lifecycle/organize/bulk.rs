@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::super::provenance::Deletion;
 use super::super::search::{Places, SearchScope};
-use super::super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
+use super::super::{AssetState, LifecycleError, MAX_RATING, Result, Workspace, asset_is_deleted};
 use super::trash::until_in;
 
 /// How many photos one bulk change touches before it waits for a person to confirm the number.
@@ -403,6 +403,31 @@ impl Workspace {
             let flag = flags[id];
             ws.next_state(id, Action::MetadataUpdate, None, |s, _| {
                 s.cull.set(flag, stamp);
+            })
+        })
+    }
+
+    /// Give each photo its stars, 0 for none, in batches as [`write_cull`](Self::write_cull) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_cull`](Self::write_cull), and [`LifecycleError::InvalidRating`] for more stars than
+    /// the scale has, before anything is written.
+    #[tracing::instrument(skip_all, fields(photos = stars.len()))]
+    pub fn write_ratings(
+        &mut self,
+        stars: &BTreeMap<Uuid, u8>,
+        written: impl FnMut(&[Uuid]),
+    ) -> Result<()> {
+        if let Some(stars) = stars.values().find(|stars| **stars > MAX_RATING) {
+            return Err(LifecycleError::InvalidRating(*stars));
+        }
+        let ids: Vec<Uuid> = stars.keys().copied().collect();
+        self.in_batches(&ids, written, |ws, id| {
+            let stamp = ws.next_stamp(id)?;
+            let stars = stars[id];
+            ws.next_state(id, Action::MetadataUpdate, None, |s, _| {
+                s.rating.set(stars, stamp);
             })
         })
     }

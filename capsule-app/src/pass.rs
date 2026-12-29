@@ -5,14 +5,18 @@
 //! what the pass shows and returns what a [`Session`](crate::session::Session) must write; the
 //! outcome comes back through [`settle`](CullingPass::settle) or [`revert`](CullingPass::revert).
 //!
-//! - A verdict on a collapsed stack flags every member, those not loaded here too, and any verdict
-//!   goes on to the next step. The last step stays.
+//! - A verdict is a flag or a number of stars. A flag on a collapsed stack is given to every member,
+//!   those not loaded here too. Stars are for one photo, so there they are given to the cover.
+//! - Any verdict goes on to the next step, and one on several steps to the step after the last of
+//!   them. The last step stays.
 //! - A failed write puts back the flag last known stored, on the photos no later verdict touched. What
 //!   it wrote before it failed is shown, and can be undone.
 //! - Undo takes back the newest decision and returns to its photo. It is a decision with a write of
 //!   its own, so the pass shows it at once and the flags on disk follow in order.
 //! - An open stack has a step per member, from the cover on. Closing it returns to the stack.
 //! - The sweep takes the rejects of the pass and nothing outside it.
+//! - Another list of photos can take the place of this one. What was decided stays decided, and can
+//!   be undone.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -31,6 +35,8 @@ pub enum Verb {
     Neutral,
     /// Out with it.
     Reject,
+    /// This many stars, 0 for none.
+    Stars(u8),
     /// On to the next step.
     Next,
     /// Back to the previous step.
@@ -47,10 +53,16 @@ pub enum Verb {
 
 impl Verb {
     /// Every verb.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
         Self::Pick,
         Self::Neutral,
         Self::Reject,
+        Self::Stars(0),
+        Self::Stars(1),
+        Self::Stars(2),
+        Self::Stars(3),
+        Self::Stars(4),
+        Self::Stars(5),
         Self::Next,
         Self::Previous,
         Self::ExpandStack,
@@ -59,14 +71,50 @@ impl Verb {
         Self::Sweep,
     ];
 
-    /// The flag a verdict writes. `None` for a verb that is no verdict.
+    /// What a verdict gives. `None` for a verb that is no verdict.
     #[must_use]
-    pub const fn flag(self) -> Option<CullFlag> {
+    pub const fn give(self) -> Option<Give> {
         match self {
-            Self::Pick => Some(CullFlag::Pick),
-            Self::Neutral => Some(CullFlag::Neutral),
-            Self::Reject => Some(CullFlag::Reject),
+            Self::Pick => Some(Give::Flag(CullFlag::Pick)),
+            Self::Neutral => Some(Give::Flag(CullFlag::Neutral)),
+            Self::Reject => Some(Give::Flag(CullFlag::Reject)),
+            Self::Stars(stars) => Some(Give::Stars(stars)),
             _ => None,
+        }
+    }
+}
+
+/// What a verdict gives a photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Give {
+    /// A flag.
+    Flag(CullFlag),
+    /// Stars, 0 for none.
+    Stars(u8),
+}
+
+impl From<CullFlag> for Give {
+    fn from(flag: CullFlag) -> Self {
+        Self::Flag(flag)
+    }
+}
+
+/// What a photo was given: its flag and its stars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Grade {
+    /// The flag.
+    pub flag: CullFlag,
+    /// The stars, 0 for a photo without any.
+    pub stars: u8,
+}
+
+impl Grade {
+    /// This, after `give`.
+    #[must_use]
+    pub const fn with(self, give: Give) -> Self {
+        match give {
+            Give::Flag(flag) => Self { flag, ..self },
+            Give::Stars(stars) => Self { stars, ..self },
         }
     }
 }
@@ -76,8 +124,8 @@ impl Verb {
 pub struct Photo {
     /// The asset.
     pub asset_id: Uuid,
-    /// The flag it shows.
-    pub flag: CullFlag,
+    /// The flag and the stars it shows.
+    pub grade: Grade,
     /// Its stack.
     pub stack: Option<StackPlace>,
 }
@@ -86,7 +134,10 @@ impl From<&Entry> for Photo {
     fn from(entry: &Entry) -> Self {
         Self {
             asset_id: entry.asset_id,
-            flag: entry.flag,
+            grade: Grade {
+                flag: entry.flag,
+                stars: entry.rating.unwrap_or_default(),
+            },
             stack: entry.stack,
         }
     }
@@ -129,7 +180,7 @@ impl Group {
     /// The state its members' flags give it. A stack stores no flag.
     #[must_use]
     pub fn state(&self) -> GroupCullState {
-        GroupCullState::derive(self.members.iter().map(|member| member.flag))
+        GroupCullState::derive(self.members.iter().map(|member| member.grade.flag))
             .unwrap_or(GroupCullState::Mixed)
     }
 }
@@ -162,11 +213,11 @@ pub enum StepFlag {
 pub struct Verdict {
     /// Orders the decisions of one pass. The outcome of the write carries it back.
     pub serial: u64,
-    /// The flag.
-    pub flag: CullFlag,
-    /// The stack to flag whole, or `None` for one photo.
-    pub stack_id: Option<Uuid>,
-    /// The photos of the pass it flagged.
+    /// What it gives.
+    pub give: Give,
+    /// The stacks to flag whole. A target that is in none of them is one photo.
+    pub stacks: Vec<Uuid>,
+    /// The photos of the pass it is about.
     pub targets: Vec<Uuid>,
 }
 
@@ -177,36 +228,46 @@ pub struct Undo {
     pub serial: u64,
     /// The serial of the verdict it takes back.
     pub of: u64,
+    /// The photo the verdict was given on, the first of several.
+    pub at: Uuid,
     /// The photos of the pass it changes.
     pub targets: Vec<Uuid>,
 }
 
-/// The flag of a photo on disk after a write.
+/// What a photo has on disk after a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stored {
     /// The photo.
     pub asset_id: Uuid,
-    /// Its flag before.
-    pub before: CullFlag,
-    /// Its flag now.
-    pub flag: CullFlag,
+    /// What it had before.
+    pub before: Grade,
+    /// What it has now.
+    pub now: Grade,
 }
 
-/// A flag, and the decision that set it. Serial 0 is the flag a photo arrived with.
+impl Stored {
+    /// Whether the write changed it.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        self.before != self.now
+    }
+}
+
+/// A grade, and the decision that set it. Serial 0 is what a photo arrived with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Mark {
     serial: u64,
-    flag: CullFlag,
+    grade: Grade,
 }
 
 /// A verdict that can be taken back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Decision {
-    stack_id: Option<Uuid>,
-    /// Where the user was.
+    stacks: Vec<Uuid>,
+    /// The photo it was given on, the first of several.
     at: Uuid,
-    /// The flag each photo it changed showed before.
-    before: BTreeMap<Uuid, CullFlag>,
+    /// What each photo it changed showed before.
+    before: BTreeMap<Uuid, Grade>,
 }
 
 /// The pass.
@@ -224,10 +285,11 @@ pub struct CullingPass {
     serial: u64,
     /// The newest decision on each photo, written or not. It wins over a page read before the write.
     shown: HashMap<Uuid, Mark>,
-    /// The flag each photo is known to have on disk: what a failed write puts back.
+    /// What each photo is known to have on disk: what a failed write puts back.
     stored: HashMap<Uuid, Mark>,
-    /// The newest verdict on each collapsed stack, for a member whose page arrives after it.
-    stack_shown: HashMap<Uuid, Mark>,
+    /// The newest flag given to each collapsed stack, and by which decision, for a member whose page
+    /// arrives after it.
+    stack_shown: HashMap<Uuid, (u64, CullFlag)>,
     /// What can be undone, by serial.
     history: BTreeMap<u64, Decision>,
     /// What is being undone, by the serial of the undo, with that of the verdict.
@@ -277,17 +339,28 @@ impl CullingPass {
         self.current().map(|step| self.photo_at(step))
     }
 
-    /// The photo `count` steps on, for a client that reads pictures ahead.
+    /// Where the current step is among the steps.
     #[must_use]
-    pub fn photo_ahead(&self, count: usize) -> Option<&Photo> {
-        let step = self.steps.get(self.index.checked_add(count)?)?;
-        Some(self.photo_at(*step))
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The photo that the step at `at` shows.
+    #[must_use]
+    pub fn photo(&self, at: usize) -> Option<&Photo> {
+        self.steps.get(at).map(|step| self.photo_at(*step))
     }
 
     /// The flag the current step shows.
     #[must_use]
     pub fn current_flag(&self) -> Option<StepFlag> {
-        let step = self.current()?;
+        self.flag_at(self.index)
+    }
+
+    /// The flag that the step at `at` shows.
+    #[must_use]
+    pub fn flag_at(&self, at: usize) -> Option<StepFlag> {
+        let step = *self.steps.get(at)?;
         let group = &self.groups[step.group];
         Some(if step.member.is_none() && group.is_stack() {
             StepFlag::Stack {
@@ -295,7 +368,7 @@ impl CullingPass {
                 members: group.members.len(),
             }
         } else {
-            StepFlag::Photo(self.photo_at(step).flag)
+            StepFlag::Photo(self.photo_at(step).grade.flag)
         })
     }
 
@@ -306,15 +379,19 @@ impl CullingPass {
         (at, self.steps.len())
     }
 
-    /// The flag the pass shows on `asset_id`.
+    /// What the pass shows on `asset_id`: of a photo that is not in its list, what was decided since
+    /// it began.
     #[must_use]
-    pub fn flag_of(&self, asset_id: Uuid) -> Option<CullFlag> {
-        let group = &self.groups[*self.group_of.get(&asset_id)?];
-        let member = group.members.iter().find(|m| m.asset_id == asset_id);
-        member.map(|member| member.flag)
+    pub fn grade_of(&self, asset_id: Uuid) -> Option<Grade> {
+        let shown = self.shown.get(&asset_id).map(|mark| mark.grade);
+        shown.or_else(|| {
+            let group = &self.groups[*self.group_of.get(&asset_id)?];
+            let member = group.members.iter().find(|m| m.asset_id == asset_id);
+            member.map(|member| member.grade)
+        })
     }
 
-    /// Whether the flag shown on `asset_id` is on disk, and not only on its way there.
+    /// Whether what is shown on `asset_id` is on disk, and not only on its way there.
     #[must_use]
     pub fn is_saved(&self, asset_id: Uuid) -> bool {
         self.shown
@@ -344,7 +421,7 @@ impl CullingPass {
             return false;
         };
         match verb {
-            Verb::Pick | Verb::Neutral | Verb::Reject => true,
+            Verb::Pick | Verb::Neutral | Verb::Reject | Verb::Stars(_) => true,
             Verb::Next => self.index + 1 < self.steps.len(),
             Verb::Previous => self.index > 0,
             Verb::ExpandStack => step.member.is_none() && self.groups[step.group].is_stack(),
@@ -367,7 +444,7 @@ impl CullingPass {
             }
             self.adopt_stack_verdict(&photo);
             if let Some(mark) = self.shown.get(&photo.asset_id) {
-                photo.flag = mark.flag;
+                photo.grade = mark.grade;
             }
             let stack_id = photo.stack.map(|place| place.stack_id);
             let held = stack_id.and_then(|id| self.stack_at.get(&id).copied());
@@ -392,8 +469,23 @@ impl CullingPass {
         self.rebuild(anchor);
     }
 
+    /// Go through `photos` instead. What was decided is shown on them too, and can still be undone.
+    /// The user stays on the current photo if it is among them, and otherwise begins at the first.
+    pub fn relist(&mut self, photos: impl IntoIterator<Item = Photo>) {
+        let anchor = self.current_photo().map(|photo| photo.asset_id);
+        self.groups.clear();
+        self.steps.clear();
+        self.group_of.clear();
+        self.stack_at.clear();
+        self.index = 0;
+        self.append(photos);
+        if let Some(anchor) = anchor {
+            self.go_to(anchor);
+        }
+    }
+
     /// Drop photos that left the pass, swept to the trash for one. A decision on none but them can no
-    /// longer be undone.
+    /// longer be undone, and the undo of another leads to a photo that is left.
     pub fn remove(&mut self, ids: &[Uuid]) {
         let gone: HashSet<Uuid> = ids.iter().copied().collect();
         if gone.is_empty() {
@@ -411,57 +503,78 @@ impl CullingPass {
             let members = group.members.iter();
             self.group_of.extend(members.map(|m| (m.asset_id, at)));
         }
-        self.history.retain(|_, decision| {
+        let place = |id: &Uuid| self.group_of.get(id).copied().unwrap_or(usize::MAX);
+        // Also what is being undone: an undo that fails can be asked for again.
+        let undoing = self.undoing.values_mut().map(|(_, decision)| decision);
+        for decision in self.history.values_mut().chain(undoing) {
             decision.before.retain(|id, _| !gone.contains(id));
-            !decision.before.is_empty()
-        });
+            if gone.contains(&decision.at) {
+                // To the first that is left, so that an undo leads to a photo it changes.
+                let left = decision.before.keys().min_by_key(|id| place(id));
+                decision.at = left.copied().unwrap_or(decision.at);
+            }
+        }
+        self.history
+            .retain(|_, decision| !decision.before.is_empty());
         self.rebuild(anchor);
     }
 
     // ── Verbs ────────────────────────────────────────────────────────────────
 
-    /// Give the current step a flag and go on. Returns what to write, or `None` for an empty pass.
+    /// Give the current step a flag or stars, and go on. Returns what to write, or `None` for an empty
+    /// pass.
     #[must_use = "the verdict is only shown until it is written"]
-    pub fn verdict(&mut self, flag: CullFlag) -> Option<Verdict> {
-        let step = self.current()?;
-        let at = self.photo_at(step).asset_id;
-        let group = &self.groups[step.group];
-        let flagged = match step.member {
-            Some(member) => &group.members[member..=member],
-            None => &group.members[..],
-        };
-        let before: BTreeMap<Uuid, CullFlag> =
-            flagged.iter().map(|m| (m.asset_id, m.flag)).collect();
-        let stack_id = group.stack_id.filter(|_| step.member.is_none());
-        let targets = flagged.iter().map(|m| m.asset_id).collect();
+    pub fn verdict(&mut self, give: impl Into<Give>) -> Option<Verdict> {
+        self.verdict_on(&[self.index], give)
+    }
+
+    /// Give each of `steps` a flag or stars, as one decision, and go on from the last of them. Returns
+    /// what to write, or `None` when none of them is there.
+    #[must_use = "the verdict is only shown until it is written"]
+    pub fn verdict_on(&mut self, steps: &[usize], give: impl Into<Give>) -> Option<Verdict> {
+        let give = give.into();
+        let steps = self.those_there(steps);
+        let (first, last) = (*steps.first()?, *steps.last()?);
+        let at = self.photo(first)?.asset_id;
+        let (stacks, before) = self.reached(&steps, give);
         let verdict = Verdict {
             serial: self.next_serial(),
-            flag,
-            stack_id,
-            targets,
+            give,
+            stacks,
+            targets: before.iter().map(|(id, _)| *id).collect(),
         };
-        let mark = Mark {
-            serial: verdict.serial,
-            flag,
-        };
+        let serial = verdict.serial;
         for (id, was) in &before {
             self.stored.entry(*id).or_insert(Mark {
                 serial: 0,
-                flag: *was,
+                grade: *was,
             });
-            self.show(*id, mark);
+            let grade = was.with(give);
+            self.show(*id, Mark { serial, grade });
         }
-        if let Some(stack_id) = verdict.stack_id {
-            self.stack_shown.insert(stack_id, mark);
+        if let Give::Flag(flag) = give {
+            let whole = verdict.stacks.iter().map(|id| (*id, (serial, flag)));
+            self.stack_shown.extend(whole);
         }
         let decision = Decision {
-            stack_id: verdict.stack_id,
+            stacks: verdict.stacks.clone(),
             at,
-            before,
+            before: before.into_iter().collect(),
         };
-        self.history.insert(verdict.serial, decision);
+        self.history.insert(serial, decision);
+        self.index = last;
         self.go_next();
         Some(verdict)
+    }
+
+    /// How many photos [`verdict_on`](Self::verdict_on) would change, for a client that asks before it
+    /// changes many.
+    #[must_use]
+    pub fn would_change(&self, steps: &[usize], give: impl Into<Give>) -> usize {
+        let give = give.into();
+        let (_, reached) = self.reached(&self.those_there(steps), give);
+        let changed = reached.iter().filter(|(_, was)| was.with(give) != *was);
+        changed.count()
     }
 
     /// Take back the newest decision and return to its photo. Returns what to write, or `None` when
@@ -470,16 +583,17 @@ impl CullingPass {
     pub fn undo(&mut self) -> Option<Undo> {
         let (of, decision) = self.history.pop_last()?;
         let serial = self.next_serial();
-        // Every later decision was taken back before this one, so none of these flags is newer.
-        for (id, flag) in &decision.before {
-            let flag = *flag;
-            self.show(*id, Mark { serial, flag });
+        // Every later decision was taken back before this one, so nothing shown here is newer.
+        for (id, grade) in &decision.before {
+            let grade = *grade;
+            self.show(*id, Mark { serial, grade });
         }
-        self.forget_stack_verdict(decision.stack_id, of);
+        self.forget_stack_verdicts(&decision.stacks, of);
         self.go_to(decision.at);
         let undo = Undo {
             serial,
             of,
+            at: decision.at,
             targets: decision.before.keys().copied().collect(),
         };
         self.undoing.insert(serial, (of, decision));
@@ -514,7 +628,7 @@ impl CullingPass {
     /// failed can be asked for again, unless each photo has its earlier flag.
     pub fn revert(&mut self, serial: u64, stored: &[Stored]) {
         let is_undo = self.undoing.contains_key(&serial);
-        if !is_undo && stored.iter().any(|photo| photo.before != photo.flag) {
+        if !is_undo && stored.iter().any(Stored::is_changed) {
             self.settle(serial, stored);
             return;
         }
@@ -523,16 +637,18 @@ impl CullingPass {
             self.learn(serial, photo);
         }
         if let Some(decision) = self.history.remove(&serial) {
-            self.forget_stack_verdict(decision.stack_id, serial);
+            self.forget_stack_verdicts(&decision.stacks, serial);
         }
         // Never written, so there is nothing an undo of it could be asked to take back again.
         self.undoing.retain(|_, (of, _)| *of != serial);
         if let Some((of, decision)) = self.undoing.remove(&serial) {
             let is_back = |photo: &Stored| {
                 let before = decision.before.get(&photo.asset_id);
-                before.is_none_or(|before| *before == photo.flag)
+                before.is_none_or(|before| *before == photo.now)
             };
-            if stored.is_empty() || !stored.iter().all(is_back) {
+            // Empty when all of its photos were swept meanwhile.
+            let is_left = !decision.before.is_empty();
+            if is_left && (stored.is_empty() || !stored.iter().all(is_back)) {
                 self.history.insert(of, decision);
             }
         }
@@ -555,6 +671,31 @@ impl CullingPass {
         while let Some(serial) = self.pending.last().copied() {
             self.revert(serial, &[]);
         }
+    }
+
+    /// Go to the step at `at`. False when there is none.
+    pub fn go_to_step(&mut self, at: usize) -> bool {
+        let is_there = at < self.steps.len();
+        if is_there {
+            self.index = at;
+        }
+        is_there
+    }
+
+    /// Go to the step that shows `asset_id`, or the collapsed stack it is in. False when neither is
+    /// here.
+    pub fn go_to(&mut self, asset_id: Uuid) -> bool {
+        let Some(group) = self.group_of.get(&asset_id).copied() else {
+            return false;
+        };
+        let found = self.steps.iter().position(|step| {
+            step.group == group
+                && step
+                    .member
+                    .is_none_or(|m| self.groups[group].members[m].asset_id == asset_id)
+        });
+        self.index = found.unwrap_or(self.index);
+        found.is_some()
     }
 
     /// Go to the next step. False at the end.
@@ -592,8 +733,33 @@ impl CullingPass {
     fn rejects(&self) -> impl Iterator<Item = Uuid> {
         let members = self.groups.iter().flat_map(|group| &group.members);
         members
-            .filter(|member| member.flag == CullFlag::Reject)
+            .filter(|member| member.grade.flag == CullFlag::Reject)
             .map(|member| member.asset_id)
+    }
+
+    /// Those of `steps` that there are, in order and once each.
+    fn those_there(&self, steps: &[usize]) -> Vec<usize> {
+        let steps = steps.iter().copied().filter(|at| *at < self.steps.len());
+        steps.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// What `give` reaches at `steps`: the stacks it takes whole, and the photos with what they show.
+    fn reached(&self, steps: &[usize], give: Give) -> (Vec<Uuid>, Vec<(Uuid, Grade)>) {
+        let (mut stacks, mut photos) = (Vec::new(), Vec::new());
+        for at in steps {
+            let step = self.steps[*at];
+            let group = &self.groups[step.group];
+            let members = match (step.member, give) {
+                (Some(member), _) => &group.members[member..=member],
+                (None, Give::Stars(_)) => &group.members[..1],
+                (None, Give::Flag(_)) => {
+                    stacks.extend(group.stack_id);
+                    &group.members[..]
+                }
+            };
+            photos.extend(members.iter().map(|m| (m.asset_id, m.grade)));
+        }
+        (stacks, photos)
     }
 
     fn next_serial(&mut self) -> u64 {
@@ -606,7 +772,7 @@ impl CullingPass {
     fn learn(&mut self, serial: u64, photo: &Stored) -> Mark {
         let mark = Mark {
             serial,
-            flag: photo.flag,
+            grade: photo.now,
         };
         let held = self.stored.get(&photo.asset_id);
         if held.is_none_or(|held| held.serial < serial) {
@@ -621,43 +787,44 @@ impl CullingPass {
         if let Some(at) = self.group_of.get(&asset_id) {
             let mut members = self.groups[*at].members.iter_mut();
             if let Some(member) = members.find(|m| m.asset_id == asset_id) {
-                member.flag = mark.flag;
+                member.grade = mark.grade;
             }
         }
     }
 
-    /// Give an arriving member the verdict its stack got, when that is newer than any of its own.
+    /// Give an arriving member the flag its stack got, when that is newer than any verdict of its own.
     fn adopt_stack_verdict(&mut self, photo: &Photo) {
         let id = photo.asset_id;
         let stack_id = photo.stack.map(|place| place.stack_id);
-        let Some(mark) = stack_id.and_then(|id| self.stack_shown.get(&id).copied()) else {
+        let Some((serial, flag)) = stack_id.and_then(|id| self.stack_shown.get(&id).copied())
+        else {
             return;
         };
-        if self
-            .shown
-            .get(&id)
-            .is_some_and(|own| own.serial >= mark.serial)
-        {
+        let own = self.shown.get(&id).copied();
+        if own.is_some_and(|own| own.serial >= serial) {
             return;
         }
+        let was = own.map_or(photo.grade, |own| own.grade);
         self.stored.entry(id).or_insert(Mark {
             serial: 0,
-            flag: photo.flag,
+            grade: photo.grade,
         });
-        if let Some(decision) = self.history.get_mut(&mark.serial) {
-            decision.before.entry(id).or_insert(photo.flag);
+        if let Some(decision) = self.history.get_mut(&serial) {
+            decision.before.entry(id).or_insert(was);
         }
-        self.shown.insert(id, mark);
+        let grade = Grade { flag, ..was };
+        self.shown.insert(id, Mark { serial, grade });
     }
 
-    fn forget_stack_verdict(&mut self, stack_id: Option<Uuid>, serial: u64) {
-        if let Some(id) = stack_id
-            && self
+    fn forget_stack_verdicts(&mut self, stacks: &[Uuid], serial: u64) {
+        for id in stacks {
+            if self
                 .stack_shown
-                .get(&id)
-                .is_some_and(|m| m.serial == serial)
-        {
-            self.stack_shown.remove(&id);
+                .get(id)
+                .is_some_and(|(of, _)| *of == serial)
+            {
+                self.stack_shown.remove(id);
+            }
         }
     }
 
@@ -675,20 +842,6 @@ impl CullingPass {
             self.index = at;
         }
         true
-    }
-
-    /// Go to the step that shows `asset_id`, or the collapsed stack it is in.
-    fn go_to(&mut self, asset_id: Uuid) {
-        let Some(group) = self.group_of.get(&asset_id).copied() else {
-            return;
-        };
-        let found = self.steps.iter().position(|step| {
-            step.group == group
-                && step
-                    .member
-                    .is_none_or(|m| self.groups[group].members[m].asset_id == asset_id)
-        });
-        self.index = found.unwrap_or(self.index);
     }
 
     /// Recompute the steps. The user stays on the photo `anchor` when it is still a step, and
