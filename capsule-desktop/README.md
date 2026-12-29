@@ -19,7 +19,8 @@ target/debug/capsule-desktop
 GTK 4.14 and libadwaita 1.5 are the oldest that work. On Ubuntu 24.04 or later the packages are
 `libgtk-4-dev`, `libadwaita-1-dev` and, for the tests, `libgtk-4-bin`.
 
-`mise run test-desktop` runs the tests, with the window on a display that is not a screen.
+`mise run test-desktop` runs the tests, with the window on a display that is not a screen. What a
+screen reader is told is tested in a run of its own, `tests/accessibility.rs`, with `GTK_A11Y=test`.
 `mise run lint-check-desktop` and `mise run doc-check-desktop` are the other gates of CI's `desktop`
 job.
 

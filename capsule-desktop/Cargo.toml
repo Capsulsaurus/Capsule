@@ -24,6 +24,11 @@ required-features = ["gtk"]
 name = "smoke"
 required-features = ["gtk"]
 
+# Needs `GTK_A11Y=test` too, so `mise run test-desktop` runs it by itself.
+[[test]]
+name = "accessibility"
+required-features = ["gtk"]
+
 [[test]]
 name = "start"
 required-features = ["gtk"]

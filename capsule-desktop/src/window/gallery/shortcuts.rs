@@ -4,7 +4,7 @@ use capsule_app::pass::Verb;
 use gtk4::gdk;
 use gtk4::prelude::*;
 
-use super::viewer::Ask;
+use super::viewer::{self, Ask};
 use crate::keys::{KEYS, towards};
 use crate::strings::Strings;
 use crate::zoom::Zoom;
@@ -97,8 +97,13 @@ pub(super) fn window(strings: &Strings, parent: &impl IsA<gtk4::Window>) -> gtk4
         for (key, name) in keys {
             let shortcut = gtk4::ShortcutsShortcut::builder()
                 .accelerator(key)
-                .title(name)
+                .title(&name)
                 .build();
+            viewer::name(&shortcut, &name);
+            if let Some((key, held)) = gtk4::accelerator_parse(key) {
+                let keys = gtk4::accelerator_get_label(key, held);
+                shortcut.update_property(&[gtk4::accessible::Property::KeyShortcuts(&keys)]);
+            }
             group.add_shortcut(&shortcut);
         }
         group
