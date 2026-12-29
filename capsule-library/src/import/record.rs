@@ -601,6 +601,17 @@ impl KnownSources {
         Self(Arc::new(read.collect()))
     }
 
+    /// These files and those of `newer`, which is believed where both have a path.
+    #[must_use]
+    pub fn with(self, newer: &Self) -> Self {
+        if newer.0.is_empty() {
+            return self;
+        }
+        let mut known = Arc::unwrap_or_clone(self.0);
+        known.extend(newer.0.iter().map(|(path, file)| (path.clone(), *file)));
+        Self(Arc::new(known))
+    }
+
     /// The hash of the file at `path`, if a run read it when it had this size and modification
     /// time. Bytes that changed while both stayed the same are not noticed.
     pub(crate) fn hash_of(&self, path: &Path, stat: Option<SourceStat>) -> Option<Hash32> {

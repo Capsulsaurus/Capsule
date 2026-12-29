@@ -3,8 +3,10 @@
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
+use capsule_app::session::Event;
 use capsule_library::import::SourceGone;
 use tempfile::TempDir;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
 use crate::library::{self, Step};
@@ -13,6 +15,7 @@ use crate::library::{self, Step};
 struct Scene {
     scratch: TempDir,
     session: Arc<Session>,
+    events: UnboundedReceiver<Event>,
 }
 
 impl Scene {
@@ -29,6 +32,7 @@ impl Scene {
         let opened = library::enter(&path, Step::Create, "correct horse").unwrap();
         Self {
             session: Arc::new(opened.session),
+            events: opened.events,
             scratch,
         }
     }
@@ -112,6 +116,49 @@ fn what_a_check_lists_can_be_left_out() {
     }
 }
 
+/// Other bytes under the size and the time of a file show whether it was read again.
+#[test]
+fn a_check_that_skips_imported_files_does_not_read_twice_what_the_last_one_read() {
+    let mut scene = Scene::new();
+    let mut loose_only = scene.request();
+    loose_only.leave_out("Trip".to_owned()).unwrap();
+    scene
+        .session
+        .import(loose_only.to_import().unwrap())
+        .unwrap();
+    while !matches!(
+        scene.events.blocking_recv().unwrap(),
+        Event::ImportFinished { .. }
+    ) {}
+    let request = Request {
+        skip_unchanged: true,
+        ..scene.request()
+    };
+    let swap = |name: &str, bytes: &[u8]| {
+        let path = scene.new_files().join(name);
+        let before = std::fs::metadata(&path).unwrap();
+        assert_eq!(before.len(), bytes.len() as u64);
+        std::fs::write(&path, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+    };
+    let counts = |checked: &Checked| (checked.report.would_import, checked.report.duplicates);
+
+    // The import's record knows this one.
+    swap("loose.jpg", b"other byte");
+    let first = scene.checked(request.clone(), KnownSources::default());
+    assert_eq!(counts(&first), (2, 1));
+    // The first check knows these, which would be one photo twice if they were read.
+    std::fs::write(scene.new_files().join("Trip/b.jpg"), [7; 20]).unwrap();
+    let second = scene.checked(request.clone(), first.known);
+    assert_eq!(counts(&second), (3, 1));
+    swap("Trip/a.jpg", &[7; 20]);
+    let third = scene.checked(request.clone(), second.known);
+    assert_eq!(counts(&third), (3, 1));
+    let afresh = scene.checked(request, KnownSources::default());
+    assert_eq!(counts(&afresh), (2, 2), "it is read when nothing knows it");
+}
+
 #[test]
 fn a_pattern_of_a_name_means_that_name_alone() {
     let folder = TempDir::new().unwrap();
@@ -155,7 +202,9 @@ fn a_check_can_be_stopped_and_outlives_no_library() {
         KnownSources::default(),
         &CancellationToken::new(),
     );
-    let Scene { session, scratch } = scene;
+    let Scene {
+        session, scratch, ..
+    } = scene;
     drop(session);
     while heard.0.recv().is_ok() {}
     let path = scratch.path().join("Library");

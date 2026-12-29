@@ -217,8 +217,9 @@ fn read(
         None
     };
     let known = if request.skip_unchanged {
-        let known = look.records.known_sources();
-        known.map_err(|error| ImportFailure::Other(error.to_string()))?
+        let recorded = look.records.known_sources();
+        let recorded = recorded.map_err(|error| ImportFailure::Other(error.to_string()))?;
+        recorded.with(&known)
     } else {
         known
     };

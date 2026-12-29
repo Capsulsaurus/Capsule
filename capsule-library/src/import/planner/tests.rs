@@ -95,6 +95,17 @@ fn what_one_plan_read_the_next_does_not_read_again() {
     assert_eq!(read("a.jpg"), before.0, "it is as it was");
     assert_eq!(read("b.jpg"), before.1 + 11, "it changed since");
     assert_eq!(second.counts.to_import, 2);
+
+    // Of a file that both read, the newer is right.
+    let known = KnownSources::read_by(&first).with(&KnownSources::read_by(&second));
+    let config = ImportConfig {
+        known,
+        ..ImportConfig::default()
+    };
+    let before = (read("a.jpg"), read("b.jpg"));
+    let third = plan(&scan, &db, &config).unwrap();
+    assert_eq!((read("a.jpg"), read("b.jpg")), before);
+    assert_eq!(third.counts.to_import, 2);
 }
 
 /// Space is refused for what is sure to be new: no size an asset has, and of files of one size one.
