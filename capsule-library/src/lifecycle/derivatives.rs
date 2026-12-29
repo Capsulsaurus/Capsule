@@ -237,6 +237,12 @@ impl AssetState {
         let head = self.chain.records().last();
         head.is_some_and(|record| sealed_by_guest(&record.manifest.core))
     }
+
+    /// Whether the original, a still of `format`, is not to be decoded: it is a guest's, and this
+    /// build would give it to the platform's decoder.
+    pub(crate) fn is_withheld(&self, format: StillFormat) -> bool {
+        format.needs_platform_decoder() && self.is_from_guest()
+    }
 }
 
 /// [`decode_still`] for the original `core` names, unless a guest sealed it and the platform's
