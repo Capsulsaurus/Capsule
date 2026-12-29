@@ -161,11 +161,13 @@ E2. It fills the thumbnail rung when its long edge reaches the tier's, and the p
 
 The placeholder is a Chromahash with a `dominant_color` fallback, in the sealed metadata ([](/reference/metadata/#lqip)). It arrives with sync, before any thumbnail, and the server never sees it.
 
+It is made from the whole decoded photo, which Chromahash averages down as it reads it. So making one takes a fixed amount of memory beside the photo itself, however large that is.
+
 :::rules[Placeholder]{complete}
 
 L1. It is always exactly 32 bytes, at Chromahash's default tier, decoded at the painted size.
 
-L2. An unknown format version, or bytes that do not decode, render as the solid `dominant_color`.
+L2. A format version other than the one this build writes, older or newer, or bytes that do not decode, render as the solid `dominant_color`.
 
 L3. A changed encoding takes a new format version. The field is signed, and length alone cannot tell two encodings apart.
 
@@ -197,7 +199,7 @@ D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `
 - Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`, `capsule-core/src/media/tests.rs::the_budget_reaches_the_avif_and_tiff_decoders`. :rule[B4]: `capsule-core/src/media/tests.rs::a_deflate_bomb_stops_at_the_size_of_its_strip`. :rule[B7]: `capsule-core/src/media/tests.rs::a_canon_raw_is_held_to_the_budget_and_its_file`, `capsule-core/src/media/tests.rs::a_damaged_canon_raw_never_panics`. :rule[B5]: `capsule-core/src/media/tests.rs::a_canon_raw_without_a_decoder_defers`, `capsule-core/src/media/tests.rs::only_a_gap_upstream_names_defers`, `capsule-core/src/media/tests.rs::an_unsupported_raw_variant_defers`, `capsule-core/src/media/tests.rs::only_avif_needs_the_platforms_decoder`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::a_guests_avif_reaches_no_platform_decoder`, `capsule-library/src/lifecycle/derivatives/missing/tests.rs::an_avif_of_ones_own_in_a_second_album_is_told_from_a_guests`, `capsule-library/src/lifecycle/drops/tests.rs::an_adopted_avif_reaches_no_platform_decoder`, `capsule-library/src/lifecycle/entries/tests.rs::a_guests_avif_reaches_no_platform_decoder_in_another_album`, `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_avif_of_a_guest_reaches_no_platform_decoder`, `capsule-app/src/preview/tests.rs::a_guests_avif_is_not_shown_by_the_platforms_decoder`, `capsule-cli/src/tui/ports/tests.rs::local_previews_leave_a_guests_avif_undecoded`, `capsule-library/src/lifecycle/drops/tests.rs::an_exported_avif_of_a_guest_reaches_no_platform_decoder`.
 - Formats read: `capsule-core/src/media/tests.rs::the_published_format_table_is_what_this_build_does`. :rule[B6]: the same.
 - Metadata: `capsule-core/src/media/tests.rs::a_thumbnail_carries_no_exif_and_no_gps`.
-- Placeholder: `capsule-core/src/lqip/tests.rs::encode_is_exactly_thirty_two_bytes`, `capsule-core/src/lqip/tests.rs::render_falls_back_on_an_unrecognized_version`.
+- Placeholder: :rule[L1]: `capsule-core/src/lqip/tests.rs::encode_is_exactly_thirty_two_bytes`, `capsule-core/src/lqip/tests.rs::decode_capped_honours_the_bound`. :rule[L2]: `capsule-core/src/lqip/tests.rs::render_falls_back_on_an_unrecognized_version`, `capsule-core/src/lqip/tests.rs::render_falls_back_on_a_payload_of_version_1`, `capsule-core/src/lqip/tests.rs::render_falls_back_on_an_undecodable_payload`. :rule[L3]: `capsule-core/src/lqip/tests.rs::encode_matches_the_pinned_vector`, `capsule-core/src/lqip/tests.rs::decode_matches_the_pinned_pixels`. Its memory: `capsule-library/src/lifecycle/derivatives/tests.rs::a_placeholder_takes_a_fixed_amount_of_memory`.
 - Quarantine: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved`.
 - Embedded previews: `capsule-sdk/src/fetch/ladder/tests.rs::an_encoded_tier_replaces_the_embedded_preview_on_its_rung`.
 - Not tested: the fallback from AVIF to WebP, which no build encodes, and any video path.

@@ -385,7 +385,7 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
     assert_eq!((dimensions.width, dimensions.height), (8, 8));
 
     // The LQIP producer ran on the decoded pixels: a 32-byte chromahash payload at
-    // `LQIP_FORMAT_V1`, inside the *signed* sidecar.
+    // `LQIP_FORMAT_V2`, inside the *signed* sidecar.
     let lqip = sidecar
         .lqip
         .as_ref()
