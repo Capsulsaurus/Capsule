@@ -1,11 +1,12 @@
 use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
 
-use exif::{DateTime as ExifDateTime, In, Reader, Tag, Value};
+use exif::{DateTime as ExifDateTime, Tag, Value};
 use jiff::civil;
 
-use super::camera::{camera_id, capture_settings, is_screenshot};
+use super::camera::{camera_id, capture_settings, is_screenshot, number, text};
 use super::embedded::{EmbeddedText, embedded_text};
 use super::gps::{ExifLocation, read_location};
+use super::raw::{Fields as _, Record};
 use crate::media::StillFormat;
 use crate::sidecar::{CameraId, CaptureSettings, MediaSubtype};
 
@@ -42,18 +43,18 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 ///
 /// Generic over the reader so opening the file stays the caller's business (`capsule-library`
 /// hands a buffered file handle here). Contents that are not an EXIF container yield no EXIF
-/// rather than an error — a file without it is ordinary, not a failure. An EXIF container and a
-/// still are rewound and read to their end, for the text a program embedded; a read failure there
-/// leaves it empty. Anything else is read only as far
-/// as the sniffs need, so a large original that is neither is never held whole.
+/// rather than an error — a file without it is ordinary, not a failure. The containers are those that
+/// `exif::raw` lists. An EXIF container and a still are rewound and read to their end, for the text
+/// a program embedded; a read failure there leaves it empty. Anything else is read only as far as
+/// the sniffs need, so a large original that is neither is never held whole.
 pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtract {
-    let exif = Reader::new().read_from_container(reader).ok();
+    let exif = Record::read(reader);
     let whole = (exif.is_some() || is_still(reader))
         .then(|| read_whole(reader))
         .flatten();
     let embedded = whole
         .as_deref()
-        .map_or_default(|bytes| embedded_text(bytes, exif.as_ref()));
+        .map_or_default(|bytes| embedded_text(bytes, exif.as_ref().and_then(Record::main)));
     let Some(exif) = exif else {
         return ExifExtract {
             embedded,
@@ -74,8 +75,8 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     // `ExifDateTime::from_ascii` is the crate's own parser for the wire format. It also rejects
     // the all-blank value the spec allows, which a `strptime` on the raw bytes would not.
     let date_time_original = exif
-        .get_field(Tag::DateTimeOriginal, In::PRIMARY)
-        .and_then(|field| match &field.value {
+        .value(Tag::DateTimeOriginal)
+        .and_then(|value| match value {
             Value::Ascii(values) => values.first().map(Vec::as_slice),
             _ => None,
         })
@@ -93,51 +94,19 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
             .ok()
         });
 
-    // OffsetTimeOriginal
-    let offset_time_original = exif
-        .get_field(Tag::OffsetTimeOriginal, In::PRIMARY)
-        .map(|field| field.display_value().to_string())
-        .map(|s| {
-            // kamadak-exif may add surrounding quotes; strip them
-            let s = s.trim();
-            if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-                s[1..s.len() - 1].to_string()
-            } else {
-                s.to_string()
-            }
-        });
-
     // GPS: tag values to a validated, storable location (`exif::gps`, through geocoordinates).
     let gps = read_location(&exif);
 
-    // Width (PixelXDimension)
-    let width = exif
-        .get_field(Tag::PixelXDimension, In::PRIMARY)
-        .and_then(|field| match field.value {
-            Value::Long(ref v) if !v.is_empty() => Some(v[0]),
-            Value::Short(ref v) if !v.is_empty() => Some(u32::from(v[0])),
-            _ => None,
-        });
-
-    // Height (PixelYDimension)
-    let height = exif
-        .get_field(Tag::PixelYDimension, In::PRIMARY)
-        .and_then(|field| match field.value {
-            Value::Long(ref v) if !v.is_empty() => Some(v[0]),
-            Value::Short(ref v) if !v.is_empty() => Some(u32::from(v[0])),
-            _ => None,
-        });
-
     ExifExtract {
         date_time_original,
-        offset_time_original,
+        offset_time_original: text(&exif, Tag::OffsetTimeOriginal),
         gps,
         camera_id: camera_id(&exif),
         capture_settings: capture_settings(&exif),
         media_subtype: is_screenshot(&exif).then_some(MediaSubtype::Screenshot),
         embedded,
-        width,
-        height,
+        width: number(&exif, Tag::PixelXDimension),
+        height: number(&exif, Tag::PixelYDimension),
         duration_ms: None,
     }
 }

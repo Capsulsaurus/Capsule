@@ -1,5 +1,5 @@
 use exif::experimental::Writer;
-use exif::{Field, Rational, Reader, SRational};
+use exif::{Exif, Field, In, Rational, Reader, SRational};
 
 use super::*;
 
