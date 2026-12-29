@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
 use crate::export::Role;
-use crate::export::document::{JsonSidecar, SIDECAR_FORMAT, Stack, XMP_HEAD};
+use crate::export::document::{JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_HEAD};
 use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
@@ -250,7 +250,7 @@ fn roles_in<'a>(manifests: impl Iterator<Item = &'a Path>) -> HashMap<PathBuf, R
 /// as a stream and has no largest size.
 fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
     let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
-    if manifest.format != "capsule-export/v1" {
+    if manifest.format != MANIFEST_FORMAT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("its format is {}", manifest.format),
