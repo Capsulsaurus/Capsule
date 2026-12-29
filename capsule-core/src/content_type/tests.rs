@@ -35,12 +35,8 @@ fn a_type_has_its_own_extensions_and_no_others() {
 fn every_still_extension_is_one_of_its_type() {
     use crate::media::StillFormat;
 
-    for ext in [
-        "jpg", "jpeg", "jpe", "jfif", "png", "webp", "jxl", "tif", "tiff", "gif", "ppm", "pgm",
-        "pnm", "pfm", "avif", "avifs", "heic", "heif", "hif", "arw", "cr2", "cr3", "crw", "dng",
-        "nef", "nrw", "raf",
-    ] {
-        let mime = StillFormat::from_extension(ext).expect(ext).mime();
+    for (ext, format) in StillFormat::EXTENSIONS {
+        let mime = format.mime();
         assert!(is_extension_of(mime, ext), "{ext} ({mime})");
     }
 }

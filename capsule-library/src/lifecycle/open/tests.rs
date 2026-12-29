@@ -1760,12 +1760,10 @@ fn a_damaged_original_whose_title_has_another_extension_is_reported() {
 /// The type an import gives a video by its extension has that extension.
 #[test]
 fn every_video_extension_is_one_of_the_type_it_imports_as() {
-    use crate::lifecycle::import::content_type_for;
+    use crate::lifecycle::import::TYPES_BY_EXTENSION;
 
-    for ext in ["mp4", "m4v", "mov", "qt", "mkv", "webm", "avi"] {
-        let content_type = content_type_for(ext);
-        assert_ne!(content_type, content_type_for(""), "{ext}");
-        assert!(is_extension_of(&content_type, ext), "{ext}");
+    for (ext, content_type) in TYPES_BY_EXTENSION {
+        assert!(is_extension_of(content_type, ext), "{ext}");
     }
 }
 

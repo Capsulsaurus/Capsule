@@ -410,7 +410,7 @@ pub(super) fn content_type_for(ext: &str) -> String {
 }
 
 /// What [`content_type_for`] knows. None of these may be taken for a sidecar.
-const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
+pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
     ("mp4", "video/mp4"),
     ("m4v", "video/mp4"),
     ("mov", "video/quicktime"),
