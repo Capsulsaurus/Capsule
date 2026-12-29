@@ -668,6 +668,9 @@ pub struct SignedImportOptions {
     /// from a [source adapter](crate::import::SourceAdapter). `None` — a plain filesystem
     /// import — leaves every enriched field exactly as it was before this change.
     pub enrichment: Option<SidecarEnrichment>,
+    /// Whether the source is a copy made for this import, as from a camera or from bytes in memory.
+    /// Its dates are those of the copy, so none are recorded.
+    pub staged_copy: bool,
     /// The culling flag the asset starts with, in the signed sidecar of its create.
     /// [`CullFlag::Neutral`] leaves the register wire-absent.
     pub cull: CullFlag,

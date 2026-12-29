@@ -9,13 +9,13 @@
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
-    "capsule-core/src/sidecar/capture_facts.rs": "067e94c27cd78860b450313c0e2ce422ad80924b63c1ff18f6c4b048a969b21e",
+    "capsule-core/src/sidecar/capture_facts.rs": "b67accc6a6fc28c270c27b14df8fc3b80ed15c20818513298488a1518664ea0e",
     "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "c0753665793b33d43739c097fc0bd11acac7fc4ba8552a2c74a86f3611a9ffa3",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "3f2b0e94d4e0bad2404dc060c44140244549a5b9fe124d6ccf9f040345f54972",
+    "capsule-core/src/sidecar/schema.rs": "075b7b19e0f3049e4ba78d86053111856f017e9cad2aff4b5e703f77a6f88e91",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "7c7381f14d27c7558c7f892f3bdcf9b489f0ef8bd753ba5be90a7838bba67654",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -111,6 +111,14 @@
           "type": "String",
           "presence": "optional",
           "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown. Stripped on export.",
+          "status": "live"
+        },
+        {
+          "key": "source_times",
+          "group": "Identity and import",
+          "type": "SourceTimes",
+          "presence": "optional",
+          "doc": "The dates the file had when it entered the library, which are not when it was taken (M1–M5). Absent when nothing gave one that can be true. Stripped on export.",
           "status": "live"
         },
         {
@@ -1223,6 +1231,28 @@
           "presence": "required",
           "doc": "The model's version.",
           "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "SourceTimes",
+      "doc": "The dates the source file had, as its file system or its archive gave them. They say when a file was written, never when a photo was taken (M2).",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "modified",
+          "type": "RFC3339",
+          "presence": "optional",
+          "doc": "When the file was last modified, at the precision read. Without an offset when an archive gave none (M4).",
+          "status": "live"
+        },
+        {
+          "key": "created",
+          "type": "RFC3339",
+          "presence": "optional",
+          "doc": "When the file was created where it was imported from, which for a copy is when it was copied. Absent where the platform does not tell.",
+          "status": "live"
         }
       ]
     },

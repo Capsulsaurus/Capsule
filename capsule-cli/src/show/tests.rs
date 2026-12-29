@@ -238,6 +238,7 @@ fn sample_view() -> AssetView {
         hash: "ab".repeat(32),
         dimensions: Some((8, 8)),
         original_filename: None,
+        source_times: None,
         media_subtype: None,
         camera: None,
         capture_settings: None,

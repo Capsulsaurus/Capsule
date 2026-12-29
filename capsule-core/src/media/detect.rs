@@ -87,7 +87,7 @@ pub enum StillFormat {
     Arw,
     /// Canon CR2. Decoded like an ARW; the reduced sRAW and mRAW sizes defer.
     Cr2,
-    /// Canon CR3. Recognised, not decoded: upstream reads its metadata and not its pixels.
+    /// Canon CR3. Recognised, not decoded: this build does not turn on upstream's decoder.
     Cr3,
     /// Canon CRW. Recognised, not decoded, like a CR3.
     Crw,
@@ -105,7 +105,7 @@ pub enum StillFormat {
 ///
 /// Logged verbatim on a deferral so the gap is legible in the field rather than only in a doc.
 /// Every one is pure Rust, so the table is the same in every `media` build. HEIC is out by licence
-/// policy, and CR3 and CRW because upstream has no decoder for their pixels. The table a reader
+/// policy, and CR3 and CRW because their decoders are not turned on (issue #1987). The table a reader
 /// sees is in Thumbnails, and a test holds it to this one.
 pub const SUPPORTED_STILL_FORMATS: &[StillFormat] = &[
     StillFormat::Jpeg,

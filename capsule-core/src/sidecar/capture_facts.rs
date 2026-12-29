@@ -1,15 +1,18 @@
 //! What the original says about itself beyond its pixels, place and time: the name it came with,
-//! the kind of capture it is, and the lens and exposure (SSoT: [Metadata — Capture Settings]).
+//! the dates its file had, the kind of capture it is, and the lens and exposure (SSoT:
+//! [Metadata — Source Times] and [Metadata — Capture Settings]).
 //!
 //! All of it is as imported and has no user register.
 //!
+//! [Metadata — Source Times]: https://docs/design/metadata/#source-times
 //! [Metadata — Capture Settings]: https://docs/design/metadata/#capture-settings
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::cbor::{Unknown, closed_value, open_record};
-use crate::domain::CaptureTzSource;
+use crate::domain::{CaptureTime, CaptureTzSource};
 
 /// The longest stored EXIF string, in bytes (K4).
 pub const MAX_EXIF_TEXT_BYTES: usize = 128;
@@ -118,6 +121,72 @@ impl CaptureTz {
             unknown: Unknown::default(),
         }
     }
+}
+
+/// The dates the source file had, as its file system or its archive gave them. They say when a
+/// file was written, never when a photo was taken (M2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SourceTimes {
+    /// When the file was last modified, at the precision read. Without an offset when an archive
+    /// gave none (M4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "RFC3339")))]
+    pub modified: Option<String>,
+    /// When the file was created where it was imported from, which for a copy is when it was
+    /// copied. Absent where the platform does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "RFC3339")))]
+    pub created: Option<String>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+open_record!(SourceTimes { optional modified, optional created, });
+
+impl SourceTimes {
+    /// What is kept of the times a source gave an import that runs at `now`: those that can be
+    /// true (M3). `None` when neither can.
+    #[must_use]
+    pub fn new(
+        modified: Option<CaptureTime>,
+        created: Option<CaptureTime>,
+        now: Timestamp,
+    ) -> Option<Self> {
+        let kept = |time: Option<CaptureTime>| {
+            time.filter(|time| is_possible(time, now))
+                .map(|time| time.to_string())
+        };
+        let times = Self {
+            modified: kept(modified),
+            created: kept(created),
+            unknown: Unknown::default(),
+        };
+        (times != Self::default()).then_some(times)
+    }
+}
+
+const DAY_SECS: i64 = 86_400;
+
+/// The start of 1826, the year of the oldest photograph there is. A file given the date of the
+/// picture on it has none before that, and the zero of Windows, 1601, is.
+const OLDEST_PHOTO_SECS: i64 = -4_544_208_000;
+
+/// Where the clocks of file systems and archives start, which is what they give for a time they do
+/// not have: HFS+ in 1904, Unix in 1970, and FAT and ZIP in 1980.
+const CLOCK_ZEROS_SECS: [i64; 3] = [-2_082_844_800, 0, 315_532_800];
+
+/// Whether `time` can be when a file was written, for a clock that shows `now` (M3). A day is
+/// allowed on every side, because a time zone may be missing or wrong.
+fn is_possible(time: &CaptureTime, now: Timestamp) -> bool {
+    let at = time.order().as_second();
+    at >= OLDEST_PHOTO_SECS
+        && at <= now.as_second().saturating_add(DAY_SECS)
+        && CLOCK_ZEROS_SECS
+            .iter()
+            .all(|zero| (at - zero).abs() > DAY_SECS)
 }
 
 /// The first `max` bytes of `text`, cut back to a character boundary.

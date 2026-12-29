@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use capsule_app::open::{OpenError, Opener, sync_store_path};
-use capsule_app::session::Session;
+use capsule_app::session::{Event, Session};
 use capsule_core::crypto::CryptoError;
 use capsule_library::library::{LibraryError, init_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use thiserror::Error;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::browse::Shelves;
 
@@ -174,6 +175,8 @@ fn is_vacant(path: &Path) -> io::Result<bool> {
 pub struct Opened {
     /// Its owner until the window lets it go.
     pub session: Session,
+    /// What the session has to tell, from the start on. Ends with it.
+    pub events: UnboundedReceiver<Event>,
     /// Where it is.
     pub path: PathBuf,
     /// Its photos and albums.
@@ -229,11 +232,15 @@ fn unlock(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
     };
     let workspace = opener.open(path, passphrase)?;
     let shelves = Shelves::read(&workspace);
-    let session = Session::start(workspace, |event| {
+    let (tell, events) = unbounded_channel();
+    let session = Session::start(workspace, move |event| {
         tracing::debug!(?event, "library session");
+        // Nobody listens any more when the window was closed.
+        let _ = tell.send(event);
     })?;
     Ok(Opened {
         session,
+        events,
         path: path.to_owned(),
         shelves,
     })

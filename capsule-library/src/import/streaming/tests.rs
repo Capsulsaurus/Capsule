@@ -702,6 +702,7 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
     };
     SourceMetadataIndex::from_extracted(&ExtractedImport {
         notes: Vec::new(),
+        staged_copies: false,
         entries: vec![entry],
     })
 }
@@ -778,6 +779,25 @@ fn a_streamed_import_carries_the_exporter_metadata_into_the_signed_sidecar() {
         ws.verify(&id).expect("verify"),
         capsule_core::crypto::verify_asset::VerifyOutcome::Accept
     );
+}
+
+/// The dates of a copy the source adapter made are not those of the photo.
+#[test]
+fn a_streamed_staged_copy_records_no_dates() {
+    for staged_copies in [false, true] {
+        let src = TempDir::new().unwrap();
+        let lib = TempDir::new().unwrap();
+        write_sources(src.path(), 1);
+        let mut ws = signed_workspace(lib.path());
+        let index = SourceMetadataIndex::from_extracted(&ExtractedImport {
+            staged_copies,
+            ..ExtractedImport::default()
+        });
+        stream_with(&index, src.path(), &mut ws);
+        let id = ws.asset_ids().into_iter().next().expect("one asset");
+        let sidecar = &ws.asset(&id).expect("asset").sidecar;
+        assert_eq!(sidecar.source_times.is_none(), staged_copies);
+    }
 }
 
 /// A streamed run attaches a photo's files as the bulk one does, whichever run brings them.

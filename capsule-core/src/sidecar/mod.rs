@@ -25,7 +25,7 @@ pub use album_doc::{
 };
 pub use capture_facts::{
     CaptureSettings, CaptureTz, MAX_CAPTION_BYTES, MAX_EXIF_TEXT_BYTES, MAX_FILE_NAME_BYTES,
-    MediaSubtype, clean_exif_text, clean_file_name,
+    MediaSubtype, SourceTimes, clean_exif_text, clean_file_name,
 };
 pub use entry::{CopiedFrom, link};
 pub use export::{ExportPrivacy, sidecar_for_export};

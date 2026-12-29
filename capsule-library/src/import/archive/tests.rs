@@ -134,6 +134,70 @@ fn an_entry_declared_empty_is_held_to_it() {
     assert!(refused.contains("checksum"), "{refused}");
 }
 
+/// An entry has the UTC times of its extended timestamp, or else what a clock without an offset
+/// showed. A date that is none gives no time, and the file still reads.
+#[test]
+fn an_entry_has_the_times_its_archive_gives() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("dated.zip");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    let written = zip::DateTime::from_date_and_time(2019, 3, 4, 5, 6, 8).unwrap();
+    let plain = options(CompressionMethod::Stored).last_modified_time(written);
+    let seconds = |text: &str| {
+        let at: Timestamp = text.parse().unwrap();
+        i32::try_from(at.as_second()).unwrap().cast_unsigned()
+    };
+    let extended = plain
+        .into_full_options()
+        .with_extended_timestamp(
+            Some(seconds("1969-07-20T20:17:40Z")),
+            None,
+            Some(seconds("2019-03-04T04:00:01Z")),
+        )
+        .unwrap();
+    zip.start_file("clock.jpg", plain).unwrap();
+    zip.write_all(b"clock").unwrap();
+    zip.start_file("utc.jpg", extended).unwrap();
+    zip.write_all(b"utc").unwrap();
+    zip.finish().unwrap();
+
+    let times = |name: &str| {
+        let times = SourceFile::open(&path.join(name)).unwrap().times();
+        [times.modified, times.created].map(|time| time.map(|time| time.to_string()))
+    };
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(times("clock.jpg"), [some("2019-03-04T05:06:08"), None]);
+    assert_eq!(
+        times("utc.jpg"),
+        [some("1969-07-20T20:17:40Z"), some("2019-03-04T04:00:01Z")]
+    );
+    assert_eq!(read(&path.join("utc.jpg")).unwrap(), b"utc");
+
+    // A DOS date of month 0 and day 0.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    bytes[central + 12..central + 16].fill(0);
+    std::fs::write(&path, bytes).unwrap();
+    forget();
+    assert_eq!(times("clock.jpg"), [None, None]);
+    assert_eq!(read(&path.join("clock.jpg")).unwrap(), b"clock");
+}
+
+/// Extra fields are hostile like the rest: one that is cut short or lies about its length gives no
+/// time.
+#[test]
+fn extra_fields_that_do_not_read_give_no_time() {
+    let at = |extra: &[u8]| FileTimes::of_entry(extra, None).modified;
+    let whole = [0x55, 0x54, 5, 0, 1, 0, 0xF1, 0x53, 0x65];
+    assert!(at(&whole).is_some());
+    let after_another = [&[0x01, 0x00, 2, 0, 9, 9][..], &whole].concat();
+    assert_eq!(at(&after_another), at(&whole));
+    for cut in 0..whole.len() {
+        assert_eq!(at(&whole[..cut]), None, "{cut}");
+    }
+    assert_eq!(at(&[0x55, 0x54, 0, 0]), None);
+}
+
 #[test]
 fn a_changed_archive_is_read_again() {
     let tmp = TempDir::new().unwrap();

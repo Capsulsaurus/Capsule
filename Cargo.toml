@@ -208,7 +208,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # latest master, and return to a crates.io version as soon as rawshift publishes a stable
 # release carrying the gamut codecs; `deny.toml` `[sources]` admits this git repository and
 # gamut's (the `[patch.crates-io]` table below) and no other. Not the `rawshift/` submodule, which is never a path dependency.
-rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8", default-features = false }
+rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd", default-features = false }
+# Of the same repository, at the same commit: the reader of EXIF data that `rawshift-image` uses and
+# does not export, and the containers of videos.
+rawshift-image-metadata = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd" }
+rawshift-video = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd", default-features = false }
 # Geolocation primitives behind `capsule_core::exif::gps` and `capsule_core::domain::gps_datum`:
 # EXIF GPS tag values to a validated fix (`exif` feature), and the China datum transforms
 # (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). `map` is the Web Mercator tile
@@ -241,31 +245,31 @@ placewise-world-admin = "=2026.12.0-rc.1"
 # (`capsule-core/src/media/tests.rs` holds the two alike); delete both when rawshift returns to
 # published gamut (visualcommons/rawshift#160).
 [patch.crates-io]
-gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
 
 # `panic` stays at its default, `unwind`, in every profile: `capsule-core::media::decode::guarded`
 # catches a panicking third-party codec with `catch_unwind` so the original still imports. Under

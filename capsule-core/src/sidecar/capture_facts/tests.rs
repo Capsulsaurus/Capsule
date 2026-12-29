@@ -15,6 +15,59 @@ fn an_exif_string_is_cleaned_and_bounded() {
 }
 
 #[test]
+fn a_source_time_is_kept_as_it_was_read() {
+    let now: Timestamp = "2026-05-31T10:00:00Z".parse().unwrap();
+    let time = |text: &str| Some(text.parse::<CaptureTime>().unwrap());
+    let times = SourceTimes::new(
+        time("2019-03-04T05:06:07.123456789Z"),
+        time("2019-03-04T05:06:07"),
+        now,
+    )
+    .unwrap();
+    assert_eq!(
+        times.modified.as_deref(),
+        Some("2019-03-04T05:06:07.123456789Z")
+    );
+    assert_eq!(
+        times.created.as_deref(),
+        Some("2019-03-04T05:06:07"),
+        "a time without an offset gets none"
+    );
+    let one = SourceTimes::new(None, time("2019-03-04T05:06:07Z"), now).unwrap();
+    assert_eq!(one.modified, None);
+    assert_eq!(SourceTimes::new(None, None, now), None);
+}
+
+#[test]
+fn a_source_time_that_cannot_be_true_is_none() {
+    let now: Timestamp = "2026-05-31T10:00:00Z".parse().unwrap();
+    let kept = |text: &str| SourceTimes::new(Some(text.parse().unwrap()), None, now).is_some();
+    for absurd in [
+        "-009999-01-02T01:59:59Z",
+        "1601-01-01T00:00:00Z",
+        "1825-12-31T23:59:59Z",
+        "1904-01-01T00:00:00Z",
+        "1969-12-31T23:59:59Z",
+        "1970-01-01T00:00:00Z",
+        "1980-01-01T00:00:00",
+        "1979-12-31T10:00:00Z",
+        "2026-06-01T10:00:01Z",
+        "9999-12-30T22:00:00Z",
+    ] {
+        assert!(!kept(absurd), "{absurd}");
+    }
+    for possible in [
+        "1826-01-01T00:00:00Z",
+        "1969-07-20T20:17:40Z",
+        "1970-01-02T00:00:01Z",
+        "1980-01-02T00:00:01",
+        "2026-06-01T10:00:00Z",
+    ] {
+        assert!(kept(possible), "{possible}");
+    }
+}
+
+#[test]
 fn a_file_name_keeps_its_extension_and_no_separator() {
     let clean = clean_file_name;
     assert_eq!(clean("IMG_0042.JPG").as_deref(), Some("IMG_0042.JPG"));

@@ -1,8 +1,11 @@
 //! What the app says, from the catalogs under `locales/`, in the user's language.
 
+use capsule_app::pass::{Give, StepFlag, Verb};
+use capsule_core::culling::GroupCullState;
+use capsule_core::sidecar::CullFlag;
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 
-use crate::browse::Photo;
+use crate::browse::{Filter, Kind, Photo};
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
 use crate::pictures::Unreadable;
@@ -214,6 +217,143 @@ impl Strings {
                 &[("detail", Value::Str(detail))],
             ),
         }
+    }
+}
+
+impl Strings {
+    fn counted(&self, key: &str, count: usize) -> String {
+        let count = i64::try_from(count).unwrap_or(i64::MAX);
+        self.with(key, &[("count", Value::Int(count))])
+    }
+
+    /// What a verb of the culling pass is called on a button and in the list of the keys.
+    #[must_use]
+    pub fn verb(&self, verb: Verb) -> String {
+        self.get(match verb {
+            Verb::Pick => "app.culling.action.pick",
+            Verb::Neutral => "app.culling.action.unflag",
+            Verb::Reject => "app.culling.action.reject",
+            Verb::Stars(stars) => return self.stars(stars),
+            Verb::Next => "app.culling.action.next",
+            Verb::Previous => "app.culling.action.previous",
+            Verb::ExpandStack => "app.culling.action.expand_stack",
+            Verb::CollapseStack => "app.culling.action.collapse_stack",
+            Verb::Undo => "app.culling.action.undo",
+            Verb::Sweep => "app.culling.action.sweep",
+        })
+    }
+
+    /// A flag.
+    #[must_use]
+    pub fn flag(&self, flag: CullFlag) -> String {
+        self.get(match flag {
+            CullFlag::Pick => "app.culling.flag.pick",
+            CullFlag::Neutral => "app.culling.flag.unflagged",
+            CullFlag::Reject => "app.culling.flag.reject",
+        })
+    }
+
+    /// A number of stars.
+    #[must_use]
+    pub fn stars(&self, stars: u8) -> String {
+        match stars {
+            0 => self.get("app.culling.stars.none"),
+            stars => self.counted("app.culling.stars.count", stars.into()),
+        }
+    }
+
+    /// The filter for this many stars or more.
+    #[must_use]
+    pub fn stars_at_least(&self, stars: u8) -> String {
+        self.counted("app.culling.stars.at_least", stars.into())
+    }
+
+    /// The filter for photos, or for videos.
+    #[must_use]
+    pub fn kind(&self, kind: Kind) -> String {
+        self.get(match kind {
+            Kind::Photo => "app.search.filter.media.photo",
+            Kind::Video => "app.search.filter.media.video",
+        })
+    }
+
+    /// What a verdict gives.
+    #[must_use]
+    pub fn given(&self, give: Give) -> String {
+        match give {
+            Give::Flag(flag) => self.flag(flag),
+            Give::Stars(stars) => self.stars(stars),
+        }
+    }
+
+    /// What a photo or a stack was given: its flag, and its stars where it has some.
+    #[must_use]
+    pub fn graded(&self, flag: StepFlag, stars: u8) -> String {
+        let flag = match flag {
+            StepFlag::Photo(flag) => self.flag(flag),
+            StepFlag::Stack { state, members } => {
+                let state = self.get(match state {
+                    GroupCullState::AllRejected => "app.culling.stack.all_rejected",
+                    GroupCullState::AnyPick => "app.culling.stack.any_pick",
+                    GroupCullState::Mixed => "app.culling.stack.mixed",
+                });
+                let members = self.counted("app.culling.stack.members", members);
+                let summary = [
+                    ("state", Value::Str(&state)),
+                    ("members", Value::Str(&members)),
+                ];
+                self.with("app.culling.stack.summary", &summary)
+            }
+        };
+        if stars == 0 {
+            return flag;
+        }
+        let stars = self.stars(stars);
+        let both = [("flag", Value::Str(&flag)), ("stars", Value::Str(&stars))];
+        self.with("app.culling.graded", &both)
+    }
+
+    /// What a screen reader says of a photo that the user came to: what it was given, and which it is.
+    #[must_use]
+    pub fn announcement(&self, graded: &str, position: &str) -> String {
+        let both = [
+            ("flag", Value::Str(graded)),
+            ("position", Value::Str(position)),
+        ];
+        self.with("app.culling.announcement", &both)
+    }
+
+    /// What a filter leaves, a few words for each thing it asks for.
+    #[must_use]
+    pub fn filter(&self, filter: Filter) -> Vec<String> {
+        let flag = filter.flag.map(|flag| self.flag(flag));
+        let stars = (filter.stars > 0).then(|| self.stars_at_least(filter.stars));
+        let kind = filter.kind.map(|kind| self.kind(kind));
+        [flag, stars, kind].into_iter().flatten().collect()
+    }
+
+    /// How many photos are selected.
+    #[must_use]
+    pub fn selected(&self, count: usize) -> String {
+        self.counted("app.timeline.selection.count", count)
+    }
+
+    /// The question before many photos change.
+    #[must_use]
+    pub fn change_many(&self, count: usize) -> String {
+        self.counted("app.culling.many.title", count)
+    }
+
+    /// The question before the rejects go to the trash.
+    #[must_use]
+    pub fn sweep(&self, count: usize) -> String {
+        self.counted("app.culling.sweep.title", count)
+    }
+
+    /// How many went there.
+    #[must_use]
+    pub fn swept(&self, count: usize) -> String {
+        self.counted("app.culling.sweep.done", count)
     }
 }
 
