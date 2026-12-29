@@ -144,23 +144,26 @@ pub fn crw(taken: DateTime) -> Vec<u8> {
     crw_of(&ciff_block(&[(0x2005, vec![0; 64]), (0x300a, properties)]))
 }
 
-/// A photo of a Fujifilm X-T4, in a RAF.
-#[must_use]
-pub fn raf(taken: DateTime) -> Vec<u8> {
-    let exif = tiff(photo("FUJIFILM", "X-T4", taken));
-    let segment = [b"Exif\0\0", &exif[..]].concat();
-    let len = u16::try_from(segment.len() + 2).expect("a fixture is small");
-    let preview = [
-        &b"\xff\xd8\xff\xe1"[..],
-        &len.to_be_bytes(),
-        &segment,
-        b"\xff\xd9",
-    ]
-    .concat();
+/// A segment of a JPEG.
+pub(super) fn segment(marker: u8, content: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(content.len() + 2).expect("a fixture is small");
+    [&[0xff, marker][..], &len.to_be_bytes(), content].concat()
+}
+
+/// A RAF whose preview is a JPEG of `segments`.
+pub(super) fn raf_of(segments: &[u8]) -> Vec<u8> {
+    let preview = [&b"\xff\xd8"[..], segments, b"\xff\xd9"].concat();
     let mut file = b"FUJIFILMCCD-RAW 0201".to_vec();
     file.resize(160, 0);
     let fields = usize::try_from(PREVIEW_FIELDS).expect("a small offset");
     file[fields..fields + 4].copy_from_slice(&160_u32.to_be_bytes());
     file[fields + 4..fields + 8].copy_from_slice(&len_u32(&preview).to_be_bytes());
     [file, preview].concat()
+}
+
+/// A photo of a Fujifilm X-T4, in a RAF.
+#[must_use]
+pub fn raf(taken: DateTime) -> Vec<u8> {
+    let exif = tiff(photo("FUJIFILM", "X-T4", taken));
+    raf_of(&segment(0xe1, &[b"Exif\0\0", &exif[..]].concat()))
 }

@@ -3,7 +3,7 @@ use std::io::Cursor;
 use exif::In;
 use jiff::civil::{DateTime, date};
 
-use super::fixtures::{boxed, ciff_block, cr3, cr3_of, crw, crw_of, raf};
+use super::fixtures::{boxed, ciff_block, cr3, cr3_of, crw, crw_of, raf, raf_of, segment};
 use super::*;
 use crate::domain::GpsDatum;
 use crate::exif::{ExifExtract, LeftOut, extract_exif_from_bytes};
@@ -110,17 +110,63 @@ fn a_damaged_file_is_read_without_a_panic() {
     }
 }
 
+/// A TIFF with one field, `Model`.
+const R6: &[u8] = b"II*\0\x08\0\0\0\x01\0\x10\x01\x02\0\x03\0\0\0R6\0\0\0\0\0\0";
+
 #[test]
 fn a_record_over_the_bound_is_left_out() {
     let main = |padding: usize| {
-        // A TIFF with one field, `Model`, and bytes that nothing points at.
-        let mut stream = b"II*\0\x08\0\0\0\x01\0\x10\x01\x02\0\x03\0\0\0R6\0\0\0\0\0\0".to_vec();
+        // Nothing points at the bytes that are added.
+        let mut stream = R6.to_vec();
         stream.resize(padding, 0);
         extract_exif_from_bytes(&cr3_of(&boxed(b"CMT1", &stream)))
     };
     let bound = usize::try_from(MAX_RECORD_BYTES).unwrap();
     assert_eq!(model(&main(bound)), Some("R6"));
     assert_eq!(model(&main(bound + 1)), None);
+}
+
+#[test]
+fn a_box_past_the_bound_is_not_looked_for() {
+    let after = |fillers: usize| {
+        // The fixture puts one box of its own before these.
+        let mut boxes = boxed(b"free", &[]).repeat(fillers - 1);
+        boxes.extend(boxed(b"CMT1", R6));
+        extract_exif_from_bytes(&cr3_of(&boxes))
+    };
+    assert_eq!(model(&after(255)), Some("R6"));
+    assert_eq!(model(&after(256)), None);
+}
+
+#[test]
+fn a_preview_is_read_only_up_to_the_bound() {
+    let exif = segment(0xe1, &[b"Exif\0\0", R6].concat());
+    let ending_at = |end: usize| {
+        // Segments of 32 KiB, and one for the rest, put the end of the EXIF at `end`.
+        let mut padding = end - 2 - exif.len();
+        let mut segments = Vec::new();
+        while padding > 0 {
+            let size = if padding > 40_000 { 32_768 } else { padding };
+            segments.extend(segment(0xe2, &vec![0; size - 4]));
+            padding -= size;
+        }
+        segments.extend(&exif);
+        extract_exif_from_bytes(&raf_of(&segments))
+    };
+    assert_eq!(model(&ending_at(256 << 10)), Some("R6"));
+    assert_eq!(model(&ending_at((256 << 10) + 1)), None);
+}
+
+#[test]
+fn the_names_in_a_crw_are_read_only_up_to_the_bound() {
+    // The model follows a make of `len` bytes and its NUL.
+    let after = |len: usize| {
+        let names = [&vec![b'C'; len][..], b"\0R6\0"].concat();
+        let root = ciff_block(&[(crw::MAKE_AND_MODEL, names)]);
+        extract_exif_from_bytes(&crw_of(&root))
+    };
+    assert_eq!(model(&after(253)), Some("R6"));
+    assert_eq!(model(&after(254)), Some("R"));
 }
 
 /// Blocks that all hold each other's bytes would be walked for a time that has no end in practice.
