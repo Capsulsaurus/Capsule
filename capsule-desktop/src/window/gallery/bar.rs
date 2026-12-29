@@ -9,7 +9,7 @@ use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 
 use super::tile::{PICKED, REJECTED};
-use super::viewer::name;
+use super::viewer::{name, name_menu};
 use crate::strings::Strings;
 
 /// What the bar shows.
@@ -134,6 +134,6 @@ fn stars(strings: &Strings, buttons: &mut Vec<(gtk4::Button, Verb)>) -> gtk4::Me
         .css_classes(["flat"])
         .popover(&popover)
         .build();
-    name(&stars, &label);
+    name_menu(&stars, &label);
     stars
 }

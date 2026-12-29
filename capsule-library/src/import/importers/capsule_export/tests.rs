@@ -254,6 +254,100 @@ fn a_file_with_a_sidecar_of_its_own_is_an_original() {
     assert_eq!(caption.as_deref(), Some("a file"));
 }
 
+/// A manifest that lists `entries`, each a path and its role.
+fn manifest(entries: &[(&str, &str)]) -> Vec<u8> {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(path, role)| json!({ "path": path, "asset": ASSET, "role": role, "size": 1 }))
+        .collect();
+    let entries = Value::from(entries);
+    format!("{{\n  \"format\": \"capsule-export/v1\",\n  \"entries\": {entries}\n}}\n").into_bytes()
+}
+
+/// Issue #1991: an XMP that the user attached can start like Capsule's own and have either name.
+/// The manifest says which it is, and a file that another program wrote over the twin is the user's.
+#[test]
+fn the_manifest_tells_an_attached_xmp_from_the_exports_own() {
+    let (json, xmp) = (sidecar(json!({})), xmp());
+    let roles = |short, long| {
+        manifest(&[
+            ("T/a.jpg", "original"),
+            ("T/a.jpg.json", "json"),
+            ("T/a.xmp", short),
+            ("T/a.jpg.xmp", long),
+        ])
+    };
+    let kept = |manifests: &[(&str, &[u8])], short: &[u8]| {
+        let photo: [(&str, &[u8]); 4] = [
+            ("T/a.jpg", b"photo"),
+            ("T/a.jpg.json", &json),
+            ("T/a.xmp", short),
+            ("T/a.jpg.xmp", &xmp),
+        ];
+        let read = read(&folder(&[&photo[..], manifests].concat()), &[]);
+        assert_eq!(read.notes, []);
+        assert!(read.records.contains_key("T/a.jpg"));
+        read.kept
+    };
+    let (short, long) = (roles("xmp", "original"), roles("original", "xmp"));
+    let none = manifest(&[("T/a.jpg", "original"), ("T/a.jpg.json", "json")]);
+
+    assert_eq!(
+        kept(&[(MANIFEST, &short)], &xmp),
+        ["T/a.jpg", "T/a.jpg.xmp"]
+    );
+    assert_eq!(kept(&[(MANIFEST, &long)], &xmp), ["T/a.jpg", "T/a.xmp"]);
+    let all = ["T/a.jpg", "T/a.jpg.xmp", "T/a.xmp"];
+    assert_eq!(kept(&[(MANIFEST, &none)], &xmp), all);
+    assert_eq!(kept(&[(MANIFEST, &short)], b"an editor's"), all);
+    // Two exports in one folder that disagree: neither file is left out.
+    let both: [(&str, &[u8]); 2] = [(MANIFEST, &short), ("capsule-export (1).json", &long)];
+    assert_eq!(kept(&both, &xmp), all);
+}
+
+/// Without a manifest that lists the photo, a lone XMP that starts like Capsule's is Capsule's. Of
+/// two one is the user's, and both are kept. A manifest that lists the XMP as an original, but not the
+/// JSON sidecar, is of a later export without JSON sidecars, and what it says of the XMP counts.
+#[test]
+fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
+    let (json, xmp) = (sidecar(json!({})), xmp());
+    let elsewhere = manifest(&[("other/a.jpg.json", "json"), ("other/a.xmp", "original")]);
+    let later = String::from_utf8(manifest(&[("a.jpg.json", "json"), ("a.xmp", "original")]))
+        .unwrap()
+        .replace("capsule-export/v1", "capsule-export/v9");
+    let without_json = manifest(&[
+        ("a.jpg", "original"),
+        ("a.xmp", "original"),
+        ("b.jpg", "original"),
+        ("b.xmp", "rendition"),
+    ]);
+    let by_name = ["a.jpg", "b.jpg", "b.jpg.xmp", "b.xmp"];
+    let manifests: [(Option<&[u8]>, [&str; 4]); 5] = [
+        (None, by_name),
+        (Some(&elsewhere), by_name),
+        (Some(later.as_bytes()), by_name),
+        (Some(&elsewhere[..60]), by_name),
+        (Some(&without_json), ["a.jpg", "a.xmp", "b.jpg", "b.xmp"]),
+    ];
+    for (manifest, kept) in manifests {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("a.jpg", b"photo"),
+            ("a.jpg.json", &json),
+            ("a.xmp", &xmp),
+            ("b.jpg", b"photo b"),
+            ("b.jpg.json", &json),
+            ("b.jpg.xmp", &xmp),
+            ("b.xmp", &xmp),
+        ];
+        files.extend(manifest.map(|bytes| (MANIFEST, bytes)));
+
+        let read = read(&folder(&files), &[]);
+
+        assert_eq!(read.kept, kept);
+        assert_eq!(read.notes, []);
+    }
+}
+
 /// Files that were a stack are one again whatever they are called, in the order they had. An export
 /// that is there twice gives two stacks of different files, and a lone member gives none.
 #[test]
@@ -366,6 +460,33 @@ fn a_record_is_filled_in_from_the_record_of_a_copy() {
     assert_eq!(none, copy);
 }
 
+/// Pipeline S1: a manifest whose source fails after its format was found is reported, and the names
+/// decide as without one.
+#[test]
+fn a_manifest_that_a_failing_source_keeps_from_being_read_is_reported() {
+    use crate::import::steady::faults::{Op, fail_from};
+
+    // Only the read after the first 256 bytes fails, so there have to be more of them.
+    let photos: Vec<String> = (0..500).map(|n| format!("other/{n}.jpg")).collect();
+    let mut entries: Vec<(&str, &str)> = photos.iter().map(|p| (p.as_str(), "original")).collect();
+    entries.push(("a.xmp", "original"));
+    let dir = folder(&[
+        ("a.jpg", b"photo"),
+        ("a.jpg.json", &sidecar(json!({}))),
+        ("a.xmp", &xmp()),
+        (MANIFEST, &manifest(&entries)),
+    ]);
+    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, u32::MAX);
+
+    let read = read(&dir, &[]);
+
+    assert_eq!(read.kept, ["a.jpg"]);
+    let [(name, ScanNote::UnreadableSidecar(_))] = &read.notes[..] else {
+        panic!("{:?}", read.notes)
+    };
+    assert_eq!(name, MANIFEST);
+}
+
 /// Pipeline S11: whichever read of the export's own files finds that the source went away ends the
 /// scan.
 #[test]
@@ -373,16 +494,16 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
     use crate::import::roots::SourceGone;
     use crate::import::steady::faults::{Op, lose};
 
-    let manifest = b"{\n  \"format\": \"capsule-export/v1\"\n}\n";
+    let manifest = manifest(&[("a.jpg.json", "json"), ("a.xmp", "xmp")]);
     let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
-    // A sidecar is read to find its format, and then whole.
-    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 1), (SUMS, 1)] {
+    // A sidecar and a manifest are read to find their format, and then whole.
+    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 2), (SUMS, 1)] {
         for passes in 0..=reads {
             let dir = folder(&[
                 ("a.jpg", b"photo"),
                 ("a.jpg.json", &sidecar(json!({}))),
                 ("a.xmp", &xmp()),
-                (MANIFEST, manifest),
+                (MANIFEST, &manifest),
                 (SUMS, sums.as_bytes()),
             ]);
             let source = dir.path().to_path_buf();

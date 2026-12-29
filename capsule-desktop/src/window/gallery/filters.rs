@@ -9,7 +9,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use super::super::boxed_list;
-use super::viewer::name;
+use super::viewer::{name, name_menu};
 use crate::browse::{Filter, Kind};
 use crate::strings::Strings;
 
@@ -37,10 +37,16 @@ impl Filters {
     pub(super) fn new(strings: &Strings) -> Self {
         let row = |title: &str, choices: &[String]| {
             let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
-            adw::ComboRow::builder()
-                .title(strings.get(title))
+            let title = strings.get(title);
+            let row = adw::ComboRow::builder()
+                .title(&title)
+                // A screen reader says the subtitle beside the title, and not the choice elsewhere on
+                // the row. It is filled only by a model that is set after this.
+                .use_subtitle(true)
                 .model(&gtk4::StringList::new(&choices))
-                .build()
+                .build();
+            name_lists(row.upcast_ref(), &title);
+            row
         };
         let any = || strings.get("app.culling.filter.any");
         let flags = FLAGS.map(|flag| flag.map_or_else(any, |flag| strings.flag(flag)));
@@ -62,7 +68,8 @@ impl Filters {
             .label(&label)
             .popover(&gtk4::Popover::builder().child(&list).build())
             .build();
-        name(&button, &label);
+        name(&list, &label);
+        name_menu(&button, &label);
         Self {
             button,
             flag,
@@ -99,6 +106,17 @@ impl Filters {
         choose(&self.stars, &STARS, filter.stars);
         choose(&self.kind, &KINDS, filter.kind);
         self.is_showing.set(false);
+    }
+}
+
+/// Name the lists in `widget`: the choices of a row, which libadwaita leaves without a name.
+fn name_lists(widget: &gtk4::Widget, label: &str) {
+    for part in std::iter::successors(widget.first_child(), WidgetExt::next_sibling) {
+        if part.is::<gtk4::ListView>() {
+            name(&part, label);
+        } else {
+            name_lists(&part, label);
+        }
     }
 }
 

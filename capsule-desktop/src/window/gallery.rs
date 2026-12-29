@@ -224,6 +224,8 @@ impl Gallery {
         gallery.lay_out(name, below);
         gallery.connect();
         gallery.connect_culling();
+        viewer::name(&gallery.lists, &gallery.strings.get("app.sidebar.library"));
+        viewer::name(&gallery.search, &gallery.strings.get("app.sidebar.search"));
         gallery.draw_rows();
         gallery.choose_row(0);
         Ok(gallery)
@@ -456,6 +458,7 @@ impl Gallery {
         self.is_replacing.set(false);
         let (title, nothing) = self.heading.borrow().clone();
         self.title.set_title(&title);
+        viewer::name(&self.grid, &title);
         let mut below = vec![self.strings.photo_count(count)];
         below.extend(self.strings.filter(filter));
         self.title.set_subtitle(&below.join(" · "));
@@ -565,6 +568,7 @@ impl Gallery {
         self.culling.show(&self.shown(self.selected().len()));
         if let Some(viewer) = &*self.viewer.borrow() {
             viewer.culling.show(&self.shown(1));
+            viewer.grade(&self.graded());
         }
     }
 
@@ -1044,6 +1048,11 @@ impl Gallery {
         };
         let body = self.strings.get(body);
         let dialog = adw::AlertDialog::new(Some(question), Some(&body));
+        // An older libadwaita gives it none of the three.
+        let told: &gtk4::Widget = dialog.upcast_ref();
+        told.set_accessible_role(gtk4::AccessibleRole::AlertDialog);
+        viewer::name(told, question);
+        told.update_property(&[gtk4::accessible::Property::Description(&body)]);
         dialog.add_response(NO, &self.strings.get("common.cancel"));
         dialog.add_response(YES, &self.strings.get(yes));
         dialog.set_response_appearance(YES, appearance);
@@ -1336,9 +1345,12 @@ impl Gallery {
             Zoom::Pixels(_) => Size::Actual,
         });
         let is_moved = viewer.wanted.replace(Some(wanted)).map(|key| key.photo) != Some(photo.id);
+        // The name counts the places, and a stack that is opened or closed changes how many there are
+        // while the photo stays.
+        let day = photo.day.and_then(|day| text_of(day, "%x"));
+        let said = self.strings.cell(&photo, day.as_deref(), at, count);
+        viewer.stand_for(&said);
         if is_moved {
-            let day = photo.day.and_then(|day| text_of(day, "%x"));
-            let said = self.strings.cell(&photo, day.as_deref(), at, count);
             viewer.announce(&self.strings.announcement(&self.graded(), &said));
         }
         self.tell_position();

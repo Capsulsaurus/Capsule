@@ -54,6 +54,15 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
             self.picture.set_content_fit(gtk::ContentFit::Contain);
+            // The cell around them has the name, and says what they mean.
+            let pictures = [
+                self.picture.upcast_ref::<gtk::Widget>(),
+                self.icon.upcast_ref(),
+                self.flag.upcast_ref(),
+            ];
+            for picture in pictures {
+                picture.set_accessible_role(gtk::AccessibleRole::Presentation);
+            }
             self.icon.set_pixel_size(48);
             self.icon.add_css_class("dim-label");
             let layers = gtk::Overlay::new();

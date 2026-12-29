@@ -6,6 +6,7 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::DerivativeFormat;
 
+use super::super::super::drops::tests::{adopt_avif, import_avif};
 use super::super::super::reseal::tests::record_receipt;
 use super::super::super::{Previews, SignedImportOptions, UploadBundle};
 use super::super::ahead::tests::{Asked, Recorded};
@@ -506,4 +507,48 @@ fn a_guests_avif_reaches_no_platform_decoder() {
     assert_eq!(refused, StillFormat::Avif.needs_platform_decoder());
     assert!(matches!(work(&avif, "avif", false), Made::Encoded(_)));
     assert!(matches!(work(&large(), "jpg", true), Made::Encoded(_)));
+}
+
+/// The user's own AVIF in a second album gets back what it lost, in every build, though its key is
+/// wrapped there like a guest's. A guest's gets it, in any album, only where no platform decoder
+/// would read it.
+#[test]
+fn an_avif_of_ones_own_in_a_second_album_is_told_from_a_guests() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let trip = ws.create_album("Trip").unwrap();
+    let own = import_avif(&mut ws, album);
+    let own_in_trip = ws.add_to_album(&own, trip).unwrap().asset_id;
+    let guests = adopt_avif(&mut ws, album);
+    let guests_in_trip = ws.add_to_album(&guests, trip).unwrap().asset_id;
+    let all = held(&ws, own);
+
+    for id in [own, own_in_trip, guests, guests_in_trip] {
+        let stem = id.simple().to_string();
+        let derivatives = ws.derivatives_dir(&ws.assets[&id]);
+        for name in files(&ws, id).into_keys().filter(|n| n.starts_with(&stem)) {
+            fs::remove_file(derivatives.join(name)).unwrap();
+        }
+        assert_eq!(held(&ws, id), []);
+    }
+
+    let report = run(&ws);
+    let withheld = StillFormat::Avif.needs_platform_decoder();
+    let made = if withheld { 2 } else { 4 };
+    let expected = MissingDerivatives {
+        made,
+        thumbnails: made,
+        previews: made,
+        no_codec: 4 - made,
+        ..MissingDerivatives::default()
+    };
+    assert_eq!(report, expected);
+    for id in [own, own_in_trip] {
+        assert_eq!(held(&ws, id), all);
+        assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    }
+    for id in [guests, guests_in_trip] {
+        let theirs = if withheld { Vec::new() } else { all.clone() };
+        assert_eq!(held(&ws, id), theirs);
+    }
 }

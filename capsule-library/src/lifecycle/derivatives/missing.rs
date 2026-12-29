@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
-use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole, KeyMode};
+use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
 use capsule_core::media::{
     DerivativeTier, EncodedStill, MediaError, SealedDerivative, StillFormat, StillVariant,
@@ -326,16 +326,12 @@ impl Workspace {
     }
 
     fn job(&self, asset: &AssetState, wanted: Vec<StillVariant>) -> Job {
-        let wrapped = |record: &capsule_core::crypto::provenance::ProvenanceRecord| {
-            record.manifest.core.key_mode == KeyMode::Wrapped
-        };
         Job {
             asset_id: asset.asset_id,
             original: self.media_path(asset),
             ext: asset.ext.clone(),
             signed: asset.sidecar.hash,
-            // A guest's key is wrapped for the album, and nothing else records where a file is from.
-            from_guest: asset.chain.records().iter().any(wrapped),
+            from_guest: asset.is_from_guest(),
             wanted,
         }
     }

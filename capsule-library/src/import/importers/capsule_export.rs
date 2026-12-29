@@ -11,24 +11,31 @@
 //! | File | Recognised by |
 //! | --- | --- |
 //! | JSON sidecar, manifest | `format`, its first key |
-//! | XMP twin | its name beside a JSON sidecar, and [`XMP_HEAD`], which no other program writes |
+//! | XMP twin | [`XMP_HEAD`], which no other program writes, and its role in the manifest |
 //! | Checksums | their last line, which is of the manifest |
+//!
+//! A user can attach an XMP that an export once wrote to a photo, and it has that beginning too. The
+//! manifest tells the two apart. Where none lists the JSON sidecar, as in a folder copied out of an
+//! export, a file that a manifest calls an original stays, and the name beside the sidecar decides
+//! for the others: of two such files both stay (`twins_among`).
 //!
 //! Anything else stays a file to import. So does a file of these kinds that has a sidecar of its
 //! own, because it was an original in the library that wrote the export.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
-use std::io::{self, Read as _, Seek as _, SeekFrom};
+use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::sidecar::{Gps, GpsSource, StackRole};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
+use crate::export::Role;
 use crate::export::document::{JsonSidecar, SIDECAR_FORMAT, Stack, XMP_HEAD};
 use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
@@ -58,8 +65,21 @@ pub(crate) struct Export {
 enum Own {
     /// Beside one photo. An error says why it could not be read.
     Sidecar(Result<Box<JsonSidecar<'static>>, String>),
-    /// The manifest or the checksums.
-    Closing,
+    Manifest,
+    Checksums,
+}
+
+/// What an import reads of a manifest.
+#[derive(Deserialize)]
+struct Manifest {
+    format: String,
+    entries: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    path: String,
+    role: Role,
 }
 
 /// Remove the files that Capsule's own export wrote beside the photos from `files`, and return what
@@ -85,14 +105,23 @@ pub(crate) fn take(
     let originals = originals_among(&own);
     own.retain(|path, _| !originals.contains(path));
 
-    let present: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
-    let mut export = Export::default();
     // What is left out in silence, and what is left out and said.
     let mut used: HashSet<PathBuf> = HashSet::new();
     let mut said: Vec<(PathBuf, ScanNote)> = Vec::new();
+    let manifests = own.iter().filter_map(|(path, own)| match own {
+        Own::Manifest => Some(path.as_path()),
+        _ => None,
+    });
+    let roles = roles_in(manifests, roots, &mut said)?;
+    let unread: HashSet<PathBuf> = said.iter().map(|(path, _)| path.clone()).collect();
+    let present: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let mut export = Export::default();
+    // The XMP files whose JSON sidecar no manifest lists, but for those that one calls an original.
+    let (mut by_name, mut in_doubt) = (0_usize, 0_usize);
     for (path, own) in own {
         let document = match own {
-            Own::Closing => {
+            Own::Manifest if unread.contains(&path) => continue,
+            Own::Manifest | Own::Checksums => {
                 tracing::debug!(path = %path.display(), "import scan: left out a file of the export itself");
                 used.insert(path);
                 continue;
@@ -101,14 +130,21 @@ pub(crate) fn take(
         };
         // `IMG.jpg.json` describes `IMG.jpg`.
         let photo = path.with_extension("");
-        let mut its_files: Vec<PathBuf> = Vec::new();
+        let mut exported: Vec<PathBuf> = Vec::new();
         for twin in twins_of(&photo) {
             if present.contains(twin.as_path())
                 && !originals.contains(&twin)
+                && !matches!(roles.get(&twin), Some(Role::Original | Role::Rendition))
                 && is_exported_xmp(&twin, roots)?
             {
-                its_files.push(twin);
+                exported.push(twin);
             }
+        }
+        let found = exported.len();
+        let mut its_files = twins_among(exported, &path, &roles);
+        if !roles.contains_key(&path) {
+            by_name += its_files.len();
+            in_doubt += found - its_files.len();
         }
         its_files.push(path.clone());
         let document = match document {
@@ -133,6 +169,13 @@ pub(crate) fn take(
             };
             said.extend(its_files.into_iter().map(|file| (file, note.clone())));
         }
+    }
+    if by_name + in_doubt > 0 {
+        tracing::warn!(
+            left_out = by_name,
+            kept = in_doubt,
+            "import scan: no manifest lists the JSON sidecars of these XMP files, so their names decided"
+        );
     }
     said.retain(|(path, _)| !used.contains(path));
     used.extend(said.iter().map(|(path, _)| path.clone()));
@@ -172,6 +215,80 @@ fn twins_of(photo: &Path) -> BTreeSet<PathBuf> {
     BTreeSet::from([long.into(), photo.with_extension("xmp")])
 }
 
+/// The files of `exported` that are the twin of the JSON sidecar at `json`. Each is beside its photo
+/// under a name a twin can have, starts as one does, and is no original to any manifest.
+///
+/// A manifest that lists the sidecar lists its twin too, if one was written. Without it a lone file
+/// is taken for the twin. An export writes one at most, so of two files one is the user's, and both
+/// are kept because nothing says which.
+fn twins_among(
+    mut exported: Vec<PathBuf>,
+    json: &Path,
+    roles: &HashMap<PathBuf, Role>,
+) -> Vec<PathBuf> {
+    if roles.contains_key(json) {
+        exported.retain(|path| roles.get(path) == Some(&Role::Xmp));
+    } else if exported.len() > 1 {
+        tracing::debug!(sidecar = %json.display(), "import scan: more than one XMP could be the export's own; all are kept");
+        exported.clear();
+    }
+    exported
+}
+
+/// What the manifests at `manifests` say the files beside and below them are, but for the photos,
+/// which need no telling. The paths are only compared. A file that two of them list is the user's
+/// if one says so. One that a failed read keeps from being known is named in `said`.
+fn roles_in<'a>(
+    manifests: impl Iterator<Item = &'a Path>,
+    roots: &[SourceRoot],
+    said: &mut Vec<(PathBuf, ScanNote)>,
+) -> Result<HashMap<PathBuf, Role>, SourceGone> {
+    let mut roles = HashMap::new();
+    for path in manifests {
+        let entries = match unless_gone(roots, path, entries_of(path))? {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "import scan: the manifest of an export could not be read");
+                // Not one that was read and is damaged or of a later format.
+                if !matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                ) {
+                    let note = ScanNote::UnreadableSidecar(error.to_string());
+                    said.push((path.to_path_buf(), note));
+                }
+                continue;
+            }
+        };
+        tracing::debug!(path = %path.display(), entries = entries.len(), "import scan: the manifest of an export was read");
+        let folder = path.parent().unwrap_or(Path::new(""));
+        for Listed { path, role } in entries {
+            let photo = matches!(role, Role::Original | Role::Rendition);
+            if photo && !path.to_lowercase().ends_with(".xmp") {
+                continue;
+            }
+            let known = roles.entry(folder.join(path)).or_insert(role);
+            if photo {
+                *known = role;
+            }
+        }
+    }
+    Ok(roles)
+}
+
+/// The entries of the manifest at `path`. It has several for each photo of the export, so it is read
+/// as a stream and has no largest size.
+fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
+    if manifest.format != "capsule-export/v1" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("its format is {}", manifest.format),
+        ));
+    }
+    Ok(manifest.entries)
+}
+
 fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGone> {
     let Some(name) = path.file_name().and_then(OsStr::to_str) else {
         return Ok(None);
@@ -184,7 +301,7 @@ fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGon
             return Ok(None);
         }
         let sums = unless_gone(roots, path, ends_with_manifest(path))?.unwrap_or(false);
-        return Ok(sums.then_some(Own::Closing));
+        return Ok(sums.then_some(Own::Checksums));
     }
     // A file that cannot be read stays a file to import, which reports it.
     let Ok(head) = unless_gone(roots, path, head(path, HEAD_BYTES))? else {
@@ -194,7 +311,7 @@ fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGon
         return Ok(None);
     };
     if format.starts_with(MANIFEST_FAMILY) {
-        return Ok(Some(Own::Closing));
+        return Ok(Some(Own::Manifest));
     }
     if format == SIDECAR_FORMAT {
         let read = unless_gone(roots, path, read_bounded(path, MAX_SIDECAR_BYTES))?;
