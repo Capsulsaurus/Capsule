@@ -1912,7 +1912,7 @@ fn crx_encode(width: u32, height: u32, bright: i32, dark: i32) -> Vec<u8> {
                 put(code, 21);
             }
             let seen = if y > 0 && x + 1 < width {
-                (code + 2 * above(x).abs_diff(above(x + 1))) / 2
+                code / 2 + above(x).abs_diff(above(x + 1))
             } else {
                 code
             };
