@@ -706,13 +706,23 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
 /// assertions below end with a full `verify_asset` pass, which needs those bytes. The window
 /// itself — import → upload → verify → gate — runs in full either way.
 fn stream_with(index: &SourceMetadataIndex, src: &Path, ws: &mut Workspace) -> StreamingReport {
-    let config = ImportConfig::default();
-    let plan = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
+    let scanned = scan(&[src.to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    stream_plan(&planned, index, ws, noop_event)
+}
+
+/// [`stream_with`], of a plan that was made.
+pub(crate) fn stream_plan(
+    plan: &ImportActionPlan,
+    index: &SourceMetadataIndex,
+    ws: &mut Workspace,
+    on_event: impl Fn(StreamingEvent),
+) -> StreamingReport {
     execute_streaming(
-        &plan,
+        plan,
         ws,
         StreamingOptions {
-            config: &config,
+            config: &ImportConfig::default(),
             source: index,
             uploader: &OkUploader,
             verifier: &MockVerifier {
@@ -722,9 +732,47 @@ fn stream_with(index: &SourceMetadataIndex, src: &Path, ws: &mut Workspace) -> S
             headroom_margin: 0,
             cancel: &CancellationToken::new(),
         },
-        noop_event,
+        on_event,
     )
     .unwrap()
+}
+
+/// Pipeline T2: files of a size that may be a copy are not refused up front. The window pauses at the
+/// first that has no room, comes to no other, and the next run goes on.
+#[test]
+fn a_streamed_run_pauses_at_the_file_that_has_no_room() {
+    use crate::import::steady::faults::bytes_read;
+    use crate::library::space::room;
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    for (name, byte) in [("1.bin", 1), ("2.bin", 2), ("3.bin", 3)] {
+        fs::write(src.path().join(name), [byte; 100]).unwrap();
+    }
+    let mut ws = signed_workspace(lib.path());
+    let index = SourceMetadataIndex::empty();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    room::say(lib.path(), 100);
+    let report = stream_plan(&planned, &index, &mut ws, |event| {
+        if matches!(event, StreamingEvent::Imported { .. }) {
+            room::say(lib.path(), 99);
+        }
+    });
+    let space = NotEnoughSpace {
+        needed: 100,
+        available: 99,
+    };
+    assert_eq!(report.halted, Some(StreamHalt::NoSpace(space)));
+    assert_eq!(report.outcomes.len(), 1, "{:?}", report.outcomes);
+    assert_eq!(ws.asset_ids().len(), 1);
+    let (last, _) = planned.actions.last().unwrap();
+    assert_eq!(bytes_read(last.primary_path()), 0, "not come to");
+
+    room::say(lib.path(), 1 << 30);
+    let rest = stream_with(&index, src.path(), &mut ws);
+    assert_eq!(rest.halted, None);
+    assert_eq!(ws.asset_ids().len(), 3);
 }
 
 #[test]

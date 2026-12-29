@@ -711,4 +711,4 @@ fn release_after_verify<V: StorageVerifier>(
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -278,4 +278,4 @@ mod tests;
 // - `an_import_with_no_exporter_metadata_is_byte_stable` — a default enrichment reaching the
 //   write path encodes to the same canonical bytes as no enrichment at all.
 #[cfg(test)]
-mod archive_tests;
+pub(crate) mod archive_tests;

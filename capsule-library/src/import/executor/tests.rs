@@ -292,10 +292,19 @@ fn an_import_reads_each_source_file_once() {
 }
 
 /// `count` files of `len` bytes, no two alike, and a run over them within `limits`. `on_event` is
-/// also given how many bytes are in staging.
-fn import_within(limits: Limits, count: u8, len: usize, on_event: impl Fn(u64, &[PathBuf])) {
+/// also given how many bytes are in staging. The library's volume has `free` bytes, or what it has.
+fn import_within(
+    limits: Limits,
+    free: Option<u64>,
+    count: u8,
+    len: usize,
+    on_event: impl Fn(u64, &[PathBuf]),
+) {
     let src = TempDir::new().unwrap();
     let lib_dir = TempDir::new().unwrap();
+    if let Some(free) = free {
+        crate::library::space::room::say(lib_dir.path(), free);
+    }
     for n in 0..count {
         fs::write(src.path().join(format!("{n:02}.bin")), vec![n; len]).unwrap();
     }
@@ -336,8 +345,8 @@ fn import_within(limits: Limits, count: u8, len: usize, on_event: impl Fn(u64, &
     assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
 }
 
-/// Pipeline R3: what is read ahead stays within the staging limit, and the file in turn does not wait
-/// for room.
+/// Pipeline R3: what is read ahead stays within the staging limit and a quarter of the free space,
+/// and the file in turn does not wait for room.
 #[test]
 fn staging_is_bounded() {
     let limits = |staging| Limits {
@@ -345,11 +354,16 @@ fn staging_is_bounded() {
         memory: u64::MAX,
         staging,
     };
-    for (staging, most) in [(0, 1000), (2500, 3000)] {
-        import_within(limits(staging), 20, 1000, |staged, _| {
+    let cases = [
+        (0, None, 1000),
+        (2500, None, 3000),
+        (u64::MAX, Some(10_000), 3000),
+    ];
+    for (staging, free, most) in cases {
+        import_within(limits(staging), free, 20, 1000, |staged, _| {
             assert!(
                 staged <= most,
-                "{staged} bytes staged with room for {staging}"
+                "{staged} bytes staged with room for {staging} and {free:?} free"
             );
         });
     }
@@ -364,7 +378,7 @@ fn the_import_starts_before_the_source_is_read_whole() {
         staging: u64::MAX,
     };
     let first = std::cell::Cell::new(true);
-    import_within(limits, 12, 1000, |_, order| {
+    import_within(limits, None, 12, 1000, |_, order| {
         if first.replace(false) {
             assert_eq!(faults::bytes_read(&order[0]), 1000);
             assert_eq!(faults::bytes_read(&order[11]), 0);
@@ -1068,6 +1082,97 @@ fn another_copy_is_imported_when_the_first_cannot_be() {
     }
 }
 
+/// Overwrites the first copy that is to be encrypted with other bytes of its length.
+struct SpoilsFirstCopy {
+    staging: PathBuf,
+    spoiled: std::sync::atomic::AtomicBool,
+}
+
+impl crate::import::StageObserver for SpoilsFirstCopy {
+    fn now(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn stage(&self, event: crate::import::StageEvent) {
+        if event.stage == crate::import::ImportStage::Encrypting
+            && !self.spoiled.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            for copy in fs::read_dir(&self.staging).unwrap() {
+                let copy = copy.unwrap().path();
+                let len = fs::read(&copy).unwrap().len();
+                fs::write(copy, vec![0; len]).unwrap();
+            }
+        }
+    }
+}
+
+/// A staged copy that is not what was read is not signed. The second file of the export with the same
+/// bytes was only hashed, so it is read again to stand in (pipeline R1), and is refused if it has
+/// other bytes by then (E10).
+#[test]
+fn a_spoiled_copy_is_refused_and_a_file_read_again_must_be_the_same() {
+    for edited in [false, true] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let photo = vec![7; 100_000];
+        write_files(src.path(), &[("1/a.jpg", &photo), ("2/a.jpg", &photo)]);
+        plan_in_order(src.path(), &["1", "2"]);
+        let second = src.path().join("2/a.jpg");
+        let records = [(second.clone(), ExtractedMetadata::default())];
+        let index = SourceMetadataIndex::from_records(records.into());
+        let mut ws = signed_workspace(lib_dir.path());
+        ws.observe_import(Some(std::sync::Arc::new(SpoilsFirstCopy {
+            staging: lib_dir.path().join(".library/staging"),
+            spoiled: false.into(),
+        })));
+        let config = ImportConfig::default();
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        let edit_after_the_first = |event| {
+            if edited
+                && matches!(
+                    event,
+                    ImportProgressEvent::CandidateCompleted { index: 0, .. }
+                )
+            {
+                fs::write(&second, vec![8; 100_000]).unwrap();
+            }
+        };
+        let token = CancellationToken::new();
+        let summary = execute_with_source_metadata(
+            &planned,
+            &mut ws,
+            &config,
+            &index,
+            edit_after_the_first,
+            &token,
+        )
+        .unwrap();
+
+        let (first, refused) = &summary.outcomes[0];
+        assert_eq!(*first, src.path().join("1/a.jpg"));
+        assert!(
+            matches!(refused, ImportOutcome::CorruptUnreadable(_)),
+            "{refused:?}"
+        );
+        let (path, outcome) = &summary.outcomes[1];
+        assert_eq!(*path, second);
+        assert_eq!(faults::bytes_read(&second), 200_000, "read again");
+        if edited {
+            assert!(
+                matches!(outcome, ImportOutcome::ChangedSincePlan),
+                "{outcome:?}"
+            );
+            assert!(ws.asset_ids().is_empty());
+        } else {
+            let asset = became(&summary, &second).0.expect("it stands in");
+            assert_eq!(ws.read_plaintext(&asset).unwrap(), photo);
+        }
+        let staging = lib_dir.path().join(".library/staging");
+        assert_eq!(fs::read_dir(staging).unwrap().count(), 0);
+    }
+}
+
 /// Three photos in the folder `share` of a new directory, planned in the order of their names: they
 /// are of one time, the first two are the smaller, and the path settles those.
 fn planned_share(ws: &Workspace) -> (TempDir, Vec<PathBuf>, ImportActionPlan) {
@@ -1503,6 +1608,89 @@ fn a_photo_in_several_albums_keeps_every_album() {
         sidecar.caption.get().map(String::as_str),
         Some("At the lake")
     );
+}
+
+/// Photos of one size that together do not fit in staging are told apart by their starts. Each still
+/// gets what the records of its copy say, and none is read a second time: neither a photo of the same
+/// size, nor one that is set aside once the copies before it were released.
+#[test]
+fn copies_too_large_to_wait_together_still_share_their_records() {
+    use crate::import::importers::SourceAdapter as _;
+    use crate::import::importers::takeout::TakeoutAdapter;
+
+    const HEAD: u64 = 64 * 1024;
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let google = src.path().join("Takeout/Google Photos");
+    let (one, two) = (vec![1; 100_000], vec![2; 100_000]);
+    // Of one size as well, but they fit together, so both are read for the first of them.
+    let (three, four) = (vec![3; 70_000], vec![4; 70_000]);
+    let favorite = |name: &str| format!(r#"{{"title":"{name}","favorited":true}}"#).into_bytes();
+    write_files(
+        &google,
+        &[
+            ("Photos from 2021/one.jpg", &one),
+            ("Photos from 2021/one.jpg.json", &favorite("one.jpg")),
+            ("Photos from 2021/two.jpg", &two),
+            ("Photos from 2021/two.jpg.json", &favorite("two.jpg")),
+            ("Trip/one.jpg", &one),
+            ("Trip/metadata.json", br#"{"title":"Trip"}"#),
+            ("Best/two.jpg", &two),
+            ("Best/metadata.json", br#"{"title":"Best"}"#),
+            ("Photos from 2020/three.jpg", &three),
+            ("Photos from 2020/four.jpg", &four),
+        ],
+    );
+    let folders = ["Photos from 2021", "Trip", "Best", "Photos from 2020"];
+    plan_in_order(&google, &folders);
+
+    let extracted = TakeoutAdapter::new()
+        .extract(&[src.path().to_path_buf()])
+        .unwrap();
+    let index = SourceMetadataIndex::from_extracted(&extracted);
+    let mut ws = signed_workspace(lib_dir.path());
+    let config = ImportConfig::default();
+    let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+    let summary = execute_batched(
+        &planned,
+        &mut ws,
+        &config,
+        &index,
+        noop_event,
+        &CancellationToken::new(),
+        IMPORT_BATCH_SIZE,
+        Limits {
+            staging: 150_000,
+            ..Limits::default()
+        },
+        &mut (),
+    )
+    .unwrap();
+
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (4, 2)
+    );
+    for (name, album) in [("one.jpg", "Trip"), ("two.jpg", "Best")] {
+        let asset = became(&summary, &google.join("Photos from 2021").join(name)).0;
+        let sidecar = &ws
+            .asset(&asset.expect("the year's is first"))
+            .unwrap()
+            .sidecar;
+        let tags: Vec<String> = sidecar.tags_user.value().into_iter().collect();
+        assert_eq!(tags, [album], "{name}");
+        assert_eq!(sidecar.rating.get().copied(), Some(5), "{name}");
+    }
+    for (name, read) in [
+        ("Photos from 2021/one.jpg", 100_000 + HEAD),
+        ("Photos from 2021/two.jpg", 100_000 + HEAD),
+        ("Trip/one.jpg", 100_000 + HEAD),
+        ("Best/two.jpg", 100_000 + HEAD),
+        ("Photos from 2020/three.jpg", 70_000),
+        ("Photos from 2020/four.jpg", 70_000),
+    ] {
+        assert_eq!(faults::bytes_read(&google.join(name)), read, "{name}");
+    }
 }
 
 /// Where the first folder's JPEG, or its whole pair, cannot be imported, the copies of the second
