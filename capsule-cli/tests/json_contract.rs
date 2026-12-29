@@ -2266,6 +2266,11 @@ fn run_document(scratch: &Scratch, args: &[&str]) -> String {
         .expect("a stderr section");
     let mut document: Value = serde_json::from_str(stdout).expect("one JSON document on stdout");
     outline_info(&mut document);
+    // Not every file system tells when a file was created.
+    if let Some(times) = document.get_mut("source_times") {
+        assert!(times["modified"].is_string(), "{times}");
+        *times = "[SOURCE_TIMES]".into();
+    }
     redact_keys(&mut document, MINTED);
     format!(
         "{head}--- stdout ---\n{}\n--- stderr ---{stderr}",

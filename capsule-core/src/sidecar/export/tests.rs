@@ -59,6 +59,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         capture_settings: None,
         media_subtype: None,
         original_filename: None,
+        source_times: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
@@ -319,11 +320,13 @@ const SESSION: Uuid = Uuid::from_u128(0x5E);
 const SERIAL: &str = "SN-0042-SECRET";
 /// A name a person gave the file.
 const FILE_NAME: &str = "Bobs passport.jpg";
+/// When the file was last edited.
+const MODIFIED: &str = "2026-05-31T23:41:07.25Z";
 /// A caption the user later rewrote, so it survives only in the superseded log.
 const REWRITTEN_CAPTION: &str = "Bob at the beach";
 
 /// A sidecar carrying a value for every row of the privacy table, written from two devices: a
-/// camera serial, the device and session ids, a full-precision location, a named face, user and
+/// camera serial, the file's name and dates, the device and session ids, a full-precision location, a named face, user and
 /// AI tags (one removed), stamped caption and rating edits, and a key this reader does not know.
 fn sidecar_with_every_stripped_field() -> SidecarV1 {
     let mut s = sidecar_with_two_locations();
@@ -335,6 +338,10 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
         unknown: Default::default(),
     });
     s.original_filename = Some(FILE_NAME.into());
+    s.source_times = Some(crate::sidecar::SourceTimes {
+        modified: Some(MODIFIED.into()),
+        ..Default::default()
+    });
     let first = AddId {
         device: DEVICE,
         counter: 0,
@@ -410,6 +417,10 @@ fn the_strict_copy_carries_no_row_of_the_privacy_table() {
         "the camera serial does not leave"
     );
     assert!(!contains(&bytes, FILE_NAME), "the file name does not leave");
+    assert!(
+        !contains(&bytes, MODIFIED) && !contains(&bytes, "source_times"),
+        "the file's dates do not leave"
+    );
     assert!(!contains(&bytes, "Alice"), "no personal contact tag leaves");
     assert!(
         !contains(&bytes, "unknown-to-this-reader"),
@@ -499,7 +510,18 @@ fn each_identifier_is_kept_only_on_its_own_opt_in() {
         },
     );
     assert_eq!(named.original_filename.as_deref(), Some(FILE_NAME));
+    assert_eq!(named.source_times, None);
     assert_eq!(named.device_id, Uuid::nil());
+
+    let dated = sidecar_for_export(
+        &library,
+        ExportPrivacy {
+            retain_source_times: true,
+            ..ExportPrivacy::default()
+        },
+    );
+    assert_eq!(dated.source_times, library.source_times);
+    assert_eq!(dated.original_filename, None);
 
     let device = sidecar_for_export(
         &library,

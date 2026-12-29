@@ -30,7 +30,9 @@ use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
-use capsule_core::sidecar::{Region, Regions, clean_file_name, normalize_label, write_region};
+use capsule_core::sidecar::{
+    Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -50,7 +52,7 @@ use super::{
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{ExifExtract, LeftOut, ResolvedCapture, extract_exif, resolve_timezone};
-use crate::import::archive::SourceFile;
+use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::paths::provisional_dir;
 use crate::library::{
@@ -599,6 +601,8 @@ pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -
 pub(crate) struct ReadSource {
     /// Where the bytes come from, unless they are [`held`](Self::held).
     file: SourceFile,
+    /// What the file is dated, from before its bytes were read.
+    times: FileTimes,
     ext: String,
     exif: ExifExtract,
     /// The whole file, for a still that was decoded from it.
@@ -661,6 +665,7 @@ impl ReadSource {
         // gate settles it.
         let mut file = SourceFile::open(src)?;
         let size = file.len()?;
+        let times = file.times();
         let head = read_head(&mut file)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
         let allowance = ahead.map(|(allowance, _)| allowance);
@@ -726,6 +731,7 @@ impl ReadSource {
         }
         Ok(Some(Self {
             file,
+            times,
             ext,
             exif,
             held,
@@ -1154,7 +1160,12 @@ impl Workspace {
             }),
             ..SignedImportOptions::default()
         };
-        let imported = self.import_asset_with(album_id, &staged, &opts);
+        // The staged copy is as old as this call, which says nothing of the photo.
+        let read = self.read_now(&staged).map(|read| ReadSource {
+            times: FileTimes::default(),
+            ..read
+        });
+        let imported = self.import_read_asset(Uuid::now_v7(), album_id, &staged, &opts, Some(read));
         if imported.is_err() {
             // A failed import must not leave staged plaintext behind.
             let _ = fs::remove_file(&staged);
@@ -1350,6 +1361,7 @@ impl Workspace {
         let read_err = |e: io::Error| LifecycleError::Io(format!("read {}: {e}", src.display()));
         let ReadSource {
             file: mut source,
+            times,
             ext,
             exif,
             held,
@@ -1364,10 +1376,19 @@ impl Workspace {
         // capture time and GPS are *fallbacks* — the file's own EXIF wins wherever it yields a
         // value, which is the pipeline doc's precedence rule applied at the write site.
         let enrichment = opts.enrichment.as_ref();
+        let now = Timestamp::now();
         let (capture, capture_source) = folded_capture(
             resolve_timezone(&exif),
             enrichment.and_then(|e| e.capture_time.clone()),
-            Timestamp::now(),
+            now,
+        );
+        // Kept as facts of the file and nothing else: neither is taken for the capture time.
+        let source_times = SourceTimes::new(times.modified, times.created, now);
+        tracing::debug!(
+            asset_id = %asset_id,
+            read = ?times,
+            kept = ?source_times,
+            "import: source times resolved"
         );
         // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
         // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture
@@ -1646,6 +1667,7 @@ impl Workspace {
             capture_settings: exif.capture_settings,
             media_subtype: exif.media_subtype,
             original_filename,
+            source_times,
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps_capture,

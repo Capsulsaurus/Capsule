@@ -606,6 +606,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             capture_settings: None,
             media_subtype: None,
             original_filename: filename.as_deref().and_then(clean_file_name),
+            source_times: None,
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps: None,

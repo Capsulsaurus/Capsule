@@ -107,6 +107,86 @@ fn import_bytes_lands_a_signed_asset_and_clears_its_staging_copy() {
     assert_eq!(leftovers, 0, "the staged plaintext copy must not survive");
 }
 
+/// The dates of the source file are in its signed sidecar as they were read, and are not taken for
+/// the capture time. An edit, a rebuild of the index and a reopen leave them as they are.
+#[test]
+fn an_import_records_the_dates_of_the_file_and_never_dates_the_photo_by_them() {
+    use crate::library::{open_library, rebuild_index};
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("library");
+    let photo = dir.path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF no date inside").unwrap();
+    let modified: Timestamp = "2019-03-04T05:06:07.25Z".parse().unwrap();
+    let file = fs::File::options().write(true).open(&photo).unwrap();
+    let since_epoch = std::time::Duration::from_millis(1_551_675_967_250);
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH + since_epoch)
+        .unwrap();
+    let created = fs::metadata(&photo).unwrap().created().ok();
+    let created = created.map(|at| Timestamp::try_from(at).unwrap().to_string());
+
+    let mut ws = fast_workspace(&root);
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &photo).unwrap();
+    let sidecar = ws.asset(&id).unwrap().sidecar.clone();
+    let times = sidecar.source_times.clone().expect("the file has dates");
+    assert_eq!(times.modified, Some(modified.to_string()));
+    assert_eq!(times.created, created);
+    let taken: Timestamp = sidecar.capture_timestamp.parse().unwrap();
+    assert!(taken > modified, "{taken} is the import's own clock");
+
+    ws.set_caption(&id, "edited").unwrap();
+    drop(ws);
+    fs::remove_file(root.join("index/library.sqlite")).unwrap();
+    rebuild_index(&open_library(&root).unwrap()).unwrap();
+    let ws = Workspace::open(&root, b"passphrase", FAST_PARAMS).unwrap();
+    let kept = &ws.asset(&id).unwrap().sidecar;
+    assert_eq!(kept.caption.get().map(String::as_str), Some("edited"));
+    assert_eq!(kept.source_times, Some(times));
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+}
+
+/// The zero of a clock is no date, and neither is that of a copy the library staged itself.
+#[test]
+fn a_date_that_says_nothing_of_the_file_is_not_recorded() {
+    let dir = TempDir::new().unwrap();
+    let photo = dir.path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF dated by nobody").unwrap();
+    let file = fs::File::options().write(true).open(&photo).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let mut ws = fast_workspace(&dir.path().join("library"));
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &photo).unwrap();
+    let times = ws.asset(&id).unwrap().sidecar.source_times.clone();
+    assert_eq!(times.and_then(|times| times.modified), None);
+
+    let id = ws
+        .import_bytes(album, "a.jpg", b"\xFF\xD8\xFF in memory")
+        .unwrap();
+    assert_eq!(ws.asset(&id).unwrap().sidecar.source_times, None);
+}
+
+/// A file in an archive has the time its archive gives, and not the archive's own.
+#[test]
+fn an_archive_member_records_the_time_its_archive_gives() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("photos.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let written = zip::DateTime::from_date_and_time(2019, 3, 4, 5, 6, 8).unwrap();
+    let options = zip::write::SimpleFileOptions::default().last_modified_time(written);
+    zip.start_file("photo.jpg", options).unwrap();
+    zip.write_all(b"\xFF\xD8\xFF zipped").unwrap();
+    zip.finish().unwrap();
+
+    let mut ws = fast_workspace(&dir.path().join("library"));
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &path.join("photo.jpg")).unwrap();
+    let times = ws.asset(&id).unwrap().sidecar.source_times.clone().unwrap();
+    assert_eq!(times.modified.as_deref(), Some("2019-03-04T05:06:08"));
+    assert_eq!(times.created, None);
+}
+
 // ── Move-source release (#671) ──────────────────────────────────────────
 
 /// A canned server: a verdict that is or is not durable for exactly the blobs it is asked

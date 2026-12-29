@@ -61,7 +61,7 @@ export const SECTIONS = [
     },
     {
         title: 'Capture and Video Facts',
-        types: ['CaptureTz', 'CaptureSettings', 'VideoInfo'],
+        types: ['CaptureTz', 'SourceTimes', 'CaptureSettings', 'VideoInfo'],
     },
     { title: 'Edits', types: ['EditRecipe', 'CropRect'] },
     {

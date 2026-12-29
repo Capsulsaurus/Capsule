@@ -44,7 +44,7 @@ use capsule_core::sidecar::gps_capture::{
 use capsule_core::sidecar::info::AssetInfo;
 use capsule_core::sidecar::{
     CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
-    StackRole,
+    SourceTimes, StackRole,
 };
 use capsule_library::lifecycle::{AssetState, AttachedFile, Workspace};
 use serde::Serialize;
@@ -134,6 +134,8 @@ pub struct AssetView {
     pub dimensions: Option<(u32, u32)>,
     /// The name the original had when it entered the library.
     pub original_filename: Option<String>,
+    /// The dates the file had when it entered the library.
+    pub source_times: Option<SourceTimes>,
     /// The kind of capture, when it is not an ordinary one.
     pub media_subtype: Option<MediaSubtype>,
     /// The camera body.
@@ -284,6 +286,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> O
         hash: sidecar.hash.to_hex(),
         dimensions: sidecar.dimensions.as_ref().map(|d| (d.width, d.height)),
         original_filename: sidecar.original_filename.clone(),
+        source_times: sidecar.source_times.clone(),
         media_subtype: sidecar.media_subtype,
         camera: sidecar.camera_id.clone(),
         capture_settings: sidecar.capture_settings.clone(),
@@ -392,6 +395,25 @@ impl From<&CaptureTz> for CaptureTzReport {
         Self {
             source: tz.source,
             zone: tz.zone.clone(),
+        }
+    }
+}
+
+/// The dates of the source file as `--json` prints them: RFC 3339, without an offset where an
+/// archive gave none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceTimesReport {
+    /// When it was last modified.
+    pub modified: Option<String>,
+    /// When it was created where it was imported from.
+    pub created: Option<String>,
+}
+
+impl From<&SourceTimes> for SourceTimesReport {
+    fn from(times: &SourceTimes) -> Self {
+        Self {
+            modified: times.modified.clone(),
+            created: times.created.clone(),
         }
     }
 }
@@ -569,6 +591,9 @@ pub struct ShowReport {
     pub dimensions: Option<DimensionsReport>,
     /// The name the original had when it entered the library.
     pub original_filename: Option<String>,
+    /// The dates the file had when it entered the library, which are not when it was taken;
+    /// `null` when it had none.
+    pub source_times: Option<SourceTimesReport>,
     /// `screenshot` or `screen_recording`; `null` for an ordinary capture.
     pub media_subtype: Option<MediaSubtype>,
     /// The camera body, as the original's EXIF names it.
@@ -643,6 +668,7 @@ impl ShowReport {
                 .dimensions
                 .map(|(width, height)| DimensionsReport { width, height }),
             original_filename: view.original_filename.clone(),
+            source_times: view.source_times.as_ref().map(SourceTimesReport::from),
             media_subtype: view.media_subtype,
             camera: view.camera.as_ref().map(CameraReport::from),
             capture_settings: view

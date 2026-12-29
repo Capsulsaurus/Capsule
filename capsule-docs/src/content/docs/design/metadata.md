@@ -50,7 +50,7 @@ Every field is in [](/reference/metadata/#sidecar).
 S1. `tags_user` holds the asset's user labels and `regions` its labelled image regions. [](/design/organization/#labels)
 specifies both, with the stack and album label records.
 
-S2. `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
+S2. `regions`, `media_subtype`, `original_filename`, `source_times`, `capture_settings`, `video`, `edits` and
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
 preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on. A write that replaces a value whole
 carries the unknown keys of the one it replaces, since its author never saw them. An add id and a signature are compared
@@ -100,6 +100,37 @@ N5. It is stripped by default when sharing through a link ([](/design/metadata/p
 plaintext export for oneself keeps it, because its file names come from it.
 
 :::
+
+### Source Times
+
+A file's own dates are often the only trace of when a scan or a stripped photo was made, and they are gone once the
+library has its own copy. So import writes them down as it finds them.
+
+Their fields: [](/reference/metadata/#sourcetimes).
+
+:::rules[Source times]{complete}
+
+M1. `source_times` holds when the source file was modified and, where the platform tells, when it was created. Both are
+written once at import, at the precision read, and never edited.
+
+M2. They are facts about the file. They are not in `capture_timestamp`, and no reader shows one as the time a photo was
+taken: a copy, a download or an edit sets them too.
+
+M3. A time that cannot be true is absent. That is one before 1826, the year of the oldest photograph, one more than a day
+after the import clock, and one within a day of the zero of a clock (the start of 1904, 1970 or 1980), which is what file
+systems and archives give for a time they do not have. Without either time, the key is absent.
+
+M4. A file in an archive has the times its archive gives, and never the archive's own. A ZIP entry's extended timestamp is
+in UTC. Without one, its DOS time is what a clock showed whose offset nobody recorded, so it is written without an offset,
+as in :rule[A8].
+
+M5. Bytes a client hands over without a file, and a guest's drop, have none, because the date of the copy the library
+stages for them says nothing of the original.
+
+:::
+
+They are stripped from a share ([](/design/metadata/privacy/)). A backup holds the whole sidecar, and them with it.
+A file received from a camera would have the dates of its staged copy. No client receives from one yet.
 
 ### Capture Settings
 
@@ -546,6 +577,7 @@ as-imported fix only, never a pin the user set.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
 - Capture times: `capsule-core/src/exif/timezone/tests.rs::the_offset_the_camera_wrote_makes_an_instant_and_is_kept`, `the_zone_at_the_fix_gives_the_offset_it_had_that_day`, `a_time_the_zone_showed_twice_or_never_stays_floating` and `a_time_with_neither_stays_what_the_clock_showed`; `capsule-library/src/import/enrichment/archive_tests.rs::a_capture_time_without_an_offset_is_kept_as_the_clock_showed_it`; `capsule-cli/src/repair/tests.rs::a_floating_time_an_earlier_import_lost_is_recovered`.
 - Capture facts: `capsule-core/src/exif/camera/tests.rs::the_body_the_lens_and_the_exposure_are_read_as_stored`, `a_value_the_original_does_not_know_is_absent` and `only_the_comment_a_phone_writes_marks_a_screenshot`; `capsule-core/src/sidecar/capture_facts/tests.rs::a_file_name_keeps_its_extension_and_no_separator`; `capsule-library/src/lifecycle/import/stream_tests.rs::an_import_records_the_camera_and_the_file_name`.
+- Source times: :rule[M1]: `capsule-library/src/lifecycle/import/tests.rs::an_import_records_the_dates_of_the_file_and_never_dates_the_photo_by_them`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::an_old_client_preserves_source_times_as_an_unknown_key_through_a_re_sign`, `capsule-cli/tests/import_round_trip.rs::the_dates_of_a_file_are_shown_and_outlive_an_edit_and_a_rebuild`, `capsule-library/src/lifecycle/backup/tests.rs::a_restored_photo_keeps_its_metadata_and_its_folder`. :rule[M2]: `capsule-core/src/sidecar/sidecar_v1/tests.rs::source_times_never_date_the_asset`. :rule[M3]: `capsule-core/src/sidecar/capture_facts/tests.rs::a_source_time_that_cannot_be_true_is_none`. :rule[M4]: `capsule-library/src/import/archive/tests.rs::an_entry_has_the_times_its_archive_gives`, `capsule-library/src/lifecycle/import/tests.rs::an_archive_member_records_the_time_its_archive_gives`. :rule[M5]: `capsule-library/src/lifecycle/import/tests.rs::a_date_that_says_nothing_of_the_file_is_not_recorded`, `capsule-library/src/lifecycle/drops/tests.rs::an_adopted_drop_survives_reopen_and_takes_edits`.
 - Embedded text: :rule[T1]: `capsule-core/src/exif/embedded/tests.rs::each_field_is_read_from_a_jpeg_that_has_no_exif`, `capsule-core/src/exif/embedded/tests.rs::the_exif_description_stands_in_for_a_missing_one`, `capsule-library/src/lifecycle/import/tests.rs::the_text_embedded_in_a_file_becomes_its_caption_tags_and_rating`. :rule[T2]: `capsule-library/src/lifecycle/import/tests.rs::an_exporters_caption_and_rating_come_before_the_embedded_ones`. :rule[T3]: `capsule-core/src/exif/embedded/tests.rs::a_hostile_packet_is_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::a_tiff_gives_the_packet_in_its_own_tag`. :rule[T4]: `capsule-core/src/exif/embedded/tests.rs::a_rating_outside_the_scale_is_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::what_is_too_long_is_cut_or_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::a_packet_in_another_format_is_named`, `capsule-cli/src/import_report/tests.rs::the_report_names_the_embedded_text_that_was_not_taken`, `capsule-cli/src/import_report/tests.rs::a_packet_that_was_not_read_is_counted_apart`, `capsule-cli/src/import_stream/tests.rs::the_report_names_what_was_not_taken_and_a_second_copy`. :rule[T5]: `capsule-core/src/exif/embedded/tests.rs::fields_outside_the_mapping_are_neither_taken_nor_named`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
