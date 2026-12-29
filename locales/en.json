@@ -2379,6 +2379,230 @@
     "message": "Try Again",
     "context": "Button that repeats the failed read on an import screen."
   },
+  "app.import_folders.album.held": {
+    "message": "Album: {name}",
+    "context": "Under a folder in the result of a check: its files go to this album, which exists."
+  },
+  "app.import_folders.album.new": {
+    "message": "New album: {name}",
+    "context": "Under a folder in the result of a check: the import makes this album."
+  },
+  "app.import_folders.albums.description": {
+    "message": "Each folder directly inside a chosen one gives its photos an album of its name. Other photos go to your usual album.",
+    "context": "Explains the switch Make Folders Albums."
+  },
+  "app.import_folders.albums.title": {
+    "message": "Make Folders Albums",
+    "context": "Title of a switch on the import page."
+  },
+  "app.import_folders.by_album": {
+    "message": "By Album",
+    "context": "Heading over the folders that would become albums."
+  },
+  "app.import_folders.by_folder": {
+    "message": "By Folder",
+    "context": "Heading over the folders whose files would be imported."
+  },
+  "app.import_folders.by_type": {
+    "message": "By Type",
+    "context": "Heading over the types of file that would be imported."
+  },
+  "app.import_folders.changed": {
+    "message": "It changed while it was read. Import it again once nothing writes to it.",
+    "context": "Why a file was not imported."
+  },
+  "app.import_folders.check.action": {
+    "message": "Check First",
+    "context": "Button (verb) that shows what an import would do without importing."
+  },
+  "app.import_folders.check.description": {
+    "message": "A check shows what would be imported and changes nothing. It reads every file, which can take as long as copying them.",
+    "context": "Text above the buttons Check First and Import."
+  },
+  "app.import_folders.check.result": {
+    "message": "To import: {files}",
+    "context": "First line of what the check found. {files} is a number of files and their size, such as \"12 files, 48 MB\"."
+  },
+  "app.import_folders.check.running": {
+    "message": "Checking the files…",
+    "context": "Status while the check runs. The number of files is shown beside it."
+  },
+  "app.import_folders.check.stale": {
+    "message": "You changed the choice after this check. Check again to see what would be imported.",
+    "context": "Notice over the result of an earlier check."
+  },
+  "app.import_folders.check.stop": {
+    "message": "Stop Checking",
+    "context": "Button that stops the check."
+  },
+  "app.import_folders.count.damaged": {
+    "message": "Imported, but the picture can't be read: {count}",
+    "context": "Line of the report of an import. {count} is a number of files that seem damaged. They are kept as they are."
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "Already in the library, or twice in the folders: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files, which are not imported."
+  },
+  "app.import_folders.count.excluded": {
+    "message": "Left out as you asked: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files."
+  },
+  "app.import_folders.count.failed": {
+    "message": "Could not be read or imported: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files."
+  },
+  "app.import_folders.count.imported": {
+    "message": "Imported: {count}",
+    "context": "Line of the report of an import. {count} is a number of files."
+  },
+  "app.import_folders.count.links": {
+    "message": "Links to folders, not followed: {count}",
+    "context": "Line of the report of a check or an import. A symbolic link to a folder is not opened. {count} is a number of links."
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "In a format Capsule can't show yet: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files. They are imported all the same."
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "Not reached before it stopped: {count}",
+    "context": "Line of the report of an import that stopped early. {count} is a number of files."
+  },
+  "app.import_folders.count.undated": {
+    "message": "Without a date, so they would get the time of the import: {count}",
+    "context": "Line of the report of a check. {count} is a number of files that do not say when they were taken."
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "Metadata files without their photo: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files that describe a photo which was not found."
+  },
+  "app.import_folders.description": {
+    "message": "Capsule copies your photos into the library. Nothing in the folders you choose is changed or deleted.",
+    "context": "Text at the top of the import page."
+  },
+  "app.import_folders.exclude.action": {
+    "message": "Leave Out",
+    "context": "Button (verb) beside a type of file or a folder in what the check found. The import then leaves those files out."
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "This pattern can't be used: {detail}",
+    "context": "Error under the field for what to leave out. {detail} is a technical reason in English."
+  },
+  "app.import_folders.exclude.field": {
+    "message": "Leave Out, Such as *.mov or Thumbnails",
+    "context": "Title of a text field on the import page. The user types a pattern of file or folder names not to import."
+  },
+  "app.import_folders.exclude.name": {
+    "message": "Leave out {name}",
+    "context": "Accessibility label of the Leave Out button. {name} is a file extension or a folder's path."
+  },
+  "app.import_folders.failed.folder": {
+    "message": "A folder can't become an album. Rename it or leave it out. {detail}",
+    "context": "Why nothing was imported with the switch Make Folders Albums. {detail} names the folder and the reason, in English."
+  },
+  "app.import_folders.failed.other": {
+    "message": "The files couldn't be imported: {detail}",
+    "context": "Why a check or an import ended early. {detail} is a technical reason in English."
+  },
+  "app.import_folders.flag": {
+    "message": "Flag for New Photos",
+    "context": "Title of a choice on the import page: no flag, pick or reject, given to every photo that is imported."
+  },
+  "app.import_folders.folders.add": {
+    "message": "Add Folders…",
+    "context": "Button on the import page. Opens the system's folder chooser."
+  },
+  "app.import_folders.folders.choose": {
+    "message": "Choose Folders to Import",
+    "context": "Title of the folder chooser."
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, one {About # day left} other {About # days left}}",
+    "context": "About how long an import still takes."
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, one {About # hour left} other {About # hours left}}",
+    "context": "About how long an import still takes."
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, one {About # minute left} other {About # minutes left}}",
+    "context": "About how long an import still takes."
+  },
+  "app.import_folders.loose": {
+    "message": "Files in no folder",
+    "context": "Stands for the files that lie directly in a chosen folder."
+  },
+  "app.import_folders.more": {
+    "message": "Not shown here: {count}",
+    "context": "Last line of a long list of files or folders. {count} is how many more there are."
+  },
+  "app.import_folders.no_extension": {
+    "message": "Without an extension",
+    "context": "Stands for the files whose name has no extension such as .jpg."
+  },
+  "app.import_folders.not_imported": {
+    "message": "Not Imported",
+    "context": "Heading over the files that could not be read or imported, each with the reason."
+  },
+  "app.import_folders.open": {
+    "message": "Import…",
+    "context": "Button (verb) in the sidebar of the Linux app. Opens the page that imports photos from folders."
+  },
+  "app.import_folders.planning": {
+    "message": "Looking through the folders…",
+    "context": "Status while the files are listed, before the first is checked or imported."
+  },
+  "app.import_folders.progress": {
+    "message": "{done} of {total} files",
+    "context": "How far a check or an import is."
+  },
+  "app.import_folders.rate": {
+    "message": "{size} per second",
+    "context": "How fast an import is. {size} is an amount of data, such as \"85 MB\"."
+  },
+  "app.import_folders.remove": {
+    "message": "Remove {name}",
+    "context": "Accessibility label and tooltip of the button that takes a folder or a pattern off the list of the import. {name} is the folder's path or the pattern. Nothing is deleted."
+  },
+  "app.import_folders.running.hint": {
+    "message": "You can go on looking through and flagging your photos meanwhile.",
+    "context": "Text on the import page while an import runs."
+  },
+  "app.import_folders.show_new": {
+    "message": "Show New Photos",
+    "context": "Button that adds the photos imported since to the list that is shown."
+  },
+  "app.import_folders.start": {
+    "message": "Import",
+    "context": "Button (verb) that starts the import."
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "The library's disk is full. This needs {needed}, and {available} is free. Make room, then continue.",
+    "context": "Why an import stopped or did not start. {needed} and {available} are amounts of data."
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "{path} is no longer there, so the import can't go on. Connect it again, then continue.",
+    "context": "Why an import stopped: a network drive or a disk was disconnected. {path} is the folder."
+  },
+  "app.import_folders.stopping": {
+    "message": "Stopping after the current file…",
+    "context": "Status after the user stopped an import."
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, one {# file, {size}} other {# files, {size}}}",
+    "context": "A number of files and their size, such as \"12 files, 48 MB\"."
+  },
+  "app.import_folders.title": {
+    "message": "Import Photos",
+    "context": "Title of the Linux app's page that imports photos from folders."
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "Faster. Goes by a file's size and date and doesn't read it again, so a change that kept both is missed.",
+    "context": "Explains the switch Skip Files Already Imported."
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "Skip Files Already Imported",
+    "context": "Title of a switch on the import page."
+  },
   "app.imports.empty.description": {
     "message": "Photos imported into Capsule appear here.",
     "context": "iOS Imports empty-state description."

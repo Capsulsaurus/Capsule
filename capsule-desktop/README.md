@@ -1,7 +1,7 @@
 # capsule-desktop
 
 The Linux app, on GTK 4 and libadwaita. It creates, opens and unlocks a library on this computer's
-disk, shows its photos in a grid and one at a time, marks which to keep, opens a video in the system's
+disk, imports folders into it, shows its photos in a grid and one at a time, marks which to keep, opens a video in the system's
 player, and links the library to a new account on a server. What it may do and why it exists is in
 [Clients](../capsule-docs/src/content/docs/design/clients.md#the-linux-app).
 
@@ -70,6 +70,20 @@ arrow, or `Ctrl+A`). A flag on a closed stack goes to all of its photos, and sta
 Filter, above the grid, leaves the photos with a flag, with stars or of a type, within the album,
 month or search that is shown. What was swept to the trash is brought back with
 `capsule trash restore`.
+
+## Import folders
+
+`Import…`, below the lists, asks for folders, on a mounted network share too, and imports them as
+`capsule import` does. Folders can become albums (`--folders-as-albums`), all that is new can get a flag
+(`--flag`), and files or folders can be left out by a pattern (`--exclude`). `Check First` is
+`--dry-run`: it shows what would be imported by type, by folder and by album, with a button beside each
+type and folder that leaves it out. It reads every file, so it can take as long as the import.
+
+Photos can be looked through and culled while an import runs. `Show New Photos` adds what came in to the
+list that is shown. A stopped import, and one whose source went away, can be continued: files that were
+imported before are not read again.
+
+## Videos, places and servers
 
 `O` opens the selected video from the grid too. The player gets a copy, so nothing it does reaches the
 original. On Btrfs, Fedora's default, the copy is there at once and takes no space. On ext4 a large

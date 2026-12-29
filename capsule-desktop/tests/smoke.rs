@@ -15,6 +15,7 @@ use capsule_desktop::link::{self, Account, Linker, Status};
 use capsule_desktop::pictures::Unreadable;
 use capsule_desktop::play;
 use capsule_e2e::Server;
+use capsule_i18n::Value;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -53,6 +54,10 @@ impl App {
         let field = &self.shown::<gtk4::SearchEntry>()[0];
         field.set_text(text);
         field.emit_by_name::<()>("activate", &[]);
+    }
+
+    fn pages(&self) -> adw::NavigationView {
+        self.shown::<adw::NavigationView>().remove(0)
     }
 
     /// The pictures on the window, by their size in pixels.
@@ -973,4 +978,220 @@ fn a_player_that_does_not_start_is_told_and_its_copy_goes() {
     assert!(!is_told());
     app.window.close();
     assert_eq!(copies_in(&path), 0);
+}
+
+/// A folder of `count` pictures, which take a moment each to import.
+fn pictures_in(folder: &Path, count: usize) {
+    std::fs::create_dir_all(folder).expect("a folder");
+    for at in 0..count {
+        // Each of another colour, because two files of one content are one photo.
+        let shade = |x: u32, y: u32| image::Rgb([(x % 251) as u8, (y % 241) as u8, at as u8]);
+        image::RgbImage::from_fn(2000, 1000, shade)
+            .save(folder.join(format!("{at:02}.png")))
+            .expect("a picture");
+    }
+}
+
+impl App {
+    fn import_say(&self, key: &str) -> String {
+        self.strings.get(&format!("app.import_folders.{key}"))
+    }
+
+    /// Whether a sentence of the report ends with this count.
+    fn reports(&self, key: &str) -> Option<usize> {
+        let key = format!("app.import_folders.count.{key}");
+        let before = self.strings.with(&key, &[("count", Value::Str(""))]);
+        let mut counts = self.texts().into_iter();
+        counts.find_map(|text| text.strip_prefix(&before)?.parse().ok())
+    }
+
+    /// Wait until the first files of the import that was just started are in the library.
+    fn wait_for_first_files(&self) {
+        self.wait_until("the first files", || {
+            self.texts().iter().any(|text| {
+                let done = text.split(' ').next().and_then(|n| n.parse::<u32>().ok());
+                text.contains("files") && done.is_some_and(|done| done > 0)
+            })
+        });
+    }
+}
+
+#[gtk4::test]
+fn photos_are_flagged_while_an_import_runs_which_is_stopped_and_continued() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let new = scratch.path().join("new");
+    pictures_in(&new, 24);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+
+    app.press(&app.import_say("open"));
+    app.wait_for(&app.import_say("description"));
+    assert!(!app.button(&app.import_say("start")).is_sensitive());
+    app.window.import([new]);
+    app.press(&app.import_say("start"));
+    app.wait_for_first_files();
+
+    // Back to the photos, which are culled as ever. What is new is not among them yet.
+    let stop = app.strings.get("app.import.run.cancel");
+    app.button(&stop);
+    app.pages().pop();
+    app.wait_for(&app.photos(2));
+    app.wait_for_flag(CullFlag::Neutral, 0);
+    app.key(Key::p);
+    app.wait_for_saved();
+    app.wait_for(&app.strings.position(1, 2));
+    app.press(&app.import_say("show_new"));
+    app.wait_until("more photos", || {
+        !app.texts().contains(&app.photos(2)) && app.signs("object-select-symbolic") <= 1
+    });
+
+    // The import still runs, and stops after a file.
+    app.press(&app.import_say("open"));
+    app.wait_until("the import's page", || app.texts().contains(&stop));
+    app.press(&stop);
+    app.wait_for(&app.strings.get("app.import.run.cancelled.title"));
+    app.wait_until("its report", || app.reports("imported").is_some());
+    let first = app.reports("imported").unwrap();
+    let rest = app.reports("not_reached").expect("some are left");
+    assert_eq!(first + rest, 24);
+
+    app.press(&app.strings.get("app.import.scan.continue"));
+    app.wait_until("the rest", || app.reports("imported") == Some(rest));
+    assert_eq!(app.reports("duplicates"), Some(first));
+    app.window.close();
+    assert_eq!(stored(&path, &["one"]), [(CullFlag::Pick, 0, false)]);
+}
+
+#[gtk4::test]
+fn an_import_whose_source_disappears_says_so_and_goes_on_when_it_is_back() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let (new, away) = (scratch.path().join("share"), scratch.path().join("away"));
+    pictures_in(&new, 10);
+    let app = App::open(&path);
+    app.window.import([new.clone()]);
+    app.wait_for(&app.import_say("description"));
+    app.press(&app.import_say("start"));
+    // Before all is read, which is ahead of the photo that is imported. The library's own tests take a
+    // source away at each step (`a_source_that_disappears_stops_the_run_and_the_next_goes_on`).
+    std::fs::rename(&new, &away).unwrap();
+    let gone = new.display().to_string();
+    let gone = [("path", Value::Str(&gone))];
+    let gone = app
+        .strings
+        .with("app.import_folders.stopped.source_gone", &gone);
+    app.wait_for(&gone);
+    let first = app.reports("imported").unwrap_or_default();
+    assert!(first < 10, "{first}");
+
+    std::fs::rename(&away, &new).unwrap();
+    app.press(&app.strings.get("app.import.scan.continue"));
+    app.wait_for(&app.strings.get("app.import.run.done.title"));
+    app.wait_until("the rest", || app.reports("imported") == Some(10 - first));
+    // A library without photos shows them as they come, and the rest when it is asked.
+    app.pages().pop();
+    app.wait_until("every photo", || {
+        let show_new = app.import_say("show_new");
+        let buttons = app.shown::<gtk4::Button>().into_iter();
+        let mut buttons = buttons.filter(|b| b.label().as_deref() == Some(&show_new));
+        if let Some(button) = buttons.next() {
+            button.emit_clicked();
+        }
+        app.texts().contains(&app.photos(10))
+    });
+}
+
+#[gtk4::test]
+fn a_check_shows_what_an_import_would_do_and_what_it_should_leave_out() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    std::fs::create_dir_all(new.join("Trip")).unwrap();
+    for name in ["loose.png", "Trip/a.png", "Trip/clip.mov"] {
+        write_photo(&new.join(name));
+    }
+    let app = App::open(&path);
+    app.window.import([new]);
+    app.wait_for(&app.import_say("description"));
+    let switches = app.shown::<adw::SwitchRow>();
+    switches[0].set_active(true);
+    let flags = &app.shown::<adw::ComboRow>()[0];
+    {
+        use adw::prelude::ComboRowExt as _;
+        flags.set_selected(1);
+    }
+    app.press(&app.import_say("check.action"));
+    app.wait_for(&app.import_say("by_type"));
+    let album = app.strings.with(
+        "app.import_folders.album.new",
+        &[("name", Value::Str("Trip"))],
+    );
+    app.wait_for(&album);
+
+    // The videos are left out by a button beside them, and what was found is of another choice.
+    let rows = app.shown::<adw::ActionRow>().into_iter();
+    let mut rows = rows.filter(|row| {
+        use adw::prelude::PreferencesRowExt as _;
+        row.title() == "mov"
+    });
+    fn button_in(widget: &gtk4::Widget) -> Option<gtk4::Button> {
+        let parts = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        parts.into_iter().find_map(|part| {
+            let button = part.clone().downcast().ok();
+            button.or_else(|| button_in(&part))
+        })
+    }
+    let row = rows.next().expect("the videos");
+    button_in(row.upcast_ref())
+        .expect("a button")
+        .emit_clicked();
+    app.wait_for(&app.import_say("check.stale"));
+
+    // A pattern that is none is told, and starts nothing.
+    app.type_in(&app.import_say("exclude.field"), "a[");
+    app.press(&app.import_say("start"));
+    app.wait_until("why not", || {
+        let bad = app.import_say("exclude.bad");
+        let bad = bad.split('{').next().unwrap_or_default().to_owned();
+        app.texts().iter().any(|text| text.starts_with(&bad))
+    });
+    app.type_in(&app.import_say("exclude.field"), "loose.*");
+    app.press(&app.import_say("start"));
+    app.wait_for(&app.strings.get("app.import.run.done.title"));
+    app.wait_until("its report", || app.reports("imported") == Some(1));
+    assert_eq!(app.reports("excluded"), Some(2));
+    app.window.close();
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let held = change(&opened, |ws| {
+        let id = ws.asset_ids()[0];
+        let albums = ws.photo_albums(&id);
+        let album = albums.first().and_then(|id| ws.album_name(id));
+        (ws.cull_flag(&id), album.map(str::to_owned))
+    });
+    assert_eq!(held, (CullFlag::Pick, Some("Trip".to_owned())));
+}
+
+#[gtk4::test]
+fn a_window_that_is_closed_during_an_import_finishes_its_file() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    pictures_in(&new, 30);
+    let app = App::open(&path);
+    app.window.import([new]);
+    app.wait_for(&app.import_say("description"));
+    app.press(&app.import_say("start"));
+    app.wait_for_first_files();
+    app.window.close();
+    assert!(!app.window.is_visible());
+    app.wait_until("the library is free", || {
+        library::enter(&path, Step::Unlock, PASSPHRASE).is_ok()
+    });
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let held = change(&opened, |ws| ws.asset_ids().len());
+    assert!((1..30).contains(&held), "{held}");
 }

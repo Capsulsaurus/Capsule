@@ -24,6 +24,7 @@ use gtk4::{gio, glib};
 use jiff::civil::Date;
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{Window, notice, show_notice};
@@ -43,10 +44,12 @@ mod viewer;
 
 use bar::{Bar, Shown};
 use filters::Filters;
+pub(super) use filters::{choice, name_parts};
 use photos::PhotoCount;
 use player::Playing;
 use shortcuts::Press;
 use tile::Tile;
+pub(super) use viewer::name;
 use viewer::{Ask, Viewer};
 
 /// The pages of what the grid shows.
@@ -99,6 +102,9 @@ pub(super) struct Gallery {
     is_begun: Cell<bool>,
     /// A decision was not saved in full, and none was given since that was told.
     is_lost: Cell<bool>,
+
+    /// Counts the times that photos went to the trash.
+    sweeps: Cell<u64>,
 
     lists: gtk4::ListBox,
     /// What each row of `lists` shows.
@@ -210,6 +216,7 @@ impl Gallery {
             held: Cell::default(),
             is_begun: Cell::default(),
             is_lost: Cell::default(),
+            sweeps: Cell::default(),
             lists,
             rows: RefCell::default(),
             search,
@@ -1208,7 +1215,7 @@ impl Gallery {
                 browser.pass_mut().revert_unsaved();
                 is_lost
             }
-            // The app imports nothing yet.
+            // For the import's page.
             Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. } => {
                 return;
             }
@@ -1225,13 +1232,59 @@ impl Gallery {
         if ids.is_empty() {
             return;
         }
+        self.sweeps.set(self.sweeps.get() + 1);
         self.browser.borrow_mut().remove(ids);
+        self.draw_again(true);
+        if let Some(window) = self.window.upgrade() {
+            window.tell(&self.strings.swept(ids.len()));
+        }
+    }
+
+    /// Whether the library has no photo to show.
+    pub(super) fn is_library_empty(&self) -> bool {
+        self.browser.borrow().shelves().is_empty()
+    }
+
+    /// Read what the library has now, and show it in the list that is shown. With `focus` the keys go
+    /// to the current photo.
+    pub(super) fn read_again(self: &Rc<Self>, focus: bool) {
+        let Some(session) = self.session.upgrade() else {
+            return;
+        };
+        let sweeps = self.sweeps.get();
+        let (answer, shelves) = oneshot::channel();
+        // An ended session answers nobody, which is read below.
+        let _ = session.run(move |ws| {
+            let _ = answer.send(Shelves::read(ws));
+        });
+        // Not across the wait: the window's handle is the last one when the library is closed.
+        drop(session);
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            async move {
+                let Ok(shelves) = shelves.await else {
+                    return;
+                };
+                if gallery.sweeps.get() != sweeps {
+                    // It may have photos that went to the trash since.
+                    gallery.read_again(focus);
+                    return;
+                }
+                gallery.browser.borrow_mut().take_in(shelves);
+                gallery.draw_again(focus);
+            }
+        ));
+    }
+
+    /// Draw the lists and the one that is shown, which have other photos now.
+    fn draw_again(self: &Rc<Self>, focus: bool) {
         self.draw_rows();
         // By what it shows, because a month that is empty now has no row.
         if let Some(row) = self.row_shown() {
             self.select_row(row);
         }
-        self.show_list(true);
+        self.show_list(focus);
         let is_one = self.viewer.borrow().is_some();
         let is_empty = self.browser.borrow().is_empty();
         let Some(window) = self.window.upgrade() else {
@@ -1242,7 +1295,6 @@ impl Gallery {
         } else if is_one {
             self.arrived();
         }
-        window.tell(&self.strings.swept(ids.len()));
     }
 
     // ── Its picture ────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,251 @@
+//! What is asked for as patterns, the dry run beside an open library, and the guess of the time left.
+
+use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
+
+use capsule_library::import::SourceGone;
+use tempfile::TempDir;
+
+use super::*;
+use crate::library::{self, Step};
+
+/// A library that is open, and a folder `new` beside it with a photo and a video of a trip.
+struct Scene {
+    scratch: TempDir,
+    session: Arc<Session>,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let scratch = TempDir::new().unwrap();
+        for (name, size) in [("loose.jpg", 10), ("Trip/a.jpg", 20), ("Trip/clip.mov", 30)] {
+            let path = scratch.path().join("new").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut photo = b"\xFF\xD8\xFF".to_vec();
+            photo.extend(name.bytes().cycle().take(size - 3));
+            std::fs::write(path, photo).unwrap();
+        }
+        let path = scratch.path().join("Library");
+        let opened = library::enter(&path, Step::Create, "correct horse").unwrap();
+        Self {
+            session: Arc::new(opened.session),
+            scratch,
+        }
+    }
+
+    fn new_files(&self) -> std::path::PathBuf {
+        self.scratch.path().join("new")
+    }
+
+    fn request(&self) -> Request {
+        Request {
+            sources: vec![self.new_files()],
+            ..Request::default()
+        }
+    }
+
+    fn check(&self, request: Request, known: KnownSources, stop: &CancellationToken) -> Heard {
+        let (tell, told) = channel();
+        let tell = move |event| tell.send(event).unwrap();
+        check(&self.session, request, known, stop.clone(), tell).unwrap();
+        Heard(told)
+    }
+
+    /// What a check of `request` finds, waited for.
+    fn checked(&self, request: Request, known: KnownSources) -> Checked {
+        let heard = self.check(request, known, &CancellationToken::new());
+        *heard.end().unwrap().expect("nobody stopped it")
+    }
+}
+
+struct Heard(Receiver<Told>);
+
+impl Heard {
+    fn end(&self) -> Result<Option<Box<Checked>>, ImportFailure> {
+        loop {
+            if let Told::Done(end) = self.0.recv().unwrap() {
+                return end;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_check_says_what_an_import_would_do_and_writes_nothing() {
+    let scene = Scene::new();
+    let request = Request {
+        folders_as_albums: true,
+        flag: CullFlag::Pick,
+        ..scene.request()
+    };
+    let report = scene.checked(request, KnownSources::default()).report;
+    assert_eq!((report.would_import, report.planned_bytes), (3, 60));
+    assert_eq!(report.flag, CullFlag::Pick);
+    let folders = report.folder_albums.unwrap().folders;
+    let folders: Vec<_> = folders
+        .iter()
+        .map(|line| (line.album.as_str(), line.files, line.new))
+        .collect();
+    assert_eq!(folders, [("Trip", 2, true), ("Imports", 1, false)]);
+    let (answer, held) = channel();
+    let look = move |ws: &mut Workspace| answer.send((ws.asset_ids().len(), ws.albums().len()));
+    scene.session.run(move |ws| look(ws).unwrap()).unwrap();
+    assert_eq!(held.recv().unwrap(), (0, 1));
+}
+
+/// Every type and every folder that a check lists can be left out by the pattern it gives.
+#[test]
+fn what_a_check_lists_can_be_left_out() {
+    let scene = Scene::new();
+    let all = scene.checked(scene.request(), KnownSources::default());
+    let trip = scene.new_files().join("Trip").display().to_string();
+    assert!(all.report.by_folder.iter().any(|tally| tally.name == trip));
+    let movies = all.report.by_extension.iter().find(|t| t.name == "mov");
+    for (pattern, left) in [
+        (pattern_of_type(&movies.unwrap().name), 2),
+        (pattern_of_folder(&trip), 1),
+    ] {
+        let mut request = scene.request();
+        request.leave_out(pattern.unwrap()).unwrap();
+        let known = all.known.clone();
+        assert_eq!(scene.checked(request, known).report.would_import, left);
+    }
+}
+
+#[test]
+fn a_pattern_of_a_name_means_that_name_alone() {
+    let folder = TempDir::new().unwrap();
+    let odd = "100% [raw]{a,b} *?\\";
+    let path = folder.path().join(odd);
+    for name in [odd, "other"] {
+        std::fs::create_dir(folder.path().join(name)).unwrap();
+        std::fs::write(folder.path().join(name).join("a.jpg"), name).unwrap();
+    }
+    let mut request = Request {
+        sources: vec![folder.path().to_owned()],
+        ..Request::default()
+    };
+    let pattern = pattern_of_folder(&path.display().to_string()).unwrap();
+    request.leave_out(pattern.clone()).unwrap();
+    request.leave_out(pattern).unwrap();
+    assert_eq!(request.left_out.len(), 1);
+    let import = request.to_import().unwrap();
+    let (scan, _) = scan_paths_with_records(&import.sources, &import.exclusions).unwrap();
+    let left: Vec<_> = scan.candidates.iter().collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(format!("{left:?}").contains("other"));
+
+    assert_eq!(pattern_of_type(""), None);
+    assert_eq!(pattern_of_folder("/a/\u{FFFD}"), None);
+    assert!(request.leave_out("a[".to_owned()).is_err());
+    assert_eq!(request.left_out.len(), 1);
+}
+
+#[test]
+fn a_check_can_be_stopped_and_outlives_no_library() {
+    let scene = Scene::new();
+    let stop = CancellationToken::new();
+    stop.cancel();
+    let heard = scene.check(scene.request(), KnownSources::default(), &stop);
+    assert!(heard.end().unwrap().is_none());
+
+    // It holds no library open: this returns, and what was asked is told nobody or in full.
+    let heard = scene.check(
+        scene.request(),
+        KnownSources::default(),
+        &CancellationToken::new(),
+    );
+    let Scene { session, scratch } = scene;
+    drop(session);
+    while heard.0.recv().is_ok() {}
+    let path = scratch.path().join("Library");
+    library::enter(&path, Step::Unlock, "correct horse").unwrap();
+}
+
+#[test]
+fn a_check_of_a_folder_that_is_gone_says_which() {
+    let scene = Scene::new();
+    let mut request = scene.request();
+    let gone = scene.scratch.path().join("unplugged");
+    request.sources.push(gone.clone());
+    let heard = scene.check(request, KnownSources::default(), &CancellationToken::new());
+    let Err(failure) = heard.end() else {
+        panic!("a check of nothing");
+    };
+    assert!(matches!(failure, ImportFailure::SourceGone(SourceGone(path)) if path == gone));
+}
+
+// ── How far an import is ─────────────────────────────────────────────────────
+
+/// A time to count from. Which one it is makes no difference.
+fn some_time() -> Instant {
+    Instant::now()
+}
+
+fn started(files: u64, bytes: u64) -> ImportProgressEvent {
+    ImportProgressEvent::ImportStarted {
+        total_candidates: files,
+        total_files: files,
+        total_bytes: bytes,
+    }
+}
+
+fn done(bytes: u64, outcome: ImportOutcome) -> ImportProgressEvent {
+    ImportProgressEvent::CandidateCompleted {
+        index: 0,
+        bytes,
+        outcomes: vec![(Path::new("a").to_owned(), outcome)],
+    }
+}
+
+#[test]
+fn the_time_left_goes_by_the_bytes_of_the_last_minute() {
+    let start = some_time();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut progress = Progress::default();
+    assert_eq!((progress.share(), progress.left(start)), (0.0, None));
+    progress.hear(&started(200, 20_000), start);
+    for second in 1..=4 {
+        progress.hear(&done(100, ImportOutcome::Excluded), at(second));
+    }
+    assert_eq!(progress.rate(at(4)), None, "too early to tell");
+    progress.hear(&done(100, ImportOutcome::Excluded), at(5));
+    assert_eq!(progress.rate(at(5)), Some(100));
+    assert_eq!(progress.left(at(5)), Some(Duration::from_secs(195)));
+    assert_eq!((progress.files, progress.share()), (5, 0.025));
+
+    // A disk that got slower is seen within the minute, and one that hangs too.
+    for second in 6..=100 {
+        progress.hear(&done(10, ImportOutcome::Excluded), at(second));
+    }
+    assert_eq!(progress.rate(at(100)), Some(10));
+    assert!(progress.rate(at(400)).unwrap() < 10);
+}
+
+#[test]
+fn what_failed_is_counted_apart_from_what_was_imported() {
+    let now = some_time();
+    let mut progress = Progress::default();
+    progress.hear(&started(3, 3), now);
+    let imported = ImportOutcome::Imported {
+        asset_id: Uuid::nil(),
+        derivatives: capsule_library::lifecycle::DerivativeStatus::DeferredNoCodec,
+        deferred_formats: 0,
+        preview_to_make: false,
+        left_out: Vec::new(),
+    };
+    for outcome in [
+        imported,
+        ImportOutcome::ChangedSincePlan,
+        ImportOutcome::DuplicateSkipped {
+            existing_uuid: String::new(),
+        },
+    ] {
+        progress.hear(&done(1, outcome), now);
+    }
+    assert_eq!(
+        (progress.files, progress.imported, progress.failed),
+        (3, 1, 1)
+    );
+    assert_eq!(progress.share(), 1.0);
+}

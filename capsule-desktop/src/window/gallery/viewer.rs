@@ -348,7 +348,7 @@ fn middle(side: &gtk4::Adjustment) -> f64 {
 }
 
 /// Give `widget` the name that a screen reader says.
-pub(super) fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
+pub(in crate::window) fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
     widget.update_property(&[gtk4::accessible::Property::Label(label)]);
 }
 

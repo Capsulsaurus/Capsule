@@ -342,3 +342,25 @@ fn an_undo_finds_its_photo_in_the_list_of_all_when_this_one_has_it_not() {
     assert_eq!(browser.current().unwrap().id, Uuid::from_u128(6));
     assert_eq!(browser.undo(), None);
 }
+
+/// What an import adds is in its place, and the user stays where they are with what they decided.
+#[test]
+fn photos_that_were_imported_join_the_list_around_the_current_one() {
+    let every = photos(6, 1);
+    let shelves = |photos: &[Photo]| {
+        let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
+        Shelves::new(photos.to_vec(), &ids, [])
+    };
+    let mut browser = Browser::new(shelves(&every[2..5]));
+    assert!(browser.go_to(1));
+    let verdict = browser.give(&[0], Give::Flag(CullFlag::Pick));
+    assert!(verdict.is_some());
+    assert!(browser.go_to(1));
+    browser.take_in(shelves(&every));
+    assert_eq!((browser.len(), browser.at()), (6, 3));
+    assert_eq!(browser.current().map(|photo| photo.id), Some(every[3].id));
+    // Read before the flag was written, so the pass knows better.
+    let flag = browser.pass().grade_of(every[2].id).map(|grade| grade.flag);
+    assert_eq!(flag, Some(CullFlag::Pick));
+    assert_eq!(browser.undo().map(|undo| undo.at), Some(every[2].id));
+}

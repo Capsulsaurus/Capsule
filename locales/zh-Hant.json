@@ -2974,6 +2974,286 @@
     "origin": "machine",
     "source": "df0fe9e00d354b01"
   },
+  "app.import_folders.album.held": {
+    "message": "相簿：{name}",
+    "origin": "machine",
+    "source": "be3b3d6a0480e1ab"
+  },
+  "app.import_folders.album.new": {
+    "message": "新相簿：{name}",
+    "origin": "machine",
+    "source": "ac08fff6613e8164"
+  },
+  "app.import_folders.albums.description": {
+    "message": "所選檔案夾中第一層的每個檔案夾，其照片會放入同名相簿。其他照片放入你常用的相簿。",
+    "origin": "machine",
+    "source": "72295d50850dbebc"
+  },
+  "app.import_folders.albums.title": {
+    "message": "將檔案夾轉為相簿",
+    "origin": "machine",
+    "source": "fd6c340a5b1daa4e"
+  },
+  "app.import_folders.by_album": {
+    "message": "依相簿",
+    "origin": "machine",
+    "source": "5697c832603c36c2"
+  },
+  "app.import_folders.by_folder": {
+    "message": "依檔案夾",
+    "origin": "machine",
+    "source": "0d6659258c3e9990"
+  },
+  "app.import_folders.by_type": {
+    "message": "依類型",
+    "origin": "machine",
+    "source": "26901eeda3b27dae"
+  },
+  "app.import_folders.changed": {
+    "message": "讀取時檔案發生了更改。請在沒有程式寫入時重新匯入。",
+    "origin": "machine",
+    "source": "6de93b9766e88243"
+  },
+  "app.import_folders.check.action": {
+    "message": "先檢查",
+    "origin": "machine",
+    "source": "2fad034636766b18"
+  },
+  "app.import_folders.check.description": {
+    "message": "檢查會顯示將匯入的內容，不會更改任何內容。它會讀取每個檔案，可能與拷貝所需的時間一樣長。",
+    "origin": "machine",
+    "source": "b6d5cf9fc4759ba6"
+  },
+  "app.import_folders.check.result": {
+    "message": "將匯入：{files}",
+    "origin": "machine",
+    "source": "f5fa55e83b40e5d4"
+  },
+  "app.import_folders.check.running": {
+    "message": "正在檢查檔案…",
+    "origin": "machine",
+    "source": "2504021803bdc3b4"
+  },
+  "app.import_folders.check.stale": {
+    "message": "檢查後你更改了選擇。請重新檢查以查看將匯入的內容。",
+    "origin": "machine",
+    "source": "4e30910d56e645c8"
+  },
+  "app.import_folders.check.stop": {
+    "message": "停止檢查",
+    "origin": "machine",
+    "source": "8e8e3b145b381188"
+  },
+  "app.import_folders.count.damaged": {
+    "message": "已匯入，但無法讀取影像：{count}",
+    "origin": "machine",
+    "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "圖庫中已有或檔案夾中重複：{count}",
+    "origin": "machine",
+    "source": "1e78f15a36f6f3d9"
+  },
+  "app.import_folders.count.excluded": {
+    "message": "依你的要求排除：{count}",
+    "origin": "machine",
+    "source": "6ddae29efc3c9a83"
+  },
+  "app.import_folders.count.failed": {
+    "message": "無法讀取或匯入：{count}",
+    "origin": "machine",
+    "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.imported": {
+    "message": "已匯入：{count}",
+    "origin": "machine",
+    "source": "bc8da4f707489ba4"
+  },
+  "app.import_folders.count.links": {
+    "message": "指向檔案夾的連結（未跟隨）：{count}",
+    "origin": "machine",
+    "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "Capsule 尚無法顯示的格式：{count}",
+    "origin": "machine",
+    "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "停止前未處理：{count}",
+    "origin": "machine",
+    "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.undated": {
+    "message": "沒有日期，將使用匯入時間：{count}",
+    "origin": "machine",
+    "source": "395c8ff756d12728"
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "沒有對應照片的後設資料檔案：{count}",
+    "origin": "machine",
+    "source": "6530aa5b95927368"
+  },
+  "app.import_folders.description": {
+    "message": "Capsule 會將照片拷貝到圖庫。所選檔案夾中的內容不會被更改或刪除。",
+    "origin": "machine",
+    "source": "8f166184d3922a21"
+  },
+  "app.import_folders.exclude.action": {
+    "message": "排除",
+    "origin": "machine",
+    "source": "e60d6ae911d8a543"
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "無法使用此比對模式：{detail}",
+    "origin": "machine",
+    "source": "7efd01445a69e80d"
+  },
+  "app.import_folders.exclude.field": {
+    "message": "排除，例如 *.mov 或 Thumbnails",
+    "origin": "machine",
+    "source": "70e70f758bbf603e"
+  },
+  "app.import_folders.exclude.name": {
+    "message": "排除 {name}",
+    "origin": "machine",
+    "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.failed.folder": {
+    "message": "有一個檔案夾無法轉為相簿。請重新命名或將其排除。{detail}",
+    "origin": "machine",
+    "source": "26dd936ba60edf29"
+  },
+  "app.import_folders.failed.other": {
+    "message": "無法匯入檔案：{detail}",
+    "origin": "machine",
+    "source": "ced051bf8b187b49"
+  },
+  "app.import_folders.flag": {
+    "message": "新照片的旗標",
+    "origin": "machine",
+    "source": "63ad32c7faad9277"
+  },
+  "app.import_folders.folders.add": {
+    "message": "加入檔案夾…",
+    "origin": "machine",
+    "source": "c130be3ef3f9e630"
+  },
+  "app.import_folders.folders.choose": {
+    "message": "選擇要匯入的檔案夾",
+    "origin": "machine",
+    "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, other {大約還剩 # 天}}",
+    "origin": "machine",
+    "source": "e6cc0c4006818ec2"
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, other {大約還剩 # 小時}}",
+    "origin": "machine",
+    "source": "bc8aae3ddacd229c"
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, other {大約還剩 # 分鐘}}",
+    "origin": "machine",
+    "source": "c15798b0ce506564"
+  },
+  "app.import_folders.loose": {
+    "message": "不在檔案夾中的檔案",
+    "origin": "machine",
+    "source": "7457bfb5d4e3bf8b"
+  },
+  "app.import_folders.more": {
+    "message": "此處未顯示：{count}",
+    "origin": "machine",
+    "source": "67a24cde1d49f152"
+  },
+  "app.import_folders.no_extension": {
+    "message": "無副檔名",
+    "origin": "machine",
+    "source": "9923b3eb1fa12e6f"
+  },
+  "app.import_folders.not_imported": {
+    "message": "未匯入",
+    "origin": "machine",
+    "source": "dbec198778529401"
+  },
+  "app.import_folders.open": {
+    "message": "匯入…",
+    "origin": "machine",
+    "source": "ea94509e38cf6d64"
+  },
+  "app.import_folders.planning": {
+    "message": "正在瀏覽檔案夾…",
+    "origin": "machine",
+    "source": "71f5d7641606e75a"
+  },
+  "app.import_folders.progress": {
+    "message": "{done}/{total} 個檔案",
+    "origin": "machine",
+    "source": "305d3a3d0c791bc8"
+  },
+  "app.import_folders.rate": {
+    "message": "每秒 {size}",
+    "origin": "machine",
+    "source": "2961e25de0a8ae7c"
+  },
+  "app.import_folders.remove": {
+    "message": "移除 {name}",
+    "origin": "machine",
+    "source": "e6a3c4a1250a6ad3"
+  },
+  "app.import_folders.running.hint": {
+    "message": "在此期間，你可以繼續瀏覽照片並加上旗標。",
+    "origin": "machine",
+    "source": "85d7ddea00ff8b35"
+  },
+  "app.import_folders.show_new": {
+    "message": "顯示新照片",
+    "origin": "machine",
+    "source": "02a6becf52d781af"
+  },
+  "app.import_folders.start": {
+    "message": "匯入",
+    "origin": "machine",
+    "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "圖庫所在磁碟已滿。需要 {needed}，可用 {available}。請騰出空間，然後繼續。",
+    "origin": "machine",
+    "source": "164f70bd89b7f00b"
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "{path} 已不存在，匯入無法繼續。請重新連接，然後繼續。",
+    "origin": "machine",
+    "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopping": {
+    "message": "將在目前檔案後停止…",
+    "origin": "machine",
+    "source": "44e1ae3e7bc68d17"
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, other {# 個檔案，{size}}}",
+    "origin": "machine",
+    "source": "b2898102b1b64dbb"
+  },
+  "app.import_folders.title": {
+    "message": "匯入照片",
+    "origin": "machine",
+    "source": "d430e24a6cdf8153"
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "速度較快。依檔案大小和日期判斷，不會重新讀取，因此會漏掉兩者都未改變的修改。",
+    "origin": "machine",
+    "source": "a5203b3692da40f7"
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "略過已匯入的檔案",
+    "origin": "machine",
+    "source": "a0f8fcd4d60a2b7a"
+  },
   "app.imports.empty.description": {
     "message": "匯入 Capsule 的照片會顯示在這裡。",
     "origin": "machine",

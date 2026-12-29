@@ -2974,6 +2974,286 @@
     "origin": "machine",
     "source": "df0fe9e00d354b01"
   },
+  "app.import_folders.album.held": {
+    "message": "앨범: {name}",
+    "origin": "machine",
+    "source": "be3b3d6a0480e1ab"
+  },
+  "app.import_folders.album.new": {
+    "message": "새 앨범: {name}",
+    "origin": "machine",
+    "source": "ac08fff6613e8164"
+  },
+  "app.import_folders.albums.description": {
+    "message": "선택한 폴더 바로 안에 있는 각 폴더의 사진은 그 이름의 앨범에 들어갑니다. 다른 사진은 평소 앨범에 들어갑니다.",
+    "origin": "machine",
+    "source": "72295d50850dbebc"
+  },
+  "app.import_folders.albums.title": {
+    "message": "폴더를 앨범으로 만들기",
+    "origin": "machine",
+    "source": "fd6c340a5b1daa4e"
+  },
+  "app.import_folders.by_album": {
+    "message": "앨범별",
+    "origin": "machine",
+    "source": "5697c832603c36c2"
+  },
+  "app.import_folders.by_folder": {
+    "message": "폴더별",
+    "origin": "machine",
+    "source": "0d6659258c3e9990"
+  },
+  "app.import_folders.by_type": {
+    "message": "유형별",
+    "origin": "machine",
+    "source": "26901eeda3b27dae"
+  },
+  "app.import_folders.changed": {
+    "message": "읽는 동안 변경되었습니다. 쓰기가 끝난 후 다시 가져오세요.",
+    "origin": "machine",
+    "source": "6de93b9766e88243"
+  },
+  "app.import_folders.check.action": {
+    "message": "먼저 확인",
+    "origin": "machine",
+    "source": "2fad034636766b18"
+  },
+  "app.import_folders.check.description": {
+    "message": "확인은 무엇을 가져올지 보여 주며 아무것도 변경하지 않습니다. 모든 파일을 읽으므로 복사만큼 오래 걸릴 수 있습니다.",
+    "origin": "machine",
+    "source": "b6d5cf9fc4759ba6"
+  },
+  "app.import_folders.check.result": {
+    "message": "가져올 항목: {files}",
+    "origin": "machine",
+    "source": "f5fa55e83b40e5d4"
+  },
+  "app.import_folders.check.running": {
+    "message": "파일 확인 중…",
+    "origin": "machine",
+    "source": "2504021803bdc3b4"
+  },
+  "app.import_folders.check.stale": {
+    "message": "이 확인 후에 선택을 변경했습니다. 무엇을 가져올지 보려면 다시 확인하세요.",
+    "origin": "machine",
+    "source": "4e30910d56e645c8"
+  },
+  "app.import_folders.check.stop": {
+    "message": "확인 중단",
+    "origin": "machine",
+    "source": "8e8e3b145b381188"
+  },
+  "app.import_folders.count.damaged": {
+    "message": "가져왔지만 이미지를 읽을 수 없음: {count}",
+    "origin": "machine",
+    "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "이미 보관함에 있거나 폴더에 중복됨: {count}",
+    "origin": "machine",
+    "source": "1e78f15a36f6f3d9"
+  },
+  "app.import_folders.count.excluded": {
+    "message": "요청에 따라 제외됨: {count}",
+    "origin": "machine",
+    "source": "6ddae29efc3c9a83"
+  },
+  "app.import_folders.count.failed": {
+    "message": "읽거나 가져올 수 없음: {count}",
+    "origin": "machine",
+    "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.imported": {
+    "message": "가져옴: {count}",
+    "origin": "machine",
+    "source": "bc8da4f707489ba4"
+  },
+  "app.import_folders.count.links": {
+    "message": "폴더 링크(따라가지 않음): {count}",
+    "origin": "machine",
+    "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "Capsule이 아직 표시할 수 없는 형식: {count}",
+    "origin": "machine",
+    "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "중단 전에 처리하지 못함: {count}",
+    "origin": "machine",
+    "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.undated": {
+    "message": "날짜가 없어 가져온 시간이 지정될 항목: {count}",
+    "origin": "machine",
+    "source": "395c8ff756d12728"
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "사진이 없는 메타데이터 파일: {count}",
+    "origin": "machine",
+    "source": "6530aa5b95927368"
+  },
+  "app.import_folders.description": {
+    "message": "Capsule은 사진을 보관함에 복사합니다. 선택한 폴더의 내용은 변경되거나 삭제되지 않습니다.",
+    "origin": "machine",
+    "source": "8f166184d3922a21"
+  },
+  "app.import_folders.exclude.action": {
+    "message": "제외",
+    "origin": "machine",
+    "source": "e60d6ae911d8a543"
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "이 패턴은 사용할 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "7efd01445a69e80d"
+  },
+  "app.import_folders.exclude.field": {
+    "message": "제외할 항목(예: *.mov 또는 Thumbnails)",
+    "origin": "machine",
+    "source": "70e70f758bbf603e"
+  },
+  "app.import_folders.exclude.name": {
+    "message": "{name} 제외",
+    "origin": "machine",
+    "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.failed.folder": {
+    "message": "앨범으로 만들 수 없는 폴더가 있습니다. 이름을 바꾸거나 제외하세요. {detail}",
+    "origin": "machine",
+    "source": "26dd936ba60edf29"
+  },
+  "app.import_folders.failed.other": {
+    "message": "파일을 가져올 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "ced051bf8b187b49"
+  },
+  "app.import_folders.flag": {
+    "message": "새 사진의 깃발",
+    "origin": "machine",
+    "source": "63ad32c7faad9277"
+  },
+  "app.import_folders.folders.add": {
+    "message": "폴더 추가…",
+    "origin": "machine",
+    "source": "c130be3ef3f9e630"
+  },
+  "app.import_folders.folders.choose": {
+    "message": "가져올 폴더 선택",
+    "origin": "machine",
+    "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, other {약 #일 남음}}",
+    "origin": "machine",
+    "source": "e6cc0c4006818ec2"
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, other {약 #시간 남음}}",
+    "origin": "machine",
+    "source": "bc8aae3ddacd229c"
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, other {약 #분 남음}}",
+    "origin": "machine",
+    "source": "c15798b0ce506564"
+  },
+  "app.import_folders.loose": {
+    "message": "폴더에 없는 파일",
+    "origin": "machine",
+    "source": "7457bfb5d4e3bf8b"
+  },
+  "app.import_folders.more": {
+    "message": "여기에 표시되지 않음: {count}",
+    "origin": "machine",
+    "source": "67a24cde1d49f152"
+  },
+  "app.import_folders.no_extension": {
+    "message": "확장자 없음",
+    "origin": "machine",
+    "source": "9923b3eb1fa12e6f"
+  },
+  "app.import_folders.not_imported": {
+    "message": "가져오지 못한 항목",
+    "origin": "machine",
+    "source": "dbec198778529401"
+  },
+  "app.import_folders.open": {
+    "message": "가져오기…",
+    "origin": "machine",
+    "source": "ea94509e38cf6d64"
+  },
+  "app.import_folders.planning": {
+    "message": "폴더를 살펴보는 중…",
+    "origin": "machine",
+    "source": "71f5d7641606e75a"
+  },
+  "app.import_folders.progress": {
+    "message": "파일 {total}개 중 {done}개",
+    "origin": "machine",
+    "source": "305d3a3d0c791bc8"
+  },
+  "app.import_folders.rate": {
+    "message": "초당 {size}",
+    "origin": "machine",
+    "source": "2961e25de0a8ae7c"
+  },
+  "app.import_folders.remove": {
+    "message": "{name} 제거",
+    "origin": "machine",
+    "source": "e6a3c4a1250a6ad3"
+  },
+  "app.import_folders.running.hint": {
+    "message": "그동안 사진을 계속 살펴보고 깃발을 지정할 수 있습니다.",
+    "origin": "machine",
+    "source": "85d7ddea00ff8b35"
+  },
+  "app.import_folders.show_new": {
+    "message": "새 사진 보기",
+    "origin": "machine",
+    "source": "02a6becf52d781af"
+  },
+  "app.import_folders.start": {
+    "message": "가져오기",
+    "origin": "machine",
+    "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "보관함의 디스크가 가득 찼습니다. {needed}이(가) 필요하고 {available}이(가) 남아 있습니다. 공간을 확보한 후 계속하세요.",
+    "origin": "machine",
+    "source": "164f70bd89b7f00b"
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "{path}이(가) 더 이상 없어 가져오기를 계속할 수 없습니다. 다시 연결한 후 계속하세요.",
+    "origin": "machine",
+    "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopping": {
+    "message": "현재 파일 이후에 중단합니다…",
+    "origin": "machine",
+    "source": "44e1ae3e7bc68d17"
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, other {파일 #개, {size}}}",
+    "origin": "machine",
+    "source": "b2898102b1b64dbb"
+  },
+  "app.import_folders.title": {
+    "message": "사진 가져오기",
+    "origin": "machine",
+    "source": "d430e24a6cdf8153"
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "더 빠릅니다. 파일의 크기와 날짜로 판단하고 다시 읽지 않으므로, 둘 다 그대로인 변경은 놓칩니다.",
+    "origin": "machine",
+    "source": "a5203b3692da40f7"
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "이미 가져온 파일 건너뛰기",
+    "origin": "machine",
+    "source": "a0f8fcd4d60a2b7a"
+  },
   "app.imports.empty.description": {
     "message": "Capsule로 가져온 사진이 여기에 표시됩니다.",
     "origin": "machine",

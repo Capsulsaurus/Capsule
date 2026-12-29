@@ -468,6 +468,13 @@ impl Browser {
         (self.choice, self.filter) = (choice, filter);
     }
 
+    /// The library was read again, after an import. The list, the current photo and what was decided
+    /// stay, and what is new is in its place in the list.
+    pub fn take_in(&mut self, shelves: Shelves) {
+        self.shelves = shelves;
+        self.choose(self.choice.clone(), self.filter);
+    }
+
     /// How many places the list has.
     #[must_use]
     pub fn len(&self) -> usize {

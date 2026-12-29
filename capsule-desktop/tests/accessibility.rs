@@ -223,6 +223,7 @@ fn controls(widget: &gtk4::Widget) -> Vec<String> {
         let description = related(widget, AccessibleRelation::DescribedBy)
             .or_else(|| text(widget, AccessibleProperty::Description));
         let states = [
+            (AccessibleState::Checked, "checked"),
             (AccessibleState::Disabled, "disabled"),
             (AccessibleState::Expanded, "expanded"),
             (AccessibleState::Pressed, "pressed"),
@@ -327,6 +328,7 @@ impl App {
             glib::MainContext::default().iteration(true);
         }
         tick.remove();
+
         assert_eq!(controls(widget), expected);
     }
 
@@ -462,6 +464,7 @@ fn every_control_of_the_grid_and_its_bar_has_a_role_a_name_and_a_state() {
         row(&format!("{imports} 4")),
         row(&app.get("app.timeline.level.months")),
         row(&format!("{month} 4")),
+        button(&app.get("app.import_folders.open")),
         button(&app.get("app.open_library.close")),
     ];
     app.wait_for_controls(&side, &expected);
@@ -721,4 +724,84 @@ fn the_list_of_the_keys_names_each_with_its_key() {
     });
     assert_eq!(entries(list.upcast_ref()), expected);
     list.close();
+}
+
+/// The import's page, with the folder it was given and one pattern, before and after a check.
+#[gtk4::test]
+fn every_control_of_the_import_has_a_role_and_a_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let new = scratch.path().join("new");
+    std::fs::create_dir(&new).unwrap();
+    write_photo(&new.join("two.png"));
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    app.window.import([new.clone()]);
+    app.wait_for(&app.get("app.import_folders.description"));
+    let named = |key: &str, name: &str| {
+        let name = [("name", Value::Str(name))];
+        app.strings
+            .with(&format!("app.import_folders.{key}"), &name)
+    };
+    let say = |key: &str| app.get(&format!("app.import_folders.{key}"));
+    let list = |name: &str| plain(AccessibleRole::List, name);
+    let row = |name: &str, more: &str| line(AccessibleRole::ListItem, name, more, "");
+    let folder = new.display().to_string();
+    let pattern = say("exclude.field");
+    let form = |checked: &str| {
+        let switch = |key: &str, state: &str| {
+            let (title, more) = (
+                say(&format!("{key}.title")),
+                say(&format!("{key}.description")),
+            );
+            [
+                line(AccessibleRole::Switch, &title, &more, state),
+                line(AccessibleRole::Switch, &title, "", state),
+            ]
+        };
+        let mut all = vec![
+            list(&say("title")),
+            row(&folder, ""),
+            button(&named("remove", &folder)),
+            button(&say("folders.add")),
+            list(&say("title")),
+            // The title of an empty field is there twice, large and small.
+            row(&format!("{pattern} {pattern}"), ""),
+            plain(AccessibleRole::TextBox, &pattern),
+        ];
+        all.extend(switch("albums", checked));
+        let none = app.strings.flag(CullFlag::Neutral);
+        all.push(line(AccessibleRole::ComboBox, &say("flag"), &none, ""));
+        all.extend(switch("unchanged", ""));
+        all.push(button(&say("check.action")));
+        all.push(button(&say("start")));
+        all
+    };
+    let mut expected = form("");
+    expected.push(button(&app.back()));
+    app.wait_for_controls(&app.page(), &expected);
+
+    // With what a check found: a list of each kind, and a button for all that can be left out.
+    app.shown::<adw::SwitchRow>()[0].set_active(true);
+    app.press(&say("check.action"));
+    app.wait_for(&say("by_type"));
+    let mut expected = form("checked");
+    let size = std::fs::metadata(new.join("two.png")).unwrap().len();
+    let one = app.strings.tally(1, &glib::format_size(size));
+    let mut group = |key: &str, rows: Vec<String>| {
+        let title = say(key);
+        expected.push(plain(AccessibleRole::Heading, &title));
+        expected.push(list(&title));
+        expected.extend(rows);
+    };
+    group(
+        "by_album",
+        vec![row(&say("loose"), &named("album.held", "Imports"))],
+    );
+    for (key, title) in [("by_type", "png"), ("by_folder", &folder)] {
+        let leave_out = button(&named("exclude.name", title));
+        group(key, vec![row(title, &one), leave_out]);
+    }
+    expected.push(button(&app.back()));
+    app.wait_for_controls(&app.page(), &expected);
 }
