@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::exif::live_photo::{clip_live_photo_id, still_live_photo_id};
+
+use crate::import::steady::SteadyFile;
 
 /// The still and the clip of one Live Photo.
 pub(super) struct Pair {
@@ -26,7 +27,7 @@ pub(super) fn pairs(files: &[PathBuf]) -> Vec<Pair> {
 }
 
 /// How the identifier of an open file is read.
-type ReadIdentifier = fn(File) -> io::Result<Option<String>>;
+type ReadIdentifier = fn(SteadyFile) -> io::Result<Option<String>>;
 
 /// [`pairs`], with the readers of a clip and of a still, so that a test can see which files are read.
 pub(super) fn pairs_read_by(
@@ -73,7 +74,7 @@ fn by_identifier(
 ) -> BTreeMap<String, Vec<PathBuf>> {
     let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for path in files.iter().filter(|path| has_extension(path, extensions)) {
-        match File::open(path).and_then(read) {
+        match SteadyFile::open(path).and_then(read) {
             Ok(Some(identifier)) => {
                 tracing::trace!(path = %path.display(), "import scan: Live Photo identifier found");
                 found.entry(identifier).or_default().push(path.clone());

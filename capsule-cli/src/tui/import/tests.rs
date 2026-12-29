@@ -307,7 +307,9 @@ fn import_with_a_takeout_export_picked_and_the_form_open() {
 fn import_finished_with_failures() {
     let mut state = on_import();
     pick(&mut state, "/photos");
-    state.update(Action::Import(ImportAction::Finished(Ok(report(3, 2)))));
+    state.update(Action::Import(ImportAction::Finished(Ok(Box::new(
+        report(3, 2),
+    )))));
     insta::assert_snapshot!(draw(&state));
 }
 
@@ -331,7 +333,9 @@ fn a_finished_import_offers_its_library_to_the_push_screen() {
     type_text(&mut state, "pw");
     state.update(Action::Form(FormKey::Submit));
     assert_eq!(state.push().form().value(0), "", "not before it finished");
-    state.update(Action::Import(ImportAction::Finished(Ok(report(1, 0)))));
+    state.update(Action::Import(ImportAction::Finished(Ok(Box::new(
+        report(1, 0),
+    )))));
     assert_eq!(state.push().form().value(0), "/photos/lib");
     assert!(
         state.push().form().secret(1).is_empty(),

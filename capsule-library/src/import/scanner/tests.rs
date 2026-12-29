@@ -138,6 +138,36 @@ fn an_unreadable_source_is_a_candidate_not_a_silent_skip() {
     assert_eq!(result.candidates[0].primary_path(), &missing);
 }
 
+/// Pipeline S1: a file that cannot be looked at reaches the plan, and a folder that cannot be
+/// listed is named, each with its path. The rest of the source is scanned.
+#[test]
+fn every_path_that_cannot_be_read_is_named() {
+    use crate::import::steady::faults::{Op, fail};
+
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    create_file(&folder, "in.jpg");
+    let photo = create_file(tmp.path(), "photo.jpg");
+    fail(&folder, Op::List, 4);
+    let result = scan(&[tmp.path().to_path_buf()]).unwrap();
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].primary_path(), &photo);
+    assert!(
+        matches!(&result.notes[..], [(path, ScanNote::UnreadableFolder(_))] if *path == folder),
+        "{:?}",
+        result.notes
+    );
+
+    #[cfg(unix)]
+    {
+        let lost = tmp.path().join("lost.jpg");
+        std::os::unix::fs::symlink("nowhere", &lost).unwrap();
+        let result = scan(&[tmp.path().to_path_buf()]).unwrap();
+        assert!(result.candidates.iter().any(|c| c.primary_path() == &lost));
+    }
+}
+
 const IDENTIFIER: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 const OTHER_IDENTIFIER: &str = "7C1D9A52-03EF-4B6C-9D21-5E8F70A1B2C3";
 

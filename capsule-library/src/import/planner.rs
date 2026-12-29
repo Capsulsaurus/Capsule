@@ -7,7 +7,7 @@ use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::import::default_album::{
     DefaultAlbumContext, ResolvedAlbum, resolve_default_album,
 };
-use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult, SourceRoot};
 use capsule_core::import::upload::{
     StagedStreamingConflict, UploadPolicy, ensure_streaming_compatible,
 };
@@ -19,6 +19,7 @@ use crate::import::archive::{SourceFile, SourceStat, archive_of};
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
+use crate::import::roots::gone;
 use crate::library::{LibraryError, available_bytes};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -219,6 +220,9 @@ pub struct ImportActionPlan {
     pub notes: Vec<(PathBuf, ScanNote)>,
     /// What the plan saw of each file it looked at, for the record of the run.
     pub seen: HashMap<PathBuf, SeenSource>,
+    /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
+    /// away.
+    pub roots: Vec<SourceRoot>,
     /// The free-space probe's streaming recommendation, attached **at confirmation** by
     /// [`attach_streaming_recommendation`](Self::attach_streaming_recommendation) — never by the
     /// pure planner (the probe is I/O). `None` until attached; `Some(true)` means the library
@@ -250,7 +254,7 @@ impl ImportActionPlan {
             .actions
             .iter()
             .filter(|(_, d)| d.imports())
-            .map(|(c, d)| import_size(c, d))
+            .map(|(c, d)| import_size(c, d, &self.seen))
             .collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
         sizes
@@ -314,7 +318,8 @@ impl ImportActionPlan {
 /// in. A Move of anything inside an archive is refused whole ([`MoveFromArchive`]).
 /// SHA-256-hashes every member of each candidate and checks the DB and the files planned before it
 /// for duplicates, so of identical files the first in that order is the one imported. Returns
-/// an `ImportActionPlan` with per-candidate decisions.
+/// an `ImportActionPlan` with per-candidate decisions. A source that goes away meanwhile ends the
+/// plan with [`SourceGone`](crate::import::SourceGone).
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -338,25 +343,43 @@ pub fn plan(
     let mut actions = Vec::new();
     let mut counts = PlanCounts::default();
 
-    let mut ordered: Vec<&ImportCandidate> = scan.candidates.iter().collect();
-    ordered.sort_by_cached_key(|c| import_priority(c));
+    // A source that went away would fail each file for itself, after a wait for each.
+    let still_there = |path: &Path| gone(&scan.roots, path).map_or(Ok(()), Err);
+    let mut ordered = Vec::with_capacity(scan.candidates.len());
+    for candidate in &scan.candidates {
+        let stat = SourceStat::of(candidate.primary_path()).ok();
+        if stat.is_none() {
+            still_there(candidate.primary_path())?;
+        }
+        ordered.push((import_priority(candidate, stat), candidate));
+    }
+    ordered.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     let mut planned = PlannedFiles::new();
     let mut claimed = HashMap::new();
     let mut seen = HashMap::new();
     for (path, _) in &scan.notes {
         let stat = SourceStat::of(path).ok();
+        if stat.is_none() {
+            still_there(path)?;
+        }
         seen.insert(path.clone(), SeenSource { stat, hash: None });
     }
-    for candidate in ordered {
+    for (_, candidate) in ordered {
         let decision = decide(candidate, db, config, &mut planned, &mut claimed, &mut seen)?;
+        for path in &candidate.source_paths {
+            // It was not read, or not reached because the primary was not.
+            if seen.get(path).is_none_or(|seen| seen.hash.is_none()) {
+                still_there(path)?;
+            }
+        }
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
                 // total_size accumulates only what will actually be imported.
                 counts.total_size = counts
                     .total_size
-                    .saturating_add(import_size(candidate, &decision));
+                    .saturating_add(import_size(candidate, &decision, &seen));
             }
             ImportDecision::SkipDuplicate { .. } => counts.duplicates += 1,
             ImportDecision::SkipError(_) => counts.errors += 1,
@@ -369,6 +392,7 @@ pub fn plan(
         counts,
         notes: scan.notes.clone(),
         seen,
+        roots: scan.roots.clone(),
         streaming_recommended: None,
         album,
     })
@@ -380,9 +404,9 @@ pub fn plan(
 /// oldest, so it never holds up one that can.
 fn import_priority(
     candidate: &ImportCandidate,
+    stat: Option<SourceStat>,
 ) -> (Reverse<Option<std::time::SystemTime>>, usize, u64, PathBuf) {
     let primary = candidate.primary_path();
-    let stat = SourceStat::of(primary).ok();
     (
         Reverse(stat.and_then(|s| s.modified)),
         primary.components().count(),
@@ -394,13 +418,22 @@ fn import_priority(
 /// The summed on-disk size of every file of `candidate` that `decision` imports. A file whose metadata cannot be
 /// read counts as zero — an unreadable file is already surfaced as a `SkipError`, so it never
 /// inflates the import byte total. Shared with the [streaming executor](crate::import::streaming),
-/// which names the largest candidate for the minimum-headroom error.
-pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision) -> u64 {
+/// which names the largest candidate for the minimum-headroom error. A size in `seen` is taken from
+/// there, so that a slow source is not asked again.
+pub(crate) fn import_size(
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+    seen: &HashMap<PathBuf, SeenSource>,
+) -> u64 {
+    let stat_of = |path: &PathBuf| match seen.get(path) {
+        Some(seen) => seen.stat,
+        None => SourceStat::of(path).ok(),
+    };
     candidate
         .source_paths
         .iter()
         .filter(|p| !decision.holds(p))
-        .map(|p| SourceStat::of(p).map_or(0, |s| s.len))
+        .map(|p| stat_of(p).map_or(0, |s| s.len))
         .sum()
 }
 

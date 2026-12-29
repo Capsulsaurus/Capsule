@@ -12,7 +12,6 @@
 //! encrypted entry, a link and an unknown compression method are refused.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -26,6 +25,8 @@ use jiff::civil::DateTime;
 use zip::extra_fields::ExtendedTimestamp;
 use zip::{CompressionMethod, ZipArchive};
 
+use crate::import::steady::{SteadyFile, faults, may_pass, retried};
+
 /// The size and modification time of an import source, on disk or in an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceStat {
@@ -37,7 +38,11 @@ pub(crate) struct SourceStat {
 impl SourceStat {
     /// Look at `path` without reading its bytes.
     pub(crate) fn of(path: &Path) -> io::Result<Self> {
-        match std::fs::metadata(path) {
+        let found = retried(path, || {
+            faults::check(path, faults::Op::Stat, 0)?;
+            std::fs::metadata(path)
+        });
+        match found {
             Ok(meta) => Ok(Self::of_file(&meta)),
             Err(error) => {
                 let (_, entry) = find_entry(path, error)?;
@@ -113,7 +118,7 @@ fn extended_timestamp(mut extra: &[u8]) -> Option<ExtendedTimestamp> {
 #[derive(Debug)]
 pub(crate) enum SourceFile {
     /// A file on disk.
-    Disk(File),
+    Disk(Box<SteadyFile>),
     /// A file inside an archive.
     Entry(Box<EntryReader>),
 }
@@ -121,8 +126,8 @@ pub(crate) enum SourceFile {
 impl SourceFile {
     /// Open `path`, wherever it is.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        match File::open(path) {
-            Ok(file) => Ok(Self::Disk(file)),
+        match SteadyFile::open(path) {
+            Ok(file) => Ok(Self::Disk(Box::new(file))),
             Err(error) => {
                 let (archive, entry) = find_entry(path, error)?;
                 Ok(Self::Entry(Box::new(EntryReader::open(&archive, entry)?)))
@@ -133,7 +138,7 @@ impl SourceFile {
     /// The size of the open file.
     pub(crate) fn len(&self) -> io::Result<u64> {
         match self {
-            Self::Disk(file) => Ok(file.metadata()?.len()),
+            Self::Disk(file) => Ok(file.metadata().len()),
             Self::Entry(entry) => Ok(entry.entry.size),
         }
     }
@@ -141,9 +146,7 @@ impl SourceFile {
     /// The dates of the open file. One that nothing gives is absent.
     pub(crate) fn times(&self) -> FileTimes {
         match self {
-            Self::Disk(file) => file
-                .metadata()
-                .map_or_default(|meta| FileTimes::of_file(&meta)),
+            Self::Disk(file) => FileTimes::of_file(file.metadata()),
             Self::Entry(entry) => entry.times,
         }
     }
@@ -198,10 +201,11 @@ pub(crate) fn list(archive: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Whether the first entry of the archive at `path` is inside `folder`, read from its first bytes
-/// alone. That is all a download that was cut short still says about what it is.
+/// alone. That is all a download that was cut short still says about what it is. An archive that a
+/// lost connection keeps from saying it may be, so it counts as one that is.
 pub(crate) fn starts_inside(path: &Path, folder: &str) -> bool {
     let first = || -> io::Result<bool> {
-        let mut file = File::open(path)?;
+        let mut file = SteadyFile::open(path)?;
         let mut header = [0u8; 30];
         file.read_exact(&mut header)?;
         let mut name = vec![0u8; folder.len() + 1];
@@ -209,7 +213,7 @@ pub(crate) fn starts_inside(path: &Path, folder: &str) -> bool {
         Ok(header[..4] == *b"PK\x03\x04"
             && name.strip_prefix(folder.as_bytes()) == Some(b"/".as_slice()))
     };
-    first().unwrap_or(false)
+    first().unwrap_or_else(|error| may_pass(&error))
 }
 
 /// Drop every cached archive directory. The next access reads them again.
@@ -258,8 +262,8 @@ fn cache() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Arc<Index>>> {
 }
 
 fn index(archive: &Path) -> io::Result<Arc<Index>> {
-    let file = File::open(archive)?;
-    let stamp = SourceStat::of_file(&file.metadata()?);
+    let file = SteadyFile::open(archive)?;
+    let stamp = SourceStat::of_file(file.metadata());
     if let Some(known) = cache().get(archive).filter(|i| i.stamp == stamp) {
         return Ok(Arc::clone(known));
     }
@@ -395,8 +399,8 @@ fn invalid(reason: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::E
 
 #[derive(Debug)]
 enum Body {
-    Stored(Take<File>),
-    Deflated(DeflateDecoder<Take<File>>),
+    Stored(Take<SteadyFile>),
+    Deflated(DeflateDecoder<Take<SteadyFile>>),
 }
 
 impl Read for Body {
@@ -434,7 +438,7 @@ impl EntryReader {
             )));
         }
         // The local header repeats the name at its own length, so only it says where data starts.
-        let mut file = File::open(archive)?;
+        let mut file = SteadyFile::open(archive)?;
         file.seek(SeekFrom::Start(entry.header_start))?;
         let mut header = [0u8; 30];
         file.read_exact(&mut header)?;
@@ -511,7 +515,7 @@ impl EntryReader {
     }
 }
 
-fn body_at(mut file: File, start: u64, entry: &Entry) -> io::Result<Body> {
+fn body_at(mut file: SteadyFile, start: u64, entry: &Entry) -> io::Result<Body> {
     file.seek(SeekFrom::Start(start))?;
     let raw = file.take(entry.compressed);
     Ok(if entry.deflated {
@@ -527,7 +531,11 @@ impl Read for EntryReader {
             return Ok(0);
         }
         if self.position < self.read_to {
-            self.body = body_at(File::open(&self.archive)?, self.data_start, &self.entry)?;
+            self.body = body_at(
+                SteadyFile::open(&self.archive)?,
+                self.data_start,
+                &self.entry,
+            )?;
             self.read_to = 0;
             self.crc = Crc::new();
         }

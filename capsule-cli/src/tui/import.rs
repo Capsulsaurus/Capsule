@@ -93,7 +93,7 @@ pub enum ImportAction {
     /// Start typing the library and its passphrase; submitting runs the import.
     Edit,
     /// [`ImportEffect::Run`] finished.
-    Finished(Result<ImportReport, String>),
+    Finished(Result<Box<ImportReport>, String>),
 }
 
 /// The work the import screen asks the ports for.
@@ -275,7 +275,7 @@ impl ImportScreen {
             ImportAction::Finished(result) => {
                 tracing::debug!(target: "capsule_cli::tui", ok = result.is_ok(), "import finished");
                 self.run = Some(match result {
-                    Ok(report) => Loadable::Ready(report),
+                    Ok(report) => Loadable::Ready(*report),
                     Err(reason) => Loadable::Failed(reason),
                 });
             }

@@ -11,6 +11,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::import::folders::FolderAlbums;
 use crate::import::planner::{ImportConfig, plan};
+use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
 
 fn noop_event(_: ImportProgressEvent) {}
@@ -844,14 +845,185 @@ fn another_copy_is_imported_when_the_first_cannot_be() {
         let (path, outcome) = summary.outcomes.remove(0);
         assert_eq!(path, first);
         assert_eq!(
-            matches!(outcome, ImportOutcome::Imported { .. }),
+            matches!(outcome, ImportOutcome::ChangedSincePlan),
             first_changed,
             "{outcome:?}"
         );
+        assert_eq!(summary.error_count(), 0, "only the first is refused");
         let (_, asset, copies) = one_import_and_its_copies(&summary);
         assert_eq!(copies.len(), 1, "the third copy names the second's asset");
         assert_eq!(ws.read_plaintext(&asset).unwrap(), b"it");
     }
+}
+
+/// Three photos in the folder `share` of a new directory, planned in the order of their names: they
+/// are of one time, the first two are the smaller, and the path settles those.
+fn planned_share(ws: &Workspace) -> (TempDir, Vec<PathBuf>, ImportActionPlan) {
+    let dir = TempDir::new().unwrap();
+    let share = dir.path().join("share");
+    write_files(
+        &share,
+        &[("1.jpg", b"one"), ("2.jpg", b"two"), ("3.jpg", b"three")],
+    );
+    let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+    let paths: Vec<PathBuf> = ["1.jpg", "2.jpg", "3.jpg"]
+        .iter()
+        .map(|name| share.join(name))
+        .collect();
+    for path in &paths {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+    let scanned = scan(&[share]).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    (dir, paths, planned)
+}
+
+fn run(planned: &ImportActionPlan, ws: &mut Workspace) -> ImportExecutionSummary {
+    let token = CancellationToken::new();
+    execute(planned, ws, &ImportConfig::default(), noop_event, &token).unwrap()
+}
+
+/// A file that was edited after it was hashed is not imported as something nobody planned. The next
+/// run takes it as it is then.
+#[test]
+fn a_file_that_changed_since_the_plan_is_reported_and_the_next_run_takes_it() {
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let (dir, paths, planned) = planned_share(&ws);
+    fs::write(&paths[1], b"TWO").unwrap();
+    let summary = run(&planned, &mut ws);
+    assert_eq!((summary.imported_count(), summary.error_count()), (2, 1));
+    let changed = summary.outcomes.iter().find(|(path, _)| *path == paths[1]);
+    assert!(
+        matches!(changed, Some((_, ImportOutcome::ChangedSincePlan))),
+        "{changed:?}"
+    );
+    assert_eq!(summary.stopped, None);
+
+    let summary = import_all(&mut ws, &dir.path().join("share"));
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (1, 2)
+    );
+}
+
+/// Pipeline S10, in the import itself: a failure that passes costs nothing, and one that does not
+/// costs the one file.
+#[test]
+fn a_read_that_fails_during_the_import_is_tried_again_and_then_reported() {
+    use crate::import::steady::faults::{Op, fail};
+
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let (_dir, paths, planned) = planned_share(&ws);
+    fail(&paths[0], Op::Read, 3);
+    fail(&paths[1], Op::Read, 100);
+    let summary = run(&planned, &mut ws);
+    assert_eq!((summary.imported_count(), summary.error_count()), (2, 1));
+    let (_, failed) = summary
+        .outcomes
+        .iter()
+        .find(|(path, _)| *path == paths[1])
+        .unwrap();
+    assert!(
+        matches!(failed, ImportOutcome::CorruptUnreadable(_)),
+        "{failed:?}"
+    );
+    assert_eq!(
+        summary.stopped, None,
+        "the source is there, the file is not"
+    );
+}
+
+/// Pipeline S11: a source that goes away in the middle of the run ends it. What came before is
+/// kept, the library opens clean, and the next run goes on.
+#[test]
+fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
+    use crate::import::record::{ImportRecords, RunState};
+    use crate::import::steady::faults::{Op, fail};
+
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let (dir, paths, planned) = planned_share(&ws);
+    let share = dir.path().join("share");
+    // The first file is read, then the connection is lost for good.
+    fail(&paths[1], Op::Open, 100);
+    fail(&share, Op::Stat, 4);
+    let summary = run(&planned, &mut ws);
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
+    assert_eq!(
+        summary.stopped,
+        Some(ImportStop::SourceGone(SourceGone(share.clone())))
+    );
+    assert_eq!(summary.not_reached, 1);
+    let records = ImportRecords::of(lib_dir.path());
+    let last = records.run_ids().unwrap().pop().unwrap();
+    assert_eq!(records.run(last).unwrap().state, RunState::Stopped);
+
+    // The folder itself is taken away, and brought back under a name with no faults.
+    let away = dir.path().join("away");
+    fs::rename(&share, &away).unwrap();
+    let summary = run(&planned, &mut ws);
+    assert_eq!(summary.imported_count(), 0);
+    assert_eq!((summary.error_count(), summary.not_reached), (1, 2));
+    drop(ws);
+
+    let kdf = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mut ws = Workspace::open(lib_dir.path(), b"passphrase", kdf).unwrap();
+    assert!(ws.unanchored_sidecars().is_empty(), "it opens clean");
+    let summary = import_all(&mut ws, &away);
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (2, 1)
+    );
+}
+
+/// The file in hand is finished, nothing after it is begun, and a new run takes the rest.
+#[test]
+fn a_cancelled_run_finishes_its_file_and_the_next_goes_on() {
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let (dir, _, planned) = planned_share(&ws);
+    let token = CancellationToken::new();
+    let cancel_in_the_first = |event: ImportProgressEvent| {
+        if matches!(event, ImportProgressEvent::CandidateStarted { .. }) {
+            token.cancel();
+        }
+    };
+    let config = ImportConfig::default();
+    let summary = execute(&planned, &mut ws, &config, cancel_in_the_first, &token).unwrap();
+    assert_eq!(summary.outcomes.len(), 1);
+    assert_eq!(summary.imported_count(), 1);
+    assert_eq!(summary.stopped, Some(ImportStop::Cancelled));
+    assert_eq!(summary.not_reached, 2);
+
+    let summary = import_all(&mut ws, &dir.path().join("share"));
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (2, 1)
+    );
+}
+
+/// A plan that does not fit is refused before its first file, and before the run has a record.
+#[test]
+fn a_plan_that_does_not_fit_is_refused_before_the_first_file() {
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let (_dir, _, mut planned) = planned_share(&ws);
+    planned.counts.total_size = u64::MAX;
+    let token = CancellationToken::new();
+    let config = ImportConfig::default();
+    let refused = execute(&planned, &mut ws, &config, |_| panic!("begun"), &token).unwrap_err();
+    let space: &NotEnoughSpace = refused.downcast_ref().unwrap();
+    assert_eq!(space.needed, u64::MAX);
+    assert!(ws.asset_ids().is_empty());
+    let records = crate::import::record::ImportRecords::of(lib_dir.path());
+    assert!(records.run_ids().unwrap().is_empty());
 }
 
 /// How many photos the library shows, and how many assets it has.

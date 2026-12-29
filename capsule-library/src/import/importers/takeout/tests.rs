@@ -4,6 +4,7 @@ use jiff::civil;
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::steady::faults::{self, Op};
 
 // ── Fold precedence: one assertion per metadata-mapping rule ─────────────
 
@@ -866,6 +867,55 @@ fn a_damaged_part_stops_the_run_whatever_its_name() {
         .extract(&[tmp.path().to_path_buf()])
         .unwrap();
     assert_eq!(ex.entries.len(), 2);
+
+    // One that cannot be read now does not say whether it is a part.
+    faults::fail(&renamed, Op::Open, 100);
+    let refused = TakeoutAdapter::new().extract(&[tmp.path().to_path_buf()]);
+    assert!(
+        matches!(&refused, Err(AdapterError::Archive { archive, .. }) if archive.contains("photos (2)")),
+        "{refused:?}"
+    );
+}
+
+/// Photos of the folders that were read may have their records in the one that was not.
+#[test]
+fn a_folder_that_cannot_be_read_stops_the_run_and_a_short_failure_does_not() {
+    let tmp = TempDir::new().unwrap();
+    build_takeout_fixture(tmp.path());
+    let roots = [tmp.path().to_path_buf()];
+    let whole = TakeoutAdapter::new().extract(&roots).unwrap();
+    let album = tmp.path().join("Takeout/Google Photos/Vacation");
+
+    faults::fail(&album, Op::List, 3);
+    let again = TakeoutAdapter::new().extract(&roots).unwrap();
+    assert_eq!(again.entries.len(), whole.entries.len());
+
+    faults::fail(&album, Op::List, 4);
+    let refused = TakeoutAdapter::new().extract(&roots);
+    assert!(
+        matches!(&refused, Err(AdapterError::Io { root, .. }) if root.ends_with("Vacation")),
+        "{refused:?}"
+    );
+}
+
+/// The title of an album is in its manifest. Without it the album takes the name of its folder, so
+/// the run says that it could not be read.
+#[test]
+fn an_album_manifest_that_cannot_be_read_is_reported() {
+    let tmp = TempDir::new().unwrap();
+    build_takeout_fixture(tmp.path());
+    let manifest = tmp
+        .path()
+        .join("Takeout/Google Photos/Vacation/metadata.json");
+    faults::fail(&manifest, Op::Open, 4);
+    let import = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert!(
+        matches!(&import.notes[..], [(path, ScanNote::UnreadableSidecar(_))] if *path == manifest),
+        "{:?}",
+        import.notes
+    );
 }
 
 #[test]

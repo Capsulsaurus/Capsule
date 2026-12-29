@@ -1621,11 +1621,7 @@ fn an_import_of_folders_that_is_killed_is_finished_by_the_next() {
     let log = fx.home.join("stages.jsonl");
     let cut = [&args[..], &["--stage-log", path(&log)]].concat();
     let mut child = start(&fx.home, &cut, true);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while !std::fs::read_to_string(&log).is_ok_and(|stages| stages.contains("done")) {
-        assert!(std::time::Instant::now() < deadline, "no file was imported");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    until_a_file_is_imported(&log);
     child.kill().expect("kill the import");
     child.wait().expect("the import ends");
 
@@ -1649,6 +1645,65 @@ fn an_import_of_folders_that_is_killed_is_finished_by_the_next() {
     for id in picks {
         assert_eq!(ws.asset(&id).expect("the asset").album_id, trips[0]);
     }
+}
+
+/// Return once the import that writes the stage log `log` has a file in the library.
+fn until_a_file_is_imported(log: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !std::fs::read_to_string(log).is_ok_and(|stages| stages.contains("done")) {
+        assert!(std::time::Instant::now() < deadline, "no file was imported");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Ctrl-C during an import: the run finishes the file in hand, prints its whole report, says how to
+/// go on, and leaves a library that opens clean. The same command then imports the rest.
+#[cfg(unix)]
+#[test]
+fn an_import_that_is_interrupted_reports_and_the_next_goes_on() {
+    const FILES: u64 = 300;
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let bytes: Vec<String> = (0..FILES).map(|at| format!("photo {at}")).collect();
+    let names: Vec<String> = (0..FILES).map(|at| format!("{at}.jpg")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bytes)
+        .map(|(name, bytes)| (name.as_str(), bytes.as_bytes()))
+        .collect();
+    write_files(&photos, &files);
+    let mut args = vec!["import", path(&photos), "--library", path(&fx.library)];
+    args.extend(["--passphrase-stdin", "--json"]);
+
+    let log = fx.home.join("stages.jsonl");
+    let child = start(
+        &fx.home,
+        &[&args[..], &["--stage-log", path(&log)]].concat(),
+        true,
+    );
+    until_a_file_is_imported(&log);
+    let pid = libc::pid_t::try_from(child.id()).expect("a process id");
+    // SAFETY: `pid` is a child that has not been waited for, so it names no other process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    let out = child.wait_with_output().expect("the import ends");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(8), "stderr:\n{stderr}");
+    assert!(stderr.contains("run the same command again"), "{stderr}");
+    let cut: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(cut["stopped"]["kind"], "cancelled");
+    let (before, left) = (count(&cut, "imported"), count(&cut, "not_reached"));
+    assert!(before > 0 && left > 0, "{before} imported, {left} left");
+    assert_eq!((before + left, count(&cut, "errors")), (FILES, 0));
+
+    let ws = reopened(&fx);
+    assert_eq!(ws.asset_ids().len() as u64, before);
+    assert!(ws.unanchored_sidecars().is_empty());
+    drop(ws);
+    let done: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    assert_eq!(count(&done, "imported"), left);
+    assert_eq!(count(&done, "duplicates"), before);
 }
 
 /// A dry run says that the library hides an asset, as the import does.

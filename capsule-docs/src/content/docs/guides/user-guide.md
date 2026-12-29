@@ -48,6 +48,12 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   is counted, and named with `--json` as `not_taken`. A file whose data of this kind (XMP) was not read, such as a
   PNG or a HEIC, is counted apart. An `.xmp`, a `.dop` or another
   program's file beside a photo is kept with it, as it is, and is not read.
+- You can import from a network share or an external disk. A read that fails is tried again for a few
+  seconds. A file or folder that still cannot be read is named in the report, and the rest is imported. If
+  the share or disk goes away, the import stops and says so. Connect it and run the same command again: what
+  was imported is skipped. Press Ctrl-C once to stop after the file in hand, and go on later in the same way.
+  A file that changed during the import is not imported and is named, so run the command again for it. An
+  import that is larger than the free space is refused before it begins.
 - `capsule library previews --library ./photos` makes the previews, which are larger than the thumbnails
   and take longer, on all cores. Stop it with Ctrl-C when you need the machine; the next run goes on from
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it

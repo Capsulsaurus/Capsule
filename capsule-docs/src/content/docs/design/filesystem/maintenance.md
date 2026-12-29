@@ -30,14 +30,15 @@ Every write that must not tear stages a temporary file on the destination filesy
 
 ```mermaid title="Writing one asset"
 flowchart LR
-    original["Original staged, hashed,<br/>renamed"]:::client --> sidecar["Sidecar renamed"]:::client
+    staged["Every file staged,<br/>original hashed"]:::client --> sidecar["Sidecar renamed"]:::client
     sidecar --> blob["Sealed metadata<br/>blob renamed"]:::client
-    blob --> chain["Provenance chain<br/>renamed last"]:::accent
+    blob --> original["Original renamed"]:::client
+    original --> chain["Provenance chain<br/>renamed last"]:::accent
     chain --> dir["Directory<br/>flushed"]:::store
     dir --> row["Index row"]:::server
 ```
 
-The chain anchors an asset, so it lands last. A crash before it leaves a sidecar that the next open reports, never a chain that claims an asset whose files are missing.
+The chain anchors an asset, so it lands last. A crash before it leaves a sidecar that the next open reports, never a chain that claims an asset whose files are missing. The original comes after its sidecar, so no crash leaves an original that nothing names. A write that fails while the program goes on removes what it wrote (:rule[design/import/pipeline#E12]).
 
 :::rules[Client writes]{complete}
 

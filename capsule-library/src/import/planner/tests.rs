@@ -19,6 +19,31 @@ fn make_scan(dir: &Path, names: &[&str]) -> ScanResult {
     scan(&[dir.to_path_buf()]).unwrap()
 }
 
+/// A file is one error when it alone cannot be read, and none when the failure passes. A source that
+/// is gone ends the plan, where every file would be an error otherwise.
+#[test]
+fn a_failed_read_is_retried_then_reported_and_a_gone_source_ends_the_plan() {
+    use crate::import::roots::SourceGone;
+    use crate::import::steady::faults::{Op, fail};
+
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("share");
+    fs::create_dir(&source).unwrap();
+    let scan = make_scan(&source, &["a.jpg", "b.jpg", "c.jpg"]);
+    let plan_now = || plan(&scan, &make_db(), &ImportConfig::default());
+
+    fail(&source.join("a.jpg"), Op::Read, 3);
+    assert_eq!(plan_now().unwrap().counts.to_import, 3);
+
+    fail(&source.join("a.jpg"), Op::Read, 4);
+    let counts = plan_now().unwrap().counts;
+    assert_eq!((counts.to_import, counts.errors), (2, 1));
+
+    fs::rename(&source, tmp.path().join("unplugged")).unwrap();
+    let error = plan_now().unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&SourceGone(source)));
+}
+
 #[test]
 fn test_non_duplicate_gives_import() {
     let tmp = TempDir::new().unwrap();

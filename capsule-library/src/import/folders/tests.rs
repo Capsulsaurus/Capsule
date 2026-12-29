@@ -17,7 +17,7 @@ fn candidate(path: &str) -> ImportCandidate {
 fn scan(paths: &[&str]) -> ScanResult {
     ScanResult {
         candidates: paths.iter().map(|path| candidate(path)).collect(),
-        notes: Vec::new(),
+        ..ScanResult::default()
     }
 }
 

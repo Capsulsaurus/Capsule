@@ -3,14 +3,15 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group::{attach_sidecars, group_by_stem, may_be_sidecar};
-use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult, SourceRoot};
 use capsule_core::import::special::SpecialDirectoryStatus;
 use capsule_core::metadata::AssetType;
-use walkdir::WalkDir;
 
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::capsule_export;
+use crate::import::roots::SourceGone;
+use crate::import::walk::{Met, walk as walk_source};
 
 mod live_photo;
 
@@ -23,15 +24,15 @@ mod live_photo;
 /// left out are the operating system's own folder metadata (`is_os_folder_metadata`) and the
 /// contents of special directories (`.git`, DaVinci Resolve), none of which is a user original.
 ///
-/// An entry the walk cannot read (a permission-denied directory, a vanished file, a missing
-/// source root) is never dropped silently: it becomes a standalone candidate the planner then
-/// reports as a `SkipError` naming the path, so a run that could not see part of its source
-/// says so.
+/// What the walk cannot read is never dropped silently. A path it cannot look at (a vanished file,
+/// a link that leads nowhere, a missing source) becomes a candidate, which the planner then reports
+/// as a `SkipError`. A folder it cannot list to its end is a [`ScanNote::UnreadableFolder`]. A
+/// source that goes away during the scan ends it with [`SourceGone`].
 ///
 /// A path that overlapping sources reach more than once is one file of the result.
 ///
 /// Responsibilities:
-/// - Recursive walkdir traversal, skipping special directories (`.git`, DaVinci).
+/// - Recursive traversal, skipping special directories (`.git`, DaVinci).
 /// - Live Photo pairing: a still and a clip that carry one identifier (`live_photo`).
 /// - Filename-stem grouping for RAW/JPEG pairs (delegated to `group_by_stem`).
 /// - Standalone files for everything else.
@@ -53,7 +54,7 @@ pub fn scan_excluding(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
 ) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(walk(source_paths, exclusions).group())
+    Ok(walk(source_paths, exclusions)?.group())
 }
 
 /// [`scan_excluding`], and the metadata that the sidecars of Capsule's own export hold for the files
@@ -62,7 +63,7 @@ pub fn scan_with_records(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
 ) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
-    let mut walked = walk(source_paths, exclusions);
+    let mut walked = walk(source_paths, exclusions)?;
     let export = capsule_export::take(&mut walked.files, &mut walked.notes);
     let mut scanned = walked.group();
     export.restack(&mut scanned.candidates);
@@ -73,15 +74,23 @@ pub fn scan_with_records(
 struct Walked {
     files: Vec<PathBuf>,
     notes: BTreeMap<PathBuf, ScanNote>,
+    roots: Vec<SourceRoot>,
 }
 
-fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Walked {
+fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, SourceGone> {
     let excluder = exclusions.within(source_paths);
     let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
 
+    let mut roots = Vec::new();
+
     for source in source_paths {
-        collect_files(source, &excluder, &mut all_files, &mut notes);
+        roots.extend(collect_files(
+            source,
+            &excluder,
+            &mut all_files,
+            &mut notes,
+        )?);
     }
 
     // Overlapping sources list a path more than once, but it is one file.
@@ -93,10 +102,11 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Walked {
         notes = notes.len(),
         "import scan: sources walked"
     );
-    Walked {
+    Ok(Walked {
         files: all_files,
         notes,
-    }
+        roots,
+    })
 }
 
 impl Walked {
@@ -105,6 +115,7 @@ impl Walked {
         let Self {
             files: all_files,
             notes,
+            roots,
         } = self;
         let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files)
             .into_iter()
@@ -142,6 +153,7 @@ impl Walked {
         ScanResult {
             candidates,
             notes: notes.into_iter().collect(),
+            roots,
         }
     }
 }
@@ -151,64 +163,41 @@ fn collect_files(
     excluder: &Excluder,
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
-) {
-    for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
-        // Skip special directories
-        if e.file_type().is_dir()
-            && let Some(status) = SpecialDirectoryStatus::from_path(e.path())
-        {
-            match status {
-                SpecialDirectoryStatus::Git | SpecialDirectoryStatus::DavinciResolve => {
-                    return false;
-                }
+) -> Result<Vec<SourceRoot>, SourceGone> {
+    let enter = |folder: &Path| match SpecialDirectoryStatus::from_path(folder) {
+        Some(SpecialDirectoryStatus::Git | SpecialDirectoryStatus::DavinciResolve) => false,
+        None => true,
+    };
+    walk_source(root, enter, |met| {
+        let (path, note) = match met {
+            Met::Folder(_) => return,
+            Met::File(path) => (path, None),
+            Met::LinkedFolder(path) => (path, Some(ScanNote::LinkedFolder)),
+            Met::Unknown(path, error) => {
+                // A candidate, so that the planner tries it again and reports it.
+                tracing::warn!(path = %path.display(), %error, "import scan: a path could not be looked at");
+                (path, None)
             }
-        }
-        true
-    }) {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                if let Some(path) = error.path().filter(|path| excluder.excludes(path)) {
-                    tracing::debug!(path = %path.display(), %error, "import scan: left out, unread");
-                    notes.insert(path.to_path_buf(), ScanNote::Excluded);
-                    continue;
-                }
-                // Kept as a candidate so the planner reports it: a subtree the walk could not
-                // read is part of the source the user asked for, not something to skip.
-                tracing::warn!(
-                    path = ?error.path(),
-                    %error,
-                    "import scan: an entry could not be read; reporting it as an error"
-                );
-                if let Some(path) = error.path() {
-                    files.push(path.to_path_buf());
-                }
-                continue;
+            Met::UnreadFolder(path, error) => {
+                tracing::warn!(path = %path.display(), %error, "import scan: a folder could not be read to its end");
+                (path, Some(ScanNote::UnreadableFolder(error.to_string())))
             }
         };
-        let path = entry.path().to_path_buf();
-        // The source itself may be a link, and is followed.
-        let linked_folder = entry.depth() > 0 && entry.path_is_symlink() && path.is_dir();
-        if !linked_folder && !path.is_file() {
-            continue;
-        }
-        if is_os_folder_metadata(&path) {
+        if is_os_folder_metadata(&path) && !matches!(note, Some(ScanNote::UnreadableFolder(_))) {
             tracing::trace!(path = %path.display(), "import scan: OS folder metadata left out");
-            continue;
-        }
-        if excluder.excludes(&path) {
+        } else if excluder.excludes(&path)
+            || (matches!(note, Some(ScanNote::UnreadableFolder(_)))
+                && excluder.excludes_folder(&path))
+        {
             tracing::trace!(path = %path.display(), "import scan: left out as told");
             notes.insert(path, ScanNote::Excluded);
-            continue;
+        } else if let Some(note) = note {
+            tracing::info!(path = %path.display(), ?note, "import scan: a folder is reported");
+            notes.insert(path, note);
+        } else {
+            files.push(path);
         }
-        if linked_folder {
-            tracing::info!(path = %path.display(), "import scan: a link to a folder is not followed");
-            notes.insert(path, ScanNote::LinkedFolder);
-            continue;
-        }
-
-        files.push(path);
-    }
+    })
 }
 
 /// Whether `path` is folder metadata an operating system writes beside a user's files, rather

@@ -38,11 +38,10 @@ use std::path::{Path, PathBuf};
 use capsule_core::crypto::hash::{Hash32, hash_reader};
 use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
 use capsule_core::import::group;
-use capsule_core::import::scan::{ImportCandidate, ScanNote};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::metadata::AssetType;
 use jiff::Timestamp;
 use serde::Deserialize;
-use walkdir::WalkDir;
 
 use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
@@ -52,7 +51,9 @@ use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
+use crate::import::roots::watch;
 use crate::import::scanner::is_os_folder_metadata;
+use crate::import::walk::{Met, walk};
 use crate::lifecycle::scan_exif;
 
 mod layout;
@@ -413,6 +414,13 @@ fn is_zip(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
 
+fn unread(path: &Path, error: &std::io::Error) -> AdapterError {
+    AdapterError::Io {
+        root: path.display().to_string(),
+        reason: error.to_string(),
+    }
+}
+
 fn list_archive(path: &Path) -> Result<Vec<PathBuf>, AdapterError> {
     archive::list(path).map_err(|e| AdapterError::Archive {
         archive: path.display().to_string(),
@@ -479,8 +487,10 @@ struct Pairs {
 #[derive(Default)]
 struct ExportWalk {
     excluder: Excluder,
-    /// The files left out that are not media, and the links to folders.
+    /// The files left out that are not media, the links to folders, and the album manifests that
+    /// could not be read.
     noted: Vec<(PathBuf, ScanNote)>,
+    roots: Vec<SourceRoot>,
     media: Vec<MediaFile>,
     sidecars: Vec<SidecarFile>,
     albums: Vec<AlbumManifest>,
@@ -504,56 +514,56 @@ impl ExportWalk {
         // Where it really is, which a relative path or a link does not say.
         let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         if root.is_file() {
+            self.roots.extend(watch(root));
             return self.absorb_named_file(root, &real);
         }
-        for entry in WalkDir::new(root) {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    if let Some(path) = error.path().filter(|path| self.excluder.excludes(path)) {
-                        self.leave_out(path.to_path_buf());
-                        continue;
+        let mut met = Vec::new();
+        self.roots
+            .extend(walk(root, |_| true, |found| met.push(found))?);
+        for found in met {
+            match found {
+                Met::Folder(path) => {
+                    let part = PartName::parse(&path);
+                    if part.is_some() && self.excluder.excludes_folder(&path) {
+                        self.excluded_parts.extend(part);
+                    } else {
+                        self.extracted.extend(part);
                     }
-                    return Err(AdapterError::Io {
-                        root: root.display().to_string(),
-                        reason: error.to_string(),
-                    });
                 }
-            };
-            if entry.file_type().is_dir() {
-                let part = PartName::parse(entry.path());
-                if part.is_some() && self.excluder.excludes_folder(entry.path()) {
-                    self.excluded_parts.extend(part);
-                } else {
-                    self.extracted.extend(part);
-                }
-            }
-            let linked = entry.depth() > 0 && entry.path_is_symlink();
-            if linked && entry.path().is_dir() {
-                let path = entry.into_path();
-                if self.excluder.excludes(&path) {
+                Met::LinkedFolder(path) | Met::UnreadFolder(path, _)
+                    if self.excluder.excludes(&path) =>
+                {
                     self.leave_out(path);
-                } else {
+                }
+                Met::LinkedFolder(path) => {
                     tracing::info!(path = %path.display(), "takeout import: a link to a folder is not followed");
                     self.noted.push((path, ScanNote::LinkedFolder));
                 }
-                continue;
+                // It may hold the records of photos in the others, as a missing part may.
+                Met::UnreadFolder(path, error) => return Err(unread(&path, &error)),
+                Met::Unknown(path, error) if path == root => return Err(unread(&path, &error)),
+                Met::Unknown(path, error) => {
+                    tracing::warn!(path = %path.display(), %error, "takeout import: a path could not be looked at");
+                    self.absorb_found(root, &real, path)?;
+                }
+                Met::File(path) => self.absorb_found(root, &real, path)?,
             }
-            // A link to a file is that file, as it is to the plain scanner.
-            let is_file = entry.file_type().is_file() || (linked && entry.path().is_file());
-            if !is_file {
-                continue;
-            }
-            let path = entry.into_path();
-            let at = real.join(path.strip_prefix(root).unwrap_or(&path));
-            if is_zip(&path) && self.excluder.excludes(&path) {
-                self.leave_out_archive(path);
-                continue;
-            }
-            if is_zip(&path) && self.absorb_found_archive(&path, &at)? {
-                continue;
-            }
-            self.absorb_file(&real, path, &at);
+        }
+        Ok(())
+    }
+
+    /// Absorb the file at `path`, which the walk of `root` met.
+    fn absorb_found(
+        &mut self,
+        root: &Path,
+        real: &Path,
+        path: PathBuf,
+    ) -> Result<(), AdapterError> {
+        let at = real.join(path.strip_prefix(root).unwrap_or(&path));
+        if is_zip(&path) && self.excluder.excludes(&path) {
+            self.leave_out_archive(path);
+        } else if !(is_zip(&path) && self.absorb_found_archive(&path, &at)?) {
+            self.absorb_file(real, path, &at);
         }
         Ok(())
     }
@@ -735,10 +745,17 @@ impl ExportWalk {
         if name.starts_with("photos from ") {
             return;
         }
-        let title = archive::read_bounded(&path, MAX_JSON_BYTES)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).ok())
-            .and_then(|m| m.title)
+        let manifest = archive::read_bounded(&path, MAX_JSON_BYTES)
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).map_err(|e| e.to_string()));
+        let title = manifest
+            .unwrap_or_else(|reason| {
+                // The album gets the name of its folder, which can be cut short.
+                self.noted
+                    .push((path.clone(), ScanNote::UnreadableSidecar(reason)));
+                AlbumMetadata::default()
+            })
+            .title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| {
                 path.parent()
@@ -823,6 +840,7 @@ impl ExportWalk {
             entries,
             notes,
             staged_copies: false,
+            roots: self.roots,
         }
     }
 
@@ -1187,8 +1205,10 @@ impl ExportWalk {
     ) -> SourceEntry {
         let primary = &self.media[pi];
         let sidecar = pairs.of[pi].map(|si| &self.sidecars[si].sidecar);
-        let exif =
-            SourceStat::of(&primary.path).map_or_default(|stat| scan_exif(&primary.path, stat.len));
+        // The import reads it again, and refuses the file if it cannot.
+        let exif = SourceStat::of(&primary.path)
+            .and_then(|stat| scan_exif(&primary.path, stat.len))
+            .unwrap_or_default();
         let albums = titles.get(&self.layout.of(primary.folder)).copied();
         let albums: Vec<String> = albums.map(str::to_owned).into_iter().collect();
         let metadata = fold(&exif, sidecar, albums);
