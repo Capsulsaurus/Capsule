@@ -579,6 +579,13 @@ const TOOLING: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Export manifest",
+        declared: "{MANIFEST_FORMAT}, the first key of an export's `capsule-export.json`",
+        constants: &[("MANIFEST_FORMAT", "capsule-library/src/export/document.rs")],
+        bump: "A member removed, renamed or given another meaning, or a new role",
+        class: "F",
+    },
+    Row {
         scheme: "FFI surface",
         declared: "{SCHEMA} in `capsule-sdk/bindings-surface.json`",
         constants: &[("SCHEMA", "xtask/src/bindings_surface.rs")],
