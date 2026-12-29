@@ -172,6 +172,32 @@ fn a_disk_that_fails_is_told_from_a_container_that_says_nothing() {
     assert_eq!(read_facts(Cursor::new(whole)).unwrap(), Some(facts()));
 }
 
+/// A read is tried again after an interruption, so one is no reason to call a file unreadable.
+#[test]
+fn an_interrupted_read_is_tried_again() {
+    struct Interrupted(Cursor<Vec<u8>>, Arc<Mutex<usize>>);
+    impl Read for Interrupted {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let mut left = self.1.lock().unwrap();
+            if *left > 0 {
+                *left -= 1;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.0.read(buffer)
+        }
+    }
+    impl Seek for Interrupted {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.0.seek(position)
+        }
+    }
+
+    let left = Arc::new(Mutex::new(1));
+    let reader = Interrupted(Cursor::new(clip(1)), Arc::clone(&left));
+    assert_eq!(read_facts(reader).expect("read"), Some(facts()));
+    assert_eq!(*left.lock().unwrap(), 0, "the read was interrupted");
+}
+
 /// An asset that a newer version holds refuses every edit, on every run: it is named, takes nothing
 /// of the limit, and the rest is recorded.
 #[test]
@@ -197,6 +223,31 @@ fn a_refused_video_holds_up_no_other_and_the_limit_counts_what_was_written() {
     assert_eq!(second.corrected, ids[3..]);
     assert!(!second.limit_reached);
     assert_eq!(video_of(&ws, ids[0]), None);
+}
+
+/// A write that fails for any other reason stops the run there, and what was written stays.
+#[test]
+fn a_write_that_fails_stops_the_run_and_keeps_what_was_recorded() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.workspace();
+    let ids: Vec<Uuid> = (0..3)
+        .map(|n| import_as_before(&scratch, &mut ws, &format!("{n}.mov"), &clip(n)))
+        .collect();
+    // No file can take the place of a directory.
+    let original = ws.original_path(&ids[1]).expect("original");
+    let sidecar = original.with_extension("cbor");
+    std::fs::remove_file(&sidecar).expect("remove");
+    std::fs::create_dir(&sidecar).expect("block");
+
+    let error = run(&mut ws, APPLY).expect_err("the second write fails");
+    assert!(
+        matches!(&error, RepairError::Lifecycle { asset_id, .. } if *asset_id == ids[1]),
+        "{error:?}"
+    );
+    let recorded: Vec<_> = ids.iter().map(|id| video_of(&ws, *id)).collect();
+    assert_eq!(recorded, [Some(facts()), None, None]);
+    let counts: Vec<_> = ids.iter().map(|id| records(&ws, *id)).collect();
+    assert_eq!(counts, [2, 1, 1]);
 }
 
 #[test]

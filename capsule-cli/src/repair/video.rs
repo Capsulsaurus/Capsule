@@ -93,7 +93,7 @@ impl<R: Read> Read for Watched<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.reader.read(buffer).map_err(|error| {
             let kind = error.kind();
-            // Whoever reads tries again after an interruption.
+            // `read_video_info` tries again after an interruption.
             if kind != io::ErrorKind::Interrupted {
                 let mut failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
                 failure.get_or_insert(error);
