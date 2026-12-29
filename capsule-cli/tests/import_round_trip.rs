@@ -395,7 +395,7 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
         32,
         "chromahash's DEFAULT_TIER is exactly 32 bytes"
     );
-    assert_eq!(lqip.format_version, 1, "the sidecar LQIP format version");
+    assert_eq!(lqip.format_version, 2, "the sidecar LQIP format version");
     let gps = sidecar.gps.as_ref().expect("the EXIF GPS fix");
     assert!(
         (gps.lat - EXIF_LAT).abs() < 1e-6 && (gps.lon - EXIF_LON).abs() < 1e-6,
