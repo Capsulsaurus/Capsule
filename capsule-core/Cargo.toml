@@ -151,7 +151,8 @@ libm = "0.2.16"
 #                     of, through `RawFile::open(..).process(..)`.
 #
 # Also absent: `heic` (refused by licence policy; upstream's decoder also needs a hardware HEVC
-# decoder), `svg`, and `cr3-decode` / `crw-decode`, which read metadata and no pixels. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
+# decoder), `svg`, and `cr3-decode` / `crw-decode`, whose layouts Capsule does not bound yet
+# (issue #1987). Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
 # Absent from wasm32.
 #
 # Video is absent too. It waits on `rawshift-video`, which is still an unimplemented

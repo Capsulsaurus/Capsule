@@ -96,30 +96,30 @@ B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static 
 
 Every build reads the same formats, all in Rust. The one exception is an AVIF from a guest (:rule[B5]). **Preview** says whether a thumbnail and a preview are made. A format without one is still stored whole (:rule[M1]). A test runs a generated file of each through the decoder and holds this table to the result.
 
-| Format       | Media type                | Preview | Limits                                                           |
-| ------------ | ------------------------- | ------- | ---------------------------------------------------------------- |
-| JPEG         | `image/jpeg`              | Yes     |                                                                  |
-| PNG          | `image/png`               | Yes     | Transparency is flattened                                        |
-| WebP         | `image/webp`              | Yes     | Transparency is flattened                                        |
-| JPEG XL      | `image/jxl`               | Yes     |                                                                  |
-| TIFF         | `image/tiff`              | Yes     |                                                                  |
-| GIF          | `image/gif`               | Yes     | The first frame                                                  |
-| Netpbm       | `image/x-portable-anymap` | Yes     | Binary files only                                                |
-| AVIF         | `image/avif`              | Yes     | Film grain and intra block copy need a hardware decoder          |
-| HEIC         | `image/heic`              | No      | Refused by licence (:rule[B6])                                   |
-| Sony ARW     | `image/x-sony-arw`        | Yes     |                                                                  |
-| Adobe DNG    | `image/x-adobe-dng`       | Yes     |                                                                  |
-| Canon CR2    | `image/x-canon-cr2`       | Yes     | Colours are off, the masked border shows, sRAW and mRAW deferred |
-| Canon CR3    | `image/x-canon-cr3`       | No      | Upstream has no decoder                                          |
-| Canon CRW    | `image/x-canon-crw`       | No      | Upstream has no decoder                                          |
-| Nikon NEF    | `image/x-nikon-nef`       | Yes     | Colours are off, high efficiency deferred                        |
-| Fujifilm RAF | `image/x-fuji-raf`        | Yes     | Colours are off, compressed Bayer files deferred                 |
+| Format       | Media type                | Preview | Limits                                                  |
+| ------------ | ------------------------- | ------- | ------------------------------------------------------- |
+| JPEG         | `image/jpeg`              | Yes     |                                                         |
+| PNG          | `image/png`               | Yes     | Transparency is flattened                               |
+| WebP         | `image/webp`              | Yes     | Transparency is flattened                               |
+| JPEG XL      | `image/jxl`               | Yes     |                                                         |
+| TIFF         | `image/tiff`              | Yes     |                                                         |
+| GIF          | `image/gif`               | Yes     | The first frame                                         |
+| Netpbm       | `image/x-portable-anymap` | Yes     | Binary files only                                       |
+| AVIF         | `image/avif`              | Yes     | Film grain and intra block copy need a hardware decoder |
+| HEIC         | `image/heic`              | No      | Refused by licence (:rule[B6])                          |
+| Sony ARW     | `image/x-sony-arw`        | Yes     |                                                         |
+| Adobe DNG    | `image/x-adobe-dng`       | Yes     |                                                         |
+| Canon CR2    | `image/x-canon-cr2`       | Yes     | Colours are off, sRAW and mRAW deferred                 |
+| Canon CR3    | `image/x-canon-cr3`       | No      | Not turned on yet                                       |
+| Canon CRW    | `image/x-canon-crw`       | No      | Not turned on yet                                       |
+| Nikon NEF    | `image/x-nikon-nef`       | Yes     | Colours are off, high efficiency deferred               |
+| Fujifilm RAF | `image/x-fuji-raf`        | Yes     | Colours are off, compressed Bayer files deferred        |
 
-Colours are off where upstream does not yet read the camera's white balance and black level from the file ([rawshift#176](https://github.com/visualcommons/rawshift/issues/176)). Such a preview shows what the photo is, not how it looks.
+Colours are off where upstream does not read the camera's white balance from the file. A few older cameras also state no black level or no image area ([rawshift#191](https://github.com/visualcommons/rawshift/issues/191)). Such a preview shows what the photo is, not how it looks. The decoders of CR3 and CRW are to be turned on in [#1987](https://github.com/Capsulsaurus/Capsule/issues/1987).
 
 ### Video Previews
 
-Video support waits on `rawshift-video`, which is a placeholder upstream. A video is stored, signed and verified like any file, and reports that no codec was available (:rule[M1], :rule[M3]).
+Video support waits on `rawshift-video`, which no build links yet. A video is stored, signed and verified like any file, and reports that no codec was available (:rule[M1], :rule[M3]).
 
 :::rules[Video]{planned="#907" complete}
 

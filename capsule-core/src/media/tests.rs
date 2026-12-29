@@ -1716,7 +1716,27 @@ fn nikon_nef(
 /// A Fujifilm RAF of 14-bit `samples`, unpacked, with `preview` as its JPEG. `xtrans` gives it the
 /// 6x6 colour layout of an X-Trans sensor, and it is a Bayer one otherwise.
 fn fujifilm_raf(width: u16, height: u16, samples: &[u16], preview: &[u8], xtrans: bool) -> Vec<u8> {
-    let mut directory = vec![0, 0, 0, 1 + u8::from(xtrans)];
+    fujifilm_raf_of_area(width, height, samples, preview, xtrans, None)
+}
+
+/// [`fujifilm_raf`], which states with `area` the part of the sensor that is the picture: top, left,
+/// height and width.
+fn fujifilm_raf_of_area(
+    width: u16,
+    height: u16,
+    samples: &[u16],
+    preview: &[u8],
+    xtrans: bool,
+    area: Option<[u16; 4]>,
+) -> Vec<u8> {
+    let entries = 1 + u8::from(xtrans) + if area.is_some() { 2 } else { 0 };
+    let mut directory = vec![0, 0, 0, entries];
+    if let Some([top, left, height, width]) = area {
+        for (tag, pair) in [(0x10, [top, left]), (0x11, [height, width])] {
+            directory.extend([0x01, tag, 0, 4]);
+            directory.extend(pair.iter().flat_map(|value| value.to_be_bytes()));
+        }
+    }
     directory.extend([0x01, 0x00, 0, 4]);
     directory.extend(height.to_be_bytes());
     directory.extend(width.to_be_bytes());
@@ -1872,6 +1892,19 @@ fn every_raw_family_decodes_through_the_raw_pipeline() {
             );
         }
     }
+}
+
+/// A RAW that states which part of its sensor is the picture is that size, and the probe says so
+/// before the decode. The masked border shows in neither.
+#[test]
+fn a_raw_is_the_size_of_its_image_area() {
+    let samples = split_cfa(24, 12, 12_000, 1_200);
+    let bytes = fujifilm_raf_of_area(24, 12, &samples, &[], false, Some([2, 4, 8, 16]));
+
+    let probed = RawshiftDecoder.probe(&bytes, "raf").expect("probe");
+    assert_eq!(probed.stored_dimensions, (16, 8));
+    let decoded = RawshiftDecoder.decode(&bytes, "raf").expect("decode");
+    assert_eq!((decoded.width(), decoded.height()), (16, 8));
 }
 
 /// `process` applies the orientation its reader reports, and Capsule the one a CR2, NEF or RAF states
@@ -4846,18 +4879,18 @@ fn textured(width: u32, height: u32) -> RgbaImage {
 #[test]
 fn each_derivative_is_its_golden() {
     let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
-        (2, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
+        (3, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
             14_936,
             "1547051d3f77b21792844bb545d83c1ea6fb1d827bce98fab6d00186dd8e9d0f",
             0,
         ),
-        (2, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
+        (3, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
             273_038,
             "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
             0,
         ),
-        (2, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
-        (2, DerivativeTier::Preview, DerivativeFormat::Jxl, 2) => (113_785, "", 15_925),
+        (3, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
+        (3, DerivativeTier::Preview, DerivativeFormat::Jxl, 2) => (113_785, "", 15_925),
         other => panic!("{other:?} has no golden: record one"),
     };
     let mean = |image: &RgbaImage| {
