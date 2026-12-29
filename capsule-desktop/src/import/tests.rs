@@ -159,6 +159,20 @@ fn a_check_that_skips_imported_files_does_not_read_twice_what_the_last_one_read(
     assert_eq!(counts(&afresh), (2, 2), "it is read when nothing knows it");
 }
 
+/// Thousands of folders do not become thousands of widgets: past the first, none is made.
+#[test]
+fn only_the_rows_that_are_shown_are_drawn() {
+    let mut made = Vec::new();
+    let (drawn, more) = draw_first(2, 0..5, |item| {
+        made.push(item);
+        item * 10
+    });
+    assert_eq!((drawn, more), (vec![0, 10], 3));
+    assert_eq!(made, [0, 1], "the rest is counted, not drawn");
+    assert_eq!(draw_first(2, 0..2, |item| item), (vec![0, 1], 0));
+    assert_eq!(draw_first(2, 0..0, |item| item), (vec![], 0));
+}
+
 /// What a folder counts is what leaving it out takes away, its subfolders included.
 #[test]
 fn a_folder_counts_the_files_that_leaving_it_out_takes_away() {

@@ -114,6 +114,17 @@ pub fn whole_folders(report: &DryRunReport) -> Vec<Tally> {
     whole
 }
 
+/// What `draw` makes of the first `most` of `items`, and how many more there are. Those are only
+/// counted: a collection has thousands, and each would be several widgets.
+pub fn draw_first<T, R>(
+    most: usize,
+    mut items: impl Iterator<Item = T>,
+    draw: impl FnMut(T) -> R,
+) -> (Vec<R>, usize) {
+    let drawn = items.by_ref().take(most).map(draw).collect();
+    (drawn, items.count())
+}
+
 /// A pattern that matches `text` and nothing else.
 fn literally(text: &str) -> String {
     let mut pattern = String::new();

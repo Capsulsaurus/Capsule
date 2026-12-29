@@ -820,17 +820,18 @@ impl Importer {
         if title == STOPPED {
             self.offer_to_go_on();
         }
+        let changed = self.say("changed");
         let failed = summary.outcomes.iter().filter_map(|(path, outcome)| {
             let why = match outcome {
-                ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => {
-                    why.clone()
-                }
-                ImportOutcome::ChangedSincePlan => self.say("changed"),
+                ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => why,
+                ImportOutcome::ChangedSincePlan => &changed,
                 _ => return None,
             };
-            Some(row(&path.display().to_string(), &why))
+            Some((path, why))
         });
-        self.draw_group("not_imported", failed);
+        self.draw_group("not_imported", failed, |(path, why)| {
+            row(&path.display().to_string(), why)
+        });
     }
 
     /// Show what an import would do, with a way to leave out what it should not.
@@ -842,7 +843,7 @@ impl Importer {
             self.result.append(&paragraph(&sentence));
         }
         let albums = report.folder_albums.iter().flat_map(|found| &found.folders);
-        let albums = albums.map(|line| {
+        self.draw_group("by_album", albums, |line| {
             let folder = line.folder.clone().unwrap_or_else(|| self.say("loose"));
             let key = if line.new { "album.new" } else { "album.held" };
             let album = [("name", capsule_i18n::Value::Str(&line.album))];
@@ -855,8 +856,7 @@ impl Importer {
             row.add_suffix(&files);
             row
         });
-        self.draw_group("by_album", albums);
-        let types = report.by_extension.iter().map(|tally| {
+        self.draw_group("by_type", report.by_extension.iter(), |tally| {
             let title = if tally.name.is_empty() {
                 self.say("no_extension")
             } else {
@@ -865,18 +865,17 @@ impl Importer {
             let pattern = import::pattern_of_type(&tally.name);
             self.tallied(&title, tally.files, tally.bytes, pattern)
         });
-        self.draw_group("by_type", types);
         let folders = import::whole_folders(report);
-        let folders = folders.iter().map(|tally| {
+        self.draw_group("by_folder", folders.iter(), |tally| {
             let pattern = import::pattern_of_folder(&tally.name);
             self.tallied(&tally.name, tally.files, tally.bytes, pattern)
         });
-        self.draw_group("by_folder", folders);
         let failed = report.outcomes.iter();
         let failed =
             failed.filter(|file| file.status == DryRunStatus::Not(FileImportStatus::Failed));
-        let failed = failed.map(|file| row(&file.path, file.error.as_deref().unwrap_or_default()));
-        self.draw_group("not_imported", failed);
+        self.draw_group("not_imported", failed, |file| {
+            row(&file.path, file.error.as_deref().unwrap_or_default())
+        });
     }
 
     /// The row of a type or a folder, with a button that leaves it out where `pattern` can say so.
@@ -914,21 +913,26 @@ impl Importer {
         row
     }
 
-    /// A list under the heading at `key`, of the first rows. Nothing where there are none.
-    fn draw_group(&self, key: &str, rows: impl Iterator<Item = adw::ActionRow>) {
-        let mut rows = rows.peekable();
-        if rows.peek().is_none() {
+    /// A list under the heading at `key`, of the rows that `draw` makes of the first `items`.
+    /// Nothing where there are none.
+    fn draw_group<T>(
+        &self,
+        key: &str,
+        items: impl Iterator<Item = T>,
+        draw: impl FnMut(T) -> adw::ActionRow,
+    ) {
+        let (rows, more) = import::draw_first(ROWS, items, draw);
+        if rows.is_empty() {
             return;
         }
         let title = self.say(key);
         self.result.append(&heading(&title));
         let list = boxed_list();
         name(&list, &title);
-        for row in rows.by_ref().take(ROWS) {
-            list.append(&row);
+        for row in &rows {
+            list.append(row);
         }
         self.result.append(&list);
-        let more = rows.count();
         if more > 0 {
             let more = more.to_string();
             let more = [("count", capsule_i18n::Value::Str(&more))];
