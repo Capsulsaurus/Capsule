@@ -17,7 +17,7 @@ pub mod fixtures;
 
 /// The most that is read of one video: 256 MiB. The index of a day of video is smaller, and a
 /// damaged size can claim the whole file for it, which Rawshift would hold in memory.
-const READ_LIMIT: u64 = 256 << 20;
+pub const READ_LIMIT: u64 = 256 << 20;
 
 /// What `reader`, a video, records of its first video track.
 ///

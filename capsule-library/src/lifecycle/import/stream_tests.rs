@@ -241,3 +241,52 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
         assert_eq!(short.asked(), asked[..asked_until]);
     }
 }
+
+/// A video, and a still that this build does not decode, take memory for what is read of them before
+/// it is read, and give all of it back. Where they get none they stop.
+#[test]
+fn a_file_that_is_not_decoded_takes_memory_while_its_facts_are_read() {
+    let dir = TempDir::new().unwrap();
+    let mut heic = vec![0, 0, 0, 24];
+    heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+    let files = [
+        ("a.mov", mov(*b"hvc1", 30_000, 1001, 3_004), Some("hvc1")),
+        ("a.heic", heic, None),
+    ];
+    let staging = Staging::of(dir.path());
+    for (name, bytes, codec) in files {
+        let src = dir.path().join(name);
+        fs::write(&src, &bytes).unwrap();
+        let size = bytes.len() as u64;
+        let read = |allowance: &Recorded| {
+            let staged = staging.read(&src, true).unwrap();
+            ReadSource::read_ahead(staged, &src, Previews::Later, None, allowance)
+                .map(|read| read.unwrap())
+        };
+
+        let plenty = Recorded::default();
+        let source = read(&plenty).expect("it is read");
+        let read_codec = source.video.and_then(|video| video.codec);
+        assert_eq!(read_codec.as_deref(), codec, "{name}");
+        // The last is for the pixels, of which there are none.
+        let asked = [Asked::Take(size), Asked::GiveBack(size), Asked::GiveBack(0)];
+        assert_eq!(plenty.asked(), asked, "{name}");
+
+        let none = Recorded::granting(0);
+        assert!(read(&none).is_none(), "{name}: the run is over");
+        assert_eq!(none.asked(), [Asked::Take(size)], "{name}");
+    }
+}
+
+/// No more is taken than is read: of a video its index up to the limit, and of a still over the bound
+/// on the EXIF scan nothing.
+#[test]
+fn the_memory_for_facts_follows_the_limits_of_what_is_read() {
+    assert_eq!(facts_bytes(video::READ_LIMIT, true), video::READ_LIMIT);
+    assert_eq!(facts_bytes(u64::MAX, true), video::READ_LIMIT);
+    assert_eq!(
+        facts_bytes(MAX_HELD_STILL_BYTES, false),
+        MAX_HELD_STILL_BYTES
+    );
+    assert_eq!(facts_bytes(MAX_HELD_STILL_BYTES + 1, false), 0);
+}
