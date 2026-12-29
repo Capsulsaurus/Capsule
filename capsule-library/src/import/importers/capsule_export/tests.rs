@@ -306,7 +306,8 @@ fn the_manifest_tells_an_attached_xmp_from_the_exports_own() {
 }
 
 /// Without a manifest that lists the photo, a lone XMP that starts like Capsule's is Capsule's. Of
-/// two one is the user's, and both are kept.
+/// two one is the user's, and both are kept. A manifest that lists the XMP as an original, but not the
+/// JSON sidecar, is of a later export without JSON sidecars, and what it says of the XMP counts.
 #[test]
 fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
     let (json, xmp) = (sidecar(json!({})), xmp());
@@ -314,13 +315,21 @@ fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
     let later = String::from_utf8(manifest(&[("a.jpg.json", "json"), ("a.xmp", "original")]))
         .unwrap()
         .replace("capsule-export/v1", "capsule-export/v9");
-    let manifests: [Option<&[u8]>; 4] = [
-        None,
-        Some(&elsewhere),
-        Some(later.as_bytes()),
-        Some(&elsewhere[..60]),
+    let without_json = manifest(&[
+        ("a.jpg", "original"),
+        ("a.xmp", "original"),
+        ("b.jpg", "original"),
+        ("b.xmp", "rendition"),
+    ]);
+    let by_name = ["a.jpg", "b.jpg", "b.jpg.xmp", "b.xmp"];
+    let manifests: [(Option<&[u8]>, [&str; 4]); 5] = [
+        (None, by_name),
+        (Some(&elsewhere), by_name),
+        (Some(later.as_bytes()), by_name),
+        (Some(&elsewhere[..60]), by_name),
+        (Some(&without_json), ["a.jpg", "a.xmp", "b.jpg", "b.xmp"]),
     ];
-    for manifest in manifests {
+    for (manifest, kept) in manifests {
         let mut files: Vec<(&str, &[u8])> = vec![
             ("a.jpg", b"photo"),
             ("a.jpg.json", &json),
@@ -334,7 +343,7 @@ fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
 
         let read = read(&folder(&files), &[]);
 
-        assert_eq!(read.kept, ["a.jpg", "b.jpg", "b.jpg.xmp", "b.xmp"]);
+        assert_eq!(read.kept, kept);
         assert_eq!(read.notes, []);
     }
 }

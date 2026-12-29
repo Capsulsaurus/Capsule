@@ -16,7 +16,8 @@
 //!
 //! A user can attach an XMP that an export once wrote to a photo, and it has that beginning too. The
 //! manifest tells the two apart. Where none lists the JSON sidecar, as in a folder copied out of an
-//! export, the name beside the sidecar decides, and of two such files both stay (`twins_among`).
+//! export, a file that a manifest calls an original stays, and the name beside the sidecar decides
+//! for the others: of two such files both stay (`twins_among`).
 //!
 //! Anything else stays a file to import. So does a file of these kinds that has a sidecar of its
 //! own, because it was an original in the library that wrote the export.
@@ -101,7 +102,7 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
     // What is left out in silence, and what is left out and said.
     let mut used: HashSet<PathBuf> = HashSet::new();
     let mut said: Vec<(PathBuf, ScanNote)> = Vec::new();
-    // The XMP files that no manifest says anything of.
+    // The XMP files whose JSON sidecar no manifest lists, but for those that one calls an original.
     let (mut by_name, mut in_doubt) = (0_usize, 0_usize);
     for (path, own) in own {
         let document = match own {
@@ -117,7 +118,9 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
         let exported: Vec<PathBuf> = twins_of(&photo)
             .into_iter()
             .filter(|twin| present.contains(twin.as_path()))
-            .filter(|twin| !originals.contains(twin) && is_exported_xmp(twin))
+            .filter(|twin| !originals.contains(twin))
+            .filter(|twin| !matches!(roles.get(twin), Some(Role::Original | Role::Rendition)))
+            .filter(|twin| is_exported_xmp(twin))
             .collect();
         let found = exported.len();
         let mut its_files = twins_among(exported, &path, &roles);
@@ -153,7 +156,7 @@ pub(crate) fn take(files: &mut Vec<PathBuf>, notes: &mut BTreeMap<PathBuf, ScanN
         tracing::warn!(
             left_out = by_name,
             kept = in_doubt,
-            "import scan: no manifest lists these XMP files, so their names decided"
+            "import scan: no manifest lists the JSON sidecars of these XMP files, so their names decided"
         );
     }
     said.retain(|(path, _)| !used.contains(path));
@@ -195,7 +198,7 @@ fn twins_of(photo: &Path) -> BTreeSet<PathBuf> {
 }
 
 /// The files of `exported` that are the twin of the JSON sidecar at `json`. Each is beside its photo
-/// under a name a twin can have, and starts as one does.
+/// under a name a twin can have, starts as one does, and is no original to any manifest.
 ///
 /// A manifest that lists the sidecar lists its twin too, if one was written. Without it a lone file
 /// is taken for the twin. An export writes one at most, so of two files one is the user's, and both
