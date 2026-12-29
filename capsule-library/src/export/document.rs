@@ -21,6 +21,8 @@ const COARSE_METRES: u32 = 1_000;
 
 /// The `format` of a JSON sidecar.
 pub(crate) const SIDECAR_FORMAT: &str = "capsule-export-sidecar/v1";
+/// The `format` of the manifest.
+pub(crate) const MANIFEST_FORMAT: &str = "capsule-export/v1";
 
 /// What an export takes away, in the report's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

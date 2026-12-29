@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
 use crate::export::Role;
-use crate::export::document::{JsonSidecar, SIDECAR_FORMAT, Stack, XMP_HEAD};
+use crate::export::document::{JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_HEAD};
 use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
@@ -72,7 +72,6 @@ enum Own {
 /// What an import reads of a manifest.
 #[derive(Deserialize)]
 struct Manifest {
-    format: String,
     entries: Vec<Listed>,
 }
 
@@ -277,15 +276,19 @@ fn roles_in<'a>(
 }
 
 /// The entries of the manifest at `path`. It has several for each photo of the export, so it is read
-/// as a stream and has no largest size.
+/// as a stream and has no largest size. The format is judged first, because the entries of a later one
+/// need not parse.
 fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
-    let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
-    if manifest.format != "capsule-export/v1" {
+    let mut file = SourceFile::open(path)?;
+    let head = head_of(&mut file, HEAD_BYTES)?;
+    let format = format_of(&head).unwrap_or_default();
+    if format != MANIFEST_FORMAT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("its format is {}", manifest.format),
+            format!("its format is {format}"),
         ));
     }
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(head.as_slice().chain(file)))?;
     Ok(manifest.entries)
 }
 
@@ -338,8 +341,12 @@ fn format_of(head: &[u8]) -> Option<&str> {
 }
 
 fn head(path: &Path, bytes: u64) -> io::Result<Vec<u8>> {
+    head_of(&mut SourceFile::open(path)?, bytes)
+}
+
+fn head_of(file: &mut SourceFile, bytes: u64) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
-    SourceFile::open(path)?.take(bytes).read_to_end(&mut head)?;
+    file.take(bytes).read_to_end(&mut head)?;
     Ok(head)
 }
 

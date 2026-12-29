@@ -597,6 +597,7 @@ fn a_photo_deleted_since_the_plan_is_left_out_and_said_so() {
     assert_eq!(report.failed[0].asset, lib.photos[0]);
     let files = unzipped(&out.path().join("capsule-export.zip"));
     let manifest: Value = serde_json::from_slice(&files["capsule-export.json"]).unwrap();
+    assert_eq!(manifest["format"], "capsule-export/v1");
     let head = lib.ws.asset(&lib.photos[1]).unwrap().chain.head().unwrap();
     let entries = manifest["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);

@@ -19,7 +19,7 @@
 //!
 //! # RAW: the same five steps through a different reader
 //!
-//! ARW, CR2, DNG, NEF and RAF do not go through `decode_standard_image`. They go through
+//! ARW, CR2, CR3, CRW, DNG, NEF and RAF do not go through `decode_standard_image`. They go through
 //! `rawshift-image`'s `RawFile::open(..)` and `process(..)`, which runs black level, white
 //! balance, demosaic, colour matrix, tone mapping, the file's default crop **and the EXIF
 //! orientation** itself, then tags the result display-referred sRGB. So the RAW path differs at
@@ -48,11 +48,14 @@
 //!   budgets proportional to its length, and refuses a black-level pattern or a bad-pixel list
 //!   stating more than a reader can hold it to. The DNG bounds apply to every file whose IFD0
 //!   states `DNGVersion`, because the reader opens any such file as a DNG whatever its name.
-//!   A RAF is no TIFF, so the walk has nothing to read in it; its reader holds the whole file and
-//!   borrows every range the file states.
+//!   A RAF, a CR3 and a CRW are no TIFF, so the walk has nothing to read in them. The readers of a RAF
+//!   and a CRW hold the whole file and borrow every range it states. A CR3's copies at most the first
+//!   16 MiB of the file, to find its boxes, and 4 MiB of timed metadata, and holds what it copies out
+//!   of the TIFF streams in them to the length of each. None of the three allocates for the image
+//!   before it is decoded, at the sensor size that the budget has then held.
 //! - **Orientation** is applied by `process` where the reader reports one, so it is named in
-//!   `orientation_applied` and never applied a second time here. The CR2, NEF and RAF readers
-//!   report none, so Capsule reads the tag and applies it after `process`.
+//!   `orientation_applied` and never applied a second time here. The CR2, CR3, CRW, NEF and RAF
+//!   readers report none, so Capsule reads what the file states and applies it after `process`.
 //! - **Unsupported variants defer.** A compression, a camera or a coding tool upstream has no
 //!   decoder for is an error it marks as unsupported, and that is mapped to
 //!   [`MediaError::UnsupportedFormat`] — `DeferredNoCodec`, backfillable when upstream grows the
@@ -109,6 +112,7 @@ use rawshift_image::processing::{BayerAlgorithm, DemosaicMethod, ProcessingOptio
 use rawshift_image::transforms::compute_camera_to_srgb;
 use rawshift_image::transforms::orientation::apply_orientation;
 
+use super::canon::{cr3_ifd0, crw_orientation};
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
 use super::tiff_bounds::{IfdRefusal, IfdWalk, MAX_IFD_DEPTH, check_ifd_bounds};
@@ -655,7 +659,7 @@ fn raw_layout(
             .zip(lengths.iter().copied())
             .collect()
     };
-    // CR2, NEF and RAF: one stream covering the whole sensor. None of the three reports an
+    // CR2, CR3, CRW, NEF and RAF: one stream covering the whole sensor. None of them reports an
     // orientation (see `unapplied_orientation`).
     let one_stream = |sensor: Dimensions, area: Rect, offset, length, bit_depth| RawLayout {
         sensor: (sensor.width(), sensor.height()),
@@ -676,6 +680,34 @@ fn raw_layout(
     Ok(match raw {
         RawFile::Cr2(cr2) => {
             let m = cr2.metadata().ok_or_else(missing)?;
+            one_stream(
+                m.sensor_size,
+                m.active_area,
+                m.raw_data_offset,
+                m.raw_data_size,
+                m.bit_depth,
+            )
+        }
+        RawFile::Cr3(cr3) => {
+            let m = cr3.metadata().ok_or_else(missing)?;
+            // Only a file without a track of sensor data states no size. The size is the one the
+            // decoder allocates from, and its tiles lie inside the one stream.
+            let Some((sensor, area)) = m.sensor_size.zip(m.active_area) else {
+                return Err(MediaError::Decode {
+                    format,
+                    detail: "CR3 file states no sensor size".to_owned(),
+                });
+            };
+            one_stream(
+                sensor,
+                area,
+                m.raw_data_offset,
+                m.raw_data_size,
+                m.bit_depth,
+            )
+        }
+        RawFile::Crw(crw) => {
+            let m = crw.metadata().ok_or_else(missing)?;
             one_stream(
                 m.sensor_size,
                 m.active_area,
@@ -1090,9 +1122,10 @@ fn open_raw_within(
 
 /// The orientation a RAW states and its reader does not report, so `process` will not apply it.
 ///
-/// Upstream's CR2, NEF and RAF readers report none (visualcommons/rawshift#176 lists what a
-/// developed picture of the three still lacks). A CR2 or NEF states it in IFD0, like any TIFF; a
-/// RAF in the EXIF of its embedded JPEG. `None` once upstream reports one, which is then applied
+/// Upstream's CR2, CR3, CRW, NEF and RAF readers report none (visualcommons/rawshift#176 lists what
+/// a developed picture still lacks). A CR2 or NEF states it in IFD0, like any TIFF; a CR3 in the
+/// IFD0 one of its boxes holds; a CRW as a rotation in degrees; a RAF in the EXIF of its embedded
+/// JPEG. `None` once upstream reports one, which is then applied
 /// there and never twice.
 fn unapplied_orientation(raw: &mut OpenRaw<'_>, bytes: &[u8], format: StillFormat) -> Option<u16> {
     if raw.metadata().image.orientation.is_some() {
@@ -1100,6 +1133,12 @@ fn unapplied_orientation(raw: &mut OpenRaw<'_>, bytes: &[u8], format: StillForma
     }
     match raw {
         RawFile::Cr2(_) | RawFile::Nef(_) => orientation_of(bytes, format),
+        RawFile::Cr3(_) => {
+            // The walk of the file saw no TIFF, so this one gets its own before it is parsed.
+            let ifd0 = cr3_ifd0(bytes).filter(|ifd0| check_ifd_bounds(ifd0).is_ok())?;
+            orientation_of(ifd0, StillFormat::Tiff)
+        }
+        RawFile::Crw(_) => crw_orientation(bytes),
         RawFile::Raf(raf) => {
             let jpeg = raf.thumbnail().ok().flatten()?;
             orientation_of(&jpeg, StillFormat::Jpeg)

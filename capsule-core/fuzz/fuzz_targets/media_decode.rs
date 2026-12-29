@@ -7,8 +7,9 @@
 use capsule_core::media::{Decoder, RawshiftDecoder, StillFormat};
 use libfuzzer_sys::fuzz_target;
 
-const EXTENSIONS: [&str; 13] = [
+const EXTENSIONS: [&str; 15] = [
     "jpg", "png", "jxl", "tif", "gif", "arw", "dng", "avif", "webp", "ppm", "cr2", "nef", "raf",
+    "cr3", "crw",
 ];
 
 fuzz_target!(|data: &[u8]| {

@@ -37,7 +37,7 @@
 //! deferral — never a silent absence, and never a panic.
 //!
 //! **Decode** covers JPEG, PNG, WebP, JXL, TIFF, GIF, Netpbm and AVIF, and the RAW families ARW,
-//! CR2, DNG, NEF and RAF through `rawshift-image`'s RAW pipeline rather than its standard-image one
+//! CR2, CR3, CRW, DNG, NEF and RAF through `rawshift-image`'s RAW pipeline rather than its standard-image one
 //! (see `media::decode`). All of it is pure Rust and in every build. A variant upstream has no
 //! decoder for, such as an AVIF with film grain or a high-efficiency NEF, defers like a missing
 //! codec. The opt-in `media-avif-decode` feature, which the CLI enables, offers an AVIF to a
@@ -49,17 +49,17 @@
 //! recorded deferral.
 //!
 //! **Embedded previews** ([`extract_embedded_preview`])
-//! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same
-//! IFD walk and pixel budget, and never developed, uploaded or signed. They are a stand-in on
+//! are read through `RawFile::thumbnail`, under the same IFD walk and pixel budget, from every RAW
+//! family whose preview upstream finds, and never developed, uploaded or signed. They are a stand-in on
 //! the render ladder until an encoded tier exists, not a derivative.
 //!
-//! HEIC, CR3 and CRW sniff correctly and refuse to decode. HEIC is refused by decision: libheif and
-//! libde265 are LGPL-3.0 and excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a
-//! hardware HEVC decoder besides, and is not enabled). The decoders of CR3 and CRW are not enabled
-//! yet (issue #1987). WebP **encode** is not enabled.
+//! HEIC sniffs correctly and refuses to decode, by decision: libheif and libde265 are LGPL-3.0 and
+//! excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a hardware HEVC decoder besides,
+//! and is not enabled). WebP **encode** is not enabled.
 //!
 //! [`rawshift-image`]: https://docs.rs/rawshift-image
 
+mod canon;
 mod decode;
 mod derivative;
 mod detect;

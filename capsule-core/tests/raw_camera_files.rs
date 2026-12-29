@@ -6,8 +6,8 @@
 //! elements. The unit fixtures prove each refusal on synthetic 16x8 files; only a file a camera
 //! wrote proves the limits leave room for a real one. Camera files are tens of MB and carry their
 //! makers' licences, so none is committed: this case reads one of each from the paths in
-//! `CAPSULE_TEST_ARW`, `CAPSULE_TEST_CR2`, `CAPSULE_TEST_DNG`, `CAPSULE_TEST_NEF` and
-//! `CAPSULE_TEST_RAF` and is ignored unless asked for:
+//! `CAPSULE_TEST_ARW`, `CAPSULE_TEST_CR2`, `CAPSULE_TEST_CR3`, `CAPSULE_TEST_CRW`,
+//! `CAPSULE_TEST_DNG`, `CAPSULE_TEST_NEF` and `CAPSULE_TEST_RAF` and is ignored unless asked for:
 //!
 //! ```sh
 //! CAPSULE_TEST_DNG=/path/to/camera.dng … \
@@ -103,6 +103,8 @@ fn assert_thumbnails(var: &str, ext: &str, format: StillFormat) {
 fn a_camera_file_of_each_raw_family_reaches_a_thumbnail() {
     assert_thumbnails("CAPSULE_TEST_ARW", "arw", StillFormat::Arw);
     assert_thumbnails("CAPSULE_TEST_CR2", "cr2", StillFormat::Cr2);
+    assert_thumbnails("CAPSULE_TEST_CR3", "cr3", StillFormat::Cr3);
+    assert_thumbnails("CAPSULE_TEST_CRW", "crw", StillFormat::Crw);
     assert_thumbnails("CAPSULE_TEST_DNG", "dng", StillFormat::Dng);
     assert_thumbnails("CAPSULE_TEST_NEF", "nef", StillFormat::Nef);
     assert_thumbnails("CAPSULE_TEST_RAF", "raf", StillFormat::Raf);
