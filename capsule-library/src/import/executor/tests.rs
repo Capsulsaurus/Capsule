@@ -1301,7 +1301,6 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
     );
 }
 
-/// The file in hand is finished, nothing after it is begun, and a new run takes the rest.
 /// The time left goes by bytes: those of each candidate add up to what the start announced, for
 /// files that are imported and for duplicates alike.
 #[test]
@@ -1332,6 +1331,7 @@ fn progress_counts_the_bytes_of_every_file() {
     }
 }
 
+/// The file in hand is finished, nothing after it is begun, and a new run takes the rest.
 #[test]
 fn a_cancelled_run_finishes_its_file_and_the_next_goes_on() {
     let lib_dir = TempDir::new().unwrap();
