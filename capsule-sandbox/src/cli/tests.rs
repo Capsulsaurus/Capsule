@@ -112,7 +112,7 @@ fn a_run_whose_files_pass_the_ceiling_is_stopped_and_says_why() {
     let ceiling = (2 << 30) + 4_000_000;
     let mut stops = 0;
     let mut look = |stopped: bool| {
-        let Some((why, last)) = to_stop(state.about_full(ceiling)) else {
+        let Some((why, last)) = to_stop(state.about_full_with(u64::MAX, ceiling)) else {
             return false;
         };
         assert!(!last, "a disk that was measured does not end the container");
