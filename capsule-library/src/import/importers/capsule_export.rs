@@ -279,7 +279,8 @@ fn roles_in<'a>(
 /// as a stream and has no largest size. The format is judged first, because the entries of a later one
 /// need not parse.
 fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
-    let head = head(path, HEAD_BYTES)?;
+    let mut file = SourceFile::open(path)?;
+    let head = head_of(&mut file, HEAD_BYTES)?;
     let format = format_of(&head).unwrap_or_default();
     if format != MANIFEST_FORMAT {
         return Err(io::Error::new(
@@ -287,7 +288,7 @@ fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
             format!("its format is {format}"),
         ));
     }
-    let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(head.as_slice().chain(file)))?;
     Ok(manifest.entries)
 }
 
@@ -340,8 +341,12 @@ fn format_of(head: &[u8]) -> Option<&str> {
 }
 
 fn head(path: &Path, bytes: u64) -> io::Result<Vec<u8>> {
+    head_of(&mut SourceFile::open(path)?, bytes)
+}
+
+fn head_of(file: &mut SourceFile, bytes: u64) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
-    SourceFile::open(path)?.take(bytes).read_to_end(&mut head)?;
+    file.take(bytes).read_to_end(&mut head)?;
     Ok(head)
 }
 
