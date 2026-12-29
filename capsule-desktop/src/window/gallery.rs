@@ -87,8 +87,9 @@ pub(super) struct Gallery {
     filters: Filters,
     /// Opens the list of the keys.
     help: gtk4::Button,
-    /// A key that is not repeated is down.
-    is_held: Cell<bool>,
+    /// The newest key that is down and is not repeated, by its place on the keyboard: a sign can be
+    /// another one by the time its key is let go.
+    held: Cell<Option<u32>>,
     /// Something was decided since the library was opened.
     is_begun: Cell<bool>,
 
@@ -196,7 +197,7 @@ impl Gallery {
                 .icon_name("input-keyboard-symbolic")
                 .tooltip_text(strings.get("app.culling.shortcuts"))
                 .build(),
-            is_held: Cell::default(),
+            held: Cell::default(),
             is_begun: Cell::default(),
             lists,
             rows: RefCell::default(),
@@ -450,7 +451,16 @@ impl Gallery {
     /// Select the photo at `at` in the grid and no other, scroll to it, and with `focus` have the keys
     /// go there.
     fn select(&self, at: usize, focus: bool) {
-        if at < self.browser.borrow().len()
+        let (count, filter) = {
+            let browser = self.browser.borrow();
+            (browser.len(), browser.filter())
+        };
+        // An empty grid takes no keys. What emptied it does, unless that was a search, whose field has
+        // them already.
+        if count == 0 && focus && filter != Filter::default() && self.viewer.borrow().is_none() {
+            self.filters.button.grab_focus();
+        }
+        if at < count
             && let Ok(at) = u32::try_from(at)
         {
             let mut flags = gtk4::ListScrollFlags::SELECT;
@@ -745,8 +755,11 @@ impl Gallery {
                 }
             }
         ));
-        // After the grid, which has keys of its own.
-        self.stack.add_controller(self.keys(|_, _| false));
+        // After the grid, which has keys of its own, and on the bars too: they have the keys when the
+        // list is empty, and an undo may be what is wanted then.
+        if let Some(content) = self.split.content() {
+            content.add_controller(self.keys(|_, _| false));
+        }
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -756,7 +769,12 @@ impl Gallery {
         released.connect_key_released(glib::clone!(
             #[weak(rename_to = gallery)]
             self,
-            move |_, _, _, _| gallery.is_held.set(false)
+            move |_, _, place, _| {
+                // A fast hand is on the next key before it leaves this one.
+                if gallery.held.get() == Some(place) {
+                    gallery.held.set(None);
+                }
+            }
         ));
         // The window outlives the library, and shows others after it.
         self.view.connect_destroy(glib::clone!(
@@ -770,7 +788,7 @@ impl Gallery {
         window.connect_is_active_notify(glib::clone!(
             #[weak(rename_to = gallery)]
             self,
-            move |_| gallery.is_held.set(false)
+            move |_| gallery.held.set(None)
         ));
     }
 
@@ -796,14 +814,18 @@ impl Gallery {
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |_, key, _, held| {
+            move |_, key, place, held| {
+                // The list of a filter is over the photos, and they are not what is looked at.
+                if gallery.filters.button.is_active() {
+                    return glib::Propagation::Proceed;
+                }
                 let press = Press::new(key, held);
                 let is_right_to_left = gallery.grid.direction() == gtk4::TextDirection::Rtl;
                 let is_answered = if press.is_for_help() {
                     gallery.show_keys();
                     true
                 } else if let Some(verb) = press.verb(is_right_to_left) {
-                    if keys::repeats(verb) || !gallery.is_held.replace(true) {
+                    if keys::repeats(verb) || gallery.held.replace(Some(place)) != Some(place) {
                         gallery.cull(verb);
                     }
                     true

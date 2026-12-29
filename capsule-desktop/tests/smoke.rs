@@ -207,23 +207,27 @@ impl App {
 
     fn key_with(&self, key: Key, held: ModifierType) {
         self.hold(key, held);
+        self.let_go_of(key);
+    }
+
+    fn let_go_of(&self, key: Key) {
         let key: u32 = key.into_glib();
         for keys in keys_of(self.window.upcast_ref()) {
-            keys.emit_by_name::<()>("key-released", &[&key, &0u32, &held]);
+            keys.emit_by_name::<()>("key-released", &[&key, &key, &ModifierType::empty()]);
         }
     }
 
-    /// Press a key and keep it down.
+    /// Press a key and keep it down. Its sign stands for its place on the keyboard too.
     fn hold(&self, key: Key, held: ModifierType) {
         let pages = self.shown::<adw::NavigationPage>().into_iter();
-        let stacks = self.shown::<gtk4::Stack>().into_iter();
+        let grids = self.shown::<adw::ToolbarView>().into_iter();
         let mut keys = pages
             .map(Cast::upcast::<gtk4::Widget>)
-            .chain(stacks.map(Cast::upcast))
+            .chain(grids.map(Cast::upcast))
             .flat_map(|widget| keys_of(&widget));
         let taken = keys.any(|keys| {
             let key: u32 = key.into_glib();
-            keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &held])
+            keys.emit_by_name::<bool>("key-pressed", &[&key, &key, &held])
         });
         assert!(taken, "nobody answers {key:?}");
     }
@@ -921,6 +925,50 @@ fn a_range_is_rejected_at_once_and_the_rejects_are_looked_through_before_they_go
     ];
     let names = &["one", "two", "three", "four", "clip"];
     assert_eq!(stored(&path, names), expected);
+}
+
+#[gtk4::test]
+fn a_fast_hand_loses_no_verdict() {
+    let scratch = TempDir::new().unwrap();
+    let names = ["one.png", "two.png", "three.png"];
+    let path = filled(scratch.path(), &names, write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(3));
+    let none = ModifierType::empty();
+    // The next key is down before the one before it is up, and then stays down.
+    app.hold(Key::p, none);
+    app.hold(Key::x, none);
+    app.let_go_of(Key::p);
+    app.hold(Key::x, none);
+    app.let_go_of(Key::x);
+    app.wait_for(&app.strings.position(2, 3));
+    app.wait_for_flag(CullFlag::Neutral, 0);
+    app.wait_for_saved();
+    app.window.close();
+    let expected = [
+        (CullFlag::Pick, 0, false),
+        (CullFlag::Reject, 0, false),
+        (CullFlag::Neutral, 0, false),
+    ];
+    assert_eq!(stored(&path, &["one", "two", "three"]), expected);
+}
+
+#[gtk4::test]
+fn an_empty_list_has_the_keys_still() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.key(Key::p);
+    app.key_with(Key::BackSpace, CONTROL);
+    app.wait_for(&app.strings.get("app.culling.empty.title"));
+    let focus = gtk4::prelude::GtkWindowExt::focus(&app.window).expect("something has the keys");
+    let mut above = std::iter::successors(Some(focus), WidgetExt::parent);
+    assert!(above.any(|widget| widget.is::<adw::ToolbarView>() && !keys_of(&widget).is_empty()));
+    app.key_with(Key::z, CONTROL);
+    app.wait_for(&app.photos(2));
+    app.wait_for(&app.strings.position(0, 2));
+    app.wait_for_flag(CullFlag::Neutral, 0);
 }
 
 #[gtk4::test]
