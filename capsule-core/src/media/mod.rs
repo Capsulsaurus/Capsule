@@ -67,6 +67,10 @@ mod error;
 mod rendition;
 mod resize;
 mod tiff_bounds;
+// `native`-gated for its caller, as `guarded` below is, and because `rawshift-video` is a dependency
+// of `native` alone.
+#[cfg(feature = "native")]
+pub mod video;
 
 // `native`-gated because `lifecycle` is its only caller and `lifecycle` is `native`-gated: a
 // `--features media` build without `native` (which the aarch64 cross-check uses, to isolate the

@@ -14,7 +14,7 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype, SourceTimes};
+use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype, SourceTimes, VideoInfo};
 use super::entry::CopiedFrom;
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
@@ -378,6 +378,9 @@ sidecar_fields! {
         optional source_times: Option<SourceTimes>,
         /// Pixel dimensions. Absent when unknown.
         optional dimensions: Option<Dimensions>,
+        /// What a video's container says about its main video track, as imported (I1–I4). Absent for
+        /// a still, and when the container says nothing.
+        optional video: Option<VideoInfo>,
     }
     group "Display placeholder" {
         /// Display placeholder ([LQIP](/design/thumbnails/#lqip)).

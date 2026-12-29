@@ -14,10 +14,10 @@ use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, forward_to_deserialize_any};
 use serde_json::{Map, Value};
 
-use super::capture_facts::{CaptureSettings, CaptureTz, SourceTimes};
+use super::capture_facts::{CaptureSettings, CaptureTz, SourceTimes, VideoInfo};
 use super::entry::CopiedFrom;
 use super::gps_capture::{Altitude, Bearing, GpsAccuracy, GpsCapture};
-use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo};
+use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity};
 use super::region::Region;
 use super::sidecar_v1::{
     self, AiTag, Attachment, CameraId, Dimensions, Gps, Lqip, StackMembership,

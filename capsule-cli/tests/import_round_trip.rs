@@ -46,6 +46,7 @@ use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_core::domain::{GpsDatum, StackType};
+use capsule_core::media::video::fixtures::mov;
 use capsule_core::sidecar::{
     CullFlag, RegionShape, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole, live_region,
 };
@@ -848,6 +849,44 @@ fn the_dates_of_a_file_are_shown_and_outlive_an_edit_and_a_rebuild() {
     let after = shown();
     assert_eq!(after["tags_user"], serde_json::json!(["beach"]));
     assert_eq!(after["source_times"], imported["source_times"]);
+}
+
+/// `capsule show` says what a video is from its sidecar alone, also after an edit and a rebuild by
+/// other processes.
+#[test]
+fn the_facts_of_a_video_are_shown_and_outlive_an_edit_and_a_rebuild() {
+    let fx = fixture();
+    let photo = std::fs::read_dir(&fx.source).unwrap().next().unwrap();
+    let photo = photo.unwrap().path();
+    let clip = fx.source.join("clip.mov");
+    std::fs::write(&clip, mov(*b"hvc1", 30_000, 1001, 3_004)).unwrap();
+    let run = |args: &[&str]| {
+        let rest = ["--library", path(&fx.library), "--passphrase-stdin"];
+        fx.run(&[args, &rest].concat(), true)
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&[args, &["--json"]].concat())).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    let photo = asset_of(&report, &photo).to_string();
+    let clip = asset_of(&report, &clip).to_string();
+    let facts = serde_json::json!({
+        "codec": "hvc1",
+        "frame_rate": [30_000, 1001],
+        "duration_ms": 3_004,
+    });
+    assert_eq!(json(&["show", &clip])["video"], facts);
+    assert_eq!(json(&["show", &photo])["video"], serde_json::Value::Null);
+
+    run(&["label", "add", "beach", "--asset", &clip]);
+    fx.run(&["library", "rebuild", path(&fx.library)], false);
+    let after = json(&["show", &clip]);
+    assert_eq!(after["tags_user"], serde_json::json!(["beach"]));
+    assert_eq!(after["video"], facts);
+    let page = run(&["show", &clip]);
+    for line in ["hvc1", "29.97 fps", "0:03.0"] {
+        assert!(page.contains(line), "{line} in {page}");
+    }
 }
 
 /// The number `report` has under `name`.

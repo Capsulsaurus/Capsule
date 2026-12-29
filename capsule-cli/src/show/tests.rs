@@ -240,6 +240,7 @@ fn sample_view() -> AssetView {
         original_filename: None,
         source_times: None,
         media_subtype: None,
+        video: None,
         camera: None,
         capture_settings: None,
         capture_timestamp: "2019-03-04T05:06:07Z".into(),

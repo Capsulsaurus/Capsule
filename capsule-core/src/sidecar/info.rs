@@ -83,6 +83,12 @@ pub enum InfoField {
     ContentType,
     /// Its size in pixels.
     Dimensions,
+    /// The codec of a video, as its container names it.
+    VideoCodec,
+    /// The frames per second of a video.
+    FrameRate,
+    /// How long a video plays.
+    Duration,
     /// The camera's maker.
     CameraMake,
     /// The camera.
@@ -220,8 +226,7 @@ pub enum InfoValue {
         /// Height.
         height: u32,
     },
-    /// A fraction as the original stores it: millimetres, an f-number, seconds or EV, by its
-    /// field.
+    /// A fraction: millimetres, an f-number, seconds, EV or frames per second, by its field.
     Rational {
         /// The numerator.
         numerator: i64,
@@ -373,6 +378,7 @@ fn capture(sidecar: &SidecarV1) -> Vec<InfoRow> {
         F::CapturedAt,
         capture_time(sidecar.effective_capture_timestamp()),
     );
+    let video = sidecar.video.as_ref();
     if sidecar.capture_timestamp_user.get().is_some() {
         taken.imported = Some(InfoContent::Known(capture_time(&sidecar.capture_timestamp)));
     }
@@ -400,6 +406,29 @@ fn capture(sidecar: &SidecarV1) -> Vec<InfoRow> {
                 width: d.width,
                 height: d.height,
             }),
+        ),
+        recorded(
+            F::VideoCodec,
+            video.and_then(|v| v.codec.as_ref()).map(text),
+        ),
+        recorded(
+            F::FrameRate,
+            video
+                .and_then(|v| v.frame_rate)
+                .filter(|[_, denominator]| *denominator != 0)
+                .map(|[numerator, denominator]| InfoValue::Rational {
+                    numerator: numerator.into(),
+                    denominator: denominator.into(),
+                }),
+        ),
+        recorded(
+            F::Duration,
+            video
+                .and_then(|v| i64::try_from(v.duration_ms?).ok())
+                .map(|milliseconds| InfoValue::Rational {
+                    numerator: milliseconds,
+                    denominator: 1000,
+                }),
         ),
     ]
 }

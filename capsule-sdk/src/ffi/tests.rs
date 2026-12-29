@@ -442,6 +442,7 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
+        video: None,
         original_filename: None,
         source_times: None,
         device_id: uuid::Uuid::from_u128(0xD1),

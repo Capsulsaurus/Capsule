@@ -38,6 +38,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         }),
         capture_settings: None,
         media_subtype: None,
+        video: None,
         original_filename: None,
         source_times: None,
         device_id: Uuid::from_u128(0xD1),
@@ -881,6 +882,51 @@ fn source_times_never_date_the_asset() {
     assert_eq!(s.effective_capture_time(), None);
 }
 
+/// Every asset imported before the key existed, and every still, encodes as it did.
+#[test]
+fn an_absent_video_is_wire_absent_and_byte_stable() {
+    let bytes = minimal().to_canonical_vec();
+    assert_eq!(holding(&bytes, "video"), 0);
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.video, None);
+    assert_eq!(back.to_canonical_vec(), bytes);
+}
+
+/// A reader from before `video` holds it as an unknown key and signs it again with an edit of its
+/// own. A current one reads the facts back, and what a later version adds to them.
+#[test]
+fn an_old_client_preserves_video_as_an_unknown_key_through_a_re_sign() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut old = minimal();
+    let text = |text: &str| Value::Text(text.into());
+    let video = Value::Map(vec![
+        (text("codec"), text("hvc1")),
+        (
+            text("frame_rate"),
+            Value::Array(vec![30_000.into(), 1001.into()]),
+        ),
+        (text("duration_ms"), 7_590.into()),
+        (text("later"), text("from a later version")),
+    ]);
+    old.unknown.insert("video".into(), video);
+    old.caption.set(
+        "seen by an old client".into(),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
+    );
+    old.sign(Author::TEST, &ik).unwrap();
+    let bytes = old.to_canonical_vec();
+
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+    assert!(back.unknown.is_empty());
+    let video = back.video.as_ref().unwrap();
+    assert_eq!(video.codec.as_deref(), Some("hvc1"));
+    assert_eq!(video.frame_rate, Some([30_000, 1001]));
+    assert_eq!(video.duration_ms, Some(7_590));
+    assert_eq!(video.unknown.iter().count(), 1);
+    assert_eq!(back.to_canonical_vec(), bytes, "re-emits byte for byte");
+}
+
 /// The capture metadata belongs to the as-imported fix: a user's location edit leaves it in
 /// place, beside the edited location.
 #[test]
@@ -1301,6 +1347,12 @@ mod published {
         s.source_times = Some(SourceTimes {
             modified: Some("2026-05-31T12:00:00.5Z".into()),
             created: Some("2026-05-31T12:00:01Z".into()),
+            unknown: Unknown::default(),
+        });
+        s.video = Some(VideoInfo {
+            codec: Some("hvc1".into()),
+            frame_rate: Some([30_000, 1001]),
+            duration_ms: Some(7_590),
             unknown: Unknown::default(),
         });
         s.copied_from = Some(CopiedFrom {

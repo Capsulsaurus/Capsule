@@ -92,6 +92,9 @@ const fn labels(field: InfoField) -> (&'static str, &'static str) {
         InfoField::Kind => ("Kind:", "Orig. kind:"),
         InfoField::ContentType => ("Content type:", "Orig. type:"),
         InfoField::Dimensions => ("Dimensions:", "Orig. size:"),
+        InfoField::VideoCodec => ("Video codec:", "Orig. codec:"),
+        InfoField::FrameRate => ("Frame rate:", "Orig. rate:"),
+        InfoField::Duration => ("Duration:", "Orig. duration:"),
         InfoField::CameraMake => ("Camera make:", "Orig. make:"),
         InfoField::CameraModel => ("Camera:", "Orig. camera:"),
         InfoField::CameraSerial => ("Camera serial:", "Orig. serial:"),
@@ -226,7 +229,8 @@ fn choice_text(choice: &str) -> &str {
 
 #[expect(
     clippy::cast_precision_loss,
-    reason = "EXIF rationals are 32-bit, which a double holds"
+    reason = "EXIF rationals and frame rates are 32-bit, which a double holds, and so are the \
+              milliseconds of any video"
 )]
 fn rational_text(field: InfoField, numerator: i64, denominator: i64) -> String {
     let value = numerator as f64 / denominator as f64;
@@ -238,7 +242,30 @@ fn rational_text(field: InfoField, numerator: i64, denominator: i64) -> String {
         }
         InfoField::ExposureTime => format!("{value:.1} s"),
         InfoField::ExposureBias => format!("{value:+.1} EV"),
+        // 29.97 and 30, never 30.00.
+        InfoField::FrameRate => format!("{} fps", (value * 100.0).round() / 100.0),
+        InfoField::Duration => clock(value),
         _ => format!("{value}"),
+    }
+}
+
+/// `seconds` as a player shows them: `1:02:03`, or `0:07.5` under a minute, where the tenth tells
+/// two clips apart.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a duration is never negative, and `as` stops at the largest number"
+)]
+fn clock(seconds: f64) -> String {
+    let whole = seconds as u64;
+    let (hours, minutes, rest) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if whole < 60 {
+        let tenth = (seconds * 10.0) as u64 % 10;
+        format!("0:{rest:02}.{tenth}")
+    } else if hours == 0 {
+        format!("{minutes}:{rest:02}")
+    } else {
+        format!("{hours}:{minutes:02}:{rest:02}")
     }
 }
 

@@ -99,7 +99,7 @@ fn an_empty_row_and_a_corrected_one_are_spelled_out() {
 }
 
 #[test]
-fn the_exposure_reads_as_a_photographer_writes_it() {
+fn each_value_reads_with_its_unit() {
     let ratio = |numerator, denominator| InfoValue::Rational {
         numerator,
         denominator,
@@ -108,6 +108,11 @@ fn the_exposure_reads_as_a_photographer_writes_it() {
         (InfoField::ExposureTime, ratio(10, 2500), "1/250 s"),
         (InfoField::ExposureTime, ratio(5, 2), "2.5 s"),
         (InfoField::Aperture, ratio(14, 10), "f/1.4"),
+        (InfoField::FrameRate, ratio(30_000, 1001), "29.97 fps"),
+        (InfoField::FrameRate, ratio(25, 1), "25 fps"),
+        (InfoField::Duration, ratio(7_590, 1000), "0:07.5"),
+        (InfoField::Duration, ratio(60_000, 1000), "1:00"),
+        (InfoField::Duration, ratio(3_723_999, 1000), "1:02:03"),
         (InfoField::FocalLength, ratio(500, 10), "50.0 mm"),
         (InfoField::ExposureBias, ratio(-1, 3), "-0.3 EV"),
         (InfoField::Rating, InfoValue::Count { count: 5 }, "5/5"),

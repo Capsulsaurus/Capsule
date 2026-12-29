@@ -9,13 +9,13 @@
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
-    "capsule-core/src/sidecar/capture_facts.rs": "b67accc6a6fc28c270c27b14df8fc3b80ed15c20818513298488a1518664ea0e",
+    "capsule-core/src/sidecar/capture_facts.rs": "0a031b979454575b39f1d9150729ac7ad11cd4d7326c0585c1746c9d54450cd7",
     "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
-    "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
+    "capsule-core/src/sidecar/planned.rs": "a1edde0caa53c573f4c110b6195758ccfcde753c51306b9466d2fead33608e7f",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "075b7b19e0f3049e4ba78d86053111856f017e9cad2aff4b5e703f77a6f88e91",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "7c7381f14d27c7558c7f892f3bdcf9b489f0ef8bd753ba5be90a7838bba67654",
+    "capsule-core/src/sidecar/schema.rs": "3095ec1f9cf8908da1269266c483468d1ceb26275d5fe2e256a5ec592d45ccba",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "4ff8b00b2b2422b78e51a4f46d0cdf405145bc619d0ec58be809c1d7f9c957bb",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -127,6 +127,14 @@
           "type": "Dimensions",
           "presence": "optional",
           "doc": "Pixel dimensions. Absent when unknown.",
+          "status": "live"
+        },
+        {
+          "key": "video",
+          "group": "Identity and import",
+          "type": "VideoInfo",
+          "presence": "optional",
+          "doc": "What a video's container says about its main video track, as imported (I1–I4). Absent for a still, and when the container says nothing.",
           "status": "live"
         },
         {
@@ -304,14 +312,6 @@
           "presence": "optional",
           "doc": "Covers every other byte, unknown keys included (V3). Absent only on an unsigned copy (X4).",
           "status": "live"
-        },
-        {
-          "key": "video",
-          "group": "Planned",
-          "type": "VideoInfo",
-          "presence": "optional",
-          "doc": "What a video's container says about its main video track (I1–I4).",
-          "status": "planned"
         },
         {
           "key": "edits",
@@ -1410,30 +1410,30 @@
     },
     {
       "name": "VideoInfo",
-      "doc": "What a video's container says about its main video track.",
-      "status": "planned",
+      "doc": "What a video's container says about its main video track (I1–I4).",
+      "status": "live",
       "kind": "record",
       "fields": [
         {
           "key": "codec",
           "type": "String",
           "presence": "optional",
-          "doc": "The container's codec identifier: an ISO BMFF sample entry (`hvc1`) or a Matroska CodecID (`V_VP9`).",
-          "status": "planned"
+          "doc": "The container's codec identifier: an ISO BMFF sample entry (`hvc1`), a Matroska CodecID (`V_VP9`) or an AVI FourCC (`MJPG`).",
+          "status": "live"
         },
         {
           "key": "frame_rate",
           "type": "[u32; 2]",
           "presence": "optional",
-          "doc": "Frames per second, the rational as the container records it (30000/1001).",
-          "status": "planned"
+          "doc": "Frames per second, as a numerator and a denominator (30000/1001).",
+          "status": "live"
         },
         {
           "key": "duration_ms",
           "type": "u64",
           "presence": "optional",
           "doc": "The presentation duration in milliseconds, rounded down.",
-          "status": "planned"
+          "status": "live"
         }
       ]
     }
