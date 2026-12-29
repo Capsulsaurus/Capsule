@@ -481,10 +481,11 @@ fn a_manifest_that_a_failing_source_keeps_from_being_read_is_reported() {
     let read = read(&dir, &[]);
 
     assert_eq!(read.kept, ["a.jpg"]);
-    let [(name, ScanNote::UnreadableSidecar(_))] = &read.notes[..] else {
+    let [(name, ScanNote::UnreadableManifest(reason))] = &read.notes[..] else {
         panic!("{:?}", read.notes)
     };
     assert_eq!(name, MANIFEST);
+    assert!(!reason.is_empty());
 }
 
 /// Pipeline S11: whichever read of the export's own files finds that the source went away ends the

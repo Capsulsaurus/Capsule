@@ -57,6 +57,10 @@ pub enum ScanNote {
     /// An exporter's metadata sidecar that could not be read or parsed; carries the reason. The
     /// file it stands beside still imports, without the sidecar's metadata.
     UnreadableSidecar(String),
+    /// The manifest of a Capsule export that a failing read kept from being known; carries the
+    /// reason. What it lists is not known, so names alone decided which XMP files are the export's
+    /// own, and one that the user attached may have been left out.
+    UnreadableManifest(String),
     /// A second copy of a file of the export, byte for byte the one at this path, which is a
     /// candidate.
     CopyOf(PathBuf),

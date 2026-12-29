@@ -181,6 +181,10 @@ pub(in crate::import) fn plan_with_notes_and_unreadable_files(
             ScanNote::UnreadableSidecar("not JSON".into()),
         ),
         ("copy.jpg", ScanNote::CopyOf(src.join("a.jpg"))),
+        (
+            "manifest.json",
+            ScanNote::UnreadableManifest("timed out".into()),
+        ),
     ]
     .map(|(name, note)| (src.join(name), note))
     .into();
@@ -218,6 +222,10 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
         src.join("pair.jpg").display()
     );
     let unparsed = "the metadata sidecar cannot be parsed: not JSON".to_owned();
+    let no_manifest = "the manifest of the export could not be read, so names alone decided which \
+                       XMP files are the export's own, and one that you attached may have been \
+                       left out: timed out"
+        .to_owned();
     let expected = [
         ("a.jpg", RecordedOutcome::Imported, Some(asset), None),
         (
@@ -239,6 +247,12 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
             RecordedOutcome::Failed,
             None,
             Some(unreadable("gone.jpg")),
+        ),
+        (
+            "manifest.json",
+            RecordedOutcome::Failed,
+            None,
+            Some(no_manifest),
         ),
         (
             "pair.arw",
@@ -263,7 +277,13 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
     assert_eq!(lines, expected);
 
     // A note's line has what the plan saw of the file.
-    for name in ["alone.json", "ambiguous.json", "broken.json", "copy.jpg"] {
+    for name in [
+        "alone.json",
+        "ambiguous.json",
+        "broken.json",
+        "copy.jpg",
+        "manifest.json",
+    ] {
         let file = run.files.iter().find(|f| f.path == src.join(name)).unwrap();
         assert_eq!(file.size, Some(5), "{name}");
         assert!(file.modified.is_some(), "{name}");
