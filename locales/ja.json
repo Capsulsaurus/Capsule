@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "不採用の写真を確認",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "キーボードショートカット",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "不採用の写真をゴミ箱に移動",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "取り消す",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "フラグを解除",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "変更をすべて保存することはできませんでした。各写真には、現在のフラグと星が表示されています。",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "不採用の写真をゴミ箱に移動できませんでした。",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "すべて",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "フラグ",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "星",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "フィルタ",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "種類",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "採用",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}、{stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "変更",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "一度の取り消しですべて元に戻せます。",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, other {#枚の写真を変更しますか？}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "選別",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position}/{total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "保存済み",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "キーボードショートカット",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "スタック、すべて不採用",
@@ -858,6 +928,31 @@
     "message": "{state}、{members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, other {星#個以上}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, other {星#個}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "星を付ける",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "星なし",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "保持期間が終わるまでは、コマンド「capsule trash restore」で元に戻せます。",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "ゴミ箱に移動",
@@ -9358,6 +9453,11 @@
     "message": "種類",
     "origin": "machine",
     "source": "baaddf70fb5d432b"
+  },
+  "app.viewer.keys": {
+    "message": "写真の表示",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
   },
   "app.viewer.live.replay": {
     "message": "LIVE",

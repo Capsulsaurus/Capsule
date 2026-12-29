@@ -24,31 +24,31 @@ libfuzzer-sys = "0.4.13"
 
 # The root `Cargo.toml`'s table, whose comment says why: a separate workspace reads its own.
 [patch.crates-io]
-gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
-gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
+gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "da2b7b925ec7577bdb6a2c35b3c05c05f39e9122" }
 
 [profile.release]
 debug = 1

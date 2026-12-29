@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">채택</string>
     <string name="app_culling_action_previous">이전 사진</string>
     <string name="app_culling_action_reject">제외</string>
+    <string name="app_culling_action_review">제외한 사진 검토</string>
     <string name="app_culling_action_shortcuts">키보드 단축키</string>
     <string name="app_culling_action_sweep">제외한 사진을 휴지통으로 이동</string>
+    <string name="app_culling_action_undo">실행 취소</string>
     <string name="app_culling_action_unflag">플래그 해제</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">이 보기의 사진이 검토를 위해 여기에 표시됩니다.</string>
     <string name="app_culling_empty_title">선별할 사진 없음</string>
     <string name="app_culling_error_flag">플래그를 저장할 수 없어 사진은 이전 플래그를 유지합니다.</string>
     <string name="app_culling_error_load">사진을 불러올 수 없습니다.</string>
+    <string name="app_culling_error_save">변경 사항을 모두 저장하지 못했습니다. 각 사진에는 현재 플래그와 별점이 표시됩니다.</string>
     <string name="app_culling_error_sweep">제외한 사진을 휴지통으로 이동할 수 없습니다.</string>
+    <string name="app_culling_filter_any">전체</string>
+    <string name="app_culling_filter_flag">플래그</string>
+    <string name="app_culling_filter_stars">별점</string>
+    <string name="app_culling_filter_title">필터</string>
+    <string name="app_culling_filter_type">유형</string>
     <string name="app_culling_flag_pick">채택됨</string>
     <string name="app_culling_flag_reject">제외됨</string>
     <string name="app_culling_flag_unflagged">플래그 없음</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">변경</string>
+    <string name="app_culling_many_message">실행 취소 한 번으로 모두 되돌릴 수 있습니다.</string>
     <string name="app_culling_open">선별</string>
     <string name="app_culling_position">%1$s/%2$s</string>
+    <string name="app_culling_saved">저장됨</string>
+    <string name="app_culling_shortcuts">키보드 단축키</string>
     <string name="app_culling_stack_all_rejected">스택, 모두 제외됨</string>
     <string name="app_culling_stack_any_pick">스택, 채택한 사진 있음</string>
     <string name="app_culling_stack_mixed">스택, 미결정</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">별점 주기</string>
+    <string name="app_culling_stars_none">별점 없음</string>
+    <string name="app_culling_sweep_command">보존 기간이 끝나기 전까지는 ‘capsule trash restore’ 명령으로 되돌릴 수 있습니다.</string>
     <string name="app_culling_sweep_confirm">휴지통으로 이동</string>
     <string name="app_culling_sweep_message">보존 기간이 끝나기 전까지 \'최근 삭제된 항목\'에서 복원할 수 있습니다.</string>
     <string name="app_culling_title">선별</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">셔터</string>
     <string name="app_viewer_info_title">정보</string>
     <string name="app_viewer_info_type">유형</string>
+    <string name="app_viewer_keys">사진 한 장 보기</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Live Photo 움직임 다시 재생</string>
     <string name="app_viewer_more">더 보기</string>
@@ -2393,8 +2410,17 @@
     <plurals name="app_albums_photo_count">
         <item quantity="other">사진 %d장</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="other">사진 %d장을 변경할까요?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="other">사진 %d장</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="other">별 %d개 이상</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="other">별 %d개</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="other">사진 %d장을 휴지통으로 이동했습니다</item>

@@ -1,4 +1,4 @@
-//! A flag shown as saved is on disk, whatever happens to the process next.
+//! A flag or a star shown as saved is on disk, whatever happens to the process next.
 //!
 //! The test runs its own binary again as a client that culls without end, and kills it with
 //! `SIGKILL` in the middle: no destructor runs and no buffer is written. What that client had said
@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
 use capsule_app::catalogue::{Catalogue, View};
-use capsule_app::pass::{CullingPass, Photo};
+use capsule_app::pass::{CullingPass, Give, Grade, Photo};
 use capsule_app::session::{Event, Import, Session};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::sidecar::CullFlag;
@@ -37,13 +37,21 @@ fn photo(folder: &Path, name: &str) -> std::path::PathBuf {
     path
 }
 
-/// The flag of a photo after `writes` verdicts, each of which changes it.
-fn after(writes: usize) -> CullFlag {
-    match writes {
-        0 => CullFlag::Neutral,
-        n if n % 2 == 1 => CullFlag::Pick,
-        _ => CullFlag::Reject,
+/// The verdict that follows `writes` others on a photo: a flag, then stars, then the other flag, and
+/// so on. Each changes it.
+fn next(writes: usize) -> Give {
+    let round = writes / 2;
+    match writes % 2 {
+        0 if round.is_multiple_of(2) => CullFlag::Pick.into(),
+        0 => CullFlag::Reject.into(),
+        _ => Give::Stars(u8::try_from(round % 5 + 1).unwrap()),
     }
+}
+
+/// What a photo has after `writes` verdicts.
+fn after(writes: usize) -> Grade {
+    let from = writes.saturating_sub(2);
+    (from..writes).fold(Grade::default(), |grade, at| grade.with(next(at)))
 }
 
 /// The client that is killed. Does nothing unless [`run_and_kill`] started it.
@@ -80,10 +88,10 @@ fn child_culls_until_it_is_killed() {
         };
         session.import(import).unwrap();
     }
-    for round in 1.. {
+    for round in 0.. {
         while pass.go_previous() {}
         for _ in 0..PHOTOS {
-            let verdict = pass.verdict(after(round)).unwrap();
+            let verdict = pass.verdict(next(round)).unwrap();
             session.flag(verdict, false).unwrap();
         }
         // A round ahead of what is saved, so that writes are always on their way.
@@ -160,7 +168,12 @@ fn run_and_kill(files: usize, enough: impl Fn(usize, usize) -> bool) {
             said > 0 && written >= said,
             "{written} written, {said} said"
         );
-        assert_eq!(ws.cull_flag(id), after(written), "the last one written");
+        let stars = ws.asset(id).unwrap().sidecar.rating.get().copied();
+        let held = Grade {
+            flag: ws.cull_flag(id),
+            stars: stars.unwrap_or_default(),
+        };
+        assert_eq!(held, after(written), "the last one written");
     }
     if files > 0 {
         assert!(ws.asset_ids().len() > PHOTOS, "the import had begun");

@@ -17,6 +17,7 @@ use crate::import::importers::takeout::TakeoutAdapter;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::scanner::scan_with_records;
 use crate::lifecycle::{SidecarEnrichment, SignedImportOptions, Workspace};
+use crate::test_warnings::warnings_of;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 
@@ -468,6 +469,52 @@ fn a_correction_on_the_copy_that_is_not_imported_is_kept() {
     assert_eq!(import(&own, &corrected), kept);
     assert_eq!(import(&corrected, &own), kept);
     assert_eq!(import(&corrected, &other), kept);
+}
+
+/// Of a photo whose file has no fix, a sidecar cannot say whether its place is the imported one or a
+/// correction. So the place of the imported copy stands, and that of the other one is logged,
+/// without saying where it is.
+#[test]
+fn a_place_only_another_copy_has_is_dropped_and_logged_without_a_fix_in_the_file() {
+    let photo = jpeg_with_exif(b"2021:06:01 12:00:00\0", None);
+    let import = |photo: &[u8], first: (f64, f64), second: (f64, f64)| {
+        let time = "2021-06-01T12:00:00+01:00";
+        let (sidecar, mut said) = warnings_of(|| {
+            sidecar_of_the_one_photo(&[
+                ("A/a.jpg", photo),
+                ("A/a.jpg.json", &exported(time, first)),
+                ("B/a.jpg", photo),
+                ("B/a.jpg.json", &exported(time, second)),
+            ])
+        });
+        said.retain(|text| text.contains("other places"));
+        (sidecar, said)
+    };
+    let (imported, corrected) = ((40.25, -70.5), (-33.5, 151.25));
+
+    let (sidecar, said) = import(&photo, imported, corrected);
+    let place = sidecar.gps.as_ref().expect("a place");
+    assert_eq!((place.lat, place.lon), imported);
+    assert_eq!(place.source, GpsSource::Manual);
+    assert_eq!(sidecar.gps_user, Lww::new());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("not_kept=1 "), "{said:?}");
+    assert!(said[0].contains("file_has_fix=false"), "{said:?}");
+    assert!(
+        !said[0].contains("33.5") && !said[0].contains("151.25"),
+        "{said:?}"
+    );
+
+    let (_, said) = import(&photo, imported, imported);
+    assert_eq!(said, Vec::<String>::new(), "nothing is lost");
+
+    // Of two corrections of the file's own fix, the one that does not stand is logged too.
+    let (_, said) = import(&contested_jpeg(), imported, corrected);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("not_kept=1 "), "{said:?}");
+    assert!(said[0].contains("file_has_fix=true"), "{said:?}");
+    let (_, said) = import(&contested_jpeg(), (10.0, 20.0), corrected);
+    assert_eq!(said, Vec::<String>::new(), "the correction is taken");
 }
 
 /// A camera that wrote no offset: neither UTC, nor the exporter's instant, nor the import clock

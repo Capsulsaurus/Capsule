@@ -1,8 +1,8 @@
 # capsule-desktop
 
 The Linux app, on GTK 4 and libadwaita. It creates, opens and unlocks a library on this computer's
-disk, shows its photos in a grid and one at a time, opens a video in the system's player, and links
-the library to a new account on a server. What it may do and why it exists is in
+disk, shows its photos in a grid and one at a time, marks which to keep, opens a video in the system's
+player, and links the library to a new account on a server. What it may do and why it exists is in
 [Clients](../capsule-docs/src/content/docs/design/clients.md#the-linux-app).
 
 The widgets are behind the `gtk` feature, which is off by default. Without it the crate is a library
@@ -16,7 +16,7 @@ mise run build-desktop
 target/debug/capsule-desktop
 ```
 
-GTK 4.14 and libadwaita 1.4 are the oldest that work. On Ubuntu 24.04 or later the packages are
+GTK 4.14 and libadwaita 1.5 are the oldest that work. On Ubuntu 24.04 or later the packages are
 `libgtk-4-dev`, `libadwaita-1-dev` and, for the tests, `libgtk-4-bin`.
 
 `mise run test-desktop` runs the tests, with the window on a display that is not a screen.
@@ -46,13 +46,29 @@ The list beside the grid has all photos, the albums and the months, and a search
 `capsule search` does. Press Enter in it to search. Enter or a double click on a photo shows it on its
 own:
 
-| Key           | What it does                                     |
-| ------------- | ------------------------------------------------ |
-| Right, Left   | The next photo, the previous one                 |
-| `1`, `0`      | Every pixel of the original, the whole photo     |
-| `+`, `-`      | Closer, up to four screen pixels to one, farther |
-| `O`           | The video, in the system's default player        |
-| Escape        | Back to the grid                                 |
+| Key                | What it does                                     |
+| ------------------ | ------------------------------------------------ |
+| Right, Left        | The next photo, the previous one                 |
+| `Ctrl+1`, `Ctrl+0` | Every pixel of the original, the whole photo     |
+| `+`, `-`           | Closer, up to four screen pixels to one, farther |
+| `O`                | The video, in the system's default player        |
+| Escape             | Back to the grid                                 |
+
+Photos are culled in the grid and one at a time, with the same keys. `Ctrl+?` lists them all:
+
+| Key              | What it does                                                  |
+| ---------------- | ------------------------------------------------------------- |
+| `P`, `X`, `U`    | Pick, reject, take the flag away, and go on                   |
+| `1` to `5`, `0`  | Give stars, take them away, and go on                         |
+| `E`, `C`         | Open the stack, close it                                      |
+| `Ctrl+Z`         | Take back the last flag or stars, and return to the photo     |
+| `Ctrl+Backspace` | List the rejects, and from that list move them to the trash   |
+
+In the grid, a flag or stars go to everything that is selected (`Shift` or `Ctrl` with a click or an
+arrow, or `Ctrl+A`). A flag on a closed stack goes to all of its photos, and stars go to its cover.
+Filter, above the grid, leaves the photos with a flag, with stars or of a type, within the album,
+month or search that is shown. What was swept to the trash is brought back with
+`capsule trash restore`.
 
 `O` opens the selected video from the grid too. The player gets a copy, so nothing it does reaches the
 original. On Btrfs, Fedora's default, the copy is there at once and takes no space. On ext4 a large

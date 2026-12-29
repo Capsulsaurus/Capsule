@@ -388,7 +388,8 @@ fn same_place(a: &Gps, b: &Gps) -> bool {
 
 /// The place of `users` that corrects the `stored` fix. A fix the file itself carries is corrected by
 /// the first place that is another one, because the places before it are the file's own. Any other
-/// `stored` fix came from the records, whose first place is then the user's.
+/// `stored` fix came from the records, whose first place is then the user's: a record does not say
+/// whether its place is a correction, so the place of another record cannot be told to be one.
 fn corrected_place<'a>(users: &'a [Gps], stored: Option<&Gps>) -> Option<&'a Gps> {
     let from_file = stored.is_some_and(|gps| gps.source == GpsSource::Exif);
     let candidates = if from_file { users.len() } else { 1 };
@@ -396,6 +397,15 @@ fn corrected_place<'a>(users: &'a [Gps], stored: Option<&Gps>) -> Option<&'a Gps
         .iter()
         .take(candidates)
         .find(|place| !stored.is_some_and(|gps| same_place(gps, place)))
+}
+
+/// How many of `users` are kept nowhere: neither as the `stored` fix nor as the user's `chosen` one.
+fn places_not_kept(users: &[Gps], stored: Option<&Gps>, chosen: Option<&Gps>) -> usize {
+    let kept = |place: &Gps| {
+        let mut fixes = stored.into_iter().chain(chosen);
+        fixes.any(|gps| same_place(gps, place))
+    };
+    users.iter().filter(|place| !kept(place)).count()
 }
 
 /// The sidecar `content_type` for a file whose bytes named no still image Capsule models.
@@ -412,7 +422,7 @@ pub(super) fn content_type_for(ext: &str) -> String {
 }
 
 /// What [`content_type_for`] knows. None of these may be taken for a sidecar.
-const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
+pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
     ("mp4", "video/mp4"),
     ("m4v", "video/mp4"),
     ("mov", "video/quicktime"),
@@ -1465,8 +1475,19 @@ impl Workspace {
         }
         let mut gps_user = Lww::new();
         let users = enrichment.map_or(&[][..], |e| e.gps_users.as_slice());
-        if let Some(place) = corrected_place(users, gps.as_ref()) {
+        let place = corrected_place(users, gps.as_ref());
+        if let Some(place) = place {
             gps_user.set(Some(place.clone()), stamp.clone());
+        }
+        let not_kept = places_not_kept(users, gps.as_ref(), place);
+        if not_kept > 0 {
+            tracing::warn!(
+                asset_id = %asset_id,
+                src = %src.display(),
+                not_kept,
+                file_has_fix = gps.as_ref().is_some_and(|gps| gps.source == GpsSource::Exif),
+                "import: copies of the photo have other places, which were not taken"
+            );
         }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
         // (`normalize_label`: NFC, trimmed, 1–256 bytes) exactly as `tag_add` does. A title the
