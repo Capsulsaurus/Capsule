@@ -703,6 +703,86 @@
     "message": "{count, plural, one {Move # rejected photo to the Trash?} other {Move # rejected photos to the Trash?}}",
     "context": "Title of the confirmation before the culling pass's rejected photos move to the trash."
   },
+  "app.culling.action.undo": {
+    "message": "Undo",
+    "context": "Button and keyboard shortcut of the culling screen that takes back the last flag or stars. Verb."
+  },
+  "app.culling.action.review": {
+    "message": "Review Rejects",
+    "context": "Button of the culling screen that shows the rejected photos before they go to the trash. Verb."
+  },
+  "app.culling.stars.none": {
+    "message": "No Stars",
+    "context": "Button of the culling screen that takes the stars of a photo away, and what is said of a photo without stars."
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, one {# star} other {# stars}}",
+    "context": "The star rating of a photo, from 1 to 5: a button that gives it, and what a screen reader says of it."
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, one {# star or more} other {# stars or more}}",
+    "context": "Choice in the filter of the photo grid: photos with at least this many stars, from 1 to 5."
+  },
+  "app.culling.stars.give": {
+    "message": "Give Stars",
+    "context": "Tooltip and accessibility label of the button that opens the choice of 0 to 5 stars for a photo. Verb."
+  },
+  "app.culling.graded": {
+    "message": "{flag}, {stars}",
+    "context": "What a photo was given while culling: {flag} is app.culling.flag.* or app.culling.stack.summary, {stars} is app.culling.stars.count."
+  },
+  "app.culling.saved": {
+    "message": "Saved",
+    "context": "Status under the photos while culling: every flag and star given so far is on disk. Follows common.saving."
+  },
+  "app.culling.error.save": {
+    "message": "The change couldn't be saved in full. Each photo shows the flag and stars it has.",
+    "context": "Error while culling, when flags or stars could not be written to disk."
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, one {Change # photo?} other {Change # photos?}}",
+    "context": "Title of the question before one flag or star rating is given to many photos at once."
+  },
+  "app.culling.many.message": {
+    "message": "You can take all of it back with one Undo.",
+    "context": "Text under app.culling.many.title."
+  },
+  "app.culling.many.confirm": {
+    "message": "Change",
+    "context": "Button that agrees to app.culling.many.title. Verb."
+  },
+  "app.culling.sweep.command": {
+    "message": "Until their retention window closes, you can bring them back with the command “capsule trash restore”.",
+    "context": "Text under app.culling.sweep.title in an app that has no screen for deleted photos. Keep the command in quotes as it is."
+  },
+  "app.culling.filter.title": {
+    "message": "Filter",
+    "context": "Button above the photo grid that opens the choice of which photos are shown. Noun or verb."
+  },
+  "app.culling.filter.flag": {
+    "message": "Flag",
+    "context": "Row in the filter of the photo grid: choose by culling flag, app.culling.flag.*. Noun."
+  },
+  "app.culling.filter.stars": {
+    "message": "Stars",
+    "context": "Row in the filter of the photo grid: choose by star rating. Noun."
+  },
+  "app.culling.filter.type": {
+    "message": "Type",
+    "context": "Row in the filter of the photo grid: photos or videos. Noun."
+  },
+  "app.culling.filter.any": {
+    "message": "Any",
+    "context": "First choice of each row in the filter of the photo grid: this row leaves nothing out."
+  },
+  "app.culling.shortcuts": {
+    "message": "Keyboard Shortcuts",
+    "context": "Button above the photo grid that opens the list of keyboard shortcuts, and the entry for its own key in that list."
+  },
+  "app.viewer.keys": {
+    "message": "Viewing One Photo",
+    "context": "Heading in the list of keyboard shortcuts, above the keys that zoom the photo on the screen."
+  },
   "app.culling.title": {
     "message": "Culling",
     "context": "Navigation title of the keyboard-driven culling surface."

@@ -6,7 +6,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::thread;
 
+use capsule_app::session::Event;
 use capsule_i18n::Value;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
@@ -49,6 +52,10 @@ mod imp {
     pub struct Window {
         pub(super) strings: OnceCell<Strings>,
         pub(super) pages: adw::NavigationView,
+        /// Over the pages: what there is to say after the user went on.
+        pub(super) toasts: adw::ToastOverlay,
+        /// The newest trouble that was told there.
+        pub(super) trouble: RefCell<Option<adw::Toast>>,
         /// Why nothing was opened, on the first page.
         pub(super) notice: OnceCell<gtk::Label>,
         /// What the passphrase page holds, while it is shown.
@@ -131,8 +138,51 @@ impl Window {
                 }
             }
         ));
-        adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(pages));
+        let toasts = &window.imp().toasts;
+        toasts.set_child(Some(pages));
+        adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(toasts));
         window
+    }
+
+    /// Tell something that is good to know, for a moment.
+    fn tell(&self, text: &str) {
+        let toast = adw::Toast::builder().title(text).use_markup(false).build();
+        self.imp().toasts.add_toast(toast);
+    }
+
+    /// Tell what went wrong until the user has read it. It takes the place of the trouble before it.
+    fn tell_trouble(&self, text: &str) {
+        let toast = adw::Toast::builder()
+            .title(text)
+            .use_markup(false)
+            .timeout(0)
+            .priority(adw::ToastPriority::High)
+            .build();
+        if let Some(before) = self.imp().trouble.replace(Some(toast.clone())) {
+            before.dismiss();
+        }
+        self.imp().toasts.add_toast(toast);
+    }
+
+    /// Pass on what the library's session has to tell, to the gallery that is shown then.
+    fn listen(&self, events: Receiver<Event>) -> std::io::Result<()> {
+        let window = glib::SendWeakRef::from(self.downgrade());
+        let thread = thread::Builder::new().name("capsule-events".to_owned());
+        thread.spawn(move || {
+            // Ends with the session.
+            for event in events {
+                let window = window.clone();
+                let context = glib::MainContext::default();
+                context.invoke_with_priority(glib::Priority::DEFAULT, move || {
+                    let window = window.upgrade();
+                    let gallery = window.and_then(|w| w.imp().gallery.borrow().clone());
+                    if let Some(gallery) = gallery {
+                        gallery.hear(event);
+                    }
+                });
+            }
+        })?;
+        Ok(())
     }
 
     /// Do `intent` with the folder at `path`: ask for the passphrase, or say why not.
@@ -372,6 +422,7 @@ impl Window {
         body.append(&close);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
+        self.listen(opened.events)?;
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
 

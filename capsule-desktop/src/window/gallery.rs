@@ -3,7 +3,8 @@
 //!
 //! [`Browser`] knows the photos and which is the current one, and [`Pictures`] has their pixels. The
 //! gallery is what draws the two. Nothing here waits: a picture that is not there yet is asked for,
-//! and drawn when it comes ([`Gallery::picture_ready`]).
+//! and drawn when it comes ([`Gallery::picture_ready`]). A flag is shown at once and written by the
+//! library's session, which tells when it is on disk ([`Gallery::hear`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -12,28 +13,37 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use capsule_app::session::Session;
+use capsule_app::pass::{Give, Verb};
+use capsule_app::session::{Event, Session, Sweep};
 use capsule_core::media::RawshiftDecoder;
 use capsule_i18n::Value;
+use capsule_library::lifecycle::BULK_CAP;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
-use gtk4::{gdk, gio, glib};
+use gtk4::{gio, glib};
 use jiff::civil::Date;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use uuid::Uuid;
 
 use super::{Window, notice, show_notice};
-use crate::browse::{self, Browser, Choice, Found, Shelves, Step};
+use crate::browse::{self, Browser, Choice, Filter, Found, Shelves, Step};
+use crate::keys;
 use crate::pictures::{self, Key, Outcome, Pictures, Reader, Size, edge_for};
 use crate::strings::Strings;
 use crate::zoom::Zoom;
 
+mod bar;
+mod filters;
 mod photos;
+mod shortcuts;
 mod tile;
 mod viewer;
 
+use bar::{Bar, Shown};
+use filters::Filters;
 use photos::PhotoCount;
+use shortcuts::Press;
 use tile::Tile;
 use viewer::{Ask, Viewer};
 
@@ -57,7 +67,7 @@ pub(super) struct Gallery {
     browser: RefCell<Browser>,
 
     count: PhotoCount,
-    selection: gtk4::SingleSelection,
+    selection: gtk4::MultiSelection,
     /// The list is being replaced, so what the selection says is of neither.
     is_replacing: Cell<bool>,
     grid: gtk4::GridView,
@@ -67,10 +77,24 @@ pub(super) struct Gallery {
     stack: gtk4::Stack,
     nothing: adw::StatusPage,
     position: gtk4::Label,
+    /// The title of the list, and the string for one without photos.
+    heading: RefCell<(String, &'static str)>,
+    /// Counts the lists that were shown, so that an answer for an older one is dropped.
+    shown_lists: Cell<u64>,
+
+    /// Culls what is selected.
+    culling: Bar,
+    filters: Filters,
+    /// Opens the list of the keys.
+    help: gtk4::Button,
+    /// A key that is not repeated is down.
+    is_held: Cell<bool>,
+    /// Something was decided since the library was opened.
+    is_begun: Cell<bool>,
 
     lists: gtk4::ListBox,
     /// What each row of `lists` shows.
-    rows: Vec<Row>,
+    rows: RefCell<Vec<Row>>,
     search: gtk4::SearchEntry,
     search_notice: gtk4::Label,
     /// What was searched for last. Its notice stays until something else is typed.
@@ -125,19 +149,15 @@ impl Gallery {
         )?;
 
         let count = PhotoCount::new();
-        let selection = gtk4::SingleSelection::new(Some(count.clone()));
+        let selection = gtk4::MultiSelection::new(Some(count.clone()));
         let grid = gtk4::GridView::builder()
             .model(&selection)
             .min_columns(1)
             .max_columns(24)
             .build();
-        let rows = rows(&strings, &shelves);
         let lists = gtk4::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
-        for row in &rows {
-            lists.append(&draw_row(row));
-        }
         let search = gtk4::SearchEntry::builder()
             .placeholder_text(strings.get("app.sidebar.search"))
             .build();
@@ -152,7 +172,7 @@ impl Gallery {
             session: Arc::downgrade(session),
             reader,
             pictures,
-            browser: RefCell::new(Browser::new(Arc::new(shelves))),
+            browser: RefCell::new(Browser::new(shelves)),
             count,
             selection,
             is_replacing: Cell::default(),
@@ -168,8 +188,18 @@ impl Gallery {
                 .margin_top(6)
                 .margin_bottom(6)
                 .build(),
+            heading: RefCell::default(),
+            shown_lists: Cell::default(),
+            culling: Bar::new(&strings),
+            filters: Filters::new(&strings),
+            help: gtk4::Button::builder()
+                .icon_name("input-keyboard-symbolic")
+                .tooltip_text(strings.get("app.culling.shortcuts"))
+                .build(),
+            is_held: Cell::default(),
+            is_begun: Cell::default(),
             lists,
-            rows,
+            rows: RefCell::default(),
             search,
             search_notice: notice(),
             searched: RefCell::default(),
@@ -180,6 +210,8 @@ impl Gallery {
         });
         gallery.lay_out(name, below);
         gallery.connect();
+        gallery.connect_culling();
+        gallery.draw_rows();
         gallery.choose_row(0);
         Ok(gallery)
     }
@@ -231,11 +263,16 @@ impl Gallery {
             .build();
         let bar = adw::HeaderBar::new();
         bar.pack_start(&toggle);
+        bar.pack_end(&self.help);
+        bar.pack_end(&self.filters.button);
         bar.set_title_widget(Some(&self.title));
         let content = adw::ToolbarView::new();
         content.add_top_bar(&bar);
         content.set_content(Some(&self.stack));
-        content.add_bottom_bar(&self.position);
+        let below = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        below.append(&self.position);
+        below.append(&self.culling.root);
+        content.add_bottom_bar(&below);
         self.split.set_sidebar(Some(&sidebar));
         self.split.set_content(Some(&content));
         // In a narrow window the lists go over the grid.
@@ -282,13 +319,15 @@ impl Gallery {
             self,
             move |_, at| gallery.open(at as usize)
         ));
-        self.selection.connect_selected_notify(glib::clone!(
+        self.selection.connect_selection_changed(glib::clone!(
             #[weak(rename_to = gallery)]
             self,
-            move |selection| {
+            move |_, _, _| {
                 if !gallery.is_replacing.get() {
-                    let at = selection.selected() as usize;
-                    gallery.browser.borrow_mut().go_to(at);
+                    // Of several, none is where the user is until they are decided on.
+                    if let [at] = gallery.selected()[..] {
+                        gallery.browser.borrow_mut().go_to(at);
+                    }
                     gallery.tell_position();
                 }
             }
@@ -328,17 +367,32 @@ impl Gallery {
         ));
     }
 
+    /// List what there is to go through, with how much there is of each.
+    fn draw_rows(&self) {
+        let rows = rows(&self.strings, self.browser.borrow().shelves());
+        self.lists.remove_all();
+        for row in &rows {
+            self.lists.append(&draw_row(row));
+        }
+        self.rows.replace(rows);
+    }
+
     /// Show the photos of the row at `row`.
     fn choose_row(&self, row: usize) {
-        let Some(Row::Photos { choice, name, .. }) = self.rows.get(row) else {
-            return;
+        let (choice, name) = match self.rows.borrow().get(row) {
+            Some(Row::Photos { choice, name, .. }) => (choice.clone(), name.clone()),
+            _ => return,
         };
-        let at = i32::try_from(row).ok();
-        let at = at.and_then(|at| self.lists.row_at_index(at));
-        self.lists.select_row(at.as_ref());
+        self.select_row(row);
         // The answer of a search that still runs is for a list that is left.
         self.forget_search();
         self.choose(choice, name, "app.timeline.empty.title");
+    }
+
+    fn select_row(&self, row: usize) {
+        let at = i32::try_from(row).ok();
+        let at = at.and_then(|at| self.lists.row_at_index(at));
+        self.lists.select_row(at.as_ref());
     }
 
     /// Drop the answer of the newest search, whether it came or not.
@@ -348,31 +402,62 @@ impl Gallery {
     }
 
     /// Show the photos of `choice`, under `title`, or the string at `nothing` where there are none.
-    fn choose(&self, choice: &Choice, title: &str, nothing: &str) {
-        self.browser.borrow_mut().choose(choice);
-        let (count, at) = {
+    fn choose(&self, choice: Choice, title: String, nothing: &'static str) {
+        self.heading.replace((title, nothing));
+        let filter = self.browser.borrow().filter();
+        self.browser.borrow_mut().choose(choice, filter);
+        self.show_list(true);
+    }
+
+    /// Show another part of the list that is shown.
+    fn sift(&self, filter: Filter) {
+        let choice = self.browser.borrow().choice().clone();
+        self.browser.borrow_mut().choose(choice, filter);
+        self.filters.show(filter);
+        // Not to the grid, because the choice of a filter may still be open.
+        self.show_list(false);
+    }
+
+    /// Draw the browser's list, which is another one or has other places now, and with `focus` have
+    /// the keys go to the current photo in it.
+    fn show_list(&self, focus: bool) {
+        self.shown_lists.set(self.shown_lists.get() + 1);
+        let (count, at, filter) = {
             let browser = self.browser.borrow();
-            (browser.len(), browser.at())
+            (browser.len(), browser.at(), browser.filter())
         };
         // The cells ask the browser while they change, so it is free to be read by now.
         self.is_replacing.set(true);
         self.count.replace(count);
         self.is_replacing.set(false);
-        self.title.set_title(title);
-        self.title.set_subtitle(&self.strings.photo_count(count));
+        let (title, nothing) = self.heading.borrow().clone();
+        self.title.set_title(&title);
+        let mut below = vec![self.strings.photo_count(count)];
+        below.extend(self.strings.filter(filter));
+        self.title.set_subtitle(&below.join(" · "));
+        let nothing = if filter == Filter::default() {
+            nothing
+        } else {
+            "app.culling.empty.title"
+        };
         self.nothing.set_title(&self.strings.get(nothing));
         let shown = if count == 0 { NOTHING } else { PHOTOS };
         self.stack.set_visible_child_name(shown);
-        self.select(at);
+        self.select(at, focus);
         self.tell_position();
     }
 
-    /// Select the photo at `at` in the grid, and scroll to it.
-    fn select(&self, at: usize) {
+    /// Select the photo at `at` in the grid and no other, scroll to it, and with `focus` have the keys
+    /// go there.
+    fn select(&self, at: usize, focus: bool) {
         if at < self.browser.borrow().len()
             && let Ok(at) = u32::try_from(at)
         {
-            let flags = gtk4::ListScrollFlags::SELECT | gtk4::ListScrollFlags::FOCUS;
+            let mut flags = gtk4::ListScrollFlags::SELECT;
+            // The page of one photo keeps the keys while it is shown.
+            if focus && self.viewer.borrow().is_none() {
+                flags |= gtk4::ListScrollFlags::FOCUS;
+            }
             self.grid.scroll_to(at, flags, None);
         }
     }
@@ -422,7 +507,7 @@ impl Gallery {
             Ok(found) => {
                 self.lists.unselect_all();
                 let choice = Choice::Found(found.ids);
-                self.choose(&choice, title, "app.search.empty.title");
+                self.choose(choice, title.to_owned(), "app.search.empty.title");
                 found
                     .more
                     .then(|| self.strings.get("app.viewer.search.more"))
@@ -435,13 +520,18 @@ impl Gallery {
         show_notice(&self.search_notice, trouble.as_deref());
     }
 
-    /// Say below the grid where its current photo is.
+    /// Say below the grid where its current photo is, and there and below one photo what it was given.
     fn tell_position(&self) {
-        let browser = self.browser.borrow();
-        let text = browser
-            .current()
-            .map(|_| self.strings.position(browser.at(), browser.len()));
+        let text = {
+            let browser = self.browser.borrow();
+            let current = browser.current();
+            current.map(|_| self.strings.position(browser.at(), browser.len()))
+        };
         self.position.set_label(text.as_deref().unwrap_or_default());
+        self.culling.show(&self.shown(self.selected().len()));
+        if let Some(viewer) = &*self.viewer.borrow() {
+            viewer.culling.show(&self.shown(1));
+        }
     }
 
     // ── The cells ──────────────────────────────────────────────────────────────────────────────
@@ -460,8 +550,8 @@ impl Gallery {
         let day = photo.day.and_then(|day| text_of(day, "%x"));
         let label = self.strings.cell(&photo, day.as_deref(), at, count);
         item.set_accessible_label(&label);
-        item.set_accessible_description("");
         tile.stand_for(Some(photo.id));
+        self.grade(&tile, item);
         let cell = (tile, item.clone());
         let key = Key {
             photo: photo.id,
@@ -492,6 +582,26 @@ impl Gallery {
         tile.stand_for(None);
     }
 
+    /// Show on a cell what its photo was given, and tell it to a screen reader with why there is no
+    /// picture.
+    fn grade(&self, tile: &Tile, item: &gtk4::ListItem) {
+        let browser = self.browser.borrow();
+        let (at, pass) = (item.position() as usize, browser.pass());
+        let (Some(flag), Some(photo)) = (pass.flag_at(at), pass.photo(at)) else {
+            return;
+        };
+        tile.grade(flag, photo.grade.stars);
+        let mut told = vec![self.strings.graded(flag, photo.grade.stars)];
+        told.extend(Some(tile.reason()).filter(|reason| !reason.is_empty()));
+        item.set_accessible_description(&told.join(". "));
+    }
+
+    fn grade_all(&self) {
+        for (tile, item) in self.tiles.borrow().values() {
+            self.grade(tile, item);
+        }
+    }
+
     fn fill(&self, (tile, item): &(Tile, gtk4::ListItem), outcome: &Outcome) {
         match outcome {
             Ok(picture) => tile.show(picture),
@@ -499,7 +609,7 @@ impl Gallery {
                 let is_video = *reason == pictures::Unreadable::Video;
                 let reason = self.strings.unreadable(reason);
                 tile.refuse(is_video, &reason);
-                item.set_accessible_description(&reason);
+                self.grade(tile, item);
             }
         }
     }
@@ -549,25 +659,16 @@ impl Gallery {
                 });
             }
         ));
-        let keys = gtk4::EventControllerKey::new();
+        self.connect_bar(&viewer.culling);
+        let keys = self.keys(|gallery, press| {
+            let ask = press.ask();
+            if let Some(ask) = ask {
+                gallery.answer(ask);
+            }
+            ask.is_some()
+        });
         // Before the scrolled picture, which would take the arrows for itself.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        keys.connect_key_pressed(glib::clone!(
-            #[weak(rename_to = gallery)]
-            self,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
-            move |_, key, _, held| {
-                let is_right_to_left = gallery.grid.direction() == gtk4::TextDirection::Rtl;
-                match ask_of(key, held, is_right_to_left) {
-                    Some(ask) => {
-                        gallery.answer(ask);
-                        glib::Propagation::Stop
-                    }
-                    None => glib::Propagation::Proceed,
-                }
-            }
-        ));
         viewer.page.add_controller(keys);
         // The window was made larger, or smaller, so another size of picture may fill it.
         viewer
@@ -611,12 +712,468 @@ impl Gallery {
         self.viewer.take();
         self.pictures.look_at(None, []);
         let at = self.browser.borrow().at();
-        self.select(at);
+        self.select(at, true);
+        self.tell_position();
         let answered = self.answered.take();
         if let Some((title, found)) = answered {
             self.show_found(&title, found);
         }
     }
+
+    // ── Culling ────────────────────────────────────────────────────────────────────────────────
+
+    fn connect_culling(self: &Rc<Self>) {
+        self.connect_bar(&self.culling);
+        viewer::name(&self.help, &self.strings.get("app.culling.shortcuts"));
+        self.help.connect_clicked(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |_| gallery.show_keys()
+        ));
+        self.filters.connect(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move || gallery.sift(gallery.filters.chosen())
+        ));
+        self.filters.button.connect_active_notify(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |button| {
+                if !button.is_active() {
+                    let at = gallery.browser.borrow().at();
+                    gallery.select(at, true);
+                }
+            }
+        ));
+        // After the grid, which has keys of its own.
+        self.stack.add_controller(self.keys(|_, _| false));
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        // On the window, because a question may have come up while a key was down.
+        let released = gtk4::EventControllerKey::new();
+        released.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        released.connect_key_released(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |_, _, _, _| gallery.is_held.set(false)
+        ));
+        // The window outlives the library, and shows others after it.
+        self.view.connect_destroy(glib::clone!(
+            #[weak]
+            window,
+            #[weak]
+            released,
+            move |_| window.remove_controller(&released)
+        ));
+        window.add_controller(released);
+        window.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |_| gallery.is_held.set(false)
+        ));
+    }
+
+    fn connect_bar(self: &Rc<Self>, bar: &Bar) {
+        for (button, verb) in &bar.buttons {
+            let verb = *verb;
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = gallery)]
+                self,
+                move |_| gallery.cull(verb)
+            ));
+        }
+    }
+
+    /// What answers the keys of the pass, and has `others` answer the rest.
+    fn keys(
+        self: &Rc<Self>,
+        others: impl Fn(&Rc<Self>, Press) -> bool + 'static,
+    ) -> gtk4::EventControllerKey {
+        let keys = gtk4::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, held| {
+                let press = Press::new(key, held);
+                let is_right_to_left = gallery.grid.direction() == gtk4::TextDirection::Rtl;
+                let is_answered = if press.is_for_help() {
+                    gallery.show_keys();
+                    true
+                } else if let Some(verb) = press.verb(is_right_to_left) {
+                    if keys::repeats(verb) || !gallery.is_held.replace(true) {
+                        gallery.cull(verb);
+                    }
+                    true
+                } else {
+                    others(&gallery, press)
+                };
+                if is_answered {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        keys
+    }
+
+    fn show_keys(&self) {
+        if let Some(window) = self.window.upgrade() {
+            shortcuts::window(&self.strings, &window).present();
+        }
+    }
+
+    /// The places that are selected in the grid, in order.
+    fn selected(&self) -> Vec<usize> {
+        let selected = self.selection.selection();
+        let count = u32::try_from(selected.size()).unwrap_or(u32::MAX);
+        (0..count).map(|at| selected.nth(at) as usize).collect()
+    }
+
+    /// What the current photo was given.
+    fn graded(&self) -> String {
+        let browser = self.browser.borrow();
+        let (at, pass) = (browser.at(), browser.pass());
+        let graded = pass.flag_at(at).zip(pass.photo(at));
+        graded.map_or_default(|(flag, photo)| self.strings.graded(flag, photo.grade.stars))
+    }
+
+    /// What a bar says while `selected` photos are.
+    fn shown(&self, selected: usize) -> Shown {
+        let status = if selected > 1 {
+            self.strings.selected(selected)
+        } else {
+            self.graded()
+        };
+        let browser = self.browser.borrow();
+        let pass = browser.pass();
+        let saved = match pass.unsaved() {
+            0 if self.is_begun.get() => self.strings.get("app.culling.saved"),
+            0 => String::new(),
+            _ => self.strings.get("common.saving"),
+        };
+        let is_review = browser.filter().is_of_rejects();
+        let sweep = if is_review {
+            self.strings.verb(Verb::Sweep)
+        } else {
+            self.strings.get("app.culling.action.review")
+        };
+        let can = Verb::ALL.into_iter().filter(|verb| match verb {
+            // Elsewhere it leads to the list of the rejects, whether there are some or not.
+            Verb::Sweep => !is_review || pass.accepts(Verb::Sweep),
+            verb => pass.accepts(*verb),
+        });
+        Shown {
+            status,
+            saved,
+            sweep,
+            can: can.collect(),
+        }
+    }
+
+    /// Do what a key or a button of the pass asks.
+    fn cull(self: &Rc<Self>, verb: Verb) {
+        tracing::debug!(?verb, "culling");
+        let is_moved = match verb {
+            Verb::Next => self.browser.borrow_mut().step(Step::Next),
+            Verb::Previous => self.browser.borrow_mut().step(Step::Previous),
+            Verb::ExpandStack | Verb::CollapseStack => {
+                let is_done = {
+                    let mut browser = self.browser.borrow_mut();
+                    if verb == Verb::ExpandStack {
+                        browser.pass_mut().expand_stack()
+                    } else {
+                        browser.pass_mut().collapse_stack()
+                    }
+                };
+                if is_done {
+                    self.show_list(true);
+                }
+                is_done
+            }
+            Verb::Undo => {
+                self.undo();
+                false
+            }
+            Verb::Sweep => {
+                self.review();
+                false
+            }
+            Verb::Pick | Verb::Neutral | Verb::Reject | Verb::Stars(_) => {
+                if let Some(give) = verb.give() {
+                    self.give(give);
+                }
+                false
+            }
+        };
+        if is_moved {
+            self.arrived();
+        }
+    }
+
+    /// The current photo is another one, or was given something else: draw it where the user is.
+    fn arrived(self: &Rc<Self>) {
+        self.grade_all();
+        let viewer = self.viewer.borrow().clone();
+        if let Some(viewer) = viewer {
+            viewer.is_only_whole.set(false);
+            viewer.asked.set(Some(Instant::now()));
+            viewer.say(None);
+            self.show_current(&viewer);
+        } else {
+            let at = self.browser.borrow().at();
+            self.select(at, true);
+        }
+        self.tell_position();
+    }
+
+    /// Say something to a screen reader, wherever the user is.
+    fn announce(&self, text: &str) {
+        let priority = gtk4::AccessibleAnnouncementPriority::Medium;
+        match &*self.viewer.borrow() {
+            Some(viewer) => viewer.announce(text),
+            None => self.grid.announce(text, priority),
+        }
+    }
+
+    /// Give what is selected, or the one photo that is shown, a flag or stars. More photos than one
+    /// word of the user may change are asked about first.
+    fn give(self: &Rc<Self>, give: Give) {
+        let mut places = Vec::new();
+        if self.viewer.borrow().is_none() {
+            places = self.selected();
+        }
+        if places.is_empty() {
+            places.push(self.browser.borrow().at());
+        }
+        let changes = self.browser.borrow().pass().would_change(&places, give);
+        if changes <= BULK_CAP {
+            self.decide(&places, give, false);
+            return;
+        }
+        let list = self.shown_lists.get();
+        self.ask(
+            &self.strings.change_many(changes),
+            "app.culling.many.message",
+            (
+                "app.culling.many.confirm",
+                adw::ResponseAppearance::Suggested,
+            ),
+            move |gallery| {
+                // The places are those of the list that was asked about.
+                if gallery.shown_lists.get() == list {
+                    gallery.decide(&places, give, true);
+                }
+            },
+        );
+    }
+
+    /// Ask `question`, with the string at `body` below it, and do `then` when the answer is `yes`.
+    fn ask(
+        self: &Rc<Self>,
+        question: &str,
+        body: &str,
+        (yes, appearance): (&str, adw::ResponseAppearance),
+        then: impl FnOnce(&Rc<Self>) + 'static,
+    ) {
+        const NO: &str = "no";
+        const YES: &str = "yes";
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let body = self.strings.get(body);
+        let dialog = adw::AlertDialog::new(Some(question), Some(&body));
+        dialog.add_response(NO, &self.strings.get("common.cancel"));
+        dialog.add_response(YES, &self.strings.get(yes));
+        dialog.set_response_appearance(YES, appearance);
+        dialog.set_default_response(Some(NO));
+        dialog.set_close_response(NO);
+        let answered = glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |answer: glib::GString| {
+                if answer == YES {
+                    then(&gallery);
+                }
+            }
+        );
+        dialog.choose(Some(&window), gio::Cancellable::NONE, answered);
+    }
+
+    fn decide(self: &Rc<Self>, places: &[usize], give: Give, confirmed: bool) {
+        let verdict = self.browser.borrow_mut().give(places, give);
+        let Some(verdict) = verdict else {
+            return;
+        };
+        self.is_begun.set(true);
+        let serial = verdict.serial;
+        let session = self.session.upgrade();
+        if session.is_none_or(|session| session.flag(verdict, confirmed).is_err()) {
+            self.not_saved(serial);
+        }
+        self.announce(&self.strings.given(give));
+        self.arrived();
+    }
+
+    fn undo(self: &Rc<Self>) {
+        let list = {
+            let browser = self.browser.borrow();
+            (browser.choice().clone(), browser.filter())
+        };
+        let undone = self.browser.borrow_mut().undo();
+        let Some(undo) = undone else {
+            return;
+        };
+        let serial = undo.serial;
+        let session = self.session.upgrade();
+        if session.is_none_or(|session| session.undo(undo).is_err()) {
+            self.not_saved(serial);
+        }
+        let is_same = {
+            let browser = self.browser.borrow();
+            list == (browser.choice().clone(), browser.filter())
+        };
+        // The photo was not in that list, so it is shown in the one of every photo.
+        if !is_same {
+            self.filters.show(Filter::default());
+            self.search.set_text("");
+            self.choose_row(0);
+        }
+        self.arrived();
+    }
+
+    /// Show the rejects, and from their list ask whether they go to the trash.
+    fn review(self: &Rc<Self>) {
+        let is_one = self.viewer.borrow().is_some();
+        if is_one && let Some(window) = self.window.upgrade() {
+            window.imp().pages.pop();
+        }
+        if !self.browser.borrow().filter().is_of_rejects() {
+            self.sift(Filter::REJECTS);
+            let at = self.browser.borrow().at();
+            self.select(at, true);
+            return;
+        }
+        let ids = self.browser.borrow().pass().sweep_candidates();
+        if ids.is_empty() {
+            return;
+        }
+        self.ask(
+            &self.strings.sweep(ids.len()),
+            "app.culling.sweep.command",
+            (
+                "app.culling.sweep.confirm",
+                adw::ResponseAppearance::Destructive,
+            ),
+            move |gallery| {
+                let sweep = Sweep {
+                    ids,
+                    retain_days: None,
+                    confirmed: true,
+                };
+                let session = gallery.session.upgrade();
+                if session.is_none_or(|session| session.sweep(sweep).is_err()) {
+                    gallery.trouble("app.culling.error.sweep");
+                }
+            },
+        );
+    }
+
+    fn trouble(&self, key: &str) {
+        if let Some(window) = self.window.upgrade() {
+            window.tell_trouble(&self.strings.get(key));
+        }
+    }
+
+    /// The session is over, so nothing will write the decision.
+    fn not_saved(&self, serial: u64) {
+        self.browser.borrow_mut().pass_mut().revert(serial, &[]);
+        self.trouble("app.culling.error.save");
+    }
+
+    /// Take in what the library's session tells.
+    pub(super) fn hear(self: &Rc<Self>, event: Event) {
+        let is_trouble = match event {
+            Event::Saved {
+                serial,
+                stored,
+                refused,
+            } => {
+                self.browser.borrow_mut().pass_mut().settle(serial, &stored);
+                !refused.is_empty()
+            }
+            Event::NotSaved {
+                serial,
+                stored,
+                error,
+            } => {
+                tracing::error!(serial, %error, "a decision was not saved");
+                self.browser.borrow_mut().pass_mut().revert(serial, &stored);
+                true
+            }
+            Event::Swept {
+                ids,
+                refused,
+                error,
+            } => {
+                self.swept(&ids);
+                if error.is_some() || !refused.is_empty() {
+                    self.trouble("app.culling.error.sweep");
+                }
+                return;
+            }
+            Event::Ended => {
+                let mut browser = self.browser.borrow_mut();
+                let is_lost = browser.pass().unsaved() > 0;
+                browser.pass_mut().revert_unsaved();
+                is_lost
+            }
+            // The app imports nothing yet.
+            Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. } => {
+                return;
+            }
+        };
+        if is_trouble {
+            self.trouble("app.culling.error.save");
+        }
+        self.grade_all();
+        self.tell_position();
+    }
+
+    /// Photos went to the trash: they are in no list any more.
+    fn swept(self: &Rc<Self>, ids: &[Uuid]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.browser.borrow_mut().remove(ids);
+        let choice = self.browser.borrow().choice().clone();
+        self.draw_rows();
+        // By what it shows, because a month that is empty now has no row.
+        let row = self.rows.borrow().iter().position(|row| match row {
+            Row::Photos { choice: of, .. } => *of == choice,
+            Row::Heading(_) => false,
+        });
+        if let Some(row) = row {
+            self.select_row(row);
+        }
+        self.show_list(true);
+        let is_one = self.viewer.borrow().is_some();
+        let is_empty = self.browser.borrow().is_empty();
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if is_one && is_empty {
+            window.imp().pages.pop();
+        } else if is_one {
+            self.arrived();
+        }
+        window.tell(&self.strings.swept(ids.len()));
+    }
+
+    // ── Its picture ────────────────────────────────────────────────────────────────────────────
 
     /// Do what a key or a button asks.
     fn answer(self: &Rc<Self>, ask: Ask) {
@@ -713,8 +1270,9 @@ impl Gallery {
         if is_moved {
             let day = photo.day.and_then(|day| text_of(day, "%x"));
             let said = self.strings.cell(&photo, day.as_deref(), at, count);
-            viewer.announce(&said);
+            viewer.announce(&self.strings.announcement(&self.graded(), &said));
         }
+        self.tell_position();
         match self.pictures.get(wanted) {
             Some(outcome) => self.draw(viewer, wanted, &outcome),
             None if is_moved => {
@@ -781,30 +1339,6 @@ impl Gallery {
     }
 }
 
-/// What a key asks of the page of one photo.
-fn ask_of(key: gdk::Key, held: gdk::ModifierType, is_right_to_left: bool) -> Option<Ask> {
-    let with_others = gdk::ModifierType::CONTROL_MASK
-        | gdk::ModifierType::ALT_MASK
-        | gdk::ModifierType::SUPER_MASK;
-    if held.intersects(with_others) {
-        return None;
-    }
-    let (onward, back) = if is_right_to_left {
-        (Step::Previous, Step::Next)
-    } else {
-        (Step::Next, Step::Previous)
-    };
-    Some(match key {
-        gdk::Key::Right | gdk::Key::KP_Right => Ask::Step(onward),
-        gdk::Key::Left | gdk::Key::KP_Left => Ask::Step(back),
-        gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Ask::Closer,
-        gdk::Key::minus | gdk::Key::KP_Subtract => Ask::Farther,
-        gdk::Key::_0 | gdk::Key::KP_0 => Ask::Zoom(Zoom::Fit),
-        gdk::Key::_1 | gdk::Key::KP_1 => Ask::Zoom(Zoom::Pixels(1)),
-        _ => return None,
-    })
-}
-
 /// `day` as the user's region writes it. The region is the system's, and need not be the language's.
 fn text_of(day: Date, format: &str) -> Option<String> {
     let (year, month) = (i32::from(day.year()), i32::from(day.month()));
@@ -835,12 +1369,13 @@ fn rows(strings: &Strings, shelves: &Shelves) -> Vec<Row> {
         rows.extend(shelves.albums().iter().map(|album| Row::Photos {
             choice: Choice::Album(album.id),
             name: album.name.clone(),
-            count: album.len(),
+            count: shelves.count(&Choice::Album(album.id)),
         }));
     }
-    if !shelves.months().is_empty() {
+    let months = shelves.months();
+    if !months.is_empty() {
         rows.push(Row::Heading(strings.get("app.timeline.level.months")));
-        rows.extend(shelves.months().iter().map(|month| {
+        rows.extend(months.into_iter().map(|month| {
             let name = month.first.and_then(|first| text_of(first, "%OB %Y"));
             Row::Photos {
                 choice: Choice::Month(month.first),

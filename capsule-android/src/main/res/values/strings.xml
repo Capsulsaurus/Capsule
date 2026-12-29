@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">Pick</string>
     <string name="app_culling_action_previous">Previous Photo</string>
     <string name="app_culling_action_reject">Reject</string>
+    <string name="app_culling_action_review">Review Rejects</string>
     <string name="app_culling_action_shortcuts">Keyboard Shortcuts</string>
     <string name="app_culling_action_sweep">Move Rejects to Trash</string>
+    <string name="app_culling_action_undo">Undo</string>
     <string name="app_culling_action_unflag">Unflag</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">Photos in this view appear here for review.</string>
     <string name="app_culling_empty_title">Nothing to Cull</string>
     <string name="app_culling_error_flag">The flag could not be saved, so the photo keeps the flag it had.</string>
     <string name="app_culling_error_load">The photos could not be loaded.</string>
+    <string name="app_culling_error_save">The change couldn\'t be saved in full. Each photo shows the flag and stars it has.</string>
     <string name="app_culling_error_sweep">The rejected photos could not be moved to the Trash.</string>
+    <string name="app_culling_filter_any">Any</string>
+    <string name="app_culling_filter_flag">Flag</string>
+    <string name="app_culling_filter_stars">Stars</string>
+    <string name="app_culling_filter_title">Filter</string>
+    <string name="app_culling_filter_type">Type</string>
     <string name="app_culling_flag_pick">Picked</string>
     <string name="app_culling_flag_reject">Rejected</string>
     <string name="app_culling_flag_unflagged">Unflagged</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">Change</string>
+    <string name="app_culling_many_message">You can take all of it back with one Undo.</string>
     <string name="app_culling_open">Cull</string>
     <string name="app_culling_position">%1$s of %2$s</string>
+    <string name="app_culling_saved">Saved</string>
+    <string name="app_culling_shortcuts">Keyboard Shortcuts</string>
     <string name="app_culling_stack_all_rejected">Stack, all rejected</string>
     <string name="app_culling_stack_any_pick">Stack with a pick</string>
     <string name="app_culling_stack_mixed">Stack, undecided</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">Give Stars</string>
+    <string name="app_culling_stars_none">No Stars</string>
+    <string name="app_culling_sweep_command">Until their retention window closes, you can bring them back with the command “capsule trash restore”.</string>
     <string name="app_culling_sweep_confirm">Move to Trash</string>
     <string name="app_culling_sweep_message">You can restore them from Recently Deleted until their retention window closes.</string>
     <string name="app_culling_title">Culling</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">Shutter</string>
     <string name="app_viewer_info_title">Info</string>
     <string name="app_viewer_info_type">Type</string>
+    <string name="app_viewer_keys">Viewing One Photo</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Replay Live Photo motion</string>
     <string name="app_viewer_more">More</string>
@@ -2389,9 +2406,21 @@
         <item quantity="one">%d Photo</item>
         <item quantity="other">%d Photos</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">Change %d photo?</item>
+        <item quantity="other">Change %d photos?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d photo</item>
         <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d star or more</item>
+        <item quantity="other">%d stars or more</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d star</item>
+        <item quantity="other">%d stars</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">Moved %d photo to the Trash</item>

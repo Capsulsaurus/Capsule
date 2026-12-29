@@ -136,6 +136,8 @@ fn a_photo_is_told_by_its_kind_its_day_and_its_place_in_every_language() {
         id: uuid::Uuid::nil(),
         day: None,
         is_video,
+        grade: capsule_app::pass::Grade::default(),
+        stack: None,
     };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);

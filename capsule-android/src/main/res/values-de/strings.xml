@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">Behalten</string>
     <string name="app_culling_action_previous">Vorheriges Foto</string>
     <string name="app_culling_action_reject">Ablehnen</string>
+    <string name="app_culling_action_review">Abgelehnte ansehen</string>
     <string name="app_culling_action_shortcuts">Tastaturkurzbefehle</string>
     <string name="app_culling_action_sweep">Abgelehnte in den Papierkorb legen</string>
+    <string name="app_culling_action_undo">Rückgängig</string>
     <string name="app_culling_action_unflag">Markierung entfernen</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">Fotos aus dieser Ansicht erscheinen hier zur Durchsicht.</string>
     <string name="app_culling_empty_title">Nichts zu sichten</string>
     <string name="app_culling_error_flag">Die Markierung konnte nicht gespeichert werden; das Foto behält seine bisherige Markierung.</string>
     <string name="app_culling_error_load">Die Fotos konnten nicht geladen werden.</string>
+    <string name="app_culling_error_save">Die Änderung konnte nicht vollständig gespeichert werden. Jedes Foto zeigt die Markierung und die Sterne, die es hat.</string>
     <string name="app_culling_error_sweep">Die abgelehnten Fotos konnten nicht in den Papierkorb gelegt werden.</string>
+    <string name="app_culling_filter_any">Alle</string>
+    <string name="app_culling_filter_flag">Markierung</string>
+    <string name="app_culling_filter_stars">Sterne</string>
+    <string name="app_culling_filter_title">Filter</string>
+    <string name="app_culling_filter_type">Typ</string>
     <string name="app_culling_flag_pick">Behalten</string>
     <string name="app_culling_flag_reject">Abgelehnt</string>
     <string name="app_culling_flag_unflagged">Nicht markiert</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">Ändern</string>
+    <string name="app_culling_many_message">Du kannst alles mit einem Schritt rückgängig machen.</string>
     <string name="app_culling_open">Sichten</string>
     <string name="app_culling_position">%1$s von %2$s</string>
+    <string name="app_culling_saved">Gespeichert</string>
+    <string name="app_culling_shortcuts">Tastenkürzel</string>
     <string name="app_culling_stack_all_rejected">Stapel, alle abgelehnt</string>
     <string name="app_culling_stack_any_pick">Stapel mit behaltenem Foto</string>
     <string name="app_culling_stack_mixed">Stapel, unentschieden</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">Sterne vergeben</string>
+    <string name="app_culling_stars_none">Keine Sterne</string>
+    <string name="app_culling_sweep_command">Bis ihre Aufbewahrungsfrist endet, kannst du sie mit dem Befehl „capsule trash restore“ zurückholen.</string>
     <string name="app_culling_sweep_confirm">In den Papierkorb legen</string>
     <string name="app_culling_sweep_message">Du kannst sie aus „Zuletzt gelöscht“ wiederherstellen, bis ihre Aufbewahrungsfrist endet.</string>
     <string name="app_culling_title">Sichten</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">Verschlusszeit</string>
     <string name="app_viewer_info_title">Info</string>
     <string name="app_viewer_info_type">Typ</string>
+    <string name="app_viewer_keys">Ein Foto ansehen</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Bewegung des Live Photo erneut abspielen</string>
     <string name="app_viewer_more">Mehr</string>
@@ -2389,9 +2406,21 @@
         <item quantity="one">%d Foto</item>
         <item quantity="other">%d Fotos</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">%d Foto ändern?</item>
+        <item quantity="other">%d Fotos ändern?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d Foto</item>
         <item quantity="other">%d Fotos</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d Stern oder mehr</item>
+        <item quantity="other">%d Sterne oder mehr</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d Stern</item>
+        <item quantity="other">%d Sterne</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">%d Foto in den Papierkorb gelegt</item>

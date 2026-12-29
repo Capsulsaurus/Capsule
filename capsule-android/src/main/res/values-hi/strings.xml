@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">चुनें</string>
     <string name="app_culling_action_previous">पिछली फ़ोटो</string>
     <string name="app_culling_action_reject">अस्वीकार करें</string>
+    <string name="app_culling_action_review">अस्वीकृत फ़ोटो देखें</string>
     <string name="app_culling_action_shortcuts">कीबोर्ड शॉर्टकट</string>
     <string name="app_culling_action_sweep">अस्वीकृत को ट्रैश में ले जाएँ</string>
+    <string name="app_culling_action_undo">पूर्ववत करें</string>
     <string name="app_culling_action_unflag">फ़्लैग हटाएँ</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">इस दृश्य की फ़ोटो समीक्षा के लिए यहाँ दिखती हैं।</string>
     <string name="app_culling_empty_title">छाँटने के लिए कुछ नहीं</string>
     <string name="app_culling_error_flag">फ़्लैग सहेजा नहीं जा सका, इसलिए फ़ोटो का पहले वाला फ़्लैग बना रहेगा।</string>
     <string name="app_culling_error_load">फ़ोटो लोड नहीं की जा सकीं।</string>
+    <string name="app_culling_error_save">बदलाव पूरी तरह सहेजा नहीं जा सका। हर फ़ोटो पर वही फ़्लैग और स्टार दिख रहे हैं जो उसके पास हैं।</string>
     <string name="app_culling_error_sweep">अस्वीकृत फ़ोटो ट्रैश में नहीं ले जाई जा सकीं।</string>
+    <string name="app_culling_filter_any">कोई भी</string>
+    <string name="app_culling_filter_flag">फ़्लैग</string>
+    <string name="app_culling_filter_stars">स्टार</string>
+    <string name="app_culling_filter_title">फ़िल्टर</string>
+    <string name="app_culling_filter_type">प्रकार</string>
     <string name="app_culling_flag_pick">चुनी गई</string>
     <string name="app_culling_flag_reject">अस्वीकृत</string>
     <string name="app_culling_flag_unflagged">बिना फ़्लैग</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">बदलें</string>
+    <string name="app_culling_many_message">आप एक बार पूर्ववत करके यह सब वापस ले सकते हैं।</string>
     <string name="app_culling_open">छाँटें</string>
     <string name="app_culling_position">%2$s में से %1$s</string>
+    <string name="app_culling_saved">सहेजा गया</string>
+    <string name="app_culling_shortcuts">कीबोर्ड शॉर्टकट</string>
     <string name="app_culling_stack_all_rejected">स्टैक, सभी अस्वीकृत</string>
     <string name="app_culling_stack_any_pick">स्टैक, जिसमें एक चुनी गई है</string>
     <string name="app_culling_stack_mixed">स्टैक, अनिर्णीत</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">स्टार दें</string>
+    <string name="app_culling_stars_none">कोई स्टार नहीं</string>
+    <string name="app_culling_sweep_command">रखे जाने की अवधि ख़त्म होने तक आप उन्हें “capsule trash restore” कमांड से वापस ला सकते हैं।</string>
     <string name="app_culling_sweep_confirm">ट्रैश में ले जाएँ</string>
     <string name="app_culling_sweep_message">प्रतिधारण अवधि ख़त्म होने तक आप इन्हें हाल ही में हटाए गए से पुनर्स्थापित कर सकते हैं।</string>
     <string name="app_culling_title">छँटाई</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">शटर</string>
     <string name="app_viewer_info_title">जानकारी</string>
     <string name="app_viewer_info_type">प्रकार</string>
+    <string name="app_viewer_keys">एक फ़ोटो देखना</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Live Photo की मोशन फिर से चलाएँ</string>
     <string name="app_viewer_more">और</string>
@@ -2389,9 +2406,21 @@
         <item quantity="one">%d फ़ोटो</item>
         <item quantity="other">%d फ़ोटो</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">%d फ़ोटो बदलें?</item>
+        <item quantity="other">%d फ़ोटो बदलें?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d फ़ोटो</item>
         <item quantity="other">%d फ़ोटो</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d या अधिक स्टार</item>
+        <item quantity="other">%d या अधिक स्टार</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d स्टार</item>
+        <item quantity="other">%d स्टार</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">%d फ़ोटो ट्रैश में ले जाई गई</item>

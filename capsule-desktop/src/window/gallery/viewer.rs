@@ -1,4 +1,5 @@
-//! The page of one photo: the picture, or why there is none, and how to go on and to zoom.
+//! The page of one photo: the picture, or why there is none, and how to go on, to zoom and
+//! to cull.
 //!
 //! It draws what [`super::Gallery`] tells it to and decides nothing.
 
@@ -13,6 +14,7 @@ use gtk4::{Align, glib};
 use libadwaita as adw;
 
 use super::super::{notice, page, show_notice};
+use super::bar::Bar;
 use super::tile::texture;
 use crate::browse::Step;
 use crate::pictures::Key;
@@ -40,6 +42,8 @@ pub(super) struct Viewer {
     /// What was asked for and cannot be, while a picture is shown.
     notice: gtk4::Label,
     position: gtk4::Label,
+    /// Culls the photo.
+    pub(super) culling: Bar,
     /// Each with what it asks for.
     pub(super) buttons: Vec<(gtk4::Button, Ask)>,
     /// The zoom that was chosen, which is kept from photo to photo.
@@ -134,9 +138,11 @@ impl Viewer {
         bar.set_end_widget(Some(&zooms));
 
         let trouble = notice();
+        let culling = Bar::new(strings);
         let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         body.append(&stack);
         body.append(&trouble);
+        body.append(&culling.root);
         body.append(&bar);
         Self {
             page: page(None, title, &body),
@@ -146,6 +152,7 @@ impl Viewer {
             refusal,
             notice: trouble,
             position,
+            culling,
             buttons: buttons.into(),
             chosen: Cell::default(),
             is_only_whole: Cell::default(),
@@ -314,6 +321,6 @@ fn middle(side: &gtk4::Adjustment) -> f64 {
 }
 
 /// Give `widget` the name that a screen reader says.
-fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
+pub(super) fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
     widget.update_property(&[gtk4::accessible::Property::Label(label)]);
 }

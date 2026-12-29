@@ -764,6 +764,11 @@
     "origin": "machine",
     "source": "ab604a360777735f"
   },
+  "app.culling.action.review": {
+    "message": "مراجعة الصور المرفوضة",
+    "origin": "machine",
+    "source": "6e73e40b818733bb"
+  },
   "app.culling.action.shortcuts": {
     "message": "اختصارات لوحة المفاتيح",
     "origin": "machine",
@@ -773,6 +778,11 @@
     "message": "نقل المرفوضة إلى سلة المهملات",
     "origin": "machine",
     "source": "2438932b3b7b8b2a"
+  },
+  "app.culling.action.undo": {
+    "message": "تراجع",
+    "origin": "machine",
+    "source": "a8283ade31856f71"
   },
   "app.culling.action.unflag": {
     "message": "إزالة العلامة",
@@ -804,10 +814,40 @@
     "origin": "machine",
     "source": "95323cfe2f23728d"
   },
+  "app.culling.error.save": {
+    "message": "تعذّر حفظ التغيير بالكامل. تعرض كل صورة العلامة والنجوم التي لديها.",
+    "origin": "machine",
+    "source": "0a9c903449de2fe0"
+  },
   "app.culling.error.sweep": {
     "message": "تعذّر نقل الصور المرفوضة إلى سلة المهملات.",
     "origin": "machine",
     "source": "93488e45fbd860f3"
+  },
+  "app.culling.filter.any": {
+    "message": "الكل",
+    "origin": "machine",
+    "source": "2b505597daa736f1"
+  },
+  "app.culling.filter.flag": {
+    "message": "العلامة",
+    "origin": "machine",
+    "source": "552127973f8424e1"
+  },
+  "app.culling.filter.stars": {
+    "message": "النجوم",
+    "origin": "machine",
+    "source": "4e44daeed574e7c8"
+  },
+  "app.culling.filter.title": {
+    "message": "تصفية",
+    "origin": "machine",
+    "source": "638e249f4a15ebb8"
+  },
+  "app.culling.filter.type": {
+    "message": "النوع",
+    "origin": "machine",
+    "source": "baaddf70fb5d432b"
   },
   "app.culling.flag.pick": {
     "message": "مختارة",
@@ -824,6 +864,26 @@
     "origin": "machine",
     "source": "f8c80a81f92681cf"
   },
+  "app.culling.graded": {
+    "message": "{flag}، {stars}",
+    "origin": "machine",
+    "source": "516102427369b5f2"
+  },
+  "app.culling.many.confirm": {
+    "message": "تغيير",
+    "origin": "machine",
+    "source": "c0bf75bd78bf9572"
+  },
+  "app.culling.many.message": {
+    "message": "يمكنك التراجع عن كل ذلك مرة واحدة.",
+    "origin": "machine",
+    "source": "6d55cac440ebd541"
+  },
+  "app.culling.many.title": {
+    "message": "{count, plural, zero {هل تريد تغيير # صورة؟} one {هل تريد تغيير # صورة؟} two {هل تريد تغيير # صورة؟} few {هل تريد تغيير # صور؟} many {هل تريد تغيير # صورة؟} other {هل تريد تغيير # صورة؟}}",
+    "origin": "machine",
+    "source": "f3c0d0797c34142a"
+  },
   "app.culling.open": {
     "message": "فرز",
     "origin": "machine",
@@ -833,6 +893,16 @@
     "message": "{position} من {total}",
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
+  },
+  "app.culling.saved": {
+    "message": "تم الحفظ",
+    "origin": "machine",
+    "source": "b5c120b316c237a0"
+  },
+  "app.culling.shortcuts": {
+    "message": "اختصارات لوحة المفاتيح",
+    "origin": "machine",
+    "source": "59cdaa26dd9dcd4c"
   },
   "app.culling.stack.all_rejected": {
     "message": "مجموعة، كلها مرفوضة",
@@ -858,6 +928,31 @@
     "message": "{state}، {members}",
     "origin": "machine",
     "source": "573dc5945f000280"
+  },
+  "app.culling.stars.at_least": {
+    "message": "{count, plural, zero {# نجمة أو أكثر} one {# نجمة أو أكثر} two {# نجمة أو أكثر} few {# نجوم أو أكثر} many {# نجمة أو أكثر} other {# نجمة أو أكثر}}",
+    "origin": "machine",
+    "source": "3a7d77df21956669"
+  },
+  "app.culling.stars.count": {
+    "message": "{count, plural, zero {# نجمة} one {# نجمة} two {# نجمة} few {# نجوم} many {# نجمة} other {# نجمة}}",
+    "origin": "machine",
+    "source": "39326df756323884"
+  },
+  "app.culling.stars.give": {
+    "message": "منح نجوم",
+    "origin": "machine",
+    "source": "07c75ed206a5d5a9"
+  },
+  "app.culling.stars.none": {
+    "message": "بلا نجوم",
+    "origin": "machine",
+    "source": "03805cc19bfcaf4c"
+  },
+  "app.culling.sweep.command": {
+    "message": "حتى انتهاء مدة الاحتفاظ بها، يمكنك استعادتها بالأمر «capsule trash restore».",
+    "origin": "machine",
+    "source": "5f8defd32449e302"
   },
   "app.culling.sweep.confirm": {
     "message": "نقل إلى سلة المهملات",
@@ -9358,6 +9453,11 @@
     "message": "النوع",
     "origin": "machine",
     "source": "baaddf70fb5d432b"
+  },
+  "app.viewer.keys": {
+    "message": "عرض صورة واحدة",
+    "origin": "machine",
+    "source": "f5049a9b920bfb4f"
   },
   "app.viewer.live.replay": {
     "message": "LIVE",
