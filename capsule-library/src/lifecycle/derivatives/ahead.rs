@@ -31,8 +31,8 @@ pub(crate) struct Limits {
 }
 
 impl Default for Limits {
-    /// Every core, and 4 GiB: ten photos of 24 megapixels being decoded, or two whose placeholder is
-    /// made. On disk 16 GiB, so that a few videos do not hold up the photos behind them.
+    /// Every core, and 4 GiB: ten photos of 24 megapixels being decoded. On disk 16 GiB, so that a
+    /// few videos do not hold up the photos behind them.
     fn default() -> Self {
         Self {
             threads: thread::available_parallelism().map_or(1, usize::from),
