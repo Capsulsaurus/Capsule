@@ -59,6 +59,7 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
+        video: None,
         original_filename: None,
         source_times: None,
         device_id: Uuid::from_u128(0xD1),

@@ -3350,6 +3350,27 @@
             },
             {
               "kind": "case",
+              "name": "videoCodec",
+              "signature": "case videoCodec",
+              "doc": "The codec of a video, as its container names it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "frameRate",
+              "signature": "case frameRate",
+              "doc": "The frames per second of a video.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "duration",
+              "signature": "case duration",
+              "doc": "How long a video plays.",
+              "members": []
+            },
+            {
+              "kind": "case",
               "name": "cameraMake",
               "signature": "case cameraMake",
               "doc": "The camera's maker.",
@@ -3697,7 +3718,7 @@
               "kind": "case",
               "name": "rational",
               "signature": "case rational",
-              "doc": "Millimetres, an f-number, seconds or EV, by its field.",
+              "doc": "Millimetres, an f-number, seconds, EV or frames per second, by its field.",
               "members": []
             },
             {
@@ -8448,6 +8469,27 @@
             },
             {
               "kind": "entry",
+              "name": "VIDEO_CODEC",
+              "signature": "VIDEO_CODEC,",
+              "doc": "The codec of a video, as its container names it.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FRAME_RATE",
+              "signature": "FRAME_RATE,",
+              "doc": "The frames per second of a video.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DURATION",
+              "signature": "DURATION,",
+              "doc": "How long a video plays.",
+              "members": []
+            },
+            {
+              "kind": "entry",
               "name": "CAMERA_MAKE",
               "signature": "CAMERA_MAKE,",
               "doc": "The camera's maker.",
@@ -8795,7 +8837,7 @@
               "kind": "variant",
               "name": "Rational",
               "signature": "data class Rational",
-              "doc": "Millimetres, an f-number, seconds or EV, by its field.",
+              "doc": "Millimetres, an f-number, seconds, EV or frames per second, by its field.",
               "members": []
             },
             {

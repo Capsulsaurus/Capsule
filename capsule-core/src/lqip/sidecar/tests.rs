@@ -77,6 +77,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
+        video: None,
         original_filename: None,
         source_times: None,
         device_id: Uuid::from_u128(0xD1),

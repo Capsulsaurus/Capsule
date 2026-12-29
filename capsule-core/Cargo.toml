@@ -181,7 +181,11 @@ rawshift-image = { workspace = true, features = [
 # hardware or FFmpeg feature. Refused: `rawshift-image`'s `heic-decode`, which needs the whole file
 # in memory to read the same MakerNote.
 rawshift-image-metadata = { workspace = true, features = ["exif"], optional = true }
-rawshift-video = { workspace = true, features = ["mp4"], optional = true }
+# `rawshift-video` also gives the facts of the sidecar's `video` key (`media::video`, issue #1777), for
+# every container an import takes for a video: `mkv` is Matroska and WebM, through
+# `symphonia-format-mkv` (MPL-2.0, linked unmodified, in `NOTICE`), and `avi` adds no other crate.
+# Refused: `mxf`, which no import takes for a video.
+rawshift-video = { workspace = true, features = ["mp4", "mkv", "avi"], optional = true }
 # The encoders of a plaintext export (`media::rendition`) and, for JXL, of the master derivative,
 # called directly because rawshift only decodes. They are the crates rawshift decodes with, at the
 # commit `[patch.crates-io]` in the root manifest names. `gamut-icc` writes the sRGB profile of an

@@ -6510,8 +6510,19 @@ version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
 dependencies = [
  "rawshift-core",
+ "rawshift-video-avi",
  "rawshift-video-core",
  "rawshift-video-isobmff",
+ "rawshift-video-matroska",
+]
+
+[[package]]
+name = "rawshift-video-avi"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "rawshift-core",
+ "rawshift-video-core",
 ]
 
 [[package]]
@@ -6533,6 +6544,17 @@ dependencies = [
  "mp4-atom",
  "rawshift-core",
  "rawshift-video-core",
+]
+
+[[package]]
+name = "rawshift-video-matroska"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "rawshift-core",
+ "rawshift-video-core",
+ "symphonia-core",
+ "symphonia-format-mkv",
 ]
 
 [[package]]
@@ -6664,6 +6686,12 @@ dependencies = [
  "memchr",
  "regex-syntax",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"
@@ -7750,6 +7778,56 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "symphonia-common"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acc3fcc18ec9b8cdd48614e259c4cf0d27b71d41e5d9b120b42c5adab12d7c4"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-core"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c412864d599d4750d0c3d684d7e093ec05e5309681ef5252cc1096a437f6e0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "lazy_static",
+ "log",
+ "num-complex",
+ "smallvec",
+]
+
+[[package]]
+name = "symphonia-format-mkv"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-metadata"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83713a97705d77bdef7cdbc0768fd6e5a54e4cd7e48d60a806ae85639e2c87c6"
+dependencies = [
+ "lazy_static",
+ "log",
+ "regex-lite",
+ "smallvec",
+ "symphonia-core",
+]
 
 [[package]]
 name = "syn"

@@ -7,6 +7,8 @@
 //! [Metadata — Source Times]: https://docs/design/metadata/#source-times
 //! [Metadata — Capture Settings]: https://docs/design/metadata/#capture-settings
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -16,6 +18,9 @@ use crate::domain::{CaptureTime, CaptureTzSource};
 
 /// The longest stored EXIF string, in bytes (K4).
 pub const MAX_EXIF_TEXT_BYTES: usize = 128;
+
+/// The longest stored codec identifier, in bytes (I4).
+pub const MAX_CODEC_BYTES: usize = 32;
 
 /// The longest caption a write stores, in bytes (L7).
 pub const MAX_CAPTION_BYTES: usize = 4096;
@@ -89,6 +94,58 @@ open_record!(CaptureSettings {
     optional exposure_bias,
     optional flash_fired,
 });
+
+/// What a video's container says about its main video track (I1–I4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct VideoInfo {
+    /// The container's codec identifier: an ISO BMFF sample entry (`hvc1`), a Matroska CodecID
+    /// (`V_VP9`) or an AVI FourCC (`MJPG`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    /// Frames per second, as a numerator and a denominator (30000/1001).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<[u32; 2]>,
+    /// The presentation duration in milliseconds, rounded down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+open_record!(VideoInfo { optional codec, optional frame_rate, optional duration_ms, });
+
+impl VideoInfo {
+    /// What is kept of the facts a container states (I3, I4). `None` when nothing is.
+    #[must_use]
+    pub fn new(
+        codec: Option<&[u8]>,
+        frame_rate: Option<[u32; 2]>,
+        duration: Option<Duration>,
+    ) -> Option<Self> {
+        let info = Self {
+            codec: codec.and_then(clean_codec),
+            frame_rate: frame_rate.filter(|rate| !rate.contains(&0)),
+            duration_ms: duration
+                .filter(|time| !time.is_zero())
+                .and_then(|time| u64::try_from(time.as_millis()).ok()),
+            unknown: Unknown::default(),
+        };
+        (info != Self::default()).then_some(info)
+    }
+}
+
+/// A codec identifier as the sidecar keeps it (I4). `None` when nothing is left.
+fn clean_codec(raw: &[u8]) -> Option<String> {
+    let codec: String = String::from_utf8_lossy(raw)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let codec = cut(&codec, MAX_CODEC_BYTES);
+    (!codec.is_empty()).then(|| codec.to_owned())
+}
 
 /// How the capture time got its offset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

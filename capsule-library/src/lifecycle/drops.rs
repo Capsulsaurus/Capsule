@@ -599,6 +599,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             camera_id: None,
             capture_settings: None,
             media_subtype: None,
+            video: None,
             original_filename: filename.as_deref().and_then(clean_file_name),
             source_times: None,
             device_id: self.account.device.device_id,

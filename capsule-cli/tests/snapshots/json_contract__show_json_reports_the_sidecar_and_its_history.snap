@@ -45,6 +45,9 @@ status: 0
     "capture: kind not-recorded",
     "capture: content-type known",
     "capture: dimensions not-recorded",
+    "capture: video-codec not-recorded",
+    "capture: frame-rate not-recorded",
+    "capture: duration not-recorded",
     "camera: camera-make not-recorded",
     "camera: camera-model not-recorded",
     "camera: camera-serial not-recorded",
@@ -98,6 +101,7 @@ status: 0
   "tags_ai": [],
   "tags_user": [
     "beach"
-  ]
+  ],
+  "video": null
 }
 --- stderr ---

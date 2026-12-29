@@ -25,13 +25,14 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
+use capsule_core::media::video::{self, read_video_info};
 use capsule_core::media::{Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
+    Region, Regions, SourceTimes, VideoInfo, clean_file_name, normalize_label, write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -447,6 +448,11 @@ pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
     ("avi", "video/x-msvideo"),
 ];
 
+/// Whether `content_type` is that of a video.
+fn is_video(content_type: &str) -> bool {
+    content_type.starts_with("video/")
+}
+
 /// A video's derivatives are **deferred**, not inapplicable: the tier table commits to a
 /// first-frame still and an H.264 preview for every video, and no build links the codec for
 /// them yet (SSoT: thumbnails § Video Previews). The still path sees a video as
@@ -454,7 +460,7 @@ pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
 /// known, and the import summary counts it with every other deferral. Any other status passes
 /// through unchanged.
 fn video_derivatives_deferred(status: DerivativeStatus, content_type: &str) -> DerivativeStatus {
-    if status == DerivativeStatus::NotAKnownStill && content_type.starts_with("video/") {
+    if status == DerivativeStatus::NotAKnownStill && is_video(content_type) {
         DerivativeStatus::DeferredNoCodec
     } else {
         status
@@ -500,7 +506,7 @@ fn source_extension(src: &Path) -> String {
 }
 
 fn asset_type_for(content_type: &str) -> String {
-    if content_type.starts_with("video/") {
+    if is_video(content_type) {
         "video"
     } else {
         "photo"
@@ -629,6 +635,22 @@ pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -
     allowance.take(needed).then_some(needed)
 }
 
+/// What reading the facts of a file of `size` bytes may hold, where the file itself is not held.
+///
+/// [`scan_exif`] can read a whole still, up to its limit. For a video it is the index and Rawshift's
+/// list of the samples, some 50 bytes for each. A sample is larger than that in the file, and
+/// [`video::READ_LIMIT`] is enough for 24 hours at 60 frames a second. Like
+/// [`DECODE_BYTES_PER_PIXEL`], an estimate to share memory by: a damaged index can list more.
+fn facts_bytes(size: u64, is_video: bool) -> u64 {
+    if is_video {
+        size.min(video::READ_LIMIT)
+    } else if size > MAX_HELD_STILL_BYTES {
+        0
+    } else {
+        size
+    }
+}
+
 /// A source as far as it can be taken without the workspace: staged, scanned and decoded. An import
 /// does this for many files at once, ahead of the one it commits.
 pub(crate) struct ReadSource {
@@ -639,6 +661,8 @@ pub(crate) struct ReadSource {
     times: FileTimes,
     ext: String,
     exif: ExifExtract,
+    /// What the container of a video says of it.
+    video: Option<VideoInfo>,
     still: Still,
     /// The picture to show meanwhile, or why there is none.
     provisional: Option<std::result::Result<Vec<u8>, String>>,
@@ -711,10 +735,11 @@ impl ReadSource {
 
         // **Bounded memory, whatever the file's size.** The original is never read whole for
         // its own sake: it was hashed and copied in one streamed pass, and the commit encrypts the
-        // copy in another. The one exception is a still this build can decode, which the decoder
-        // takes as a buffer of at most `MAX_HELD_STILL_BYTES`, let go once it is decoded. Whether
-        // a file is such a still is settled from its head alone, exactly as the decoder's own
-        // gate settles it.
+        // copy in another. A still this build can decode is the exception: the decoder takes it as
+        // a buffer of at most `MAX_HELD_STILL_BYTES`, let go once it is decoded. Whether a file is
+        // such a still is settled from its head alone, exactly as the decoder's own gate settles
+        // it. The facts of another file are read within `facts_bytes`: a still by `scan_exif`, and
+        // a video by its index.
         let mut file = fs::File::open(copy.path())?;
         let size = stat.len;
         let head = read_head(&mut file)?;
@@ -745,12 +770,27 @@ impl ReadSource {
             }
         }
 
+        let is_video =
+            StillFormat::detect(&head, &ext).is_none() && is_video(&content_type_for(&ext));
+        let facts = match &held {
+            Some(_) => 0,
+            None => facts_bytes(size, is_video),
+        };
+        if facts > 0 && !allowance.is_none_or(|allowance| allowance.take(facts)) {
+            return Ok(None);
+        }
         // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
         // degrade cleanly (capture → now; dimensions/GPS → absent).
         let exif = match &held {
             Some(bytes) => extract_exif_from_bytes(bytes),
             None => scan_exif(copy.path(), size)?,
         };
+        // From the copy, like all else: the source may be far away.
+        let video = is_video.then(|| read_video_info(file)).flatten();
+        if let Some(allowance) = allowance.filter(|_| facts > 0) {
+            // What was read is gone, and the facts are small.
+            allowance.give_back(facts);
+        }
         // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
         // derivatives.
         let decoded = decode_still(&StillSource {
@@ -790,6 +830,7 @@ impl ReadSource {
             times,
             ext,
             exif,
+            video,
             still,
             provisional,
             began: watched,
@@ -1440,6 +1481,7 @@ impl Workspace {
             times,
             ext,
             exif,
+            video,
             still,
             provisional,
             ..
@@ -1755,6 +1797,7 @@ impl Workspace {
             camera_id: exif.camera_id,
             capture_settings: exif.capture_settings,
             media_subtype: exif.media_subtype,
+            video,
             original_filename,
             source_times,
             device_id: self.account.device.device_id,

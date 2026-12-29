@@ -83,3 +83,28 @@ fn a_file_name_keeps_its_extension_and_no_separator() {
     let all_extension = clean(&format!("a.{}", "b".repeat(400))).unwrap();
     assert_eq!(all_extension.len(), MAX_FILE_NAME_BYTES);
 }
+
+/// The codec is kept as the file has it, but for what no reader could show, and is bounded (I4).
+#[test]
+fn a_codec_is_verbatim_bounded_and_never_empty() {
+    let codec = |raw: &[u8]| VideoInfo::new(Some(raw), None, None).and_then(|info| info.codec);
+    assert_eq!(codec(b"raw ").as_deref(), Some("raw "));
+    assert_eq!(codec(b"V_VP9\0\n").as_deref(), Some("V_VP9"));
+    assert_eq!(codec(&[0; 4]), None);
+    assert_eq!(codec(b""), None);
+    // The bound falls inside the last character, which then goes whole.
+    let long = format!("{}é", "x".repeat(MAX_CODEC_BYTES - 1));
+    assert_eq!(codec(long.as_bytes()), Some("x".repeat(31)));
+}
+
+/// What a container cannot mean is absent (I3), and with nothing left the key is.
+#[test]
+fn a_rate_with_a_zero_and_no_duration_are_absent() {
+    for rate in [[0, 1], [25, 0], [0, 0]] {
+        assert_eq!(VideoInfo::new(None, Some(rate), None), None);
+    }
+    assert_eq!(VideoInfo::new(None, None, Some(Duration::ZERO)), None);
+    let info = VideoInfo::new(None, Some([25, 1]), Some(Duration::from_micros(1_999))).unwrap();
+    assert_eq!(info.frame_rate, Some([25, 1]));
+    assert_eq!(info.duration_ms, Some(1), "rounded down");
+}

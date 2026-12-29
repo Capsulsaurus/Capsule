@@ -44,7 +44,7 @@ use capsule_core::sidecar::gps_capture::{
 use capsule_core::sidecar::info::AssetInfo;
 use capsule_core::sidecar::{
     CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
-    SourceTimes, StackRole,
+    SourceTimes, StackRole, VideoInfo,
 };
 use capsule_library::lifecycle::{AssetState, AttachedFile, Workspace};
 use serde::Serialize;
@@ -138,6 +138,8 @@ pub struct AssetView {
     pub source_times: Option<SourceTimes>,
     /// The kind of capture, when it is not an ordinary one.
     pub media_subtype: Option<MediaSubtype>,
+    /// What the container of a video says of it.
+    pub video: Option<VideoInfo>,
     /// The camera body.
     pub camera: Option<CameraId>,
     /// The lens and the exposure.
@@ -288,6 +290,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> O
         original_filename: sidecar.original_filename.clone(),
         source_times: sidecar.source_times.clone(),
         media_subtype: sidecar.media_subtype,
+        video: sidecar.video.clone(),
         camera: sidecar.camera_id.clone(),
         capture_settings: sidecar.capture_settings.clone(),
         capture_timestamp: sidecar.effective_capture_timestamp().to_owned(),
@@ -414,6 +417,27 @@ impl From<&SourceTimes> for SourceTimesReport {
         Self {
             modified: times.modified.clone(),
             created: times.created.clone(),
+        }
+    }
+}
+
+/// What a video's container says as `--json` prints it; a value it does not state is `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VideoReport {
+    /// The codec, as the container names it: `hvc1`, `V_VP9` or `MJPG`.
+    pub codec: Option<String>,
+    /// Frames per second, a numerator and a denominator.
+    pub frame_rate: Option<[u32; 2]>,
+    /// How long it plays, in milliseconds.
+    pub duration_ms: Option<u64>,
+}
+
+impl From<&VideoInfo> for VideoReport {
+    fn from(video: &VideoInfo) -> Self {
+        Self {
+            codec: video.codec.clone(),
+            frame_rate: video.frame_rate,
+            duration_ms: video.duration_ms,
         }
     }
 }
@@ -596,6 +620,8 @@ pub struct ShowReport {
     pub source_times: Option<SourceTimesReport>,
     /// `screenshot` or `screen_recording`; `null` for an ordinary capture.
     pub media_subtype: Option<MediaSubtype>,
+    /// The codec, frame rate and duration a video's container states; `null` for a still.
+    pub video: Option<VideoReport>,
     /// The camera body, as the original's EXIF names it.
     pub camera: Option<CameraReport>,
     /// The lens and the exposure, as the original's EXIF records them.
@@ -670,6 +696,7 @@ impl ShowReport {
             original_filename: view.original_filename.clone(),
             source_times: view.source_times.as_ref().map(SourceTimesReport::from),
             media_subtype: view.media_subtype,
+            video: view.video.as_ref().map(VideoReport::from),
             camera: view.camera.as_ref().map(CameraReport::from),
             capture_settings: view
                 .capture_settings
