@@ -100,9 +100,26 @@ run began.
 | `capsule library previews`, on all cores | 1.0 s  | 1.0 to 1.1 s       | 5.9 s          | 4.8 GB                 |
 | The last two together                    | 3.8 s  | 3.6 to 4.2 s       |                |                        |
 
-Half of the photos had their early thumbnail 25 s after the start, against 49 s before. The first one came after 4.9 s,
-against 0.7 s, because it now waits for its placeholder. By the stage log of a run at a load of 7, a photo's placeholder
-takes about 4 s of one core, and its decoding 0.4 s.
+Those imports made placeholders with Chromahash 0.7, which took about 4 s of one core for each photo and 80 bytes of
+memory for each pixel. Chromahash 0.8 averages the photo down first. One frame at a time, already decoded, three runs
+each, on the same machine while other builds kept it busy:
+
+| Placeholder of a frame | Median, 0.7 | Median, 0.8 | Memory beside the frame, 0.7 | 0.8          |
+| ---------------------- | ----------- | ----------- | ---------------------------- | ------------ |
+| 24 megapixels          | 4.3 s       | 0.07 s      | 1.8 GB                       | 1 MB at most |
+| 50 megapixels          | 9.0 s       | 0.13 s      | 3.8 GB                       | 1 MB at most |
+| 128 megapixels         | not run     | 0.33 s      | not run                      | about 1 MB   |
+
+The import with the thumbnail on all cores, with either. Twelve other noisy JPEGs of 24 megapixels, four rounds with the
+two builds taking turns, at a load between 11 and 47 from other builds.
+
+| For each photo | Median | Fastest to slowest | Processor time | Peak memory of the run |
+| -------------- | ------ | ------------------ | -------------- | ---------------------- |
+| With 0.7       | 2.7 s  | 2.4 to 3.1 s       | 4.9 s          | 5.1 to 6.4 GB          |
+| With 0.8       | 0.23 s | 0.15 to 0.32 s     | 0.8 s          | 2.0 to 2.2 GB          |
+
+In three more runs of each, half of the photos had their early thumbnail 1.0 to 1.5 s after the start, against 23 to
+27 s, and the first came after 0.8 to 0.9 s, against 4.9 to 7.4 s.
 
 The app build's 3,072 pixel preview, encoded as AVIF in pure Rust from a decoded 24 megapixel frame, on the same machine
 under a load of about 30: the thumbnail alone took a median of 43 ms, and both tiers 3.2 s, in five runs each. The
@@ -136,8 +153,6 @@ enforces :rule[M8] today.
 
 ## Gaps
 
-- The placeholder is most of an import's time and memory, and holds the import below the cores it could use:
-  [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:
