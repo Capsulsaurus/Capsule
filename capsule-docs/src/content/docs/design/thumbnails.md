@@ -117,7 +117,7 @@ Every build reads the same formats, all in Rust. The one exception is an AVIF fr
 | Nikon NEF    | `image/x-nikon-nef`       | Yes     | Colours are off, high efficiency deferred               |
 | Fujifilm RAF | `image/x-fuji-raf`        | Yes     | Colours are off, compressed Bayer files deferred        |
 
-Colours are off where upstream does not read the camera's white balance from the file. A few older cameras also state no black level or no image area ([rawshift#191](https://github.com/visualcommons/rawshift/issues/191)). Such a preview shows what the photo is, not how it looks. The PowerShot G1 and Pro90 IS have filters in cyan, yellow, magenta and green, which upstream does not develop. A raw dump of the CHDK firmware add-on shares the extension `.crw` and is deferred too.
+Colours are off where upstream does not read the camera's white balance from the file, or has no colour matrix for the camera. It has none for any camera that writes CRW, though it reads the white balance of many of those files. A few older cameras also state no black level or no image area ([rawshift#191](https://github.com/visualcommons/rawshift/issues/191)). Such a preview shows what the photo is, not how it looks. The PowerShot G1 and Pro90 IS have filters in cyan, yellow, magenta and green, which upstream does not develop. A raw dump of the CHDK firmware add-on shares the extension `.crw` and is deferred too.
 
 ### Video Previews
 
