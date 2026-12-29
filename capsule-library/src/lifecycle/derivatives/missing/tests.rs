@@ -24,6 +24,7 @@ const LATER: SignedImportOptions = SignedImportOptions {
     cull: capsule_core::sidecar::sidecar_v1::CullFlag::Neutral,
     new_album: None,
     previews: Previews::Later,
+    planned_hash: None,
 };
 
 /// Larger than a preview, and still quick to encode.

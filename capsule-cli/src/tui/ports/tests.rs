@@ -385,10 +385,10 @@ async fn import_and_push_effects_come_back_as_their_screens_actions() {
             Effect::Import(ImportEffect::Run(import_request(library.clone())))
         )
         .await,
-        Action::Import(ImportAction::Finished(Ok(ImportReport {
+        Action::Import(ImportAction::Finished(Ok(Box::new(ImportReport {
             candidates: 1,
             ..ImportReport::default()
-        })))
+        }))))
     );
     let retry = PushRequest {
         assets: Some(vec![uuid::Uuid::nil()]),

@@ -165,7 +165,7 @@ fn a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar() {
     {
         let mut ws = fast_workspace(lib.path());
         let album = ws.create_album("Imports").unwrap();
-        let failed = with_write_fault(WriteFault::ChainRename, 0, || ws.import_asset(album, &img));
+        let failed = with_write_fault(WriteFault::Crash, 0, || ws.import_asset(album, &img));
         assert!(
             matches!(failed, Err(LifecycleError::Io(ref m)) if m.contains("injected fault")),
             "{failed:?}"
@@ -219,6 +219,29 @@ fn a_failure_before_the_sidecar_rename_leaves_nothing_unanchored() {
     let ws = Workspace::open(lib.path(), b"passphrase", fast_params()).unwrap();
     assert!(ws.unanchored_sidecars().is_empty());
     assert!(ws.asset_ids().is_empty());
+}
+
+/// A write that fails while the process lives on takes back what it wrote, so that no original is
+/// left without a record, and the same file can be imported again.
+#[test]
+fn a_failed_write_leaves_no_file_of_the_asset() {
+    for fault in [WriteFault::SidecarRename, WriteFault::ChainRename] {
+        let lib = TempDir::new().unwrap();
+        let src = TempDir::new().unwrap();
+        let img = src.path().join("photo.jpg");
+        fs::write(&img, b"\xFF\xD8\xFF taken back").unwrap();
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Imports").unwrap();
+        with_write_fault(fault, 0, || ws.import_asset(album, &img)).unwrap_err();
+
+        let left: Vec<PathBuf> = walkdir::WalkDir::new(lib.path().join("media"))
+            .into_iter()
+            .map(|entry| entry.unwrap().into_path())
+            .filter(|path| path.is_file())
+            .collect();
+        assert!(left.is_empty(), "{fault:?}: {left:?}");
+        ws.import_asset(album, &img).unwrap();
+    }
 }
 
 /// The keyless scan reports exactly what `Workspace::open` reports, in path order: it

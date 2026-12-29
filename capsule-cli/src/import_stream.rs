@@ -94,9 +94,9 @@ pub struct StreamFileOutcome {
 /// Why a run stopped before the last file. The same command goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamPause {
-    /// `disconnected`, `quota_exhausted`, `transport` or `cancelled`.
+    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled` or `source_gone`.
     pub kind: &'static str,
-    /// The English detail, when there is one.
+    /// The English detail, when there is one. For `source_gone`, the path of the source.
     pub detail: Option<String>,
 }
 
@@ -107,6 +107,7 @@ impl From<&StreamHalt> for StreamPause {
             StreamHalt::QuotaExhausted => ("quota_exhausted", None),
             StreamHalt::Transport(detail) => ("transport", Some(detail.clone())),
             StreamHalt::Cancelled => ("cancelled", None),
+            StreamHalt::SourceGone(gone) => ("source_gone", Some(gone.0.display().to_string())),
         };
         Self { kind, detail }
     }
@@ -468,6 +469,8 @@ pub struct StreamRun<'a> {
     pub source: &'a SourceMetadataIndex,
     /// How the pushes behave.
     pub options: PushOptions,
+    /// Stops the run between two files.
+    pub cancel: &'a CancellationToken,
 }
 
 /// Import `run.plan` into `workspace` one file at a time, releasing each local original once the
@@ -549,7 +552,7 @@ async fn stream_with(
                 uploader: &link,
                 verifier: &link,
                 headroom_margin: HEADROOM_MARGIN,
-                cancel: &CancellationToken::new(),
+                cancel: run.cancel,
             },
             on_event,
         )

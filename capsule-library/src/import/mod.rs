@@ -14,9 +14,12 @@ pub(crate) mod importers;
 pub(crate) mod planner;
 pub(crate) mod progress;
 pub(crate) mod record;
+pub(crate) mod roots;
 pub(crate) mod scanner;
 pub(crate) mod stages;
+pub(crate) mod steady;
 pub(crate) mod streaming;
+pub(crate) mod walk;
 
 pub use camera::{
     CameraAdapter, CameraDevice, CameraError, CameraObject, CameraReceipt, ObjectFailure,
@@ -26,7 +29,9 @@ pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, foresee};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions};
-pub use executor::{Interlude, execute, execute_beside, execute_with_source_metadata};
+pub use executor::{
+    Interlude, NotEnoughSpace, execute, execute_beside, execute_with_source_metadata,
+};
 pub use executor_cancellation::CancellationToken;
 pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
 pub use importers::takeout::TakeoutAdapter;
@@ -38,11 +43,12 @@ pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
     PlanCounts, plan,
 };
-pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
+pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
 pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,
 };
+pub use roots::SourceGone;
 pub use scanner::{
     scan as scan_paths, scan_excluding as scan_paths_excluding,
     scan_with_records as scan_paths_with_records,

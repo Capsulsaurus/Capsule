@@ -438,7 +438,8 @@ pub(crate) fn run(request: Request) -> Result<()> {
     if tight && plan.counts.to_import > 0 {
         eprintln!("{}", crate::stream_offer_line().yellow());
     }
-    let forecast = foresee(&plan, &source);
+    let forecast =
+        foresee(&plan, &source).map_err(|e| eyre!("Looking at the files failed: {e}"))?;
     let folder_albums = config.folders.as_ref().map(|folders| {
         let id = match &library {
             Opened::Used(_) => plan.album.as_ref().map(|album| album.album_id),

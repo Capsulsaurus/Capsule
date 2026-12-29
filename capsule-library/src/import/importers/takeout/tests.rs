@@ -4,6 +4,7 @@ use jiff::civil;
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::steady::faults::{self, Op};
 
 // ── Fold precedence: one assertion per metadata-mapping rule ─────────────
 
@@ -866,6 +867,102 @@ fn a_damaged_part_stops_the_run_whatever_its_name() {
         .extract(&[tmp.path().to_path_buf()])
         .unwrap();
     assert_eq!(ex.entries.len(), 2);
+
+    // One that cannot be read now does not say whether it is a part.
+    faults::fail(&renamed, Op::Open, 100);
+    let refused = TakeoutAdapter::new().extract(&[tmp.path().to_path_buf()]);
+    assert!(
+        matches!(&refused, Err(AdapterError::Archive { archive, .. }) if archive.contains("photos (2)")),
+        "{refused:?}"
+    );
+}
+
+/// Photos of the folders that were read may have their records in the one that was not.
+#[test]
+fn a_folder_that_cannot_be_read_stops_the_run_and_a_short_failure_does_not() {
+    let tmp = TempDir::new().unwrap();
+    build_takeout_fixture(tmp.path());
+    let roots = [tmp.path().to_path_buf()];
+    let whole = TakeoutAdapter::new().extract(&roots).unwrap();
+    let album = tmp.path().join("Takeout/Google Photos/Vacation");
+
+    faults::fail(&album, Op::List, 3);
+    let again = TakeoutAdapter::new().extract(&roots).unwrap();
+    assert_eq!(again.entries.len(), whole.entries.len());
+
+    faults::fail(&album, Op::List, 4);
+    let refused = TakeoutAdapter::new().extract(&roots);
+    assert!(
+        matches!(&refused, Err(AdapterError::Io { root, .. }) if root.ends_with("Vacation")),
+        "{refused:?}"
+    );
+}
+
+/// Pipeline S11: whichever read of the export finds that the source went away ends the run. Every
+/// file is lost at its first read, then at its second, until all of its reads went well.
+#[test]
+fn an_export_that_goes_away_stops_the_run_at_any_read() {
+    let part = "takeout-20260101T000000Z-001";
+    let json = br#"{"title":"b.jpg"}"#;
+    let mut files = theirs("me", "Trip", "a.jpg").to_vec();
+    let folder = "Takeout/Google Photos/Trip";
+    files.push((format!("{folder}/metadata.json"), json.to_vec()));
+    files.push(photo("Trip", "b(1).jpg"));
+    // Two records of one name, which are compared.
+    for record in ["b(1).jpg.json", "b.jpg(1).json"] {
+        files.push((format!("{folder}/{record}"), json.to_vec()));
+    }
+    let zip = format!("{part}.zip");
+    let mut names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+    names = names.iter().map(|name| format!("{part}/{name}")).collect();
+    names.push(zip.clone());
+    for name in names {
+        for op in [Op::Open, Op::Stat] {
+            // How often the file was read before a run ended well. A part is opened for each read of
+            // a file in it, which is far less often than the limit.
+            let reads = (0..1000).find(|passes| {
+                let tmp = TempDir::new().unwrap();
+                tree(&tmp.path().join(part), &files);
+                zip_part(&tmp.path().join(&zip), &files.iter().collect::<Vec<_>>());
+                faults::lose(tmp.path(), &tmp.path().join(&name), op, *passes);
+                match TakeoutAdapter::new().extract(&[tmp.path().to_path_buf()]) {
+                    Ok(_) => true,
+                    Err(AdapterError::Gone(gone)) => {
+                        assert_eq!(gone, SourceGone(tmp.path().to_path_buf()));
+                        false
+                    }
+                    Err(other) => panic!("{name}, {op:?} after {passes}: {other:?}"),
+                }
+            });
+            // A manifest is read once. Every other file is read, and compared with its copy.
+            let least = match op {
+                Op::Open if name.ends_with("metadata.json") => 1,
+                Op::Open => 2,
+                _ => 0,
+            };
+            assert!(reads >= Some(least), "{name}, {op:?}: {reads:?}");
+        }
+    }
+}
+
+/// The title of an album is in its manifest. Without it the album takes the name of its folder, so
+/// the run says that it could not be read.
+#[test]
+fn an_album_manifest_that_cannot_be_read_is_reported() {
+    let tmp = TempDir::new().unwrap();
+    build_takeout_fixture(tmp.path());
+    let manifest = tmp
+        .path()
+        .join("Takeout/Google Photos/Vacation/metadata.json");
+    faults::fail(&manifest, Op::Open, 4);
+    let import = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert!(
+        matches!(&import.notes[..], [(path, ScanNote::UnreadableSidecar(_))] if *path == manifest),
+        "{:?}",
+        import.notes
+    );
 }
 
 #[test]

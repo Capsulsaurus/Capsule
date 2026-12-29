@@ -118,6 +118,7 @@ fn the_exif_scan_is_bounded_by_size_whatever_the_container() {
     // `size` is the caller's stat of the file; the decision reads nothing else.
     assert_eq!(
         scan_exif(&path, MAX_HELD_STILL_BYTES)
+            .unwrap()
             .capture_settings
             .and_then(|settings| settings.camera_make)
             .as_deref(),
@@ -144,7 +145,7 @@ fn the_exif_scan_is_bounded_by_size_whatever_the_container() {
             .set_len(MAX_HELD_STILL_BYTES + 1)
             .unwrap();
         assert_eq!(
-            scan_exif(&path, MAX_HELD_STILL_BYTES + 1),
+            scan_exif(&path, MAX_HELD_STILL_BYTES + 1).unwrap(),
             ExifExtract::default(),
             "{name}: a file over the cap is not scanned"
         );

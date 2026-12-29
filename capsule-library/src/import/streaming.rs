@@ -35,8 +35,9 @@ use crate::import::folders::Destinations;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{RunRecorder, RunState};
+use crate::import::roots::{SourceGone, gone};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
-use crate::lifecycle::{Previews, SignedImportOptions, StreamedImport, Workspace};
+use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
 // ── The injected network seam ─────────────────────────────────────────────────
 
@@ -168,6 +169,8 @@ pub enum StreamHalt {
     Transport(String),
     /// The caller's cancel token fired at a window boundary.
     Cancelled,
+    /// The source is no longer there.
+    SourceGone(SourceGone),
 }
 
 impl From<UploadHalt> for StreamHalt {
@@ -551,6 +554,7 @@ where
                 new_album,
                 // The original leaves this device once it is uploaded, so there is no later.
                 previews: Previews::Now,
+                planned_hash: plan.seen(path).hash,
             },
         ) {
             Ok(i) => i,
@@ -562,6 +566,12 @@ where
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
                 });
+                if !matches!(e, LifecycleError::SourceChanged(_))
+                    && let Some(gone) = gone(&plan.roots, path)
+                {
+                    halted = Some(StreamHalt::SourceGone(gone));
+                    break;
+                }
                 continue;
             }
         };
@@ -679,7 +689,7 @@ fn largest_candidate(plan: &ImportActionPlan) -> (PathBuf, u64) {
         .map(|(c, d)| {
             (
                 c.primary_path().clone(),
-                crate::import::planner::import_size(c, d),
+                crate::import::planner::import_size(c, d, &plan.seen),
             )
         })
         .max_by_key(|(_, b)| *b)

@@ -64,6 +64,18 @@ pub enum ScanNote {
     Excluded,
     /// A symbolic link to a folder. What it leads to is not read.
     LinkedFolder,
+    /// A folder that could not be read to its end; carries the reason. What it holds beyond the
+    /// files that were found is not known.
+    UnreadableFolder(String),
+}
+
+/// A place the files of a scan came from, for telling later whether it is still there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRoot {
+    pub path: PathBuf,
+    /// The file system it was on, where the platform says so. The folder a share was mounted on is
+    /// still there when the share is not, but on another file system.
+    pub device: Option<u64>,
 }
 
 /// Output of Phase 1 (scan).
@@ -72,6 +84,8 @@ pub struct ScanResult {
     pub candidates: Vec<ImportCandidate>,
     /// Files that are not candidates and are reported all the same, sorted by path.
     pub notes: Vec<(PathBuf, ScanNote)>,
+    /// The sources that were there when the scan began. Empty for files that an adapter staged.
+    pub roots: Vec<SourceRoot>,
 }
 
 impl ScanResult {

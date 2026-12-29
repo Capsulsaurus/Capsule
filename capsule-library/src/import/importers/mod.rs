@@ -35,11 +35,12 @@ pub(crate) mod takeout;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::CaptureTime;
-use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult, SourceRoot};
 use capsule_core::sidecar::RegionShape;
 use thiserror::Error;
 
 use crate::exif::ResolvedCapture;
+use crate::import::roots::SourceGone;
 
 /// The exporting service an adapter migrates from (for logs / telemetry / user-facing labels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,9 @@ pub enum AdapterError {
         /// The underlying error text.
         reason: String,
     },
+    /// A part went away while it was read.
+    #[error(transparent)]
+    Gone(#[from] SourceGone),
     /// An archive of the export could not be read. The export is refused whole, because a
     /// missing part takes the metadata of files in the others with it.
     #[error("{archive} cannot be read as a ZIP archive: {reason}")]
@@ -267,6 +271,8 @@ pub struct ExtractedImport {
     /// Whether the files are copies the adapter made, whose file system dates say nothing of the
     /// originals.
     pub staged_copies: bool,
+    /// The parts that were there when they were read. Empty for copies the adapter made.
+    pub roots: Vec<SourceRoot>,
 }
 
 impl ExtractedImport {
@@ -276,6 +282,7 @@ impl ExtractedImport {
         ScanResult {
             candidates: self.entries.iter().map(|e| e.candidate.clone()).collect(),
             notes: self.notes.clone(),
+            roots: self.roots.clone(),
         }
     }
 

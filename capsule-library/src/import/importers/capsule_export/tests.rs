@@ -484,3 +484,62 @@ fn a_record_is_filled_in_from_the_record_of_a_copy() {
     none.fill_from(&copy);
     assert_eq!(none, copy);
 }
+
+/// Pipeline S1: a manifest whose source fails after its format was found is reported, and the names
+/// decide as without one.
+#[test]
+fn a_manifest_that_a_failing_source_keeps_from_being_read_is_reported() {
+    use crate::import::steady::faults::{Op, fail_from};
+
+    // Only the read after the first 256 bytes fails, so there have to be more of them.
+    let photos: Vec<String> = (0..500).map(|n| format!("other/{n}.jpg")).collect();
+    let mut entries: Vec<(&str, &str)> = photos.iter().map(|p| (p.as_str(), "original")).collect();
+    entries.push(("a.xmp", "original"));
+    let dir = folder(&[
+        ("a.jpg", b"photo"),
+        ("a.jpg.json", &sidecar(json!({}))),
+        ("a.xmp", &xmp()),
+        (MANIFEST, &manifest(&entries)),
+    ]);
+    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, u32::MAX);
+
+    let read = read(&dir, &[]);
+
+    assert_eq!(read.kept, ["a.jpg"]);
+    let [(name, ScanNote::UnreadableSidecar(_))] = &read.notes[..] else {
+        panic!("{:?}", read.notes)
+    };
+    assert_eq!(name, MANIFEST);
+}
+
+/// Pipeline S11: whichever read of the export's own files finds that the source went away ends the
+/// scan.
+#[test]
+fn an_export_that_goes_away_ends_the_scan_at_any_read() {
+    use crate::import::roots::SourceGone;
+    use crate::import::steady::faults::{Op, lose};
+
+    let manifest = manifest(&[("a.jpg.json", "json"), ("a.xmp", "xmp")]);
+    let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
+    // A sidecar and a manifest are read to find their format, and then whole.
+    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 2), (SUMS, 1)] {
+        for passes in 0..=reads {
+            let dir = folder(&[
+                ("a.jpg", b"photo"),
+                ("a.jpg.json", &sidecar(json!({}))),
+                ("a.xmp", &xmp()),
+                (MANIFEST, &manifest),
+                (SUMS, sums.as_bytes()),
+            ]);
+            let source = dir.path().to_path_buf();
+            lose(&source, &source.join(name), Op::Open, passes);
+            let scanned = scan_with_records(std::slice::from_ref(&source), &Exclusions::default());
+            if passes == reads {
+                assert!(scanned.is_ok(), "{name} is read {reads} times");
+            } else {
+                let error = scanned.unwrap_err();
+                assert_eq!(error.downcast_ref(), Some(&SourceGone(source)), "{name}");
+            }
+        }
+    }
+}
