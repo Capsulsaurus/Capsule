@@ -17,8 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use capsule_app::session::Session;
-use capsule_core::crypto::provenance::KeyMode;
-use capsule_library::lifecycle::{AssetState, Workspace};
+use capsule_library::lifecycle::Workspace;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -65,7 +64,7 @@ impl Source {
     /// system may read ([Clients](https://docs/design/clients/#sandboxed-decoder), D5).
     pub fn of(ws: &Workspace, video: &Uuid) -> Result<Self, Refusal> {
         let asset = ws.asset(video).ok_or(Refusal::NotHere)?;
-        if is_from_guest(asset) {
+        if asset.is_from_guest() {
             return Err(Refusal::FromGuest);
         }
         let original = ws.original_path(video).filter(|path| path.is_file());
@@ -87,16 +86,6 @@ impl Source {
         });
         source
     }
-}
-
-/// Whether a guest sealed the file. Its key is then wrapped for the album, and its blob names no
-/// epoch. The other wrapped keys are those of a photo that is in several albums, and its blob names
-/// the epoch of the first.
-fn is_from_guest(asset: &AssetState) -> bool {
-    asset.chain.records().iter().any(|record| {
-        let core = &record.manifest.core;
-        core.key_mode == KeyMode::Wrapped && core.sealed_epoch.is_none()
-    })
 }
 
 /// A copy of a video for a player to open. The file goes when this is dropped, and a player that has
