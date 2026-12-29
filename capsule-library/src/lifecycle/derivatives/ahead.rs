@@ -9,6 +9,9 @@
 //! **Memory.** A worker takes its share of one allowance before it allocates, and waits where the
 //! allowance is used up. The job whose turn it is never waits, because every other one may be
 //! holding a share until that job is done. So the most in use is the allowance and one job more.
+//!
+//! **Disk.** What a worker writes to staging is held to a second allowance in the same way, until its
+//! result is taken.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -23,16 +26,31 @@ pub(crate) struct Limits {
     pub(crate) threads: usize,
     /// How many bytes the shares of all jobs may come to.
     pub(crate) memory: u64,
+    /// The same for what they write to staging.
+    pub(crate) staging: u64,
 }
 
 impl Default for Limits {
     /// Every core, and 4 GiB: ten photos of 24 megapixels being decoded, or two whose placeholder is
-    /// made.
+    /// made. On disk 16 GiB, so that a few videos do not hold up the photos behind them.
     fn default() -> Self {
         Self {
             threads: thread::available_parallelism().map_or(1, usize::from),
             memory: 4 << 30,
+            staging: 16 << 30,
         }
+    }
+}
+
+/// Bytes of memory, and bytes in staging.
+type Shares = [u64; 2];
+
+const MEMORY: usize = 0;
+const STAGING: usize = 1;
+
+fn subtract(from: &mut Shares, share: Shares) {
+    for (from, share) in from.iter_mut().zip(share) {
+        *from -= share;
     }
 }
 
@@ -42,16 +60,16 @@ struct State<T> {
     /// The job that is used next. Every earlier one is over.
     turn: usize,
     /// The sum of every share held.
-    in_use: u64,
+    in_use: Shares,
     /// What finished jobs gave, with the share each still holds. `None` is a job that panicked.
-    done: BTreeMap<usize, (Option<T>, u64)>,
+    done: BTreeMap<usize, (Option<T>, Shares)>,
     stopped: bool,
 }
 
 struct Shared<T> {
     state: Mutex<State<T>>,
     changed: Condvar,
-    memory: u64,
+    most: Shares,
     /// How many jobs past the one in turn may be begun.
     window: usize,
 }
@@ -82,10 +100,10 @@ impl<T> Shared<T> {
         None
     }
 
-    fn finish(&self, job: usize, given: Option<T>, share: u64) {
+    fn finish(&self, job: usize, given: Option<T>, share: Shares) {
         let mut state = self.lock();
         if job < state.turn || state.stopped {
-            state.in_use -= share;
+            subtract(&mut state.in_use, share);
         } else {
             state.done.insert(job, (given, share));
         }
@@ -94,7 +112,7 @@ impl<T> Shared<T> {
     }
 }
 
-/// The memory a job may use.
+/// The memory and the staging a job may use.
 pub(crate) trait Allowance {
     /// Wait until `bytes` more may be used, and take them. `false` when the run is over and the job's
     /// result will not be used.
@@ -103,6 +121,10 @@ pub(crate) trait Allowance {
 
     /// Give `bytes` of what was taken back.
     fn give_back(&self, bytes: u64);
+
+    /// [`take`](Self::take) for `bytes` written to staging. They stay taken until the result is.
+    #[must_use]
+    fn take_staging(&self, bytes: u64) -> bool;
 }
 
 /// A job that is alone and need not wait.
@@ -112,36 +134,54 @@ impl Allowance for () {
     }
 
     fn give_back(&self, _: u64) {}
+
+    fn take_staging(&self, _: u64) -> bool {
+        true
+    }
 }
 
 struct Share<'a, T> {
     shared: &'a Shared<T>,
     job: usize,
-    held: Cell<u64>,
+    held: Cell<Shares>,
 }
 
-impl<T> Allowance for Share<'_, T> {
-    fn take(&self, bytes: u64) -> bool {
+impl<T> Share<'_, T> {
+    fn take_of(&self, kind: usize, bytes: u64) -> bool {
         let mut state = self.shared.lock();
         while !state.stopped
             && self.job > state.turn
-            && state.in_use.saturating_add(bytes) > self.shared.memory
+            && state.in_use[kind].saturating_add(bytes) > self.shared.most[kind]
         {
             state = self.shared.wait(state);
         }
         if state.stopped {
             return false;
         }
-        state.in_use += bytes;
-        self.held.set(self.held.get() + bytes);
+        state.in_use[kind] += bytes;
+        let mut held = self.held.get();
+        held[kind] += bytes;
+        self.held.set(held);
         true
+    }
+}
+
+impl<T> Allowance for Share<'_, T> {
+    fn take(&self, bytes: u64) -> bool {
+        self.take_of(MEMORY, bytes)
     }
 
     fn give_back(&self, bytes: u64) {
-        let bytes = bytes.min(self.held.get());
-        self.held.set(self.held.get() - bytes);
-        self.shared.lock().in_use -= bytes;
+        let mut held = self.held.get();
+        let bytes = bytes.min(held[MEMORY]);
+        held[MEMORY] -= bytes;
+        self.held.set(held);
+        self.shared.lock().in_use[MEMORY] -= bytes;
         self.shared.changed.notify_all();
+    }
+
+    fn take_staging(&self, bytes: u64) -> bool {
+        self.take_of(STAGING, bytes)
     }
 }
 
@@ -162,7 +202,7 @@ impl<T> Results<'_, T> {
         state.turn = job;
         while let Some(passed) = state.done.first_entry().filter(|e| *e.key() < job) {
             let (_, share) = passed.remove();
-            state.in_use -= share;
+            subtract(&mut state.in_use, share);
         }
         self.shared.changed.notify_all();
         let (given, share) = loop {
@@ -171,7 +211,7 @@ impl<T> Results<'_, T> {
             }
             state = self.shared.wait(state);
         };
-        state.in_use -= share;
+        subtract(&mut state.in_use, share);
         state.turn = job + 1;
         drop(state);
         self.shared.changed.notify_all();
@@ -200,18 +240,19 @@ pub(crate) fn ahead<J: Sync, T: Send, R>(
         state: Mutex::new(State {
             unclaimed: 0,
             turn: 0,
-            in_use: 0,
+            in_use: Shares::default(),
             done: BTreeMap::new(),
             stopped: false,
         }),
         changed: Condvar::new(),
-        memory: limits.memory,
+        most: [limits.memory, limits.staging],
         window: threads * 2,
     };
     tracing::debug!(
         jobs = jobs.len(),
         threads,
         memory = limits.memory,
+        staging = limits.staging,
         "ahead: starting"
     );
     thread::scope(|scope| {
@@ -225,7 +266,7 @@ pub(crate) fn ahead<J: Sync, T: Send, R>(
                     let share = Share {
                         shared: &shared,
                         job,
-                        held: Cell::new(0),
+                        held: Cell::default(),
                     };
                     let given = catch_unwind(AssertUnwindSafe(|| work(&jobs[job], &share)));
                     if given.is_err() {

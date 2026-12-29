@@ -16,7 +16,9 @@ pub(crate) mod progress;
 pub(crate) mod record;
 pub(crate) mod roots;
 pub(crate) mod scanner;
+pub(crate) mod sources;
 pub(crate) mod stages;
+pub(crate) mod staging;
 pub(crate) mod steady;
 pub(crate) mod streaming;
 pub(crate) mod walk;
@@ -41,7 +43,7 @@ pub use importers::{
 };
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
-    PlanCounts, plan,
+    PlanCounts, plan, plan_by_reading,
 };
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
 pub use record::{

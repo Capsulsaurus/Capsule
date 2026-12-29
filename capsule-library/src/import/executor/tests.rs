@@ -13,6 +13,7 @@ use crate::import::folders::FolderAlbums;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
+use crate::import::steady::faults;
 
 fn noop_event(_: ImportProgressEvent) {}
 
@@ -238,6 +239,218 @@ fn a_rerun_lists_kept_sources_as_held_by_their_existing_asset() {
 
     assert_eq!(again.duplicate_count(), 1);
     assert_eq!(again.held_sources(), vec![(photo, asset)]);
+}
+
+// ── One read of the source ───────────────────────────────────────────────────
+
+/// Pipeline R1: from the scan to the last commit each file is read once, whatever becomes of it: a
+/// photo that is decoded, a TIFF whose EXIF can be anywhere, the members of a stack, copies in the
+/// source, and files the library held before. Nothing stays in staging.
+#[test]
+fn an_import_reads_each_source_file_once() {
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let photo = jpeg(640, 480, None);
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.resize(600_000, 7);
+    let clip = vec![3; 700_000];
+    let files: [(&str, &[u8]); 7] = [
+        ("photo.jpg", &photo),
+        ("photo.arw", &tiff),
+        ("photo.xmp", b"<x:xmpmeta/>"),
+        ("backup/photo.jpg", &photo),
+        ("backup/photo.arw", &tiff),
+        ("scan.tiff", &tiff[..500_000]),
+        ("clip.mkv", &clip),
+    ];
+    write_files(src.path(), &files);
+    let read = || -> Vec<(&str, u64)> {
+        let of =
+            |(name, _): &(&'static str, &[u8])| (*name, faults::bytes_read(&src.path().join(name)));
+        files.iter().map(of).collect()
+    };
+    let once = |times: u64| -> Vec<(&str, u64)> {
+        let sizes = files.iter();
+        sizes
+            .map(|(name, b)| (*name, times * b.len() as u64))
+            .collect()
+    };
+    let staging = lib_dir.path().join(".library/staging");
+    let mut ws = signed_workspace(lib_dir.path());
+
+    let first = import_all(&mut ws, src.path());
+    assert_eq!((first.imported_count(), first.duplicate_count()), (5, 2));
+    assert_eq!(read(), once(1));
+    assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+
+    let again = import_all(&mut ws, src.path());
+    assert_eq!((again.imported_count(), again.duplicate_count()), (0, 7));
+    assert_eq!(read(), once(2), "once for each run");
+    assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+}
+
+/// `count` files of `len` bytes, no two alike, and a run over them within `limits`. `on_event` is
+/// also given how many bytes are in staging.
+fn import_within(limits: Limits, count: u8, len: usize, on_event: impl Fn(u64, &[PathBuf])) {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    for n in 0..count {
+        fs::write(src.path().join(format!("{n:02}.bin")), vec![n; len]).unwrap();
+    }
+    let mut ws = signed_workspace(lib_dir.path());
+    let config = ImportConfig::default();
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let order: Vec<PathBuf> = planned
+        .actions
+        .iter()
+        .map(|(candidate, _)| candidate.primary_path().clone())
+        .collect();
+    let staging = lib_dir.path().join(".library/staging");
+    let summary = execute_batched(
+        &planned,
+        &mut ws,
+        &config,
+        &SourceMetadataIndex::empty(),
+        |event| {
+            if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+                let staged = fs::read_dir(&staging).into_iter().flatten().flatten();
+                // One can be renamed between the listing and the look at it.
+                let sizes = staged.filter_map(|file| Some(file.metadata().ok()?.len()));
+                on_event(sizes.sum(), &order);
+            }
+        },
+        &CancellationToken::new(),
+        IMPORT_BATCH_SIZE,
+        limits,
+        &mut (),
+    )
+    .unwrap();
+    assert_eq!(summary.imported_count(), usize::from(count));
+    assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+}
+
+/// Pipeline R3: what is read ahead stays within the staging limit, and the file in turn does not wait
+/// for room.
+#[test]
+fn staging_is_bounded() {
+    let limits = |staging| Limits {
+        threads: 8,
+        memory: u64::MAX,
+        staging,
+    };
+    for (staging, most) in [(0, 1000), (2500, 3000)] {
+        import_within(limits(staging), 20, 1000, |staged, _| {
+            assert!(
+                staged <= most,
+                "{staged} bytes staged with room for {staging}"
+            );
+        });
+    }
+}
+
+/// Pipeline R2: the first file is in the library while the last is still unread.
+#[test]
+fn the_import_starts_before_the_source_is_read_whole() {
+    let limits = Limits {
+        threads: 1,
+        memory: u64::MAX,
+        staging: u64::MAX,
+    };
+    let first = std::cell::Cell::new(true);
+    import_within(limits, 12, 1000, |_, order| {
+        if first.replace(false) {
+            assert_eq!(faults::bytes_read(&order[0]), 1000);
+            assert_eq!(faults::bytes_read(&order[11]), 0);
+        }
+    });
+}
+
+/// The child half of [`a_kill_leaves_nothing_in_staging`]: it stops during the first file, with
+/// others staged, until it is killed.
+#[test]
+fn staging_child_waits_to_be_killed() {
+    let Ok(dirs) = std::env::var("CAPSULE_TEST_STAGING_CHILD") else {
+        return;
+    };
+    let (src, lib) = dirs.split_once('\n').expect("source and library dirs");
+    let mut ws = signed_workspace(Path::new(lib));
+    let staging = Path::new(lib).join(".library/staging");
+    let config = ImportConfig::default();
+    let planned = plan(&scan(&[src.into()]).unwrap(), ws.db(), &config).unwrap();
+    let wait = |event| {
+        if matches!(
+            event,
+            ImportProgressEvent::CandidateStarted { index: 1, .. }
+        ) {
+            while fs::read_dir(&staging).map_or(0, Iterator::count) == 0 {
+                std::thread::yield_now();
+            }
+            println!("CAPSULE-STAGING-READY");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+    };
+    execute(&planned, &mut ws, &config, wait, &CancellationToken::new()).unwrap();
+}
+
+/// Pipeline R4: a process killed with files in staging leaves none there after the next open, and
+/// the next run imports what is missing.
+#[cfg(unix)]
+#[test]
+fn a_kill_leaves_nothing_in_staging() {
+    use std::io::BufRead as _;
+    use std::process::{Command, Stdio};
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    for n in 0..6_u8 {
+        fs::write(src.path().join(format!("{n}.bin")), [n; 100]).unwrap();
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "import::executor::tests::staging_child_waits_to_be_killed",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(
+            "CAPSULE_TEST_STAGING_CHILD",
+            format!("{}\n{}", src.path().display(), lib_dir.path().display()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    let ready = stdout
+        .lines()
+        .map_while(std::result::Result::ok)
+        .any(|line| line.contains("CAPSULE-STAGING-READY"));
+    assert!(ready, "the child never came to its second file");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let staging = lib_dir.path().join(".library/staging");
+    assert_ne!(fs::read_dir(&staging).unwrap().count(), 0);
+
+    let kdf = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mut ws = Workspace::open(lib_dir.path(), b"passphrase", kdf).unwrap();
+    assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+    let summary = import_all(&mut ws, src.path());
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (5, 1)
+    );
 }
 
 /// The child half of [`sigkill_after_the_library_write_loses_neither_copy`]: run only when
@@ -831,11 +1044,10 @@ fn another_copy_is_imported_when_the_first_cannot_be() {
         let config = ImportConfig::default();
         let scanned = scan(&[src.path().to_path_buf()]).unwrap();
         let planned = plan(&scanned, ws.db(), &config).unwrap();
-        assert_eq!(planned.counts.to_import, 1);
 
         let first = planned.actions[0].0.primary_path().clone();
         if first_changed {
-            fs::write(&first, b"edited since the plan").unwrap();
+            faults::edit_during_read(&first, b"edited during the read");
         } else {
             fs::remove_file(&first).unwrap();
         }
@@ -884,14 +1096,15 @@ fn run(planned: &ImportActionPlan, ws: &mut Workspace) -> ImportExecutionSummary
     execute(planned, ws, &ImportConfig::default(), noop_event, &token).unwrap()
 }
 
-/// A file that was edited after it was hashed is not imported as something nobody planned. The next
-/// run takes it as it is then.
+/// A file that is edited while it is read is not imported as parts of two versions. The next run
+/// takes it as it is then. One that was edited between the plan and its read is imported as it is.
 #[test]
-fn a_file_that_changed_since_the_plan_is_reported_and_the_next_run_takes_it() {
+fn a_file_that_changes_during_its_read_is_reported_and_the_next_run_takes_it() {
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
     let (dir, paths, planned) = planned_share(&ws);
-    fs::write(&paths[1], b"TWO").unwrap();
+    fs::write(&paths[0], b"one, edited since the plan").unwrap();
+    faults::edit_during_read(&paths[1], b"TWO, edited");
     let summary = run(&planned, &mut ws);
     assert_eq!((summary.imported_count(), summary.error_count()), (2, 1));
     let changed = summary.outcomes.iter().find(|(path, _)| *path == paths[1]);
@@ -1014,16 +1227,79 @@ fn a_cancelled_run_finishes_its_file_and_the_next_goes_on() {
 fn a_plan_that_does_not_fit_is_refused_before_the_first_file() {
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
-    let (_dir, _, mut planned) = planned_share(&ws);
-    planned.counts.total_size = u64::MAX;
+    let (_dir, paths, mut planned) = planned_share(&ws);
+    let huge = planned.seen.get_mut(&paths[0]).unwrap();
+    huge.stat.as_mut().unwrap().len = u64::MAX / 2;
     let token = CancellationToken::new();
     let config = ImportConfig::default();
     let refused = execute(&planned, &mut ws, &config, |_| panic!("begun"), &token).unwrap_err();
     let space: &NotEnoughSpace = refused.downcast_ref().unwrap();
-    assert_eq!(space.needed, u64::MAX);
+    assert_eq!(space.needed, u64::MAX / 2 + 8);
+    assert_eq!(faults::bytes_read(&paths[1]), 0, "nothing was read");
     assert!(ws.asset_ids().is_empty());
     let records = crate::import::record::ImportRecords::of(lib_dir.path());
     assert!(records.run_ids().unwrap().is_empty());
+}
+
+/// Files that may all be copies are not refused up front. The run stops at the first that has no
+/// room, keeps what came before, and the next goes on. A duplicate needs no room.
+#[test]
+fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
+    use crate::library::space::room;
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    for (name, byte) in [("1.bin", 1), ("2.bin", 1), ("3.bin", 2), ("4.bin", 3)] {
+        fs::write(src.path().join(name), [byte; 100]).unwrap();
+    }
+    plan_in_order(src.path(), &["."]);
+    let mut ws = signed_workspace(lib_dir.path());
+    let config = ImportConfig::default();
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    room::say(lib_dir.path(), 100);
+    let full_after_the_first = |event| {
+        if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+            room::say(lib_dir.path(), 99);
+        }
+    };
+    let summary = execute_batched(
+        &planned,
+        &mut ws,
+        &config,
+        &SourceMetadataIndex::empty(),
+        full_after_the_first,
+        &CancellationToken::new(),
+        IMPORT_BATCH_SIZE,
+        Limits {
+            threads: 1,
+            memory: 0,
+            staging: 0,
+        },
+        &mut (),
+    )
+    .unwrap();
+    let space = NotEnoughSpace {
+        needed: 100,
+        available: 99,
+    };
+    assert_eq!(summary.stopped, Some(ImportStop::NoSpace(space)));
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (1, 1)
+    );
+    assert_eq!((summary.error_count(), summary.not_reached), (0, 2));
+
+    room::say(lib_dir.path(), 1 << 30);
+    let summary = import_all(&mut ws, src.path());
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (2, 2)
+    );
 }
 
 /// How many photos the library shows, and how many assets it has.
@@ -1249,8 +1525,10 @@ fn a_pair_whose_first_copy_fails_is_still_one_stack() {
         let mut ws = signed_workspace(lib_dir.path());
         let summary = import_without(&mut ws, src.path(), gone);
         assert_eq!(summary.imported_count(), 2, "{gone:?}");
-        assert_eq!(summary.error_count(), gone.len());
-        assert_eq!(summary.duplicate_count(), 2 - gone.len());
+        // Nothing of a stack is imported without its primary.
+        let failed = if gone.contains(&"x/a.jpg") { 2 } else { 1 };
+        assert_eq!(summary.error_count(), failed, "{gone:?}");
+        assert_eq!(summary.duplicate_count(), 2 - failed);
         assert_eq!(shown_and_held(&ws), (1, 2), "{gone:?}");
         let shown = &ws.db().query_timeline(0, 10).unwrap()[0];
         let jpeg = capsule_core::crypto::hash::hash_bytes(jpeg).to_hex();
@@ -1736,16 +2014,19 @@ fn what_is_kept_does_not_depend_on_the_threads() {
     let alone = import(Limits {
         threads: 1,
         memory: 0,
+        staging: 0,
     });
     assert_eq!(alone.iter().filter(|(.., t)| t.is_some()).count(), 13);
     for limits in [
         Limits {
             threads: 8,
             memory: 0,
+            staging: 0,
         },
         Limits {
             threads: 8,
             memory: 4 << 30,
+            staging: 4 << 30,
         },
     ] {
         assert!(import(limits) == alone, "{limits:?}");

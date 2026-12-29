@@ -111,13 +111,6 @@ async fn e2e_case_17_every_original_round_trips_whatever_the_codecs_support() {
     );
     let config = ImportConfig::default();
     let planned = plan(&scanned, device.workspace.db(), &config).expect("the corpus plans");
-    assert_eq!(
-        planned.counts.to_import,
-        corpus.len(),
-        "{:?}",
-        planned.counts
-    );
-    assert_eq!(planned.counts.errors, 0);
     let summary = execute(
         &planned,
         &mut device.workspace,

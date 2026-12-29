@@ -21,7 +21,7 @@
 //! (the SDK's upload client + `POST /storage/verify` coordinator), tests supply deterministic
 //! mocks. `capsule-core` stays network-free.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::exif::LeftOut;
@@ -29,15 +29,20 @@ use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::executor::{Held, HeldAssets, RunCopies};
+use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
-use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
+use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{RunRecorder, RunState};
-use crate::import::roots::{SourceGone, gone};
+use crate::import::roots::SourceGone;
+use crate::import::sources::{NotRead, Order, Reader, Sources, shares_records};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
+
+/// What files read before their turn may take in staging, beside the candidate in the window. It is
+/// part of the headroom the caller leaves.
+const ASIDE_BYTES: u64 = 64 << 20;
 
 // ── The injected network seam ─────────────────────────────────────────────────
 
@@ -125,8 +130,8 @@ pub enum StreamingError {
 /// The per-asset result of one window step, in window order.
 #[derive(Debug)]
 pub struct StreamedOutcome {
-    /// The imported asset's id, when it reached the library, or for a second copy the id of the
-    /// asset this run made of the first (absent for planner skips / import failures).
+    /// The asset the file became, or for a duplicate the one that has its bytes. Absent for a
+    /// failure.
     pub asset_id: Option<Uuid>,
     /// The source file this outcome is for.
     pub source_path: PathBuf,
@@ -150,11 +155,10 @@ pub enum StreamedState {
     /// The upload paused the window on this asset. Its bytes were imported and are retained
     /// locally; its upload resumes via `HEAD` on reconnect.
     UploadHalted,
-    /// A planner skip decision — never imported.
-    Skipped,
-    /// Not imported, because this run already imported a file with the same bytes.
-    CopySkipped,
-    /// The signed-path import of this member failed.
+    /// Not imported, because the library held its bytes, or this run already imported a file with the
+    /// same ones.
+    Duplicate,
+    /// The file could not be read, or its signed-path import failed.
     ImportFailed(String),
 }
 
@@ -171,6 +175,8 @@ pub enum StreamHalt {
     Cancelled,
     /// The source is no longer there.
     SourceGone(SourceGone),
+    /// The library's volume does not have room for the next new file.
+    NoSpace(NotEnoughSpace),
 }
 
 impl From<UploadHalt> for StreamHalt {
@@ -331,16 +337,20 @@ where
     // ── Pre-flight: minimum-headroom hard error ─────────────────────────────────
     // Streaming bounds peak disk to the window, but the largest single asset must still fully
     // materialize locally before its upload and release. Probe once, up front, so the failure
-    // surfaces at confirmation rather than mid-stream.
+    // surfaces at confirmation rather than mid-stream. Only bytes that are sure to be new count,
+    // since no file was compared yet; the window halts at any other that does not fit.
     let available = available_bytes(workspace.root())?;
-    let largest = plan.largest_import_size();
+    let held = held_sizes(workspace, config);
+    let sizes = plan.sure_sizes(held.as_ref()).into_iter();
+    let largest = sizes.max_by_key(|(_, size)| *size);
+    let (path, largest) = largest.unwrap_or((Path::new(""), 0));
     on_event(StreamingEvent::Preflight {
         total_size: plan.counts.total_size,
         available,
         largest_asset: largest,
     });
     if !crate::library::largest_asset_fits(largest, available, headroom_margin) {
-        let (path, asset_bytes) = largest_candidate(plan);
+        let (path, asset_bytes) = (path.to_path_buf(), largest);
         let need_to_free = asset_bytes
             .saturating_add(headroom_margin)
             .saturating_sub(available);
@@ -364,8 +374,13 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
-    let mut copies = RunCopies::new(plan, opts.source);
-    for (candidate, decision) in &plan.actions {
+    let shares = shares_records(opts.source, config);
+    let mut copies = RunCopies::new(plan, opts.source, shares);
+    let mut decider = Decider::new(config, opts.source);
+    let reader = Reader::new(workspace, config);
+    let order = Order::of(plan, shares, ASIDE_BYTES);
+    let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
+    for (index, (candidate, _)) in plan.actions.iter().enumerate() {
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
             on_event(StreamingEvent::Halted {
@@ -373,22 +388,19 @@ where
             });
             break;
         }
-        for (path, outcome) in decision.settled_outcomes(candidate) {
-            record.skipped(&path, plan.seen(&path), &outcome);
-        }
-        if !decision.imports() && !decision.awaits_earlier_file() {
-            report.outcomes.extend(skipped(candidate, decision));
-            continue;
-        }
+        let taken = sources.take(index, candidate, &mut copies);
+        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
         let flow = stream_candidate(
             workspace,
             Step {
-                plan,
                 destinations: &mut destinations,
                 candidate,
-                decision,
+                decided,
                 copies: &mut copies,
                 record: &mut record,
+                reader: &reader,
+                decider: &mut decider,
             },
             &opts,
             &on_event,
@@ -420,20 +432,25 @@ where
     Ok(report)
 }
 
-/// The planner's skips of one candidate, as window outcomes.
-fn skipped(
-    candidate: &ImportCandidate,
-    decision: &ImportDecision,
-) -> impl Iterator<Item = StreamedOutcome> {
-    decision
-        .settled_outcomes(candidate)
-        .into_iter()
-        .map(|(source_path, _)| StreamedOutcome {
-            asset_id: None,
-            source_path,
-            state: StreamedState::Skipped,
-            left_out: Vec::new(),
-        })
+/// What was settled of the file `source_path` without importing it, as a window outcome.
+fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome {
+    let (asset_id, state) = match outcome {
+        ImportOutcome::DuplicateSkipped { existing_uuid } => {
+            (existing_uuid.parse().ok(), StreamedState::Duplicate)
+        }
+        ImportOutcome::ChangedSincePlan => {
+            let changed = LifecycleError::SourceChanged(source_path.clone());
+            (None, StreamedState::ImportFailed(changed.to_string()))
+        }
+        ImportOutcome::CorruptUnreadable(reason) => (None, StreamedState::ImportFailed(reason)),
+        other => (None, StreamedState::ImportFailed(format!("{other:?}"))),
+    };
+    StreamedOutcome {
+        asset_id,
+        source_path,
+        state,
+        left_out: Vec::new(),
+    }
 }
 
 // ── Per-candidate window step ──────────────────────────────────────────────────
@@ -449,12 +466,13 @@ enum CandidateFlow {
 
 /// One candidate's step, and what it needs of the run it is in.
 struct Step<'r, 'p> {
-    plan: &'p ImportActionPlan,
     destinations: &'r mut Destinations<'p>,
     candidate: &'p ImportCandidate,
-    decision: &'p ImportDecision,
+    decided: Decided,
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
+    reader: &'r Reader<'r>,
+    decider: &'r mut Decider<'p>,
 }
 
 /// Import → upload → verify → release each member of `candidate` in turn. A multi-file candidate
@@ -472,12 +490,13 @@ where
     V: StorageVerifier,
 {
     let Step {
-        plan,
         destinations,
         candidate,
-        decision,
+        mut decided,
         copies,
         record,
+        reader,
+        decider,
     } = step;
     let StreamingOptions {
         config,
@@ -485,10 +504,18 @@ where
         verifier,
         ..
     } = *opts;
+    let known = decided.settled(candidate, record);
+    let mut outcomes: Vec<StreamedOutcome> = known.into_iter().map(settled).collect();
+    if let Some(gone) = decided.gone.take() {
+        return Ok(CandidateFlow::Halt(StreamHalt::SourceGone(gone), outcomes));
+    }
+    let decision = &decided.decision.clone();
+    if !decision.imports() && !decision.awaits_earlier_file() {
+        return Ok(CandidateFlow::Done(outcomes));
+    }
     let move_source = matches!(config.import_mode, ImportMode::Move);
     let stack = crate::import::executor::new_stack(candidate, decision);
-
-    let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
+    let primary = decided.primary_says(candidate, copies);
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
     let mut halted: Option<StreamHalt> = None;
     let mut held = HeldAssets::new(decision);
@@ -504,13 +531,8 @@ where
                 let outcome = ImportOutcome::DuplicateSkipped {
                     existing_uuid: asset_id.to_string(),
                 };
-                record.skipped(path, plan.seen(path), &outcome);
-                outcomes.push(StreamedOutcome {
-                    asset_id: Some(asset_id),
-                    source_path: path.clone(),
-                    state: StreamedState::CopySkipped,
-                    left_out: Vec::new(),
-                });
+                record.skipped(path, decided.seen(path), &outcome);
+                outcomes.push(settled((path.clone(), outcome)));
                 continue;
             }
             Held::No => {}
@@ -522,14 +544,25 @@ where
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
-        let enrichment = crate::import::executor::member_enrichment(copies, path);
+        let primary = primary
+            .as_ref()
+            .filter(|_| path != candidate.primary_path());
+        let enrichment = crate::import::executor::member_enrichment(copies, path, primary);
+        let read = match decided.source(path, reader, workspace) {
+            Err(NotRead::NoSpace(space)) => {
+                halted = Some(StreamHalt::NoSpace(space));
+                break;
+            }
+            Err(NotRead::Failed(error)) => Err(error),
+            Ok(source) => Ok(source),
+        };
         let (album_id, new_album) = match photo {
             Some((_, album_id)) => (album_id, None),
             None => destinations.of(candidate),
         };
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
-        if let Err(e) = record.importing(path, asset_id) {
+        if let Err(e) = record.importing(path, decided.seen(path), asset_id) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
             outcomes.push(StreamedOutcome {
                 asset_id: None,
@@ -539,7 +572,7 @@ where
             });
             continue;
         }
-        let imported = match workspace.import_asset_streaming(
+        let imported = match workspace.import_read_streaming(
             asset_id,
             album_id,
             path,
@@ -554,8 +587,8 @@ where
                 new_album,
                 // The original leaves this device once it is uploaded, so there is no later.
                 previews: Previews::Now,
-                planned_hash: plan.seen(path).hash,
             },
+            read,
         ) {
             Ok(i) => i,
             Err(e) => {
@@ -566,15 +599,10 @@ where
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
                 });
-                if !matches!(e, LifecycleError::SourceChanged(_))
-                    && let Some(gone) = gone(&plan.roots, path)
-                {
-                    halted = Some(StreamHalt::SourceGone(gone));
-                    break;
-                }
                 continue;
             }
         };
+        decider.made(asset_id);
         record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
         on_event(StreamingEvent::Imported {
             asset_id: imported.asset_id,
@@ -678,22 +706,6 @@ fn release_after_verify<V: StorageVerifier>(
             Ok(StreamedState::Retained(reason))
         }
     }
-}
-
-/// The largest `Import` candidate's `(primary_path, size)` — the offending asset for the
-/// insufficient-headroom error.
-fn largest_candidate(plan: &ImportActionPlan) -> (PathBuf, u64) {
-    plan.actions
-        .iter()
-        .filter(|(_, d)| d.imports())
-        .map(|(c, d)| {
-            (
-                c.primary_path().clone(),
-                crate::import::planner::import_size(c, d, &plan.seen),
-            )
-        })
-        .max_by_key(|(_, b)| *b)
-        .unwrap_or_default()
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────

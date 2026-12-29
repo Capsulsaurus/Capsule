@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::import::{
     CancellationToken, ImportConfig, SourceAdapter as _, TakeoutAdapter,
-    execute_with_source_metadata, plan, scan_paths,
+    execute_with_source_metadata, plan, plan_by_reading, scan_paths,
 };
 use crate::lifecycle::{DerivativeStatus, Workspace};
 
@@ -68,7 +68,8 @@ fn the_forecast_is_what_the_import_then_does() {
     let plan = plan(&scan, ws.db(), &config).unwrap();
     let source = SourceMetadataIndex::empty();
 
-    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&plan, &source)
+    let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&decided, &source)
         .unwrap()
         .into_iter()
         .map(|(path, file)| match file {
@@ -112,8 +113,8 @@ fn a_forecast_ends_when_its_source_is_gone() {
     fs::write(&photo, b"photo").unwrap();
     let ws = library(lib.path());
     let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
-    let plan = plan(&scan, ws.db(), &ImportConfig::default()).unwrap();
     let source = SourceMetadataIndex::empty();
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
 
     fail(&photo, Op::Open, 4);
     let foreseen = foresee(&plan, &source).unwrap();
@@ -147,12 +148,8 @@ fn a_date_of_the_exporter_is_a_date() {
         .extract(&[src.path().to_path_buf()])
         .unwrap();
     let source = SourceMetadataIndex::from_extracted(&extracted);
-    let plan = plan(
-        &extracted.to_scan_result(),
-        ws.db(),
-        &ImportConfig::default(),
-    )
-    .unwrap();
+    let scan = extracted.to_scan_result();
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
     let dated: Vec<(String, bool)> = foresee(&plan, &source)
         .unwrap()
         .into_iter()

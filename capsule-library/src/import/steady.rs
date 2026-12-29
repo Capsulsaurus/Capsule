@@ -169,6 +169,7 @@ fn open(path: &Path) -> io::Result<(File, Metadata)> {
 impl Read for SteadyFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.steadily(|file| file.read(buf))?;
+        faults::count(&self.path, read);
         self.position += read as u64;
         Ok(read)
     }
@@ -199,6 +200,9 @@ pub(crate) mod faults {
     pub(crate) fn check(_: &Path, _: Op, _: u64) -> io::Result<()> {
         Ok(())
     }
+
+    #[inline]
+    pub(crate) fn count(_: &Path, _: usize) {}
 }
 
 /// Failures of the source, for the tests to inject. They are found by path, because an import reads

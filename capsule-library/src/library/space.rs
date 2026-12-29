@@ -25,6 +25,8 @@ use super::error::LibraryError;
 #[tracing::instrument(level = "debug", skip_all, fields(root = %library_root.display()))]
 pub fn available_bytes(library_root: &Path) -> Result<u64, LibraryError> {
     let bytes = platform::available_bytes(library_root)?;
+    #[cfg(test)]
+    let bytes = room::below(library_root).unwrap_or(bytes);
     tracing::debug!(available_bytes = bytes, "library free-space probe");
     Ok(bytes)
 }
@@ -85,6 +87,9 @@ mod platform {
         compile_error!("available_bytes: no free-space probe for this target");
     }
 }
+
+#[cfg(test)]
+pub(crate) mod room;
 
 /// The pure streaming-recommendation predicate: streaming mode is recommended when the
 /// plan's total size, plus a configurable headroom margin, meets or exceeds the volume's

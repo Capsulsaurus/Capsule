@@ -22,7 +22,7 @@ status: 8
       "asset_id": null,
       "deferred_formats": 0,
       "derivatives": null,
-      "error": "failed to hash [SCRATCH]/not-there: No such file or directory (os error 2)",
+      "error": "failed to read [SCRATCH]/not-there: No such file or directory (os error 2)",
       "not_taken": [],
       "path": "[SCRATCH]/not-there",
       "preview_to_make": false,

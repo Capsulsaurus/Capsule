@@ -792,6 +792,15 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// The size of every original on this device, each once.
+    pub fn original_sizes(&self) -> Result<HashSet<u64>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT bytes FROM cached_representations WHERE tier = 'original'")?;
+        let rows = stmt.query_map([], |row| Ok(row.get::<_, i64>(0)?.unsigned_abs()))?;
+        rows.collect()
+    }
+
     /// The ids that have any cached representation row.
     pub fn represented_assets(&self) -> Result<Vec<String>, rusqlite::Error> {
         let mut stmt = self

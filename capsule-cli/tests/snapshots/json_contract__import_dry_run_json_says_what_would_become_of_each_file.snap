@@ -60,6 +60,7 @@ status: 0
   ],
   "planned": 1,
   "planned_bytes": 17,
+  "read_apart_from_import": true,
   "schema": 1,
   "sidecars_without_pair": 0,
   "undated": 1,

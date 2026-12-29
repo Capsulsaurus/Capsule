@@ -10,11 +10,11 @@
 use std::path::Path;
 
 use capsule_core::exif::LeftOut;
-use capsule_library::import::{
-    ImportActionPlan, ImportExecutionSummary, ImportOutcome, ImportStop, PlanCounts,
-};
+use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
 use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
+
+use crate::human_bytes;
 
 pub(crate) mod dry_run;
 pub mod folders;
@@ -101,11 +101,22 @@ pub enum StoppedEarly {
         /// The source.
         path: String,
     },
+    /// The volume of the library had no room for the next file.
+    NoSpace {
+        /// The size of that file and those beside it.
+        needed: u64,
+        /// What was free.
+        available: u64,
+    },
 }
 
 impl From<&ImportStop> for StoppedEarly {
     fn from(stop: &ImportStop) -> Self {
         match stop {
+            ImportStop::NoSpace(space) => Self::NoSpace {
+                needed: space.needed,
+                available: space.available,
+            },
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::SourceGone(gone) => Self::SourceGone {
                 path: gone.0.display().to_string(),
@@ -121,9 +132,10 @@ pub struct ImportReport {
     pub candidates: usize,
     /// Source files the scan found.
     pub files: usize,
-    /// Candidates the plan chose to import.
+    /// Candidates that were to be imported, because the library did not hold all of their files.
+    /// A run that stopped counts those it came to.
     pub planned: usize,
-    /// Source bytes the plan chose to import.
+    /// The bytes of the files that were to be imported.
     pub planned_bytes: u64,
     /// Files imported this run.
     pub imported: usize,
@@ -162,15 +174,10 @@ pub struct ImportReport {
 }
 
 impl ImportReport {
-    /// The report for a run that scanned `candidates` candidates of `files` files, planned
-    /// `counts`, and executed into `summary` (empty when nothing was executed).
+    /// The report for a run that scanned `candidates` candidates of `files` files and executed
+    /// into `summary`.
     #[must_use]
-    pub fn new(
-        candidates: usize,
-        files: usize,
-        counts: &PlanCounts,
-        summary: &ImportExecutionSummary,
-    ) -> Self {
+    pub fn new(candidates: usize, files: usize, summary: &ImportExecutionSummary) -> Self {
         let mut outcomes: Vec<FileImportOutcome> = summary
             .outcomes
             .iter()
@@ -183,8 +190,8 @@ impl ImportReport {
         Self {
             candidates,
             files,
-            planned: counts.to_import,
-            planned_bytes: counts.total_size,
+            planned: summary.decided.to_import,
+            planned_bytes: summary.decided.total_size,
             imported: summary.imported_count(),
             duplicates: summary.duplicate_count(),
             errors: summary.error_count(),
@@ -222,6 +229,13 @@ impl ImportReport {
                 "The source {path} is no longer there, so the import stopped with {to_go} file(s) \
                  to go. Connect it and run the same command again to go on."
             )),
+            Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
+                "The next file needs {} and the library's volume has {} free, so the import \
+                 stopped with {to_go} file(s) to go. Free some space and run the same command \
+                 again to go on.",
+                human_bytes(*needed),
+                human_bytes(*available)
+            )),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -257,7 +271,7 @@ pub(crate) const LINK_NOT_FOLLOWED: &str =
 
 /// Why a file that was edited during the run was not imported.
 pub(crate) const CHANGED_SINCE_PLAN: &str =
-    "it changed after the import looked at it; import it again once nothing writes to it";
+    "it changed while the import read it; import it again once nothing writes to it";
 
 /// What was set aside on purpose, as the sentences a person reads.
 pub(crate) fn set_aside(excluded: usize, links: usize) -> impl Iterator<Item = String> {
@@ -332,29 +346,6 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     line
 }
 
-/// The outcomes a plan decided without executing anything: each file the library already holds,
-/// each file it could not read and each exporter sidecar the source read reports, exactly as the executor would have reported them. A run with nothing to
-/// import reports from this, so an all-unreadable source still names every file it lost. A copy of
-/// a file the plan does import is not here, because its outcome waits for that import.
-#[must_use]
-pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
-    let noted = plan
-        .notes
-        .iter()
-        .map(|(path, note)| (path.clone(), ImportOutcome::from(note)));
-    let outcomes = noted
-        .chain(
-            plan.actions
-                .iter()
-                .flat_map(|(candidate, decision)| decision.settled_outcomes(candidate)),
-        )
-        .collect();
-    ImportExecutionSummary {
-        outcomes,
-        ..ImportExecutionSummary::default()
-    }
-}
-
 /// The closing line of a human-readable run: what was imported, and every reason an imported
 /// original is still missing its derivatives, so a library of HEICs or videos never looks like
 /// it silently lost its previews.
@@ -374,6 +365,10 @@ pub fn summary_line(report: &ImportReport) -> String {
         }
         Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
             "Stopped with {} file(s) to go, because {path} is no longer there.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because the library's volume is full.",
             report.not_reached
         )),
     }

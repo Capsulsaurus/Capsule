@@ -163,8 +163,7 @@ fn import_archive(src: &Path, ws: &mut Workspace) -> usize {
     let index = SourceMetadataIndex::from_extracted(&extracted);
     let config = ImportConfig::default();
     let action_plan = plan(&extracted.to_scan_result(), ws.db(), &config).expect("plan");
-    let to_import = action_plan.counts.to_import;
-    execute_with_source_metadata(
+    let summary = execute_with_source_metadata(
         &action_plan,
         ws,
         &config,
@@ -173,7 +172,7 @@ fn import_archive(src: &Path, ws: &mut Workspace) -> usize {
         &CancellationToken::new(),
     )
     .expect("execution");
-    to_import
+    summary.decided.to_import
 }
 
 fn asset_for(ws: &Workspace, bytes: &[u8]) -> Uuid {

@@ -10,7 +10,7 @@ use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     DefaultAlbumContext, Exclusions, FileForecast, ImportConfig, ImportExecutionSummary,
-    ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee, plan,
+    ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee, plan_by_reading,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -74,6 +74,8 @@ pub(crate) struct Tally {
 pub(crate) struct DryRunReport {
     /// Always true, so that this document is not taken for an import's.
     pub dry_run: bool,
+    /// Always true: to say this, the dry run read the source, and the import reads it again.
+    pub read_apart_from_import: bool,
     /// Candidates the scan found (a RAW+JPEG pair is one candidate of two files).
     pub candidates: usize,
     /// Source files the scan found.
@@ -122,6 +124,7 @@ impl DryRunReport {
     ) -> Self {
         let mut report = Self {
             dry_run: true,
+            read_apart_from_import: true,
             candidates,
             files,
             planned: counts.to_import,
@@ -256,7 +259,10 @@ impl DryRunReport {
             CullFlag::Pick => out.push_str(" Each new one would be marked pick."),
             CullFlag::Reject => out.push_str(" Each new one would be marked reject."),
         }
-        out.push_str(" Nothing was imported.\n");
+        out.push_str(
+            " Nothing was imported. This dry run read the source by itself; the import reads it \
+             again.\n",
+        );
         out
     }
 }
@@ -430,8 +436,8 @@ pub(crate) fn run(request: Request) -> Result<()> {
         },
         ..ImportConfig::default()
     };
-    let mut plan =
-        plan(&scan, library.db(), &config).map_err(|e| eyre!("Planning the import failed: {e}"))?;
+    let mut plan = plan_by_reading(&scan, library.db(), &config, &source)
+        .map_err(|e| eyre!("Planning the import failed: {e}"))?;
     let tight = plan
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;

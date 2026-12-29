@@ -6,7 +6,8 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::db::DatabaseDriver;
-use crate::import::planner::{ImportConfig, ImportDecision, plan};
+use crate::import::SourceMetadataIndex;
+use crate::import::planner::{ImportConfig, ImportDecision, plan_by_reading};
 
 const STORAGE: u32 = 0x0001_0001;
 const DCIM_100: u32 = 0x10;
@@ -885,7 +886,11 @@ fn reimporting_a_camera_is_deduplicated_by_content() {
         .to_scan_result();
 
     let db = DatabaseDriver::open_in_memory().unwrap();
-    let first = plan(&scan, &db, &ImportConfig::default()).unwrap();
+    let plan = |db: &DatabaseDriver| {
+        let source = SourceMetadataIndex::empty();
+        plan_by_reading(&scan, db, &ImportConfig::default(), &source).unwrap()
+    };
+    let first = plan(&db);
     assert_eq!(first.counts.to_import, 1);
 
     db.insert_asset(&crate::db::rows::AssetRow {
@@ -915,7 +920,7 @@ fn reimporting_a_camera_is_deduplicated_by_content() {
     })
     .unwrap();
 
-    let again = plan(&scan, &db, &ImportConfig::default()).unwrap();
+    let again = plan(&db);
     assert_eq!(again.counts.duplicates, 1);
     assert!(matches!(
         again.actions[0].1,

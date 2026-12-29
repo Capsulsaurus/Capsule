@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_library::import::{
@@ -63,7 +62,7 @@ pub enum StreamFileStatus {
     /// Imported; its upload stopped and the run paused.
     UploadPaused,
     /// The library already holds these bytes, or the source has them twice. `asset_id` names the
-    /// asset that has them; for a file an export holds twice, `reason` names the other instead.
+    /// asset that has them.
     Duplicate,
     /// It could not be read or committed.
     Failed,
@@ -94,7 +93,7 @@ pub struct StreamFileOutcome {
 /// Why a run stopped before the last file. The same command goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamPause {
-    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled` or `source_gone`.
+    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled`, `source_gone` or `no_space`.
     pub kind: &'static str,
     /// The English detail, when there is one. For `source_gone`, the path of the source.
     pub detail: Option<String>,
@@ -108,6 +107,7 @@ impl From<&StreamHalt> for StreamPause {
             StreamHalt::Transport(detail) => ("transport", Some(detail.clone())),
             StreamHalt::Cancelled => ("cancelled", None),
             StreamHalt::SourceGone(gone) => ("source_gone", Some(gone.0.display().to_string())),
+            StreamHalt::NoSpace(space) => ("no_space", Some(space.to_string())),
         };
         Self { kind, detail }
     }
@@ -152,44 +152,30 @@ pub struct StreamImportReport {
 
 impl StreamImportReport {
     fn new(plan: &ImportActionPlan, run: &StreamingReport) -> Self {
-        // The planner's own skips, which carry the reason the window's report leaves out.
-        let settled = crate::import_report::skipped_by_plan(plan);
-        let mut outcomes: Vec<StreamFileOutcome> = settled
-            .outcomes
+        // What the source read reports without importing it, which the window's report leaves out.
+        let mut outcomes: Vec<StreamFileOutcome> = plan
+            .notes
             .iter()
-            .map(|(path, outcome)| {
-                let (status, asset_id, reason) = match outcome {
-                    ImportOutcome::DuplicateSkipped { existing_uuid } => (
-                        StreamFileStatus::Duplicate,
-                        Some(existing_uuid.clone()),
-                        None,
-                    ),
-                    ImportOutcome::CopySkipped { of } => (
-                        StreamFileStatus::Duplicate,
-                        None,
-                        Some(crate::import_report::copy_of(of)),
-                    ),
+            .map(|(path, note)| {
+                let (status, reason) = match ImportOutcome::from(note) {
                     ImportOutcome::SidecarWithoutPair { ambiguous } => (
                         StreamFileStatus::SidecarWithoutPair,
-                        None,
-                        Some(crate::import_report::unpaired(*ambiguous).to_owned()),
+                        Some(crate::import_report::unpaired(ambiguous).to_owned()),
                     ),
-                    ImportOutcome::Excluded => (StreamFileStatus::Excluded, None, None),
+                    ImportOutcome::Excluded => (StreamFileStatus::Excluded, None),
                     ImportOutcome::LinkNotFollowed => (
                         StreamFileStatus::LinkNotFollowed,
-                        None,
                         Some(crate::import_report::LINK_NOT_FOLLOWED.to_owned()),
                     ),
-                    ImportOutcome::CorruptUnreadable(reason)
-                    | ImportOutcome::PermissionDenied(reason) => {
-                        (StreamFileStatus::Failed, None, Some(reason.clone()))
+                    ImportOutcome::CorruptUnreadable(reason) => {
+                        (StreamFileStatus::Failed, Some(reason))
                     }
-                    other => (StreamFileStatus::Failed, None, Some(format!("{other:?}"))),
+                    other => (StreamFileStatus::Failed, Some(format!("{other:?}"))),
                 };
                 StreamFileOutcome {
                     path: path.display().to_string(),
                     status,
-                    asset_id,
+                    asset_id: None,
                     reason,
                     not_taken: Vec::new(),
                 }
@@ -199,10 +185,9 @@ impl StreamImportReport {
             .halted
             .as_ref()
             .and_then(|h| StreamPause::from(h).detail);
-        outcomes.extend(run.outcomes.iter().filter_map(|o| {
+        outcomes.extend(run.outcomes.iter().map(|o| {
             let (status, reason) = match &o.state {
-                StreamedState::Skipped => return None,
-                StreamedState::CopySkipped => (StreamFileStatus::Duplicate, None),
+                StreamedState::Duplicate => (StreamFileStatus::Duplicate, None),
                 StreamedState::Released => (StreamFileStatus::Released, None),
                 StreamedState::Retained(reason) => {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
@@ -212,13 +197,13 @@ impl StreamImportReport {
                     (StreamFileStatus::Failed, Some(reason.clone()))
                 }
             };
-            Some(StreamFileOutcome {
+            StreamFileOutcome {
                 path: o.source_path.display().to_string(),
                 status,
                 asset_id: o.asset_id.map(|id| id.to_string()),
                 reason,
                 not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
-            })
+            }
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
@@ -486,7 +471,7 @@ pub struct StreamRun<'a> {
 /// # Errors
 ///
 /// [`StreamImportError`]. A paused window is not one: it is [`StreamImportReport::paused`].
-#[tracing::instrument(skip_all, fields(endpoint = %remote.upload_endpoint, to_import = run.plan.counts.to_import))]
+#[tracing::instrument(skip_all, fields(endpoint = %remote.upload_endpoint, candidates = run.plan.actions.len()))]
 pub async fn stream_import(
     remote: &RemoteConfig,
     store: &SessionStore,
@@ -563,7 +548,7 @@ async fn stream_with(
 
     // A Move source whose bytes were already held was never the window's to release.
     if run.config.import_mode == capsule_core::domain::ImportMode::Move {
-        let held = held_move_sources(run.plan, &window);
+        let held = held_move_sources(&window);
         if !held.is_empty() {
             // The window is done, so its report stands whatever happens here.
             report.note_held_sources(
@@ -584,17 +569,15 @@ async fn stream_with(
 
 /// The sources whose bytes an asset already held when the window reached them: those the library
 /// held before the run, and each second copy of a file the window imported.
-fn held_move_sources(plan: &ImportActionPlan, window: &StreamingReport) -> Vec<MovedSource> {
-    let copies = window
-        .outcomes
-        .iter()
-        .filter(|o| o.state == StreamedState::CopySkipped)
-        .filter_map(|o| Some((o.source_path.clone(), o.asset_id?)));
-    crate::import_report::skipped_by_plan(plan)
-        .held_sources()
-        .into_iter()
-        .chain(copies)
-        .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
+fn held_move_sources(window: &StreamingReport) -> Vec<MovedSource> {
+    let held = window.outcomes.iter();
+    held.filter(|o| o.state == StreamedState::Duplicate)
+        .filter_map(|o| {
+            Some(MovedSource {
+                source: o.source_path.clone(),
+                asset_id: o.asset_id?,
+            })
+        })
         .collect()
 }
 

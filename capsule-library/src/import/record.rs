@@ -224,10 +224,10 @@ enum Line {
     Ended { at: Timestamp, state: RunState },
 }
 
-/// What the plan saw of a source file.
+/// What an import saw of a source file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SeenSource {
-    /// Taken before its bytes were hashed, so a later change shows.
+    /// Taken before its bytes were read, so a later change shows.
     pub(crate) stat: Option<SourceStat>,
     /// The hash of its bytes, where they were read or known.
     pub(crate) hash: Option<Hash32>,
@@ -291,9 +291,13 @@ impl RunRecorder {
     ///
     /// The line could not be written. The file must not be imported then, or a kill would leave an
     /// asset whose source nothing names. That it failed is recorded, if anything can be.
-    pub(crate) fn importing(&mut self, path: &Path, asset_id: Uuid) -> io::Result<()> {
-        // Looked at before the import reads the bytes, so that a change during it shows later.
-        let source = SourceText::of(path, SourceStat::of(path).ok());
+    pub(crate) fn importing(
+        &mut self,
+        path: &Path,
+        seen: SeenSource,
+        asset_id: Uuid,
+    ) -> io::Result<()> {
+        let source = SourceText::of(path, seen.stat);
         let line = Line::Importing {
             source: source.clone(),
             asset_id,

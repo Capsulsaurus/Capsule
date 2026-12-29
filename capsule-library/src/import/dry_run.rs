@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::RunCopies;
-use crate::import::planner::{Holder, ImportActionPlan};
+use crate::import::planner::{Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::lifecycle::outlook;
@@ -30,7 +30,8 @@ pub enum FileForecast {
 }
 
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
-/// each file of `plan`, if no file changes and none fails to be written. It writes nothing. Each
+/// each file of `plan`, which [`plan_by_reading`](crate::import::plan_by_reading) made, if no file
+/// changes and none fails to be written. It writes nothing. Each
 /// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
 ///
 /// # Errors
@@ -41,7 +42,21 @@ pub fn foresee(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
 ) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
-    let copies = RunCopies::new(plan, source);
+    let mut decisions = plan.actions.iter().map(|(_, decision)| decision);
+    debug_assert!(
+        decisions.all(|d| !matches!(d, ImportDecision::Undecided)),
+        "only a plan that read the files foretells"
+    );
+    // Copies share their records, unless each of them is imported.
+    let is_copy = |by: &Holder| matches!(by, Holder::EarlierFile { .. });
+    let held = || plan.actions.iter().flat_map(|(_, d)| d.held());
+    let mut copies = RunCopies::new(plan, source, held().any(|h| is_copy(&h.by)));
+    for member in held() {
+        if let Holder::EarlierFile { path, hash } = &member.by {
+            copies.learn(path, *hash);
+            copies.learn(&member.path, *hash);
+        }
+    }
     let mut files: Vec<(PathBuf, FileForecast)> = plan
         .notes
         .iter()
@@ -59,6 +74,11 @@ pub fn foresee(
         if !decision.imports() {
             continue;
         }
+        // The time in the primary file goes for the others of its candidate too.
+        let primary = candidate.primary_path();
+        let primary_dated = candidate.members.len() > 1
+            && copies.embedded_unread()
+            && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
             let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
@@ -68,6 +88,7 @@ pub fn foresee(
                 Ok(file) => FileForecast::Import {
                     bytes: file.bytes,
                     dated: file.dated
+                        || primary_dated
                         || copies
                             .folded(path)
                             .is_some_and(|record| record.taken_time.is_some()),

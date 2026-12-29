@@ -67,7 +67,8 @@ use capsule_core::domain::{GpsDatum, MemberRole};
 use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
-use crate::import::importers::{ExtractedImport, ExtractedMetadata, GeoPoint};
+use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
+use crate::import::importers::{ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint};
 use crate::lifecycle::{MAX_RATING, SidecarEnrichment};
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
@@ -83,6 +84,44 @@ pub const FAVORITE_RATING: u8 = MAX_RATING;
 pub struct SourceMetadataIndex {
     by_path: BTreeMap<PathBuf, ExtractedMetadata>,
     staged_copies: bool,
+    embedded_unread: bool,
+    same_file: BTreeMap<PathBuf, PathBuf>,
+}
+
+/// The time and the place a media file itself gives, which come before those of its exporter's
+/// record.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Embedded {
+    time: Option<ResolvedCapture>,
+    gps: Option<GeoPoint>,
+}
+
+impl Embedded {
+    /// A [`GeoPoint`] is WGS-84, so a fix in another datum (GCJ-02) is not one. The exporter's
+    /// WGS-84 record stands in for it, and the import of the file itself still stores the embedded
+    /// fix in its datum.
+    pub(crate) fn of(exif: &ExifExtract) -> Self {
+        let fix = exif.gps.as_ref().filter(|at| at.datum == GpsDatum::Wgs84);
+        Self {
+            time: resolve_timezone(exif),
+            gps: fix.map(|at| GeoPoint {
+                lat: at.lat,
+                lon: at.lon,
+            }),
+        }
+    }
+
+    /// Put these before what `metadata` has.
+    pub(crate) fn precede(&self, metadata: &mut ExtractedMetadata) {
+        if self.time.is_some() {
+            metadata.taken_time.clone_from(&self.time);
+            metadata.taken_time_source = FoldSource::Embedded;
+        }
+        if self.gps.is_some() {
+            metadata.gps = self.gps;
+            metadata.gps_source = FoldSource::Embedded;
+        }
+    }
 }
 
 impl SourceMetadataIndex {
@@ -109,6 +148,8 @@ impl SourceMetadataIndex {
         Self {
             by_path,
             staged_copies: extracted.staged_copies,
+            embedded_unread: extracted.embedded_unread,
+            same_file: extracted.same_file.clone(),
         }
     }
 
@@ -117,8 +158,23 @@ impl SourceMetadataIndex {
     pub fn from_records(by_path: BTreeMap<PathBuf, ExtractedMetadata>) -> Self {
         Self {
             by_path,
-            staged_copies: false,
+            ..Self::default()
         }
+    }
+
+    /// Whether the time and place in an entry's primary file are still to be put before the record
+    /// of its other files ([`ExtractedImport::embedded_unread`]).
+    pub(crate) fn embedded_unread(&self) -> bool {
+        self.embedded_unread
+    }
+
+    /// Which file of the export `path` is, where the export may lie in the sources more than once
+    /// ([`ExtractedImport::same_file`]).
+    pub(crate) fn one_file<'a>(&'a self, path: &'a Path) -> Option<&'a Path> {
+        if self.same_file.is_empty() {
+            return None;
+        }
+        Some(self.same_file.get(path).map_or(path, PathBuf::as_path))
     }
 
     /// Whether the source files are copies the adapter made ([`ExtractedImport::staged_copies`]).
