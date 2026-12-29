@@ -67,6 +67,18 @@ impl App {
         }
     }
 
+    /// Do `work` in the library, and let the window hear of nothing until it is done.
+    fn now(&self, work: impl FnOnce(&mut Workspace) + Send + 'static) {
+        let (tell, done) = channel();
+        let session = self.window.imp().session.borrow();
+        let task = session.as_ref().unwrap().run(move |ws| {
+            work(ws);
+            tell.send(()).unwrap();
+        });
+        task.unwrap();
+        done.recv().unwrap();
+    }
+
     /// Ask for the import of a folder with one file, which the session does not come to.
     fn ask_to_import(&self) -> Rc<Importer> {
         let folder = self.scratch.path().join("new");
@@ -315,6 +327,28 @@ fn a_flag_that_fails_while_the_library_closes_is_told_on_the_first_page() {
     };
     app.wait_until(is_on_first_page);
     assert!(app.is_told(NOT_SAVED));
+}
+
+/// Photos that go to the trash between the reading of the library and its answer.
+#[gtk4::test]
+fn a_photo_swept_while_the_library_is_read_again_does_not_come_back() {
+    let app = App::open();
+    let (one, two) = (app.photo(0), app.photo(1));
+    app.gallery.read_again(false);
+    // After that reading, whose answer has both photos and is not taken in yet.
+    app.now(move |ws| ws.soft_delete(&one, None).unwrap());
+    app.gallery.hear(Event::Swept {
+        ids: vec![one],
+        refused: Vec::new(),
+        error: None,
+    });
+    // The first round has that answer, the second that of the reading after it.
+    for _ in 0..2 {
+        app.now(|_| {});
+        while glib::MainContext::default().iteration(false) {}
+        assert_eq!(app.gallery.browser.borrow().len(), 1);
+        assert_eq!(app.photo(0), two);
+    }
 }
 
 /// The importer is told nothing more by a session that crashed.
