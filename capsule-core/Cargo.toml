@@ -19,7 +19,7 @@ publish.workspace = true
 # `drop::seal_drop`). Build:
 #   cargo build -p capsule-core --target wasm32-unknown-unknown --no-default-features
 default = ["native"]
-native = ["mls", "media"]
+native = ["mls", "media", "dep:rawshift-image-metadata", "dep:rawshift-video"]
 # `media` links the still-image stack (`capsule_core::media`): `rawshift-image` decodes, and the
 # gamut crates encode. Implied by `native`, so the CLI, the tests and the mobile FFI all carry
 # decoders; **excluded** from the `wasm32-unknown-unknown` sealing build (`--no-default-features`),
@@ -151,12 +151,12 @@ libm = "0.2.16"
 #                     of, through `RawFile::open(..).process(..)`.
 #
 # Also absent: `heic` (refused by licence policy; upstream's decoder also needs a hardware HEVC
-# decoder), `svg`, and `cr3-decode` / `crw-decode`, which read metadata and no pixels. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
+# decoder), `svg`, and `cr3-decode` / `crw-decode`, whose layouts Capsule does not bound yet
+# (issue #1987). Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
 # Absent from wasm32.
 #
-# Video is absent too. It waits on `rawshift-video`, which is still an unimplemented
-# placeholder, and Capsule links no video codec of its own (design/licensing.md, "The video
-# transcoder seam").
+# Video codecs are absent too: `rawshift-video` below is taken for metadata, and Capsule links no
+# video codec of its own (design/licensing.md, "The video transcoder seam").
 rawshift-image = { workspace = true, features = [
     "jpeg-decode",
     "png-decode",
@@ -172,6 +172,14 @@ rawshift-image = { workspace = true, features = [
     "nef-decode",
     "raf-decode",
 ], optional = true }
+# The identifier that pairs the files of a Live Photo (`exif::live_photo`, issue #1906). A still's is
+# in Apple's MakerNote, which `rawshift-image-metadata` reads from EXIF data (already in the tree,
+# under `rawshift-image`). A clip's is in the metadata of a MOV or MP4, which `rawshift-video` reads
+# with `mp4` alone: the container in pure Rust (`mp4-atom`, MIT or Apache-2.0), with no codec,
+# hardware or FFmpeg feature. Refused: `rawshift-image`'s `heic-decode`, which needs the whole file
+# in memory to read the same MakerNote.
+rawshift-image-metadata = { workspace = true, features = ["exif"], optional = true }
+rawshift-video = { workspace = true, features = ["mp4"], optional = true }
 # The encoders of a plaintext export (`media::rendition`) and, for JXL, of the master derivative,
 # called directly because rawshift only decodes. They are the crates rawshift decodes with, at the
 # commit `[patch.crates-io]` in the root manifest names. `gamut-icc` writes the sRGB profile of an

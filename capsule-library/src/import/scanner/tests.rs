@@ -1,6 +1,6 @@
-use std::fs::{self, File};
-use std::io::{Seek, SeekFrom, Write};
+use std::fs;
 
+use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_mov};
 use tempfile::TempDir;
 
 use super::*;
@@ -138,43 +138,199 @@ fn an_unreadable_source_is_a_candidate_not_a_silent_skip() {
     assert_eq!(result.candidates[0].primary_path(), &missing);
 }
 
-/// A `moov` whose metadata holds `identifier` right after its key.
-fn moov_with_identifier(identifier: &str) -> Vec<u8> {
-    fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let size = u32::try_from(payload.len() + 8).unwrap();
-        [&size.to_be_bytes()[..], kind, payload].concat()
-    }
-    let metadata = format!("com.apple.quicktime.content.identifier\0{identifier}\0");
-    boxed(b"moov", &boxed(b"meta", metadata.as_bytes()))
+const IDENTIFIER: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+const OTHER_IDENTIFIER: &str = "7C1D9A52-03EF-4B6C-9D21-5E8F70A1B2C3";
+
+/// The names of the files of each candidate, below `root`, with `Some` for a Live Photo.
+fn found(root: &Path) -> Vec<(Option<StackType>, Vec<String>)> {
+    let mut found: Vec<(_, Vec<String>)> = scan(&[root.to_path_buf()])
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|candidate| {
+            let names = candidate.source_paths.iter().map(|path| {
+                let path = path.strip_prefix(root).unwrap();
+                path.to_string_lossy().into_owned()
+            });
+            (candidate.stack_type, names.collect())
+        })
+        .collect();
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found
 }
 
-/// A video larger than memory pairs by metadata that stands after its media data (issue #1874).
-/// The media data is a hole in a sparse file, so the file takes no space.
+fn write_all(root: &Path, files: &[(&str, Vec<u8>)]) {
+    for (name, bytes) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+}
+
+fn live(names: [&str; 2]) -> (Option<StackType>, Vec<String>) {
+    (
+        Some(StackType::LivePhoto),
+        names.map(str::to_owned).to_vec(),
+    )
+}
+
+fn single(name: &str) -> (Option<StackType>, Vec<String>) {
+    (None, vec![name.to_owned()])
+}
+
+/// The files of an iPhone pair whatever they are called, and a still of another format pairs too
+/// (issue #1906).
 #[test]
-fn a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo() {
-    const MEDIA_LEN: u64 = 64 << 30;
-    let identifier = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+fn iphone_stills_pair_with_their_clips() {
+    for (name, still) in [
+        ("IMG_0001.HEIC", iphone_heic(IDENTIFIER)),
+        ("IMG_0001.JPG", iphone_jpeg(IDENTIFIER)),
+        ("IMG_0001.jpeg", iphone_jpeg(IDENTIFIER)),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        write_all(
+            tmp.path(),
+            &[
+                (name, still),
+                ("clip.MOV", iphone_mov(IDENTIFIER)),
+                ("another.JPG", iphone_jpeg(OTHER_IDENTIFIER)),
+                ("another.MOV", iphone_mov("not the same")),
+            ],
+        );
+
+        let result = scan(&[tmp.path().to_path_buf()]).unwrap();
+        let pair = &result.candidates[0];
+        assert_eq!(pair.detection_key.as_deref(), Some(IDENTIFIER));
+        assert_eq!(
+            pair.detection_method,
+            Some(DetectionMethod::ContentIdentifier)
+        );
+        assert_eq!(
+            pair.members,
+            [
+                (tmp.path().join(name), MemberRole::Primary),
+                (tmp.path().join("clip.MOV"), MemberRole::Video),
+            ]
+        );
+        assert_eq!(
+            found(tmp.path()),
+            [
+                live([name, "clip.MOV"]),
+                single("another.JPG"),
+                single("another.MOV"),
+            ]
+        );
+    }
+}
+
+/// Every copy of a pair is a pair, and a file goes with the one beside it.
+#[test]
+fn every_copy_of_a_live_photo_pairs() {
     let tmp = TempDir::new().unwrap();
-    let still = tmp.path().join("IMG_0001.HEIC");
-    fs::write(&still, moov_with_identifier(identifier)).unwrap();
-    let video = tmp.path().join("clip.MOV");
-    let mut file = File::create(&video).unwrap();
-    // A length of 1 says that the real one follows in 64 bits.
-    file.write_all(&[&1_u32.to_be_bytes()[..], b"mdat", &MEDIA_LEN.to_be_bytes()].concat())
-        .unwrap();
-    file.seek(SeekFrom::Start(MEDIA_LEN)).unwrap();
-    file.write_all(&moov_with_identifier(identifier)).unwrap();
-    drop(file);
-    let other = create_file(tmp.path(), "other.jpg");
+    write_all(
+        tmp.path(),
+        &[
+            ("a/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("a/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+            ("b/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("b/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+            // An edit keeps the identifier.
+            ("b/IMG_E1.JPG", iphone_jpeg(IDENTIFIER)),
+            ("b/IMG_E1.MOV", iphone_mov(IDENTIFIER)),
+        ],
+    );
 
-    let result = scan(&[tmp.path().to_path_buf()]).unwrap();
+    assert_eq!(
+        found(tmp.path()),
+        [
+            live(["a/IMG_1.HEIC", "a/IMG_1.MOV"]),
+            live(["b/IMG_1.HEIC", "b/IMG_1.MOV"]),
+            live(["b/IMG_E1.JPG", "b/IMG_E1.MOV"]),
+        ]
+    );
+}
 
-    assert_eq!(result.candidates.len(), 2, "the pair, and the other file");
-    let pair = &result.candidates[0];
-    assert_eq!(pair.stack_type, Some(StackType::LivePhoto));
-    assert_eq!(pair.detection_key.as_deref(), Some(identifier));
-    assert_eq!(pair.source_paths, [still, video]);
-    assert_eq!(result.candidates[1].source_paths, [other]);
+/// With more stills than clips, the clip goes with the still of its own name, then with the HEIC,
+/// and the others are kept as photos of their own.
+#[test]
+fn a_still_without_a_clip_left_for_it_is_kept_alone() {
+    let tmp = TempDir::new().unwrap();
+    write_all(
+        tmp.path(),
+        &[
+            ("a/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("a/IMG_1.JPG", iphone_jpeg(IDENTIFIER)),
+            ("a/IMG_0.HEIC", iphone_heic(IDENTIFIER)),
+            ("a/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+            ("b/IMG_1.HEIC", iphone_heic(OTHER_IDENTIFIER)),
+            ("b/IMG_1.MOV", iphone_mov(OTHER_IDENTIFIER)),
+            ("c/copy.MOV", iphone_mov(OTHER_IDENTIFIER)),
+        ],
+    );
+
+    assert_eq!(
+        found(tmp.path()),
+        [
+            single("a/IMG_0.HEIC"),
+            live(["a/IMG_1.HEIC", "a/IMG_1.MOV"]),
+            single("a/IMG_1.JPG"),
+            live(["b/IMG_1.HEIC", "b/IMG_1.MOV"]),
+            single("c/copy.MOV"),
+        ]
+    );
+}
+
+/// A still with no clip in its folder goes with the clip of its own name elsewhere, and then with
+/// any that is left.
+#[test]
+fn a_still_pairs_with_a_clip_in_another_folder() {
+    let tmp = TempDir::new().unwrap();
+    write_all(
+        tmp.path(),
+        &[
+            ("a/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("b/IMG_2.HEIC", iphone_heic(IDENTIFIER)),
+            // First in order, so only the name keeps it from the first still.
+            ("c/clip.MOV", iphone_mov(IDENTIFIER)),
+            ("d/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+        ],
+    );
+
+    assert_eq!(
+        found(tmp.path()),
+        [
+            live(["a/IMG_1.HEIC", "d/IMG_1.MOV"]),
+            live(["b/IMG_2.HEIC", "c/clip.MOV"]),
+        ]
+    );
+}
+
+/// Where no clip has an identifier, the stills are not read.
+#[test]
+fn no_still_is_read_without_a_clip_to_pair() {
+    let tmp = TempDir::new().unwrap();
+    let still = create_file(tmp.path(), "IMG_1.HEIC");
+    let clip = create_file(tmp.path(), "IMG_1.MOV");
+
+    let pairs =
+        live_photo::pairs_read_by(&[still, clip], |_| Ok(None), |_| panic!("a still was read"));
+    assert!(pairs.is_empty());
+}
+
+/// A path that two sources reach is one file, and pairs once.
+#[test]
+fn a_live_photo_from_overlapping_sources_is_one_pair() {
+    let tmp = TempDir::new().unwrap();
+    write_all(
+        tmp.path(),
+        &[
+            ("a/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("a/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+        ],
+    );
+    let result = scan(&[tmp.path().to_path_buf(), tmp.path().join("a")]).unwrap();
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].source_paths.len(), 2);
 }
 
 /// What a pattern matches is named, and is neither a candidate nor a member of one.

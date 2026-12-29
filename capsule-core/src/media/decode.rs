@@ -96,7 +96,7 @@
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use rawshift_image::core::{ColorDescription, ColorPrimaries, Dimensions, RgbImage};
+use rawshift_image::core::{ColorDescription, ColorPrimaries, Dimensions, Rect, RgbImage};
 use rawshift_image::data::cameras::find_camera_calibration;
 use rawshift_image::error::RawError;
 use rawshift_image::formats::{
@@ -655,11 +655,16 @@ fn raw_layout(
             .zip(lengths.iter().copied())
             .collect()
     };
-    // CR2, NEF and RAF: one stream covering the whole sensor, which is also all the reader reports
-    // as the active area. None of the three reports an orientation (see `unapplied_orientation`).
-    let one_stream = |sensor: Dimensions, offset, length, bit_depth| RawLayout {
+    // CR2, NEF and RAF: one stream covering the whole sensor. None of the three reports an
+    // orientation (see `unapplied_orientation`).
+    let one_stream = |sensor: Dimensions, area: Rect, offset, length, bit_depth| RawLayout {
         sensor: (sensor.width(), sensor.height()),
-        active: (0, 0, sensor.width(), sensor.height()),
+        active: (
+            area.origin.x,
+            area.origin.y,
+            area.size.width(),
+            area.size.height(),
+        ),
         crop: None,
         unit_size: (sensor.width(), sensor.height()),
         unit: "strip",
@@ -673,6 +678,7 @@ fn raw_layout(
             let m = cr2.metadata().ok_or_else(missing)?;
             one_stream(
                 m.sensor_size,
+                m.active_area,
                 m.raw_data_offset,
                 m.raw_data_size,
                 m.bit_depth,
@@ -682,6 +688,7 @@ fn raw_layout(
             let m = nef.metadata().ok_or_else(missing)?;
             one_stream(
                 m.sensor_size,
+                m.active_area,
                 m.raw_data_offset,
                 m.raw_data_size,
                 m.bit_depth,
@@ -691,6 +698,7 @@ fn raw_layout(
             let m = raf.metadata().ok_or_else(missing)?;
             one_stream(
                 m.sensor_size,
+                m.active_area,
                 m.raw_data_offset,
                 m.raw_data_size,
                 m.bit_depth,

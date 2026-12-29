@@ -29,7 +29,6 @@ pub struct ExifExtract {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration_ms: Option<u64>, // For video; not from EXIF — always None from this extractor
-    pub content_identifier: Option<String>, // Apple Live Photo UUID
 }
 
 /// Extract the EXIF fields Capsule indexes from a file's bytes.
@@ -44,8 +43,8 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 /// Generic over the reader so opening the file stays the caller's business (`capsule-library`
 /// hands a buffered file handle here). Contents that are not an EXIF container yield no EXIF
 /// rather than an error — a file without it is ordinary, not a failure. An EXIF container and a
-/// still are rewound and read to their end, for the text a program embedded and the Live Photo
-/// content identifier; a read failure there leaves those empty. Anything else is read only as far
+/// still are rewound and read to their end, for the text a program embedded; a read failure there
+/// leaves it empty. Anything else is read only as far
 /// as the sniffs need, so a large original that is neither is never held whole.
 pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtract {
     let exif = Reader::new().read_from_container(reader).ok();
@@ -129,9 +128,6 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
             _ => None,
         });
 
-    // content_identifier — Apple Live Photo UUID (byte search)
-    let content_identifier = whole.as_deref().and_then(extract_content_identifier);
-
     ExifExtract {
         date_time_original,
         offset_time_original,
@@ -143,7 +139,6 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         width,
         height,
         duration_ms: None,
-        content_identifier,
     }
 }
 
@@ -162,46 +157,6 @@ fn read_whole<R: Read + Seek>(reader: &mut R) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes).ok()?;
     Some(bytes)
-}
-
-fn extract_content_identifier(bytes: &[u8]) -> Option<String> {
-    let marker = b"com.apple.quicktime.content.identifier";
-    let pos = bytes.windows(marker.len()).position(|w| w == marker)?;
-    // After the marker, find a UUID-like string (36 chars: 8-4-4-4-12 hex with hyphens)
-    let after = &bytes[pos + marker.len()..];
-    // Scan for UUID pattern in the next 200 bytes
-    let search_region = &after[..after.len().min(200)];
-    let s = std::str::from_utf8(search_region).ok()?;
-    find_uuid_in_str(s)
-}
-
-fn find_uuid_in_str(s: &str) -> Option<String> {
-    // Simple scan: find 8-4-4-4-12 hex pattern
-    for start in 0..s.len().saturating_sub(36) {
-        let candidate = &s[start..start + 36];
-        if is_uuid_format(candidate) {
-            return Some(candidate.to_ascii_lowercase());
-        }
-    }
-    None
-}
-
-fn is_uuid_format(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.len() != 36 {
-        return false;
-    }
-    let expected_hyphens = [8, 13, 18, 23];
-    for (i, &b) in bytes.iter().enumerate() {
-        if expected_hyphens.contains(&i) {
-            if b != b'-' {
-                return false;
-            }
-        } else if !b.is_ascii_hexdigit() {
-            return false;
-        }
-    }
-    true
 }
 
 #[cfg(test)]
