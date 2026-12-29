@@ -13,9 +13,9 @@
 //! Capsule imports it directly.
 //!
 //! This module is therefore **unconditional**: no feature gate, no `native`, and it compiles
-//! for `wasm32-unknown-unknown` (chromahash has zero runtime dependencies). The one part that cannot be unconditional is the bridge to the sidecar
-//! record, because `crate::sidecar` is itself `native`-gated; that lives in
-//! [`sidecar`], behind the same gate, over this same encoder.
+//! for `wasm32-unknown-unknown` (chromahash has zero runtime dependencies). The one part that
+//! cannot be unconditional is the bridge to the sidecar record, because `crate::sidecar` is itself
+//! `native`-gated; that lives in [`sidecar`], behind the same gate, over this same encoder.
 //!
 //! # The contract
 //!
@@ -43,8 +43,8 @@
 //! that does not recognize the version — or that holds bytes `from_bytes` rejects — paints the
 //! solid `dominant_color` fill instead of misrendering (see [`render`]).
 //! That is the mechanism that makes a chromahash revision a versioned change rather than a silent
-//! break, as from version 1 to 2, and it is also what makes any stale non-chromahash payload degrade to a flat
-//! colour rather than to noise.
+//! break, as from version 1 to 2, and it is also what makes any stale non-chromahash payload
+//! degrade to a flat colour rather than to noise.
 
 use thiserror::Error;
 
