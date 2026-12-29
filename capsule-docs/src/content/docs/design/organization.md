@@ -275,11 +275,13 @@ U5. What a flag or a sweep would change can be listed first, and a change of mor
 
 U6. Flags for many photos, and the sweep, are written in bounded batches, each as one, and a stack is never split between two. A run that is cut off leaves whole batches. A flag that is already set is not written again, so the same run again does only what is left.
 
-U7. A pass from picture to picture shows a flag at once, and the flags are written in the order they were given, away from the thread that draws. A flag is shown as saved only once it is on disk, so a crash or a kill loses none that was shown as saved. A write that fails puts back the flag that is stored, unless a later one was given meanwhile.
+U7. A pass from picture to picture shows a decision at once, and the decisions are written in the order they were given, away from the thread that draws. One is shown as saved only once it is on disk, so a crash or a kill loses none that was shown as saved. A write that fails puts back what is stored, unless a later decision was given meanwhile.
 
-U8. Undo takes back the newest decision of the pass and returns to its photo. Every photo the decision changed gets its earlier flag again, the members of its stack that were not in view too, except one whose flag was changed since.
+U8. Undo takes back the newest decision of the pass and returns to its photo, for a range to the first. Every photo the decision changed gets its earlier flag, or its earlier stars, again, the members of its stack that were not in view too, except one that was changed since.
 
 U9. A pass goes on while an import runs in the same app. The import lets it write between two files (:rule[design/import/pipeline#E7]).
+
+U10. A decision of the pass is one flag, or a number of stars from none to five, for the photo in view or for a range at once. Neither changes the other. A flag for a collapsed stack reaches each member (:rule[U2]), and stars reach its cover alone, because they choose the one photo to edit or post.
 
 :::
 
@@ -287,15 +289,19 @@ The Rust clients share one implementation of the pass and of the writes behind i
 
 ### Culling UI
 
-The Apple surface has the keys and the accessibility actions, but its accessibility audit still makes exclusions, and not every client has been checked against these rules. On Linux the surface is the app's cull screen ([](/design/clients/#the-linux-app)); the TUI has none, and `capsule cull` sets the same flags from a script.
+The Apple surface has the keys and the accessibility actions, but its accessibility audit still makes exclusions, and not every client has been checked against these rules. On Linux the surface is the app's grid and its page of one photo ([](/design/clients/#the-linux-app)); the TUI has none, and `capsule cull` sets the same flags from a script.
 
-:::rules[The culling surface]{complete planned="#393, #1341, #1913"}
+Nothing in the Linux app asks for a review. A photo without a flag looks like any other, and the same keys work wherever photos are shown, so there is no mode to enter. GTK gives a widget no accessibility actions beside its own, so there each verdict is a button with a name that acts on the photo in view, and each flag has a sign of its own, a tick or a cross.
+
+:::rules[The culling surface]{complete planned="#393, #1341, #1988"}
 
 V1. With a hardware keyboard the whole pass works without a pointer: one key each for pick, neutral, reject, next, previous, expanding and collapsing a stack, and the reject sweep. A verdict advances to the next asset, and the bindings are discoverable in the platform's usual way.
 
 V2. Each verdict is an accessibility action on the focused asset, never only a gesture. The flag and the position in the pass are announced, and a flag is never shown by colour alone.
 
 V3. The surface passes the platform's automated accessibility audit with no exclusions before it ships. GTK has no such audit. There, tests assert the role, the name and the state of every control on the surface through GTK's own accessibility assertions, with no exclusions, before a release carries the app.
+
+V4. In the Linux app a sweep starts from the list of the rejects, where each photo stands alone, also one of a stack, so that what goes to the trash has been in view. It asks with their number before any goes. The list a pass goes through can be limited by flag, stars and type, within an album, a month or a search, and a photo stays in it when its flag changes, until a list is chosen again.
 
 :::
 
@@ -338,7 +344,8 @@ The signed window, counted from the server's receipt of the delete, which no ser
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling many photos: :rule[U4]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_selection_flags_whole_stacks_and_keeps_other_flags`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::every_selection_takes_in_what_it_names_and_nothing_hidden_or_trashed`, `capsule-cli/tests/json_contract.rs::cull_json_marks_what_each_selector_chooses`, `capsule-cli/tests/json_contract.rs::cull_json_refuses_a_selection_that_is_not_what_was_meant`. :rule[U5]: `capsule-cli/tests/json_contract.rs::cull_json_marks_whole_stacks_and_shows_it_first`, `capsule-cli/tests/cull_round_trip.rs::a_killed_run_leaves_whole_batches_and_the_same_command_finishes`. :rule[U6]: that last test, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_cut_leaves_whole_batches_and_the_same_run_again_finishes`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_stack_is_never_split_between_batches`.
-- The pass: :rule[U7]: `capsule-app/tests/kill.rs::every_flag_said_to_be_saved_survives_a_kill`, `capsule-app/src/session/tests.rs::verdicts_are_written_in_order_and_stay`, `capsule-app/src/session/tests.rs::a_flag_that_failed_at_the_index_is_told_and_can_be_undone`, `capsule-app/src/pass/tests.rs::a_failed_write_puts_back_what_is_stored_and_no_unwritten_verdict`. :rule[U8]: `capsule-app/src/session/tests.rs::a_stack_is_written_whole_and_undone_whole`, `capsule-app/src/session/tests.rs::an_undo_leaves_a_flag_that_was_changed_since`, `capsule-app/src/pass/tests.rs::undo_puts_the_flag_back_and_returns_to_the_photo`. :rule[U9]: `capsule-app/src/session/tests.rs::a_pass_goes_on_while_an_import_runs`, `capsule-app/tests/kill.rs::so_does_every_flag_saved_while_an_import_runs`.
+- The pass: :rule[U7]: `capsule-app/tests/kill.rs::every_flag_said_to_be_saved_survives_a_kill`, `capsule-app/src/session/tests.rs::verdicts_are_written_in_order_and_stay`, `capsule-app/src/session/tests.rs::a_flag_that_failed_at_the_index_is_told_and_can_be_undone`, `capsule-app/src/pass/tests.rs::a_failed_write_puts_back_what_is_stored_and_no_unwritten_verdict`. :rule[U8]: `capsule-app/src/session/tests.rs::a_stack_is_written_whole_and_undone_whole`, `capsule-app/src/session/tests.rs::an_undo_leaves_a_flag_that_was_changed_since`, `capsule-app/src/pass/tests.rs::undo_puts_the_flag_back_and_returns_to_the_photo`. :rule[U9]: `capsule-app/src/session/tests.rs::a_pass_goes_on_while_an_import_runs`, `capsule-app/tests/kill.rs::so_does_every_flag_saved_while_an_import_runs`. :rule[U10]: `capsule-app/src/pass/tests.rs::stars_and_a_flag_stand_beside_each_other_and_are_undone_apart`, `capsule-app/src/pass/tests.rs::stars_on_a_collapsed_stack_are_its_covers`, `capsule-app/src/pass/tests.rs::a_range_is_flagged_as_one_decision_with_its_stacks_whole`, `capsule-app/src/session/tests.rs::a_range_is_written_and_undone_as_one`.
+- The culling surface, on Linux: :rule[V1]: `capsule-desktop/src/keys/tests.rs::every_verb_has_one_key_of_its_own`, `capsule-desktop/tests/smoke.rs::photos_are_culled_by_key_in_the_grid_and_one_at_a_time`. :rule[V2]: `capsule-desktop/tests/smoke.rs::every_verb_has_a_button_with_its_name_on_both_pages`; what is announced is held by review. :rule[V4]: `capsule-desktop/src/browse/tests.rs::a_filter_leaves_what_it_names_and_a_stack_whole`, `capsule-desktop/src/browse/tests.rs::the_rejects_are_listed_one_by_one_and_leave_every_list_when_swept`, `capsule-desktop/tests/smoke.rs::a_range_is_rejected_at_once_and_the_rejects_are_looked_through_before_they_go`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
 - Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 
