@@ -50,6 +50,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         caption: Lww::new(),
         rating: LwwLatest::new(),
         stack_membership: Lww::new(),
+        attached_to: Lww::new(),
         regions,
         cull: Lww::new(),
         hidden: Lww::new(),

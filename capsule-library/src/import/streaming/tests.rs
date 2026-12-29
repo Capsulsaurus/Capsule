@@ -780,6 +780,25 @@ fn a_streamed_import_carries_the_exporter_metadata_into_the_signed_sidecar() {
     );
 }
 
+/// A streamed run attaches a photo's files as the bulk one does, whichever run brings them.
+#[test]
+fn a_streamed_file_is_attached_to_its_photo() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let none = SourceMetadataIndex::empty();
+    for (new, bytes) in [("a.dop", "alone"), ("a.arw", "raw"), ("a.arw.dop", "later")] {
+        fs::write(src.path().join(new), bytes).unwrap();
+        stream_with(&none, src.path(), &mut ws);
+    }
+    let shown = ws.db().query_timeline(0, 10).unwrap();
+    assert_eq!(shown.len(), 1, "the photo alone");
+    let photo = shown[0].uuid.parse().unwrap();
+    let files = ws.attached_files(&photo).into_iter();
+    let names: Vec<_> = files.map(|file| file.name.unwrap()).collect();
+    assert_eq!(names, ["a.arw.dop", "a.dop"]);
+}
+
 #[test]
 fn a_streamed_import_the_index_does_not_cover_is_unenriched() {
     let src = TempDir::new().unwrap();
@@ -1197,7 +1216,12 @@ fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
 fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
     let src = TempDir::new().unwrap();
     let lib = TempDir::new().unwrap();
-    for (name, bytes) in [("a/1.jpg", b"one"), ("a/2.jpg", b"two"), ("3.jpg", b"333")] {
+    for (name, bytes) in [
+        ("a/1.jpg", b"one"),
+        ("a/2.jpg", b"two"),
+        ("a/2.jpg.dop", b"dop"),
+        ("3.jpg", b"333"),
+    ] {
         let path = src.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
@@ -1205,10 +1229,18 @@ fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
     let mut ws = signed_workspace(lib.path());
     let report = stream_folders(&mut ws, src.path(), || ());
 
-    assert_eq!(report.released_count(), 3);
+    assert_eq!(report.released_count(), 4);
     for outcome in &report.outcomes {
         let id = outcome.asset_id.unwrap();
-        assert_eq!(ws.cull_flag(&id), CullFlag::Pick);
+        // A file attached to a photo is not culled for itself.
+        let attached = outcome.source_path.ends_with("2.jpg.dop");
+        assert_eq!(ws.photo_of(&id).is_some(), attached);
+        let flag = if attached {
+            CullFlag::Neutral
+        } else {
+            CullFlag::Pick
+        };
+        assert_eq!(ws.cull_flag(&id), flag);
         let album = ws.asset(&id).unwrap().album_id;
         let expected = if outcome.source_path.ends_with("3.jpg") {
             "Imports"

@@ -269,6 +269,8 @@ fn sample_view() -> AssetView {
         in_trash: false,
         original_here: true,
         stack: None,
+        attached_to: None,
+        attached_files: Vec::new(),
         lqip: false,
         info: AssetInfo {
             asset_id: Uuid::nil(),

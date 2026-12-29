@@ -22,6 +22,8 @@
 //! | `caption`, `latitude`/`longitude` | the `caption` register; the effective GPS fix |
 //! | the location index (`asset_locations`) | the effective GPS fix in WGS-84, emptied first |
 //! | capture time | the effective capture timestamp (the user's correction, else as imported) |
+//! | `attached_to` | the `attached_to` LWW register |
+//! | `file_name` | `original_filename` |
 //! | trash (`is_deleted`/`deleted_at`) | the provenance chain's lifecycle actions |
 //! | `album_id` | the provenance chain head manifest |
 //! | stacks | the `stack_membership` LWW register |
@@ -262,6 +264,7 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
     let db = &library.db;
     db.with_transaction(|| {
         db.upsert_asset(&row)?;
+        db.set_file_name(&row.uuid, found.sidecar.original_filename.as_deref())?;
         db.replace_asset_tags(&row.uuid, &tags)?;
         db.replace_location(&found.sidecar.uuid, location.as_ref())
     })?;
@@ -399,6 +402,7 @@ fn signed_asset_row(s: &SidecarV1, facts: &ChainFacts, prior: Option<&AssetRow>)
         caption: s.caption.get().filter(|c| !c.is_empty()).cloned(),
         latitude: s.effective_gps().map(|g| g.lat),
         longitude: s.effective_gps().map(|g| g.lon),
+        attached_to: s.photo().map(|photo| photo.to_string()),
     }
 }
 

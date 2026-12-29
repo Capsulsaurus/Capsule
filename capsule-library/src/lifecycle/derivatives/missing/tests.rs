@@ -17,6 +17,7 @@ const LATER: SignedImportOptions = SignedImportOptions {
     move_source: false,
     defer_source_release: false,
     stack: None,
+    attached_to: None,
     enrichment: None,
     cull: capsule_core::sidecar::sidecar_v1::CullFlag::Neutral,
     new_album: None,

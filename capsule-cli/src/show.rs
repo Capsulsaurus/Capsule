@@ -46,7 +46,7 @@ use capsule_core::sidecar::{
     CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
     StackRole,
 };
-use capsule_library::lifecycle::{AssetState, Workspace};
+use capsule_library::lifecycle::{AssetState, AttachedFile, Workspace};
 use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
@@ -181,6 +181,10 @@ pub struct AssetView {
     pub original_here: bool,
     /// Stack placement, when the asset is a stack member: `(stack_id, role)`.
     pub stack: Option<(Uuid, StackRole)>,
+    /// The photo it is attached to, when it is another program's file beside one.
+    pub attached_to: Option<Uuid>,
+    /// The files attached to it, the older versions of each included.
+    pub attached_files: Vec<AttachedFile>,
     /// Whether a display placeholder (LQIP) is stored.
     pub lqip: bool,
     /// The facts of the info page, in its order: what the text of `capsule show` and the
@@ -308,6 +312,8 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> O
             .get()
             .and_then(Option::as_ref)
             .map(|m| (m.stack_id, m.role)),
+        attached_to: ws.photo_of(asset_id),
+        attached_files: ws.attached_files(asset_id),
         lqip: sidecar.lqip.is_some(),
         info,
     })
@@ -525,6 +531,27 @@ impl From<(Uuid, StackRole)> for StackReport {
     }
 }
 
+/// A file attached to a photo as `--json` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttachedFileReport {
+    /// The asset id.
+    pub asset_id: Uuid,
+    /// The name it had when it entered the library.
+    pub original_filename: Option<String>,
+    /// Whether it is the newest version of the files of its name.
+    pub current: bool,
+}
+
+impl From<&AttachedFile> for AttachedFileReport {
+    fn from(file: &AttachedFile) -> Self {
+        Self {
+            asset_id: file.asset_id,
+            original_filename: file.name.clone(),
+            current: file.current,
+        }
+    }
+}
+
 /// What `capsule show --json` prints: every [`AssetView`] field, with an absent value as `null`
 /// rather than left out, and the provenance chain
 /// record by record.
@@ -587,6 +614,11 @@ pub struct ShowReport {
     pub original_here: bool,
     /// The stack placement, when the asset is a stack member.
     pub stack: Option<StackReport>,
+    /// The photo it is attached to, when it is another program's file beside one.
+    pub attached_to: Option<Uuid>,
+    /// The files attached to it by their names, the newest version of each first. Those in the
+    /// trash are left out.
+    pub attached_files: Vec<AttachedFileReport>,
     /// Whether a display placeholder is stored.
     pub lqip: bool,
     /// Whether a newer version of Capsule wrote it, so this one shows it and refuses to edit it.
@@ -635,6 +667,8 @@ impl ShowReport {
             in_trash: view.in_trash,
             original_here: view.original_here,
             stack: view.stack.map(StackReport::from),
+            attached_to: view.attached_to,
+            attached_files: view.attached_files.iter().map(Into::into).collect(),
             lqip: view.lqip,
             newer_version: false,
             history,

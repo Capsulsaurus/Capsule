@@ -9,7 +9,7 @@ use std::sync::Arc;
 use capsule_core::cbor;
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::CryptoError;
-use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::hash::{hash_bytes, hash_reader};
 use capsule_core::crypto::keys::albumstore::AlbumStore;
 use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCore};
 use capsule_core::crypto::keys::{
@@ -19,6 +19,7 @@ use capsule_core::crypto::provenance::{
     Action, NewerVersion, ProvenanceChain, ProvenanceRecord, sealing_manifest,
 };
 use capsule_core::domain::CaptureTime;
+use capsule_core::import::group::may_be_sidecar;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::civil::Date;
@@ -150,10 +151,60 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
 
 /// The extension of an asset's **original** media file in `dir`: the sibling named
 /// `{uuid}.{ext}` that is not one of the sidecar / provenance / receipts / attestations /
-/// metadata-blob artifacts the lifecycle writes beside it.
+/// metadata-blob artifacts the lifecycle writes beside it. Of several, one that is a picture or a
+/// video goes before one that is not, which an editor may have written beside it. Where the asset's
+/// sidecar is known, [`signed_original_extension`] tells them apart.
 pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> {
+    original_extensions(dir, asset_id).into_iter().next()
+}
+
+/// As [`original_extension`], for an asset whose sidecar is known. Another program can write
+/// `{uuid}.xmp` beside an original, or where one was. A file is the original without being read only
+/// when it is the only one and has a name an original is filed under: the extension it was imported
+/// with, or the one its type has on a device that fetched it. Any other must have the signed digest.
+///
+/// Where none has it, a file under such a name is the original, damaged, and is answered so that a
+/// check reports it.
+pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Option<String> {
+    let mut found = original_extensions(dir, &sidecar.uuid);
+    let imported = sidecar.original_filename.as_deref().map(Path::new);
+    let imported = imported
+        .and_then(Path::extension)
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    let fetched = extension_for(&sidecar.content_type);
+    let is_filed = |ext: &String| imported.as_ref() == Some(ext) || ext == fetched;
+    if let [only] = found.as_slice()
+        && is_filed(only)
+    {
+        return Some(only.clone());
+    }
+    found.sort_by_key(|ext| (!is_filed(ext), imported.as_ref() != Some(ext)));
+    let signed = found.iter().find(|ext| {
+        let path = dir.join(format!("{}.{ext}", sidecar.uuid.simple()));
+        let digest = fs::File::open(path).and_then(hash_reader);
+        digest.is_ok_and(|digest| digest == sidecar.hash)
+    });
+    if !found.is_empty() {
+        tracing::warn!(asset_id = %sidecar.uuid, files = found.len(), signed = signed.is_some(), "workspace: files under an asset's name that may not be its original");
+    }
+    signed
+        .or_else(|| found.first().filter(|ext| is_filed(ext)))
+        .cloned()
+}
+
+/// Whether a file with the extension `ext` may be one another program wrote about a photo.
+fn is_foreign(ext: &str) -> bool {
+    may_be_sidecar(Path::new(&format!("original.{ext}")))
+}
+
+/// The extension of every file that may be the original of `asset_id`: pictures and videos first,
+/// then by name, whatever order the directory lists them in.
+fn original_extensions(dir: &Path, asset_id: &Uuid) -> Vec<String> {
     let prefix = format!("{}.", asset_id.simple());
-    let entries = fs::read_dir(dir).ok()?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
     for entry in entries.filter_map(std::result::Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(ext) = name.strip_prefix(&prefix) else {
@@ -168,9 +219,10 @@ pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> 
         {
             continue;
         }
-        return Some(ext.to_string());
+        found.push(ext.to_string());
     }
-    None
+    found.sort_by_cached_key(|ext| (is_foreign(ext), ext.clone()));
+    found
 }
 
 /// The UTC timestamp of the first instant of the `{YYYY}/{YYYY-MM}` bucket `dir` names — a value
@@ -1294,7 +1346,7 @@ impl Workspace {
         // chain, a receipt log, nor the sealed metadata blob. An asset whose original is not on
         // this device is not damaged: it opens as itself, under the extension its original
         // would be placed with.
-        let ext = original_extension(dir, &asset_id).unwrap_or_else(|| {
+        let ext = signed_original_extension(dir, &sidecar).unwrap_or_else(|| {
             tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
             extension_for(&sidecar.content_type).to_owned()
         });

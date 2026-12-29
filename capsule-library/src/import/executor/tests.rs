@@ -951,8 +951,9 @@ fn equal_sidecars_or_empty_files_never_stack_two_photos() {
                 }
             }
             let summary = import_all(&mut ws, src.path());
-            // In one run each photo gets its own. The library already having the bytes is P2.
-            let held = if one_run { 6 } else { 5 };
+            // Each photo gets its own sidecar, whichever run it comes in. An empty JPEG is no
+            // sidecar, and the library already having its bytes is P2.
+            let held = if one_run || shared == "xmp" { 6 } else { 5 };
             assert_eq!(
                 shown_and_held(&ws),
                 (2, held),
@@ -1123,9 +1124,12 @@ fn a_copy_of_a_sidecar_names_the_one_beside_the_same_photo() {
         };
         let photo = of("q/q.jpg").0.unwrap();
         assert!(stack(photo).is_some());
-        assert_eq!(stack(own), stack(photo), "{gone:?}");
+        let beside = [photo, of("q/q.arw").0.unwrap()];
+        assert!(beside.contains(&ws.photo_of(&own).unwrap()), "{gone:?}");
+        assert_eq!(stack(own), None, "a sidecar is in no stack");
         let other = of("p/p.xmp").0.unwrap();
-        assert_eq!(stack(other), None, "the first photo keeps its own");
+        let first = of("p/p.arw").0;
+        assert_eq!(ws.photo_of(&other), first, "the first photo keeps its own");
         assert_eq!(ws.asset_ids().len(), 5);
     }
 }

@@ -492,8 +492,12 @@ where
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
         match held.find(workspace, copies, decision, path) {
-            Held::Library => continue,
+            Held::Library => {
+                held.attach(workspace, candidate, path);
+                continue;
+            }
             Held::Run(asset_id) => {
+                held.attach(workspace, candidate, path);
                 let outcome = ImportOutcome::DuplicateSkipped {
                     existing_uuid: asset_id.to_string(),
                 };
@@ -508,6 +512,7 @@ where
             }
             Held::No => {}
         }
+        let photo = held.photo_of(workspace, candidate, path);
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
 
@@ -515,7 +520,10 @@ where
         //    adapter folded for this member. Resolved through the *same* helper the
         //    bulk executor uses, so the two drive modes cannot drift apart.
         let enrichment = crate::import::executor::member_enrichment(copies, path);
-        let (album_id, new_album) = destinations.of(candidate);
+        let (album_id, new_album) = match photo {
+            Some((_, album_id)) => (album_id, None),
+            None => destinations.of(candidate),
+        };
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, asset_id) {
@@ -536,8 +544,9 @@ where
                 move_source,
                 defer_source_release: true,
                 stack: membership,
+                attached_to: photo.map(|(id, _)| id),
                 enrichment,
-                cull: config.cull,
+                cull: crate::import::executor::cull_of(config, photo.is_some()),
                 new_album,
                 // The original leaves this device once it is uploaded, so there is no later.
                 previews: Previews::Now,
@@ -561,7 +570,10 @@ where
             source: path.clone(),
         });
         copies.imported(decision, path, imported.asset_id);
-        imported_members.push((imported.asset_id.to_string(), *role));
+        held.imported(path, imported.asset_id);
+        if *role != MemberRole::Sidecar {
+            imported_members.push((imported.asset_id.to_string(), *role));
+        }
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.

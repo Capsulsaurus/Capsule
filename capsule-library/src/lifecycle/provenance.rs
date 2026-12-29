@@ -194,8 +194,18 @@ impl Workspace {
 
     /// Write every asset of `next` as one ([`Self::commit_signed_artifacts`]), then hold and
     /// index them. An edit of an asset that a move left behind goes to the entry its photo went
-    /// to in the same write ([`Self::with_heirs`]).
+    /// to in the same write ([`Self::with_heirs`]), and the files attached to a photo follow it into
+    /// and out of the trash ([`Self::with_attached`]).
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
+        let next = self.with_attached(next)?;
+        let next = self.with_heirs(next)?;
+        self.write_states(next)
+    }
+
+    /// [`Self::commit_states`] of what another device signed. That device signed for the attached
+    /// files too, and its records of them come on their own: signed here as well, every device would
+    /// add a delete of its own to each file.
+    pub(super) fn commit_adopted(&mut self, next: Vec<AssetState>) -> Result<()> {
         let next = self.with_heirs(next)?;
         self.write_states(next)
     }

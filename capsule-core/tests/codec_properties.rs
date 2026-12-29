@@ -240,6 +240,7 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             caption,
             rating: LwwLatest::new(),
             stack_membership: Lww::new(),
+            attached_to: Lww::new(),
             regions: Regions::new(),
             cull: Lww::new(),
             hidden: Lww::new(),

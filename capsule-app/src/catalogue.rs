@@ -245,7 +245,9 @@ impl Catalogue {
     #[tracing::instrument(level = "debug", skip_all)]
     #[must_use]
     pub fn read(ws: &Workspace) -> Self {
-        let ids = ws.asset_ids();
+        // A file attached to a photo is not one, except in the trash, which lists every file.
+        let mut ids = ws.asset_ids();
+        ids.retain(|id| ws.photo_of(id).is_none() || ws.is_trashed(id));
         let mut entries: Vec<Entry> = ids.iter().filter_map(|id| entry(ws, id)).collect();
         entries.sort_by(|a, b| {
             b.captured

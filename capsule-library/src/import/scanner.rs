@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
-use capsule_core::import::group::{group_by_stem, is_video};
+use capsule_core::import::group::{attach_sidecars, group_by_stem, is_video, may_be_sidecar};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::special::SpecialDirectoryStatus;
 use capsule_core::metadata::AssetType;
@@ -156,12 +156,13 @@ impl Walked {
             .filter(|p| !paired.contains(p))
             .collect();
 
-        // Group remaining files by stem (RAW+JPEG detection, etc.)
-        let mut stem_candidates = group_by_stem(&remaining);
-
-        // Combine all candidates
+        // Group the remaining photos and videos by stem (RAW+JPEG detection, etc.), and then give
+        // every photo its sidecars, those in a Live Photo pair too.
+        let (sidecars, media): (Vec<PathBuf>, Vec<PathBuf>) =
+            remaining.into_iter().partition(|path| may_be_sidecar(path));
         let mut candidates = live_photo_pairs;
-        candidates.append(&mut stem_candidates);
+        candidates.append(&mut group_by_stem(&media));
+        attach_sidecars(&mut candidates, sidecars);
 
         ScanResult {
             candidates,

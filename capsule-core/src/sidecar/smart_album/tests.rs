@@ -40,6 +40,7 @@ pub(super) fn sidecar() -> SidecarV1 {
         caption: Lww::new(),
         rating: LwwLatest::new(),
         stack_membership: Lww::new(),
+        attached_to: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),

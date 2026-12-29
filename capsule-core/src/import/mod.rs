@@ -13,7 +13,9 @@ pub mod upload;
 pub use default_album::{
     DefaultAlbumContext, DefaultAlbumError, ResolutionRule, ResolvedAlbum, resolve_default_album,
 };
-pub use group::{PRIMARY_EXTS, RAW_EXTS, VIDEO_EXTS, group_by_stem};
+pub use group::{
+    PRIMARY_EXTS, RAW_EXTS, VIDEO_EXTS, attach_sidecars, group_by_stem, may_be_sidecar,
+};
 pub use scan::{ImportCandidate, ScanResult};
 pub use scope::{IMPORT_SCOPE_V1, Scope, SourceKind};
 pub use special::{SpecialDirectoryStatus, SpecialFileStatus, SpecialStatus};

@@ -10,12 +10,12 @@
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
     "capsule-core/src/sidecar/capture_facts.rs": "067e94c27cd78860b450313c0e2ce422ad80924b63c1ff18f6c4b048a969b21e",
-    "capsule-core/src/sidecar/entry.rs": "99fe6c86e94ec8305375a25f0c3a0f48ccdaa5be11049f85612648f2e2a5196a",
+    "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "3a8d7e15ea18f5f3677f38e5d9ec3de640092e2dccb8a3c7f211099e11c4d2f4",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "7c0b48f22ca7b932904b752018908df73c1d80d20aec8b405d2be1b4bc8f045e",
+    "capsule-core/src/sidecar/schema.rs": "c0753665793b33d43739c097fc0bd11acac7fc4ba8552a2c74a86f3611a9ffa3",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "3f2b0e94d4e0bad2404dc060c44140244549a5b9fe124d6ccf9f040345f54972",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -167,6 +167,14 @@
           "type": "Lww<Option<StackMembership>>",
           "presence": "register",
           "doc": "Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first written.",
+          "status": "live"
+        },
+        {
+          "key": "attached_to",
+          "group": "Organization",
+          "type": "Lww<Option<Attachment>>",
+          "presence": "register",
+          "doc": "The photo this file is a sidecar of ([Attached files](/design/organization/#attached-files)). Absent on anything that is not attached.",
           "status": "live"
         },
         {
@@ -408,6 +416,21 @@
           "type": "HeightReference",
           "presence": "required",
           "doc": "The surface `m` is measured from.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "Attachment",
+      "doc": "The photo a file is attached to. The file is kept as it is and is not read.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "asset_id",
+          "type": "UUIDv7",
+          "presence": "required",
+          "doc": "The asset of the photo, in the same album.",
           "status": "live"
         }
       ]

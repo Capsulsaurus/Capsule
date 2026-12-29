@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::domain::{DetectionMethod, MemberRole, StackType};
+use crate::import::group::photo_of_sidecar;
 use crate::metadata::AssetType;
 
 /// One logical "unit" of import — either a standalone file or a set of
@@ -28,6 +29,19 @@ impl ImportCandidate {
             .iter()
             .find(|(_, r)| *r == MemberRole::Primary)
             .map_or(&self.source_paths[0], |(p, _)| p)
+    }
+
+    /// The photo of this candidate that `path`, one of its files, is attached to: the one its name
+    /// names, else the primary. `None` for a file that is not a sidecar, and in a candidate that
+    /// has no photo.
+    pub fn photo_of(&self, path: &Path) -> Option<&PathBuf> {
+        let is_sidecar = |role: &MemberRole| *role == MemberRole::Sidecar;
+        let role = self.members.iter().find(|(p, _)| p == path)?.1;
+        if !is_sidecar(&role) || self.members.iter().all(|(_, role)| is_sidecar(role)) {
+            return None;
+        }
+        let photos = self.members.iter().filter(|(_, role)| !is_sidecar(role));
+        photo_of_sidecar(path, photos.map(|(p, _)| p)).or_else(|| Some(self.primary_path()))
     }
 }
 

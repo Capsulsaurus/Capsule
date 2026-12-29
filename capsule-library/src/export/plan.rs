@@ -1,10 +1,11 @@
 //! Deciding a whole export before a byte is written (rules A1, A3, O1, O2 and Z4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use capsule_core::content_type::{VIDEO_TYPES, extension_for};
 use capsule_core::domain::StackType;
+use capsule_core::import::group::photo_of_sidecar;
 use capsule_core::media::StillFormat;
 use capsule_core::sidecar::{GpsSource, SidecarV1, StackRole};
 use jiff::Timestamp;
@@ -177,6 +178,8 @@ struct Item<'a> {
     copy: SidecarV1,
     /// The files made of it: its extension, and what it is.
     media: (String, Role),
+    /// The files attached to it, the newest version of each.
+    attached: Vec<&'a AssetState>,
 }
 
 /// What the options ask for.
@@ -207,6 +210,20 @@ fn extension(asset: &AssetState) -> String {
     } else {
         known.to_owned()
     }
+}
+
+/// Whether `file` was named after the whole name of `photo` and not after its stem, and what its
+/// name added to that.
+fn attached_name(file: &AssetState, photo: &AssetState) -> (bool, String) {
+    let name = |asset: &AssetState| {
+        let name = asset.sidecar.original_filename.as_deref()?;
+        names::component(name)
+    };
+    let own = name(file).unwrap_or_default();
+    let (before, suffix) = own.rsplit_once('.').unwrap_or((&own, &file.ext));
+    let long = name(photo).is_some_and(|photo| photo.to_lowercase() == before.to_lowercase());
+    let suffix = names::component(suffix).unwrap_or_else(|| file.ext.clone());
+    (long, suffix)
 }
 
 fn stack_of(sidecar: &SidecarV1) -> Option<(Uuid, StackType, StackRole)> {
@@ -248,6 +265,8 @@ impl Workspace {
             mut refused,
             search_remarks,
         } = self.select(&options, places)?;
+        let photos = wanted.iter().map(|asset| asset.asset_id).collect();
+        let mut attached = self.attached_by_photo(&photos);
         let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
         for asset in wanted {
             let stack = stack_of(&asset.sidecar);
@@ -278,7 +297,21 @@ impl Workspace {
                 _ => (extension(asset), Role::Original),
             };
             let (copy, _) = document::strip(&asset.sidecar, &options);
-            items.push(Item { asset, copy, media });
+            // What an editor wrote for the original says nothing of a copy in another format.
+            let attached = match media.1 {
+                Role::Original => attached.remove(&asset.asset_id).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let attached = self.in_versions(attached).into_iter();
+            items.push(Item {
+                asset,
+                copy,
+                media,
+                attached: attached
+                    .filter(|file| file.current)
+                    .filter_map(|file| self.asset(&file.asset_id))
+                    .collect(),
+            });
         }
         let with_embedded_location = items
             .iter()
@@ -354,14 +387,20 @@ impl Workspace {
             }
         };
         let named = matches!(options.selection, Selection::Assets(_));
+        // A file attached to a photo leaves with it, and for itself only when it is named alone.
+        let mut ids = ids;
+        let chosen: BTreeSet<Uuid> = ids.iter().copied().collect();
+        ids.retain(|id| {
+            self.photo_of(id)
+                .is_none_or(|photo| named && !chosen.contains(&photo))
+        });
         let mut found = BTreeMap::new();
         for id in ids {
             let (reason, asset) = match self.asset(&id) {
                 None => (Some(RefusalReason::Unknown), None),
                 Some(_) if self.is_trashed(&id) => (Some(RefusalReason::Trashed), None),
                 Some(asset)
-                    if !options.include_hidden
-                        && asset.sidecar.hidden.get().copied().unwrap_or(false) =>
+                    if !options.include_hidden && self.is_hidden_with_photo(&asset.asset_id) =>
                 {
                     (Some(RefusalReason::Hidden), None)
                 }
@@ -440,10 +479,11 @@ impl Workspace {
             // The next name too when a file of the photo would have the name of another's.
             let entries = loop {
                 let stem = format!("{folder}{}", taken.stem(&folder, &wanted));
-                let entries: Vec<Entry> = group
+                let mut entries: Vec<Entry> = group
                     .iter()
                     .flat_map(|item| self.entries_of(item, &stem, group.len() == 1, options))
                     .collect();
+                self.add_attached(group, &stem, &mut entries);
                 if taken.files(entries.iter().map(|entry| entry.path.as_str())) {
                     break entries;
                 }
@@ -451,6 +491,43 @@ impl Workspace {
             out.push(entries);
         }
         out
+    }
+
+    /// Add the files attached to the photos of `group` to its `entries`, each under a name that says
+    /// which photo it is of ([`photo_of_sidecar`]), so that an import attaches it again.
+    fn add_attached(&self, group: &[Item<'_>], stem: &str, entries: &mut Vec<Entry>) {
+        let media = |item: &Item<'_>| PathBuf::from(format!("{stem}.{}", item.media.0));
+        let photos: Vec<PathBuf> = group.iter().map(media).collect();
+        for (item, photo) in group.iter().zip(&photos) {
+            for file in &item.attached {
+                let (long, suffix) = attached_name(file, item.asset);
+                let by_file = format!("{}.{suffix}", photo.display());
+                let by_stem = format!("{stem}.{suffix}");
+                let is_of = |name: &String| photo_of_sidecar(name.as_ref(), &photos) == Some(photo);
+                let mut names = if long {
+                    vec![by_file, by_stem]
+                } else {
+                    vec![by_stem, by_file]
+                };
+                names.retain(is_of);
+                // Metadata that is written beside the photo may have either name.
+                let numbered = (2..).map(|n| format!("{}.{n}.{suffix}", photo.display()));
+                let path = names.into_iter().chain(numbered).find(|name| {
+                    let folded = name.to_lowercase();
+                    entries
+                        .iter()
+                        .all(|entry| entry.path.to_lowercase() != folded)
+                });
+                let recorded = file.chain.records().first();
+                entries.push(Entry {
+                    path: path.expect("the numbers do not end"),
+                    asset: file.asset_id,
+                    role: Role::Original,
+                    size: recorded.map_or(0, |record| record.manifest.core.plaintext_size),
+                    remote: !self.has_original(&file.asset_id),
+                });
+            }
+        }
     }
 
     fn entries_of(

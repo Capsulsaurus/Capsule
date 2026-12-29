@@ -911,6 +911,7 @@ fn reimporting_a_camera_is_deduplicated_by_content() {
         caption: None,
         latitude: None,
         longitude: None,
+        attached_to: None,
     })
     .unwrap();
 

@@ -949,3 +949,12 @@ fn a_failed_index_write_leaves_the_previous_row_and_tags() {
     );
     assert!(!ws.db().in_transaction());
 }
+
+/// A file whose type an import knows is never one that belongs to the photo beside it.
+#[test]
+fn no_file_of_a_known_type_may_be_a_sidecar() {
+    for (ext, _) in TYPES_BY_EXTENSION {
+        let path = PathBuf::from(format!("clip.{ext}"));
+        assert!(!capsule_core::import::group::may_be_sidecar(&path), "{ext}");
+    }
+}

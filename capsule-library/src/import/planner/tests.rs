@@ -63,6 +63,7 @@ fn test_duplicate_hash_skipped() {
         caption: None,
         latitude: None,
         longitude: None,
+        attached_to: None,
     };
     db.insert_asset(&row).unwrap();
 
@@ -111,6 +112,7 @@ fn total_size_sums_only_imported_candidates() {
         caption: None,
         latitude: None,
         longitude: None,
+        attached_to: None,
     };
     db.insert_asset(&row).unwrap();
 
@@ -261,6 +263,7 @@ fn test_force_reimport_duplicates() {
         caption: None,
         latitude: None,
         longitude: None,
+        attached_to: None,
     };
     db.insert_asset(&row).unwrap();
 

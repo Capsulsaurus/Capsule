@@ -78,6 +78,22 @@ pub struct AssetRow {
     pub latitude: Option<f64>,
     /// Longitude of the same effective location; `None` exactly when `latitude` is.
     pub longitude: Option<f64>,
+    /// Projection of the sidecar `attached_to` LWW register: the asset of the photo this file is a
+    /// sidecar of. While the library has that photo, no default view shows this row.
+    pub attached_to: Option<String>,
+}
+
+/// An asset with the bytes that were looked for, and the photo it is attached to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedHash {
+    pub uuid: String,
+    pub is_deleted: bool,
+    /// The photo's asset, whether or not the library has it.
+    pub attached_to: Option<String>,
+    /// The digest of that photo's original, when the library has it.
+    pub photo_hash: Option<String>,
+    /// The name it was imported under. `None` when that is unknown.
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
