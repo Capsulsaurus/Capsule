@@ -7,6 +7,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::import::exclude::Exclusions;
 use crate::import::scanner::scan_with_records;
+use crate::test_warnings::warnings_of;
 
 const ASSET: &str = "01937b3a-0000-7000-8000-000000000001";
 const STACK: &str = "01937b3a-0000-7000-8000-0000000000aa";
@@ -345,6 +346,30 @@ fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
 
         assert_eq!(read.kept, kept);
         assert_eq!(read.notes, []);
+    }
+}
+
+/// A manifest of a later format is reported as one, whatever its entries hold, and one of this format
+/// with an entry that cannot be read is reported as that.
+#[test]
+fn the_warning_about_a_later_manifest_names_its_format() {
+    let new_role = String::from_utf8(manifest(&[("a.jpg", "a new role")])).unwrap();
+    let later = new_role.replace("capsule-export/v1", "capsule-export/v9");
+    let other_shape = later.replace("\"path\"", "\"name\"");
+    for (manifest, reason) in [
+        (&later, "its format is capsule-export/v9"),
+        (&other_shape, "its format is capsule-export/v9"),
+        (&new_role, "unknown variant `a new role`"),
+    ] {
+        let dir = folder(&[("a.jpg", b"photo"), (MANIFEST, manifest.as_bytes())]);
+
+        let (read, warnings) = warnings_of(|| read(&dir, &[]));
+
+        assert_eq!(read.kept, ["a.jpg"]);
+        let [warning] = &warnings[..] else {
+            panic!("{warnings:?}")
+        };
+        assert!(warning.contains(reason), "{warning}");
     }
 }
 

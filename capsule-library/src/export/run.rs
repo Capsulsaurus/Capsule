@@ -20,7 +20,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use super::archive::{Archive, Digesting, Meta};
-use super::document::{self, Stripped};
+use super::document::{self, MANIFEST_FORMAT, Stripped};
 use super::job::{FinishedPart, Job, Written};
 use super::names::{MANIFEST, SUMS, local_time};
 use super::options::Container;
@@ -343,7 +343,7 @@ fn closing(plan: &Plan, at: usize, entries: &[Written]) -> [(&'static str, Vec<u
         options.remove("include_hidden");
     }
     let manifest = Manifest {
-        format: "capsule-export/v1",
+        format: MANIFEST_FORMAT,
         created: plan.created,
         options,
         part: at + 1,

@@ -12,7 +12,7 @@
 //!
 //! [Metadata — Geolocation]: https://docs/design/metadata/#geolocation
 
-use exif::{Exif, In, Tag, Value};
+use exif::{Tag, Value};
 use geocoordinates::exif::{
     AuxiliaryTagPolicy, CaptureGeo, ExifGps, ExifOptions, ExifRational, NorthReference as GeoNorth,
 };
@@ -20,6 +20,7 @@ use geocoordinates::fix::{AccuracyKind as GeoAccuracyKind, DatumAmbiguity as Geo
 use geocoordinates::{Crs, Error as GeoError, Height, ParseErrorKind};
 use tracing::{debug, info, trace};
 
+use super::raw::Fields;
 use crate::domain::{GpsDatum, storable};
 use crate::sidecar::gps_capture::{
     AccuracyKind, Altitude, Bearing, DatumAmbiguity, GpsAccuracy, GpsCapture, HeightReference,
@@ -45,12 +46,12 @@ pub struct ExifLocation {
 const OPTIONS: ExifOptions = ExifOptions::new().with_invalid_auxiliary(AuxiliaryTagPolicy::Drop);
 
 /// The location `exif`'s GPS IFD records, or `None` when it has none Capsule can store.
-pub(super) fn read_location(exif: &Exif) -> Option<ExifLocation> {
+pub(super) fn read_location(exif: &impl Fields) -> Option<ExifLocation> {
     location_from_tags(&read_tags(exif))
 }
 
 /// The raw GPS IFD tag values, exactly as stored. A tag of an unexpected type reads as absent.
-fn read_tags(exif: &Exif) -> ExifGps {
+fn read_tags(exif: &impl Fields) -> ExifGps {
     let mut gps = ExifGps::default();
     gps.latitude = triple(exif, Tag::GPSLatitude);
     gps.latitude_ref = text(exif, Tag::GPSLatitudeRef);
@@ -193,9 +194,8 @@ const fn datum_ambiguity(ambiguity: GeoAmbiguity) -> DatumAmbiguity {
 }
 
 /// The rationals of a tag, as stored: `RATIONAL` or `SRATIONAL`.
-fn rationals(exif: &Exif, tag: Tag) -> Option<Vec<ExifRational>> {
-    let field = exif.get_field(tag, In::PRIMARY)?;
-    match &field.value {
+fn rationals(exif: &impl Fields, tag: Tag) -> Option<Vec<ExifRational>> {
+    match exif.value(tag)? {
         Value::Rational(values) => Some(
             values
                 .iter()
@@ -216,12 +216,12 @@ fn rationals(exif: &Exif, tag: Tag) -> Option<Vec<ExifRational>> {
 }
 
 /// A one-rational tag.
-fn single(exif: &Exif, tag: Tag) -> Option<ExifRational> {
+fn single(exif: &impl Fields, tag: Tag) -> Option<ExifRational> {
     rationals(exif, tag)?.first().copied()
 }
 
 /// A three-rational tag (degrees/minutes/seconds, hours/minutes/seconds).
-fn triple(exif: &Exif, tag: Tag) -> Option<[ExifRational; 3]> {
+fn triple(exif: &impl Fields, tag: Tag) -> Option<[ExifRational; 3]> {
     let values = rationals(exif, tag)?;
     if let [a, b, c, ..] = values.as_slice() {
         Some([*a, *b, *c])
@@ -232,9 +232,8 @@ fn triple(exif: &Exif, tag: Tag) -> Option<[ExifRational; 3]> {
 }
 
 /// An `ASCII` tag's first string. NUL padding is left for geocoordinates to clean.
-fn text(exif: &Exif, tag: Tag) -> Option<String> {
-    let field = exif.get_field(tag, In::PRIMARY)?;
-    match &field.value {
+fn text(exif: &impl Fields, tag: Tag) -> Option<String> {
+    match exif.value(tag)? {
         Value::Ascii(values) => values
             .first()
             .map(|raw| String::from_utf8_lossy(raw).into_owned()),
@@ -246,9 +245,8 @@ fn text(exif: &Exif, tag: Tag) -> Option<String> {
 }
 
 /// A `BYTE` tag's first value.
-fn byte(exif: &Exif, tag: Tag) -> Option<u8> {
-    let field = exif.get_field(tag, In::PRIMARY)?;
-    match &field.value {
+fn byte(exif: &impl Fields, tag: Tag) -> Option<u8> {
+    match exif.value(tag)? {
         Value::Byte(values) => values.first().copied(),
         other => {
             trace!(%tag, value = ?other, "EXIF GPS tag is not a byte; read as absent");
