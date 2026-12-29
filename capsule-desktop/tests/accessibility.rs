@@ -14,7 +14,7 @@ use capsule_core::sidecar::CullFlag;
 use capsule_desktop::browse::Kind;
 use capsule_desktop::pictures::Unreadable;
 use capsule_i18n::Value;
-use gtk4::gdk::Key;
+use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
 use gtk4::{AccessibleProperty, AccessibleRelation, AccessibleRole, AccessibleState, ffi, glib};
@@ -361,13 +361,13 @@ impl App {
     }
 }
 
-/// The key that is told with the entry `name` of the list of the keys in `widget`.
-fn key_of(widget: &gtk4::Widget, entry: &str) -> Option<String> {
-    let is_it = widget.is::<gtk4::ShortcutsShortcut>() && name(widget) == entry;
-    if is_it {
-        return text(widget, AccessibleProperty::KeyShortcuts);
+/// Every entry of the list of the keys in `widget`, in order: its name, and the key told with it.
+fn entries(widget: &gtk4::Widget) -> Vec<(String, Option<String>)> {
+    if widget.is::<gtk4::ShortcutsShortcut>() {
+        let key = text(widget, AccessibleProperty::KeyShortcuts);
+        return vec![(name(widget), key)];
     }
-    children(widget).find_map(|child| key_of(&child, entry))
+    children(widget).flat_map(|child| entries(&child)).collect()
 }
 
 // ── The surface ──────────────────────────────────────────────────────────────
@@ -586,6 +586,36 @@ fn every_control_of_one_photo_is_told_and_where_the_user_came_to_is_announced() 
 }
 
 #[gtk4::test]
+fn a_stack_that_is_opened_or_closed_on_its_page_is_counted_in_the_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = with_a_stack(scratch.path());
+    let app = App::open(&path);
+    app.wait_for(&app.photos(4));
+    app.grid().emit_by_name::<()>("activate", &[&2u32]);
+    app.wait_until("the page", || app.shown::<gtk4::GridView>().is_empty());
+    let page = app.page();
+    let check = |flag: StepFlag, count: usize| {
+        app.wait_for(&app.strings.position(2, count));
+        let name = app.name_of("app.media.photo", 2, 2, count);
+        let photo = line(AccessibleRole::Img, &name, &app.strings.graded(flag, 0), "");
+        // Its picture may still be on the way, which a progress bar beside it tells.
+        let mut found = controls(page.upcast_ref()).into_iter();
+        let image = format!("{:?} ", AccessibleRole::Img);
+        assert_eq!(found.find(|line| line.starts_with(&image)), Some(photo));
+    };
+    let whole = StepFlag::Stack {
+        state: GroupCullState::Mixed,
+        members: 2,
+    };
+    check(whole, 4);
+    // The cover is the first of the open stack, so the photo is the same one each time.
+    app.key(Key::e);
+    check(StepFlag::Photo(CullFlag::Neutral), 5);
+    app.key(Key::c);
+    check(whole, 4);
+}
+
+#[gtk4::test]
 fn the_question_before_a_sweep_and_the_word_after_it_are_told() {
     let scratch = TempDir::new().unwrap();
     let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
@@ -655,15 +685,36 @@ fn the_list_of_the_keys_names_each_with_its_key() {
     let list = windows.find_map(|window| window.downcast::<gtk4::ShortcutsWindow>().ok());
     let list = list.expect("the list of the keys");
     app.wait_until("the list", || !controls(list.upcast_ref()).is_empty());
-    // All of its controls have a name, or this would not return.
-    let found = controls(list.upcast_ref());
-    for verb in Verb::ALL {
-        let name = app.strings.verb(verb);
-        let entry = plain(AccessibleRole::Label, &name);
-        assert!(found.contains(&entry), "no {name:?} in {found:?}");
-    }
-    let key = gtk4::accelerator_get_label(Key::z, CONTROL);
-    let undo = app.strings.verb(Verb::Undo);
-    assert_eq!(key_of(list.upcast_ref(), &undo).as_deref(), Some(&*key));
+    // All of its controls have a name, or that would not have returned.
+    let bare = ModifierType::empty();
+    let verb = |verb| app.strings.verb(verb);
+    let expected = [
+        (verb(Verb::Next), Key::Right, bare),
+        (verb(Verb::Previous), Key::Left, bare),
+        (verb(Verb::Pick), Key::p, bare),
+        (verb(Verb::Neutral), Key::u, bare),
+        (verb(Verb::Reject), Key::x, bare),
+        (verb(Verb::Stars(1)), Key::_1, bare),
+        (verb(Verb::Stars(2)), Key::_2, bare),
+        (verb(Verb::Stars(3)), Key::_3, bare),
+        (verb(Verb::Stars(4)), Key::_4, bare),
+        (verb(Verb::Stars(5)), Key::_5, bare),
+        (verb(Verb::Stars(0)), Key::_0, bare),
+        (verb(Verb::ExpandStack), Key::e, bare),
+        (verb(Verb::CollapseStack), Key::c, bare),
+        (verb(Verb::Undo), Key::z, CONTROL),
+        (verb(Verb::Sweep), Key::BackSpace, CONTROL),
+        (app.get("app.viewer.player.open"), Key::o, bare),
+        (app.get("app.viewer.zoom_actual"), Key::_1, CONTROL),
+        (app.get("app.viewer.zoom_fit"), Key::_0, CONTROL),
+        (app.get("app.viewer.zoom_in"), Key::plus, bare),
+        (app.get("app.viewer.zoom_out"), Key::minus, bare),
+        (app.get("app.culling.shortcuts"), Key::question, CONTROL),
+    ];
+    let expected = expected.map(|(name, key, held)| {
+        let key = gtk4::accelerator_get_label(key, held);
+        (name, Some(key.to_string()))
+    });
+    assert_eq!(entries(list.upcast_ref()), expected);
     list.close();
 }

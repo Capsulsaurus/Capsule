@@ -1345,10 +1345,12 @@ impl Gallery {
             Zoom::Pixels(_) => Size::Actual,
         });
         let is_moved = viewer.wanted.replace(Some(wanted)).map(|key| key.photo) != Some(photo.id);
+        // The name counts the places, and a stack that is opened or closed changes how many there are
+        // while the photo stays.
+        let day = photo.day.and_then(|day| text_of(day, "%x"));
+        let said = self.strings.cell(&photo, day.as_deref(), at, count);
+        viewer.stand_for(&said);
         if is_moved {
-            let day = photo.day.and_then(|day| text_of(day, "%x"));
-            let said = self.strings.cell(&photo, day.as_deref(), at, count);
-            viewer.stand_for(&said);
             viewer.announce(&self.strings.announcement(&self.graded(), &said));
         }
         self.tell_position();
