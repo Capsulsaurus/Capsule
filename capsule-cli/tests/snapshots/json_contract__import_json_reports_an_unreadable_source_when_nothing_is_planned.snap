@@ -16,6 +16,7 @@ status: 8
   "formats_deferred": 0,
   "imported": 0,
   "links_not_followed": 0,
+  "not_reached": 0,
   "outcomes": [
     {
       "asset_id": null,
@@ -33,6 +34,7 @@ status: 8
   "previews_to_make": 0,
   "schema": 1,
   "sidecars_without_pair": 0,
+  "stopped": null,
   "text_not_taken": 0,
   "xmp_not_read": 0
 }

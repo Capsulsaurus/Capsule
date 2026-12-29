@@ -19,8 +19,11 @@ use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
+use capsule_core::import::scan::SourceRoot;
+
 use super::{file_name_lower, split_trailing_dup};
 use crate::import::archive::SourceFile;
+use crate::import::roots::{SourceGone, unless_gone};
 
 /// How much of two files of one name and one length is compared. Two photos differ in it.
 const COMPARED_BYTES: u64 = 1024 * 1024;
@@ -157,26 +160,31 @@ pub(super) enum Holds<'a> {
 
 impl Holds<'_> {
     /// Whether the two may be one file of one export.
-    fn agrees(self, other: Self) -> bool {
+    fn agrees(self, other: Self, sources: &[SourceRoot]) -> Result<bool, SourceGone> {
         match (self, other) {
-            (Self::File(a), Self::File(b)) => same_content(a, b),
-            (Self::Title(a), Self::Title(b)) => a == b,
-            _ => false,
+            (Self::File(a), Self::File(b)) => same_content(a, b, sources),
+            (Self::Title(a), Self::Title(b)) => Ok(a == b),
+            _ => Ok(false),
         }
     }
 }
 
 /// Whether two files are copies: of one length, and alike in their first [`COMPARED_BYTES`]. One
 /// that cannot be read is no copy.
-pub(super) fn same_content(a: &Path, b: &Path) -> bool {
-    let start = |path: &Path| {
+///
+/// # Errors
+///
+/// [`SourceGone`], when one cannot be read and the one of `sources` it is in is no longer there.
+pub(super) fn same_content(a: &Path, b: &Path, sources: &[SourceRoot]) -> Result<bool, SourceGone> {
+    let read = |path: &Path| {
         let file = SourceFile::open(path)?;
         let length = file.len()?;
         let mut bytes = Vec::new();
         file.take(COMPARED_BYTES).read_to_end(&mut bytes)?;
         std::io::Result::Ok((length, bytes))
     };
-    matches!((start(a), start(b)), (Ok(a), Ok(b)) if a == b)
+    let start = |path: &Path| unless_gone(sources, path, read(path));
+    Ok(matches!((start(a)?, start(b)?), (Ok(a), Ok(b)) if a == b))
 }
 
 /// One named file of a folder, as [`Layout::group`] is told of it.
@@ -259,8 +267,12 @@ impl Layout {
         self.roots[self.root(folder)].mark != Mark::Nothing
     }
 
-    /// Find the roots that are parts of one export, given every file.
-    pub(super) fn group(&mut self, files: &[Held<'_>]) {
+    /// Find the roots that are parts of one export, given every file and the `sources` they are in.
+    pub(super) fn group(
+        &mut self,
+        files: &[Held<'_>],
+        sources: &[SourceRoot],
+    ) -> Result<(), SourceGone> {
         // Unpacked beside each other: `Takeout`, `Takeout 2`.
         let mut beside: BTreeMap<&Path, Vec<usize>> = BTreeMap::new();
         // Named for one export.
@@ -276,7 +288,7 @@ impl Layout {
         let only_export = (named.len() == 1).then(|| named.values().flatten().copied().collect());
         let steps: Vec<Vec<usize>> = beside.into_values().chain(named.into_values()).collect();
         for roots in steps {
-            self.join(&roots, files);
+            self.join(&roots, files, sources)?;
         }
         // Renamed parts say nothing of themselves. With one export among the names they can only
         // be of that one, and between several only a name tells.
@@ -288,17 +300,23 @@ impl Layout {
             .collect();
         let with_export: Vec<usize> = only_export.unwrap_or_default();
         let all: Vec<usize> = unnamed.iter().chain(&with_export).copied().collect();
-        if !self.join(&all, files) {
-            self.join(&unnamed, files);
+        if !self.join(&all, files, sources)? {
+            self.join(&unnamed, files, sources)?;
         }
+        Ok(())
     }
 
     /// Make one group of the groups `roots` are in, unless two of their files show that they are
     /// of different exports. Says whether they are one now.
-    fn join(&mut self, roots: &[usize], files: &[Held<'_>]) -> bool {
+    fn join(
+        &mut self,
+        roots: &[usize],
+        files: &[Held<'_>],
+        sources: &[SourceRoot],
+    ) -> Result<bool, SourceGone> {
         let groups: BTreeSet<usize> = roots.iter().map(|root| self.group[*root]).collect();
         if groups.len() < 2 {
-            return true;
+            return Ok(true);
         }
         let mut seen: BTreeMap<(&Path, &str), (usize, Holds<'_>)> = BTreeMap::new();
         for (folder, name, holds) in files {
@@ -307,13 +325,13 @@ impl Layout {
                 continue;
             }
             let (group, first) = *seen.entry((of.path, name)).or_insert((of.group, *holds));
-            if group != of.group && !first.agrees(*holds) {
+            if group != of.group && !first.agrees(*holds, sources)? {
                 tracing::info!(
                     folder = %of.path.display(),
                     roots = ?groups.iter().map(|at| &self.roots[*at].path).collect::<Vec<_>>(),
                     "takeout import: these are different exports, and share no records"
                 );
-                return false;
+                return Ok(false);
             }
         }
         let first = *groups.first().expect("there are two");
@@ -326,6 +344,6 @@ impl Layout {
             roots = ?groups.iter().map(|at| &self.roots[*at].path).collect::<Vec<_>>(),
             "takeout import: these are parts of one export"
         );
-        true
+        Ok(true)
     }
 }

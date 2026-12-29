@@ -13,7 +13,9 @@ use capsule_cli::restore::{RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope};
 use capsule_cli::session::SessionStore;
 use capsule_core::domain::ImportMode;
 use capsule_e2e::{Device, Server};
-use capsule_library::import::{ImportConfig, SourceMetadataIndex, plan, scan_paths};
+use capsule_library::import::{
+    CancellationToken, ImportConfig, SourceMetadataIndex, plan, scan_paths,
+};
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::net::ConnectionClass;
 
@@ -43,6 +45,7 @@ async fn stream(
         config: &config,
         source: &SourceMetadataIndex::empty(),
         options: PushOptions::default(),
+        cancel: &CancellationToken::new(),
     };
     stream_import(remote, store, workspace, run, |_| {}).await
 }

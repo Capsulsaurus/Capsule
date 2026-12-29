@@ -24,7 +24,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
     let candidates: Vec<_> = files.iter().map(|(path, _)| candidate(path)).collect();
     let scan = ScanResult {
         candidates: candidates.clone(),
-        notes: Vec::new(),
+        ..ScanResult::default()
     };
     let sources = ["/s".into(), "/t".into()];
     let folders = FolderAlbums::new(&scan, &sources, &[(HELD, "a".to_owned())]).unwrap();
@@ -38,6 +38,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
         seen: HashMap::new(),
         streaming_recommended: None,
         album: None,
+        roots: Vec::new(),
     };
     let loose = AlbumRef {
         id: Some(LOOSE),

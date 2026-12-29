@@ -703,6 +703,7 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
     SourceMetadataIndex::from_extracted(&ExtractedImport {
         notes: Vec::new(),
         staged_copies: false,
+        roots: Vec::new(),
         entries: vec![entry],
     })
 }
@@ -914,6 +915,97 @@ fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
             assert_eq!(*copy, (&StreamedState::CopySkipped, Some(ids[0])));
         }
     }
+}
+
+/// Pipeline S11 in this drive mode, and a file that changed since the plan.
+#[test]
+fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
+    use crate::import::steady::faults::{Op, fail};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 3);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let in_order: Vec<_> = planned
+        .actions
+        .iter()
+        .map(|(candidate, _)| candidate.primary_path())
+        .collect();
+    fs::write(in_order[0], b"edited").unwrap();
+    fail(in_order[1], Op::Open, 100);
+    fail(src.path(), Op::Stat, 4);
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+    assert!(
+        matches!(&report.outcomes[0].state, StreamedState::ImportFailed(why) if why.contains("changed")),
+        "{:?}",
+        report.outcomes[0]
+    );
+    let gone = SourceGone(src.path().to_path_buf());
+    assert_eq!(report.halted, Some(StreamHalt::SourceGone(gone)));
+    assert_eq!(report.outcomes.len(), 2, "the last file is not come to");
+    assert!(ws.asset_ids().is_empty());
+}
+
+/// Pipeline E11 in this drive mode: a run that is cancelled during a file finishes that file, comes
+/// to no other, and the next run goes on.
+#[test]
+fn a_streamed_run_that_is_cancelled_finishes_the_file_in_hand() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 3);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let cancel = CancellationToken::new();
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &cancel,
+        },
+        |event| {
+            if matches!(event, StreamingEvent::Imported { .. }) {
+                cancel.cancel();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(report.halted, Some(StreamHalt::Cancelled));
+    let states: Vec<_> = report.outcomes.iter().map(|o| &o.state).collect();
+    assert_eq!(states, [&StreamedState::Released]);
+    assert_eq!(ws.asset_ids().len(), 1);
+
+    let rest = stream_with(&SourceMetadataIndex::empty(), src.path(), &mut ws);
+    assert_eq!(rest.halted, None);
+    assert_eq!(ws.asset_ids().len(), 3);
 }
 
 /// The record does not depend on the drive mode: imported, a second copy, and a paused run.

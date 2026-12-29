@@ -11,7 +11,7 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_library::import::{
-    ImportActionPlan, ImportExecutionSummary, ImportOutcome, PlanCounts,
+    ImportActionPlan, ImportExecutionSummary, ImportOutcome, ImportStop, PlanCounts,
 };
 use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
@@ -90,6 +90,30 @@ pub struct FileImportOutcome {
     pub error: Option<String>,
 }
 
+/// Why a run ended before the last file of its plan. The same command goes on from there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StoppedEarly {
+    /// Ctrl-C.
+    Cancelled,
+    /// The source was no longer there: a share that was unmounted, or a disk that was pulled.
+    SourceGone {
+        /// The source.
+        path: String,
+    },
+}
+
+impl From<&ImportStop> for StoppedEarly {
+    fn from(stop: &ImportStop) -> Self {
+        match stop {
+            ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::SourceGone(gone) => Self::SourceGone {
+                path: gone.0.display().to_string(),
+            },
+        }
+    }
+}
+
 /// The outcome of a `capsule import` run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
@@ -129,6 +153,10 @@ pub struct ImportReport {
     pub xmp_not_read: usize,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
+    /// Why the run stopped before the last file, if it did.
+    pub stopped: Option<StoppedEarly>,
+    /// Files a run that stopped did not come to. They are not in `outcomes`.
+    pub not_reached: usize,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -170,8 +198,32 @@ impl ImportReport {
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
             folder_albums: None,
+            stopped: summary.stopped.as_ref().map(StoppedEarly::from),
+            not_reached: summary.not_reached,
             outcomes,
         }
+    }
+
+    /// What the run left undone, as a sentence. `None` when every file was imported or held.
+    #[must_use]
+    pub fn left_undone(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.errors > 0 {
+            parts.push(format!("{} file(s) could not be imported.", self.errors));
+        }
+        let to_go = self.not_reached;
+        match &self.stopped {
+            None => {}
+            Some(StoppedEarly::Cancelled) => parts.push(format!(
+                "The import was stopped with {to_go} file(s) to go; run the same command again to \
+                 go on."
+            )),
+            Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
+                "The source {path} is no longer there, so the import stopped with {to_go} file(s) \
+                 to go. Connect it and run the same command again to go on."
+            )),
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     /// What became of each file that is imported or a duplicate, for [`FolderReport`].
@@ -202,6 +254,10 @@ pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
 /// Why nothing behind a link was imported.
 pub(crate) const LINK_NOT_FOLLOWED: &str =
     "a link to a folder, which is not followed; name the folder itself to import it";
+
+/// Why a file that was edited during the run was not imported.
+pub(crate) const CHANGED_SINCE_PLAN: &str =
+    "it changed after the import looked at it; import it again once nothing writes to it";
 
 /// What was set aside on purpose, as the sentences a person reads.
 pub(crate) fn set_aside(excluded: usize, links: usize) -> impl Iterator<Item = String> {
@@ -253,9 +309,9 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.status = FileImportStatus::Failed;
             line.error = Some(reason.clone());
         }
-        ImportOutcome::CorruptTransfer => {
+        ImportOutcome::ChangedSincePlan => {
             line.status = FileImportStatus::Failed;
-            line.error = Some("the bytes changed while they were read".to_owned());
+            line.error = Some(CHANGED_SINCE_PLAN.to_owned());
         }
         ImportOutcome::PartialStackImported { skipped, .. } => {
             line.error = Some(format!("part of a stack; skipped {}", skipped.join(", ")));
@@ -293,7 +349,10 @@ pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
                 .flat_map(|(candidate, decision)| decision.settled_outcomes(candidate)),
         )
         .collect();
-    ImportExecutionSummary { outcomes }
+    ImportExecutionSummary {
+        outcomes,
+        ..ImportExecutionSummary::default()
+    }
 }
 
 /// The closing line of a human-readable run: what was imported, and every reason an imported
@@ -305,6 +364,19 @@ pub fn summary_line(report: &ImportReport) -> String {
         "Done: {} imported, {} duplicate(s), {} error(s).",
         report.imported, report.duplicates, report.errors
     )];
+    match &report.stopped {
+        None => {}
+        Some(StoppedEarly::Cancelled) => {
+            parts.push(format!(
+                "Stopped with {} file(s) to go.",
+                report.not_reached
+            ));
+        }
+        Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} is no longer there.",
+            report.not_reached
+        )),
+    }
     if report.sidecars_without_pair > 0 {
         parts.push(format!(
             "{} metadata sidecar(s) with no file to pair.",

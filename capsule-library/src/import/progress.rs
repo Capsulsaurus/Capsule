@@ -4,6 +4,7 @@ use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
 use uuid::Uuid;
 
+use crate::import::roots::SourceGone;
 use crate::lifecycle::DerivativeStatus;
 
 /// Outcome for a single imported file.
@@ -38,7 +39,9 @@ pub enum ImportOutcome {
         of: PathBuf,
     },
     CorruptUnreadable(String),
-    CorruptTransfer,
+    /// The file does not have the bytes it had when the run was planned, so it was not imported. The
+    /// next run plans it as it is then.
+    ChangedSincePlan,
     PermissionDenied(String),
     PartialStackImported {
         imported: Vec<String>,
@@ -68,6 +71,9 @@ impl From<&ScanNote> for ImportOutcome {
             ScanNote::CopyOf(of) => Self::CopySkipped { of: of.clone() },
             ScanNote::Excluded => Self::Excluded,
             ScanNote::LinkedFolder => Self::LinkNotFollowed,
+            ScanNote::UnreadableFolder(reason) => Self::CorruptUnreadable(format!(
+                "the folder could not be read to its end, so files in it may be missing: {reason}"
+            )),
         }
     }
 }
@@ -100,10 +106,24 @@ pub enum ImportProgressEvent {
     },
 }
 
-/// Summary of a completed import run.
-#[derive(Debug, Default)]
+/// Why a run ended before it came to the end of its plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportStop {
+    /// The caller's cancel token fired. The file in hand was finished.
+    Cancelled,
+    /// The source is no longer there.
+    SourceGone(SourceGone),
+}
+
+/// Summary of an import run.
+#[derive(Debug, Clone, Default)]
 pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
+    /// Why the run stopped early. `None` when it went through its whole plan.
+    pub stopped: Option<ImportStop>,
+    /// How many files of the plan a run that stopped did not come to. They have no outcome, and the
+    /// next run of the same import takes them.
+    pub not_reached: usize,
 }
 
 impl ImportExecutionSummary {
@@ -257,7 +277,7 @@ impl ImportExecutionSummary {
                 matches!(
                     o,
                     ImportOutcome::CorruptUnreadable(_)
-                        | ImportOutcome::CorruptTransfer
+                        | ImportOutcome::ChangedSincePlan
                         | ImportOutcome::PermissionDenied(_)
                 )
             })

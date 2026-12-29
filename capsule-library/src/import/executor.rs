@@ -36,8 +36,12 @@ use crate::import::importers::ExtractedMetadata;
 use crate::import::planner::{
     Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo,
 };
-use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
+use crate::import::progress::{
+    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop,
+};
 use crate::import::record::{RunRecorder, RunState};
+use crate::import::roots::gone;
+use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Limits, Results, ahead};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
@@ -197,6 +201,7 @@ pub(crate) fn execute_batched(
         "import destination resolved"
     );
     let mut destinations = Destinations::new(resolved.album_id, config.folders.as_ref());
+    ensure_space(plan, workspace.root())?;
 
     let total = plan.actions.len() as u64;
     let total_files: u64 = plan
@@ -213,7 +218,7 @@ pub(crate) fn execute_batched(
 
     let mut record = RunRecorder::start(workspace.root(), config.import_mode)
         .map_err(|e| format!("cannot start the record of this import: {e}"))?;
-    let mut completed = true;
+    let mut stopped: Option<ImportStop> = None;
     let mut summary = ImportExecutionSummary::default();
     for (path, note) in &plan.notes {
         let outcome = ImportOutcome::from(note);
@@ -246,13 +251,13 @@ pub(crate) fn execute_batched(
         };
         // The next candidate. A batch ends early when the interlude has something to do.
         let mut next = 0;
-        while next < plan.actions.len() {
+        while next < plan.actions.len() && stopped.is_none() {
             if interlude.waiting() {
                 tracing::debug!(next, "import: the workspace is lent out between candidates");
                 interlude.serve(workspace);
             }
             if cancel.is_cancelled() {
-                completed = false;
+                stopped = Some(ImportStop::Cancelled);
                 break;
             }
             let first = next;
@@ -262,14 +267,15 @@ pub(crate) fn execute_batched(
                 candidates = batch.len(),
                 "import: catalog batch starting"
             );
-            let cancelled = in_catalog_batch(workspace, |workspace| {
+            in_catalog_batch(workspace, |workspace| {
                 for (offset, (candidate, decision)) in batch.iter().enumerate() {
                     if cancel.is_cancelled() {
-                        return Ok(true);
+                        stopped = Some(ImportStop::Cancelled);
+                        return Ok(());
                     }
                     let i = first + offset;
                     if offset > 0 && interlude.waiting() {
-                        return Ok(false);
+                        return Ok(());
                     }
 
                     let primary_path = candidate.primary_path().clone();
@@ -291,6 +297,7 @@ pub(crate) fn execute_batched(
                             copies: &mut copies,
                             record: &mut record,
                             sources: &mut sources,
+                            stopped: &mut stopped,
                         };
                         let outcomes =
                             execute_candidate(candidate, decision, workspace, run, settled)?;
@@ -312,30 +319,34 @@ pub(crate) fn execute_batched(
                     });
                     summary.outcomes.extend(outcomes);
                     next = i + 1;
+                    if stopped.is_some() {
+                        return Ok(());
+                    }
                 }
-                Ok(false)
+                Ok(())
             })?;
-            if cancelled {
-                completed = false;
-                break;
-            }
         }
         Ok(())
     })?;
 
-    record.end(if completed {
+    record.end(if stopped.is_none() {
         RunState::Completed
     } else {
         RunState::Stopped
     });
     crate::import::archive::forget();
+    if stopped.is_some() {
+        let files: usize = plan.actions.iter().map(|(c, _)| c.source_paths.len()).sum();
+        summary.not_reached = (files + plan.notes.len()).saturating_sub(summary.outcomes.len());
+        summary.stopped = stopped;
+    }
     on_event(ImportProgressEvent::ImportCompleted {
-        summary: ImportExecutionSummary {
-            outcomes: summary.outcomes.clone(),
-        },
+        summary: summary.clone(),
     });
 
     tracing::info!(
+        stopped = ?summary.stopped,
+        not_reached = summary.not_reached,
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
@@ -350,6 +361,36 @@ pub(crate) fn execute_batched(
         "import: execution complete"
     );
     Ok(summary)
+}
+
+/// The library's volume does not have room for the files an import would bring in. Nothing was
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the import needs {needed} bytes and the library's volume has {available} free; free at least \
+     {} more, or import a part of the source", .needed - .available
+)]
+pub struct NotEnoughSpace {
+    /// The size of the files to import. Their thumbnails and records come on top.
+    pub needed: u64,
+    /// What this user can still write to the volume.
+    pub available: u64,
+}
+
+/// Refuse a plan whose files do not fit beside what is on the volume of `root`, before the first is
+/// read, instead of on the file that fills it.
+fn ensure_space(plan: &ImportActionPlan, root: &Path) -> Result<(), ExecError> {
+    let needed = plan.counts.total_size;
+    if needed == 0 {
+        return Ok(());
+    }
+    let available = available_bytes(root)?;
+    tracing::debug!(needed, available, "import: free space looked at");
+    if needed > available {
+        tracing::error!(needed, available, "import: refused, the files do not fit");
+        return Err(NotEnoughSpace { needed, available }.into());
+    }
+    Ok(())
 }
 
 // ── Catalog batching ─────────────────────────────────────────────────────────
@@ -514,6 +555,8 @@ struct Run<'r, 'p, 's> {
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
     sources: &'r mut Sources<'p, 's>,
+    /// Set when the run cannot go on after this candidate.
+    stopped: &'r mut Option<ImportStop>,
 }
 
 /// The files of a run that are read ahead of their turn.
@@ -560,6 +603,7 @@ fn execute_candidate(
         copies,
         record,
         sources,
+        stopped,
     } = run;
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
@@ -609,6 +653,7 @@ fn execute_candidate(
             cull: cull_of(config, photo.is_some()),
             new_album,
             previews: Previews::Later,
+            planned_hash: plan.seen(path).hash,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -645,6 +690,13 @@ fn execute_candidate(
             Err(e) => {
                 record.failed(asset_id, e.to_string());
                 outcomes.push((path.clone(), import_error_outcome(&e)));
+                // A file that changed was read, so its source is there.
+                if !matches!(e, LifecycleError::SourceChanged(_))
+                    && let Some(gone) = gone(&plan.roots, path)
+                {
+                    *stopped = Some(ImportStop::SourceGone(gone));
+                    break;
+                }
             }
         }
     }
@@ -1088,6 +1140,9 @@ pub(crate) fn unrecorded(error: &std::io::Error) -> String {
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the
 /// rest — including the "should never happen" self-verify failures — report as unreadable.
 fn import_error_outcome(e: &LifecycleError) -> ImportOutcome {
+    if matches!(e, LifecycleError::SourceChanged(_)) {
+        return ImportOutcome::ChangedSincePlan;
+    }
     let msg = e.to_string();
     if msg.contains("permission") {
         ImportOutcome::PermissionDenied(msg)

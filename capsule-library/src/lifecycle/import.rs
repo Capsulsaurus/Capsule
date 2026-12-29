@@ -51,7 +51,9 @@ use super::{
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
-use crate::exif::{ExifExtract, LeftOut, ResolvedCapture, extract_exif, resolve_timezone};
+use crate::exif::{
+    ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, resolve_timezone,
+};
 use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::paths::provisional_dir;
@@ -123,6 +125,14 @@ pub(super) fn inject_write_fault(point: WriteFault) -> Result<()> {
     Ok(())
 }
 
+/// Whether `error` stands for the death of the process, after which nothing can be undone.
+#[cfg(test)]
+fn is_crash(error: &LifecycleError) -> bool {
+    error
+        .to_string()
+        .contains(&format!("{:?}", WriteFault::Crash))
+}
+
 /// A file written to `{target}.tmp`, waiting to be renamed over `target`.
 #[must_use = "a staged file lands only when committed"]
 pub(super) struct Staged {
@@ -160,7 +170,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Rename every staged file into place, in order.
-fn rename_all(staged: Vec<Staged>) -> Result<()> {
+fn rename_all(staged: impl IntoIterator<Item = Staged>) -> Result<()> {
     for file in staged {
         #[cfg(test)]
         {
@@ -214,7 +224,11 @@ pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
 /// they hold. So the scan is bounded by the file's size, the same bound the decoder is held to,
 /// and every container is treated alike. Nothing real is lost: no camera still is that large, and
 /// the reader parses no video container, which is what files that large are.
-pub(crate) fn scan_exif(src: &Path, size: u64) -> ExifExtract {
+///
+/// # Errors
+///
+/// The file could not be read.
+pub(crate) fn scan_exif(src: &Path, size: u64) -> io::Result<ExifExtract> {
     if size > MAX_HELD_STILL_BYTES {
         tracing::debug!(
             path = %src.display(),
@@ -222,9 +236,9 @@ pub(crate) fn scan_exif(src: &Path, size: u64) -> ExifExtract {
             limit = MAX_HELD_STILL_BYTES,
             "import: file too large to scan for EXIF; capture time and GPS fall back"
         );
-        return ExifExtract::default();
+        return Ok(ExifExtract::default());
     }
-    extract_exif(src).unwrap_or_default()
+    extract_exif(src)
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
@@ -473,7 +487,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     };
     Ok(FileOutlook {
         bytes,
-        dated: resolve_timezone(&scan_exif(src, bytes)).is_some(),
+        dated: resolve_timezone(&scan_exif(src, bytes)?).is_some(),
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
     })
 }
@@ -705,7 +719,11 @@ impl ReadSource {
 
         // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
         // degrade cleanly (capture → now; dimensions/GPS → absent).
-        let exif = scan_exif(src, size);
+        // Those of a held file come from the bytes that are signed.
+        let exif = match &held {
+            Some(bytes) => extract_exif_from_bytes(bytes),
+            None => scan_exif(src, size)?,
+        };
         // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
         // derivatives.
         let decoded = decode_still(&StillSource {
@@ -800,31 +818,45 @@ impl Workspace {
         Ok((StagedOriginal(Some(Staged { tmp, target })), file))
     }
 
-    /// Rename `asset`'s staged original into place, then write its signed artifacts, whose
-    /// directory fsync makes the rename durable with theirs. `None` is an original already there.
+    /// Write the signed artifacts of `asset` and rename its staged original into place among them:
+    /// after the sidecar and before the chain, so that a crash at any point leaves no original
+    /// without a sidecar that names it. One fsync of the directory makes all of it durable. `None`
+    /// is an original already there.
     ///
-    /// When the artifacts fail before the chain is on disk, nothing anchors the original, so it
-    /// is removed again: a failed restore or adoption leaves no plaintext behind.
+    /// When the write fails before the chain is on disk, nothing anchors the other files, so those
+    /// that were not there before are removed again: a failed import, restore or adoption leaves
+    /// nothing behind.
     pub(super) fn write_staged_asset(
         &self,
         asset: &AssetState,
         original: Option<StagedOriginal>,
     ) -> Result<()> {
-        if let Some(original) = original {
-            original.commit()?;
+        let chain = self.provenance_path(asset);
+        let signed = [self.sidecar_path(asset), self.metadata_blob_path(asset)];
+        let staged = signed.iter().chain([&chain]).map(|path| tmp_path(path));
+        let mut added: Vec<PathBuf> = staged.collect();
+        added.extend(signed.into_iter().filter(|path| !path.exists()));
+        let media = self.media_path(asset);
+        if original.is_none() || !media.exists() {
+            added.push(media);
         }
-        self.write_signed_artifacts(asset).inspect_err(|error| {
-            if self.provenance_path(asset).exists() {
-                return;
-            }
-            let removed = fs::remove_file(self.media_path(asset));
-            tracing::warn!(
-                asset_id = %asset.asset_id,
-                %error,
-                removed = removed.is_ok(),
-                "the asset's signed artifacts were not written; its original is removed"
-            );
-        })
+        self.commit_with_original(&[asset], original)
+            .inspect_err(|error| {
+                #[cfg(test)]
+                if is_crash(error) {
+                    return;
+                }
+                if chain.exists() {
+                    return;
+                }
+                added.retain(|path| fs::remove_file(path).is_err() && path.exists());
+                tracing::warn!(
+                    asset_id = %asset.asset_id,
+                    %error,
+                    left = ?added,
+                    "the asset was not written; what there was of it is removed"
+                );
+            })
     }
 
     /// Place the plaintext original at `src` as `asset`'s library original, durably, and only if
@@ -911,6 +943,16 @@ impl Workspace {
     /// [`LifecycleError::NewerVersion`], with nothing written, when a newer version wrote the files
     /// of any of `assets`: every signed file of an asset is written here, so no caller replaces one.
     pub(super) fn commit_signed_artifacts(&self, assets: &[&AssetState]) -> Result<()> {
+        self.commit_with_original(assets, None)
+    }
+
+    /// [`commit_signed_artifacts`](Self::commit_signed_artifacts), with the staged `original` of the
+    /// last asset renamed right before its chain.
+    fn commit_with_original(
+        &self,
+        assets: &[&AssetState],
+        original: Option<StagedOriginal>,
+    ) -> Result<()> {
         for asset in assets {
             self.ensure_replaceable(&asset.asset_id)?;
         }
@@ -949,11 +991,15 @@ impl Workspace {
             None
         };
 
-        let renamed = rename_all(staged).and_then(|()| {
-            // One fsync of each directory makes its renames durable, and with them an original
-            // `write_asset_files` wrote into the same directory.
-            dirs.iter().try_for_each(|dir| sync_dir_entries(dir))
-        });
+        let last = staged.pop();
+        let renamed = rename_all(staged)
+            .and_then(|()| original.map_or(Ok(()), StagedOriginal::commit))
+            .and_then(|()| rename_all(last))
+            .and_then(|()| {
+                // One fsync of each directory makes its renames durable, and with them that of the
+                // original in the same directory.
+                dirs.iter().try_for_each(|dir| sync_dir_entries(dir))
+            });
         if let Err(error) = renamed {
             #[cfg(test)]
             if error.to_string().contains("Crash") {
@@ -1606,6 +1652,12 @@ impl Workspace {
                 capsule_core::crypto::CryptoError::SealedBad,
             ));
         }
+        if let Some(planned) = opts.planned_hash
+            && planned != plaintext_hash
+        {
+            tracing::warn!(%asset_id, "import: the file is not the one that was planned; refusing");
+            return Err(LifecycleError::SourceChanged(src.to_path_buf()));
+        }
         let enc = sealed.encryption;
         if let Some(copy) = copy {
             // Fsynced before the rename can publish it: the library copy is what a Move source
@@ -1801,10 +1853,7 @@ impl Workspace {
             }
             tracing::info!(%album_id, "import: an album made for a folder");
         }
-        // The library copy lands first, then the signed artifacts, whose directory fsync makes
-        // the copy's rename durable with theirs.
-        staged.commit()?;
-        self.write_signed_artifacts(&asset)?;
+        self.write_staged_asset(&asset, Some(staged))?;
         // After the asset's own files, and deliberately: a derivative is regenerable, so a
         // failure to write one must never fail an import whose signed original is already
         // durable. `persist_derivatives` logs and continues rather than returning.

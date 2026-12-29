@@ -355,7 +355,7 @@ impl RunRecorder {
                 reason = Some(why.clone());
                 RecordedOutcome::Failed
             }
-            ImportOutcome::CorruptTransfer
+            ImportOutcome::ChangedSincePlan
             | ImportOutcome::PartialStackImported { .. }
             | ImportOutcome::LivePhotoWithoutPair => RecordedOutcome::Failed,
             ImportOutcome::Imported { asset_id: id, .. } => {
