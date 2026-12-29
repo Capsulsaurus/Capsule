@@ -64,7 +64,7 @@ The server's order is [](/design/transfer/upload/#finalization-and-integrity): n
 
 S1. On opening, at most once per interval, a client removes `.tmp` files under `media/` older than an age floor, so it never races a write in flight. It does not log each removal yet.
 
-S2. Every open removes what an interrupted import of in-memory bytes, or a crash of the Linux app while a video was lent to a player (:rule[design/clients#G4]), left in `.library/staging/`. Those are plaintext copies of photos and videos that no command lists. The library lock is held, so no import and no app is writing there. Nothing is lost: the caller that staged the bytes still had them, and the original of a lent video is in the library.
+S2. Every open removes what an interrupted import (:rule[design/import/pipeline#R1]), or a crash of the Linux app while a video was lent to a player (:rule[design/clients#G4]), left in `.library/staging/`. Those are plaintext copies of photos and videos that no command lists. The library lock is held, so no import and no app is writing there. Nothing is lost: the source of an import is untouched until its asset is safe elsewhere, a caller that staged bytes still had them, and the original of a lent video is in the library.
 
 :::
 
@@ -140,7 +140,7 @@ D4. The photo stays in every album. In each album a removed copy was in, the sur
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
 - Deduplication: :rule[D3] and :rule[D4]: `capsule-library/src/lifecycle/duplicates/tests.rs::the_copy_kept_is_in_every_album_with_all_that_was_written`, `capsule-library/src/lifecycle/duplicates/tests.rs::only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies`, `capsule-library/src/lifecycle/duplicates/tests.rs::what_was_not_taken_from_a_copy_is_named`.
-- Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`.
+- Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`, `capsule-library/src/import/executor/tests.rs::a_kill_leaves_nothing_in_staging`.
 - Whole-file writes: `capsule-library/src/utils/paths/tests.rs::a_durable_write_that_cannot_stage_leaves_the_old_file`.
 - Not tested: a real power cut, and a disk that returns damaged bytes.
 

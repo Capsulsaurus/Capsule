@@ -6,6 +6,7 @@ use super::*;
 const PLENTY: Limits = Limits {
     threads: 4,
     memory: u64::MAX,
+    staging: u64::MAX,
 };
 
 /// What a job asked of its [`Allowance`].
@@ -47,6 +48,14 @@ impl Allowance for Recorded {
     fn give_back(&self, bytes: u64) {
         self.asked.borrow_mut().push(Asked::GiveBack(bytes));
     }
+
+    fn take_staging(&self, _: u64) -> bool {
+        true
+    }
+
+    fn is_over(&self) -> bool {
+        false
+    }
 }
 
 #[test]
@@ -76,6 +85,7 @@ fn memory_stays_within_the_allowance_and_one_job_more() {
     let limits = Limits {
         threads: 8,
         memory: 100,
+        staging: u64::MAX,
     };
     let jobs = [80_u64; 40];
     ahead(
@@ -103,12 +113,48 @@ fn memory_stays_within_the_allowance_and_one_job_more() {
     assert!(most <= 100 + 80 + 40, "{most} in use at once");
 }
 
+/// Staging is held to its own allowance, and what a job wrote counts until its result is taken.
+#[test]
+fn staging_stays_within_its_allowance_and_one_job_more() {
+    let (in_use, most) = (AtomicU64::new(0), AtomicU64::new(0));
+    let limits = Limits {
+        threads: 8,
+        memory: 0,
+        staging: 100,
+    };
+    let jobs = [40_u64; 40];
+    ahead(
+        &jobs,
+        limits,
+        |bytes, allowance| {
+            assert!(
+                allowance.take_staging(*bytes),
+                "the run goes on to the last job"
+            );
+            most.fetch_max(
+                in_use.fetch_add(*bytes, Ordering::SeqCst) + bytes,
+                Ordering::SeqCst,
+            );
+        },
+        |mut results| {
+            for (job, bytes) in jobs.iter().enumerate() {
+                assert_eq!(results.take(job), Some(()));
+                in_use.fetch_sub(*bytes, Ordering::SeqCst);
+            }
+        },
+    );
+    // A taken result is subtracted here a moment after its share is given back.
+    let most = most.load(Ordering::SeqCst);
+    assert!(most <= 100 + 40 + 40, "{most} in staging at once");
+}
+
 #[test]
 fn only_a_window_of_jobs_is_begun() {
     let begun = AtomicUsize::new(0);
     let limits = Limits {
         threads: 2,
         memory: u64::MAX,
+        staging: u64::MAX,
     };
     ahead(
         &[(); 100],
@@ -135,6 +181,7 @@ fn a_job_passed_over_or_panicking_stops_no_other() {
     let limits = Limits {
         threads: 3,
         memory: 10,
+        staging: u64::MAX,
     };
     let taken: Vec<_> = ahead(
         &jobs,
@@ -155,11 +202,46 @@ fn a_job_passed_over_or_panicking_stops_no_other() {
     );
 }
 
+/// A job under way when the run ends learns of it, and one of a run that goes on does not.
+#[test]
+fn a_job_under_way_learns_that_the_run_is_over() {
+    let (begun, told) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let limits = Limits {
+        threads: 2,
+        ..PLENTY
+    };
+    ahead(
+        &[0, 1],
+        limits,
+        |job: &u64, allowance| {
+            if *job == 0 {
+                assert!(!allowance.is_over());
+                return;
+            }
+            begun.fetch_add(1, Ordering::SeqCst);
+            // Ends only because it is told.
+            while !allowance.is_over() {
+                thread::yield_now();
+            }
+            told.fetch_add(1, Ordering::SeqCst);
+        },
+        |mut results| {
+            assert_eq!(results.take(0), Some(()));
+            while begun.load(Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+            assert_eq!(told.load(Ordering::SeqCst), 0);
+        },
+    );
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn a_run_that_is_left_early_ends() {
     let limits = Limits {
         threads: 4,
         memory: 1,
+        staging: u64::MAX,
     };
     ahead(
         &[(); 50],

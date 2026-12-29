@@ -4,6 +4,8 @@ use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
 use uuid::Uuid;
 
+use crate::import::executor::NotEnoughSpace;
+use crate::import::planner::PlanCounts;
 use crate::import::roots::SourceGone;
 use crate::lifecycle::DerivativeStatus;
 
@@ -39,8 +41,8 @@ pub enum ImportOutcome {
         of: PathBuf,
     },
     CorruptUnreadable(String),
-    /// The file does not have the bytes it had when the run was planned, so it was not imported. The
-    /// next run plans it as it is then.
+    /// The file was written to while the run read it, so it was not imported. The next run takes it
+    /// as it is then.
     ChangedSincePlan,
     PermissionDenied(String),
     PartialStackImported {
@@ -73,7 +75,6 @@ impl From<&ScanNote> for ImportOutcome {
                  files are the export's own, and one that you attached may have been left out: \
                  {reason}"
             )),
-            ScanNote::CopyOf(of) => Self::CopySkipped { of: of.clone() },
             ScanNote::Excluded => Self::Excluded,
             ScanNote::LinkedFolder => Self::LinkNotFollowed,
             ScanNote::UnreadableFolder(reason) => Self::CorruptUnreadable(format!(
@@ -92,7 +93,7 @@ pub enum ImportProgressEvent {
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
     /// nothing or that could not be parsed, the manifest of an export that could not be read, a
-    /// second copy of a file, a file the run was told to leave out, or a link to a folder.
+    /// file the run was told to leave out, or a link to a folder.
     SourceNoted {
         path: PathBuf,
         outcome: ImportOutcome,
@@ -118,12 +119,16 @@ pub enum ImportStop {
     Cancelled,
     /// The source is no longer there.
     SourceGone(SourceGone),
+    /// The library's volume does not have room for the next new file.
+    NoSpace(NotEnoughSpace),
 }
 
 /// Summary of an import run.
 #[derive(Debug, Clone, Default)]
 pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
+    /// What the run decided of the candidates it came to, before it imported each.
+    pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.
     pub stopped: Option<ImportStop>,
     /// How many files of the plan a run that stopped did not come to. They have no outcome, and the

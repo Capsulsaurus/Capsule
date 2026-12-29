@@ -516,22 +516,14 @@ fn streaming_halts_on_disconnect_then_resumes_without_reimport() {
     );
 
     // ── Reconnect: re-derive the plan and resume. ───────────────────────────
-    // The deterministic planner finds the two already-imported assets in the index (by hash)
-    // and skips them; only the never-admitted third file is imported now.
+    // The run finds the two already-imported assets in the index (by hash) and skips them; only
+    // the never-admitted third file is imported now.
     let plan2 = plan(
         &scan(&[src.path().to_path_buf()]).unwrap(),
         ws.db(),
         &config,
     )
     .unwrap();
-    assert_eq!(
-        plan2.counts.to_import, 1,
-        "only the un-imported file remains to import"
-    );
-    assert_eq!(
-        plan2.counts.duplicates, 2,
-        "completed assets are skipped, never re-imported"
-    );
 
     let report2 = execute_streaming(
         &plan2,
@@ -552,6 +544,9 @@ fn streaming_halts_on_disconnect_then_resumes_without_reimport() {
     .unwrap();
     assert!(!report2.is_halted());
     assert_eq!(report2.released_count(), 1, "the resumed file completes");
+    let skipped = report2.outcomes.iter();
+    let skipped = skipped.filter(|o| o.state == StreamedState::Duplicate);
+    assert_eq!(skipped.count(), 2, "completed assets are skipped");
     // Exactly one new import happened (2 → 3): completed assets were not re-imported.
     assert_eq!(ws.asset_ids().len(), 3);
 }
@@ -701,10 +696,8 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
         },
     };
     SourceMetadataIndex::from_extracted(&ExtractedImport {
-        notes: Vec::new(),
-        staged_copies: false,
-        roots: Vec::new(),
         entries: vec![entry],
+        ..ExtractedImport::default()
     })
 }
 
@@ -713,13 +706,23 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
 /// assertions below end with a full `verify_asset` pass, which needs those bytes. The window
 /// itself — import → upload → verify → gate — runs in full either way.
 fn stream_with(index: &SourceMetadataIndex, src: &Path, ws: &mut Workspace) -> StreamingReport {
-    let config = ImportConfig::default();
-    let plan = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
+    let scanned = scan(&[src.to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    stream_plan(&planned, index, ws, noop_event)
+}
+
+/// [`stream_with`], of a plan that was made.
+pub(crate) fn stream_plan(
+    plan: &ImportActionPlan,
+    index: &SourceMetadataIndex,
+    ws: &mut Workspace,
+    on_event: impl Fn(StreamingEvent),
+) -> StreamingReport {
     execute_streaming(
-        &plan,
+        plan,
         ws,
         StreamingOptions {
-            config: &config,
+            config: &ImportConfig::default(),
             source: index,
             uploader: &OkUploader,
             verifier: &MockVerifier {
@@ -729,9 +732,47 @@ fn stream_with(index: &SourceMetadataIndex, src: &Path, ws: &mut Workspace) -> S
             headroom_margin: 0,
             cancel: &CancellationToken::new(),
         },
-        noop_event,
+        on_event,
     )
     .unwrap()
+}
+
+/// Pipeline T2: files of a size that may be a copy are not refused up front. The window pauses at the
+/// first that has no room, comes to no other, and the next run goes on.
+#[test]
+fn a_streamed_run_pauses_at_the_file_that_has_no_room() {
+    use crate::import::steady::faults::bytes_read;
+    use crate::library::space::room;
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    for (name, byte) in [("1.bin", 1), ("2.bin", 2), ("3.bin", 3)] {
+        fs::write(src.path().join(name), [byte; 100]).unwrap();
+    }
+    let mut ws = signed_workspace(lib.path());
+    let index = SourceMetadataIndex::empty();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    room::say(lib.path(), 100);
+    let report = stream_plan(&planned, &index, &mut ws, |event| {
+        if matches!(event, StreamingEvent::Imported { .. }) {
+            room::say(lib.path(), 99);
+        }
+    });
+    let space = NotEnoughSpace {
+        needed: 100,
+        available: 99,
+    };
+    assert_eq!(report.halted, Some(StreamHalt::NoSpace(space)));
+    assert_eq!(report.outcomes.len(), 1, "{:?}", report.outcomes);
+    assert_eq!(ws.asset_ids().len(), 1);
+    let (last, _) = planned.actions.last().unwrap();
+    assert_eq!(bytes_read(last.primary_path()), 0, "not come to");
+
+    room::say(lib.path(), 1 << 30);
+    let rest = stream_with(&index, src.path(), &mut ws);
+    assert_eq!(rest.halted, None);
+    assert_eq!(ws.asset_ids().len(), 3);
 }
 
 #[test]
@@ -912,15 +953,70 @@ fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
         assert_eq!(rest[0], (&StreamedState::Released, Some(ids[0])));
         assert_eq!(rest.len(), if first_fails { 2 } else { 3 });
         for copy in &rest[1..] {
-            assert_eq!(*copy, (&StreamedState::CopySkipped, Some(ids[0])));
+            assert_eq!(*copy, (&StreamedState::Duplicate, Some(ids[0])));
         }
     }
 }
 
-/// Pipeline S11 in this drive mode, and a file that changed since the plan.
+/// Pipeline R1 in this drive mode: each file is read once, copies included, and nothing stays in
+/// staging.
+#[test]
+fn a_streamed_import_reads_each_source_file_once() {
+    use crate::import::steady::faults::bytes_read;
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let files: [(&str, &[u8]); 4] = [
+        ("a.jpg", b"a photo"),
+        ("a.arw", b"the raw of a photo"),
+        ("copy.jpg", b"a photo"),
+        ("held.jpg", b"held already"),
+    ];
+    for (name, bytes) in files {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    let mut ws = signed_workspace(lib.path());
+    let elsewhere = lib.path().join("held elsewhere.jpg");
+    fs::write(&elsewhere, b"held already").unwrap();
+    let held = ws.import_asset(ws.default_album_id(), &elsewhere).unwrap();
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            verifier: &MockVerifier {
+                durable: true,
+                receipt: true,
+            },
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+    assert_eq!(report.released_count(), 2);
+    let duplicates = report.outcomes.iter();
+    let duplicates = duplicates.filter(|o| o.state == StreamedState::Duplicate);
+    let named: Vec<_> = duplicates.map(|o| o.asset_id).collect();
+    assert_eq!(named.len(), 2);
+    assert!(named.contains(&Some(held)));
+    for (name, bytes) in files {
+        let read = bytes_read(&src.path().join(name));
+        assert_eq!(read, bytes.len() as u64, "{name}");
+    }
+    let staging = lib.path().join(".library/staging");
+    assert_eq!(fs::read_dir(staging).unwrap().count(), 0);
+}
+
+/// Pipeline S11 in this drive mode, and a file that changes while it is read.
 #[test]
 fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
-    use crate::import::steady::faults::{Op, fail};
+    use crate::import::steady::faults::{self, Op, fail};
 
     let src = TempDir::new().unwrap();
     let lib = TempDir::new().unwrap();
@@ -934,7 +1030,7 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
         .iter()
         .map(|(candidate, _)| candidate.primary_path())
         .collect();
-    fs::write(in_order[0], b"edited").unwrap();
+    faults::edit_during_read(in_order[0], b"edited");
     fail(in_order[1], Op::Open, 100);
     fail(src.path(), Op::Stat, 4);
     let report = execute_streaming(

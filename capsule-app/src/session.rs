@@ -107,7 +107,8 @@ pub enum Event {
         /// What stopped it before the end.
         error: Option<WriteError>,
     },
-    /// The files of an import were read, and this is what it is going to do.
+    /// The files of an import were found, and none is read yet. This counts all of them as to be
+    /// imported: a duplicate shows when the import comes to it.
     ImportPlanned(PlanCounts),
     /// How far the import is.
     ImportProgress(ImportProgressEvent),
@@ -131,7 +132,7 @@ enum Job {
     Sweep(Sweep),
     Run(Task),
     Import(Import, CancellationToken),
-    Planned(Result<Planned, String>, CancellationToken),
+    Planned(Box<Result<Planned, String>>, CancellationToken),
     Close,
 }
 
@@ -356,7 +357,7 @@ impl Worker {
                     }
                 }
                 Job::Planned(planned, token) => {
-                    let outcome = planned
+                    let outcome = (*planned)
                         .and_then(|planned| import(&mut ws, &planned, &token, &mut desk, emit));
                     finish_import(&running, emit, outcome, &token);
                 }
@@ -425,7 +426,7 @@ fn plan_apart(
             Err("the planning of the import crashed".to_owned())
         });
         // The session may be over.
-        let _ = planner.send(Job::Planned(planned, token));
+        let _ = planner.send(Job::Planned(Box::new(planned), token));
     };
     let thread = thread::Builder::new().name("capsule-import-plan".to_owned());
     thread.spawn(work).map_err(|error| error.to_string())?;

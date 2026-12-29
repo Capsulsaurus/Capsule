@@ -27,17 +27,15 @@
 //!   parts are walked first, and [`layout`] says which places on disk are parts of one export, so
 //!   the pair is reunited and every layout gives one plan. A record that fits a photo only by
 //!   guessing is reported and not used.
-//! - **A part that is there twice.** A copy with all the bytes of the first is reported and not
-//!   imported.
+//! - **A part that is there twice.** Each of its files is named as one that may be the other's copy.
+//!   The import, which reads both, does not import one with all the bytes of the first.
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::hash::{Hash32, hash_reader};
-use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
+use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group;
 use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::metadata::AssetType;
@@ -45,8 +43,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
-use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
-use crate::import::archive::{self, SourceFile, SourceStat};
+use crate::exif::ResolvedCapture;
+use crate::import::archive;
 use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
@@ -55,7 +53,6 @@ use crate::import::importers::{
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
 use crate::import::walk::{Met, walk};
-use crate::lifecycle::scan_exif;
 
 mod layout;
 
@@ -207,44 +204,24 @@ impl TakeoutSidecar {
 
 // ── The precedence fold ──────────────────────────────────────────────────────
 
-/// Fold a media file's embedded EXIF and its exporter sidecar into [`ExtractedMetadata`], applying
-/// the precedence rule: embedded EXIF wins for capture time and GPS; the exporter is authoritative
-/// for description, favorites, and album membership.
-fn fold(
-    exif: &ExifExtract,
-    sidecar: Option<&TakeoutSidecar>,
-    mut albums: Vec<String>,
-) -> ExtractedMetadata {
-    // Capture time: EXIF `DateTimeOriginal` wins, floating or not; else the exporter's taken-time,
-    // which is an instant.
-    let (taken_time, taken_time_source) = if let Some(capture) = resolve_timezone(exif) {
-        (Some(capture), FoldSource::Embedded)
-    } else if let Some(at) = sidecar.and_then(TakeoutSidecar::taken_time) {
-        (Some(ResolvedCapture::outside(at)), FoldSource::Exporter)
-    } else {
-        (None, FoldSource::Absent)
+/// Fold a media file's exporter sidecar into [`ExtractedMetadata`]. The file itself is not read
+/// here: the import puts the capture time and GPS embedded in it before these, where it reads it
+/// anyway ([`ExtractedImport::embedded_unread`]).
+fn fold(sidecar: Option<&TakeoutSidecar>, mut albums: Vec<String>) -> ExtractedMetadata {
+    let from_exporter = |given: bool| {
+        if given {
+            FoldSource::Exporter
+        } else {
+            FoldSource::Absent
+        }
     };
-
-    // GPS: embedded EXIF fix wins; else the exporter's coordinates. A `GeoPoint` is WGS-84, so
-    // an embedded fix in another datum (GCJ-02) is not one: the exporter's WGS-84 record stands
-    // in for it here, and the import's own EXIF scan still stores the embedded fix in its datum.
-    let embedded = exif
-        .gps
-        .as_ref()
-        .filter(|location| location.datum == GpsDatum::Wgs84);
-    let (gps, gps_source) = match embedded {
-        Some(location) => (
-            Some(GeoPoint {
-                lat: location.lat,
-                lon: location.lon,
-            }),
-            FoldSource::Embedded,
-        ),
-        None => match sidecar.and_then(TakeoutSidecar::gps) {
-            Some(p) => (Some(p), FoldSource::Exporter),
-            None => (None, FoldSource::Absent),
-        },
-    };
+    // The exporter's taken-time is an instant.
+    let taken_time = sidecar
+        .and_then(TakeoutSidecar::taken_time)
+        .map(ResolvedCapture::outside);
+    let taken_time_source = from_exporter(taken_time.is_some());
+    let gps = sidecar.and_then(TakeoutSidecar::gps);
+    let gps_source = from_exporter(gps.is_some());
 
     albums.sort();
     albums.dedup();
@@ -833,19 +810,18 @@ impl ExportWalk {
 
         let copy_of = self.copies();
         let mut pairs = self.pair_sidecars(&copy_of)?;
-        let again = self.same_bytes(&copy_of)?;
-        let mut entries = self.build_entries(&copy_of, &again, &mut pairs)?;
+        let mut entries = self.build_entries(&copy_of, &mut pairs);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
+        let copies = copy_of.iter().zip(&self.media).filter_map(|(first, copy)| {
+            let first = &self.media[(*first)?];
+            (!copy.excluded).then(|| (copy.path.clone(), first.path.clone()))
+        });
+        let same_file: BTreeMap<PathBuf, PathBuf> = copies.collect();
+        tracing::debug!(
+            files = same_file.len(),
+            "takeout import: files that lie where another of the export does"
+        );
         let mut notes = self.sidecar_notes(&pairs);
-        notes.extend(again.iter().map(|(copy, of)| {
-            let (path, of) = (&self.media[*copy].path, &self.media[*of].path);
-            tracing::info!(
-                path = %path.display(),
-                of = %of.display(),
-                "takeout import: left out a second copy of a file"
-            );
-            (path.clone(), ScanNote::CopyOf(of.clone()))
-        }));
         notes.extend(std::mem::take(&mut self.noted));
         let excluded = self.media.iter().filter(|m| m.excluded);
         notes.extend(excluded.map(|m| (m.path.clone(), ScanNote::Excluded)));
@@ -857,51 +833,9 @@ impl ExportWalk {
             notes,
             staged_copies: false,
             roots: self.roots,
+            embedded_unread: true,
+            same_file,
         })
-    }
-
-    /// Each copy whose bytes are all those of an earlier file it is a copy of, with that file. The
-    /// planner finds identical files too, but not that these are one file of the export, there
-    /// twice. Left out here, the report names that file, and `--force`, which imports every copy
-    /// the planner is given, does not import the export twice. One that differs in any byte, or that cannot be read, is a photo of its own.
-    fn same_bytes(&self, copy_of: &[Option<usize>]) -> Result<BTreeMap<usize, usize>, SourceGone> {
-        let digest = |i: usize| -> Result<Option<Hash32>, SourceGone> {
-            let path = &self.media[i].path;
-            let read = SourceFile::open(path).and_then(hash_reader);
-            let read = unless_gone(&self.roots, path, read)?.inspect_err(|error| {
-                tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "takeout import: a copy could not be compared, and is kept"
-                );
-            });
-            Ok(read.ok())
-        };
-        // By the first of the copies: the digests met, and the file that has each.
-        let mut kept: BTreeMap<usize, Vec<(Hash32, usize)>> = BTreeMap::new();
-        let mut again = BTreeMap::new();
-        for (copy, first) in copy_of.iter().enumerate() {
-            let Some(first) = *first else { continue };
-            if self.media[copy].excluded {
-                continue;
-            }
-            let kept = match kept.entry(first) {
-                Entry::Occupied(kept) => kept.into_mut(),
-                Entry::Vacant(free) => {
-                    let of = digest(first)?;
-                    free.insert(of.map(|of| (of, first)).into_iter().collect())
-                }
-            };
-            let Some(bytes) = digest(copy)? else {
-                continue;
-            };
-            if let Some((_, of)) = kept.iter().find(|(of, _)| *of == bytes) {
-                again.insert(copy, *of);
-            } else {
-                kept.push((bytes, copy));
-            }
-        }
-        Ok(again)
     }
 
     /// Every file that says which roots are of one export.
@@ -1162,13 +1096,8 @@ impl ExportWalk {
     }
 
     /// Group media into candidates (collapsing edited/original pairs) and fold each entry.
-    /// The copies in `again` get none.
-    fn build_entries(
-        &self,
-        copy_of: &[Option<usize>],
-        again: &BTreeMap<usize, usize>,
-        pairs: &mut Pairs,
-    ) -> Result<Vec<SourceEntry>, SourceGone> {
+    /// A file that may be a copy of another is one of its own, for the import to compare.
+    fn build_entries(&self, copy_of: &[Option<usize>], pairs: &mut Pairs) -> Vec<SourceEntry> {
         let mut titles: BTreeMap<FolderOf<'_>, &str> = BTreeMap::new();
         for album in &self.albums {
             let folder = self.layout.of(album.folder);
@@ -1183,9 +1112,7 @@ impl ExportWalk {
                 continue;
             }
             if copy_of[mi].is_some() {
-                if !again.contains_key(&mi) {
-                    entries.push(self.entry_for(mi, &[], pairs, &titles)?);
-                }
+                entries.push(self.entry_for(mi, &[], pairs, &titles));
                 continue;
             }
             let base = strip_edited_marker(&m.key.base).unwrap_or_else(|| m.key.base.clone());
@@ -1214,14 +1141,14 @@ impl ExportWalk {
                     pairs.used.remove(&record);
                     pairs.ambiguous.insert(record);
                 }
-                entries.push(self.entry_for(originals[0], &editeds, pairs, &titles)?);
+                entries.push(self.entry_for(originals[0], &editeds, pairs, &titles));
             } else {
                 for &i in indices {
-                    entries.push(self.entry_for(i, &[], pairs, &titles)?);
+                    entries.push(self.entry_for(i, &[], pairs, &titles));
                 }
             }
         }
-        Ok(entries)
+        entries
     }
 
     /// Build a [`SourceEntry`] for the primary media `pi`, stacking `extras` as alternates and
@@ -1232,16 +1159,12 @@ impl ExportWalk {
         extras: &[usize],
         pairs: &Pairs,
         titles: &BTreeMap<FolderOf<'_>, &str>,
-    ) -> Result<SourceEntry, SourceGone> {
+    ) -> SourceEntry {
         let primary = &self.media[pi];
         let sidecar = pairs.of[pi].map(|si| &self.sidecars[si].sidecar);
-        let read =
-            SourceStat::of(&primary.path).and_then(|stat| scan_exif(&primary.path, stat.len));
-        // The import reads it again, and refuses the file if it cannot.
-        let exif = unless_gone(&self.roots, &primary.path, read)?.unwrap_or_default();
         let albums = titles.get(&self.layout.of(primary.folder)).copied();
         let albums: Vec<String> = albums.map(str::to_owned).into_iter().collect();
-        let metadata = fold(&exif, sidecar, albums);
+        let metadata = fold(sidecar, albums);
 
         let detected_type = if group::is_video(&primary.ext) {
             AssetType::Video
@@ -1249,7 +1172,7 @@ impl ExportWalk {
             AssetType::Photo
         };
 
-        Ok(if extras.is_empty() {
+        if extras.is_empty() {
             let members = vec![(primary.path.clone(), MemberRole::Primary)];
             SourceEntry {
                 candidate: ImportCandidate {
@@ -1283,7 +1206,7 @@ impl ExportWalk {
                 },
                 metadata,
             }
-        })
+        }
     }
 }
 

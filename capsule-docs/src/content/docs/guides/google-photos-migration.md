@@ -59,8 +59,8 @@ capsule import ./takeout-001.zip ./takeout-002.zip ./takeout-003.zip --provider 
 ```
 
 You are prompted for the library passphrase (a new path is initialized with it). The command
-scans, reports what is new, duplicate or unsupported, then copies each original in, verifying its
-hash.
+scans the export, then copies each file in once, and names it as it goes: imported, a duplicate, or
+unreadable.
 
 - Add `--dry-run` to see what would be imported without importing it, and `--exclude '*.mp4'` to leave files
   out. The report names each one. Do not leave out one of the numbered parts: the run stops, because a part

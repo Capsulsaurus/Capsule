@@ -52,15 +52,17 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   seconds. A file or folder that still cannot be read is named in the report, and the rest is imported. If
   the share or disk goes away, the import stops and says so. Connect it and run the same command again: what
   was imported is skipped. Press Ctrl-C once to stop after the file in hand, and go on later in the same way.
-  A file that changed during the import is not imported and is named, so run the command again for it. An
-  import that is larger than the free space is refused before it begins.
+  Each file is read from the source once. One that changes while it is read is not imported and is named, so
+  run the command again for it. An import that is sure not to fit the free space is refused before it begins,
+  and one that runs out of space stops, and goes on when you free some and run it again.
 - `capsule library previews --library ./photos` makes the previews, which are larger than the thumbnails
   and take longer, on all cores. Stop it with Ctrl-C when you need the machine; the next run goes on from
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it
   also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, cannot be read, have no date, or would get no
-  preview yet. With `--json` it lists every file.
+  preview yet. With `--json` it lists every file. To find duplicates it reads the whole source, and the import
+  reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
   left out is named, and so is a link to a folder, which an import does not follow.

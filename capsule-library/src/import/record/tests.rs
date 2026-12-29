@@ -7,8 +7,8 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::import::{
-    CancellationToken, ImportActionPlan, ImportConfig, ImportStage, StageEvent, StageObserver,
-    execute, plan, scan_paths,
+    CancellationToken, ImportActionPlan, ImportConfig, ImportStage, SourceMetadataIndex,
+    StageEvent, StageObserver, execute, plan, plan_by_reading, scan_paths,
 };
 use crate::lifecycle::Workspace;
 
@@ -180,7 +180,6 @@ pub(in crate::import) fn plan_with_notes_and_unreadable_files(
             "broken.json",
             ScanNote::UnreadableSidecar("not JSON".into()),
         ),
-        ("copy.jpg", ScanNote::CopyOf(src.join("a.jpg"))),
         (
             "manifest.json",
             ScanNote::UnreadableManifest("timed out".into()),
@@ -196,7 +195,7 @@ pub(in crate::import) fn plan_with_notes_and_unreadable_files(
     fs::remove_file(src.join("pair.jpg")).unwrap();
 
     let plan = plan(&scan, ws.db(), &ImportConfig::default()).unwrap();
-    assert_eq!((plan.counts.to_import, plan.counts.errors), (1, 2));
+    assert_eq!(plan.actions.len(), 3);
     plan
 }
 
@@ -215,7 +214,7 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
     let unreadable = |name: &str| {
         let path = src.join(name);
         let error = File::open(&path).unwrap_err();
-        format!("failed to hash {}: {error}", path.display())
+        format!("failed to read {}: {error}", path.display())
     };
     let without_primary = format!(
         "not imported: {}, the primary file of its stack, could not be read",
@@ -241,7 +240,6 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
             None,
         ),
         ("broken.json", RecordedOutcome::Failed, None, Some(unparsed)),
-        ("copy.jpg", RecordedOutcome::Duplicate, Some(asset), None),
         (
             "gone.jpg",
             RecordedOutcome::Failed,
@@ -281,7 +279,6 @@ pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, 
         "alone.json",
         "ambiguous.json",
         "broken.json",
-        "copy.jpg",
         "manifest.json",
     ] {
         let file = run.files.iter().find(|f| f.path == src.join(name)).unwrap();
@@ -392,7 +389,7 @@ fn a_second_copy_the_source_read_reports_names_the_asset_of_the_first() {
         },
     );
     let id = Uuid::now_v7();
-    record.importing(first, id).unwrap();
+    record.importing(first, SeenSource::default(), id).unwrap();
     record.imported(id, None);
     record.end(RunState::Completed);
 
@@ -415,10 +412,15 @@ fn a_record_cut_at_any_byte_is_settled_from_the_library() {
     let path = record_path(dir.path(), run_id);
     // The header is renamed into place whole, so no cut falls inside it.
     let header = fs::metadata(&path).unwrap().len() as usize;
-    record.importing(Path::new("/src/a.jpg"), a).unwrap();
+    let unseen = SeenSource::default;
+    record
+        .importing(Path::new("/src/a.jpg"), unseen(), a)
+        .unwrap();
     let a_begun = fs::metadata(&path).unwrap().len() as usize;
     record.imported(a, Some(hash));
-    record.importing(Path::new("/src/b.jpg"), b).unwrap();
+    record
+        .importing(Path::new("/src/b.jpg"), unseen(), b)
+        .unwrap();
     let b_begun = fs::metadata(&path).unwrap().len() as usize;
     drop(record);
     let whole = fs::read(&path).unwrap();
@@ -504,7 +506,9 @@ fn a_path_that_is_not_text_is_kept_exactly() {
     let dir = TempDir::new().unwrap();
     let odd = Path::new(std::ffi::OsStr::from_bytes(b"/src/caf\xe9.jpg"));
     let mut record = RunRecorder::start(dir.path(), ImportMode::Copy).unwrap();
-    record.importing(odd, Uuid::now_v7()).unwrap();
+    record
+        .importing(odd, SeenSource::default(), Uuid::now_v7())
+        .unwrap();
     assert_eq!(runs(dir.path())[0].files[0].path, odd);
 }
 
@@ -520,18 +524,19 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
     import(&mut ws, src.path());
     let asset = ws.asset_ids()[0];
 
-    let decide = |ws: &Workspace, known: bool| {
-        let known = if known {
+    let configured = |ws: &Workspace, known: bool| ImportConfig {
+        known: if known {
             ImportRecords::of(ws.root()).known_sources().unwrap()
         } else {
             KnownSources::default()
-        };
-        let config = ImportConfig {
-            known,
-            ..ImportConfig::default()
-        };
+        },
+        ..ImportConfig::default()
+    };
+    let decide = |ws: &Workspace, known: bool| {
         let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
-        plan(&scan, ws.db(), &config).unwrap().counts
+        let source = SourceMetadataIndex::empty();
+        let plan = plan_by_reading(&scan, ws.db(), &configured(ws, known), &source);
+        plan.unwrap().counts
     };
     // Other bytes behind the same size and time: only a run that reads them can tell. This is
     // what the check misses, and why it is asked for.
@@ -540,6 +545,22 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
     file.set_modified(stamp).unwrap();
     assert_eq!(decide(&ws, true).duplicates, 1);
     assert_eq!(decide(&ws, false).to_import, 1);
+
+    let read = crate::import::steady::faults::bytes_read(&photo);
+    let config = configured(&ws, true);
+    let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scan, ws.db(), &config).unwrap();
+    let done = execute(
+        &planned,
+        &mut ws,
+        &config,
+        |_| {},
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert_eq!(done.duplicate_count(), 1);
+    let now = crate::import::steady::faults::bytes_read(&photo);
+    assert_eq!(now, read, "the run itself does not read it either");
 
     file.set_modified(stamp + Duration::from_secs(1)).unwrap();
     assert_eq!(decide(&ws, true).to_import, 1, "another time is read");

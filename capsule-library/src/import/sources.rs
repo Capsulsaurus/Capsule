@@ -1,0 +1,366 @@
+//! The source files of a run, each read once and handed out in the order of the plan (SSoT:
+//! import/pipeline § Staging). Shared by both executors.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{self, ErrorKind, Read as _};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
+use capsule_core::import::scan::ImportCandidate;
+
+use crate::import::archive::{SourceFile, SourceStat};
+use crate::import::enrichment::SourceMetadataIndex;
+use crate::import::executor::{NotEnoughSpace, RunCopies};
+use crate::import::planner::{ImportActionPlan, ImportConfig};
+use crate::import::record::{KnownSources, SeenSource};
+use crate::import::stages::StageObserver;
+use crate::import::staging::{ReadError, StagedSource, Staging};
+use crate::library::available_bytes;
+use crate::lifecycle::ahead::{Allowance, Results};
+use crate::lifecycle::{
+    LifecycleError, Previews, ReadSource, Watched, Workspace, read_failed, watched_from_now,
+};
+
+/// How much of the start of a file tells it from others of its size.
+const HEAD: u64 = 64 * 1024;
+
+/// A source file whose bytes are known.
+pub(crate) enum Taken {
+    /// Only the hash is at hand: an earlier run recorded it, or the copy was let go.
+    Hashed(SeenSource),
+    Staged(StagedSource, Watched),
+    /// Decoded as well.
+    Read(SeenSource, Box<ReadSource>),
+}
+
+impl Taken {
+    pub(crate) fn seen(&self) -> SeenSource {
+        match self {
+            Self::Hashed(seen) | Self::Read(seen, _) => *seen,
+            Self::Staged(staged, _) => SeenSource {
+                stat: Some(staged.stat),
+                hash: Some(staged.hash),
+            },
+        }
+    }
+
+    /// The bytes it has in staging.
+    fn staged_len(&self) -> u64 {
+        let has_copy = match self {
+            Self::Hashed(_) => false,
+            Self::Staged(staged, _) => staged.copy.is_ok(),
+            Self::Read(..) => true,
+        };
+        let stat = self.seen().stat.filter(|_| has_copy);
+        stat.map_or(0, |stat| stat.len)
+    }
+}
+
+/// Why a file that is to be imported is not.
+pub(crate) enum NotRead {
+    Failed(LifecycleError),
+    /// Nothing larger than what is left fits the volume, so the run cannot go on.
+    NoSpace(NotEnoughSpace),
+}
+
+/// Reads the files of a run, on any thread.
+pub(crate) struct Reader<'a> {
+    staging: Staging,
+    /// `None` where every file is imported, whatever its hash.
+    known: Option<&'a KnownSources>,
+    /// The hashes the library held before the run.
+    held: HashSet<Hash32>,
+    /// The first job found with each hash.
+    met: Mutex<HashMap<Hash32, usize>>,
+    observer: Option<Arc<dyn StageObserver>>,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(workspace: &Workspace, config: &'a ImportConfig) -> Self {
+        let compares = !config.force_reimport_duplicates;
+        Self {
+            staging: Staging::of(workspace.root()),
+            known: compares.then_some(&config.known),
+            held: workspace.originals().map(|(hash, _)| hash).collect(),
+            met: Mutex::default(),
+            observer: workspace.shared_observer(),
+        }
+    }
+
+    /// The file at `path`, from the record of an earlier run. Only one whose bytes the library
+    /// holds: any other has to be read to be imported.
+    fn recorded(&self, path: &Path) -> Option<Taken> {
+        let stat = SourceStat::of(path).ok();
+        let hash = self.known?.hash_of(path, stat)?;
+        self.held.contains(&hash).then(|| {
+            tracing::debug!(path = %path.display(), "import: unchanged since an earlier run; not read");
+            Taken::Hashed(SeenSource {
+                stat,
+                hash: Some(hash),
+            })
+        })
+    }
+
+    /// Read the file at `path`, with a copy if `keep`.
+    fn read(&self, path: &Path, keep: bool) -> Result<Taken, ReadError> {
+        if let Some(recorded) = self.recorded(path) {
+            return Ok(recorded);
+        }
+        let watched = watched_from_now(self.observer.as_deref());
+        let staged = self.staging.read(path, keep)?;
+        Ok(Taken::Staged(staged, watched))
+    }
+
+    /// Read the file at `path`, which is job number `job`, ahead of its turn, and decode it unless
+    /// it is most likely a duplicate. `None` where the run is over.
+    pub(crate) fn read_ahead(
+        &self,
+        job: usize,
+        path: &Path,
+        previews: Previews,
+        allowance: &dyn Allowance,
+    ) -> Option<Result<Taken, ReadError>> {
+        // What is there now, before a byte is copied. One that cannot be looked at fails below.
+        let len = SourceStat::of(path).map_or(0, |stat| stat.len);
+        if !allowance.take_staging(len) {
+            return None;
+        }
+        if let Some(recorded) = self.recorded(path) {
+            return Some(Ok(recorded));
+        }
+        let watched = watched_from_now(self.observer.as_deref());
+        let read = self
+            .staging
+            .read_until(path, true, &|| allowance.is_over())
+            .transpose()?;
+        let staged = match read {
+            Ok(staged) => staged,
+            Err(error) => return Some(Err(error)),
+        };
+        if staged.copy.is_err() || self.is_likely_held(staged.hash, job) {
+            return Some(Ok(Taken::Staged(staged, watched)));
+        }
+        let seen = SeenSource {
+            stat: Some(staged.stat),
+            hash: Some(staged.hash),
+        };
+        let read = ReadSource::read_ahead(staged, path, previews, watched, allowance)?;
+        Some(
+            read.map(|source| Taken::Read(seen, Box::new(source)))
+                .map_err(ReadError::from),
+        )
+    }
+
+    /// Whether the bytes of `job` are not worth decoding ahead. A guess: the decision is made in
+    /// its turn, and a file that is imported after all is decoded then.
+    fn is_likely_held(&self, hash: Hash32, job: usize) -> bool {
+        if self.known.is_none() {
+            return false;
+        }
+        let mut met = self.met.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = met.entry(hash).or_insert(job);
+        *first = job.min(*first);
+        *first < job || self.held.contains(&hash)
+    }
+
+    /// Take `taken`, the file at `path`, as far as `workspace` needs it to import it. One without a
+    /// copy is read again, and has to have the bytes it was decided by.
+    pub(crate) fn finish(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        taken: Taken,
+    ) -> Result<ReadSource, NotRead> {
+        let seen = taken.seen();
+        let (staged, watched) = match taken {
+            Taken::Read(_, source) => return Ok(*source),
+            Taken::Staged(staged, watched) if staged.copy.is_ok() => (staged, watched),
+            Taken::Hashed(_) | Taken::Staged(..) => {
+                tracing::info!(path = %path.display(), "import: a file that has no staged copy is read again");
+                let watched = watched_from_now(self.observer.as_deref());
+                let staged = self
+                    .staging
+                    .read(path, true)
+                    .map_err(|error| NotRead::Failed(read_failed(path, error)))?;
+                if Some(staged.hash) != seen.hash {
+                    let changed = read_failed(path, ReadError::Changed);
+                    return Err(NotRead::Failed(changed));
+                }
+                (staged, watched)
+            }
+        };
+        if let Err(error) = &staged.copy
+            && error.kind() == ErrorKind::StorageFull
+        {
+            let needed = staged.stat.len;
+            let available = available_bytes(workspace.root()).unwrap_or(0);
+            tracing::error!(needed, available, "import: the library's volume is full");
+            return Err(NotRead::NoSpace(NotEnoughSpace { needed, available }));
+        }
+        workspace
+            .read_staged(staged, path, watched)
+            .map_err(NotRead::Failed)
+    }
+}
+
+/// The order the files of a plan are read in: that of the plan, except that a file which may be a
+/// copy of one is read right after its candidate, because its exporter's record belongs to both.
+pub(crate) struct Order<'p> {
+    pub(crate) jobs: Vec<&'p Path>,
+    /// Where the jobs that candidate `n` has to have been read end.
+    ends: Vec<usize>,
+}
+
+impl<'p> Order<'p> {
+    /// The order for `plan`. Files of one size that come to more than `room` bytes are told apart by
+    /// their starts, so that few of them wait in staging for their turn.
+    pub(crate) fn of(plan: &'p ImportActionPlan, alike: bool, room: u64) -> Self {
+        let siblings = if alike {
+            maybe_copies(plan, room)
+        } else {
+            Vec::new()
+        };
+        let mut group_of: HashMap<&Path, usize> = HashMap::new();
+        for (group, paths) in siblings.iter().enumerate() {
+            group_of.extend(paths.iter().map(|path| (*path, group)));
+        }
+        let mut listed = HashSet::new();
+        let mut jobs = Vec::new();
+        let mut ends = Vec::with_capacity(plan.actions.len());
+        for (candidate, _) in &plan.actions {
+            let members = candidate.members.iter().map(|(path, _)| path.as_path());
+            let groups = members.clone().filter_map(|path| group_of.get(path));
+            let copies = groups.flat_map(|group| siblings[*group].iter().copied());
+            for path in members.chain(copies) {
+                if listed.insert(path) {
+                    jobs.push(path);
+                }
+            }
+            ends.push(jobs.len());
+        }
+        Self { jobs, ends }
+    }
+}
+
+/// The sets of files that may be copies of each other.
+fn maybe_copies(plan: &ImportActionPlan, room: u64) -> Vec<Vec<&Path>> {
+    let mut by_len: HashMap<u64, Vec<&Path>> = HashMap::new();
+    let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
+    for (path, _) in members {
+        if let Some(stat) = plan.seen(path).stat.filter(|stat| stat.len > 0) {
+            by_len.entry(stat.len).or_default().push(path);
+        }
+    }
+    by_len.retain(|_, paths| paths.len() > 1);
+    let mut sets = Vec::new();
+    for (len, paths) in by_len {
+        if len.saturating_mul(paths.len() as u64) <= room || len <= HEAD {
+            sets.push(paths);
+            continue;
+        }
+        let mut by_head: HashMap<Option<Hash32>, Vec<&Path>> = HashMap::new();
+        for path in paths {
+            by_head.entry(head_of(path).ok()).or_default().push(path);
+        }
+        // One that does not read is told of in its turn.
+        by_head.remove(&None);
+        sets.extend(by_head.into_values().filter(|paths| paths.len() > 1));
+    }
+    sets
+}
+
+fn head_of(path: &Path) -> io::Result<Hash32> {
+    let mut head = Vec::new();
+    SourceFile::open(path)?.take(HEAD).read_to_end(&mut head)?;
+    Ok(hash_bytes(&head))
+}
+
+/// The files of a run as its one committing thread takes them, candidate by candidate.
+pub(crate) struct Sources<'r, 'p, 's> {
+    reader: &'r Reader<'r>,
+    order: &'r Order<'p>,
+    /// What was read ahead. `None` reads each file in its turn.
+    results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+    next: usize,
+    /// Files read before their turn, for their hash.
+    aside: HashMap<&'p Path, Result<Taken, ReadError>>,
+    met: HashSet<Hash32>,
+    /// How many bytes the copies of those may come to, and come to.
+    room: u64,
+    kept: u64,
+}
+
+impl<'r, 'p, 's> Sources<'r, 'p, 's> {
+    pub(crate) fn new(
+        reader: &'r Reader<'r>,
+        order: &'r Order<'p>,
+        results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+        room: u64,
+    ) -> Self {
+        Self {
+            reader,
+            order,
+            results,
+            next: 0,
+            aside: HashMap::new(),
+            met: HashSet::new(),
+            room,
+            kept: 0,
+        }
+    }
+
+    /// The members of `candidate`, which is number `index` of the plan, in their order. `copies`
+    /// learns the hash of each file that is read on the way.
+    pub(crate) fn take(
+        &mut self,
+        index: usize,
+        candidate: &ImportCandidate,
+        copies: &mut RunCopies<'p>,
+    ) -> Vec<Result<Taken, ReadError>> {
+        for job in self.next..self.order.ends[index] {
+            let path = self.order.jobs[job];
+            let own = candidate.members.iter().any(|(member, _)| member == path);
+            let ahead = self.results.as_mut().and_then(|r| r.take(job)).flatten();
+            let taken = ahead.unwrap_or_else(|| {
+                let fits = |stat: SourceStat| self.kept.saturating_add(stat.len) <= self.room;
+                self.reader
+                    .read(path, own || SourceStat::of(path).is_ok_and(fits))
+            });
+            let taken = taken.map(|taken| {
+                if let Some(hash) = taken.seen().hash {
+                    copies.learn(path, hash);
+                    let len = taken.staged_len();
+                    // Small files can be alike and each be wanted, as the edits beside two photos.
+                    let again = !self.met.insert(hash) && len > HEAD;
+                    if !own && (again || self.kept.saturating_add(len) > self.room) {
+                        return Taken::Hashed(taken.seen());
+                    }
+                }
+                taken
+            });
+            self.kept += taken.as_ref().map_or(0, Taken::staged_len);
+            self.aside.insert(path, taken);
+        }
+        self.next = self.next.max(self.order.ends[index]);
+        let members = candidate.members.iter();
+        members
+            .map(|(path, _)| {
+                let taken = self.aside.remove(path.as_path());
+                let taken = taken.unwrap_or_else(|| self.reader.read(path, true));
+                let freed = taken.as_ref().map_or(0, Taken::staged_len);
+                self.kept = self.kept.saturating_sub(freed);
+                taken
+            })
+            .collect()
+    }
+}
+
+/// Whether the exporter's records are shared among copies, for which they must all be known before
+/// the first is imported.
+pub(crate) fn shares_records(source: &SourceMetadataIndex, config: &ImportConfig) -> bool {
+    !source.is_empty() && !config.force_reimport_duplicates
+}
+
+#[cfg(test)]
+mod tests;

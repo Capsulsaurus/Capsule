@@ -934,6 +934,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
     let done = run(&[]);
 
     assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["read_apart_from_import"], true);
     assert_eq!(count(&dry, "would_import"), count(&done, "imported"));
     for name in [
         "candidates",

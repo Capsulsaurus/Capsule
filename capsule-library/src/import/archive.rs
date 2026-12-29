@@ -143,6 +143,14 @@ impl SourceFile {
         }
     }
 
+    /// The size and the modification time the file had when it was opened.
+    pub(crate) fn stat(&self) -> SourceStat {
+        match self {
+            Self::Disk(file) => SourceStat::of_file(file.metadata()),
+            Self::Entry(entry) => entry.entry.stat(),
+        }
+    }
+
     /// The dates of the open file. One that nothing gives is absent.
     pub(crate) fn times(&self) -> FileTimes {
         match self {

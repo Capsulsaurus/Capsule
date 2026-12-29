@@ -55,6 +55,7 @@ use crate::exif::{
     ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, resolve_timezone,
 };
 use crate::import::archive::{FileTimes, SourceFile};
+use crate::import::staging::{ReadError, StagedCopy, StagedSource, Staging};
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::paths::provisional_dir;
 use crate::library::{
@@ -587,6 +588,14 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Why `src` is not imported when it was not read.
+pub(crate) fn read_failed(src: &Path, error: ReadError) -> LifecycleError {
+    match error {
+        ReadError::Changed => LifecycleError::SourceChanged(src.to_path_buf()),
+        ReadError::Io(error) => LifecycleError::Io(format!("read {}: {error}", src.display())),
+    }
+}
+
 /// Why a file is not imported when the album it was to go into could not be made.
 fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
     tracing::error!(%album_id, %error, "import: the album of a folder could not be made");
@@ -620,22 +629,30 @@ pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -
     allowance.take(needed).then_some(needed)
 }
 
-/// A source as far as it can be taken without the workspace: read, scanned and decoded. An import
+/// A source as far as it can be taken without the workspace: staged, scanned and decoded. An import
 /// does this for many files at once, ahead of the one it commits.
 pub(crate) struct ReadSource {
-    /// Where the bytes come from, unless they are [`held`](Self::held).
-    file: SourceFile,
+    /// The file's bytes, which the import signs and keeps.
+    copy: StagedCopy,
+    hash: Hash32,
     /// What the file is dated, from before its bytes were read.
     times: FileTimes,
     ext: String,
     exif: ExifExtract,
-    /// The whole file, for a still that was decoded from it.
-    held: Option<Vec<u8>>,
     still: Still,
     /// The picture to show meanwhile, or why there is none.
     provisional: Option<std::result::Result<Vec<u8>, String>>,
     /// When the reading began, on the observer's clock.
     began: Option<Duration>,
+}
+
+/// When the reading of a file began, on the clock of an observer that listens. `None` where nobody
+/// does.
+pub(crate) type Watched = Option<Duration>;
+
+/// [`Watched`], for a file whose reading begins now.
+pub(crate) fn watched_from_now(observer: Option<&dyn StageObserver>) -> Watched {
+    observer.filter(|o| o.is_observed()).map(StageObserver::now)
 }
 
 /// How far a still has come.
@@ -656,47 +673,59 @@ impl Still {
 impl ReadSource {
     /// [`read`](Self::read) `src` ahead of its turn. `None` where the run is over.
     pub(crate) fn read_ahead(
+        staged: StagedSource,
         src: &Path,
         previews: Previews,
-        observer: Option<&dyn StageObserver>,
+        watched: Watched,
         allowance: &dyn Allowance,
     ) -> Option<io::Result<Self>> {
-        Self::read(src, observer, Some((allowance, previews))).transpose()
+        Self::read(staged, src, watched, Some((allowance, previews))).transpose()
     }
 
-    /// Read `src` and decode it. With `ahead`, the tiers are encoded as well, and memory is taken
-    /// from it first; `None` is then a run that is over. An `observer` that listens gets a picture
-    /// to show.
+    /// What the camera wrote in the file.
+    pub(crate) fn exif(&self) -> &ExifExtract {
+        &self.exif
+    }
+
+    /// Scan and decode the copy `staged` was made of `src`. With `ahead`, the tiers are encoded as
+    /// well, and memory is taken from it first; `None` is then a run that is over. An observer that
+    /// listens gets a picture to show.
     ///
     /// # Errors
     ///
-    /// The file could not be read.
+    /// There is no copy, or it could not be read.
     fn read(
+        staged: StagedSource,
         src: &Path,
-        observer: Option<&dyn StageObserver>,
+        watched: Watched,
         ahead: Option<(&dyn Allowance, Previews)>,
     ) -> io::Result<Option<Self>> {
-        let observer = observer.filter(|o| o.is_observed());
-        let began = observer.map(StageObserver::now);
+        let StagedSource {
+            hash,
+            stat,
+            times,
+            copy,
+        } = staged;
+        let copy = copy?;
         let ext = source_extension(src);
 
         // **Bounded memory, whatever the file's size.** The original is never read whole for
-        // its own sake: it is hashed, encrypted and copied into the library in one streamed
-        // pass by the commit. The one exception is a still this build can decode, which the decoder
-        // takes as a buffer — at most `MAX_HELD_STILL_BYTES` — and which is then streamed from
-        // that same buffer, so the pixels and the signed hash come from the same bytes. Whether
+        // its own sake: it was hashed and copied in one streamed pass, and the commit encrypts the
+        // copy in another. The one exception is a still this build can decode, which the decoder
+        // takes as a buffer of at most `MAX_HELD_STILL_BYTES`, let go once it is decoded. Whether
         // a file is such a still is settled from its head alone, exactly as the decoder's own
         // gate settles it.
-        let mut file = SourceFile::open(src)?;
-        let size = file.len()?;
-        let times = file.times();
+        let mut file = fs::File::open(copy.path())?;
+        let size = stat.len;
         let head = read_head(&mut file)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
         let allowance = ahead.map(|(allowance, _)| allowance);
+        let mut taken = 0;
         let held = if decodable && size <= MAX_HELD_STILL_BYTES {
             if !allowance.is_none_or(|allowance| allowance.take(size)) {
                 return Ok(None);
             }
+            taken = size;
             let mut whole = Vec::new();
             file.read_to_end(&mut whole)?;
             Some(whole)
@@ -709,20 +738,18 @@ impl ReadSource {
             held_bytes = held.as_ref().map_or(0, Vec::len),
             "import: source identified"
         );
-        let decoding = match (&held, allowance) {
-            (Some(bytes), Some(allowance)) => match allow_decode(bytes, &ext, allowance) {
-                Some(taken) => taken,
+        if let (Some(bytes), Some(allowance)) = (&held, allowance) {
+            match allow_decode(bytes, &ext, allowance) {
+                Some(decoding) => taken += decoding,
                 None => return Ok(None),
-            },
-            _ => 0,
-        };
+            }
+        }
 
         // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
         // degrade cleanly (capture → now; dimensions/GPS → absent).
-        // Those of a held file come from the bytes that are signed.
         let exif = match &held {
             Some(bytes) => extract_exif_from_bytes(bytes),
-            None => scan_exif(src, size)?,
+            None => scan_exif(copy.path(), size)?,
         };
         // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
         // derivatives.
@@ -735,37 +762,37 @@ impl ReadSource {
             src,
             exif: &exif,
         });
-        let mut taken = decoding;
+        drop(held);
         if let (Some(allowance), Ok(frame)) = (allowance, &decoded.decoded) {
             let pixels = u64::from(frame.width()) * u64::from(frame.height());
-            let freed = decoding.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
+            let freed = taken.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
             allowance.give_back(freed);
             let placeholder = pixels * PLACEHOLDER_BYTES_PER_PIXEL;
             if !allowance.take(placeholder) {
                 return Ok(None);
             }
-            taken = decoding - freed + placeholder;
+            taken = taken - freed + placeholder;
         }
         // Encoded now when read ahead, because the frame is large and has to go. Where the import
         // waits for this very file, the picture shows first.
         let derived = ahead.map(|(_, previews)| decoded.derive(previews));
-        let provisional = observer
+        let provisional = watched
             .and(decoded.decoded.as_ref().ok())
             .map(|frame| provisional_of(frame, derived.as_ref()).map_err(|e| e.to_string()));
         let still = derived.map_or(Still::Decoded(decoded), Still::Derived);
         if let Some(allowance) = allowance {
-            // The frame is gone, and with it all but the file's own bytes.
+            // The frame is gone, and what is left of the file is on disk.
             allowance.give_back(taken);
         }
         Ok(Some(Self {
-            file,
+            copy,
+            hash,
             times,
             ext,
             exif,
-            held,
             still,
             provisional,
-            began,
+            began: watched,
         }))
     }
 }
@@ -1194,22 +1221,10 @@ impl Workspace {
     /// exactly as it would be on a file import.
     #[tracing::instrument(skip_all, fields(album_id = %album_id, file_name, bytes = bytes.len()))]
     pub fn import_bytes(&mut self, album_id: Uuid, file_name: &str, bytes: &[u8]) -> Result<Uuid> {
-        let ext = Path::new(file_name)
-            .extension()
-            .map_or_else(|| "bin".to_string(), |e| e.to_string_lossy().to_lowercase());
-        let staging = self.root().join(".library").join("staging");
-        fs::create_dir_all(&staging)
-            .map_err(|e| LifecycleError::Io(format!("create staging dir: {e}")))?;
-        let staged = staging.join(format!("{}.{ext}", Uuid::now_v7().simple()));
-        fs::write(&staged, bytes)
-            .map_err(|e| LifecycleError::Io(format!("stage {}: {e}", staged.display())))?;
-
+        let staged = Staging::of(self.root())
+            .keep(bytes)
+            .map_err(|e| LifecycleError::Io(format!("stage {file_name}: {e}")))?;
         let opts = SignedImportOptions {
-            // The staged copy is scratch, and the caller still holds the buffer it handed over,
-            // so releasing on the local durable commit is right: nothing is the only copy.
-            move_source: true,
-            defer_source_release: false,
-            stack: None,
             enrichment: Some(SidecarEnrichment {
                 original_filename: Some(file_name.to_owned()),
                 ..SidecarEnrichment::default()
@@ -1217,12 +1232,12 @@ impl Workspace {
             staged_copy: true,
             ..SignedImportOptions::default()
         };
-        let imported = self.import_asset_with(album_id, &staged, &opts);
-        if imported.is_err() {
-            // A failed import must not leave staged plaintext behind.
-            let _ = fs::remove_file(&staged);
-        }
-        let asset_id = imported?.asset_id;
+        let src = Path::new(file_name);
+        let watched = watched_from_now(self.stage_observer());
+        let read = self.read_staged(staged, src, watched);
+        let asset_id = self
+            .import_read_asset(Uuid::now_v7(), album_id, src, &opts, read)?
+            .asset_id;
         tracing::info!(asset_id = %asset_id, "imported in-memory bytes as a signed asset");
         Ok(asset_id)
     }
@@ -1259,26 +1274,35 @@ impl Workspace {
         src: &Path,
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
-        self.import_read_asset(asset_id, album_id, src, opts, None)
+        let watched = watched_from_now(self.stage_observer());
+        let read = Staging::of(&self.root)
+            .read(src, true)
+            .map_err(|error| read_failed(src, error))
+            .and_then(|staged| self.read_staged(staged, src, watched));
+        self.import_read_asset(asset_id, album_id, src, opts, read)
     }
 
-    /// Read `src` in its turn, on this thread.
-    fn read_now(&self, src: &Path) -> io::Result<ReadSource> {
-        ReadSource::read(src, self.stage_observer(), None)
+    /// Take a `staged` file as far as it goes without the workspace, on this thread.
+    pub(crate) fn read_staged(
+        &self,
+        staged: StagedSource,
+        src: &Path,
+        watched: Watched,
+    ) -> Result<ReadSource> {
+        ReadSource::read(staged, src, watched, None)
             .map(|read| read.expect("a read without an allowance is not given up"))
+            .map_err(|error| read_failed(src, error.into()))
     }
 
-    /// [`import_asset_as`](Self::import_asset_as) of a `src` that was `read` already. Without
-    /// `read`, it is read now.
+    /// [`import_asset_as`](Self::import_asset_as) of a `src` that was `read` already.
     pub(crate) fn import_read_asset(
         &mut self,
         asset_id: Uuid,
         album_id: Uuid,
         src: &Path,
         opts: &SignedImportOptions,
-        read: Option<io::Result<ReadSource>>,
+        read: Result<ReadSource>,
     ) -> Result<SignedImport> {
-        let read = read.unwrap_or_else(|| self.read_now(src));
         // The clock is read where the work was done, which may be a while before its turn.
         let began = read.as_ref().ok().and_then(|read| read.began);
         self.stage_at(asset_id, ImportStage::Queued, began);
@@ -1314,7 +1338,7 @@ impl Workspace {
         &mut self,
         request: &CreateRequest<'_>,
         name: &str,
-        read: io::Result<ReadSource>,
+        read: Result<ReadSource>,
     ) -> Result<SignedImport> {
         let album_id = request.album_id;
         self.stage_album(album_id, name)
@@ -1403,24 +1427,23 @@ impl Workspace {
     pub(super) fn commit_signed_create(
         &mut self,
         req: &CreateRequest<'_>,
-        read: io::Result<ReadSource>,
+        read: Result<ReadSource>,
         staged_album: &mut bool,
     ) -> Result<SignedImport> {
         let src = req.src;
         let asset_id = req.asset_id;
         let album_id = req.album_id;
         let opts = req.opts;
-        let read_err = |e: io::Error| LifecycleError::Io(format!("read {}: {e}", src.display()));
         let ReadSource {
-            file: mut source,
+            copy,
+            hash: read_hash,
             times,
             ext,
             exif,
-            held,
             still,
             provisional,
             ..
-        } = read.map_err(read_err)?;
+        } = read?;
         if let Some(thumbnail) = provisional {
             self.offer_provisional(asset_id, thumbnail);
         }
@@ -1601,29 +1624,27 @@ impl Workspace {
         // The media bucket every file of this asset resolves to: the resolved capture time.
         let bucket = capture.time.order().as_second();
         let media_path = media_file_path(&self.root, bucket, asset_id, &ext);
-        // The original is copied to `{media}.tmp` in the same pass that encrypts it. The asset
-        // id is fresh, so its media path cannot already name the source.
+        // The staged copy becomes the original: it is encrypted from there, and renamed.
         create_dir_durable(&media_dir(&self.root, bucket))?;
-        let tmp = tmp_path(&media_path);
+        let staged_path = copy.into_path();
         let staged = StagedOriginal(Some(Staged {
-            tmp: tmp.clone(),
+            tmp: staged_path.clone(),
             target: media_path.clone(),
         }));
-        let copy = Some(
-            fs::File::create(&tmp)
-                .map_err(|e| LifecycleError::Io(format!("stage {}: {e}", tmp.display())))?,
-        );
-        self.stage(asset_id, ImportStage::Encrypting);
-        let mut held_reader = held.as_deref().unwrap_or_default();
-        let reader: &mut dyn Read = if held.is_some() {
-            &mut held_reader
-        } else {
-            &mut source
+        let staged_err = |what: &str, e: io::Error| {
+            LifecycleError::Io(format!("{what} {}: {e}", staged_path.display()))
         };
+        // Writable, because Windows flushes no other handle.
+        let original = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&staged_path)
+            .map_err(|e| staged_err("open", e))?;
+        self.stage(asset_id, ImportStage::Encrypting);
         let mut tee = Tee {
-            inner: reader,
+            inner: &original,
             hasher: Sha256Hasher::new(),
-            copy,
+            copy: None,
         };
         // First write: draw a fresh nonce prefix and derive the folded file key together
         // (nothing to replace on a create).
@@ -1643,8 +1664,7 @@ impl Workspace {
                     LifecycleError::Io(format!("encrypt {}: {e}", src.display()))
                 }
             })?;
-        let Tee { hasher, copy, .. } = tee;
-        let plaintext_hash = hasher.finalize();
+        let plaintext_hash = tee.hasher.finalize();
         // What the sealed bytes open to is what was read, or nothing is signed.
         if sealed.opened != plaintext_hash {
             tracing::error!(%asset_id, "import: the sealed original does not open to its source; refusing");
@@ -1652,27 +1672,22 @@ impl Workspace {
                 capsule_core::crypto::CryptoError::SealedBad,
             ));
         }
-        if let Some(planned) = opts.planned_hash
-            && planned != plaintext_hash
-        {
-            tracing::warn!(%asset_id, "import: the file is not the one that was planned; refusing");
-            return Err(LifecycleError::SourceChanged(src.to_path_buf()));
+        // The duplicate check and the pixels were of the bytes read from the source.
+        if plaintext_hash != read_hash {
+            tracing::error!(%asset_id, "import: the staged copy is not what was read; refusing");
+            return Err(LifecycleError::OriginalMismatch(asset_id));
         }
         let enc = sealed.encryption;
-        if let Some(copy) = copy {
-            // Fsynced before the rename can publish it: the library copy is what a Move source
-            // is checked against before it is deleted, so it must be on disk rather than in the
-            // page cache.
-            copy.sync_all()
-                .map_err(|e| LifecycleError::Io(format!("fsync {}: {e}", media_path.display())))?;
-        }
+        // Fsynced before the rename can publish it: the library copy is what a Move source is
+        // checked against before it is deleted, so it must be on disk rather than in the page cache.
+        original.sync_all().map_err(|e| staged_err("fsync", e))?;
+        drop(original);
         tracing::debug!(
             asset_id = %asset_id,
             plaintext_size = enc.plaintext_size,
-            "import: original hashed, encrypted and staged in one pass"
+            "import: original encrypted from its staged copy"
         );
         self.stage(asset_id, ImportStage::Signing);
-        drop(held);
 
         // Still-derived sidecar metadata, from the decode pass above: the
         // header-derived `content_type`, pixel `dimensions`, the chromahash `lqip`, and the
@@ -1913,6 +1928,23 @@ impl Workspace {
         src: &Path,
         opts: SignedImportOptions,
     ) -> Result<StreamedImport> {
+        let watched = watched_from_now(self.stage_observer());
+        let read = Staging::of(&self.root)
+            .read(src, true)
+            .map_err(|error| read_failed(src, error))
+            .and_then(|staged| self.read_staged(staged, src, watched));
+        self.import_read_streaming(asset_id, album_id, src, opts, read)
+    }
+
+    /// [`import_asset_streaming`](Self::import_asset_streaming) of a `src` that was `read` already.
+    pub(crate) fn import_read_streaming(
+        &mut self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        src: &Path,
+        opts: SignedImportOptions,
+        read: Result<ReadSource>,
+    ) -> Result<StreamedImport> {
         let opts = SignedImportOptions {
             defer_source_release: true,
             ..opts
@@ -1921,7 +1953,7 @@ impl Workspace {
         // Listed before the import commits: a process killed right after that has listed what the
         // next run is to release. An entry whose import never commits leaves the list then.
         self.list_streamed(&asset_id)?;
-        let imported = self.import_asset_as(asset_id, album_id, src, &opts)?;
+        let imported = self.import_read_asset(asset_id, album_id, src, &opts, read)?;
         Ok(StreamedImport {
             asset_id,
             left_out: imported.left_out,

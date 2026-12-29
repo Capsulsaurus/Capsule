@@ -94,10 +94,11 @@ an original that could not be read, an upload the server refused, a source that 
 kept because the server does not hold it yet, or an original that `import --stream` could not release.
 Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An import that stopped early is
-`partial` too. Its document says why under `stopped`, whose `kind` is `cancelled` after a Ctrl-C and
-`source_gone` when the source went away, and counts the files left under `not_reached`; with `--stream`
-the reason is under `paused`. An export or import that a second Ctrl-C cuts off before it can stop is also
-`partial`, without its document; its message says how to go on with it.
+`partial` too. Its document says why under `stopped`, whose `kind` is `cancelled` after a Ctrl-C,
+`source_gone` when the source went away and `no_space` when the next file did not fit, and counts
+the files left under `not_reached`; with `--stream` the reason is under `paused`. An export or import
+that a second Ctrl-C cuts off before it can stop is also `partial`, without its document; its message
+says how to go on with it.
 
 A command that sends files waits when the server cannot take them for now, for example because its disk
 is full or it limits requests. It says so on stderr as the wait begins, with the server, the reason and

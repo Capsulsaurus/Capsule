@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::import::{
     CancellationToken, ImportConfig, SourceAdapter as _, TakeoutAdapter,
-    execute_with_source_metadata, plan, scan_paths,
+    execute_with_source_metadata, plan, plan_by_reading, scan_paths,
 };
 use crate::lifecycle::{DerivativeStatus, Workspace};
 
@@ -68,7 +68,8 @@ fn the_forecast_is_what_the_import_then_does() {
     let plan = plan(&scan, ws.db(), &config).unwrap();
     let source = SourceMetadataIndex::empty();
 
-    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&plan, &source)
+    let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&decided, &source)
         .unwrap()
         .into_iter()
         .map(|(path, file)| match file {
@@ -112,8 +113,8 @@ fn a_forecast_ends_when_its_source_is_gone() {
     fs::write(&photo, b"photo").unwrap();
     let ws = library(lib.path());
     let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
-    let plan = plan(&scan, ws.db(), &ImportConfig::default()).unwrap();
     let source = SourceMetadataIndex::empty();
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
 
     fail(&photo, Op::Open, 4);
     let foreseen = foresee(&plan, &source).unwrap();
@@ -129,10 +130,59 @@ fn a_forecast_ends_when_its_source_is_gone() {
     assert_eq!(gone, SourceGone(src.path().to_path_buf()));
 }
 
+/// Each file of the export `src` that would be imported, by name, and whether it is dated.
+fn dated_files(src: &std::path::Path) -> Vec<(String, bool)> {
+    let lib = TempDir::new().unwrap();
+    let ws = library(lib.path());
+    let extracted = TakeoutAdapter::new().extract(&[src.to_path_buf()]).unwrap();
+    let source = SourceMetadataIndex::from_extracted(&extracted);
+    let scan = extracted.to_scan_result();
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
+    foresee(&plan, &source)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(path, file)| match file {
+            FileForecast::Import { dated, .. } => {
+                Some((path.file_name()?.to_string_lossy().into_owned(), dated))
+            }
+            FileForecast::Skip(_) => None,
+        })
+        .collect()
+}
+
+/// An edited file without EXIF or a record is dated by the original it is stacked with, as the import
+/// dates it, and one whose original has no date is not.
+#[test]
+fn the_date_in_an_original_is_one_for_its_edited_file() {
+    use crate::import::enrichment::archive_tests::contested_jpeg;
+
+    let src = TempDir::new().unwrap();
+    let folder = src.path().join("Google Photos/A");
+    fs::create_dir_all(&folder).unwrap();
+    for (name, bytes) in [
+        ("dated.jpg", &contested_jpeg()[..]),
+        ("dated-edited.jpg", b"the edit of it"),
+        ("undated.jpg", b"another"),
+        ("undated-edited.jpg", b"the edit of the other"),
+    ] {
+        fs::write(folder.join(name), bytes).unwrap();
+    }
+    let mut dated = dated_files(src.path());
+    dated.sort();
+    let named = |(name, dated): (&str, bool)| (name.to_owned(), dated);
+    let expected = [
+        ("dated-edited.jpg", true),
+        ("dated.jpg", true),
+        ("undated-edited.jpg", false),
+        ("undated.jpg", false),
+    ];
+    assert_eq!(dated, expected.map(named));
+}
+
 /// A photo without EXIF is dated by the exporter's record, its own or that of its copy.
 #[test]
 fn a_date_of_the_exporter_is_a_date() {
-    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let src = TempDir::new().unwrap();
     let folder = |name: &str| src.path().join("Google Photos").join(name);
     for name in ["A", "B"] {
         fs::create_dir_all(folder(name)).unwrap();
@@ -142,27 +192,7 @@ fn a_date_of_the_exporter_is_a_date() {
     let record = br#"{"title":"same.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#;
     fs::write(folder("B").join("same.jpg.json"), record).unwrap();
 
-    let ws = library(lib.path());
-    let extracted = TakeoutAdapter::new()
-        .extract(&[src.path().to_path_buf()])
-        .unwrap();
-    let source = SourceMetadataIndex::from_extracted(&extracted);
-    let plan = plan(
-        &extracted.to_scan_result(),
-        ws.db(),
-        &ImportConfig::default(),
-    )
-    .unwrap();
-    let dated: Vec<(String, bool)> = foresee(&plan, &source)
-        .unwrap()
-        .into_iter()
-        .filter_map(|(path, file)| match file {
-            FileForecast::Import { dated, .. } => {
-                Some((path.file_name()?.to_string_lossy().into_owned(), dated))
-            }
-            FileForecast::Skip(_) => None,
-        })
-        .collect();
+    let dated = dated_files(src.path());
     assert_eq!(dated.len(), 2);
     assert!(dated.contains(&("same.jpg".to_owned(), true)));
     assert!(dated.contains(&("undated.jpg".to_owned(), false)));

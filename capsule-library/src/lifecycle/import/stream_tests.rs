@@ -181,17 +181,20 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
         Asked::Take(photo.len() as u64),
         Asked::Take(pixels * 16),
         // The decoded frame, 4 bytes for each pixel, stays for the placeholder.
-        Asked::GiveBack(pixels * 12),
+        Asked::GiveBack(photo.len() as u64 + pixels * 12),
         Asked::Take(pixels * 80),
         Asked::GiveBack(pixels * 84),
     ];
+    let staging = Staging::of(dir.path());
     let read = |allowance: &Recorded| {
-        ReadSource::read_ahead(&src, Previews::Later, None, allowance).map(|read| read.unwrap())
+        let staged = staging.read(&src, true).unwrap();
+        ReadSource::read_ahead(staged, &src, Previews::Later, None, allowance)
+            .map(|read| read.unwrap())
     };
 
     let plenty = Recorded::default();
     let source = read(&plenty).expect("it is read");
-    assert_eq!(source.held.as_deref(), Some(photo.as_slice()));
+    assert_eq!(fs::read(source.copy.path()).unwrap(), photo);
     assert_eq!(plenty.asked(), asked);
     for (granted, asked_until) in [(0, 1), (1, 2), (2, 4)] {
         let short = Recorded::granting(granted);

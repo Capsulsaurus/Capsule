@@ -5,16 +5,13 @@ use capsule_library::import::{PlanCounts, StreamedOutcome};
 use super::*;
 
 /// What a streamed file carries and the library did not take is named and counted as without
-/// `--stream`, and a second copy in the source names the file that stands for both.
+/// `--stream`.
 #[test]
-fn the_report_names_what_was_not_taken_and_a_second_copy() {
+fn the_report_names_what_was_not_taken() {
     let plan = ImportActionPlan {
         actions: vec![],
         counts: PlanCounts::default(),
-        notes: vec![(
-            "/src/b/1.jpg".into(),
-            ScanNote::CopyOf("/src/a/1.jpg".into()),
-        )],
+        notes: vec![],
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -45,18 +42,8 @@ fn the_report_names_what_was_not_taken_and_a_second_copy() {
         (&1.into(), &1.into())
     );
     assert_eq!(
-        json["outcomes"][3],
-        serde_json::json!({
-            "path": "/src/b/1.jpg",
-            "status": "duplicate",
-            "asset_id": null,
-            "reason": "the same bytes as /src/a/1.jpg",
-            "not_taken": [],
-        })
-    );
-    assert_eq!(
         summary_line(&report),
-        "Done: 3 imported and released, 0 kept on this device, 1 duplicate(s), 0 error(s). \
+        "Done: 3 imported and released, 0 kept on this device, 0 duplicate(s), 0 error(s). \
          1 with a caption, keyword or rating that was not all taken; their originals keep it. \
          1 with XMP metadata that was not read and may hold a caption, keywords or a rating; \
          their originals keep it."
@@ -133,7 +120,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
     let run = StreamingReport {
         outcomes: vec![
             outcome("/src/a.jpg", StreamedState::Released),
-            outcome("/src/b.jpg", StreamedState::CopySkipped),
+            outcome("/src/b.jpg", StreamedState::Duplicate),
         ],
         halted: None,
     };
@@ -144,7 +131,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
     assert_eq!(copy.status, StreamFileStatus::Duplicate);
     assert_eq!(copy.asset_id, Some(asset.to_string()));
 
-    let held = held_move_sources(&plan, &run);
+    let held = held_move_sources(&run);
     let held: Vec<_> = held
         .iter()
         .map(|h| (h.source.clone(), h.asset_id))
