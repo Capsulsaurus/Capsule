@@ -363,6 +363,7 @@ impl SourceAdapter for CameraAdapter {
         Ok(ExtractedImport {
             entries,
             notes: Vec::new(),
+            staged_copies: true,
         })
     }
 }

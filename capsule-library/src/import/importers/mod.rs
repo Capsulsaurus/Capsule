@@ -264,6 +264,9 @@ pub struct ExtractedImport {
     /// The exporter's files that no entry carries: a sidecar that pairs with nothing or that could
     /// not be parsed, and a second copy of a file. Sorted by path.
     pub notes: Vec<(PathBuf, ScanNote)>,
+    /// Whether the files are copies the adapter made, whose file system dates say nothing of the
+    /// originals.
+    pub staged_copies: bool,
 }
 
 impl ExtractedImport {

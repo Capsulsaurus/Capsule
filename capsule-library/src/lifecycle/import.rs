@@ -1158,14 +1158,10 @@ impl Workspace {
                 original_filename: Some(file_name.to_owned()),
                 ..SidecarEnrichment::default()
             }),
+            staged_copy: true,
             ..SignedImportOptions::default()
         };
-        // The staged copy is as old as this call, which says nothing of the photo.
-        let read = self.read_now(&staged).map(|read| ReadSource {
-            times: FileTimes::default(),
-            ..read
-        });
-        let imported = self.import_read_asset(Uuid::now_v7(), album_id, &staged, &opts, Some(read));
+        let imported = self.import_asset_with(album_id, &staged, &opts);
         if imported.is_err() {
             // A failed import must not leave staged plaintext behind.
             let _ = fs::remove_file(&staged);
@@ -1383,10 +1379,15 @@ impl Workspace {
             now,
         );
         // Kept as facts of the file and nothing else: neither is taken for the capture time.
-        let source_times = SourceTimes::new(times.modified, times.created, now);
+        let source_times = if opts.staged_copy {
+            None
+        } else {
+            SourceTimes::new(times.modified, times.created, now)
+        };
         tracing::debug!(
             asset_id = %asset_id,
             read = ?times,
+            staged_copy = opts.staged_copy,
             kept = ?source_times,
             "import: source times resolved"
         );
