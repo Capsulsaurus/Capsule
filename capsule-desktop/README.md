@@ -1,8 +1,9 @@
 # capsule-desktop
 
 The Linux app, on GTK 4 and libadwaita. It creates, opens and unlocks a library on this computer's
-disk, shows its photos in a grid and one at a time, and links it to a new account on a server. What
-it may do and why it exists is in [Clients](../capsule-docs/src/content/docs/design/clients.md#the-linux-app).
+disk, shows its photos in a grid and one at a time, opens a video in the system's player, and links
+the library to a new account on a server. What it may do and why it exists is in
+[Clients](../capsule-docs/src/content/docs/design/clients.md#the-linux-app).
 
 The widgets are behind the `gtk` feature, which is off by default. Without it the crate is a library
 that needs no system package, so `cargo build --workspace` works anywhere.
@@ -50,7 +51,14 @@ own:
 | Right, Left   | The next photo, the previous one                 |
 | `1`, `0`      | Every pixel of the original, the whole photo     |
 | `+`, `-`      | Closer, up to four screen pixels to one, farther |
+| `O`           | The video, in the system's default player        |
 | Escape        | Back to the grid                                 |
+
+`O` opens the selected video from the grid too. The player gets a copy, so nothing it does reaches the
+original. On Btrfs, Fedora's default, the copy is there at once and takes no space. On ext4 a large
+video takes as long as copying it, and needs as much free space. The copy goes when the next video is
+opened or the library is closed, so save what you make of it in another folder than the one it is in.
+A video that came through an upload link is not opened.
 
 A search for the name of a place finds the photos whose places the library has named already
 (`capsule places names`). The app opens no place data of its own.

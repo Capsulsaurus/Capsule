@@ -30,10 +30,12 @@ use crate::strings::Strings;
 use crate::zoom::Zoom;
 
 mod photos;
+mod player;
 mod tile;
 mod viewer;
 
 use photos::PhotoCount;
+use player::Playing;
 use tile::Tile;
 use viewer::{Ask, Viewer};
 
@@ -80,6 +82,9 @@ pub(super) struct Gallery {
     /// The answer of the newest search, with what was searched for, when it came while one photo was
     /// shown. The list stays as it is under that page.
     answered: RefCell<Option<(String, Result<Found, String>)>>,
+
+    /// The video that is opened in the system's player.
+    playing: Playing,
 
     /// The page of one photo, while it is shown.
     viewer: RefCell<Option<Rc<Viewer>>>,
@@ -175,6 +180,7 @@ impl Gallery {
             searched: RefCell::default(),
             searches: Cell::default(),
             answered: RefCell::default(),
+            playing: Playing::new(),
             viewer: RefCell::default(),
             strings,
         });
@@ -187,6 +193,7 @@ impl Gallery {
     /// Hold the library no longer, so that it can be closed.
     pub(super) fn let_go(&self) {
         self.reader.let_go();
+        self.playing.let_go();
     }
 
     fn lay_out(&self, name: &str, below: &impl IsA<gtk4::Widget>) {
@@ -235,6 +242,7 @@ impl Gallery {
         let content = adw::ToolbarView::new();
         content.add_top_bar(&bar);
         content.set_content(Some(&self.stack));
+        content.add_bottom_bar(&self.playing.notice);
         content.add_bottom_bar(&self.position);
         self.split.set_sidebar(Some(&sidebar));
         self.split.set_content(Some(&content));
@@ -282,6 +290,22 @@ impl Gallery {
             self,
             move |_, at| gallery.open(at as usize)
         ));
+        let keys = gtk4::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, held| {
+                // The other keys of the page of one photo mean nothing here.
+                if ask_of(key, held, false) != Some(Ask::Play) {
+                    return glib::Propagation::Proceed;
+                }
+                gallery.play();
+                glib::Propagation::Stop
+            }
+        ));
+        self.grid.add_controller(keys);
         self.selection.connect_selected_notify(glib::clone!(
             #[weak(rename_to = gallery)]
             self,
@@ -437,6 +461,7 @@ impl Gallery {
 
     /// Say below the grid where its current photo is.
     fn tell_position(&self) {
+        self.keep_playing();
         let browser = self.browser.borrow();
         let text = browser
             .current()
@@ -592,6 +617,7 @@ impl Gallery {
                 scroller.grab_focus();
             }
         ));
+        self.playing.repeat_on(&viewer.player);
         viewer.asked.set(Some(Instant::now()));
         self.viewer.replace(Some(Rc::clone(&viewer)));
         self.show_current(&viewer);
@@ -625,6 +651,10 @@ impl Gallery {
         };
         let asked = Instant::now();
         let is_new = match ask {
+            Ask::Play => {
+                self.play();
+                false
+            }
             Ask::Step(step) => self.browser.borrow_mut().step(step),
             Ask::Zoom(to) => viewer.zoom_to(to),
             Ask::Closer => viewer.zoom_to(viewer.zoom().closer()),
@@ -684,6 +714,7 @@ impl Gallery {
             };
             (photo, browser.at(), browser.len(), browser.ahead())
         };
+        self.keep_playing();
         let of = |size| Key {
             photo: photo.id,
             size,
@@ -699,6 +730,7 @@ impl Gallery {
             let zoom = viewer.zoom();
             match ask {
                 Ask::Step(step) => self.browser.borrow().can(step),
+                Ask::Play => photo.is_video,
                 Ask::Zoom(to) => zoom != to,
                 Ask::Closer => zoom.closer() != zoom,
                 Ask::Farther => zoom.farther() != zoom,
@@ -797,6 +829,7 @@ fn ask_of(key: gdk::Key, held: gdk::ModifierType, is_right_to_left: bool) -> Opt
     Some(match key {
         gdk::Key::Right | gdk::Key::KP_Right => Ask::Step(onward),
         gdk::Key::Left | gdk::Key::KP_Left => Ask::Step(back),
+        gdk::Key::o | gdk::Key::O => Ask::Play,
         gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Ask::Closer,
         gdk::Key::minus | gdk::Key::KP_Subtract => Ask::Farther,
         gdk::Key::_0 | gdk::Key::KP_0 => Ask::Zoom(Zoom::Fit),

@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">Metti in pausa la presentazione</string>
     <string name="app_viewer_play">Riproduci</string>
     <string name="app_viewer_play_slideshow">Avvia la presentazione</string>
+    <string name="app_viewer_player_failed">Impossibile aprire il video: %s</string>
+    <string name="app_viewer_player_from_guest">Questo video è arrivato tramite un link di caricamento. Capsule non apre i file di sconosciuti in un’altra app.</string>
+    <string name="app_viewer_player_none">Non c’è un’app per questo video. Installa un lettore video e riprova.</string>
+    <string name="app_viewer_player_open">Apri nel lettore video</string>
+    <string name="app_viewer_player_opening">Apertura nel lettore video…</string>
     <string name="app_viewer_previous_photo">Foto precedente</string>
     <string name="app_viewer_sample_description">Una foto sostitutiva su cui disegnare le aree</string>
     <string name="app_viewer_sample_title">Foto di esempio</string>

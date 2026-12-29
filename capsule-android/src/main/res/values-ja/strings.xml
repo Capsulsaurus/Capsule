@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">スライドショーを一時停止</string>
     <string name="app_viewer_play">再生</string>
     <string name="app_viewer_play_slideshow">スライドショーを再生</string>
+    <string name="app_viewer_player_failed">ビデオを開けませんでした: %s</string>
+    <string name="app_viewer_player_from_guest">このビデオはアップロードリンクから届きました。Capsuleは知らない人のファイルをほかのアプリで開きません。</string>
+    <string name="app_viewer_player_none">このビデオを開けるアプリがありません。ビデオプレーヤーをインストールして、もう一度お試しください。</string>
+    <string name="app_viewer_player_open">ビデオプレーヤーで開く</string>
+    <string name="app_viewer_player_opening">ビデオプレーヤーで開いています…</string>
     <string name="app_viewer_previous_photo">前の写真</string>
     <string name="app_viewer_sample_description">領域を描くためのサンプル写真</string>
     <string name="app_viewer_sample_title">サンプル写真</string>

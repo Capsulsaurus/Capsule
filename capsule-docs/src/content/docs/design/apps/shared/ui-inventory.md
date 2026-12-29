@@ -53,7 +53,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 ## Elements
 
-**Platforms** lists CLI, macOS, iOS, Android, web and tvOS in that order: `F` full, `S` subset, `-` none. The Linux app has no column: so far it serves `library-picker`, `timeline-grid`, `asset-page`, `asset-pager`, `album-detail`, `search-field` and `search-results`. For `cull-pass`, the CLI's `F` is the `capsule cull` command and not a screen. A status comes from reading the code, not from running it.
+**Platforms** lists CLI, macOS, iOS, Android, web and tvOS in that order: `F` full, `S` subset, `-` none. The Linux app has no column: so far it serves `library-picker`, `timeline-grid`, `asset-page`, `asset-pager`, `album-detail`, `search-field` and `search-results`, and it opens a video in the system's player in place of `video-player`. For `cull-pass`, the CLI's `F` is the `capsule cull` command and not a screen. A status comes from reading the code, not from running it.
 
 <!-- inventory:start -->
 

@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">Diashow pausieren</string>
     <string name="app_viewer_play">Abspielen</string>
     <string name="app_viewer_play_slideshow">Diashow abspielen</string>
+    <string name="app_viewer_player_failed">Das Video konnte nicht geöffnet werden: %s</string>
+    <string name="app_viewer_player_from_guest">Dieses Video kam über einen Upload-Link. Capsule öffnet Dateien von Fremden nicht in einer anderen App.</string>
+    <string name="app_viewer_player_none">Es gibt keine App für dieses Video. Installiere einen Videoplayer und versuche es erneut.</string>
+    <string name="app_viewer_player_open">Im Videoplayer öffnen</string>
+    <string name="app_viewer_player_opening">Wird im Videoplayer geöffnet …</string>
     <string name="app_viewer_previous_photo">Vorheriges Foto</string>
     <string name="app_viewer_sample_description">Ein Platzhalterfoto zum Zeichnen von Bereichen</string>
     <string name="app_viewer_sample_title">Beispielfoto</string>

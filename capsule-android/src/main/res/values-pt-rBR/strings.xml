@@ -1861,6 +1861,11 @@
     <string name="app_viewer_pause_slideshow">Pausar Apresentação</string>
     <string name="app_viewer_play">Reproduzir</string>
     <string name="app_viewer_play_slideshow">Reproduzir Apresentação</string>
+    <string name="app_viewer_player_failed">Não foi possível abrir o vídeo: %s</string>
+    <string name="app_viewer_player_from_guest">Este vídeo chegou por um link de envio. O Capsule não abre arquivos de desconhecidos em outro app.</string>
+    <string name="app_viewer_player_none">Não há um app para este vídeo. Instale um reprodutor de vídeo e tente novamente.</string>
+    <string name="app_viewer_player_open">Abrir no reprodutor de vídeo</string>
+    <string name="app_viewer_player_opening">Abrindo no reprodutor de vídeo…</string>
     <string name="app_viewer_previous_photo">Foto Anterior</string>
     <string name="app_viewer_sample_description">Uma foto de exemplo para desenhar áreas</string>
     <string name="app_viewer_sample_title">Foto de Exemplo</string>
