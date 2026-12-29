@@ -370,6 +370,22 @@ fn camera_import(fixture: &Fixture, addr: SocketAddr) -> Output {
     )
 }
 
+/// What `capsule show --json` prints of `asset`.
+fn show(fixture: &Fixture, asset: &str) -> Value {
+    json_stdout(&spawn(
+        &fixture.home,
+        &[
+            "show",
+            asset,
+            "--library",
+            path(&fixture.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    ))
+}
+
 // ── The tests ────────────────────────────────────────────────────────────────
 
 #[test]
@@ -391,6 +407,15 @@ fn a_camera_is_imported_under_a_stable_identity_and_a_second_run_fetches_nothing
     assert_eq!(report["receive"]["received"], 2, "{report:#}");
     assert_eq!(report["receive"]["failures"], Value::Array(vec![]));
     assert_eq!(report["import"]["imported"], 2, "{report:#}");
+    // The dates of the staged copies say nothing of the photos.
+    let outcomes = report["import"]["outcomes"].as_array().expect("outcomes");
+    assert_eq!(outcomes.len(), 2, "{report:#}");
+    for outcome in outcomes {
+        let asset = outcome["asset_id"].as_str().expect("an asset");
+        let shown = show(&fixture, asset);
+        assert_eq!(shown["asset_id"], asset, "{shown:#}");
+        assert_eq!(shown.get("source_times"), Some(&Value::Null), "{shown:#}");
+    }
     assert_eq!(report["events"]["probes"], 1, "{report:#}");
     assert_eq!(report["events"]["events"], 1, "{report:#}");
     assert!(seen.probe_answered, "the event reader answered the probe");

@@ -18,6 +18,7 @@
 //!   superseded ones included when the history is kept, is snapped to a 1,000 m grid,
 //!   and `gps_capture` (altitude, accuracy, GPS time, direction) is removed whole.
 //! - **Original file name**: `original_filename` is removed.
+//! - **Source times**: `source_times` is removed.
 //! - **Personal contact tags and image regions**: a face is matched to a person only as a
 //!   labelled region, so `regions` is removed whole, and that one strip covers both rows.
 //!
@@ -52,6 +53,8 @@ pub struct ExportPrivacy {
     pub retain_device_ids: bool,
     /// Keep the name the original had when it entered the library.
     pub retain_original_filename: bool,
+    /// Keep the dates the file had when it entered the library.
+    pub retain_source_times: bool,
     /// Keep the import session id.
     pub retain_session_id: bool,
     /// Keep the superseded log of every last-writer-wins register: the values an edit
@@ -67,6 +70,7 @@ impl ExportPrivacy {
         retain_full_gps: true,
         retain_camera_serial: true,
         retain_original_filename: true,
+        retain_source_times: true,
         retain_device_ids: true,
         retain_session_id: true,
         retain_superseded: true,
@@ -246,6 +250,10 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
     }
     if !privacy.retain_original_filename && out.original_filename.take().is_some() {
         tracing::debug!("export: original file name stripped");
+        stripped = true;
+    }
+    if !privacy.retain_source_times && out.source_times.take().is_some() {
+        tracing::debug!("export: source times stripped");
         stripped = true;
     }
     if !privacy.retain_device_ids && strip_device_ids(&mut out) {

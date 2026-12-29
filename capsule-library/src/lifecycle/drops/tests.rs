@@ -199,6 +199,7 @@ fn an_adopted_drop_survives_reopen_and_takes_edits() {
         Some("Beach.JPG"),
         "the name sealed with the drop is in the signed sidecar"
     );
+    assert_eq!(restored.sidecar.source_times, None);
     assert_eq!(ws2.read_plaintext(&asset_id).unwrap(), plaintext);
     assert_eq!(ws2.verify(&asset_id).unwrap(), VerifyOutcome::Accept);
 

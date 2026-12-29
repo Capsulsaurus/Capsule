@@ -82,6 +82,7 @@ pub const FAVORITE_RATING: u8 = MAX_RATING;
 #[derive(Debug, Default, Clone)]
 pub struct SourceMetadataIndex {
     by_path: BTreeMap<PathBuf, ExtractedMetadata>,
+    staged_copies: bool,
 }
 
 impl SourceMetadataIndex {
@@ -105,13 +106,25 @@ impl SourceMetadataIndex {
                 by_path.insert(path.clone(), metadata);
             }
         }
-        Self { by_path }
+        Self {
+            by_path,
+            staged_copies: extracted.staged_copies,
+        }
     }
 
     /// Index records by the source file each describes.
     #[must_use]
     pub fn from_records(by_path: BTreeMap<PathBuf, ExtractedMetadata>) -> Self {
-        Self { by_path }
+        Self {
+            by_path,
+            staged_copies: false,
+        }
+    }
+
+    /// Whether the source files are copies the adapter made ([`ExtractedImport::staged_copies`]).
+    #[must_use]
+    pub fn staged_copies(&self) -> bool {
+        self.staged_copies
     }
 
     /// The folded record for a source file, if the export carried one.

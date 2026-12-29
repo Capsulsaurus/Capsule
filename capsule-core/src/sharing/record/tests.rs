@@ -352,6 +352,7 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         capture_settings: None,
         media_subtype: None,
         original_filename: None,
+        source_times: None,
         device_id: Uuid::nil(),
         session_id: Uuid::nil(),
         gps: None,
