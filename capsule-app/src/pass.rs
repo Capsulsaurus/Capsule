@@ -485,7 +485,7 @@ impl CullingPass {
     }
 
     /// Drop photos that left the pass, swept to the trash for one. A decision on none but them can no
-    /// longer be undone.
+    /// longer be undone, and the undo of another leads to a photo that is left.
     pub fn remove(&mut self, ids: &[Uuid]) {
         let gone: HashSet<Uuid> = ids.iter().copied().collect();
         if gone.is_empty() {
@@ -503,10 +503,19 @@ impl CullingPass {
             let members = group.members.iter();
             self.group_of.extend(members.map(|m| (m.asset_id, at)));
         }
-        self.history.retain(|_, decision| {
+        let place = |id: &Uuid| self.group_of.get(id).copied().unwrap_or(usize::MAX);
+        // Also what is being undone: an undo that fails can be asked for again.
+        let undoing = self.undoing.values_mut().map(|(_, decision)| decision);
+        for decision in self.history.values_mut().chain(undoing) {
             decision.before.retain(|id, _| !gone.contains(id));
-            !decision.before.is_empty()
-        });
+            if gone.contains(&decision.at) {
+                // To the first that is left, so that an undo leads to a photo it changes.
+                let left = decision.before.keys().min_by_key(|id| place(id));
+                decision.at = left.copied().unwrap_or(decision.at);
+            }
+        }
+        self.history
+            .retain(|_, decision| !decision.before.is_empty());
         self.rebuild(anchor);
     }
 
@@ -637,7 +646,9 @@ impl CullingPass {
                 let before = decision.before.get(&photo.asset_id);
                 before.is_none_or(|before| *before == photo.now)
             };
-            if stored.is_empty() || !stored.iter().all(is_back) {
+            // Empty when all of its photos were swept meanwhile.
+            let is_left = !decision.before.is_empty();
+            if is_left && (stored.is_empty() || !stored.iter().all(is_back)) {
                 self.history.insert(of, decision);
             }
         }

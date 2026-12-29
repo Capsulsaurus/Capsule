@@ -489,6 +489,45 @@ fn a_swept_photo_cannot_be_undone() {
     assert_eq!(pass.undo(), None);
 }
 
+#[test]
+fn undoing_a_range_whose_first_photo_was_swept_leads_to_one_that_is_left() {
+    // Listed against the order of the ids, so that the first is the first of the list.
+    let mut pass = plain([5, 4, 3, 2, 1]);
+    let _ = pass.verdict_on(&[0, 1, 2, 3], CullFlag::Reject);
+    for rescued in [id(3), id(2)] {
+        assert!(pass.go_to(rescued));
+        let _ = give(&mut pass, CullFlag::Neutral);
+    }
+    let swept = pass.sweep_candidates();
+    assert_eq!(swept, [id(5), id(4)]);
+    pass.remove(&swept);
+    for rescued in [id(2), id(3)] {
+        assert_eq!(pass.undo().map(|undo| undo.at), Some(rescued));
+    }
+    pass.go_to(id(1));
+    let undo = pass.undo().expect("two of the range are left");
+    assert_eq!((undo.at, undo.targets), (id(3), vec![id(2), id(3)]));
+    assert_eq!(at(&pass), Some(id(3)));
+}
+
+#[test]
+fn an_undo_that_fails_after_a_sweep_is_of_the_photos_that_are_left() {
+    let mut pass = plain([1, 2]);
+    let _ = give(&mut pass, CullFlag::Pick);
+    let _ = pass.verdict_on(&[0, 1], CullFlag::Reject);
+    let range = pass.undo().expect("the range");
+    pass.remove(&[id(1)]);
+    pass.revert(range.serial, &[]);
+    assert_eq!(pass.undo().map(|undo| undo.at), Some(id(2)));
+
+    let mut pass = plain([1, 2]);
+    let _ = give(&mut pass, CullFlag::Reject);
+    let only = pass.undo().expect("the reject");
+    pass.remove(&[id(1)]);
+    pass.revert(only.serial, &[]);
+    assert!(!pass.accepts(Verb::Undo));
+}
+
 /// Undoing a verdict on a stack that was opened since lands in it, and the other way round.
 #[test]
 fn undo_finds_the_photo_whether_its_stack_is_open_or_not() {
