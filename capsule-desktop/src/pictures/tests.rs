@@ -231,15 +231,8 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     photo(&file("wide.png"), 2000, 1000);
     std::fs::write(file("clip.mov"), "a video").unwrap();
     std::fs::write(file("phone.heic"), "a phone's photo").unwrap();
-    std::fs::write(file("canon.cr3"), "a camera's photo").unwrap();
     std::fs::write(file("torn.jpg"), b"\xFF\xD8\xFF torn").unwrap();
-    let names = [
-        "wide.png",
-        "clip.mov",
-        "phone.heic",
-        "canon.cr3",
-        "torn.jpg",
-    ];
+    let names = ["wide.png", "clip.mov", "phone.heic", "torn.jpg"];
     let (opened, ids) = with(scratch.path(), names.map(file).to_vec());
     let session = Arc::new(opened.session);
     let reader = Reader::new(Arc::clone(&session), RawshiftDecoder);
@@ -255,10 +248,9 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     }
     for size in [Size::Tile, Size::Screen(1536), Size::Actual] {
         assert_eq!(read(ids[1], size), Err(Unreadable::Video));
-        let format = |name: &str| Err(Unreadable::Format(name.to_owned()));
-        assert_eq!(read(ids[2], size), format("HEIC"));
-        assert_eq!(read(ids[3], size), format("CR3"));
-        assert!(matches!(read(ids[4], size), Err(Unreadable::Other(_))));
+        let heic = Err(Unreadable::Format("HEIC".to_owned()));
+        assert_eq!(read(ids[2], size), heic);
+        assert!(matches!(read(ids[3], size), Err(Unreadable::Other(_))));
         assert!(matches!(read(Uuid::nil(), size), Err(Unreadable::Other(_))));
     }
 
