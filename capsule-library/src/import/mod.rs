@@ -43,7 +43,7 @@ pub use importers::{
 };
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
-    PlanCounts, plan, plan_by_reading,
+    PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,
 };
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
 pub use record::{

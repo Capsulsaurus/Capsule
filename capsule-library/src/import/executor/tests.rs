@@ -1302,6 +1302,36 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
 }
 
 /// The file in hand is finished, nothing after it is begun, and a new run takes the rest.
+/// The time left goes by bytes: those of each candidate add up to what the start announced, for
+/// files that are imported and for duplicates alike.
+#[test]
+fn progress_counts_the_bytes_of_every_file() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    write_files(
+        src.path(),
+        &[("a.jpg", b"one"), ("b.jpg", b"three"), ("copy.jpg", b"one")],
+    );
+    let mut ws = signed_workspace(lib_dir.path());
+    let config = ImportConfig::default();
+    for imported in [2, 0] {
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        let (announced, told) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
+        let on_event = |event| match event {
+            ImportProgressEvent::ImportStarted { total_bytes, .. } => announced.set(total_bytes),
+            ImportProgressEvent::CandidateCompleted { bytes, .. } => told.borrow_mut().push(bytes),
+            _ => {}
+        };
+        let token = CancellationToken::new();
+        let summary = execute(&planned, &mut ws, &config, on_event, &token).unwrap();
+        assert_eq!(summary.imported_count(), imported);
+        let told = told.into_inner();
+        assert_eq!((announced.get(), told.len()), (11, 3));
+        assert_eq!(told.iter().sum::<u64>(), 11);
+    }
+}
+
 #[test]
 fn a_cancelled_run_finishes_its_file_and_the_next_goes_on() {
     let lib_dir = TempDir::new().unwrap();

@@ -39,7 +39,7 @@ pub struct FolderReport {
 
 /// What became of one file, as far as its album goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Filed {
+pub enum Filed {
     /// It went into the album of its folder.
     Imported,
     /// This asset has its bytes already.
@@ -50,16 +50,18 @@ pub(crate) enum Filed {
 
 /// An album as the report compares two: by id, or by name where one is not made yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AlbumRef {
-    pub(crate) id: Option<Uuid>,
-    pub(crate) name: String,
+pub struct AlbumRef {
+    /// The album, or `None` when it is not made yet.
+    pub id: Option<Uuid>,
+    /// Its name.
+    pub name: String,
 }
 
 impl FolderReport {
     /// The report of `folders` for the files of `plan`, whose paths `files` has as the report
     /// writes them. `loose` is the album of the files in no folder, `made` finds an album the
     /// import made, and `albums_of` says which albums an asset's photo is in.
-    pub(crate) fn new(
+    pub fn new(
         folders: &FolderAlbums,
         plan: &ImportActionPlan,
         loose: &AlbumRef,

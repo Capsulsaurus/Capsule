@@ -50,6 +50,53 @@ fn an_import_is_planned_without_reading_a_file() {
     assert_eq!(order(&planned), order(&decided));
 }
 
+/// Whoever waits for a dry run hears of every file and byte, and can end it between two files.
+#[test]
+fn a_plan_that_reads_tells_how_far_it_is_and_can_be_stopped() {
+    let tmp = TempDir::new().unwrap();
+    let scan = make_scan(tmp.path(), &["a.jpg", "b.jpg", "long name.jpg"]);
+    let (db, config) = (make_db(), ImportConfig::default());
+    let source = SourceMetadataIndex::empty();
+    let mut told = Vec::new();
+    let read = |far: ReadSoFar| {
+        told.push((far.files, far.bytes));
+        assert_eq!((far.total_files, far.total_bytes), (3, 23));
+        true
+    };
+    plan_by_reading_while(&scan, &db, &config, &source, read).unwrap();
+    assert_eq!(told.len(), 4);
+    assert_eq!((told[0], told[3]), ((0, 0), (3, 23)));
+
+    for last in 0..=3 {
+        let go_on = |far: ReadSoFar| far.files < last;
+        let stopped = plan_by_reading_while(&scan, &db, &config, &source, go_on);
+        assert!(stopped.unwrap_err().is::<ReadingStopped>());
+    }
+}
+
+/// A dry run that is made again has the same answer without reading a file twice.
+#[test]
+fn what_one_plan_read_the_next_does_not_read_again() {
+    use crate::import::steady::faults;
+
+    let tmp = TempDir::new().unwrap();
+    let scan = make_scan(tmp.path(), &["a.jpg", "b.jpg"]);
+    let db = make_db();
+    let first = plan(&scan, &db, &ImportConfig::default()).unwrap();
+    let changed = tmp.path().join("b.jpg");
+    fs::write(&changed, "other bytes").unwrap();
+    let read = |name: &str| faults::bytes_read(&tmp.path().join(name));
+    let before = (read("a.jpg"), read("b.jpg"));
+    let config = ImportConfig {
+        known: KnownSources::read_by(&first),
+        ..ImportConfig::default()
+    };
+    let second = plan(&scan, &db, &config).unwrap();
+    assert_eq!(read("a.jpg"), before.0, "it is as it was");
+    assert_eq!(read("b.jpg"), before.1 + 11, "it changed since");
+    assert_eq!(second.counts.to_import, 2);
+}
+
 /// Space is refused for what is sure to be new: no size an asset has, and of files of one size one.
 #[test]
 fn only_sizes_that_nothing_has_are_sure_to_be_new() {
