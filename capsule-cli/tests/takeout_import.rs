@@ -858,7 +858,7 @@ fn a_takeout_export_imports_from_its_zip_parts_without_extraction() {
     assert!(reopen(&moved).asset_ids().is_empty());
 }
 
-/// A photo that two parts hold is imported once, and `--json` names the file its copy stands for.
+/// A photo that two parts hold is imported once, and `--json` names its asset for the copy too.
 #[test]
 fn a_photo_that_two_parts_hold_is_reported_as_a_duplicate_of_the_first() {
     let fx = fixture();
@@ -893,7 +893,7 @@ fn a_photo_that_two_parts_hold_is_reported_as_a_duplicate_of_the_first() {
     assert_eq!(first["status"], "imported");
     assert_eq!(copy["path"], path(&photo("part2")));
     assert_eq!(copy["status"], "duplicate");
-    assert_eq!(copy["asset_id"], serde_json::Value::Null);
-    let of = format!("the same bytes as {}", path(&photo("part1")));
-    assert_eq!(copy["error"], of);
+    assert!(first["asset_id"].is_string(), "{report:#}");
+    assert_eq!(copy["asset_id"], first["asset_id"]);
+    assert_eq!(copy["error"], serde_json::Value::Null);
 }
