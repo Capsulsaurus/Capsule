@@ -3213,6 +3213,62 @@ fn a_canon_orientation_is_read_from_its_own_container() {
     ] {
         assert_eq!(probe(crw(degrees).file(), "crw"), orientation, "{degrees}");
     }
+    // Every number of the file is in the byte order its first two bytes name.
+    for order in [b"II", b"MM"] {
+        assert_eq!(crw_orientation(&nested_crw(order, 0)), Some(6), "{order:?}");
+    }
+}
+
+/// A CRW that states a rotation of 90 degrees, `depth` blocks below its root, and nothing else. All
+/// its blocks start where the root does, so its size grows with the depth and not with its square.
+fn nested_crw(order: &[u8; 2], depth: usize) -> Vec<u8> {
+    const HEADER: u32 = 26;
+    let little = order == b"II";
+    let short = |value: u16| {
+        if little {
+            value.to_le_bytes()
+        } else {
+            value.to_be_bytes()
+        }
+    };
+    let long = |value: u32| {
+        if little {
+            value.to_le_bytes()
+        } else {
+            value.to_be_bytes()
+        }
+    };
+    let mut file = order.to_vec();
+    file.extend(long(HEADER));
+    file.extend(b"HEAPCCDR");
+    file.resize(HEADER as usize, 0);
+    for value in [64, 16, 1.0_f32.to_bits(), 90] {
+        file.extend(long(value));
+    }
+    for tag in std::iter::once(0x1810).chain(std::iter::repeat_n(0x300A, depth)) {
+        // A directory of one entry, which is all of the block before it, and where that ends.
+        let size = file.len() as u32 - HEADER;
+        file.extend(short(1));
+        file.extend(short(tag));
+        file.extend(long(size));
+        file.extend(long(0));
+        file.extend(long(size));
+    }
+    file
+}
+
+/// Blocks are followed eight deep. Without that bound the last file here would overflow the stack,
+/// which ends the process and not only the decode.
+#[test]
+fn a_crw_is_not_followed_past_its_deepest_block() {
+    assert_eq!(crw_orientation(&nested_crw(b"II", 8)), Some(6));
+    assert_eq!(crw_orientation(&nested_crw(b"II", 9)), None);
+    let deep = nested_crw(b"II", 200_000);
+    assert_eq!(crw_orientation(&deep), None);
+    assert!(matches!(
+        RawshiftDecoder.probe(&deep, "crw"),
+        Err(MediaError::Decode { .. })
+    ));
 }
 
 /// Every entry of the root block names nearly all of it as a nested block, so each level holds the
