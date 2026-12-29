@@ -815,6 +815,8 @@ dependencies = [
  "p256",
  "proptest",
  "rawshift-image",
+ "rawshift-image-metadata",
+ "rawshift-video",
  "ring",
  "schemars",
  "serde",
@@ -4880,6 +4882,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp4-atom"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3d7433df407a636db7047600422af07145adf6ee25e0622745b0131516dbc3c"
+dependencies = [
+ "derive_more",
+ "num",
+ "pastey",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "mutate_once"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6476,6 +6491,37 @@ dependencies = [
  "gamut-webp",
  "rawshift-image-core",
  "rawshift-image-metadata",
+]
+
+[[package]]
+name = "rawshift-video"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "rawshift-core",
+ "rawshift-video-core",
+ "rawshift-video-isobmff",
+]
+
+[[package]]
+name = "rawshift-video-core"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "rawshift-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rawshift-video-isobmff"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "mp4-atom",
+ "rawshift-core",
+ "rawshift-video-core",
 ]
 
 [[package]]

@@ -264,6 +264,8 @@ dependencies = [
  "openmls_traits",
  "p256",
  "rawshift-image",
+ "rawshift-image-metadata",
+ "rawshift-video",
  "serde",
  "serde_bytes",
  "serde_json",
@@ -272,7 +274,7 @@ dependencies = [
  "shake",
  "subtle",
  "tar",
- "thiserror",
+ "thiserror 2.0.21",
  "tracing",
  "tzf-rs",
  "unicode-normalization",
@@ -586,6 +588,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_more"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
+dependencies = [
+ "derive_more-impl",
+]
+
+[[package]]
+name = "derive_more-impl"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "rustc_version",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -826,7 +849,7 @@ version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b17c79c8672b675d538dceffda1dd5d00ba279cbcca4f75c7b4fa847741d5d31"
 dependencies = [
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -835,7 +858,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0c77286f49dd3b255466f13fc8aba931e0116288270ec7ba777012dc8a3c8a6"
 dependencies = [
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -843,7 +866,7 @@ name = "gamut-core"
 version = "4.0.0"
 source = "git+https://github.com/visualcommons/gamut?rev=da2b7b925ec7577bdb6a2c35b3c05c05f39e9122#da2b7b925ec7577bdb6a2c35b3c05c05f39e9122"
 dependencies = [
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -889,7 +912,7 @@ source = "git+https://github.com/visualcommons/gamut?rev=da2b7b925ec7577bdb6a2c3
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -925,7 +948,7 @@ dependencies = [
  "gamut-color 4.0.0",
  "gamut-core 4.0.0",
  "md-5",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -943,7 +966,7 @@ source = "git+https://github.com/visualcommons/gamut?rev=da2b7b925ec7577bdb6a2c3
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-xmp",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -997,7 +1020,7 @@ dependencies = [
  "gamut-icc",
  "gamut-iptc",
  "gamut-xmp",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1061,7 +1084,7 @@ source = "git+https://github.com/visualcommons/gamut?rev=da2b7b925ec7577bdb6a2c3
 dependencies = [
  "gamut-core 4.0.0",
  "quick-xml",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1071,7 +1094,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "414c8c006f924c7eab64242dda127bfde5b0ba4081635b5ea2706ab604ae4fc8"
 dependencies = [
  "libm",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1504,7 +1527,7 @@ dependencies = [
  "jxl_transforms",
  "num-derive",
  "num-traits",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1995,6 +2018,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp4-atom"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3d7433df407a636db7047600422af07145adf6ee25e0622745b0131516dbc3c"
+dependencies = [
+ "derive_more",
+ "num",
+ "pastey",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "mutate_once"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2011,12 +2047,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "num"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
+dependencies = [
+ "num-bigint",
+ "num-complex",
+ "num-integer",
+ "num-iter",
+ "num-rational",
+ "num-traits",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
 dependencies = [
  "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
  "num-traits",
 ]
 
@@ -2037,6 +2096,27 @@ version = "0.1.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-iter"
+version = "0.1.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
  "num-traits",
 ]
 
@@ -2069,7 +2149,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_bytes",
- "thiserror",
+ "thiserror 2.0.21",
  "tls_codec",
  "zeroize",
 ]
@@ -2126,7 +2206,7 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2151,7 +2231,7 @@ dependencies = [
  "rand_chacha",
  "rand_core",
  "sha2",
- "thiserror",
+ "thiserror 2.0.21",
  "tls_codec",
 ]
 
@@ -2164,7 +2244,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.3",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2503,7 +2583,7 @@ dependencies = [
  "rawshift-image-tiff",
  "rawshift-image-webp",
  "rayon",
- "thiserror",
+ "thiserror 2.0.21",
  "tracing",
  "zune-core",
  "zune-ppm",
@@ -2544,7 +2624,7 @@ dependencies = [
  "gamut-core 4.0.0",
  "gamut-icc",
  "rawshift-core",
- "thiserror",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2738,6 +2818,37 @@ dependencies = [
  "gamut-webp",
  "rawshift-image-core",
  "rawshift-image-metadata",
+]
+
+[[package]]
+name = "rawshift-video"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "rawshift-core",
+ "rawshift-video-core",
+ "rawshift-video-isobmff",
+]
+
+[[package]]
+name = "rawshift-video-core"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "gamut-color 4.0.0",
+ "gamut-core 4.0.0",
+ "rawshift-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rawshift-video-isobmff"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5feffcad54a60487d19b7f48951357b060e3bbbd#5feffcad54a60487d19b7f48951357b060e3bbbd"
+dependencies = [
+ "mp4-atom",
+ "rawshift-core",
+ "rawshift-video-core",
 ]
 
 [[package]]
@@ -3047,11 +3158,31 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+dependencies = [
+ "thiserror-impl 1.0.69",
+]
+
+[[package]]
+name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl",
+ "thiserror-impl 2.0.21",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

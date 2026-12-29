@@ -119,7 +119,7 @@ Colours are off where upstream does not read the camera's white balance from the
 
 ### Video Previews
 
-Video support waits on `rawshift-video`, which no build links yet. A video is stored, signed and verified like any file, and reports that no codec was available (:rule[M1], :rule[M3]).
+Capsule reads the metadata of a video with `rawshift-video` ([](/design/import/pipeline/#scan--extract)), but makes nothing from its frames yet. A video is stored, signed and verified like any file, and reports that no codec was available (:rule[M1], :rule[M3]).
 
 :::rules[Video]{planned="#907" complete}
 

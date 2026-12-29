@@ -1,19 +1,18 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
-use capsule_core::import::group::{attach_sidecars, group_by_stem, is_video, may_be_sidecar};
+use capsule_core::import::group::{attach_sidecars, group_by_stem, may_be_sidecar};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::special::SpecialDirectoryStatus;
 use capsule_core::metadata::AssetType;
 use walkdir::WalkDir;
 
-use self::content_identifier::extract_content_identifier;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::capsule_export;
 
-mod content_identifier;
+mod live_photo;
 
 /// Phase 1 — scan source directories and build a list of `ImportCandidate`s.
 ///
@@ -33,8 +32,7 @@ mod content_identifier;
 ///
 /// Responsibilities:
 /// - Recursive walkdir traversal, skipping special directories (`.git`, DaVinci).
-/// - Live Photo pairing: a HEIC and a `.mov` whose container metadata holds one content
-///   identifier (`content_identifier`, which bounds the read).
+/// - Live Photo pairing: a still and a clip that carry one identifier (`live_photo`).
 /// - Filename-stem grouping for RAW/JPEG pairs (delegated to `group_by_stem`).
 /// - Standalone files for everything else.
 ///
@@ -75,30 +73,15 @@ pub fn scan_with_records(
 struct Walked {
     files: Vec<PathBuf>,
     notes: BTreeMap<PathBuf, ScanNote>,
-    /// Content identifier to HEIC path, for Live Photo detection.
-    stills: HashMap<String, PathBuf>,
-    /// Content identifier to MOV path.
-    clips: HashMap<String, PathBuf>,
 }
 
 fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Walked {
     let excluder = exclusions.within(source_paths);
     let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
-    // content_identifier → heic_path (for Live Photo detection)
-    let mut content_id_map: HashMap<String, PathBuf> = HashMap::new();
-    // content_identifier → mov_path
-    let mut mov_ci_map: HashMap<String, PathBuf> = HashMap::new();
 
     for source in source_paths {
-        collect_files(
-            source,
-            &excluder,
-            &mut all_files,
-            &mut notes,
-            &mut content_id_map,
-            &mut mov_ci_map,
-        );
+        collect_files(source, &excluder, &mut all_files, &mut notes);
     }
 
     // Overlapping sources list a path more than once, but it is one file.
@@ -113,8 +96,6 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Walked {
     Walked {
         files: all_files,
         notes,
-        stills: content_id_map,
-        clips: mov_ci_map,
     }
 }
 
@@ -124,27 +105,21 @@ impl Walked {
         let Self {
             files: all_files,
             notes,
-            stills: content_id_map,
-            clips: mov_ci_map,
         } = self;
-        // Match Live Photo pairs: HEIC (with CI) + MOV (with same CI)
-        let mut live_photo_pairs: Vec<ImportCandidate> = Vec::new();
-
-        for (ci, heic) in &content_id_map {
-            if let Some(mov) = mov_ci_map.get(ci) {
-                live_photo_pairs.push(ImportCandidate {
-                    source_paths: vec![heic.clone(), mov.clone()],
-                    detected_type: AssetType::Photo,
-                    stack_type: Some(StackType::LivePhoto),
-                    detection_method: Some(DetectionMethod::ContentIdentifier),
-                    detection_key: Some(ci.clone()),
-                    members: vec![
-                        (heic.clone(), MemberRole::Primary),
-                        (mov.clone(), MemberRole::Video),
-                    ],
-                });
-            }
-        }
+        let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files)
+            .into_iter()
+            .map(|pair| ImportCandidate {
+                source_paths: vec![pair.still.clone(), pair.clip.clone()],
+                detected_type: AssetType::Photo,
+                stack_type: Some(StackType::LivePhoto),
+                detection_method: Some(DetectionMethod::ContentIdentifier),
+                detection_key: Some(pair.identifier),
+                members: vec![
+                    (pair.still, MemberRole::Primary),
+                    (pair.clip, MemberRole::Video),
+                ],
+            })
+            .collect();
 
         // Remove paired files from the flat list before stem grouping
         let paired: HashSet<&PathBuf> = live_photo_pairs
@@ -176,8 +151,6 @@ fn collect_files(
     excluder: &Excluder,
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
-    content_id_map: &mut HashMap<String, PathBuf>,
-    mov_ci_map: &mut HashMap<String, PathBuf>,
 ) {
     for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
         // Skip special directories
@@ -231,32 +204,6 @@ fn collect_files(
         if linked_folder {
             tracing::info!(path = %path.display(), "import scan: a link to a folder is not followed");
             notes.insert(path, ScanNote::LinkedFolder);
-            continue;
-        }
-
-        let ext = path
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-
-        // For HEIC files: try to extract Apple content_identifier for Live Photo pairing
-        if (ext == "heic" || ext == "heif")
-            && let Some(ci) = extract_content_identifier(&path)
-        {
-            content_id_map.insert(ci, path.clone());
-            // Don't add to regular files yet — handle in Live Photo logic
-            files.push(path);
-            continue;
-        }
-
-        // For MOV files: try to extract content_identifier for Live Photo pairing
-        if is_video(&ext)
-            && (ext == "mov" || ext == "mp4")
-            && let Some(ci) = extract_content_identifier(&path)
-        {
-            mov_ci_map.insert(ci, path.clone());
-            files.push(path);
             continue;
         }
 
