@@ -1878,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">暫停幻燈片秀</string>
     <string name="app_viewer_play">播放</string>
     <string name="app_viewer_play_slideshow">播放幻燈片秀</string>
+    <string name="app_viewer_player_failed">無法打開影片：%s</string>
+    <string name="app_viewer_player_from_guest">此影片來自上傳連結。Capsule 不會用其他 App 打開陌生人的檔案。</string>
+    <string name="app_viewer_player_none">沒有可打開此影片的 App。請安裝影片播放器後再試一次。</string>
+    <string name="app_viewer_player_open">在影片播放器中打開</string>
+    <string name="app_viewer_player_opening">正在影片播放器中打開…</string>
     <string name="app_viewer_previous_photo">上一張照片</string>
     <string name="app_viewer_sample_description">用於繪製區域的範例照片</string>
     <string name="app_viewer_sample_title">範例照片</string>

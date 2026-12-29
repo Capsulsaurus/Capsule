@@ -9,6 +9,7 @@ use crate::browse::{Filter, Kind, Photo};
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
 use crate::pictures::Unreadable;
+use crate::play;
 
 /// The app's strings in one language.
 #[derive(Debug, Clone)]
@@ -199,6 +200,20 @@ impl Strings {
             Unreadable::NotHere => self.get("app.viewer.unreadable.not_here"),
             Unreadable::Other(detail) => self.with(
                 "app.viewer.unreadable.other",
+                &[("detail", Value::Str(detail))],
+            ),
+        }
+    }
+
+    /// Why a video was not opened in the system's player, and what to do about it.
+    #[must_use]
+    pub fn unopened(&self, refusal: &play::Refusal) -> String {
+        match refusal {
+            play::Refusal::NotHere => self.get("app.viewer.unreadable.not_here"),
+            play::Refusal::FromGuest => self.get("app.viewer.player.from_guest"),
+            play::Refusal::NoPlayer => self.get("app.viewer.player.none"),
+            play::Refusal::Other(detail) => self.with(
+                "app.viewer.player.failed",
                 &[("detail", Value::Str(detail))],
             ),
         }

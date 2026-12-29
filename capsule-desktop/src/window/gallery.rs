@@ -36,6 +36,7 @@ use crate::zoom::Zoom;
 mod bar;
 mod filters;
 mod photos;
+mod player;
 mod shortcuts;
 mod tile;
 mod viewer;
@@ -43,6 +44,7 @@ mod viewer;
 use bar::{Bar, Shown};
 use filters::Filters;
 use photos::PhotoCount;
+use player::Playing;
 use shortcuts::Press;
 use tile::Tile;
 use viewer::{Ask, Viewer};
@@ -105,6 +107,9 @@ pub(super) struct Gallery {
     /// The answer of the newest search, with what was searched for, when it came while one photo was
     /// shown. The list stays as it is under that page.
     answered: RefCell<Option<(String, Result<Found, String>)>>,
+
+    /// The video that is opened in the system's player.
+    playing: Playing,
 
     /// The page of one photo, while it is shown.
     viewer: RefCell<Option<Rc<Viewer>>>,
@@ -206,6 +211,7 @@ impl Gallery {
             searched: RefCell::default(),
             searches: Cell::default(),
             answered: RefCell::default(),
+            playing: Playing::new(),
             viewer: RefCell::default(),
             strings,
         });
@@ -220,6 +226,7 @@ impl Gallery {
     /// Hold the library no longer, so that it can be closed.
     pub(super) fn let_go(&self) {
         self.reader.let_go();
+        self.playing.let_go();
     }
 
     fn lay_out(&self, name: &str, below: &impl IsA<gtk4::Widget>) {
@@ -271,6 +278,7 @@ impl Gallery {
         content.add_top_bar(&bar);
         content.set_content(Some(&self.stack));
         let below = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        below.append(&self.playing.notice);
         below.append(&self.position);
         below.append(&self.culling.root);
         content.add_bottom_bar(&below);
@@ -532,6 +540,7 @@ impl Gallery {
 
     /// Say below the grid where its current photo is, and there and below one photo what it was given.
     fn tell_position(&self) {
+        self.keep_playing();
         let text = {
             let browser = self.browser.borrow();
             let current = browser.current();
@@ -703,6 +712,7 @@ impl Gallery {
                 scroller.grab_focus();
             }
         ));
+        self.playing.repeat_on(&viewer.player);
         viewer.asked.set(Some(Instant::now()));
         self.viewer.replace(Some(Rc::clone(&viewer)));
         self.show_current(&viewer);
@@ -758,7 +768,14 @@ impl Gallery {
         // After the grid, which has keys of its own, and on the bars too: they have the keys when the
         // list is empty, and an undo may be what is wanted then.
         if let Some(content) = self.split.content() {
-            content.add_controller(self.keys(|_, _| false));
+            content.add_controller(self.keys(|gallery, press| {
+                // The other keys of the page of one photo mean nothing here.
+                let is_play = press.ask() == Some(Ask::Play);
+                if is_play {
+                    gallery.play();
+                }
+                is_play
+            }));
         }
         let Some(window) = self.window.upgrade() else {
             return;
@@ -1204,6 +1221,10 @@ impl Gallery {
         };
         let asked = Instant::now();
         let is_new = match ask {
+            Ask::Play => {
+                self.play();
+                false
+            }
             Ask::Step(step) => self.browser.borrow_mut().step(step),
             Ask::Zoom(to) => viewer.zoom_to(to),
             Ask::Closer => viewer.zoom_to(viewer.zoom().closer()),
@@ -1263,6 +1284,7 @@ impl Gallery {
             };
             (photo, browser.at(), browser.len(), browser.ahead())
         };
+        self.keep_playing();
         let of = |size| Key {
             photo: photo.id,
             size,
@@ -1278,6 +1300,7 @@ impl Gallery {
             let zoom = viewer.zoom();
             match ask {
                 Ask::Step(step) => self.browser.borrow().can(step),
+                Ask::Play => photo.is_video,
                 Ask::Zoom(to) => zoom != to,
                 Ask::Closer => zoom.closer() != zoom,
                 Ask::Farther => zoom.farther() != zoom,

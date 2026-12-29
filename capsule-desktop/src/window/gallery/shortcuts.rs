@@ -10,7 +10,8 @@ use crate::strings::Strings;
 use crate::zoom::Zoom;
 
 /// The keys of the page of one photo beside those of the pass, each with the string that names it.
-const VIEW: [(&str, &str, Ask); 4] = [
+const VIEW: [(&str, &str, Ask); 5] = [
+    ("o", "app.viewer.player.open", Ask::Play),
     (
         "<Control>1",
         "app.viewer.zoom_actual",

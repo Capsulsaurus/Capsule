@@ -9499,6 +9499,31 @@
     "origin": "machine",
     "source": "47369692f6c2d4bb"
   },
+  "app.viewer.player.failed": {
+    "message": "Impossibile aprire il video: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "Questo video è arrivato tramite un link di caricamento. Capsule non apre i file di sconosciuti in un’altra app.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "Non c’è un’app per questo video. Installa un lettore video e riprova.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "Apri nel lettore video",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "Apertura nel lettore video…",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
+  },
   "app.viewer.previous_photo": {
     "message": "Foto precedente",
     "origin": "machine",

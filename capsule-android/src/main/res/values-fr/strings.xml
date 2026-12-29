@@ -1878,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">Mettre en pause le diaporama</string>
     <string name="app_viewer_play">Lire</string>
     <string name="app_viewer_play_slideshow">Lancer le diaporama</string>
+    <string name="app_viewer_player_failed">Impossible d’ouvrir la vidéo : %s</string>
+    <string name="app_viewer_player_from_guest">Cette vidéo est arrivée par un lien de téléversement. Capsule n’ouvre pas le fichier d’un inconnu dans une autre app.</string>
+    <string name="app_viewer_player_none">Aucune app ne peut lire cette vidéo. Installez un lecteur vidéo et réessayez.</string>
+    <string name="app_viewer_player_open">Ouvrir dans le lecteur vidéo</string>
+    <string name="app_viewer_player_opening">Ouverture dans le lecteur vidéo…</string>
     <string name="app_viewer_previous_photo">Photo précédente</string>
     <string name="app_viewer_sample_description">Une photo d\'exemple pour dessiner des zones</string>
     <string name="app_viewer_sample_title">Photo d\'exemple</string>

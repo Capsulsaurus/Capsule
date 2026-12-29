@@ -9499,6 +9499,31 @@
     "origin": "machine",
     "source": "47369692f6c2d4bb"
   },
+  "app.viewer.player.failed": {
+    "message": "Das Video konnte nicht geöffnet werden: {detail}",
+    "origin": "machine",
+    "source": "1505c0a8f44a69bb"
+  },
+  "app.viewer.player.from_guest": {
+    "message": "Dieses Video kam über einen Upload-Link. Capsule öffnet Dateien von Fremden nicht in einer anderen App.",
+    "origin": "machine",
+    "source": "b8da558e445bbfc4"
+  },
+  "app.viewer.player.none": {
+    "message": "Es gibt keine App für dieses Video. Installiere einen Videoplayer und versuche es erneut.",
+    "origin": "machine",
+    "source": "1026ffd5db9240d3"
+  },
+  "app.viewer.player.open": {
+    "message": "Im Videoplayer öffnen",
+    "origin": "machine",
+    "source": "1646af44e9606b59"
+  },
+  "app.viewer.player.opening": {
+    "message": "Wird im Videoplayer geöffnet …",
+    "origin": "machine",
+    "source": "c7b0eb15d58bc8aa"
+  },
   "app.viewer.previous_photo": {
     "message": "Vorheriges Foto",
     "origin": "machine",

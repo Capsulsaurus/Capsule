@@ -7631,6 +7631,26 @@
     "message": "No Date",
     "context": "Stands where the day or the month would be, for photos that nobody knows the date of. Also a row in the list of months."
   },
+  "app.viewer.player.open": {
+    "message": "Open in Video Player",
+    "context": "Button (verb phrase) in the photo viewer of the desktop app, which has no player of its own: opens the video in the computer's default video player."
+  },
+  "app.viewer.player.opening": {
+    "message": "Opening in the video player…",
+    "context": "Shown while a copy of a large video is made for the computer's video player, which can take minutes."
+  },
+  "app.viewer.player.none": {
+    "message": "There's no app for this video. Install a video player and try again.",
+    "context": "Error after \"Open in Video Player\", when the computer has no app that plays this kind of video."
+  },
+  "app.viewer.player.from_guest": {
+    "message": "This video came through an upload link. Capsule doesn't open a stranger's file in another app.",
+    "context": "Shown instead of opening a video that arrived through a guest upload link. Other apps may have flaws that a file made for the purpose can use."
+  },
+  "app.viewer.player.failed": {
+    "message": "The video couldn't be opened: {detail}",
+    "context": "Error after \"Open in Video Player\". {detail} is a technical message in English."
+  },
   "app.viewer.search.failed": {
     "message": "The search failed: {detail}",
     "context": "Error below the search field of the photo grid. {detail} is a technical message in English."

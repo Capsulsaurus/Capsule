@@ -1878,6 +1878,11 @@
     <string name="app_viewer_pause_slideshow">إيقاف عرض الشرائح مؤقتًا</string>
     <string name="app_viewer_play">تشغيل</string>
     <string name="app_viewer_play_slideshow">تشغيل عرض الشرائح</string>
+    <string name="app_viewer_player_failed">تعذّر فتح الفيديو: %s</string>
+    <string name="app_viewer_player_from_guest">وصل هذا الفيديو عبر رابط رفع. لا يفتح Capsule ملفات الغرباء في تطبيق آخر.</string>
+    <string name="app_viewer_player_none">لا يوجد تطبيق لهذا الفيديو. ثبّت مشغّل فيديو ثم حاول مرة أخرى.</string>
+    <string name="app_viewer_player_open">فتح في مشغّل الفيديو</string>
+    <string name="app_viewer_player_opening">جارٍ الفتح في مشغّل الفيديو…</string>
     <string name="app_viewer_previous_photo">الصورة السابقة</string>
     <string name="app_viewer_sample_description">صورة بديلة لرسم المناطق عليها</string>
     <string name="app_viewer_sample_title">صورة نموذجية</string>
