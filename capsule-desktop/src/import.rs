@@ -5,15 +5,16 @@
 //! through and culled meanwhile. The dry run reads the sources on a thread of its own, and asks the
 //! library only at its start and at its end. It gives the report of `capsule import --dry-run`.
 
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Ended, Import, ImportFailure, Session, all_there};
-use capsule_cli::import_report::dry_run::{DryRunReport, filed};
+use capsule_cli::import_report::dry_run::{DryRunReport, Tally, filed};
 use capsule_cli::import_report::folders::{AlbumRef, FolderReport};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
@@ -89,6 +90,28 @@ pub fn pattern_of_type(extension: &str) -> Option<String> {
 pub fn pattern_of_folder(folder: &str) -> Option<String> {
     let is_text = !folder.contains(char::REPLACEMENT_CHARACTER);
     is_text.then(|| format!("{}/", literally(folder)))
+}
+
+/// The folders of `report`, each with the files of all folders in it too: what the pattern of that
+/// folder leaves out. The most bytes come first.
+#[must_use]
+pub fn whole_folders(report: &DryRunReport) -> Vec<Tally> {
+    let places = report.by_folder.iter().enumerate();
+    let places: HashMap<&Path, usize> = places
+        .map(|(at, tally)| (Path::new(&tally.name), at))
+        .collect();
+    let mut whole = report.by_folder.clone();
+    for tally in &report.by_folder {
+        // Without the folder itself, which has its own files already.
+        for around in Path::new(&tally.name).ancestors().skip(1) {
+            if let Some(at) = places.get(around) {
+                whole[*at].files += tally.files;
+                whole[*at].bytes += tally.bytes;
+            }
+        }
+    }
+    whole.sort_by(|a, b| (Reverse(a.bytes), &a.name).cmp(&(Reverse(b.bytes), &b.name)));
+    whole
 }
 
 /// A pattern that matches `text` and nothing else.

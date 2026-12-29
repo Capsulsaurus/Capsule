@@ -159,6 +159,41 @@ fn a_check_that_skips_imported_files_does_not_read_twice_what_the_last_one_read(
     assert_eq!(counts(&afresh), (2, 2), "it is read when nothing knows it");
 }
 
+/// What a folder counts is what leaving it out takes away, its subfolders included.
+#[test]
+fn a_folder_counts_the_files_that_leaving_it_out_takes_away() {
+    let scene = Scene::new();
+    let deep = scene.new_files().join("Trip/Day 1/Morning");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("b.jpg"), [7; 40]).unwrap();
+    std::fs::create_dir(scene.new_files().join("Trip 2")).unwrap();
+    std::fs::write(scene.new_files().join("Trip 2/c.jpg"), [8; 5]).unwrap();
+    let all = scene.checked(scene.request(), KnownSources::default());
+    let whole = whole_folders(&all.report);
+    let counted: Vec<_> = whole
+        .iter()
+        .map(|tally| {
+            let path = Path::new(&tally.name);
+            let name = path.strip_prefix(scene.new_files()).unwrap();
+            (name.to_str().unwrap(), tally.files, tally.bytes)
+        })
+        .collect();
+    let expected = [
+        ("", 5, 105),
+        ("Trip", 3, 90),
+        ("Trip/Day 1/Morning", 1, 40),
+        ("Trip 2", 1, 5),
+    ];
+    assert_eq!(counted, expected);
+    for tally in whole {
+        let mut request = scene.request();
+        let pattern = pattern_of_folder(&tally.name).unwrap();
+        request.leave_out(pattern).unwrap();
+        let left = scene.checked(request, all.known.clone()).report;
+        assert_eq!(left.would_import, 5 - tally.files, "{}", tally.name);
+    }
+}
+
 #[test]
 fn a_pattern_of_a_name_means_that_name_alone() {
     let folder = TempDir::new().unwrap();

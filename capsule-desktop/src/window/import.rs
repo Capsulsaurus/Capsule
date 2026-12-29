@@ -841,7 +841,8 @@ impl Importer {
             self.tallied(&title, tally.files, tally.bytes, pattern)
         });
         self.draw_group("by_type", types);
-        let folders = report.by_folder.iter().map(|tally| {
+        let folders = import::whole_folders(report);
+        let folders = folders.iter().map(|tally| {
             let pattern = import::pattern_of_folder(&tally.name);
             self.tallied(&tally.name, tally.files, tally.bytes, pattern)
         });
