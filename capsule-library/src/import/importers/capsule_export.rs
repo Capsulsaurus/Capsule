@@ -70,7 +70,6 @@ enum Own {
 /// What an import reads of a manifest.
 #[derive(Deserialize)]
 struct Manifest {
-    format: String,
     entries: Vec<Listed>,
 }
 
@@ -247,15 +246,18 @@ fn roles_in<'a>(manifests: impl Iterator<Item = &'a Path>) -> HashMap<PathBuf, R
 }
 
 /// The entries of the manifest at `path`. It has several for each photo of the export, so it is read
-/// as a stream and has no largest size.
+/// as a stream and has no largest size. The format is judged first, because the entries of a later one
+/// need not parse.
 fn entries_of(path: &Path) -> io::Result<Vec<Listed>> {
-    let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
-    if manifest.format != MANIFEST_FORMAT {
+    let head = head(path, HEAD_BYTES)?;
+    let format = format_of(&head).unwrap_or_default();
+    if format != MANIFEST_FORMAT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("its format is {}", manifest.format),
+            format!("its format is {format}"),
         ));
     }
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(SourceFile::open(path)?))?;
     Ok(manifest.entries)
 }
 
