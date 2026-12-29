@@ -49,6 +49,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
@@ -858,42 +859,60 @@ fn a_takeout_export_imports_from_its_zip_parts_without_extraction() {
     assert!(reopen(&moved).asset_ids().is_empty());
 }
 
-/// A photo that two parts hold is imported once, and `--json` names its asset for the copy too.
+/// A photo that two parts hold is imported once, and `--json` names its asset for the copy too. The
+/// most recently modified copy is the one imported (pipeline O2), and the path settles a tie.
 #[test]
 fn a_photo_that_two_parts_hold_is_reported_as_a_duplicate_of_the_first() {
-    let fx = fixture();
-    let library = fx.library();
-    let source = fx.home.join("twice");
-    let photo = |part: &str| source.join(part).join("Takeout/Google Photos/Trip/a.jpg");
-    for part in ["part1", "part2"] {
-        write(&photo(part), b"one photo, downloaded twice");
+    let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let newer = written + Duration::from_secs(1);
+    for (part2_modified, kept, skipped) in [(written, "part1", "part2"), (newer, "part2", "part1")]
+    {
+        let fx = fixture();
+        let library = fx.library();
+        let source = fx.home.join("twice");
+        let photo = |part: &str| source.join(part).join("Takeout/Google Photos/Trip/a.jpg");
+        for (part, modified) in [("part1", written), ("part2", part2_modified)] {
+            let copy = photo(part);
+            write(&copy, b"one photo, downloaded twice");
+            let file = std::fs::File::options().write(true).open(&copy);
+            let file = file.expect("open the copy");
+            file.set_modified(modified).expect("date the copy");
+        }
+        let out = spawn(
+            &fx.home,
+            &[
+                "import",
+                path(&source),
+                "--provider",
+                "takeout",
+                "--library",
+                path(&library),
+                "--passphrase-stdin",
+                "--json",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0));
+        let report: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("one JSON document");
+        assert_eq!(
+            (&report["imported"], &report["duplicates"]),
+            (&1.into(), &1.into())
+        );
+        let [first, copy] = report["outcomes"].as_array().unwrap().as_slice() else {
+            panic!("{report:#}");
+        };
+        // The outcomes are in the order of the sources, whichever copy is kept.
+        let (first, copy) = if kept == "part1" {
+            (first, copy)
+        } else {
+            (copy, first)
+        };
+        assert_eq!(first["path"], path(&photo(kept)), "{report:#}");
+        assert_eq!(first["status"], "imported");
+        assert_eq!(copy["path"], path(&photo(skipped)), "{report:#}");
+        assert_eq!(copy["status"], "duplicate");
+        assert!(first["asset_id"].is_string(), "{report:#}");
+        assert_eq!(copy["asset_id"], first["asset_id"]);
+        assert_eq!(copy["error"], serde_json::Value::Null);
     }
-    let out = spawn(
-        &fx.home,
-        &[
-            "import",
-            path(&source),
-            "--provider",
-            "takeout",
-            "--library",
-            path(&library),
-            "--passphrase-stdin",
-            "--json",
-        ],
-    );
-    assert_eq!(out.status.code(), Some(0));
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
-    assert_eq!(
-        (&report["imported"], &report["duplicates"]),
-        (&1.into(), &1.into())
-    );
-    let [first, copy] = report["outcomes"].as_array().unwrap().as_slice() else {
-        panic!("{report:#}");
-    };
-    assert_eq!(first["status"], "imported");
-    assert_eq!(copy["path"], path(&photo("part2")));
-    assert_eq!(copy["status"], "duplicate");
-    assert!(first["asset_id"].is_string(), "{report:#}");
-    assert_eq!(copy["asset_id"], first["asset_id"]);
-    assert_eq!(copy["error"], serde_json::Value::Null);
 }
