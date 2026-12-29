@@ -4,6 +4,7 @@ use std::path::Path;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::domain::ImportMode;
+use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_mov};
 use capsule_core::sidecar::CullFlag;
 use tempfile::TempDir;
 
@@ -897,6 +898,35 @@ fn a_pair_and_its_copies_become_one_stack() {
             let jpeg = capsule_core::crypto::hash::hash_bytes(jpeg).to_hex();
             assert_eq!(shown.hash_sha256, jpeg, "the JPEG stands for the pair");
         }
+    }
+}
+
+/// Both copies of a Live Photo pair, and the second is a duplicate of the first (issue #1906).
+#[test]
+fn a_live_photo_and_its_copy_become_one_stack() {
+    let id = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    for (still, ext) in [(iphone_heic(id), "HEIC"), (iphone_jpeg(id), "JPG")] {
+        let [x, y] = ["x", "y"].map(|folder| format!("{folder}/IMG_1.{ext}"));
+        let clip = iphone_mov(id);
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        write_files(
+            src.path(),
+            &[
+                (&x, &still),
+                ("x/IMG_1.MOV", &clip),
+                (&y, &still),
+                ("y/IMG_1.MOV", &clip),
+            ],
+        );
+        let mut ws = signed_workspace(lib_dir.path());
+        let summary = import_all(&mut ws, src.path());
+        assert_eq!(summary.imported_count(), 2);
+        assert_eq!(summary.duplicate_count(), 2);
+        assert_eq!(shown_and_held(&ws), (1, 2));
+        let shown = &ws.db().query_timeline(0, 10).unwrap()[0];
+        let still = capsule_core::crypto::hash::hash_bytes(&still).to_hex();
+        assert_eq!(shown.hash_sha256, still, "the still stands for the pair");
     }
 }
 

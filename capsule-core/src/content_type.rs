@@ -77,5 +77,27 @@ pub fn extension_for(content_type: &str) -> &'static str {
     }
 }
 
+/// Whether `ext`, lowercase and without the dot, is one a file of media type `content_type` goes
+/// by: the one [`extension_for`] gives it, or another its files are given, such as `jpg`.
+///
+/// An imported original keeps the extension of its source, so these are the extensions the import
+/// path reads as the type.
+#[must_use]
+pub fn is_extension_of(content_type: &str, ext: &str) -> bool {
+    let others: &[&str] = match content_type {
+        "image/jpeg" => &["jpg", "jpe", "jfif"],
+        "image/tiff" => &["tif"],
+        "image/heic" => &["heif", "hif"],
+        "image/heif" => &["heic", "hif"],
+        "image/avif" => &["avifs"],
+        "image/x-portable-anymap" => &["ppm", "pgm", "pfm"],
+        "image/x-nikon-nef" => &["nrw"],
+        "video/mp4" => &["m4v"],
+        "video/quicktime" => &["qt"],
+        _ => &[],
+    };
+    ext == extension_for(content_type) || others.contains(&ext)
+}
+
 #[cfg(test)]
 mod tests;

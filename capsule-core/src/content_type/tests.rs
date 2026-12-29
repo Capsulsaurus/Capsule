@@ -16,6 +16,31 @@ fn an_unlisted_type_is_bin() {
     assert_eq!(extension_for(""), "bin");
 }
 
+#[test]
+fn a_type_has_its_own_extensions_and_no_others() {
+    for ext in ["jpeg", "jpg", "jpe", "jfif"] {
+        assert!(is_extension_of("image/jpeg", ext), "{ext}");
+    }
+    for ext in ["heic", "gif", "xmp", "bin", "JPG", ""] {
+        assert!(!is_extension_of("image/jpeg", ext), "{ext}");
+    }
+    assert!(is_extension_of("image/heif", "heic"));
+    assert!(is_extension_of("application/octet-stream", "bin"));
+    assert!(!is_extension_of("application/octet-stream", "dop"));
+}
+
+/// Every extension the still table reads as a format is one of that format's media type.
+#[cfg(feature = "media")]
+#[test]
+fn every_still_extension_is_one_of_its_type() {
+    use crate::media::StillFormat;
+
+    for (ext, format) in StillFormat::EXTENSIONS {
+        let mime = format.mime();
+        assert!(is_extension_of(mime, ext), "{ext} ({mime})");
+    }
+}
+
 /// Every media type a sniffed still is written with names an extension. The `match` is
 /// exhaustive so a new [`StillFormat`](crate::media::StillFormat) variant fails to compile here
 /// until it is listed, and so until the table is checked for it.

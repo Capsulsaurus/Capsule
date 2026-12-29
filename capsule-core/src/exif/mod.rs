@@ -2,6 +2,7 @@ mod camera;
 mod embedded;
 mod extract;
 mod gps;
+pub mod live_photo;
 mod timezone;
 
 pub use embedded::{EmbeddedText, LeftOut};
