@@ -55,8 +55,8 @@
 //!
 //! HEIC, CR3 and CRW sniff correctly and refuse to decode. HEIC is refused by decision: libheif and
 //! libde265 are LGPL-3.0 and excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a
-//! hardware HEVC decoder besides, and is not enabled). `rawshift-image` reads the metadata of a CR3
-//! and a CRW and not their pixels. WebP **encode** is not enabled.
+//! hardware HEVC decoder besides, and is not enabled). The decoders of CR3 and CRW are not enabled
+//! yet (issue #1987). WebP **encode** is not enabled.
 //!
 //! [`rawshift-image`]: https://docs.rs/rawshift-image
 

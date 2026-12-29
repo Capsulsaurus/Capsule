@@ -152,24 +152,40 @@
     <string name="app_culling_action_pick">Scegli</string>
     <string name="app_culling_action_previous">Foto precedente</string>
     <string name="app_culling_action_reject">Scarta</string>
+    <string name="app_culling_action_review">Rivedi le scartate</string>
     <string name="app_culling_action_shortcuts">Abbreviazioni da tastiera</string>
     <string name="app_culling_action_sweep">Sposta le scartate nel cestino</string>
+    <string name="app_culling_action_undo">Annulla ultima modifica</string>
     <string name="app_culling_action_unflag">Rimuovi contrassegno</string>
     <string name="app_culling_announcement">%1$s, %2$s</string>
     <string name="app_culling_empty_body">Le foto di questa vista compaiono qui per la revisione.</string>
     <string name="app_culling_empty_title">Niente da scremare</string>
     <string name="app_culling_error_flag">Impossibile salvare il contrassegno: la foto mantiene quello che aveva.</string>
     <string name="app_culling_error_load">Impossibile caricare le foto.</string>
+    <string name="app_culling_error_save">Non è stato possibile salvare tutta la modifica. Ogni foto mostra il contrassegno e le stelle che ha.</string>
     <string name="app_culling_error_sweep">Impossibile spostare le foto scartate nel cestino.</string>
+    <string name="app_culling_filter_any">Qualsiasi</string>
+    <string name="app_culling_filter_flag">Contrassegno</string>
+    <string name="app_culling_filter_stars">Stelle</string>
+    <string name="app_culling_filter_title">Filtra</string>
+    <string name="app_culling_filter_type">Tipo</string>
     <string name="app_culling_flag_pick">Scelta</string>
     <string name="app_culling_flag_reject">Scartata</string>
     <string name="app_culling_flag_unflagged">Senza contrassegno</string>
+    <string name="app_culling_graded">%1$s, %2$s</string>
+    <string name="app_culling_many_confirm">Modifica</string>
+    <string name="app_culling_many_message">Puoi annullare tutto in una volta sola.</string>
     <string name="app_culling_open">Scrematura</string>
     <string name="app_culling_position">%1$s di %2$s</string>
+    <string name="app_culling_saved">Salvato</string>
+    <string name="app_culling_shortcuts">Scorciatoie da tastiera</string>
     <string name="app_culling_stack_all_rejected">Pila, tutte scartate</string>
     <string name="app_culling_stack_any_pick">Pila con una scelta</string>
     <string name="app_culling_stack_mixed">Pila, da decidere</string>
     <string name="app_culling_stack_summary">%1$s, %2$s</string>
+    <string name="app_culling_stars_give">Assegna stelle</string>
+    <string name="app_culling_stars_none">Nessuna stella</string>
+    <string name="app_culling_sweep_command">Fino al termine del periodo di conservazione puoi recuperarle con il comando “capsule trash restore”.</string>
     <string name="app_culling_sweep_confirm">Sposta nel cestino</string>
     <string name="app_culling_sweep_message">Puoi ripristinarle da Eliminati di recente finché non termina il periodo di conservazione.</string>
     <string name="app_culling_title">Scrematura</string>
@@ -1853,6 +1869,7 @@
     <string name="app_viewer_info_shutter">Otturatore</string>
     <string name="app_viewer_info_title">Info</string>
     <string name="app_viewer_info_type">Tipo</string>
+    <string name="app_viewer_keys">Visualizzazione di una foto</string>
     <string name="app_viewer_live_replay">LIVE</string>
     <string name="app_viewer_live_replay_accessibility">Riproduci il movimento della Live Photo</string>
     <string name="app_viewer_more">Altro</string>
@@ -2395,10 +2412,22 @@
         <item quantity="many">%d di foto</item>
         <item quantity="other">%d foto</item>
     </plurals>
+    <plurals name="app_culling_many_title">
+        <item quantity="one">Modificare %d foto?</item>
+        <item quantity="other">Modificare %d foto?</item>
+    </plurals>
     <plurals name="app_culling_stack_members">
         <item quantity="one">%d foto</item>
         <item quantity="many">%d di foto</item>
         <item quantity="other">%d foto</item>
+    </plurals>
+    <plurals name="app_culling_stars_at_least">
+        <item quantity="one">%d stella o più</item>
+        <item quantity="other">%d stelle o più</item>
+    </plurals>
+    <plurals name="app_culling_stars_count">
+        <item quantity="one">%d stella</item>
+        <item quantity="other">%d stelle</item>
     </plurals>
     <plurals name="app_culling_sweep_done">
         <item quantity="one">%d foto spostata nel cestino</item>

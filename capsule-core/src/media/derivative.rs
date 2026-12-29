@@ -134,7 +134,7 @@ impl DerivativeTier {
 ///
 /// Raise it when any of them changes what comes out, which `each_derivative_is_its_golden` notices.
 /// A change of `still_params` alone does not raise it.
-pub const STILL_GENERATOR_VERSION: u16 = 2;
+pub const STILL_GENERATOR_VERSION: u16 = 3;
 
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
 /// quality and the encoder's effort.

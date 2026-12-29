@@ -320,3 +320,19 @@ fn a_photo_of_a_read_only_album_does_not_hold_up_the_others() {
     assert_eq!(editable, [a, b, c]);
     assert_eq!(uneditable, plan.uneditable);
 }
+
+#[test]
+fn stars_are_written_in_batches_and_too_many_not_at_all() {
+    let (_lib, mut ws, [first, second, third]) = stacked();
+    let stars = |ws: &Workspace, id| ws.assets[id].sidecar.rating.get().copied();
+    let mut heard = 0;
+    let given = BTreeMap::from([(first, 5), (third, 0)]);
+    ws.write_ratings(&given, |batch| heard += batch.len())
+        .unwrap();
+    let all = [&first, &second, &third].map(|id| stars(&ws, id));
+    assert_eq!((heard, all), (2, [Some(5), None, Some(0)]));
+
+    let refused = ws.write_ratings(&BTreeMap::from([(first, 1), (third, 6)]), |_| {});
+    assert!(matches!(refused, Err(LifecycleError::InvalidRating(6))));
+    assert_eq!(stars(&ws, &first), Some(5), "nor any of the others");
+}

@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
 use crate::account::tests::MockP256Signer;
-use crate::lifecycle::FeedRecords;
+use crate::lifecycle::{Damage, FeedRecords, SidecarEnrichment, SignedImportOptions};
 
 /// **The core claim.** An asset imported in one session is fully usable in the next:
 /// its album key comes back from the sealed keystore, so the workspace can re-derive the file
@@ -1706,6 +1706,65 @@ fn an_asset_whose_original_is_not_here_is_held_and_named_by_an_export() {
         Err(LifecycleError::OriginalsNotHere(ids)) if ids == vec![gone]
     ));
     assert!(!out.exists(), "nothing is written");
+}
+
+/// An exporter's title replaces the source's file name in the sidecar, and with it the extension the
+/// original is filed under. The damaged original is still the original, so a check reports it.
+#[test]
+fn a_damaged_original_whose_title_has_another_extension_is_reported() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let titles = ["IMG_1", "IMG_1.HEIC", "IMG_1.jpg"];
+    let assets = {
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Trip").unwrap();
+        titles.map(|title| {
+            let path = src.path().join("source.jpg");
+            let mut bytes = b"\xFF\xD8\xFF".to_vec();
+            bytes.extend_from_slice(title.as_bytes());
+            fs::write(&path, bytes).unwrap();
+            let options = SignedImportOptions {
+                enrichment: Some(SidecarEnrichment {
+                    original_filename: Some(title.to_owned()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let id = ws
+                .import_asset_with(album, &path, &options)
+                .unwrap()
+                .asset_id;
+            let original = ws.original_path(&id).unwrap();
+            assert_eq!(original.extension().unwrap(), "jpg");
+            (title, id, original)
+        })
+    };
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.check(true).findings.is_empty());
+    drop(ws);
+
+    for (_, _, original) in &assets {
+        fs::write(original, "damaged").unwrap();
+    }
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    let findings = ws.check(true).findings;
+    for (title, id, original) in &assets {
+        assert!(ws.has_original(id), "{title}");
+        assert_eq!(&ws.original_path(id).unwrap(), original, "{title}");
+        let found = findings.iter().find(|finding| finding.asset_id == *id);
+        let damage = found.map(|finding| finding.damage);
+        assert_eq!(damage, Some(Damage::OriginalCorrupt), "{title}");
+    }
+}
+
+/// The type an import gives a video by its extension has that extension.
+#[test]
+fn every_video_extension_is_one_of_the_type_it_imports_as() {
+    use crate::lifecycle::import::TYPES_BY_EXTENSION;
+
+    for (ext, content_type) in TYPES_BY_EXTENSION {
+        assert!(is_extension_of(content_type, ext), "{ext}");
+    }
 }
 
 /// Every file and folder under `root`, with what each file holds.
