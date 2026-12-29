@@ -279,11 +279,17 @@ impl State {
 
     /// Whether running guests are about to pass `ceiling`, or have taken the disk below its floor.
     pub fn about_full(&self, ceiling: u64) -> Result<Option<Failure>> {
+        self.about_full_with(self.free()?, ceiling)
+    }
+
+    /// [`Self::about_full`] with `free` bytes left, so that a test does not depend on the machine's
+    /// disk.
+    pub(crate) fn about_full_with(&self, free: u64, ceiling: u64) -> Result<Option<Failure>> {
         let within = Bounds {
             floor: RUNNING_FLOOR,
             ceiling: ceiling.saturating_sub(HEADROOM),
         };
-        Ok(judge_space(self.free()?, self.used()?, within).err())
+        Ok(judge_space(free, self.used()?, within).err())
     }
 
     /// The blocks of every file in the directories the tool writes to. Copies that share blocks

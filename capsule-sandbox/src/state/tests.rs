@@ -134,10 +134,21 @@ fn what_running_guests_write_is_seen_before_the_ceiling() {
         .unwrap();
     fs::write(&log, b"").unwrap();
     let ceiling = HEADROOM + 1_000_000;
-    assert!(state.about_full(ceiling).unwrap().is_none());
+    let look = || state.about_full_with(RUNNING_FLOOR, ceiling).unwrap();
+    assert!(look().is_none());
     fs::write(&log, vec![1; 2_000_000]).unwrap();
+    assert_eq!(look().unwrap().reason, Reason::NoSpace);
+    // Over the ceiling, whatever this machine has free.
     let full = state.about_full(ceiling).unwrap().unwrap();
     assert_eq!(full.reason, Reason::NoSpace);
+}
+
+#[test]
+fn a_disk_below_its_floor_stops_running_guests() {
+    let (_dir, state) = state();
+    let look = |free| state.about_full_with(free, DISK_CEILING).unwrap();
+    assert!(look(RUNNING_FLOOR).is_none());
+    assert_eq!(look(RUNNING_FLOOR - 1).unwrap().reason, Reason::NoSpace);
 }
 
 #[test]
