@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
 use crate::lifecycle::derivatives::tests::png;
+use crate::lifecycle::drops::tests::{adopt_avif, import_avif, was_decoded};
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
 use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
 
@@ -355,4 +356,25 @@ fn a_changed_original_is_refused() {
         ws.reseal_create(&asset),
         Err(LifecycleError::CiphertextMismatch(id)) if id == asset
     ));
+}
+
+/// Sealing a guest's AVIF again at a new epoch does not show it to the platform's decoder either.
+#[test]
+fn a_resealed_avif_of_a_guest_reaches_no_platform_decoder() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let guests = adopt_avif(&mut ws, album);
+    let own = import_avif(&mut ws, album);
+    ws.rotate_epoch(album, &FeedRecords::default()).unwrap();
+    for asset in [guests, own] {
+        ws.reseal_create(&asset).unwrap();
+        assert_eq!(ws.verify(&asset).unwrap(), VerifyOutcome::Accept);
+    }
+    assert!(ws.asset(&guests).unwrap().is_from_guest());
+    assert_eq!(
+        was_decoded(&ws, &guests),
+        !StillFormat::Avif.needs_platform_decoder()
+    );
+    assert!(was_decoded(&ws, &own));
 }

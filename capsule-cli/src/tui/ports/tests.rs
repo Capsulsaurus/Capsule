@@ -482,7 +482,39 @@ fn preview_request(original: PathBuf, ext: &str) -> PreviewRequest {
         asset_id: uuid::Uuid::now_v7(),
         original,
         ext: ext.to_owned(),
+        from_guest: false,
     }
+}
+
+/// Neither the preview pane nor the label editor gives a guest's AVIF to the platform's decoder.
+#[tokio::test]
+async fn local_previews_leave_a_guests_avif_undecoded() {
+    use capsule_core::media::{
+        RawshiftDecoder, StillFormat, decode_guarded, provisional_thumbnail,
+    };
+
+    let scratch = Scratch::new();
+    let ports =
+        LocalPorts::new(Some(scratch.session_path())).with_picker(Some(Picker::halfblocks()));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([1, 2, 3, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("encode a PNG");
+    let decoded = decode_guarded(&RawshiftDecoder, &png.into_inner(), "png").expect("decodes");
+    let original = scratch.0.join("photo.avif");
+    let avif = provisional_thumbnail(&decoded).expect("every build makes AVIF");
+    std::fs::write(&original, avif).expect("write the original");
+
+    let own = preview_request(original, "avif");
+    assert!(ports.preview(own.clone()).await.is_ok());
+    assert!(ports.region_preview(own.clone()).await.is_ok());
+    let guests = PreviewRequest {
+        from_guest: true,
+        ..own
+    };
+    let refused = StillFormat::Avif.needs_platform_decoder();
+    assert_eq!(ports.preview(guests.clone()).await.is_err(), refused);
+    assert_eq!(ports.region_preview(guests).await.is_err(), refused);
 }
 
 #[tokio::test]

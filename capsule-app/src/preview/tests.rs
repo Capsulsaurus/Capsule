@@ -31,6 +31,15 @@ impl Decoder for Panicking {
     }
 }
 
+/// A file of the user's own.
+fn own<'a>(bytes: &'a [u8], ext: &'a str) -> Original<'a> {
+    Original {
+        bytes,
+        ext,
+        from_guest: false,
+    }
+}
+
 fn png(width: u32, height: u32) -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -43,24 +52,24 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 #[test]
 fn a_preview_is_decoded_and_downscaled_to_the_edge() {
     let preview =
-        decode_preview(&RawshiftDecoder, &png(400, 200), "png", 100).expect("a PNG decodes");
+        decode_preview(&RawshiftDecoder, own(&png(400, 200), "png"), 100).expect("a PNG decodes");
     assert_eq!((preview.width, preview.height), (100, 50));
     assert_eq!(preview.rgba.len(), 100 * 50 * 4);
     // Smaller than the edge: kept as it is.
-    let preview = decode_preview(&RawshiftDecoder, &png(40, 20), "png", 100).expect("decodes");
+    let preview = decode_preview(&RawshiftDecoder, own(&png(40, 20), "png"), 100).expect("decodes");
     assert_eq!((preview.width, preview.height), (40, 20));
 }
 
 #[test]
 fn a_panicking_codec_costs_the_preview_only() {
-    let reason = decode_preview(&Panicking, b"bytes", "jpg", 100).expect_err("no preview");
+    let reason = decode_preview(&Panicking, own(b"bytes", "jpg"), 100).expect_err("no preview");
     assert_eq!(reason, MediaError::DecoderPanic.to_string());
 }
 
 #[test]
 fn bytes_that_are_no_image_say_why() {
     let reason =
-        decode_preview(&RawshiftDecoder, b"not an image", "jpg", 100).expect_err("no preview");
+        decode_preview(&RawshiftDecoder, own(b"not an image", "jpg"), 100).expect_err("no preview");
     assert!(!reason.is_empty());
 }
 
@@ -96,10 +105,10 @@ fn a_covering_embedded_preview_is_shown_without_decoding_the_original() {
     let jpeg = hex::decode(PREVIEW_JPEG).expect("hex");
     let preview = embedded(16, 8, jpeg);
     // The panicking decoder proves the original is never touched.
-    let shown = decode_preview_from(&Panicking, Some(&preview), b"bytes", "arw", 16)
+    let shown = decode_preview_from(&Panicking, Some(&preview), own(b"bytes", "arw"), 16)
         .expect("the embedded preview decodes");
     assert_eq!((shown.width, shown.height), (16, 8));
-    let shown = decode_preview_from(&Panicking, Some(&preview), b"bytes", "arw", 8)
+    let shown = decode_preview_from(&Panicking, Some(&preview), own(b"bytes", "arw"), 8)
         .expect("downscaled to the pane");
     assert_eq!((shown.width, shown.height), (8, 4));
 }
@@ -107,8 +116,13 @@ fn a_covering_embedded_preview_is_shown_without_decoding_the_original() {
 #[test]
 fn an_embedded_preview_that_does_not_decode_falls_back_to_the_original() {
     let broken = embedded(400, 200, b"\xFF\xD8 not a JPEG".to_vec());
-    let shown = decode_preview_from(&RawshiftDecoder, Some(&broken), &png(40, 20), "png", 100)
-        .expect("the original decodes");
+    let shown = decode_preview_from(
+        &RawshiftDecoder,
+        Some(&broken),
+        own(&png(40, 20), "png"),
+        100,
+    )
+    .expect("the original decodes");
     assert_eq!((shown.width, shown.height), (40, 20));
 }
 
@@ -117,7 +131,7 @@ fn preview_debug_leaves_out_the_pixels() {
     assert_eq!(
         format!(
             "{:?}",
-            decode_preview(&RawshiftDecoder, &png(2, 1), "png", 2).expect("decodes")
+            decode_preview(&RawshiftDecoder, own(&png(2, 1), "png"), 2).expect("decodes")
         ),
         "PreviewImage { width: 2, height: 1, .. }"
     );
@@ -195,10 +209,56 @@ fn a_photo_no_decoder_reads_says_why() {
     let sources = Sources {
         original: Some("picture.heic".into()),
         ext: "heic".to_owned(),
+        from_guest: false,
         stored: Vec::new(),
     };
     assert_eq!(
         sources.show(&RawshiftDecoder, Surface::Single, 100),
         Err("this build has no decoder for image/heic stills".to_owned())
     );
+}
+
+/// Put a file into the library of `ws` through an upload link.
+fn from_guest(ws: &mut Workspace, name: &str, bytes: &[u8]) -> Uuid {
+    use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
+
+    let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).expect("a link");
+    let (key, id) = (&link.drop_pubkey, link.link_id);
+    let sealed = seal_drop(bytes, key, id, "image/jpeg", Some(name)).expect("sealed");
+    let drop = ws.receive_drop(id, sealed).expect("staged");
+    let album = ws.default_album_id();
+    let adopted = DropAdopter::adopt(ws, drop, album).expect("adopted");
+    adopted.asset_id()
+}
+
+/// A guest's AVIF is refused where the platform's decoder would read it, whatever the guest named it.
+/// The user's own AVIF and a guest's PNG are shown.
+#[test]
+fn a_guests_avif_is_not_shown_by_the_platforms_decoder() {
+    let avif = |width, height| {
+        let picture = png(width, height);
+        let decoded = media::decode_guarded(&RawshiftDecoder, &picture, "png").expect("decodes");
+        media::provisional_thumbnail(&decoded).expect("every build makes AVIF")
+    };
+    let scratch = Scratch::new();
+    let mut ws = scratch.create();
+    let show = |ws: &Workspace, id: Uuid| {
+        let mut sources = Sources::of(ws, &id, Surface::Single).expect("a photo");
+        // The original is what is asked for here, as it is where no thumbnail was made.
+        sources.stored.clear();
+        sources.show(&RawshiftDecoder, Surface::Single, 100)
+    };
+    for (name, bytes) in [("a.avif", avif(64, 32)), ("b.jpg", avif(64, 48))] {
+        let id = from_guest(&mut ws, name, &bytes);
+        let refused = show(&ws, id).is_err_and(|reason| reason.contains("upload link"));
+        assert_eq!(refused, media::StillFormat::Avif.needs_platform_decoder());
+    }
+    let picture = from_guest(&mut ws, "c.png", &png(40, 20));
+    assert!(show(&ws, picture).is_ok());
+
+    let source = scratch.path("own.avif");
+    std::fs::write(&source, avif(32, 64)).expect("a picture");
+    let album = ws.default_album_id();
+    let own = ws.import_asset(album, &source).expect("an import");
+    assert!(show(&ws, own).is_ok());
 }

@@ -81,6 +81,9 @@ pub enum RefusalReason {
     Trashed,
     /// This build cannot decode it, so it can only leave as the original.
     NotRenderable,
+    /// It came through an upload link, and this build would show it to the platform's decoder, so it
+    /// can only leave as the original.
+    FromGuest,
 }
 
 impl std::fmt::Display for RefusalReason {
@@ -90,6 +93,9 @@ impl std::fmt::Display for RefusalReason {
             Self::Hidden => "it is hidden",
             Self::Trashed => "it is in the trash",
             Self::NotRenderable => "this build cannot decode it",
+            Self::FromGuest => {
+                "it came through an upload link, and this build does not decode such a file from there"
+            }
         })
     }
 }
@@ -283,11 +289,17 @@ impl Workspace {
             }
             let media = match format {
                 Some(format) if !clip => {
-                    let still = StillFormat::from_extension(&extension(asset));
-                    if !still.is_some_and(StillFormat::is_decodable) {
+                    let still = StillFormat::from_extension(&extension(asset))
+                        .filter(|still| still.is_decodable());
+                    let reason = match still {
+                        None => Some(RefusalReason::NotRenderable),
+                        Some(still) if asset.is_withheld(still) => Some(RefusalReason::FromGuest),
+                        Some(_) => None,
+                    };
+                    if let Some(reason) = reason {
                         refused.push(Refusal {
                             asset: asset.asset_id,
-                            reason: RefusalReason::NotRenderable,
+                            reason,
                         });
                         continue;
                     }
