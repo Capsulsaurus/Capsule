@@ -516,7 +516,15 @@ fn listen(
     let (gallery, importer) = (Rc::downgrade(gallery), Rc::downgrade(importer));
     glib::spawn_future_local(async move {
         while let Some(event) = events.recv().await {
-            if matches!(
+            if matches!(event, Event::Ended) {
+                // Both, and the importer last, because it closes a window that waits for it.
+                if let Some(gallery) = gallery.upgrade() {
+                    gallery.hear(Event::Ended);
+                }
+                if let Some(importer) = importer.upgrade() {
+                    importer.hear(Event::Ended);
+                }
+            } else if matches!(
                 event,
                 Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. }
             ) {

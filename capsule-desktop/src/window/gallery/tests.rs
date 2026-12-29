@@ -14,6 +14,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::library::{self, Step as Asked};
 use crate::window::WELCOME;
+use crate::window::import::Importer;
 
 const PASSPHRASE: &str = "correct horse";
 
@@ -21,7 +22,7 @@ const PASSPHRASE: &str = "correct horse";
 struct App {
     window: Window,
     gallery: Rc<Gallery>,
-    _scratch: TempDir,
+    scratch: TempDir,
 }
 
 impl App {
@@ -53,7 +54,7 @@ impl App {
         let app = Self {
             window,
             gallery,
-            _scratch: scratch,
+            scratch,
         };
         app.wait_until(|| app.gallery.tiles.borrow().len() == 2);
         app
@@ -64,6 +65,44 @@ impl App {
         while !is_so() {
             glib::MainContext::default().iteration(true);
         }
+    }
+
+    /// Ask for the import of a folder with one file, which the session does not come to.
+    fn ask_to_import(&self) -> Rc<Importer> {
+        let folder = self.scratch.path().join("new");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("three.heic"), "three").unwrap();
+        self.window.import([folder]);
+        self.window.imp().importer.borrow().clone().unwrap()
+    }
+
+    /// Press the button with this text on the page that is shown.
+    fn press(&self, key: &str) {
+        fn find(widget: &gtk4::Widget, text: &str) -> Option<gtk4::Button> {
+            let button = widget.downcast_ref::<gtk4::Button>();
+            if let Some(button) = button.filter(|b| b.label().as_deref() == Some(text)) {
+                return Some(button.clone());
+            }
+            let mut children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+            children.find_map(|child| find(&child, text))
+        }
+        let page = self.window.imp().pages.visible_page().unwrap();
+        find(page.upcast_ref(), &self.say(key))
+            .unwrap()
+            .emit_clicked();
+    }
+
+    /// Whether `text` is somewhere on the window, and shown.
+    fn shows(&self, text: &str) -> bool {
+        fn has(widget: &gtk4::Widget, text: &str) -> bool {
+            let label = widget.downcast_ref::<gtk4::Label>();
+            if !widget.is_visible() || label.is_some_and(|label| label.text() == text) {
+                return widget.is_visible();
+            }
+            let mut children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+            children.any(|child| has(&child, text))
+        }
+        has(self.window.upcast_ref(), text)
     }
 
     /// Have the session do nothing until the answer is sent to or dropped, and then `work`.
@@ -276,4 +315,55 @@ fn a_flag_that_fails_while_the_library_closes_is_told_on_the_first_page() {
     };
     app.wait_until(is_on_first_page);
     assert!(app.is_told(NOT_SAVED));
+}
+
+/// The importer is told nothing more by a session that crashed.
+#[gtk4::test]
+fn an_import_ends_on_the_page_when_the_session_crashes() {
+    let app = App::open();
+    let go_on = app.hold(|_| panic!("a task that crashes"));
+    let importer = app.ask_to_import();
+    app.press("app.import_folders.start");
+    importer.hear(Event::ImportPlanned(Default::default()));
+    assert!(importer.is_writing());
+
+    go_on.send(()).unwrap();
+    app.wait_until(|| !importer.is_writing());
+    let detail = [(
+        "detail",
+        capsule_i18n::Value::Str("the library stopped working"),
+    )];
+    let why = app
+        .gallery
+        .strings
+        .with("app.import_folders.failed.other", &detail);
+    assert!(app.shows(&why));
+    assert!(!app.shows(&app.say("app.import.run.cancel")));
+    assert!(app.is_told("app.import.run.cancelled.title"));
+}
+
+#[gtk4::test]
+fn a_check_ends_on_the_page_when_the_session_crashes() {
+    let app = App::open();
+    let go_on = app.hold(|_| panic!("a task that crashes"));
+    let _importer = app.ask_to_import();
+    app.press("app.import_folders.check.action");
+    let stop = app.say("app.import_folders.check.stop");
+    assert!(app.shows(&stop));
+    go_on.send(()).unwrap();
+    app.wait_until(|| !app.shows(&stop));
+}
+
+#[gtk4::test]
+fn a_window_that_waits_for_an_import_closes_when_the_session_crashes() {
+    let app = App::open();
+    let go_on = app.hold(|_| panic!("a task that crashes"));
+    let importer = app.ask_to_import();
+    app.press("app.import_folders.start");
+    importer.hear(Event::ImportPlanned(Default::default()));
+    app.window.close();
+    assert!(!app.window.is_visible());
+    assert!(app.window.imp().session.borrow().is_some(), "it waits");
+    go_on.send(()).unwrap();
+    app.wait_until(|| app.window.imp().session.borrow().is_none());
 }

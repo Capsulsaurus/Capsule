@@ -590,8 +590,9 @@ impl Importer {
                 }
             }
             Event::ImportFinished { outcome, cancelled } => self.finish(outcome, cancelled),
+            Event::Ended => self.lose_session(),
             // For the gallery.
-            Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } | Event::Ended => {}
+            Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {}
         }
         let window = self.window.upgrade();
         if !self.is_writing()
@@ -599,6 +600,30 @@ impl Importer {
             && window.imp().is_closing.get()
         {
             window.close();
+        }
+    }
+
+    /// The library's session is over while its window is still open, which only a crash does. Nothing
+    /// more is told of what was going on.
+    fn lose_session(self: &Rc<Self>) {
+        let is_import = match &*self.phase.borrow() {
+            Phase::Idle => return,
+            Phase::Checking { stop, .. } => {
+                stop.cancel();
+                false
+            }
+            Phase::Importing { .. } => true,
+        };
+        tracing::error!(
+            is_import,
+            "the library's session ended during an import or a check"
+        );
+        let failure = ImportFailure::Other("the library stopped working".to_owned());
+        if is_import {
+            self.finish(Err(failure), false);
+        } else {
+            self.enter(Phase::Idle);
+            self.tell_failure(&failure);
         }
     }
 
