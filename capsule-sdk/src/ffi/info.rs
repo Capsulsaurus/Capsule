@@ -56,6 +56,12 @@ pub enum FfiInfoField {
     ContentType,
     /// Its size in pixels.
     Dimensions,
+    /// The codec of a video, as its container names it.
+    VideoCodec,
+    /// The frames per second of a video.
+    FrameRate,
+    /// How long a video plays.
+    Duration,
     /// The camera's maker.
     CameraMake,
     /// The camera.
@@ -137,6 +143,9 @@ impl From<InfoField> for FfiInfoField {
             InfoField::Kind => Self::Kind,
             InfoField::ContentType => Self::ContentType,
             InfoField::Dimensions => Self::Dimensions,
+            InfoField::VideoCodec => Self::VideoCodec,
+            InfoField::FrameRate => Self::FrameRate,
+            InfoField::Duration => Self::Duration,
             InfoField::CameraMake => Self::CameraMake,
             InfoField::CameraModel => Self::CameraModel,
             InfoField::CameraSerial => Self::CameraSerial,
@@ -257,7 +266,7 @@ pub enum FfiInfoValue {
         /// Height.
         height: u32,
     },
-    /// Millimetres, an f-number, seconds or EV, by its field.
+    /// Millimetres, an f-number, seconds, EV or frames per second, by its field.
     Rational {
         /// The numerator.
         numerator: i64,

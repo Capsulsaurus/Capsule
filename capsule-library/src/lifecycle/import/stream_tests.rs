@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::Read;
 
+use capsule_core::media::video::fixtures::{mkv, mov};
 use tempfile::TempDir;
 
 use super::*;
@@ -166,6 +167,44 @@ fn an_import_records_the_camera_and_the_file_name() {
     let settings = sidecar.capture_settings.as_ref().unwrap();
     assert_eq!(settings.camera_make.as_deref(), Some("Cap"));
     assert_eq!(sidecar.camera_id, None, "a maker alone names no body");
+}
+
+/// What the container of a video says reaches the signed sidecar. A video that does not read, and a
+/// still under the name of a video, are imported with nothing said (metadata I1).
+#[test]
+fn an_import_records_the_facts_of_a_video_and_of_nothing_else() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(&dir.path().join("library"));
+    let album = ws.create_album("Trip").unwrap();
+    let mut import = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        let id = ws.import_asset(album, &path).unwrap();
+        ws.asset(&id).unwrap().sidecar.clone()
+    };
+
+    let clip = import("clip.MOV", &mov(*b"hvc1", 30_000, 1001, 3_004));
+    assert_eq!(clip.content_type, "video/quicktime");
+    let video = clip.video.expect("the container is read");
+    assert_eq!(video.codec.as_deref(), Some("hvc1"));
+    assert_eq!(video.frame_rate, Some([30_000, 1001]));
+    assert_eq!(video.duration_ms, Some(3_004));
+
+    let screen = import("screen.mkv", &mkv("V_VP9", None, 1_500.0));
+    assert_eq!(screen.video.unwrap().codec.as_deref(), Some("V_VP9"));
+
+    let damaged = import("damaged.mp4", b"no container at all");
+    assert_eq!(damaged.content_type, "video/mp4");
+    assert_eq!(damaged.video, None);
+
+    let still = import("still.mp4", &jpeg(64, 48, None));
+    assert_eq!(still.content_type, "image/jpeg");
+    assert_eq!(still.video, None);
+
+    // The bytes are those of a video, and nothing says that Capsule takes it for one.
+    let other = import("clip.bin", &mov(*b"avc1", 600, 20, 3_000));
+    assert_eq!(other.content_type, "application/octet-stream");
+    assert_eq!(other.video, None);
 }
 
 /// A photo read ahead takes memory for the file, for decoding it and for its placeholder, each before

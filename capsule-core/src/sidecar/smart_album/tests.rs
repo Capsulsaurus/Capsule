@@ -48,6 +48,7 @@ pub(super) fn sidecar() -> SidecarV1 {
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
+        video: None,
         original_filename: None,
         source_times: None,
         device_id: DEV,

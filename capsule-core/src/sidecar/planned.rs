@@ -31,8 +31,6 @@ macro_rules! planned_fields {
 }
 
 planned_fields! {
-    /// What a video's container says about its main video track (I1–I4).
-    optional video: Option<VideoInfo>,
     /// The recipe a client applies when it renders (R1–R5). Reset is a stamped `None`. Absent
     /// until first written.
     register edits: Lww<Option<EditRecipe>>,
@@ -50,20 +48,6 @@ macro_rules! record {
 }
 
 record! {
-    /// What a video's container says about its main video track.
-    VideoInfo {
-        /// The container's codec identifier: an ISO BMFF sample entry (`hvc1`) or a Matroska
-        /// CodecID (`V_VP9`).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        codec: Option<String>,
-        /// Frames per second, the rational as the container records it (30000/1001).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        frame_rate: Option<[u32; 2]>,
-        /// The presentation duration in milliseconds, rounded down.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        duration_ms: Option<u64>,
-    }
-
     /// A recipe the client applies when it renders. Unknown keys are preserved.
     EditRecipe {
         /// **Field 0.** Currently 1.

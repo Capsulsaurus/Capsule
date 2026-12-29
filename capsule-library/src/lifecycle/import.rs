@@ -25,13 +25,14 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
+use capsule_core::media::video::read_video_info;
 use capsule_core::media::{Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
+    Region, Regions, SourceTimes, VideoInfo, clean_file_name, normalize_label, write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -447,6 +448,11 @@ pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
     ("avi", "video/x-msvideo"),
 ];
 
+/// Whether `content_type` is that of a video.
+fn is_video(content_type: &str) -> bool {
+    content_type.starts_with("video/")
+}
+
 /// A video's derivatives are **deferred**, not inapplicable: the tier table commits to a
 /// first-frame still and an H.264 preview for every video, and no build links the codec for
 /// them yet (SSoT: thumbnails § Video Previews). The still path sees a video as
@@ -454,7 +460,7 @@ pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
 /// known, and the import summary counts it with every other deferral. Any other status passes
 /// through unchanged.
 fn video_derivatives_deferred(status: DerivativeStatus, content_type: &str) -> DerivativeStatus {
-    if status == DerivativeStatus::NotAKnownStill && content_type.starts_with("video/") {
+    if status == DerivativeStatus::NotAKnownStill && is_video(content_type) {
         DerivativeStatus::DeferredNoCodec
     } else {
         status
@@ -500,7 +506,7 @@ fn source_extension(src: &Path) -> String {
 }
 
 fn asset_type_for(content_type: &str) -> String {
-    if content_type.starts_with("video/") {
+    if is_video(content_type) {
         "video"
     } else {
         "photo"
@@ -639,6 +645,8 @@ pub(crate) struct ReadSource {
     times: FileTimes,
     ext: String,
     exif: ExifExtract,
+    /// What the container of a video says of it.
+    video: Option<VideoInfo>,
     still: Still,
     /// The picture to show meanwhile, or why there is none.
     provisional: Option<std::result::Result<Vec<u8>, String>>,
@@ -751,6 +759,13 @@ impl ReadSource {
             Some(bytes) => extract_exif_from_bytes(bytes),
             None => scan_exif(copy.path(), size)?,
         };
+        // From the copy, like all else: the source may be far away.
+        let video =
+            if StillFormat::detect(&head, &ext).is_none() && is_video(&content_type_for(&ext)) {
+                read_video_info(file)
+            } else {
+                None
+            };
         // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
         // derivatives.
         let decoded = decode_still(&StillSource {
@@ -790,6 +805,7 @@ impl ReadSource {
             times,
             ext,
             exif,
+            video,
             still,
             provisional,
             began: watched,
@@ -1440,6 +1456,7 @@ impl Workspace {
             times,
             ext,
             exif,
+            video,
             still,
             provisional,
             ..
@@ -1755,6 +1772,7 @@ impl Workspace {
             camera_id: exif.camera_id,
             capture_settings: exif.capture_settings,
             media_subtype: exif.media_subtype,
+            video,
             original_filename,
             source_times,
             device_id: self.account.device.device_id,

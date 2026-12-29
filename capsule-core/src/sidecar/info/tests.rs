@@ -3,7 +3,7 @@ use crate::domain::CaptureTzSource;
 use crate::metadata::crdt::Stamp;
 use crate::sidecar::gps_capture::{Altitude, GpsCapture};
 use crate::sidecar::sidecar_v1::tests::minimal;
-use crate::sidecar::{CaptureSettings, CaptureTz};
+use crate::sidecar::{CaptureSettings, CaptureTz, VideoInfo};
 
 fn facts() -> CatalogFacts {
     CatalogFacts {
@@ -97,6 +97,9 @@ fn an_empty_row_says_whose_silence_it_is() {
         InfoField::Altitude,
         InfoField::FileName,
         InfoField::CaptureOffset,
+        InfoField::VideoCodec,
+        InfoField::FrameRate,
+        InfoField::Duration,
     ] {
         assert_eq!(content(&info, field), InfoContent::NotRecorded, "{field:?}");
     }
@@ -159,6 +162,39 @@ fn a_correction_is_shown_beside_the_original() {
     let altitude = info.row(InfoField::Altitude).unwrap();
     assert_eq!(altitude.content, InfoContent::NotRecorded);
     assert_eq!(altitude.imported, Some(depth));
+}
+
+/// A video says what it is without its original.
+#[test]
+fn a_video_gives_its_codec_frame_rate_and_duration() {
+    let mut sidecar = minimal();
+    sidecar.video = Some(VideoInfo {
+        codec: Some("hvc1".into()),
+        frame_rate: Some([30_000, 1001]),
+        duration_ms: Some(7_590),
+        unknown: Default::default(),
+    });
+    let info = AssetInfo::project(&sidecar, &facts());
+    let rational = |numerator, denominator| {
+        InfoContent::Known(InfoValue::Rational {
+            numerator,
+            denominator,
+        })
+    };
+    assert_eq!(
+        content(&info, InfoField::VideoCodec),
+        InfoContent::Known(text("hvc1"))
+    );
+    assert_eq!(content(&info, InfoField::FrameRate), rational(30_000, 1001));
+    assert_eq!(content(&info, InfoField::Duration), rational(7_590, 1000));
+
+    // Another client's, which no reader could divide by.
+    sidecar.video.as_mut().unwrap().frame_rate = Some([30, 0]);
+    let info = AssetInfo::project(&sidecar, &facts());
+    assert_eq!(
+        content(&info, InfoField::FrameRate),
+        InfoContent::NotRecorded
+    );
 }
 
 /// Values cross as types and not as sentences, and one no client could divide by is no value.
