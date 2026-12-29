@@ -116,6 +116,7 @@ fn preview_of(n: u128) -> Effect {
         asset_id: asset_id(n),
         original: PathBuf::from(format!("/lib/media/{n}.jpg")),
         ext: "jpg".to_owned(),
+        from_guest: false,
     }))
 }
 
@@ -125,6 +126,19 @@ fn image(width: u32, height: u32) -> PreviewImage {
         height,
         rgba: vec![200; (width * height * 4) as usize].into(),
     }
+}
+
+/// The request says when the original is a guest's, so that the port keeps it from the platform's
+/// decoder.
+#[test]
+fn a_preview_of_a_guests_photo_says_whose_it_is() {
+    let mut screen = LibraryScreen::default();
+    let guests = catalogue().with_guests([asset_id(1)].into());
+    let effects = screen.update(LibraryAction::Opened(Ok(guests)));
+    let [Effect::Library(LibraryEffect::Preview(request))] = effects.as_slice() else {
+        panic!("a preview request: {effects:?}");
+    };
+    assert!(request.from_guest);
 }
 
 /// A browser with `catalogue()` open and the first preview answered with `answer`.
@@ -1152,4 +1166,35 @@ async fn a_panicking_encoder_behind_the_port_leaves_the_text_pane() {
     );
     let frame = frame_text(terminal.backend().buffer());
     assert!(frame.contains("No preview: the task panicked"), "{frame}");
+}
+
+/// The snapshot of a library knows which of its photos a guest sent.
+#[test]
+fn the_snapshot_knows_a_guests_photo() {
+    use capsule_core::crypto::primitives::Argon2Params;
+    use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
+    use capsule_library::lifecycle::Workspace;
+
+    const FAST: Argon2Params = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut ws = Workspace::create_with_params(dir.path(), b"pw", FAST).expect("a library");
+    let album = ws.create_album("Guests").expect("an album");
+    let file = dir.path().join("own.jpg");
+    std::fs::write(&file, b"\xFF\xD8\xFF the user's own").expect("a photo");
+    let own = ws.import_asset(album, &file).expect("an import");
+    let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).expect("a link");
+    let (key, id) = (&link.drop_pubkey, link.link_id);
+    let sealed = seal_drop(b"\xFF\xD8\xFF a guest's", key, id, "image/jpeg", None);
+    let drop = ws
+        .receive_drop(id, sealed.expect("sealed"))
+        .expect("staged");
+    let adopted = DropAdopter::adopt(&mut ws, drop, album).expect("adopted");
+
+    let catalogue = catalogue::collect(&ws);
+    assert!(catalogue.is_from_guest(adopted.asset_id()));
+    assert!(!catalogue.is_from_guest(own));
 }

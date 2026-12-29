@@ -1055,8 +1055,7 @@ impl Ports for LocalPorts {
                 .map_err(|e| format!("could not read the original: {e}"))?;
             super::library::decode_preview(
                 &capsule_core::media::RawshiftDecoder,
-                &bytes,
-                &request.ext,
+                original_of(&request, &bytes),
                 PREVIEW_EDGE,
             )
         })
@@ -1109,13 +1108,21 @@ impl Ports for LocalPorts {
             super::library::decode_preview_from(
                 &capsule_core::media::RawshiftDecoder,
                 None,
-                &bytes,
-                &request.ext,
+                original_of(&request, &bytes),
                 REGION_PREVIEW_EDGE,
             )
         })
         .await
         .map_err(|e| format!("the preview decode did not finish: {e}"))?
+    }
+}
+
+/// The original `request` names, read as `bytes`.
+fn original_of<'a>(request: &'a PreviewRequest, bytes: &'a [u8]) -> super::library::Original<'a> {
+    super::library::Original {
+        bytes,
+        ext: &request.ext,
+        from_guest: request.from_guest,
     }
 }
 

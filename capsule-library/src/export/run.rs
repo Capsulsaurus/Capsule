@@ -12,7 +12,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use capsule_core::media::render_still;
+use capsule_core::media::{StillFormat, render_still};
 use jiff::Timestamp;
 use jiff::tz::Offset;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use super::job::{FinishedPart, Job, Written};
 use super::names::{MANIFEST, SUMS, local_time};
 use super::options::Container;
 use super::place::{begin, digest, discard, move_to_free_name, starts_with, step};
-use super::plan::{Entry, Part, Plan, Refusal, Role};
+use super::plan::{Entry, Part, Plan, Refusal, RefusalReason, Role};
 use crate::lifecycle::{AssetState, LifecycleError, Workspace};
 
 /// How often at most a caller hears of bytes.
@@ -542,6 +542,16 @@ impl Run<'_, '_> {
                 let original = fs::read(&path).map_err(unreadable)?;
                 if <[u8; 32]>::from(Sha256::digest(&original)) != signed {
                     return Err(fault(entry, CORRUPT));
+                }
+                // The plan went by the type that was recorded, and may be another version's.
+                let still = StillFormat::detect(&original, &ext);
+                let asset = self.asset(entry)?;
+                if still.is_some_and(|still| asset.is_withheld(still)) {
+                    tracing::info!(
+                        asset = %entry.asset,
+                        "export: a guest's file is not given to the platform's decoder"
+                    );
+                    return Err(fault(entry, RefusalReason::FromGuest.to_string()));
                 }
                 let format = options.kind.format(options.quality);
                 let format = format.ok_or_else(|| fault(entry, "it has no format"))?;

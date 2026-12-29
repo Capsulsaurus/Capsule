@@ -27,7 +27,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use capsule_app::preview::{PreviewImage, decode_preview, decode_preview_from, previewable};
+pub use capsule_app::preview::{
+    Original, PreviewImage, decode_preview, decode_preview_from, previewable,
+};
 use capsule_core::sidecar::StackRole;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect, Size};
@@ -79,6 +81,8 @@ pub struct PreviewRequest {
     pub original: PathBuf,
     /// The original's extension, which the decoder's format gate reads.
     pub ext: String,
+    /// Whether the original came through an upload link ([`Original::from_guest`]).
+    pub from_guest: bool,
 }
 
 /// A decoded preview to encode for the terminal, fitted to a pane of `size` cells.
@@ -662,7 +666,10 @@ impl LibraryScreen {
         if self.preview.as_ref().is_some_and(|(id, _)| *id == asset_id) || self.preview_in_flight {
             return Vec::new();
         }
-        let Some(asset) = self.ready().and_then(|c| c.asset(asset_id)) else {
+        let Some(catalogue) = self.ready() else {
+            return Vec::new();
+        };
+        let Some(asset) = catalogue.asset(asset_id) else {
             return Vec::new();
         };
         let Some(original) = asset.original.clone() else {
@@ -676,6 +683,7 @@ impl LibraryScreen {
             asset_id,
             original,
             ext: asset.ext.clone(),
+            from_guest: catalogue.is_from_guest(asset_id),
         };
         self.preview = Some((asset_id, Loadable::Loading));
         self.preview_in_flight = true;

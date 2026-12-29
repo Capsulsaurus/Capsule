@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::lifecycle::derivatives::tests::jpeg;
+use crate::lifecycle::drops::tests::{adopt_avif, import_avif, was_decoded};
 use crate::lifecycle::sync_apply::Adoption;
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
 use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
@@ -478,4 +479,32 @@ fn a_move_from_an_album_this_device_cannot_write_to_changes_nothing() {
     let error = ws.move_to_album(&asset, family).unwrap_err();
     assert!(matches!(error, LifecycleError::AlbumReadOnly(_)), "{error}");
     assert!(!ws.is_trashed(&asset));
+}
+
+/// A guest's AVIF is still a guest's in the next album, whether it was added there, moved there or
+/// added on from there. The user's own is told from it, though its key is wrapped there too.
+#[test]
+fn a_guests_avif_reaches_no_platform_decoder_in_another_album() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let [guests, trip, family] =
+        ["Guests", "Trip", "Family"].map(|name| ws.create_album(name).unwrap());
+    let decoded = !StillFormat::Avif.needs_platform_decoder();
+
+    let photo = adopt_avif(&mut ws, guests);
+    let added = ws.add_to_album(&photo, trip).unwrap().asset_id;
+    let onward = ws.add_to_album(&added, family).unwrap().asset_id;
+    let other = adopt_avif(&mut ws, guests);
+    let moved = ws.move_to_album(&other, trip).unwrap().asset_id;
+    for entry in [added, onward, moved] {
+        assert!(ws.asset(&entry).unwrap().is_from_guest());
+        assert_eq!(was_decoded(&ws, &entry), decoded);
+        assert_eq!(ws.verify(&entry).unwrap(), VerifyOutcome::Accept);
+    }
+
+    let own = import_avif(&mut ws, guests);
+    let copy = ws.add_to_album(&own, trip).unwrap().asset_id;
+    assert_eq!(head(&ws, &copy).key_mode, KeyMode::Wrapped);
+    assert!(!ws.asset(&copy).unwrap().is_from_guest());
+    assert!(was_decoded(&ws, &copy));
 }

@@ -587,3 +587,151 @@ fn a_failed_adoption_leaves_no_plaintext() {
     let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
     assert_eq!(ws.read_plaintext(&adopted.asset_id()).unwrap(), plaintext);
 }
+
+/// An AVIF of a picture this high, wide enough that its thumbnail is another file.
+fn avif(height: u32) -> Vec<u8> {
+    use capsule_core::derivative_format::DerivativeFormat;
+    use capsule_core::media::{
+        DerivativeTier, RawshiftDecoder, decode_guarded, encode_still_derivatives,
+    };
+
+    let picture = crate::lifecycle::derivatives::tests::jpeg(3200, height, None);
+    let decoded = decode_guarded(&RawshiftDecoder, &picture, "jpg").unwrap();
+    let (tier, format) = (DerivativeTier::Preview, DerivativeFormat::Avif);
+    let encoded = encode_still_derivatives(&decoded, &[(tier, format)]).unwrap();
+    let bytes = encoded.bytes(tier, format);
+    bytes.expect("every build makes AVIF").to_vec()
+}
+
+/// Put an AVIF into `album` through an upload link.
+pub(in crate::lifecycle) fn adopt_avif(ws: &mut Workspace, album: Uuid) -> Uuid {
+    adopt_avif_as(ws, album, "harbour.avif", 64)
+}
+
+/// [`adopt_avif`] `height` pixels high, under the `name` the guest gave the file.
+fn adopt_avif_as(ws: &mut Workspace, album: Uuid, name: &str, height: u32) -> Uuid {
+    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop};
+
+    let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).unwrap();
+    let (key, name) = (&link.drop_pubkey, Some(name));
+    let sealed = seal_drop(&avif(height), key, link.link_id, "image/avif", name).unwrap();
+    let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
+    DropAdopter::adopt(ws, drop_id, album).unwrap().asset_id()
+}
+
+/// Import an AVIF of other bytes into `album` as the user's own.
+pub(in crate::lifecycle) fn import_avif(ws: &mut Workspace, album: Uuid) -> Uuid {
+    let source = TempDir::new().unwrap();
+    let file = source.path().join("harbour.avif");
+    std::fs::write(&file, avif(96)).unwrap();
+    ws.import_asset(album, &file).unwrap()
+}
+
+/// Whether `asset` has a thumbnail. An AVIF offered to the platform's decoder gets one, from that or
+/// from the software behind it, so one that has none was not offered.
+pub(in crate::lifecycle) fn was_decoded(ws: &Workspace, asset: &Uuid) -> bool {
+    use capsule_core::crypto::provenance::DerivativeRole;
+
+    let stored = ws.stored_derivative(asset, DerivativeRole::Thumbnail);
+    stored.unwrap().is_some()
+}
+
+/// A guest's AVIF is adopted undecoded where the platform's decoder would read it.
+#[test]
+fn an_adopted_avif_reaches_no_platform_decoder() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let guests = adopt_avif(&mut ws, album);
+    assert!(ws.asset(&guests).unwrap().is_from_guest());
+    assert_eq!(
+        was_decoded(&ws, &guests),
+        !StillFormat::Avif.needs_platform_decoder()
+    );
+    let own = import_avif(&mut ws, album);
+    assert!(!ws.asset(&own).unwrap().is_from_guest());
+    assert!(was_decoded(&ws, &own));
+}
+
+/// An export converts a guest's AVIF only where no platform decoder would read it, whatever the guest
+/// called it and whatever the plan says. The user's own is converted in every build, and the guest's
+/// always leaves as it is.
+#[test]
+fn an_exported_avif_of_a_guest_reaches_no_platform_decoder() {
+    use std::collections::BTreeSet;
+    use std::ops::ControlFlow;
+
+    use capsule_core::media::RenditionFormat;
+
+    use crate::export::{
+        Container, ExportOptions, Kind, OriginalsHere, Plan, RefusalReason, Role, Selection,
+    };
+    use crate::lifecycle::Places;
+    use crate::places::Languages;
+
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let named = adopt_avif(&mut ws, album);
+    // Of other bytes, because a file that is there twice is written once.
+    let misnamed = adopt_avif_as(&mut ws, album, "harbour.jpg", 80);
+    let own = import_avif(&mut ws, album);
+    let languages = Languages::new(["en"]).unwrap();
+    let out = TempDir::new().unwrap();
+    let plan = |kind: Kind, to: &str| {
+        let mut options = ExportOptions::share(Selection::Library);
+        options.kind = kind;
+        options.container = Container::Folder;
+        let places = Places {
+            finder: &(),
+            languages: &languages,
+        };
+        ws.plan_export(options, out.path().join(to), places)
+            .unwrap()
+    };
+    let run = |plan: &Plan| {
+        let go_on = &mut |_: crate::export::Event<'_>| ControlFlow::Continue(());
+        ws.export(plan, &mut OriginalsHere, go_on).unwrap()
+    };
+    let guests = BTreeSet::from([named, misnamed]);
+    let withheld = StillFormat::Avif.needs_platform_decoder();
+    let left_out = if withheld { guests } else { BTreeSet::new() };
+
+    for (kind, to) in [(Kind::Jpeg, "jpeg"), (Kind::Png, "png"), (Kind::Jxl, "jxl")] {
+        // Only a build with `media-linked-codecs` writes JPEG XL.
+        let jxl = RenditionFormat::Jxl { quality: 90 };
+        if kind == Kind::Jxl && !jxl.is_available() {
+            continue;
+        }
+        let planned = plan(kind, to);
+        assert!(planned.entries().any(|entry| entry.asset == own));
+        let report = run(&planned);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.files, 3 - left_out.len());
+        let refused = report.refused.iter();
+        assert!(
+            refused
+                .clone()
+                .all(|r| r.reason == RefusalReason::FromGuest)
+        );
+        assert_eq!(refused.map(|r| r.asset).collect::<BTreeSet<_>>(), left_out);
+    }
+
+    let originals = plan(Kind::Original, "original");
+    let report = run(&originals);
+    assert!(report.is_complete());
+    assert_eq!(report.files, 3);
+
+    // A plan that asks for the guest's files all the same, as one of an older version can.
+    let mut older = plan(Kind::Original, "older");
+    older.options.kind = Kind::Png;
+    for entry in older.parts.iter_mut().flat_map(|part| &mut part.entries) {
+        entry.role = Role::Rendition;
+    }
+    let report = run(&older);
+    assert_eq!(report.files, 3 - left_out.len());
+    let reason = RefusalReason::FromGuest.to_string();
+    assert!(report.failed.iter().all(|f| f.reason == reason));
+    let failed: BTreeSet<_> = report.failed.iter().map(|f| f.asset).collect();
+    assert_eq!(failed, left_out);
+}
