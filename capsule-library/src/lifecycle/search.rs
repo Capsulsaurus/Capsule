@@ -335,7 +335,8 @@ impl Workspace {
         let mut records = Records::default();
         let mut found = Vec::new();
         let mut confirm = |asset: &AssetState| {
-            if view_of(asset) != view {
+            let attached = || self.photo_of(&asset.asset_id).is_some();
+            if view_of(asset) != view || (!asset_is_deleted(asset) && attached()) {
                 return;
             }
             let context = AssetContext {

@@ -9,6 +9,7 @@ audit:
 governs:
   - capsule-library/src/lifecycle/organize.rs
   - capsule-library/src/lifecycle/album.rs
+  - capsule-library/src/lifecycle/attachments.rs
   - capsule-library/src/lifecycle/entries.rs
   - capsule-library/src/lifecycle/default_album.rs
   - capsule-library/src/db/album_order.rs
@@ -162,7 +163,7 @@ S3. Moving a member to another album removes it from the stack.
 
 S4. An edit of several members is staged and committed as one ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
 
-S5. Import detects a RAW with the JPEG of the same name, and attaches an XMP sidecar. Every type can be stacked by hand.
+S5. Import detects a RAW with the JPEG of the same name. A file of another program is attached to its photo ([](#attached-files)) and is in no stack. Every type can be stacked by hand.
 
 S6 (planned #1299). Import also detects a motion photo, by its embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)). Today only the Google Takeout importer stacks an edited copy, as a custom stack. A Live Photo kept as two files is already detected, as :rule[design/import/pipeline#S7] says.
 
@@ -181,6 +182,30 @@ S6 (planned #1299). Import also detects a motion photo, by its embedded clip, an
 T1. The set is closed, and a new type needs a later-dated `protocol_version`.
 
 T2 (planned #1299). An edited copy, an original with the edited file another app saved beside it, becomes a type.
+
+:::
+
+## Attached Files
+
+Editors and cameras write files beside a photo: `.xmp`, `.dop`, `.pp3`, a voice memo. Their settings are work the user cannot make again, and they mean nothing without the photo. Capsule keeps each as it is and does not read it.
+
+:::rules[Attached files]{complete}
+
+F1. A sidecar is any file whose extension is not that of a picture or a video. It is a signed asset of its own, with its bytes and its name, and its `attached_to` register names the photo. The two are in one container album.
+
+F2. Import attaches `name.ext.suffix` to `name.ext`, and `name.suffix` to the photo `name` of the same folder. The longer form wins. Where several photos have the name, it goes to the RAW, then to a still, then to a video. Case is ignored, but a name in the same case comes first. Where none of these fits, `name.ext.N.suffix` with a number `N` goes to `name.ext` (:rule[F6]). A sidecar can come in a later run than its photo or in an earlier one: an import that finds the two side by side attaches it, when the library holds it under the name it has there.
+
+F3. An attached file is in no timeline, album, search, cull queue or duplicate review while the library has its photo, in the trash or not. One with no photo is shown for itself, so nothing is out of reach.
+
+F4. A photo can have many. Files of one name on one photo are versions: the newest import is current and the older ones are kept.
+
+F5. The files go where the photo goes: to the trash and back, into another album, to the photo kept of two duplicates, and into a backup. A restore leaves in the trash what was put there before the photo. The trash lists each file. A purge takes only what it names. The device that trashes or restores a photo signs that for each of its files, and one that hears of it signs nothing.
+
+F6. An export of an original writes the current version of each file beside it, under a name that attaches it again: `name.ext.N.suffix` where another file, such as the XMP Capsule writes, has the names of :rule[F2]. A photo exported in another format leaves without them, because they were written for the original.
+
+F7. The register's value is an open record, so what a later version reads out of a file can be added to it. Nothing is read today.
+
+F8. Another program can write a file under an asset's id in the library, with an extension of its own. The original is the file whose bytes the signed sidecar names, and such a file is never opened for it. A file with other bytes under the name of the original itself, the extension it was imported or fetched with, is a damaged original, which a check of the library reports.
 
 :::
 
@@ -305,6 +330,7 @@ The signed window, counted from the server's receipt of the delete, which no ser
 ## Validation
 
 - Default album and scopes: `capsule-core/src/import/default_album/tests.rs::explicit_pick_wins`, `capsule-core/src/import/default_album/tests.rs::unbound_context_is_refused`, `capsule-core/src/import/scope/tests.rs::separator_in_locator_cannot_forge_another_scope`.
+- Attached files: :rule[F1], :rule[F2] and :rule[F3]: `capsule-core/src/import/group/tests.rs`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_is_attached_to_the_photo_it_is_named_after_and_not_shown`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_that_comes_in_another_run_than_its_photo_is_attached`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_is_attached_to_a_photo_of_its_album_only`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_whose_photo_is_gone_is_shown`. :rule[F4]: `capsule-library/src/lifecycle/attachments/tests.rs::a_newer_version_is_current_and_the_older_is_kept`. :rule[F5]: `capsule-library/src/lifecycle/attachments/tests.rs::files_follow_their_photo_to_the_trash_and_back`, `capsule-library/src/lifecycle/attachments/tests.rs::files_go_with_their_photo_to_another_album`, `capsule-library/src/lifecycle/attachments/tests.rs::the_kept_duplicate_takes_the_files_of_the_other`, `capsule-library/src/lifecycle/attachments/tests.rs::a_device_that_hears_of_a_delete_signs_none_for_the_files`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_added_to_an_album_by_itself_is_added_once`, `capsule-library/src/lifecycle/attachments/tests.rs::a_backup_a_reopen_and_a_rebuild_keep_the_files`. :rule[F6]: `capsule-library/src/lifecycle/attachments/tests.rs::an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back`, `capsule-library/src/lifecycle/attachments/tests.rs::an_exported_xmp_is_attached_again_beside_capsules_own`, `capsule-library/src/lifecycle/attachments/tests.rs::a_file_of_a_hidden_photo_does_not_leave`. :rule[F7]: `capsule-core/src/sidecar/sidecar_v1/tests.rs::an_attachment_keeps_what_a_later_version_says_of_the_file`. :rule[F8]: `capsule-library/src/lifecycle/attachments/tests.rs::a_stray_file_is_never_opened_as_the_original`, `capsule-library/src/lifecycle/attachments/tests.rs::a_stray_file_alone_is_not_the_original`.
 - Several albums: :rule[E1], :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/entries/tests.rs::a_photo_in_a_second_album_is_the_same_stored_original`, `capsule-library/src/lifecycle/entries/tests.rs::metadata_starts_the_same_and_is_edited_apart`. :rule[E3]: `capsule-server/tests/upload.rs::a_photo_in_a_second_album_takes_the_original_the_server_holds`, `capsule-server/tests/upload.rs::an_original_of_an_album_the_uploader_cannot_write_is_not_taken`, `capsule-e2e/tests/case_24_photo_in_two_albums.rs::e2e_case_24_a_photo_in_a_second_album_is_not_sent_again`. :rule[E5]: `capsule-cli/tests/json_contract.rs::album_add_json_puts_a_photo_in_a_second_album_once`. :rule[E6]: `capsule-library/src/lifecycle/entries/tests.rs::purging_one_entry_leaves_the_others`.
 - Moves: :rule[A4], :rule[A6] and :rule[S3]: `capsule-library/src/lifecycle/entries/tests.rs::a_move_leaves_a_signed_departure_that_names_no_album`, `capsule-library/src/lifecycle/entries/tests.rs::a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_entry_made_from_a_third_album_keeps_all_it_says`, `capsule-library/src/lifecycle/entries/carry/tests.rs::a_move_to_an_entry_from_elsewhere_names_what_that_one_does_not_say`, `capsule-cli/tests/json_contract.rs::album_move_json_says_that_a_photo_went_to_the_trash_and_what_with_it`, `capsule-library/src/lifecycle/entries/tests.rs::a_move_from_an_album_this_device_cannot_write_to_changes_nothing`. :rule[A7]: `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_between_the_steps_of_a_move_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::a_cut_at_every_write_leaves_the_edit_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_accepted_before_the_departure_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_made_before_hearing_of_the_departure_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::a_departure_made_again_and_its_edit_land_together`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_unrelated_edit_elsewhere_brings_back_nothing_removed_from_the_entry`, `capsule-library/src/lifecycle/entries/carry/tests.rs::what_is_added_again_after_a_removal_is_taken_again`, `capsule-core/src/sidecar/entry/tests.rs::a_later_rating_of_the_source_never_takes_the_entrys_own_down`, `capsule-core/src/sidecar/entry/tests.rs::a_rating_taken_apart_from_the_entrys_own_does_not_replace_it`, `capsule-core/src/sidecar/entry/tests.rs::a_raised_rating_does_not_replace_a_higher_one_written_apart`, `capsule-core/src/sidecar/entry/tests.rs::of_two_raised_ratings_the_one_that_knew_the_other_stands`, `capsule-library/src/lifecycle/entries/carry/tests/model.rs::a_rating_never_falls_below_the_latest_that_was_given_on_the_entry`, and over random histories of three devices and three albums `capsule-library/src/lifecycle/entries/carry/tests/model.rs::a_moved_photo_keeps_every_edit_and_takes_back_no_removal`. :rule[A8]: `capsule-core/src/sidecar/entry/tests.rs::an_entry_tells_nothing_of_the_album_it_came_from`, `capsule-core/src/sidecar/entry/tests.rs::what_an_entry_records_cannot_be_guessed_at`, `capsule-core/src/sidecar/entry/tests.rs::a_taken_value_never_ends_on_top_of_the_entrys_own`.
 - The owner's default: :rule[D3]: `capsule-server/src/album/conformance.rs::a_default_album_is_one_of_the_owners`, `capsule-library/src/lifecycle/default_album/tests.rs::the_owners_album_is_kept_and_yields_to_a_pick_and_to_one_not_held`.

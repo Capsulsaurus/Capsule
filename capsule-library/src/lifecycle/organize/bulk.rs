@@ -240,7 +240,7 @@ impl Workspace {
             let assets = self.assets.values();
             assets
                 .filter(|asset| !asset_is_deleted(asset) && !self.is_hidden(&asset.asset_id))
-                .filter(|asset| keep(asset))
+                .filter(|asset| keep(asset) && self.photo_of(&asset.asset_id).is_none())
                 .map(|asset| asset.asset_id)
                 .collect()
         };

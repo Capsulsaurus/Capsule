@@ -455,7 +455,7 @@ compares them for order. `by` only breaks a tie of depth.
 L7. A caption is at most 4,096 bytes. A longer edit is refused whole, because a cut would lose words somebody typed. An
 imported description is cut at a character boundary, because the export or the original still holds it.
 
-L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
+L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write. `attached_to` does the same for a file attached to a photo ([](/design/organization/#attached-files)).
 
 :::
 

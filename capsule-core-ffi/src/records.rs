@@ -40,6 +40,10 @@ pub struct AssetRecord {
     pub latitude: Option<f64>,
     /// Longitude of the sidecar's effective location, in signed decimal degrees.
     pub longitude: Option<f64>,
+    /// Projection of the sidecar `attached_to` LWW register: the asset of the photo this file is a
+    /// sidecar of (SSoT: design/organization § Attached Files).
+    #[uniffi(default = None)]
+    pub attached_to: Option<String>,
 }
 
 impl From<AssetRow> for AssetRecord {
@@ -67,6 +71,7 @@ impl From<AssetRow> for AssetRecord {
             caption: r.caption,
             latitude: r.latitude,
             longitude: r.longitude,
+            attached_to: r.attached_to,
         }
     }
 }
@@ -96,6 +101,7 @@ impl From<AssetRecord> for AssetRow {
             caption: r.caption,
             latitude: r.latitude,
             longitude: r.longitude,
+            attached_to: r.attached_to,
         }
     }
 }

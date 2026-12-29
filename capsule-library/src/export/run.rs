@@ -489,8 +489,7 @@ impl Run<'_, '_> {
             .asset(&entry.asset)
             .filter(|_| !self.workspace.is_trashed(&entry.asset))
             .ok_or_else(|| fault(entry, "it was deleted after the export was planned"))?;
-        let hidden = asset.sidecar.hidden.get().copied().unwrap_or(false);
-        if hidden && !self.plan.options.include_hidden {
+        if self.workspace.is_hidden_with_photo(&entry.asset) && !self.plan.options.include_hidden {
             return Err(fault(entry, "it was hidden after the export was planned"));
         }
         Ok(asset)

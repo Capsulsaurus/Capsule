@@ -136,6 +136,8 @@ S2. XMP is `{stem}.xmp`, or `{name}.{ext}.xmp` where two files share a stem. It 
 
 S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest. The format is its first key.
 
+S4. Another program's files attached to a photo leave beside its original as they are, and the options for what these sidecars hold do not touch them (:rule[design/organization#F6]).
+
 :::
 
 ## Archive Format
@@ -244,6 +246,7 @@ I5. A sidecar does not say whether a value was stripped, was removed by the user
 
 - Reading: `capsule-library/src/import/archive/tests.rs::an_entry_that_is_not_what_it_declares_is_refused`, `capsule-library/src/import/archive/tests.rs::names_never_leave_the_archive_and_never_merge`, `capsule-library/src/import/archive/tests.rs::arbitrary_bytes_never_panic`.
 
+- Attached files: :rule[S4]: `capsule-library/src/lifecycle/attachments/tests.rs::an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back`.
 - Names: `capsule-library/src/export/names/tests.rs::a_component_is_a_name_every_file_system_takes`, `no_text_leaves_its_folder` and `names_that_differ_in_case_alone_are_the_same_name` in the same file, and `capsule-library/src/export/tests.rs::every_selection_and_scheme_has_its_names`.
 - What leaves: `capsule-library/src/export/tests.rs::the_share_preset_takes_away_what_the_archive_preset_keeps`, `capsule-library/src/export/tests.rs::hidden_and_trashed_photos_stay_unless_the_hidden_ones_are_asked_for`, `capsule-library/src/export/tests.rs::a_rendition_is_smaller_and_what_cannot_be_rendered_is_refused`.
 - Groups and parts: `capsule-library/src/export/tests.rs::a_pair_shares_one_name_and_one_archive`, `capsule-library/src/export/tests.rs::no_two_files_of_a_plan_share_a_path`.

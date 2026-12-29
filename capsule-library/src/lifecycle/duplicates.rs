@@ -101,7 +101,7 @@ impl Workspace {
         for asset in self
             .assets
             .values()
-            .filter(|asset| !asset_is_deleted(asset))
+            .filter(|asset| !asset_is_deleted(asset) && self.photo_of(&asset.asset_id).is_none())
         {
             let same = by_digest.entry(asset.sidecar.hash).or_default();
             same.push(asset);
@@ -130,8 +130,8 @@ impl Workspace {
     ///
     /// `keep` takes the labels of the duplicates, their highest rating and earliest capture time,
     /// and a caption, place or regions where it has none. It gets an entry in every album they are
-    /// in. What was written on one and not taken is named ([`MergedDuplicates::not_taken`]).
-    /// Then each goes to the trash by a signed `delete`, so it can be restored. The deletes
+    /// in, and the files attached to them that it has not got. What was written on one and not taken
+    /// is named ([`MergedDuplicates::not_taken`]). Then each goes to the trash by a signed `delete`, so it can be restored. The deletes
     /// come last, so a run that was cut off leaves too much and never too little, and asked again
     /// it finishes.
     ///
@@ -214,6 +214,7 @@ impl Workspace {
                     && !duplicates.iter().any(|gone| gone.asset_id == held.asset_id)
             });
             let kept = kept.map_or(*keep, |kept| kept.asset_id);
+            self.hand_attached(&entry.asset_id, &kept)?;
             let fields = not_said(
                 &self.held(&kept)?.sidecar,
                 &self.held(&entry.asset_id)?.sidecar,

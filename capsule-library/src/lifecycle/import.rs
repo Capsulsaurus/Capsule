@@ -403,16 +403,22 @@ fn corrected_place<'a>(users: &'a [Gps], stored: Option<&Gps>) -> Option<&'a Gps
 /// that is really a HEIC is typed `image/heic`. What is left for this table is the non-still
 /// suffixes — video above all, which has no detection path.
 pub(super) fn content_type_for(ext: &str) -> String {
-    match ext {
-        "mp4" | "m4v" => "video/mp4",
-        "mov" | "qt" => "video/quicktime",
-        "mkv" => "video/x-matroska",
-        "webm" => "video/webm",
-        "avi" => "video/x-msvideo",
-        _ => "application/octet-stream",
-    }
-    .to_string()
+    let known = TYPES_BY_EXTENSION.iter().find(|(known, _)| *known == ext);
+    known
+        .map_or("application/octet-stream", |(_, content_type)| content_type)
+        .to_string()
 }
+
+/// What [`content_type_for`] knows. None of these may be taken for a sidecar.
+const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
+    ("mp4", "video/mp4"),
+    ("m4v", "video/mp4"),
+    ("mov", "video/quicktime"),
+    ("qt", "video/quicktime"),
+    ("mkv", "video/x-matroska"),
+    ("webm", "video/webm"),
+    ("avi", "video/x-msvideo"),
+];
 
 /// A video's derivatives are **deferred**, not inapplicable: the tier table commits to a
 /// first-frame still and an H.264 preview for every video, and no build links the codec for
@@ -543,6 +549,7 @@ fn asset_row_from_state(asset: &AssetState) -> AssetRow {
             .cloned(),
         latitude: asset.sidecar.effective_gps().map(|g| g.lat),
         longitude: asset.sidecar.effective_gps().map(|g| g.lon),
+        attached_to: asset.sidecar.photo().map(|photo| photo.to_string()),
     }
 }
 
@@ -1020,6 +1027,10 @@ impl Workspace {
     pub(super) fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
         db.upsert_asset(&asset_row_from_state(asset))?;
+        db.set_file_name(
+            &asset.asset_id.to_string(),
+            asset.sidecar.original_filename.as_deref(),
+        )?;
         let tags: Vec<String> = asset.sidecar.tags_user.value().into_iter().collect();
         db.replace_asset_tags(&asset.asset_id.to_string(), &tags)?;
         db.replace_location(
@@ -1626,6 +1637,7 @@ impl Workspace {
                 opts.stack.clone(),
                 self.account.device.device_id,
             ),
+            attached_to: self.attached_register(opts.attached_to),
             regions,
             cull,
             hidden: Lww::new(),

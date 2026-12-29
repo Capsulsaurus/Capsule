@@ -51,6 +51,7 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         caption: Lww::new(),
         rating: LwwLatest::new(),
         stack_membership: Lww::new(),
+        attached_to: Lww::new(),
         regions: Default::default(),
         cull: Lww::new(),
         hidden: Lww::new(),

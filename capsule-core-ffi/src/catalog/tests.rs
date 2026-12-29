@@ -61,6 +61,7 @@ fn asset(uuid: &str, hash: &str) -> AssetRecord {
         caption: None,
         latitude: None,
         longitude: None,
+        attached_to: None,
     }
 }
 

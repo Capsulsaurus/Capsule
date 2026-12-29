@@ -134,6 +134,7 @@ fn clear_every_history(out: &mut SidecarV1) -> usize {
         removed += 1;
     }
     removed += clear_history(&mut out.stack_membership);
+    removed += clear_history(&mut out.attached_to);
     removed += clear_history(&mut out.cull);
     removed += clear_history(&mut out.hidden);
     removed += clear_history(&mut out.gps_user);
@@ -156,6 +157,7 @@ fn strip_device_ids(out: &mut SidecarV1) -> bool {
         changed = true;
     }
     changed |= anonymize_register(&mut out.stack_membership);
+    changed |= anonymize_register(&mut out.attached_to);
     changed |= anonymize_register(&mut out.cull);
     changed |= anonymize_register(&mut out.hidden);
     changed |= anonymize_register(&mut out.gps_user);

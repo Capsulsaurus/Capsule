@@ -39,8 +39,8 @@ pub use region::{
     write_region,
 };
 pub use sidecar_v1::{
-    AiTag, CameraId, CullFlag, Dimensions, Gps, GpsSource, Lqip, SIDECAR_SCHEMA_V1, SidecarV1,
-    StackMembership, StackRole,
+    AiTag, Attachment, CameraId, CullFlag, Dimensions, Gps, GpsSource, Lqip, SIDECAR_SCHEMA_V1,
+    SidecarV1, StackMembership, StackRole,
 };
 pub use signed_doc::{DocError, Merged, SeenVersions};
 pub use smart_album::{GpsTerm, LabelContext, LabelLevel, Predicate, predicate};

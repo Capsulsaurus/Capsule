@@ -34,6 +34,7 @@
 
 mod admission;
 mod album;
+mod attachments;
 mod authors;
 mod backup;
 mod commit;
@@ -107,6 +108,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
+pub use self::attachments::AttachedFile;
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
 pub(crate) use self::derivatives::ahead;
@@ -445,6 +447,15 @@ pub enum LifecycleError {
         /// The album of the asset that tried to join.
         asset_album: Uuid,
     },
+    /// The file cannot be attached to the photo: they are in different albums, or one of them is part
+    /// of another attachment already.
+    #[error("{asset_id} cannot be attached to {photo}")]
+    NotAttachable {
+        /// The file.
+        asset_id: Uuid,
+        /// What it was to be attached to.
+        photo: Uuid,
+    },
     /// [`reseal_create`](Workspace::reseal_create) was refused: the asset is not a create this
     /// device can safely re-seal at the album's current epoch. Nothing was written.
     #[error("asset {asset_id} cannot be re-sealed: {reason}")]
@@ -649,6 +660,9 @@ pub struct SignedImportOptions {
     /// [`Workspace::set_stack_membership`] performs — and projected from there onto the index
     /// row. `None` imports a standalone asset and leaves the register wire-absent.
     pub stack: Option<StackMembership>,
+    /// The photo the file is a sidecar of, in the album of the import. `None` leaves the register
+    /// wire-absent.
+    pub attached_to: Option<Uuid>,
     /// Folded third-party exporter metadata for this file, attached by the
     /// [executor](crate::import::execute_with_source_metadata) when the import came
     /// from a [source adapter](crate::import::SourceAdapter). `None` — a plain filesystem

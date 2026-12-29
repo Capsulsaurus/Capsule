@@ -22,7 +22,7 @@ use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
-use capsule_core::import::group::{RAW_EXTS, is_video};
+use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
 use capsule_core::import::scan::{ImportCandidate, ScanNote};
 use capsule_core::sidecar::{Gps, GpsSource, StackRole};
 use uuid::Uuid;
@@ -288,9 +288,14 @@ impl Export {
                 (path, role)
             })
             .collect();
-        // The representative comes first, and the rest in the order of their names.
+        // The representative comes first, and the rest in the order of their names, the sidecars
+        // after the photos they are attached to.
         members.sort_by(|(a, a_role), (b, b_role)| {
-            let last = |role: &MemberRole| *role != MemberRole::Primary;
+            let last = |role: &MemberRole| match role {
+                MemberRole::Primary => 0,
+                MemberRole::Sidecar => 2,
+                _ => 1,
+            };
             (last(a_role), a).cmp(&(last(b_role), b))
         });
         let mut primaries = members
@@ -311,7 +316,7 @@ impl Export {
     }
 }
 
-/// What a file that does not represent its stack is in it. An XMP stays a sidecar, whose bytes do not
+/// What a file that does not represent its stack is in it. A sidecar stays one, whose bytes do not
 /// say which photo it is of: two photos with equal ones are not one photo.
 fn member_role(path: &Path) -> MemberRole {
     let extension = path.extension().unwrap_or_default().to_string_lossy();
@@ -320,7 +325,7 @@ fn member_role(path: &Path) -> MemberRole {
         MemberRole::Video
     } else if RAW_EXTS.contains(&extension.as_str()) {
         MemberRole::Raw
-    } else if extension == "xmp" {
+    } else if may_be_sidecar(path) {
         MemberRole::Sidecar
     } else {
         MemberRole::Alternate

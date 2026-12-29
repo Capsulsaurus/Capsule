@@ -46,7 +46,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   with its sidecar metadata ([](/guides/google-photos-migration/)). A caption, keywords and a star rating that
   another program wrote into a JPEG, a TIFF or most RAW files become the photo's own. What could not be taken
   is counted, and named with `--json` as `not_taken`. A file whose data of this kind (XMP) was not read, such as a
-  PNG or a HEIC, is counted apart. `.xmp` files beside a photo are not read.
+  PNG or a HEIC, is counted apart. An `.xmp`, a `.dop` or another
+  program's file beside a photo is kept with it, as it is, and is not read.
 - `capsule library previews --library ./photos` makes the previews, which are larger than the thumbnails
   and take longer, on all cores. Stop it with Ctrl-C when you need the machine; the next run goes on from
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it

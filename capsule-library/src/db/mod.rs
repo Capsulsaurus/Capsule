@@ -16,7 +16,8 @@ pub use migrate::{Applied, MigrationError, Outcome as MigrationOutcome};
 pub use place_name::StoredPlace;
 pub(crate) use place_name::{CELL_LEVEL, NameEntry, NameKey};
 pub use rows::{
-    AlbumRow, AssetRow, AssetStackRow, AssetTagRow, CachedRepresentationRow, StackMemberRow,
+    AlbumRow, AssetRow, AssetStackRow, AssetTagRow, AttachedHash, CachedRepresentationRow,
+    StackMemberRow,
 };
 pub use vector::{
     EmbeddingInsert, EmbeddingProvenance, EmbeddingRecord, KnnHit, VectorIndex, VectorIndexError,

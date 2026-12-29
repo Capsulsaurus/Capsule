@@ -25,7 +25,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
-use capsule_core::sidecar::sidecar_v1::{StackMembership, StackRole};
+use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
@@ -564,10 +564,15 @@ fn execute_candidate(
     let mut imported: Vec<(String, MemberRole)> = Vec::new();
     let mut held = HeldAssets::new(decision);
 
+    // The sidecars come after the photos of their candidate, whose assets they are attached to.
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
         match held.find(workspace, copies, decision, path) {
-            Held::Library => continue,
+            Held::Library => {
+                held.attach(workspace, candidate, path);
+                continue;
+            }
             Held::Run(asset_id) => {
+                held.attach(workspace, candidate, path);
                 let outcome = ImportOutcome::DuplicateSkipped {
                     existing_uuid: asset_id.to_string(),
                 };
@@ -577,6 +582,7 @@ fn execute_candidate(
             }
             Held::No => {}
         }
+        let photo = held.photo_of(workspace, candidate, path);
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = stack_membership(stack, *role, is_primary, seq);
         let enrichment = member_enrichment(copies, path);
@@ -584,13 +590,17 @@ fn execute_candidate(
         // it may be the only other copy (invariant 7). The caller releases it through
         // `Workspace::release_move_source` once the server's custody clears the gate, using the
         // asset id each `Imported` outcome carries.
-        let (album_id, new_album) = destinations.of(candidate);
+        let (album_id, new_album) = match photo {
+            Some((_, album_id)) => (album_id, None),
+            None => destinations.of(candidate),
+        };
         let opts = SignedImportOptions {
             move_source,
             defer_source_release: true,
             stack: membership,
+            attached_to: photo.map(|(id, _)| id),
             enrichment,
-            cull: config.cull,
+            cull: cull_of(config, photo.is_some()),
             new_album,
             previews: Previews::Later,
         };
@@ -611,7 +621,10 @@ fn execute_candidate(
             Ok(receipt) => {
                 record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
                 copies.imported(decision, path, receipt.asset_id);
-                imported.push((receipt.asset_id.to_string(), *role));
+                held.imported(path, receipt.asset_id);
+                if *role != MemberRole::Sidecar {
+                    imported.push((receipt.asset_id.to_string(), *role));
+                }
                 outcomes.push((
                     path.clone(),
                     ImportOutcome::Imported {
@@ -646,6 +659,8 @@ fn execute_candidate(
 /// with the [streaming executor](crate::import::streaming).
 pub(crate) struct HeldAssets {
     by_path: Vec<(PathBuf, String)>,
+    /// What the other members became in this run.
+    imported: Vec<(PathBuf, Uuid)>,
     /// Those of them that this run imported.
     from_run: Vec<Uuid>,
 }
@@ -668,6 +683,7 @@ impl HeldAssets {
         });
         Self {
             by_path: settled.collect(),
+            imported: Vec::new(),
             from_run: Vec::new(),
         }
     }
@@ -708,6 +724,76 @@ impl HeldAssets {
         self.from_run.push(asset_id);
         Held::Run(asset_id)
     }
+
+    /// Note that this run imported the member `path` as `asset`.
+    pub(crate) fn imported(&mut self, path: &Path, asset: Uuid) {
+        self.imported.push((path.to_owned(), asset));
+    }
+
+    fn asset_of(&self, path: &Path) -> Option<Uuid> {
+        let new = self.imported.iter().find(|(p, _)| p == path);
+        new.map(|(_, id)| *id).or_else(|| {
+            let (_, id) = self.by_path.iter().find(|(p, _)| p == path)?;
+            id.parse().ok()
+        })
+    }
+
+    /// The asset of the photo that the sidecar `path` is attached to, and its album. `None` for
+    /// another file, and when the photo is not in the library because its import failed: the sidecar
+    /// is then imported on its own, and a later run that has the photo attaches it.
+    pub(crate) fn photo_of(
+        &self,
+        workspace: &Workspace,
+        candidate: &ImportCandidate,
+        path: &Path,
+    ) -> Option<(Uuid, Uuid)> {
+        let photo = workspace.asset(&self.asset_of(candidate.photo_of(path)?)?)?;
+        photo
+            .sidecar
+            .photo()
+            .is_none()
+            .then_some((photo.asset_id, photo.album_id))
+    }
+
+    /// Attach the held sidecar `path` to its photo, when it was imported before that one and stands
+    /// for itself so far. One that cannot be attached stays as it is.
+    pub(crate) fn attach(
+        &self,
+        workspace: &mut Workspace,
+        candidate: &ImportCandidate,
+        path: &Path,
+    ) {
+        let Some((photo, _)) = self.photo_of(workspace, candidate, path) else {
+            return;
+        };
+        let Some(asset_id) = self.asset_of(path) else {
+            return;
+        };
+        let stands_alone = |ws: &Workspace| {
+            ws.asset(&asset_id)
+                .is_some_and(|file| file.sidecar.photo().is_none())
+        };
+        if !stands_alone(workspace) || workspace.is_trashed(&asset_id) {
+            return;
+        }
+        match workspace.set_attachment(&asset_id, Some(photo)) {
+            Ok(()) => {
+                tracing::info!(%asset_id, %photo, "import: a file that came before its photo is attached to it");
+            }
+            Err(error) => {
+                tracing::warn!(%asset_id, %photo, %error, "import: a file could not be attached to its photo; it stays imported on its own");
+            }
+        }
+    }
+}
+
+/// The culling flag a file starts with. One that is attached to a photo is not culled for itself.
+pub(crate) fn cull_of(config: &ImportConfig, attached: bool) -> CullFlag {
+    if attached {
+        CullFlag::Neutral
+    } else {
+        config.cull
+    }
 }
 
 /// The stack an import mints for `candidate`: one per multi-file candidate none of whose members
@@ -730,8 +816,9 @@ pub(crate) fn new_stack(
 ///
 /// The held members' own stack is joined when they are in one; otherwise a stack is formed of
 /// them all. Only live members of one album take part, because a stack never spans
-/// two albums. A sidecar or an empty file that is in a stack does not take part either: the same
-/// bytes stand beside many photos, and must not put one photo behind another. The representative's register is written first, so a failure part way leaves a
+/// two albums. A sidecar is attached to its photo and in no stack. An empty file that is in a stack
+/// does not take part either: the same bytes stand beside many photos, and must not put one photo
+/// behind another. The representative's register is written first, so a failure part way leaves a
 /// member too visible, never hidden behind nothing. A refused write is logged and the files stay
 /// imported.
 ///
@@ -786,7 +873,9 @@ fn join_in_album(
         .filter_map(|(path, role)| {
             let (_, id) = held.by_path.iter().find(|(held, _)| held == path)?;
             let id = Uuid::parse_str(id).ok()?;
-            let asset = workspace.asset(&id)?;
+            let asset = workspace
+                .asset(&id)
+                .filter(|_| *role != MemberRole::Sidecar)?;
             let says_which_photo = identifies_photo(*role, &asset.sidecar.hash);
             (asset.album_id == album_id
                 && !workspace.is_trashed(&id)
@@ -1013,7 +1102,8 @@ pub(crate) fn stack_membership(
     is_primary: bool,
     seq: usize,
 ) -> Option<StackMembership> {
-    let (stack_id, stack_type) = stack?;
+    // A sidecar is attached to its photo, and is in no stack.
+    let (stack_id, stack_type) = stack.filter(|_| role != MemberRole::Sidecar)?;
     Some(StackMembership {
         stack_id,
         stack_type,

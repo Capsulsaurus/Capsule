@@ -343,6 +343,7 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         caption: Lww::new(),
         rating: LwwLatest::new(),
         stack_membership: Lww::new(),
+        attached_to: Lww::new(),
         regions: crate::sidecar::Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
