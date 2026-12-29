@@ -126,21 +126,30 @@ impl<'a> Reader<'a> {
         if !allowance.take_staging(len) {
             return None;
         }
-        let taken = match self.read(path, true) {
-            Ok(taken) => taken,
+        if let Some(recorded) = self.recorded(path) {
+            return Some(Ok(recorded));
+        }
+        let watched = watched_from_now(self.observer.as_deref());
+        let read = self
+            .staging
+            .read_until(path, true, &|| allowance.is_over())
+            .transpose()?;
+        let staged = match read {
+            Ok(staged) => staged,
             Err(error) => return Some(Err(error)),
         };
-        let seen = taken.seen();
-        Some(match taken {
-            Taken::Staged(staged, watched)
-                if staged.copy.is_ok() && !self.is_likely_held(staged.hash, job) =>
-            {
-                ReadSource::read_ahead(staged, path, previews, watched, allowance)?
-                    .map(|source| Taken::Read(seen, Box::new(source)))
-                    .map_err(ReadError::from)
-            }
-            taken => Ok(taken),
-        })
+        if staged.copy.is_err() || self.is_likely_held(staged.hash, job) {
+            return Some(Ok(Taken::Staged(staged, watched)));
+        }
+        let seen = SeenSource {
+            stat: Some(staged.stat),
+            hash: Some(staged.hash),
+        };
+        let read = ReadSource::read_ahead(staged, path, previews, watched, allowance)?;
+        Some(
+            read.map(|source| Taken::Read(seen, Box::new(source)))
+                .map_err(ReadError::from),
+        )
     }
 
     /// Whether the bytes of `job` are not worth decoding ahead. A guess: the decision is made in
@@ -352,3 +361,6 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 pub(crate) fn shares_records(source: &SourceMetadataIndex, config: &ImportConfig) -> bool {
     !source.is_empty() && !config.force_reimport_duplicates
 }
+
+#[cfg(test)]
+mod tests;

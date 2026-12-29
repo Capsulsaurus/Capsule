@@ -82,6 +82,19 @@ impl Staging {
     ///
     /// The file could not be read, or it changed meanwhile.
     pub(crate) fn read(&self, src: &Path, keep: bool) -> Result<StagedSource, ReadError> {
+        self.read_until(src, keep, &|| false)
+            .map(|read| read.expect("a read that nothing ends is whole"))
+    }
+
+    /// [`read`](Self::read), given up once `over` says so. It is asked before each part of the file,
+    /// so that a run which was stopped does not go on reading videos. `None` is a read that was given
+    /// up, and leaves no copy.
+    pub(crate) fn read_until(
+        &self,
+        src: &Path,
+        keep: bool,
+        over: &dyn Fn() -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
         let mut file = SourceFile::open(src)?;
         let stat = file.stat();
         let times = file.times();
@@ -94,6 +107,10 @@ impl Staging {
         let mut buffer = vec![0; BUFFER];
         let mut len = 0;
         loop {
+            if over() {
+                tracing::debug!(path = %src.display(), read = len, bytes = stat.len, "import: a read was given up, the run is over");
+                return Ok(None);
+            }
             let read = match file.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => read,
@@ -123,12 +140,12 @@ impl Staging {
             staged = copy.is_ok(),
             "import: source read"
         );
-        Ok(StagedSource {
+        Ok(Some(StagedSource {
             hash: hasher.finalize(),
             stat,
             times,
             copy: copy.map(|(copy, _)| copy),
-        })
+        }))
     }
 
     /// Stage `bytes` that are in memory already, as a file nothing dates.

@@ -125,6 +125,10 @@ pub(crate) trait Allowance {
     /// [`take`](Self::take) for `bytes` written to staging. They stay taken until the result is.
     #[must_use]
     fn take_staging(&self, bytes: u64) -> bool;
+
+    /// Whether the run is over, so that a job under way is not worth finishing.
+    #[must_use]
+    fn is_over(&self) -> bool;
 }
 
 /// A job that is alone and need not wait.
@@ -137,6 +141,10 @@ impl Allowance for () {
 
     fn take_staging(&self, _: u64) -> bool {
         true
+    }
+
+    fn is_over(&self) -> bool {
+        false
     }
 }
 
@@ -183,6 +191,10 @@ impl<T> Allowance for Share<'_, T> {
     fn take_staging(&self, bytes: u64) -> bool {
         self.take_of(STAGING, bytes)
     }
+
+    fn is_over(&self) -> bool {
+        self.shared.lock().stopped
+    }
 }
 
 /// The results of the jobs, for the one thread that uses them.
@@ -228,7 +240,8 @@ impl<T> Drop for Results<'_, T> {
 }
 
 /// Do `work` for each of `jobs` ahead of time, within `limits`, while `using` takes the results. A
-/// job that is under way when `using` returns is finished and dropped.
+/// job that is under way when `using` returns finds the run over ([`Allowance::is_over`]), and what
+/// it gives is dropped.
 pub(crate) fn ahead<J: Sync, T: Send, R>(
     jobs: &[J],
     limits: Limits,

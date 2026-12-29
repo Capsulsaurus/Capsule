@@ -52,6 +52,10 @@ impl Allowance for Recorded {
     fn take_staging(&self, _: u64) -> bool {
         true
     }
+
+    fn is_over(&self) -> bool {
+        false
+    }
 }
 
 #[test]
@@ -196,6 +200,40 @@ fn a_job_passed_over_or_panicking_stops_no_other() {
         taken,
         [Some(3), None, Some(5), Some(12), None, Some(19), None]
     );
+}
+
+/// A job under way when the run ends learns of it, and one of a run that goes on does not.
+#[test]
+fn a_job_under_way_learns_that_the_run_is_over() {
+    let (begun, told) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let limits = Limits {
+        threads: 2,
+        ..PLENTY
+    };
+    ahead(
+        &[0, 1],
+        limits,
+        |job: &u64, allowance| {
+            if *job == 0 {
+                assert!(!allowance.is_over());
+                return;
+            }
+            begun.fetch_add(1, Ordering::SeqCst);
+            // Ends only because it is told.
+            while !allowance.is_over() {
+                thread::yield_now();
+            }
+            told.fetch_add(1, Ordering::SeqCst);
+        },
+        |mut results| {
+            assert_eq!(results.take(0), Some(()));
+            while begun.load(Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+            assert_eq!(told.load(Ordering::SeqCst), 0);
+        },
+    );
+    assert_eq!(told.load(Ordering::SeqCst), 1);
 }
 
 #[test]
