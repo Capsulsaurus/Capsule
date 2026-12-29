@@ -68,10 +68,14 @@ const WAITING: &str = "waiting";
 
 impl Viewer {
     pub(super) fn new(strings: &Strings, title: &str) -> Self {
-        let picture = gtk4::Picture::new();
+        let picture = gtk4::Picture::builder()
+            .accessible_role(gtk4::AccessibleRole::Presentation)
+            .build();
+        // It has the keys, so to a screen reader it is the photo.
         let scroller = gtk4::ScrolledWindow::builder()
             .child(&picture)
             .focusable(true)
+            .accessible_role(gtk4::AccessibleRole::Img)
             .build();
         let refusal = adw::StatusPage::builder()
             .icon_name("image-missing-symbolic")
@@ -201,6 +205,17 @@ impl Viewer {
         for (button, ask) in &self.buttons {
             button.set_sensitive(can(*ask));
         }
+    }
+
+    /// Name the photo that is shown.
+    pub(super) fn stand_for(&self, photo: &str) {
+        name(&self.scroller, photo);
+    }
+
+    /// Say what the photo was given.
+    pub(super) fn grade(&self, graded: &str) {
+        let graded = gtk4::accessible::Property::Description(graded);
+        self.scroller.update_property(&[graded]);
     }
 
     pub(super) fn announce(&self, text: &str) {
@@ -335,4 +350,12 @@ fn middle(side: &gtk4::Adjustment) -> f64 {
 /// Give `widget` the name that a screen reader says.
 pub(super) fn name(widget: &impl IsA<gtk4::Accessible>, label: &str) {
     widget.update_property(&[gtk4::accessible::Property::Label(label)]);
+}
+
+/// Give `button` its name. The keys go to a button inside it, which has to have one too.
+pub(super) fn name_menu(button: &gtk4::MenuButton, label: &str) {
+    name(button, label);
+    if let Some(inner) = button.first_child() {
+        name(&inner, label);
+    }
 }

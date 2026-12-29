@@ -54,6 +54,8 @@ mod imp {
         pub(super) pages: adw::NavigationView,
         /// Over the pages: what there is to say after the user went on.
         pub(super) toasts: adw::ToastOverlay,
+        /// Those that are shown, held so that it goes on telling of new ones.
+        pub(super) toasts_shown: OnceCell<gtk::gio::ListModel>,
         /// The newest trouble that was told there.
         pub(super) trouble: RefCell<Option<adw::Toast>>,
         /// Why nothing was opened, on the first page.
@@ -142,6 +144,11 @@ impl Window {
         ));
         let toasts = &window.imp().toasts;
         toasts.set_child(Some(pages));
+        let shown = window
+            .imp()
+            .toasts_shown
+            .get_or_init(|| toasts.observe_children());
+        have_toasts_told(shown, window.strings().get("common.close"));
         adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(toasts));
         window
     }
@@ -502,6 +509,26 @@ impl Form {
             field.set_sensitive(!working);
         }
     }
+}
+
+/// Have a screen reader read each toast out, and call the button that takes it away `label`. A newer
+/// libadwaita does the first by itself, and none does the second. A toast may wait for the one before
+/// it, so it is met when it is shown.
+fn have_toasts_told(shown: &gio::ListModel, label: String) {
+    shown.connect_items_changed(move |shown, at, _, added| {
+        let toasts = (at..at + added).filter_map(|at| shown.item(at));
+        for toast in toasts.filter_map(|toast| toast.downcast::<gtk4::Widget>().ok()) {
+            toast.set_accessible_role(gtk4::AccessibleRole::Alert);
+            let parts = std::iter::successors(toast.first_child(), WidgetExt::next_sibling);
+            for button in parts.filter_map(|part| part.downcast::<gtk4::Button>().ok()) {
+                // The one for an action of the toast has a text, and is hidden without an action.
+                if button.icon_name().is_some() {
+                    button.set_tooltip_text(Some(&label));
+                    button.update_property(&[gtk4::accessible::Property::Label(&label)]);
+                }
+            }
+        }
+    });
 }
 
 /// A spinner with `text` beside it, hidden until there is something to wait for.
