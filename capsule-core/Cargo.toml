@@ -148,13 +148,12 @@ libm = "0.2.16"
 # - `gif-decode` / `ppm-decode` — the `gif` crate (MIT or Apache-2.0) and `zune-ppm` (MIT,
 #                     Apache-2.0 or Zlib), which upstream keeps as exceptions to its gamut
 #                     migration.
-# - `arw-` / `cr2-` / `dng-` / `nef-` / `raf-decode` — the RAW families upstream reads the pixels
-#                     of, through `RawFile::open(..).process(..)`.
+# - `arw-` / `cr2-` / `cr3-` / `crw-` / `dng-` / `nef-` / `raf-decode` — the RAW families upstream
+#                     reads the pixels of, through `RawFile::open(..).process(..)`.
 #
 # Also absent: `heic` (refused by licence policy; upstream's decoder also needs a hardware HEVC
-# decoder), `svg`, and `cr3-decode` / `crw-decode`, whose layouts Capsule does not bound yet
-# (issue #1987). Each is a typed `media::MediaError::UnsupportedFormat` today rather than a silent gap.
-# Absent from wasm32.
+# decoder) and `svg`. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a
+# silent gap. Absent from wasm32.
 #
 # Video codecs are absent too: `rawshift-video` below is taken for metadata, and Capsule links no
 # video codec of its own (design/licensing.md, "The video transcoder seam").
