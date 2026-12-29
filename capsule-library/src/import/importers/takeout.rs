@@ -819,7 +819,11 @@ impl ExportWalk {
         notes.sort_by(|a, b| a.0.cmp(&b.0));
         // Overlapping sources meet a link or an archive that is left out more than once.
         notes.dedup();
-        ExtractedImport { entries, notes }
+        ExtractedImport {
+            entries,
+            notes,
+            staged_copies: false,
+        }
     }
 
     /// Each copy whose bytes are all those of an earlier file it is a copy of, with that file. The

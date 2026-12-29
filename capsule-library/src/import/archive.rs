@@ -18,8 +18,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use capsule_core::domain::CaptureTime;
 use flate2::Crc;
 use flate2::read::DeflateDecoder;
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use zip::extra_fields::ExtendedTimestamp;
 use zip::{CompressionMethod, ZipArchive};
 
 /// The size and modification time of an import source, on disk or in an archive.
@@ -50,6 +54,61 @@ impl SourceStat {
     }
 }
 
+/// The dates of an import source, as its file system or its archive gives them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FileTimes {
+    pub(crate) modified: Option<CaptureTime>,
+    pub(crate) created: Option<CaptureTime>,
+}
+
+impl FileTimes {
+    fn of_file(meta: &std::fs::Metadata) -> Self {
+        let instant = |time: io::Result<SystemTime>| {
+            let at = Timestamp::try_from(time.ok()?).ok()?;
+            Some(CaptureTime::utc(at))
+        };
+        Self {
+            modified: instant(meta.modified()),
+            created: instant(meta.created()),
+        }
+    }
+
+    /// The times of an archive entry: those in the `extra` fields of its local header, which are
+    /// moments, else the time it was `written` by a clock whose offset nobody recorded.
+    fn of_entry(extra: &[u8], written: Option<DateTime>) -> Self {
+        let instant = |seconds: Option<u32>| {
+            // The field is a signed number; the crate gives its bits.
+            let at = Timestamp::from_second(seconds?.cast_signed().into()).ok()?;
+            Some(CaptureTime::utc(at))
+        };
+        let extended = extended_timestamp(extra);
+        let given =
+            |time: fn(&ExtendedTimestamp) -> Option<u32>| instant(extended.as_ref().and_then(time));
+        Self {
+            modified: given(ExtendedTimestamp::mod_time)
+                .or_else(|| written.map(CaptureTime::Floating)),
+            created: given(ExtendedTimestamp::cr_time),
+        }
+    }
+}
+
+/// The id of the extra field that holds an entry's times in UTC.
+const EXTENDED_TIMESTAMP: u16 = 0x5455;
+
+/// The UTC times among the `extra` fields of a local header, if it has any that read.
+fn extended_timestamp(mut extra: &[u8]) -> Option<ExtendedTimestamp> {
+    while let Some((head, rest)) = extra.split_first_chunk::<4>() {
+        let id = u16::from_le_bytes([head[0], head[1]]);
+        let len = u16::from_le_bytes([head[2], head[3]]);
+        let (mut field, rest) = rest.split_at_checked(len.into())?;
+        if id == EXTENDED_TIMESTAMP {
+            return ExtendedTimestamp::try_from_reader(&mut field, len, true).ok();
+        }
+        extra = rest;
+    }
+    None
+}
+
 /// An open import source.
 #[derive(Debug)]
 pub(crate) enum SourceFile {
@@ -76,6 +135,16 @@ impl SourceFile {
         match self {
             Self::Disk(file) => Ok(file.metadata()?.len()),
             Self::Entry(entry) => Ok(entry.entry.size),
+        }
+    }
+
+    /// The dates of the open file. One that nothing gives is absent.
+    pub(crate) fn times(&self) -> FileTimes {
+        match self {
+            Self::Disk(file) => file
+                .metadata()
+                .map_or_default(|meta| FileTimes::of_file(&meta)),
+            Self::Entry(entry) => entry.times,
         }
     }
 }
@@ -158,7 +227,8 @@ struct Entry {
     size: u64,
     crc: u32,
     deflated: bool,
-    modified: Option<SystemTime>,
+    /// What the clock of the machine that wrote it showed. A DOS time has no zone.
+    written: Option<DateTime>,
     /// Why this build does not read it.
     refused: Option<&'static str>,
 }
@@ -167,7 +237,7 @@ impl Entry {
     fn stat(&self) -> SourceStat {
         SourceStat {
             len: self.size,
-            modified: self.modified,
+            modified: self.written.and_then(modified),
         }
     }
 }
@@ -230,7 +300,7 @@ fn index(archive: &Path) -> io::Result<Arc<Index>> {
                 size: entry.size(),
                 crc: entry.crc32(),
                 deflated: method == CompressionMethod::Deflated,
-                modified: entry.last_modified().and_then(|at| modified(&at)),
+                written: entry.last_modified().and_then(|at| civil(&at)),
                 refused,
             },
         );
@@ -281,9 +351,9 @@ fn free_name(taken: &BTreeMap<PathBuf, Entry>, name: PathBuf) -> PathBuf {
         .unwrap_or_else(|| name.clone())
 }
 
-/// A DOS time has no zone. It is read as UTC, because it only orders files.
-fn modified(at: &zip::DateTime) -> Option<SystemTime> {
-    let civil = jiff::civil::DateTime::new(
+/// A DOS time as a date and time, where it is one.
+fn civil(at: &zip::DateTime) -> Option<DateTime> {
+    DateTime::new(
         i16::try_from(at.year()).ok()?,
         i8::try_from(at.month()).ok()?,
         i8::try_from(at.day()).ok()?,
@@ -292,8 +362,12 @@ fn modified(at: &zip::DateTime) -> Option<SystemTime> {
         i8::try_from(at.second()).ok()?,
         0,
     )
-    .ok()?;
-    let at = jiff::tz::TimeZone::UTC.to_timestamp(civil).ok()?;
+    .ok()
+}
+
+/// The time an entry was `written`, read as UTC. That is good enough to order files.
+fn modified(written: DateTime) -> Option<SystemTime> {
+    let at = jiff::tz::TimeZone::UTC.to_timestamp(written).ok()?;
     // A DOS date starts in 1980, so the seconds are never negative.
     let secs = u64::try_from(at.as_second()).ok()?;
     SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs))
@@ -342,6 +416,7 @@ impl Read for Body {
 pub(crate) struct EntryReader {
     archive: PathBuf,
     entry: Entry,
+    times: FileTimes,
     data_start: u64,
     body: Body,
     /// How far `body` has been read.
@@ -368,10 +443,26 @@ impl EntryReader {
         }
         let field = |at: usize| u64::from(u16::from_le_bytes([header[at], header[at + 1]]));
         let data_start = entry.header_start + 30 + field(26) + field(28);
+        // Only the local header has the time of creation. Times that do not read are not worth
+        // the file.
+        let mut extra = Vec::new();
+        let read = file
+            .seek(SeekFrom::Current(field(26).cast_signed()))
+            .and_then(|_| {
+                Read::by_ref(&mut file)
+                    .take(field(28))
+                    .read_to_end(&mut extra)
+            });
+        if let Err(error) = read {
+            tracing::debug!(%error, "import: the extra fields of an archive entry do not read");
+            extra.clear();
+        }
+        let times = FileTimes::of_entry(&extra, entry.written);
         let body = body_at(file, data_start, &entry)?;
         let mut reader = Self {
             archive: archive.to_path_buf(),
             entry,
+            times,
             data_start,
             body,
             read_to: 0,

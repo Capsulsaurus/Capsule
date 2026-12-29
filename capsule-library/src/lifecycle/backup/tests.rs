@@ -1927,6 +1927,7 @@ fn a_restored_photo_keeps_its_metadata_and_its_folder() {
     let restored = b.asset(&asset).unwrap();
     let sidecar = &restored.sidecar;
     assert_eq!(*sidecar, a.asset(&asset).unwrap().sidecar);
+    assert!(sidecar.source_times.is_some());
     assert_eq!(sidecar.caption.get().map(String::as_str), Some("Low tide"));
     assert!(sidecar.tags_user.value().contains("coast"));
     assert_eq!(sidecar.rating.get(), Some(&4));

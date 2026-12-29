@@ -480,6 +480,11 @@ impl<'a> RunCopies<'a> {
         (workspace.asset(&id)?.sidecar.hash == *hash).then_some(id)
     }
 
+    /// Whether the files of the run are copies its source adapter made.
+    pub(crate) fn are_staged(&self) -> bool {
+        self.source.staged_copies()
+    }
+
     /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
@@ -600,6 +605,7 @@ fn execute_candidate(
             stack: membership,
             attached_to: photo.map(|(id, _)| id),
             enrichment,
+            staged_copy: copies.are_staged(),
             cull: cull_of(config, photo.is_some()),
             new_album,
             previews: Previews::Later,

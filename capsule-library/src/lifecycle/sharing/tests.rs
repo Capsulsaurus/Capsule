@@ -586,6 +586,7 @@ fn the_retention_opt_in_applies_to_one_link_only() {
     let mut ws = fast_workspace(lib.path());
     let (_, asset_id) = asset_with_every_stripped_field(&mut ws);
     let library = ws.asset(&asset_id).unwrap().sidecar.clone();
+    assert!(library.source_times.is_some());
 
     let kept = ws
         .create_link(ShareScope::Asset(asset_id), None, None)
@@ -605,6 +606,7 @@ fn the_retention_opt_in_applies_to_one_link_only() {
     let publication = ws.publish_link(&strict, ExportPrivacy::default()).unwrap();
     let seen = recipient_sidecar(&strict, &publication);
     assert_eq!(seen.device_id, Uuid::nil(), "the opt-in was not stored");
+    assert_eq!(seen.source_times, None);
     assert!(seen.regions.is_empty());
 }
 

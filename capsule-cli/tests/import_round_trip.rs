@@ -815,6 +815,41 @@ fn an_editors_file_is_shown_on_its_photo_and_follows_it() {
     assert_eq!(json(&["show", &dop])["in_trash"], true);
 }
 
+/// `capsule show --json` has the dates of the source file, which an edit and a rebuild by other
+/// processes keep.
+#[test]
+fn the_dates_of_a_file_are_shown_and_outlive_an_edit_and_a_rebuild() {
+    let fx = fixture();
+    let photo = fx.source.join("photo.jpg");
+    let file = std::fs::File::options().write(true).open(&photo).unwrap();
+    let since_epoch = std::time::Duration::from_millis(1_646_370_367_250);
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH + since_epoch)
+        .unwrap();
+    let run = |args: &[&str]| {
+        let rest = ["--library", path(&fx.library), "--passphrase-stdin"];
+        fx.run(&[args, &rest].concat(), true)
+    };
+    run(&["import", path(&fx.source)]);
+    let (_, asset) = sole_asset_on_disk(&fx.library);
+    let asset = asset.to_string();
+    let shown = || -> serde_json::Value {
+        serde_json::from_str(&run(&["show", &asset, "--json"])).unwrap()
+    };
+    let imported = shown();
+    assert_eq!(
+        imported["source_times"]["modified"],
+        "2022-03-04T05:06:07.25Z"
+    );
+    let taken = imported["capture_timestamp"].as_str().unwrap();
+    assert!(taken.starts_with("2019-03-04"), "the camera's own: {taken}");
+
+    run(&["label", "add", "beach", "--asset", &asset]);
+    fx.run(&["library", "rebuild", path(&fx.library)], false);
+    let after = shown();
+    assert_eq!(after["tags_user"], serde_json::json!(["beach"]));
+    assert_eq!(after["source_times"], imported["source_times"]);
+}
+
 /// The number `report` has under `name`.
 fn count(report: &serde_json::Value, name: &str) -> u64 {
     let value = &report[name];
