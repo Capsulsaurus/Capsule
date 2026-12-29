@@ -2,6 +2,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::library::init::init_library;
+use crate::test_warnings::warnings_of;
 
 #[test]
 fn test_open_initialized_library() {
@@ -107,42 +108,6 @@ fn test_open_refuses_a_catalog_newer_than_this_build_untouched() {
     assert!(open_library(&root).is_ok());
 }
 
-/// Keeps the text of every warning.
-#[derive(Clone, Default)]
-struct Warnings(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
-
-impl tracing::Subscriber for Warnings {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() == tracing::Level::WARN
-    }
-
-    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        use std::fmt::Write as _;
-
-        struct Text(String);
-        impl tracing::field::Visit for Text {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                write!(self.0, "{field}={value:?} ").unwrap();
-            }
-        }
-        let mut text = Text(String::new());
-        event.record(&mut text);
-        self.0.lock().unwrap().push(text.0);
-    }
-
-    fn enter(&self, _: &tracing::span::Id) {}
-
-    fn exit(&self, _: &tracing::span::Id) {}
-}
-
 /// A library that is already on a network filesystem still opens, and the log says what is wrong.
 #[test]
 fn only_a_library_on_a_network_filesystem_opens_with_a_warning() {
@@ -151,14 +116,13 @@ fn only_a_library_on_a_network_filesystem_opens_with_a_warning() {
     init_library(&root, "T").unwrap().close().unwrap();
 
     let warnings_on = |filesystem: Filesystem| {
-        let warnings = Warnings::default();
-        tracing::subscriber::with_default(warnings.clone(), || {
+        warnings_of(|| {
             open_library_at(&root, now_secs(), &filesystem)
                 .expect("it opens")
                 .close()
                 .unwrap();
-        });
-        std::mem::take(&mut *warnings.0.lock().unwrap())
+        })
+        .1
     };
 
     let said = warnings_on(Filesystem::Network("nfs4".to_owned()));

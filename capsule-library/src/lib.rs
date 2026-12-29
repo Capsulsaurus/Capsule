@@ -28,3 +28,5 @@ pub mod utils;
 
 #[cfg(test)]
 mod test_heap;
+#[cfg(test)]
+mod test_warnings;

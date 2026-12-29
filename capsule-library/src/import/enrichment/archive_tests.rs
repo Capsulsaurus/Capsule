@@ -17,6 +17,7 @@ use crate::import::importers::takeout::TakeoutAdapter;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::scanner::scan_with_records;
 use crate::lifecycle::{SidecarEnrichment, SignedImportOptions, Workspace};
+use crate::test_warnings::warnings_of;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 
@@ -470,40 +471,6 @@ fn a_correction_on_the_copy_that_is_not_imported_is_kept() {
     assert_eq!(import(&corrected, &other), kept);
 }
 
-/// Keeps the text of every warning.
-#[derive(Clone, Default)]
-struct Warnings(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
-
-impl tracing::Subscriber for Warnings {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() == tracing::Level::WARN
-    }
-
-    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        use std::fmt::Write as _;
-
-        let mut text = String::new();
-        event.record(
-            &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
-                write!(text, "{field}={value:?} ").expect("a string");
-            },
-        );
-        self.0.lock().expect("warnings").push(text);
-    }
-
-    fn enter(&self, _: &tracing::span::Id) {}
-
-    fn exit(&self, _: &tracing::span::Id) {}
-}
-
 /// Of a photo whose file has no fix, a sidecar cannot say whether its place is the imported one or a
 /// correction. So the place of the imported copy stands, and that of the other one is logged,
 /// without saying where it is.
@@ -512,8 +479,7 @@ fn a_place_only_another_copy_has_is_dropped_and_logged_without_a_fix_in_the_file
     let photo = jpeg_with_exif(b"2021:06:01 12:00:00\0", None);
     let import = |photo: &[u8], first: (f64, f64), second: (f64, f64)| {
         let time = "2021-06-01T12:00:00+01:00";
-        let warnings = Warnings::default();
-        let sidecar = tracing::subscriber::with_default(warnings.clone(), || {
+        let (sidecar, mut said) = warnings_of(|| {
             sidecar_of_the_one_photo(&[
                 ("A/a.jpg", photo),
                 ("A/a.jpg.json", &exported(time, first)),
@@ -521,7 +487,6 @@ fn a_place_only_another_copy_has_is_dropped_and_logged_without_a_fix_in_the_file
                 ("B/a.jpg.json", &exported(time, second)),
             ])
         });
-        let mut said = std::mem::take(&mut *warnings.0.lock().expect("warnings"));
         said.retain(|text| text.contains("other places"));
         (sidecar, said)
     };
