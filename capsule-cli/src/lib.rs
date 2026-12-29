@@ -17,7 +17,7 @@ use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, KnownSources, ScanResult, SourceAdapter,
+    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
     SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
     scan_paths_with_records,
 };
@@ -47,6 +47,7 @@ use eyre::{Result, eyre};
 use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
 use crate::import_report::folders::{Filed, FolderReport, map_folders};
+use crate::import_stop::ImportStopper;
 use crate::output::{Done, finish, print_json, print_json_list};
 use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
@@ -79,6 +80,7 @@ pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
+mod import_stop;
 pub mod import_stream;
 mod imports;
 pub mod info;
@@ -300,10 +302,10 @@ fn print_folders(report: Option<&FolderReport>) {
     }
 }
 
-/// The offer `capsule import` makes when the import would fill the library's volume.
+/// The offer `capsule import` makes when the import would fill the library's volume, or not fit.
 fn stream_offer_line() -> &'static str {
-    "This import barely fits on the library's volume. Re-run with --stream to upload each file as \
-     it is imported and keep no local original."
+    "The library's volume has little or no room to spare for this import. Re-run with --stream to \
+     upload each file as it is imported and keep no local original."
 }
 
 /// `capsule import --stream` ([`import_stream`]) over a confirmed plan.
@@ -318,13 +320,17 @@ async fn import_streaming(
 
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
+    let stopper = ImportStopper::default();
     let run = import_stream::StreamRun {
         plan,
         config,
         source,
         options: push_options(false, false, false, PathArgs::default())?,
+        cancel: &stopper.cancel,
     };
-    let mut report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
+    let ran = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
+        // The first event of the window. What comes before it ends at once on Ctrl-C.
+        StreamingEvent::Preflight { .. } => stopper.begin(json),
         StreamingEvent::Released { asset_id } if !json => {
             println!(
                 "{}",
@@ -339,8 +345,9 @@ async fn import_streaming(
         }
         _ => {}
     })
-    .await
-    .map_err(|error| match error {
+    .await;
+    stopper.end();
+    let mut report = ran.map_err(|error| match error {
         import_stream::StreamImportError::Remote(error) => push_run_error(&error),
         import_stream::StreamImportError::Window(error) => {
             eyre!("The streaming import did not run: {error}")
@@ -385,7 +392,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::CopySkipped { of } => {
             format!("= {msg} ({})", import_report::copy_of(of)).yellow()
         }
-        ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
+        ImportOutcome::ChangedSincePlan => {
+            format!("✗ {msg} ({})", import_report::CHANGED_SINCE_PLAN).red()
+        }
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
         ImportOutcome::SidecarWithoutPair { ambiguous } => {
@@ -854,35 +863,43 @@ async fn dispatch(command: Commands) -> Result<()> {
             if human {
                 println!("{}", "Importing…".cyan());
             }
-            let token = CancellationToken::new();
+            let stopper = ImportStopper::default();
+            stopper.begin(json);
 
             // The one execute path: a plain folder reaches it with an empty index, and
             // Capsule's own export with what its sidecars say; a `--provider` import reaches it with the
             // adapter's folded metadata, which lands inside each signed sidecar.
-            let summary = execute_with_source_metadata(
-                &plan_result,
-                &mut ws,
-                &config,
-                &source_metadata,
-                |event| {
-                    if !human {
-                        return;
-                    }
-                    match event {
-                        ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
-                            for (path, outcome) in &outcomes {
-                                println!("{}", progress_line(path, outcome));
-                            }
+            let on_event = |event| {
+                if !human {
+                    return;
+                }
+                match event {
+                    ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
+                        for (path, outcome) in &outcomes {
+                            println!("{}", progress_line(path, outcome));
                         }
-                        ImportProgressEvent::SourceNoted { path, outcome } => {
-                            println!("{}", progress_line(&path, &outcome));
-                        }
-                        _ => {}
                     }
-                },
-                &token,
-            )
-            .map_err(|e| eyre!("The import failed: {e}"))?;
+                    ImportProgressEvent::SourceNoted { path, outcome } => {
+                        println!("{}", progress_line(&path, &outcome));
+                    }
+                    _ => {}
+                }
+            };
+            // Off the runtime's own thread, so that Ctrl-C is heard meanwhile.
+            let executed = tokio::task::block_in_place(|| {
+                execute_with_source_metadata(
+                    &plan_result,
+                    &mut ws,
+                    &config,
+                    &source_metadata,
+                    on_event,
+                    &stopper.cancel,
+                )
+            });
+            stopper.end();
+            let summary = executed.map_err(|e| eyre!("The import failed: {e}"))?;
+            // Whoever stopped the import does not want what comes after it either.
+            let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
             let mut report = import_report::ImportReport::new(candidates, files, counts, &summary);
             report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());

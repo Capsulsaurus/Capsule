@@ -302,9 +302,9 @@ pub async fn perform<P: Ports>(ports: &P, effect: Effect) -> Action {
         Effect::Share(ShareEffect::Revoke { opaque_id }) => {
             Action::Share(ShareAction::Revoked(ports.revoke_link(opaque_id).await))
         }
-        Effect::Import(ImportEffect::Run(request)) => {
-            Action::Import(ImportAction::Finished(ports.import(request).await))
-        }
+        Effect::Import(ImportEffect::Run(request)) => Action::Import(ImportAction::Finished(
+            ports.import(request).await.map(Box::new),
+        )),
         Effect::Push(PushEffect::Run(request)) => Action::Push(PushAction::Finished(
             ports.push(request).await.map(Box::new),
         )),

@@ -84,6 +84,7 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::account_id::AccountIdProof;
 use capsule_core::crypto::authority::Authority;
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
@@ -165,6 +166,13 @@ pub enum LifecycleError {
     /// Filesystem error.
     #[error("io: {0}")]
     Io(String),
+    /// The source of an import does not have the bytes it had when it was planned. It was not
+    /// imported.
+    #[error(
+        "{} changed between the plan and its import, so it was not imported; run the import again \
+         once nothing writes to it", .0.display()
+    )]
+    SourceChanged(PathBuf),
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
@@ -680,6 +688,9 @@ pub struct SignedImportOptions {
     pub new_album: Option<String>,
     /// Whether the preview is made with the thumbnail or left for later.
     pub previews: Previews,
+    /// The hash the file had when the import was planned. A file with another one is refused with
+    /// [`LifecycleError::SourceChanged`]. `None` takes what is there.
+    pub planned_hash: Option<Hash32>,
 }
 
 /// When the preview of an imported still is made. Its thumbnail is always made at once.

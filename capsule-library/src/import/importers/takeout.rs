@@ -32,17 +32,17 @@
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::{Hash32, hash_reader};
 use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
 use capsule_core::import::group;
-use capsule_core::import::scan::{ImportCandidate, ScanNote};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::metadata::AssetType;
 use jiff::Timestamp;
 use serde::Deserialize;
-use walkdir::WalkDir;
 
 use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
@@ -52,7 +52,9 @@ use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
+use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
+use crate::import::walk::{Met, walk};
 use crate::lifecycle::scan_exif;
 
 mod layout;
@@ -119,7 +121,7 @@ impl SourceAdapter for TakeoutAdapter {
             walk.absorb_root(root)?;
         }
         walk.refuse_missing_parts()?;
-        Ok(walk.into_extracted())
+        Ok(walk.into_extracted()?)
     }
 }
 
@@ -413,8 +415,15 @@ fn is_zip(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
 
-fn list_archive(path: &Path) -> Result<Vec<PathBuf>, AdapterError> {
-    archive::list(path).map_err(|e| AdapterError::Archive {
+fn unread(path: &Path, error: &std::io::Error) -> AdapterError {
+    AdapterError::Io {
+        root: path.display().to_string(),
+        reason: error.to_string(),
+    }
+}
+
+fn list_archive(path: &Path, roots: &[SourceRoot]) -> Result<Vec<PathBuf>, AdapterError> {
+    unless_gone(roots, path, archive::list(path))?.map_err(|e| AdapterError::Archive {
         archive: path.display().to_string(),
         reason: e.to_string(),
     })
@@ -479,8 +488,10 @@ struct Pairs {
 #[derive(Default)]
 struct ExportWalk {
     excluder: Excluder,
-    /// The files left out that are not media, and the links to folders.
+    /// The files left out that are not media, the links to folders, and the album manifests that
+    /// could not be read.
     noted: Vec<(PathBuf, ScanNote)>,
+    roots: Vec<SourceRoot>,
     media: Vec<MediaFile>,
     sidecars: Vec<SidecarFile>,
     albums: Vec<AlbumManifest>,
@@ -504,56 +515,56 @@ impl ExportWalk {
         // Where it really is, which a relative path or a link does not say.
         let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         if root.is_file() {
+            self.roots.extend(watch(root));
             return self.absorb_named_file(root, &real);
         }
-        for entry in WalkDir::new(root) {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    if let Some(path) = error.path().filter(|path| self.excluder.excludes(path)) {
-                        self.leave_out(path.to_path_buf());
-                        continue;
+        let mut met = Vec::new();
+        self.roots
+            .extend(walk(root, |_| true, |found| met.push(found))?);
+        for found in met {
+            match found {
+                Met::Folder(path) => {
+                    let part = PartName::parse(&path);
+                    if part.is_some() && self.excluder.excludes_folder(&path) {
+                        self.excluded_parts.extend(part);
+                    } else {
+                        self.extracted.extend(part);
                     }
-                    return Err(AdapterError::Io {
-                        root: root.display().to_string(),
-                        reason: error.to_string(),
-                    });
                 }
-            };
-            if entry.file_type().is_dir() {
-                let part = PartName::parse(entry.path());
-                if part.is_some() && self.excluder.excludes_folder(entry.path()) {
-                    self.excluded_parts.extend(part);
-                } else {
-                    self.extracted.extend(part);
-                }
-            }
-            let linked = entry.depth() > 0 && entry.path_is_symlink();
-            if linked && entry.path().is_dir() {
-                let path = entry.into_path();
-                if self.excluder.excludes(&path) {
+                Met::LinkedFolder(path) | Met::UnreadFolder(path, _)
+                    if self.excluder.excludes(&path) =>
+                {
                     self.leave_out(path);
-                } else {
+                }
+                Met::LinkedFolder(path) => {
                     tracing::info!(path = %path.display(), "takeout import: a link to a folder is not followed");
                     self.noted.push((path, ScanNote::LinkedFolder));
                 }
-                continue;
+                // It may hold the records of photos in the others, as a missing part may.
+                Met::UnreadFolder(path, error) => return Err(unread(&path, &error)),
+                Met::Unknown(path, error) if path == root => return Err(unread(&path, &error)),
+                Met::Unknown(path, error) => {
+                    tracing::warn!(path = %path.display(), %error, "takeout import: a path could not be looked at");
+                    self.absorb_found(root, &real, path)?;
+                }
+                Met::File(path) => self.absorb_found(root, &real, path)?,
             }
-            // A link to a file is that file, as it is to the plain scanner.
-            let is_file = entry.file_type().is_file() || (linked && entry.path().is_file());
-            if !is_file {
-                continue;
-            }
-            let path = entry.into_path();
-            let at = real.join(path.strip_prefix(root).unwrap_or(&path));
-            if is_zip(&path) && self.excluder.excludes(&path) {
-                self.leave_out_archive(path);
-                continue;
-            }
-            if is_zip(&path) && self.absorb_found_archive(&path, &at)? {
-                continue;
-            }
-            self.absorb_file(&real, path, &at);
+        }
+        Ok(())
+    }
+
+    /// Absorb the file at `path`, which the walk of `root` met.
+    fn absorb_found(
+        &mut self,
+        root: &Path,
+        real: &Path,
+        path: PathBuf,
+    ) -> Result<(), AdapterError> {
+        let at = real.join(path.strip_prefix(root).unwrap_or(&path));
+        if is_zip(&path) && self.excluder.excludes(&path) {
+            self.leave_out_archive(path);
+        } else if !(is_zip(&path) && self.absorb_found_archive(&path, &at)?) {
+            self.absorb_file(real, path, &at)?;
         }
         Ok(())
     }
@@ -613,28 +624,35 @@ impl ExportWalk {
             });
         }
         if is_zip(path) {
-            let files = list_archive(path)?;
-            self.absorb_part(path, real, files);
+            let files = list_archive(path, &self.roots)?;
+            self.absorb_part(path, real, files)?;
         } else {
-            self.absorb_file(real.parent().unwrap_or(real), path.to_path_buf(), real);
+            self.absorb_file(real.parent().unwrap_or(real), path.to_path_buf(), real)?;
         }
         Ok(())
     }
 
-    fn absorb_part(&mut self, archive: &Path, real: &Path, files: Vec<PathBuf>) {
+    fn absorb_part(
+        &mut self,
+        archive: &Path,
+        real: &Path,
+        files: Vec<PathBuf>,
+    ) -> Result<(), SourceGone> {
         self.parts.extend(PartName::parse(archive));
         for file in files {
             let at = real.join(file.strip_prefix(archive).unwrap_or(&file));
-            self.absorb_file(real, file, &at);
+            self.absorb_file(real, file, &at)?;
         }
+        Ok(())
     }
 
     /// Absorb a `.zip` found while walking a directory, and say whether it was a part of the
     /// export. A part holds everything under one `Takeout` folder. Any other archive is a file
     /// the user kept, and is imported as one.
     fn absorb_found_archive(&mut self, path: &Path, real: &Path) -> Result<bool, AdapterError> {
-        let files = match list_archive(path) {
+        let files = match list_archive(path, &self.roots) {
             Ok(files) => files,
+            Err(gone @ AdapterError::Gone(_)) => return Err(gone),
             // A part cut short in the download must not pass for a file the user kept.
             Err(error)
                 if file_name_lower(path).starts_with("takeout-")
@@ -650,21 +668,21 @@ impl ExportWalk {
                     .is_ok_and(|name| name.starts_with("Takeout"))
             });
         if is_part {
-            self.absorb_part(path, real, files);
+            self.absorb_part(path, real, files)?;
         }
         Ok(is_part)
     }
 
     /// Sort one file of `source`, which really is at `real`, into the media or the metadata
     /// channel, or leave it out.
-    fn absorb_file(&mut self, source: &Path, path: PathBuf, real: &Path) {
+    fn absorb_file(&mut self, source: &Path, path: PathBuf, real: &Path) -> Result<(), SourceGone> {
         if !self.met.insert(real.to_owned()) {
             tracing::debug!(
                 path = %path.display(),
                 reason = "met_already",
                 "takeout import: left out a file that another source holds too"
             );
-            return;
+            return Ok(());
         }
         if is_os_folder_metadata(&path) {
             tracing::debug!(
@@ -672,7 +690,7 @@ impl ExportWalk {
                 reason = "os_folder_metadata",
                 "takeout import: left out OS folder metadata that is not an original"
             );
-            return;
+            return Ok(());
         }
         let name = file_name_lower(&path);
         let ext = path
@@ -681,7 +699,7 @@ impl ExportWalk {
         let excluded = self.excluder.excludes(&path);
         if excluded && ext == "json" {
             self.leave_out(path);
-            return;
+            return Ok(());
         }
 
         let written = path
@@ -690,8 +708,7 @@ impl ExportWalk {
         let folder = real.parent().unwrap_or(real);
         if name == "metadata.json" {
             let folder = self.layout.folder(source, folder);
-            self.absorb_album_manifest(path, folder);
-            return;
+            return self.absorb_album_manifest(path, folder);
         }
         if ext == "json" {
             if is_takeout_non_sidecar(&name) {
@@ -700,11 +717,10 @@ impl ExportWalk {
                     reason = "takeout_non_sidecar",
                     "takeout import: left out a Takeout JSON file that describes no media file"
                 );
-                return;
+                return Ok(());
             }
             let folder = self.layout.folder(source, folder);
-            self.absorb_sidecar(path, folder, written);
-            return;
+            return self.absorb_sidecar(path, folder, written);
         }
         if is_takeout_artefact(&name) {
             tracing::debug!(
@@ -712,7 +728,7 @@ impl ExportWalk {
                 reason = "takeout_artefact",
                 "takeout import: left out a Takeout artefact that is not an original"
             );
-            return;
+            return Ok(());
         }
         tracing::trace!(path = %path.display(), ext = %ext, excluded, "takeout import: media file");
         let key = media_key_from_name(&name);
@@ -725,20 +741,29 @@ impl ExportWalk {
             key,
             excluded,
         });
+        Ok(())
     }
 
-    fn absorb_album_manifest(&mut self, path: PathBuf, folder: usize) {
+    fn absorb_album_manifest(&mut self, path: PathBuf, folder: usize) -> Result<(), SourceGone> {
         let Some(name) = parent_dir_name_lower(&path) else {
-            return;
+            return Ok(());
         };
         // Year buckets ("Photos from 2021") are not user albums.
         if name.starts_with("photos from ") {
-            return;
+            return Ok(());
         }
-        let title = archive::read_bounded(&path, MAX_JSON_BYTES)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).ok())
-            .and_then(|m| m.title)
+        let read = archive::read_bounded(&path, MAX_JSON_BYTES);
+        let manifest = unless_gone(&self.roots, &path, read)?
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).map_err(|e| e.to_string()));
+        let title = manifest
+            .unwrap_or_else(|reason| {
+                // The album gets the name of its folder, which can be cut short.
+                self.noted
+                    .push((path.clone(), ScanNote::UnreadableSidecar(reason)));
+                AlbumMetadata::default()
+            })
+            .title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| {
                 path.parent()
@@ -746,23 +771,30 @@ impl ExportWalk {
                     .map_or_default(|n| n.to_string_lossy().into_owned())
             });
         if title.to_lowercase().starts_with("photos from ") {
-            return;
+            return Ok(());
         }
         self.albums.push(AlbumManifest {
             path,
             folder,
             title,
         });
+        Ok(())
     }
 
-    fn absorb_sidecar(&mut self, path: PathBuf, folder: usize, name: String) {
+    fn absorb_sidecar(
+        &mut self,
+        path: PathBuf,
+        folder: usize,
+        name: String,
+    ) -> Result<(), SourceGone> {
         let Some(target) = Target::parse(&name) else {
-            return;
+            return Ok(());
         };
         // A malformed sidecar degrades to an empty record rather than aborting the import. It
         // still takes part in pairing, so the file it names never borrows another file's record,
         // and it is reported.
-        let (sidecar, unreadable) = match archive::read_bounded(&path, MAX_JSON_BYTES)
+        let read = archive::read_bounded(&path, MAX_JSON_BYTES);
+        let (sidecar, unreadable) = match unless_gone(&self.roots, &path, read)?
             .map_err(|e| e.to_string())
             .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
         {
@@ -779,11 +811,12 @@ impl ExportWalk {
             sidecar,
             unreadable,
         });
+        Ok(())
     }
 
-    fn into_extracted(mut self) -> ExtractedImport {
+    fn into_extracted(mut self) -> Result<ExtractedImport, SourceGone> {
         let mut layout = std::mem::take(&mut self.layout);
-        layout.group(&self.held());
+        layout.group(&self.held(), &self.roots)?;
         self.layout = layout;
         // One processing order whatever the walk order and the layout of the parts.
         let layout = &self.layout;
@@ -799,9 +832,9 @@ impl ExportWalk {
             .sort_by(|a, b| (layout.of(a.folder), &a.path).cmp(&(layout.of(b.folder), &b.path)));
 
         let copy_of = self.copies();
-        let mut pairs = self.pair_sidecars(&copy_of);
-        let again = self.same_bytes(&copy_of);
-        let mut entries = self.build_entries(&copy_of, &again, &mut pairs);
+        let mut pairs = self.pair_sidecars(&copy_of)?;
+        let again = self.same_bytes(&copy_of)?;
+        let mut entries = self.build_entries(&copy_of, &again, &mut pairs)?;
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
         let mut notes = self.sidecar_notes(&pairs);
         notes.extend(again.iter().map(|(copy, of)| {
@@ -819,28 +852,30 @@ impl ExportWalk {
         notes.sort_by(|a, b| a.0.cmp(&b.0));
         // Overlapping sources meet a link or an archive that is left out more than once.
         notes.dedup();
-        ExtractedImport {
+        Ok(ExtractedImport {
             entries,
             notes,
             staged_copies: false,
-        }
+            roots: self.roots,
+        })
     }
 
     /// Each copy whose bytes are all those of an earlier file it is a copy of, with that file. The
     /// planner finds identical files too, but not that these are one file of the export, there
     /// twice. Left out here, the report names that file, and `--force`, which imports every copy
     /// the planner is given, does not import the export twice. One that differs in any byte, or that cannot be read, is a photo of its own.
-    fn same_bytes(&self, copy_of: &[Option<usize>]) -> BTreeMap<usize, usize> {
-        let digest = |i: usize| {
-            let read = SourceFile::open(&self.media[i].path).and_then(hash_reader);
-            read.inspect_err(|error| {
+    fn same_bytes(&self, copy_of: &[Option<usize>]) -> Result<BTreeMap<usize, usize>, SourceGone> {
+        let digest = |i: usize| -> Result<Option<Hash32>, SourceGone> {
+            let path = &self.media[i].path;
+            let read = SourceFile::open(path).and_then(hash_reader);
+            let read = unless_gone(&self.roots, path, read)?.inspect_err(|error| {
                 tracing::warn!(
-                    path = %self.media[i].path.display(),
+                    path = %path.display(),
                     %error,
                     "takeout import: a copy could not be compared, and is kept"
                 );
-            })
-            .ok()
+            });
+            Ok(read.ok())
         };
         // By the first of the copies: the digests met, and the file that has each.
         let mut kept: BTreeMap<usize, Vec<(Hash32, usize)>> = BTreeMap::new();
@@ -850,17 +885,23 @@ impl ExportWalk {
             if self.media[copy].excluded {
                 continue;
             }
-            let kept = kept
-                .entry(first)
-                .or_insert_with(|| digest(first).map(|of| (of, first)).into_iter().collect());
-            let Some(bytes) = digest(copy) else { continue };
+            let kept = match kept.entry(first) {
+                Entry::Occupied(kept) => kept.into_mut(),
+                Entry::Vacant(free) => {
+                    let of = digest(first)?;
+                    free.insert(of.map(|of| (of, first)).into_iter().collect())
+                }
+            };
+            let Some(bytes) = digest(copy)? else {
+                continue;
+            };
             if let Some((_, of)) = kept.iter().find(|(of, _)| *of == bytes) {
                 again.insert(copy, *of);
             } else {
                 kept.push((bytes, copy));
             }
         }
-        again
+        Ok(again)
     }
 
     /// Every file that says which roots are of one export.
@@ -955,7 +996,7 @@ impl ExportWalk {
     ///
     /// A record in another folder is never taken: a same-named photo there is another photo, and
     /// its caption, time and place would be signed onto this one. Nor is one that fits two photos.
-    fn pair_sidecars(&self, copy_of: &[Option<usize>]) -> Pairs {
+    fn pair_sidecars(&self, copy_of: &[Option<usize>]) -> Result<Pairs, SourceGone> {
         let mut pairs = Pairs {
             of: vec![None; self.media.len()],
             ..Pairs::default()
@@ -969,7 +1010,7 @@ impl ExportWalk {
             (title_name, |m| m.file_name.clone()),
         ];
         for (of_record, of_media) in passes {
-            self.pair_by_name(copy_of, &mut pairs, of_record, of_media);
+            self.pair_by_name(copy_of, &mut pairs, of_record, of_media)?;
         }
         self.pair_by_start(copy_of, &mut pairs);
         for (copy, first) in copy_of.iter().enumerate() {
@@ -984,17 +1025,18 @@ impl ExportWalk {
             .map(|i| &self.sidecars[*i])
             .map(|s| ((self.layout.of(s.folder), s.target.media_name()), s))
             .collect();
-        let copies = (0..self.sidecars.len()).filter(|i| !pairs.used.contains(i));
-        let copies: Vec<usize> = copies
-            .filter(|i| {
-                let s = &self.sidecars[*i];
-                said.get(&(self.layout.of(s.folder), s.target.media_name()))
-                    .is_some_and(|used| same_content(&used.path, &s.path))
-            })
-            .collect();
+        let mut copies: Vec<usize> = Vec::new();
+        for (i, s) in self.sidecars.iter().enumerate() {
+            if !pairs.used.contains(&i)
+                && let Some(used) = said.get(&(self.layout.of(s.folder), s.target.media_name()))
+                && same_content(&used.path, &s.path, &self.roots)?
+            {
+                copies.push(i);
+            }
+        }
         pairs.used.extend(copies);
         self.note_other_exports(&mut pairs);
-        pairs
+        Ok(pairs)
     }
 
     /// The records no media file has yet, by folder and `name`.
@@ -1019,7 +1061,7 @@ impl ExportWalk {
         pairs: &mut Pairs,
         of_record: NameOfRecord,
         of_media: NameOfMedia,
-    ) {
+    ) -> Result<(), SourceGone> {
         let records = self.free_records(pairs, of_record);
         let mut wanted: BTreeMap<(FolderOf<'_>, String), Vec<usize>> = BTreeMap::new();
         for (i, media) in self.media.iter().enumerate() {
@@ -1038,10 +1080,15 @@ impl ExportWalk {
             let first = *readable.unwrap_or(&records[0]);
             // `photo.jpg.json` and `photo.jpg.supplemental-metadata.json` are both of `photo.jpg`,
             // and one is enough. `photo(1).jpg.json` and `photo.jpg(1).json` are of two photos.
-            let same = records.iter().all(|i| {
-                self.sidecars[*i].target == self.sidecars[first].target
-                    || same_content(&self.sidecars[*i].path, &self.sidecars[first].path)
-            });
+            let of = &self.sidecars[first];
+            let mut same = true;
+            for record in records.iter().map(|i| &self.sidecars[*i]) {
+                same = record.target == of.target
+                    || same_content(&record.path, &of.path, &self.roots)?;
+                if !same {
+                    break;
+                }
+            }
             if let ([media], true) = (media.as_slice(), same) {
                 pairs.of[*media] = Some(first);
                 pairs.used.insert(first);
@@ -1049,6 +1096,7 @@ impl ExportWalk {
                 pairs.ambiguous.extend(records);
             }
         }
+        Ok(())
     }
 
     /// Pair the records whose names were cut short, by the start of a media file's name. Only a
@@ -1120,7 +1168,7 @@ impl ExportWalk {
         copy_of: &[Option<usize>],
         again: &BTreeMap<usize, usize>,
         pairs: &mut Pairs,
-    ) -> Vec<SourceEntry> {
+    ) -> Result<Vec<SourceEntry>, SourceGone> {
         let mut titles: BTreeMap<FolderOf<'_>, &str> = BTreeMap::new();
         for album in &self.albums {
             let folder = self.layout.of(album.folder);
@@ -1136,7 +1184,7 @@ impl ExportWalk {
             }
             if copy_of[mi].is_some() {
                 if !again.contains_key(&mi) {
-                    entries.push(self.entry_for(mi, &[], pairs, &titles));
+                    entries.push(self.entry_for(mi, &[], pairs, &titles)?);
                 }
                 continue;
             }
@@ -1166,14 +1214,14 @@ impl ExportWalk {
                     pairs.used.remove(&record);
                     pairs.ambiguous.insert(record);
                 }
-                entries.push(self.entry_for(originals[0], &editeds, pairs, &titles));
+                entries.push(self.entry_for(originals[0], &editeds, pairs, &titles)?);
             } else {
                 for &i in indices {
-                    entries.push(self.entry_for(i, &[], pairs, &titles));
+                    entries.push(self.entry_for(i, &[], pairs, &titles)?);
                 }
             }
         }
-        entries
+        Ok(entries)
     }
 
     /// Build a [`SourceEntry`] for the primary media `pi`, stacking `extras` as alternates and
@@ -1184,11 +1232,13 @@ impl ExportWalk {
         extras: &[usize],
         pairs: &Pairs,
         titles: &BTreeMap<FolderOf<'_>, &str>,
-    ) -> SourceEntry {
+    ) -> Result<SourceEntry, SourceGone> {
         let primary = &self.media[pi];
         let sidecar = pairs.of[pi].map(|si| &self.sidecars[si].sidecar);
-        let exif =
-            SourceStat::of(&primary.path).map_or_default(|stat| scan_exif(&primary.path, stat.len));
+        let read =
+            SourceStat::of(&primary.path).and_then(|stat| scan_exif(&primary.path, stat.len));
+        // The import reads it again, and refuses the file if it cannot.
+        let exif = unless_gone(&self.roots, &primary.path, read)?.unwrap_or_default();
         let albums = titles.get(&self.layout.of(primary.folder)).copied();
         let albums: Vec<String> = albums.map(str::to_owned).into_iter().collect();
         let metadata = fold(&exif, sidecar, albums);
@@ -1199,7 +1249,7 @@ impl ExportWalk {
             AssetType::Photo
         };
 
-        if extras.is_empty() {
+        Ok(if extras.is_empty() {
             let members = vec![(primary.path.clone(), MemberRole::Primary)];
             SourceEntry {
                 candidate: ImportCandidate {
@@ -1233,7 +1283,7 @@ impl ExportWalk {
                 },
                 metadata,
             }
-        }
+        })
     }
 }
 

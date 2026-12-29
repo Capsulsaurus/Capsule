@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
+use capsule_library::import::SourceGone;
 use uuid::Uuid;
 
 use super::*;
@@ -22,6 +23,14 @@ fn imported(
     )
 }
 
+/// The summary of a run that came to its end.
+fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
+    ImportExecutionSummary {
+        outcomes,
+        ..ImportExecutionSummary::default()
+    }
+}
+
 /// A preview that was left for later is counted, named by file, and said with the command for it.
 #[test]
 fn the_report_names_the_photos_without_a_preview_yet() {
@@ -33,9 +42,7 @@ fn the_report_names_the_photos_without_a_preview_yet() {
         *preview_to_make = true;
     }
     let small = imported("/src/small.jpg", DerivativeStatus::Decoded, 0);
-    let summary = ImportExecutionSummary {
-        outcomes: vec![(path, outcome), small],
-    };
+    let summary = ran(vec![(path, outcome), small]);
     let report = ImportReport::new(2, 2, &PlanCounts::default(), &summary);
     assert_eq!(report.previews_to_make, 1);
     let named: Vec<bool> = report.outcomes.iter().map(|o| o.preview_to_make).collect();
@@ -56,7 +63,7 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
     }
     let plain = imported("/src/plain.jpg", DerivativeStatus::Decoded, 0);
     let outcomes = vec![(path, outcome), plain];
-    let report = ImportReport::new(2, 2, &counts(), &ImportExecutionSummary { outcomes });
+    let report = ImportReport::new(2, 2, &counts(), &ran(outcomes));
 
     let json = serde_json::to_value(&report).expect("the report serializes");
     assert_eq!(json["text_not_taken"], 1);
@@ -81,7 +88,7 @@ fn a_packet_that_was_not_read_is_counted_apart() {
         *left_out = vec![LeftOut::Xmp];
     }
     let outcomes = vec![(path, outcome)];
-    let report = ImportReport::new(1, 1, &counts(), &ImportExecutionSummary { outcomes });
+    let report = ImportReport::new(1, 1, &counts(), &ran(outcomes));
     assert_eq!((report.text_not_taken, report.xmp_not_read), (0, 1));
     assert_eq!(report.outcomes[0].not_taken, ["xmp"]);
     assert_eq!(
@@ -98,7 +105,7 @@ fn a_second_copy_is_a_duplicate_that_names_the_first() {
         of: PathBuf::from("/src/part1/a.jpg"),
     };
     let outcomes = vec![(PathBuf::from("/src/part2/a.jpg"), copy)];
-    let report = ImportReport::new(1, 2, &counts(), &ImportExecutionSummary { outcomes });
+    let report = ImportReport::new(1, 2, &counts(), &ran(outcomes));
     assert_eq!((report.duplicates, report.errors), (1, 0));
     let json = serde_json::to_value(&report.outcomes[0]).expect("the line serializes");
     assert_eq!(json["path"], "/src/part2/a.jpg");
@@ -126,6 +133,7 @@ fn summary() -> ImportExecutionSummary {
                 ImportOutcome::PermissionDenied("permission denied".to_owned()),
             ),
         ],
+        ..ImportExecutionSummary::default()
     }
 }
 
@@ -230,12 +238,41 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
         1,
         1,
         &counts(),
-        &ImportExecutionSummary {
-            outcomes: vec![imported("/src/photo.jpg", DerivativeStatus::Decoded, 2)],
-        },
+        &ran(vec![imported(
+            "/src/photo.jpg",
+            DerivativeStatus::Decoded,
+            2,
+        )]),
     );
     assert_eq!(
         summary_line(&clean),
         "Done: 1 imported, 0 duplicate(s), 0 error(s)."
     );
+    assert_eq!(clean.left_undone(), None);
+}
+
+/// A run that did not come to its last file says why, how much is left and what to do, and is not a
+/// success even when no file failed.
+#[test]
+fn a_run_that_stopped_says_why_and_how_to_go_on() {
+    let stopped = |stopped| ImportExecutionSummary {
+        outcomes: vec![imported("/mnt/photo.jpg", DerivativeStatus::Decoded, 0)],
+        stopped: Some(stopped),
+        not_reached: 4,
+    };
+    let gone = ImportStop::SourceGone(SourceGone(PathBuf::from("/mnt")));
+    for (stop, kind, said) in [
+        (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
+        (gone, "source_gone", "/mnt is no longer there"),
+    ] {
+        let report = ImportReport::new(5, 5, &counts(), &stopped(stop));
+        let json = serde_json::to_value(&report).expect("the report serializes");
+        assert_eq!(json["stopped"]["kind"], kind);
+        assert_eq!(json["not_reached"], 4);
+        let undone = report.left_undone().expect("it is not done");
+        assert!(undone.contains(said), "{undone}");
+        assert!(undone.contains("run the same command again"), "{undone}");
+        let line = summary_line(&report);
+        assert!(line.contains("Stopped with 4 file(s) to go"), "{line}");
+    }
 }

@@ -63,9 +63,7 @@ fn failed_parts(count: usize, sentence: impl FnOnce(usize) -> String) -> Option<
 
 impl Report for import_report::ImportReport {
     fn shortfall(&self) -> Option<Failure> {
-        failed_parts(self.errors, |errors| {
-            format!("{errors} file(s) could not be imported.")
-        })
+        self.left_undone().map(Failure::partial)
     }
 }
 
