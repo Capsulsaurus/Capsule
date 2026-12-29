@@ -251,6 +251,14 @@ impl Shelves {
         self.photos.get(at as usize).map(|shelved| &shelved.photo)
     }
 
+    /// The album that lists the photo.
+    fn album_of(&self, id: Uuid) -> Option<Uuid> {
+        let at = self.at.get(&id)?;
+        let mut albums = self.albums.iter();
+        let album = albums.find(|album| album.photos.contains(at))?;
+        Some(album.id)
+    }
+
     /// Take `ids` out of every list: they went to the trash.
     fn remove(&mut self, ids: &[Uuid]) {
         for id in ids {
@@ -517,14 +525,20 @@ impl Browser {
         self.pass.verdict_on(places, give)
     }
 
-    /// Take back the newest decision and return to its photo: in this list, or in that of every photo
-    /// when this one does not have it. Returns what to write.
+    /// Take back the newest decision and return to its photo: in this list, in that of every photo
+    /// when this one does not have it, or else in its album. Returns what to write.
     #[must_use = "the undo is only shown until it is written"]
     pub fn undo(&mut self) -> Option<Undo> {
         let undo = self.pass.undo()?;
         if !self.pass.go_to(undo.at) {
             self.choose(Choice::Everything, Filter::default());
-            self.pass.go_to(undo.at);
+            // Of a photo that is in several albums, that list has the entry of one.
+            if !self.pass.go_to(undo.at)
+                && let Some(album) = self.shelves.album_of(undo.at)
+            {
+                self.choose(Choice::Album(album), Filter::default());
+                self.pass.go_to(undo.at);
+            }
         }
         Some(undo)
     }

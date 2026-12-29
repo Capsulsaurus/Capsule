@@ -304,6 +304,27 @@ fn the_rejects_are_listed_one_by_one_and_leave_every_list_when_swept() {
     assert_eq!(browser.pass().flag_at(2), Some(whole), "5 is back in it");
 }
 
+/// The list of every photo has one entry of a photo that is in two albums.
+#[test]
+fn an_undo_finds_the_entry_of_a_second_album_in_that_album() {
+    let photos = photos(3, 1);
+    let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
+    let [first, second] = [8, 9].map(Uuid::from_u128);
+    let albums = [(first, ids[..2].to_vec()), (second, ids[2..].to_vec())];
+    let albums = albums.map(|(id, ids)| (id, "Trip".to_owned(), ids));
+    let mut browser = Browser::new(Shelves::new(photos, &ids[..2], albums));
+
+    browser.choose(Choice::Album(second), Filter::default());
+    let _ = browser.give(&[0], CullFlag::Pick.into());
+    browser.choose(Choice::Album(first), Filter::default());
+    let undo = browser.undo().unwrap();
+    assert_eq!(undo.at, ids[2]);
+    assert_eq!(browser.choice(), &Choice::Album(second));
+    assert_eq!(browser.current().unwrap().id, ids[2]);
+    let shown = browser.pass().grade_of(ids[2]).unwrap();
+    assert_eq!(shown.flag, CullFlag::Neutral);
+}
+
 #[test]
 fn an_undo_finds_its_photo_in_the_list_of_all_when_this_one_has_it_not() {
     let mut browser = Browser::new(mixed());

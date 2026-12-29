@@ -53,6 +53,9 @@ use viewer::{Ask, Viewer};
 const PHOTOS: &str = "photos";
 const NOTHING: &str = "nothing";
 
+/// The string that says that a decision is not on disk, or not all of it.
+const NOT_SAVED: &str = "app.culling.error.save";
+
 /// The photos of the open library, and the widgets that show them.
 #[derive(Debug)]
 pub(super) struct Gallery {
@@ -94,6 +97,8 @@ pub(super) struct Gallery {
     held: Cell<Option<u32>>,
     /// Something was decided since the library was opened.
     is_begun: Cell<bool>,
+    /// A decision was not saved in full, and none was given since that was told.
+    is_lost: Cell<bool>,
 
     lists: gtk4::ListBox,
     /// What each row of `lists` shows.
@@ -204,6 +209,7 @@ impl Gallery {
                 .build(),
             held: Cell::default(),
             is_begun: Cell::default(),
+            is_lost: Cell::default(),
             lists,
             rows: RefCell::default(),
             search,
@@ -396,6 +402,15 @@ impl Gallery {
         // The answer of a search that still runs is for a list that is left.
         self.forget_search();
         self.choose(choice, name, "app.timeline.empty.title");
+    }
+
+    /// The row of the list that is shown. A search has none.
+    fn row_shown(&self) -> Option<usize> {
+        let browser = self.browser.borrow();
+        self.rows.borrow().iter().position(|row| match row {
+            Row::Photos { choice, .. } => choice == browser.choice(),
+            Row::Heading(_) => false,
+        })
     }
 
     fn select_row(&self, row: usize) {
@@ -889,10 +904,14 @@ impl Gallery {
         };
         let browser = self.browser.borrow();
         let pass = browser.pass();
-        let saved = match pass.unsaved() {
-            0 if self.is_begun.get() => self.strings.get("app.culling.saved"),
-            0 => String::new(),
-            _ => self.strings.get("common.saving"),
+        let saved = if pass.unsaved() > 0 {
+            self.strings.get("common.saving")
+        } else if self.is_lost.get() {
+            self.strings.get(NOT_SAVED)
+        } else if self.is_begun.get() {
+            self.strings.get("app.culling.saved")
+        } else {
+            String::new()
         };
         let is_review = browser.filter().is_of_rejects();
         let sweep = if is_review {
@@ -1048,6 +1067,7 @@ impl Gallery {
             return;
         };
         self.is_begun.set(true);
+        self.is_lost.set(false);
         let serial = verdict.serial;
         let session = self.session.upgrade();
         if session.is_none_or(|session| session.flag(verdict, confirmed).is_err()) {
@@ -1066,6 +1086,7 @@ impl Gallery {
         let Some(undo) = undone else {
             return;
         };
+        self.is_lost.set(false);
         let serial = undo.serial;
         let session = self.session.upgrade();
         if session.is_none_or(|session| session.undo(undo).is_err()) {
@@ -1075,11 +1096,13 @@ impl Gallery {
             let browser = self.browser.borrow();
             list == (browser.choice().clone(), browser.filter())
         };
-        // The photo was not in that list, so it is shown in the one of every photo.
+        // The photo was not in that list, so it is shown in another one, without a filter.
         if !is_same {
             self.filters.show(Filter::default());
             self.search.set_text("");
-            self.choose_row(0);
+            if let Some(row) = self.row_shown() {
+                self.choose_row(row);
+            }
         }
         self.arrived();
     }
@@ -1130,7 +1153,13 @@ impl Gallery {
     /// The session is over, so nothing will write the decision.
     fn not_saved(&self, serial: u64) {
         self.browser.borrow_mut().pass_mut().revert(serial, &[]);
-        self.trouble("app.culling.error.save");
+        self.lost();
+    }
+
+    /// A decision is not on disk, or not all of it. The bar says so until the next one is given.
+    fn lost(&self) {
+        self.is_lost.set(true);
+        self.trouble(NOT_SAVED);
     }
 
     /// Take in what the library's session tells.
@@ -1176,7 +1205,7 @@ impl Gallery {
             }
         };
         if is_trouble {
-            self.trouble("app.culling.error.save");
+            self.lost();
         }
         self.grade_all();
         self.tell_position();
@@ -1188,14 +1217,9 @@ impl Gallery {
             return;
         }
         self.browser.borrow_mut().remove(ids);
-        let choice = self.browser.borrow().choice().clone();
         self.draw_rows();
         // By what it shows, because a month that is empty now has no row.
-        let row = self.rows.borrow().iter().position(|row| match row {
-            Row::Photos { choice: of, .. } => *of == choice,
-            Row::Heading(_) => false,
-        });
-        if let Some(row) = row {
+        if let Some(row) = self.row_shown() {
             self.select_row(row);
         }
         self.show_list(true);
@@ -1462,3 +1486,6 @@ fn draw_row(row: &Row) -> gtk4::ListBoxRow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

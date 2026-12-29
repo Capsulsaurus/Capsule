@@ -733,7 +733,7 @@
   },
   "app.culling.saved": {
     "message": "Saved",
-    "context": "Status under the photos while culling: every flag and star given so far is on disk. Follows common.saving."
+    "context": "Status under the photos while culling: every flag and star that is shown is on disk. Follows common.saving. After a failure app.culling.error.save stands here until the next flag or star."
   },
   "app.culling.error.save": {
     "message": "The change couldn't be saved in full. Each photo shows the flag and stars it has.",

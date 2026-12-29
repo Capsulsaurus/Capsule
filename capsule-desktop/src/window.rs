@@ -5,9 +5,8 @@
 //! owns the open library, and lets it go when it is closed.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use std::thread;
 
 use capsule_app::session::Event;
 use capsule_i18n::Value;
@@ -16,6 +15,7 @@ use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use gtk4::{Align, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use tokio::sync::mpsc::UnboundedReceiver;
 use zeroize::Zeroizing;
 
 use self::gallery::Gallery;
@@ -64,6 +64,8 @@ mod imp {
         pub(super) session: RefCell<Option<Arc<Session>>>,
         /// Shows its photos.
         pub(super) gallery: RefCell<Option<Rc<super::gallery::Gallery>>>,
+        /// Has the gallery hear the session, and ends with it.
+        pub(super) listening: RefCell<Option<glib::JoinHandle<()>>>,
         /// Where the open library is.
         pub(super) path: RefCell<PathBuf>,
         /// Links it to a server. `None` where the system has no place to note how far that got.
@@ -92,7 +94,7 @@ mod imp {
         fn close_request(&self) -> glib::Propagation {
             // Waits until what was asked of the library is on disk, for no server and no picture.
             drop(self.hold.take());
-            self.obj().let_gallery_go();
+            drop(self.obj().let_gallery_go());
             drop(self.session.take());
             tracing::debug!("window closed");
             self.parent_close_request()
@@ -162,27 +164,6 @@ impl Window {
             before.dismiss();
         }
         self.imp().toasts.add_toast(toast);
-    }
-
-    /// Pass on what the library's session has to tell, to the gallery that is shown then.
-    fn listen(&self, events: Receiver<Event>) -> std::io::Result<()> {
-        let window = glib::SendWeakRef::from(self.downgrade());
-        let thread = thread::Builder::new().name("capsule-events".to_owned());
-        thread.spawn(move || {
-            // Ends with the session.
-            for event in events {
-                let window = window.clone();
-                let context = glib::MainContext::default();
-                context.invoke_with_priority(glib::Priority::DEFAULT, move || {
-                    let window = window.upgrade();
-                    let gallery = window.and_then(|w| w.imp().gallery.borrow().clone());
-                    if let Some(gallery) = gallery {
-                        gallery.hear(event);
-                    }
-                });
-            }
-        })?;
-        Ok(())
     }
 
     /// Do `intent` with the folder at `path`: ask for the passphrase, or say why not.
@@ -422,7 +403,8 @@ impl Window {
         body.append(&close);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
-        self.listen(opened.events)?;
+        let listening = listen(&gallery, opened.events);
+        self.imp().listening.replace(Some(listening));
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
 
@@ -436,17 +418,22 @@ impl Window {
         Ok(())
     }
 
-    /// Read no more pictures, so that the session is the library's only owner.
-    fn let_gallery_go(&self) {
-        if let Some(gallery) = self.imp().gallery.take() {
+    /// Read no more pictures, so that the session is the library's only owner. The gallery is given to
+    /// who wants to hear the session out.
+    fn let_gallery_go(&self) -> Option<Rc<Gallery>> {
+        let gallery = self.imp().gallery.take();
+        if let Some(gallery) = &gallery {
             gallery.let_go();
         }
+        gallery
     }
 
-    /// Let the library go, and show the first page once it is free to be opened again.
+    /// Let the library go, and show the first page once it is free to be opened again and what it did
+    /// not save is told.
     fn close_library(&self) {
         drop(self.imp().hold.take());
-        self.let_gallery_go();
+        let gallery = self.let_gallery_go();
+        let listening = self.imp().listening.take();
         let session = self.imp().session.take();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
@@ -457,11 +444,28 @@ impl Window {
                     Ok(())
                 })
                 .await;
+                if let Some(listening) = listening {
+                    // It ends with the session, which is over.
+                    let _ = listening.await;
+                }
+                drop(gallery);
                 window.imp().pages.replace_with_tags(&[WELCOME]);
                 window.say(closed.err().as_ref());
             }
         ));
     }
+}
+
+/// Pass on to `gallery` what the library's session has to tell, until the session is over.
+fn listen(gallery: &Rc<Gallery>, mut events: UnboundedReceiver<Event>) -> glib::JoinHandle<()> {
+    let gallery = Rc::downgrade(gallery);
+    glib::spawn_future_local(async move {
+        while let Some(event) = events.recv().await {
+            if let Some(gallery) = gallery.upgrade() {
+                gallery.hear(event);
+            }
+        }
+    })
 }
 
 /// The passphrase page's parts, and what it asks for.
