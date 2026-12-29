@@ -22,15 +22,23 @@ pub(super) struct Pair {
 ///
 /// The stills are read only if there is a clip for them to belong to.
 pub(super) fn pairs(files: &[PathBuf]) -> Vec<Pair> {
-    let clips = by_identifier(files, &["mov", "mp4"], clip_live_photo_id);
+    pairs_read_by(files, clip_live_photo_id, still_live_photo_id)
+}
+
+/// How the identifier of an open file is read.
+type ReadIdentifier = fn(File) -> io::Result<Option<String>>;
+
+/// [`pairs`], with the readers of a clip and of a still, so that a test can see which files are read.
+pub(super) fn pairs_read_by(
+    files: &[PathBuf],
+    read_clip: ReadIdentifier,
+    read_still: ReadIdentifier,
+) -> Vec<Pair> {
+    let clips = by_identifier(files, &["mov", "mp4"], read_clip);
     if clips.is_empty() {
         return Vec::new();
     }
-    let mut stills = by_identifier(
-        files,
-        &["heic", "heif", "jpg", "jpeg"],
-        still_live_photo_id::<File>,
-    );
+    let mut stills = by_identifier(files, &["heic", "heif", "jpg", "jpeg"], read_still);
     let mut pairs = Vec::new();
     for (identifier, clips) in clips {
         let Some(stills) = stills.remove(&identifier) else {
@@ -61,7 +69,7 @@ pub(super) fn pairs(files: &[PathBuf]) -> Vec<Pair> {
 fn by_identifier(
     files: &[PathBuf],
     extensions: &[&str],
-    read: fn(File) -> io::Result<Option<String>>,
+    read: ReadIdentifier,
 ) -> BTreeMap<String, Vec<PathBuf>> {
     let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for path in files.iter().filter(|path| has_extension(path, extensions)) {

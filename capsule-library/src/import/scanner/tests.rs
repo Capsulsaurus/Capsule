@@ -280,6 +280,43 @@ fn a_still_without_a_clip_left_for_it_is_kept_alone() {
     );
 }
 
+/// A still with no clip in its folder goes with the clip of its own name elsewhere, and then with
+/// any that is left.
+#[test]
+fn a_still_pairs_with_a_clip_in_another_folder() {
+    let tmp = TempDir::new().unwrap();
+    write_all(
+        tmp.path(),
+        &[
+            ("a/IMG_1.HEIC", iphone_heic(IDENTIFIER)),
+            ("b/IMG_2.HEIC", iphone_heic(IDENTIFIER)),
+            // First in order, so only the name keeps it from the first still.
+            ("c/clip.MOV", iphone_mov(IDENTIFIER)),
+            ("d/IMG_1.MOV", iphone_mov(IDENTIFIER)),
+        ],
+    );
+
+    assert_eq!(
+        found(tmp.path()),
+        [
+            live(["a/IMG_1.HEIC", "d/IMG_1.MOV"]),
+            live(["b/IMG_2.HEIC", "c/clip.MOV"]),
+        ]
+    );
+}
+
+/// Where no clip has an identifier, the stills are not read.
+#[test]
+fn no_still_is_read_without_a_clip_to_pair() {
+    let tmp = TempDir::new().unwrap();
+    let still = create_file(tmp.path(), "IMG_1.HEIC");
+    let clip = create_file(tmp.path(), "IMG_1.MOV");
+
+    let pairs =
+        live_photo::pairs_read_by(&[still, clip], |_| Ok(None), |_| panic!("a still was read"));
+    assert!(pairs.is_empty());
+}
+
 /// A path that two sources reach is one file, and pairs once.
 #[test]
 fn a_live_photo_from_overlapping_sources_is_one_pair() {
