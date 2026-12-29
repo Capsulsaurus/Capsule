@@ -364,7 +364,7 @@ impl SourceAdapter for CameraAdapter {
             entries,
             notes: scan.notes,
             staged_copies: true,
-            roots: Vec::new(),
+            ..ExtractedImport::default()
         })
     }
 }

@@ -125,7 +125,9 @@ pub use self::enrollment::{
 };
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
-pub(crate) use self::import::{ReadSource, outlook, scan_exif};
+pub(crate) use self::import::{
+    ReadSource, Watched, outlook, read_failed, scan_exif, watched_from_now,
+};
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
@@ -166,11 +168,10 @@ pub enum LifecycleError {
     /// Filesystem error.
     #[error("io: {0}")]
     Io(String),
-    /// The source of an import does not have the bytes it had when it was planned. It was not
-    /// imported.
+    /// The source of an import was written to while it was read. It was not imported.
     #[error(
-        "{} changed between the plan and its import, so it was not imported; run the import again \
-         once nothing writes to it", .0.display()
+        "{} changed while it was read, so it was not imported; run the import again once nothing \
+         writes to it", .0.display()
     )]
     SourceChanged(PathBuf),
     /// Unknown album / asset id.
@@ -688,9 +689,6 @@ pub struct SignedImportOptions {
     pub new_album: Option<String>,
     /// Whether the preview is made with the thumbnail or left for later.
     pub previews: Previews,
-    /// The hash the file had when the import was planned. A file with another one is refused with
-    /// [`LifecycleError::SourceChanged`]. `None` takes what is there.
-    pub planned_hash: Option<Hash32>,
 }
 
 /// When the preview of an imported still is made. Its thumbnail is always made at once.
@@ -1094,6 +1092,15 @@ impl Workspace {
             .collect();
         missing.sort_unstable();
         missing
+    }
+
+    /// The hash and the size of every asset's original, whether or not this device has it.
+    pub(crate) fn originals(&self) -> impl Iterator<Item = (Hash32, u64)> {
+        self.assets.values().map(|asset| {
+            let head = asset.chain.records().last();
+            let size = head.map_or(0, |head| head.manifest.core.plaintext_size);
+            (asset.sidecar.hash, size)
+        })
     }
 
     /// All managed asset ids, sorted. An id is a UUIDv7 minted at import, so this is the order

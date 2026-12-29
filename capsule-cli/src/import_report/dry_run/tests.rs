@@ -90,6 +90,7 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          /s/b: 1 file(s), 10 B\n\
          Would import 4 file(s), 160 B. 1 duplicate(s), 1 unreadable. 1 left out by --exclude. \
          1 link(s) to a folder not followed. 2 without a date, which would get the time of the \
-         import. 1 without previews until a build has their codec. Nothing was imported.\n"
+         import. 1 without previews until a build has their codec. Nothing was imported. \
+         This dry run read the source by itself; the import reads it again.\n"
     );
 }

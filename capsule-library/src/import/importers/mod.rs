@@ -32,6 +32,7 @@
 pub(crate) mod capsule_export;
 pub(crate) mod takeout;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::CaptureTime;
@@ -266,13 +267,20 @@ pub struct ExtractedImport {
     /// same [`ScanResult`] on every run.
     pub entries: Vec<SourceEntry>,
     /// The exporter's files that no entry carries: a sidecar that pairs with nothing or that could
-    /// not be parsed, and a second copy of a file. Sorted by path.
+    /// not be parsed. Sorted by path.
     pub notes: Vec<(PathBuf, ScanNote)>,
     /// Whether the files are copies the adapter made, whose file system dates say nothing of the
     /// originals.
     pub staged_copies: bool,
     /// The parts that were there when they were read. Empty for copies the adapter made.
     pub roots: Vec<SourceRoot>,
+    /// Whether what the media files say of themselves is still to be folded in, because the adapter
+    /// does not read them. The import then puts the time and place in an entry's primary file before
+    /// those of [`ExtractedMetadata`], for every file of the entry.
+    pub embedded_unread: bool,
+    /// The files that are, by where they lie, one file of the export with another, and that one. The
+    /// parts of an export can overlap. Only their bytes say whether they are.
+    pub same_file: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl ExtractedImport {

@@ -17,8 +17,7 @@
 //! sidecars left by pre-signed-path libraries. The pure planner (`import::planner`) is unchanged:
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
-use std::collections::HashMap;
-use std::io;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -29,22 +28,25 @@ use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
-use crate::import::enrichment::{SourceMetadataIndex, sidecar_enrichment};
+use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::importers::ExtractedMetadata;
 use crate::import::planner::{
-    Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo,
+    Decider, Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo, import_size,
 };
 use crate::import::progress::{
     ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop,
 };
-use crate::import::record::{RunRecorder, RunState};
-use crate::import::roots::gone;
+use crate::import::record::{RunRecorder, RunState, SeenSource};
+use crate::import::roots::{SourceGone, gone};
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_records};
+use crate::import::staging::ReadError;
 use crate::library::available_bytes;
-use crate::lifecycle::ahead::{Allowance, Limits, Results, ahead};
+use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
+    read_failed, scan_exif,
 };
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -201,15 +203,16 @@ pub(crate) fn execute_batched(
         "import destination resolved"
     );
     let mut destinations = Destinations::new(resolved.album_id, config.folders.as_ref());
-    ensure_space(plan, workspace.root())?;
+    let available = ensure_space(plan, workspace, config)?;
+    // What waits in staging must leave most of a small volume to the files that are kept.
+    let limits = Limits {
+        staging: limits.staging.min(available / 4),
+        ..limits
+    };
 
     let total = plan.actions.len() as u64;
-    let total_files: u64 = plan
-        .actions
-        .iter()
-        .filter(|(_, d)| d.imports())
-        .map(|(c, d)| (c.source_paths.len() - d.held().len()) as u64)
-        .sum();
+    let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
+    let total_files = files.sum::<usize>() as u64;
 
     on_event(ImportProgressEvent::ImportStarted {
         total_candidates: total,
@@ -229,26 +232,22 @@ pub(crate) fn execute_batched(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
-    let mut copies = RunCopies::new(plan, source);
+    let shares = shares_records(source, config);
+    let mut copies = RunCopies::new(plan, source, shares);
+    let mut decider = Decider::new(config, source);
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
-    // Every file is read, decoded and given its thumbnail ahead of its turn, on all cores. This
-    // thread commits them one after the other, in the order of the plan.
-    let files = files_to_read(plan);
-    let observer = workspace.shared_observer();
-    let read = |path: &&Path, allowance: &dyn Allowance| {
-        ReadSource::read_ahead(path, Previews::Later, observer.as_deref(), allowance)
+    // Every file is copied, hashed, decoded and given its thumbnail ahead of its turn, on all cores.
+    // This thread decides and commits them one after the other, in the order of the plan.
+    let order = Order::of(plan, shares, limits.staging);
+    let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
+    let reader = Reader::new(workspace, config);
+    let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
+        reader.read_ahead(*job, path, Previews::Later, allowance)
     };
-    ahead(&files, limits, read, |results| -> Result<(), ExecError> {
-        let mut sources = Sources {
-            turns: files
-                .iter()
-                .zip(0..)
-                .map(|(path, at)| (*path, at))
-                .collect(),
-            results,
-        };
+    ahead(&jobs, limits, read, |results| -> Result<(), ExecError> {
+        let mut sources = Sources::new(&reader, &order, Some(results), limits.staging);
         // The next candidate. A batch ends early when the interlude has something to do.
         let mut next = 0;
         while next < plan.actions.len() && stopped.is_none() {
@@ -268,7 +267,7 @@ pub(crate) fn execute_batched(
                 "import: catalog batch starting"
             );
             in_catalog_batch(workspace, |workspace| {
-                for (offset, (candidate, decision)) in batch.iter().enumerate() {
+                for (offset, (candidate, _)) in batch.iter().enumerate() {
                     if cancel.is_cancelled() {
                         stopped = Some(ImportStop::Cancelled);
                         return Ok(());
@@ -285,33 +284,25 @@ pub(crate) fn execute_batched(
                         primary_path,
                     });
 
-                    let settled = decision.settled_outcomes(candidate);
-                    for (path, outcome) in &settled {
-                        record.skipped(path, plan.seen(path), outcome);
-                    }
-                    let outcomes = if decision.imports() || decision.awaits_earlier_file() {
-                        let run = Run {
-                            plan,
-                            config,
-                            destinations: &mut destinations,
-                            copies: &mut copies,
-                            record: &mut record,
-                            sources: &mut sources,
-                            stopped: &mut stopped,
-                        };
-                        let outcomes =
-                            execute_candidate(candidate, decision, workspace, run, settled)?;
-                        // One that turned out to be only copies carried nothing into the library.
-                        let imported = outcomes
-                            .iter()
-                            .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
-                        enriched_candidates += u64::from(
-                            imported && copies.folded(candidate.primary_path()).is_some(),
-                        );
-                        outcomes
-                    } else {
-                        settled
+                    let taken = sources.take(i, candidate, &mut copies);
+                    let decided = Decided::of(plan, candidate, taken, &mut decider, workspace)?;
+                    summary.decided.add(&decided.decision, decided.size);
+                    let run = Run {
+                        config,
+                        destinations: &mut destinations,
+                        copies: &mut copies,
+                        record: &mut record,
+                        reader: &reader,
+                        decider: &mut decider,
+                        stopped: &mut stopped,
                     };
+                    let outcomes = execute_candidate(candidate, decided, workspace, run)?;
+                    // One that turned out to be only copies carried nothing into the library.
+                    let imported = outcomes
+                        .iter()
+                        .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
+                    enriched_candidates +=
+                        u64::from(imported && copies.folded(candidate.primary_path()).is_some());
 
                     on_event(ImportProgressEvent::CandidateCompleted {
                         index: i as u64,
@@ -363,12 +354,12 @@ pub(crate) fn execute_batched(
     Ok(summary)
 }
 
-/// The library's volume does not have room for the files an import would bring in. Nothing was
-/// written.
+/// The library's volume does not have room for the files an import would bring in: for all of them,
+/// and then nothing was written, or for the next one of a run that stopped there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
     "the import needs {needed} bytes and the library's volume has {available} free; free at least \
-     {} more, or import a part of the source", .needed - .available
+     {} more, or import a part of the source", .needed.saturating_sub(*.available)
 )]
 pub struct NotEnoughSpace {
     /// The size of the files to import. Their thumbnails and records come on top.
@@ -377,20 +368,30 @@ pub struct NotEnoughSpace {
     pub available: u64,
 }
 
-/// Refuse a plan whose files do not fit beside what is on the volume of `root`, before the first is
-/// read, instead of on the file that fills it.
-fn ensure_space(plan: &ImportActionPlan, root: &Path) -> Result<(), ExecError> {
-    let needed = plan.counts.total_size;
-    if needed == 0 {
-        return Ok(());
-    }
-    let available = available_bytes(root)?;
+/// Refuse a plan whose files do not fit beside what is on the library's volume, before the first is
+/// read. Only bytes that are sure to be new count, since no file was compared yet. For the rest the
+/// run stops at the first file that does not fit. Returns what is free.
+fn ensure_space(
+    plan: &ImportActionPlan,
+    workspace: &Workspace,
+    config: &ImportConfig,
+) -> Result<u64, ExecError> {
+    let held = held_sizes(workspace, config);
+    let sure = plan.sure_sizes(held.as_ref());
+    let needed = sure.iter().map(|(_, size)| size).sum();
+    let available = available_bytes(workspace.root())?;
     tracing::debug!(needed, available, "import: free space looked at");
     if needed > available {
         tracing::error!(needed, available, "import: refused, the files do not fit");
         return Err(NotEnoughSpace { needed, available }.into());
     }
-    Ok(())
+    Ok(available)
+}
+
+/// The sizes of the originals a file may be a copy of. `None` where copies are imported too.
+pub(crate) fn held_sizes(workspace: &Workspace, config: &ImportConfig) -> Option<HashSet<u64>> {
+    let compares = !config.force_reimport_duplicates;
+    compares.then(|| workspace.originals().map(|(_, size)| size).collect())
 }
 
 // ── Catalog batching ─────────────────────────────────────────────────────────
@@ -441,8 +442,18 @@ fn in_catalog_batch<T>(
 /// this executor and the [streaming window](crate::import::streaming) so a *streamed*
 /// third-party import writes exactly what a bulk one does. A path the index does not cover, or a record that folds to nothing, yields
 /// [`None`] — the untouched write path.
-pub(crate) fn member_enrichment(copies: &RunCopies<'_>, path: &Path) -> Option<SidecarEnrichment> {
-    copies.folded(path).and_then(|folded| {
+///
+/// `primary` is what the primary file of the candidate says of itself, where that goes before the
+/// record of `path`, another file of it.
+pub(crate) fn member_enrichment(
+    copies: &RunCopies<'_>,
+    path: &Path,
+    primary: Option<&Embedded>,
+) -> Option<SidecarEnrichment> {
+    copies.folded(path).and_then(|mut folded| {
+        if let Some(primary) = primary {
+            primary.precede(&mut folded);
+        }
         // The fold decision itself, per member, so a surprising capture time or location in
         // a sidecar can be traced back to the side it came from. User content (the
         // description text, the album titles) stays out: sizes and counts are enough.
@@ -466,39 +477,47 @@ pub(crate) fn member_enrichment(copies: &RunCopies<'_>, path: &Path) -> Option<S
 /// What identical files of a run share: the asset one of them became, and the exporter's records.
 ///
 /// An export holds a photo once for each album it is in, and only the copy in an album's folder
-/// says so. One copy is imported, so it takes what the records of the others add.
+/// says so. One copy is imported, so it takes what the records of the others add. The bytes of a
+/// metadata sidecar do not say which photo it is of, so its record is its own.
 pub(crate) struct RunCopies<'a> {
-    /// The asset each first file with copies became, or the copy imported in its place did.
-    assets: HashMap<&'a Path, Option<Uuid>>,
+    /// The asset each file became, or the copy imported in its place did.
+    assets: HashMap<PathBuf, Uuid>,
     source: &'a SourceMetadataIndex,
-    /// The first of each set of identical files, with the set in the order of the plan.
-    sets: HashMap<&'a Path, Vec<&'a Path>>,
-    /// The first file of the set each other copy is in.
-    first_of: HashMap<&'a Path, &'a Path>,
+    /// The files whose record is shared, with their places in the plan.
+    places: HashMap<&'a Path, usize>,
+    hashes: HashMap<&'a Path, Hash32>,
+    /// The files with each hash.
+    alike: HashMap<Hash32, Vec<&'a Path>>,
 }
 
 impl<'a> RunCopies<'a> {
-    pub(crate) fn new(plan: &'a ImportActionPlan, source: &'a SourceMetadataIndex) -> Self {
-        let mut sets: HashMap<&Path, Vec<&Path>> = HashMap::new();
-        let mut first_of = HashMap::new();
-        let mut assets = HashMap::new();
-        for member in plan.actions.iter().flat_map(|(_, d)| d.held()) {
-            let Holder::EarlierFile { path: first, .. } = &member.by else {
-                continue;
-            };
-            assets.insert(first.as_path(), None);
-            if !source.is_empty() {
-                sets.entry(first)
-                    .or_insert_with(|| vec![first])
-                    .push(&member.path);
-                first_of.insert(member.path.as_path(), first.as_path());
-            }
-        }
+    /// The files of `plan`, none of them read. With `shares`, copies share their records.
+    pub(crate) fn new(
+        plan: &'a ImportActionPlan,
+        source: &'a SourceMetadataIndex,
+        shares: bool,
+    ) -> Self {
+        let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
+        let photos = members.filter(|(_, role)| shares && *role != MemberRole::Sidecar);
         Self {
-            assets,
+            assets: HashMap::new(),
             source,
-            sets,
-            first_of,
+            places: photos.zip(0..).map(|((p, _), at)| (&**p, at)).collect(),
+            hashes: HashMap::new(),
+            alike: HashMap::new(),
+        }
+    }
+
+    /// Note that the file at `path` has the bytes of `hash`.
+    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32) {
+        // Empty files are not one photo.
+        if self.places.contains_key(path)
+            && identifies_photo(MemberRole::Primary, &hash)
+            && self.hashes.insert(path, hash).is_none()
+        {
+            let alike = self.alike.entry(hash).or_default();
+            alike.push(path);
+            alike.sort_by_key(|path| self.places[path]);
         }
     }
 
@@ -509,16 +528,19 @@ impl<'a> RunCopies<'a> {
             Some(Holder::EarlierFile { path: first, .. }) => first,
             _ => path,
         };
-        if let Some(became) = self.assets.get_mut(first) {
-            *became = Some(asset);
-        }
+        self.assets.insert(first.to_owned(), asset);
     }
 
-    /// The asset the file `first` became in this run, if its original has the bytes of `hash`. The
-    /// file may have changed since the plan.
+    /// The asset the file `first` became in this run, if its original has the bytes of `hash`.
     fn asset_of(&self, workspace: &Workspace, first: &Path, hash: &Hash32) -> Option<Uuid> {
-        let id = self.assets.get(first).copied().flatten()?;
+        let id = *self.assets.get(first)?;
         (workspace.asset(&id)?.sidecar.hash == *hash).then_some(id)
+    }
+
+    /// Whether the time and place in the primary file of a candidate go before the records of its
+    /// other files.
+    pub(crate) fn embedded_unread(&self) -> bool {
+        self.source.embedded_unread()
     }
 
     /// Whether the files of the run are copies its source adapter made.
@@ -529,9 +551,10 @@ impl<'a> RunCopies<'a> {
     /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
-        let first = self.first_of.get(path).copied().unwrap_or(path);
-        let copies = self.sets.get(first).into_iter().flatten();
+        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
         for record in copies
+            .into_iter()
+            .flatten()
             .filter(|copy| **copy != path)
             .filter_map(|copy| self.source.get(copy))
         {
@@ -547,43 +570,152 @@ impl<'a> RunCopies<'a> {
 
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
+/// A candidate whose files were read, with what is to become of it. Shared with the
+/// [streaming executor](crate::import::streaming).
+pub(crate) struct Decided {
+    pub(crate) decision: ImportDecision,
+    /// How many bytes the decision imports.
+    pub(crate) size: u64,
+    /// The members that were read, by path.
+    taken: HashMap<PathBuf, Taken>,
+    /// What each member was when it was read.
+    seen: HashMap<PathBuf, SeenSource>,
+    /// The members that could not be read, and why.
+    unread: HashMap<PathBuf, ReadError>,
+    /// The source that turned out to be gone. Nothing of the candidate is to be imported then.
+    pub(crate) gone: Option<SourceGone>,
+}
+
+impl Decided {
+    /// Decide `candidate`, of whose members `taken` came, in their order.
+    pub(crate) fn of(
+        plan: &ImportActionPlan,
+        candidate: &ImportCandidate,
+        taken: Vec<Result<Taken, ReadError>>,
+        decider: &mut Decider<'_>,
+        workspace: &Workspace,
+    ) -> Result<Self, rusqlite::Error> {
+        let mut read = HashMap::new();
+        let mut seen = HashMap::new();
+        let mut unread = HashMap::new();
+        let mut hashes = Vec::new();
+        let mut gone_with = None;
+        for ((path, _), taken) in candidate.members.iter().zip(taken) {
+            let saw = taken.as_ref().map(Taken::seen);
+            let hash = saw.as_ref().map_err(ToString::to_string);
+            hashes.push(hash.and_then(|s| s.hash.ok_or_else(|| "it has no hash".to_owned())));
+            seen.insert(path.clone(), saw.unwrap_or_else(|_| plan.seen(path)));
+            match taken {
+                Ok(taken) => {
+                    read.insert(path.clone(), taken);
+                }
+                Err(error) => {
+                    // A file that changed was read, so its source is there.
+                    if gone_with.is_none() && matches!(error, ReadError::Io(_)) {
+                        gone_with = gone(&plan.roots, path);
+                    }
+                    unread.insert(path.clone(), error);
+                }
+            }
+        }
+        // One whose source went away is not decided: the next run takes all of it.
+        let decision = if gone_with.is_some() {
+            ImportDecision::Undecided
+        } else {
+            decider.decide(candidate, &hashes, workspace.db())?
+        };
+        Ok(Self {
+            size: import_size(candidate, &decision, &seen),
+            decision,
+            taken: read,
+            seen,
+            unread,
+            gone: gone_with,
+        })
+    }
+
+    /// What is known without importing anything: what the decision settles, or, where the source is
+    /// gone, the files that could not be read for it.
+    pub(crate) fn settled(
+        &self,
+        candidate: &ImportCandidate,
+        record: &mut RunRecorder,
+    ) -> Vec<(PathBuf, ImportOutcome)> {
+        let mut settled = self.decision.settled_outcomes(candidate);
+        if self.gone.is_some() {
+            settled = Vec::new();
+            for (path, _) in &candidate.members {
+                if let Some(error) = self.unread.get(path) {
+                    let outcome = ImportOutcome::CorruptUnreadable(error.to_string());
+                    settled.push((path.clone(), outcome));
+                }
+            }
+        }
+        for (path, outcome) in &mut settled {
+            if matches!(self.unread.get(path), Some(ReadError::Changed)) {
+                *outcome = ImportOutcome::ChangedSincePlan;
+            }
+            record.skipped(path, self.seen(path), outcome);
+        }
+        settled
+    }
+
+    pub(crate) fn seen(&self, path: &Path) -> SeenSource {
+        self.seen.get(path).copied().unwrap_or_default()
+    }
+
+    /// What the primary file says of itself, where `copies` has it go before the records of the
+    /// other files of `candidate`.
+    pub(crate) fn primary_says(
+        &self,
+        candidate: &ImportCandidate,
+        copies: &RunCopies<'_>,
+    ) -> Option<Embedded> {
+        if candidate.members.len() < 2 || !copies.embedded_unread() {
+            return None;
+        }
+        let path = candidate.primary_path();
+        let scanned = |at: &Path, len: u64| scan_exif(at, len).map(|exif| Embedded::of(&exif));
+        let says = match self.taken.get(path)? {
+            Taken::Read(_, source) => return Some(Embedded::of(source.exif())),
+            Taken::Staged(staged, _) if let Ok(copy) = &staged.copy => {
+                scanned(copy.path(), staged.stat.len)
+            }
+            // Nothing else reads it.
+            taken => scanned(path, taken.seen().stat.map_or(0, |stat| stat.len)),
+        };
+        says.inspect_err(|error| {
+            tracing::warn!(path = %path.display(), %error, "import: the time and place in a primary file do not read");
+        })
+        .ok()
+    }
+
+    /// Take the member at `path` to import it.
+    pub(crate) fn source(
+        &mut self,
+        path: &Path,
+        reader: &Reader<'_>,
+        workspace: &Workspace,
+    ) -> Result<ReadSource, NotRead> {
+        if let Some(error) = self.unread.remove(path) {
+            return Err(NotRead::Failed(read_failed(path, error)));
+        }
+        let taken = self.taken.remove(path);
+        let taken = taken.unwrap_or_else(|| Taken::Hashed(self.seen(path)));
+        reader.finish(workspace, path, taken)
+    }
+}
+
 /// What one candidate's execution needs of the run it is in.
-struct Run<'r, 'p, 's> {
-    plan: &'p ImportActionPlan,
+struct Run<'r, 'p> {
     config: &'r ImportConfig,
     destinations: &'r mut Destinations<'p>,
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
-    sources: &'r mut Sources<'p, 's>,
+    reader: &'r Reader<'r>,
+    decider: &'r mut Decider<'p>,
     /// Set when the run cannot go on after this candidate.
     stopped: &'r mut Option<ImportStop>,
-}
-
-/// The files of a run that are read ahead of their turn.
-struct Sources<'p, 's> {
-    /// Which of the results each file is.
-    turns: HashMap<&'p Path, usize>,
-    results: Results<'s, Option<io::Result<ReadSource>>>,
-}
-
-impl Sources<'_, '_> {
-    /// The file at `path`, if it was read ahead. Waits until it is.
-    fn take(&mut self, path: &Path) -> Option<io::Result<ReadSource>> {
-        self.results.take(*self.turns.get(path)?).flatten()
-    }
-}
-
-/// The files `plan` imports, in its order. A copy of an earlier file is not among them, because it is
-/// read only if that file cannot be imported.
-fn files_to_read(plan: &ImportActionPlan) -> Vec<&Path> {
-    plan.actions
-        .iter()
-        .filter(|(_, decision)| decision.imports())
-        .flat_map(|(candidate, decision)| {
-            let paths = candidate.members.iter().map(|(path, _)| path.as_path());
-            paths.filter(|path| decision.holder(path).is_none())
-        })
-        .collect()
 }
 
 /// Import every member of `candidate` that is not held through the signed path, then persist its
@@ -591,25 +723,33 @@ fn files_to_read(plan: &ImportActionPlan) -> Vec<&Path> {
 /// plan is held only if that file became an asset with the same bytes, and is imported if not. Move-mode source release and stack placement are handled inside the signed import.
 fn execute_candidate(
     candidate: &ImportCandidate,
-    decision: &ImportDecision,
+    mut decided: Decided,
     workspace: &mut Workspace,
-    run: Run<'_, '_, '_>,
-    settled: Vec<(PathBuf, ImportOutcome)>,
+    run: Run<'_, '_>,
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
     let Run {
-        plan,
         config,
         destinations,
         copies,
         record,
-        sources,
+        reader,
+        decider,
         stopped,
     } = run;
+    let mut outcomes = decided.settled(candidate, record);
+    if let Some(gone) = decided.gone.take() {
+        *stopped = Some(ImportStop::SourceGone(gone));
+        return Ok(outcomes);
+    }
+    let decision = &decided.decision.clone();
+    if !decision.imports() && !decision.awaits_earlier_file() {
+        return Ok(outcomes);
+    }
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
     let stack = new_stack(candidate, decision);
+    let primary = decided.primary_says(candidate, copies);
 
-    let mut outcomes = settled;
     let mut imported: Vec<(String, MemberRole)> = Vec::new();
     let mut held = HeldAssets::new(decision);
 
@@ -625,7 +765,7 @@ fn execute_candidate(
                 let outcome = ImportOutcome::DuplicateSkipped {
                     existing_uuid: asset_id.to_string(),
                 };
-                record.skipped(path, plan.seen(path), &outcome);
+                record.skipped(path, decided.seen(path), &outcome);
                 outcomes.push((path.clone(), outcome));
                 continue;
             }
@@ -634,7 +774,16 @@ fn execute_candidate(
         let photo = held.photo_of(workspace, candidate, path);
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = stack_membership(stack, *role, is_primary, seq);
-        let enrichment = member_enrichment(copies, path);
+        let other = path != candidate.primary_path();
+        let enrichment = member_enrichment(copies, path, primary.as_ref().filter(|_| other));
+        let read = match decided.source(path, reader, workspace) {
+            Err(NotRead::NoSpace(space)) => {
+                *stopped = Some(ImportStop::NoSpace(space));
+                break;
+            }
+            Err(NotRead::Failed(error)) => Err(error),
+            Ok(source) => Ok(source),
+        };
         // A Move source is never deleted on the local commit: until the server holds the asset
         // it may be the only other copy (invariant 7). The caller releases it through
         // `Workspace::release_move_source` once the server's custody clears the gate, using the
@@ -653,12 +802,11 @@ fn execute_candidate(
             cull: cull_of(config, photo.is_some()),
             new_album,
             previews: Previews::Later,
-            planned_hash: plan.seen(path).hash,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
-        if let Err(e) = record.importing(path, asset_id) {
+        if let Err(e) = record.importing(path, decided.seen(path), asset_id) {
             tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
             outcomes.push((
                 path.clone(),
@@ -667,9 +815,9 @@ fn execute_candidate(
             continue;
         }
 
-        let read = sources.take(path);
         match workspace.import_read_asset(asset_id, album_id, path, &opts, read) {
             Ok(receipt) => {
+                decider.made(asset_id);
                 record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
                 copies.imported(decision, path, receipt.asset_id);
                 held.imported(path, receipt.asset_id);
@@ -690,13 +838,6 @@ fn execute_candidate(
             Err(e) => {
                 record.failed(asset_id, e.to_string());
                 outcomes.push((path.clone(), import_error_outcome(&e)));
-                // A file that changed was read, so its source is there.
-                if !matches!(e, LifecycleError::SourceChanged(_))
-                    && let Some(gone) = gone(&plan.roots, path)
-                {
-                    *stopped = Some(ImportStop::SourceGone(gone));
-                    break;
-                }
             }
         }
     }

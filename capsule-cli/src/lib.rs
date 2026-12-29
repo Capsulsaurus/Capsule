@@ -16,10 +16,9 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
-    scan_paths_with_records,
+    DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome, ImportProgressEvent,
+    ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter, SourceMetadataIndex,
+    TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -792,19 +791,6 @@ async fn dispatch(command: Commands) -> Result<()> {
             let mut plan_result = plan(&scan_result, ws.db(), &config)
                 .map_err(|e| eyre!("Planning the import failed: {e}"))?;
 
-            let counts = plan_result.counts.clone();
-            let counts = &counts;
-            if human {
-                println!(
-                    "{}",
-                    format!(
-                        "Plan: {} to import, {} duplicate(s) skipped, {} unreadable.",
-                        counts.to_import, counts.duplicates, counts.errors
-                    )
-                    .cyan()
-                );
-            }
-
             if stream {
                 return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
                     .await;
@@ -813,53 +799,13 @@ async fn dispatch(command: Commands) -> Result<()> {
             if plan_result
                 .attach_streaming_recommendation(ws.root(), import_stream::HEADROOM_MARGIN)
                 .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?
-                && plan_result.counts.to_import > 0
+                && plan_result.counts.total_size > 0
             {
                 // On stderr, so it never disturbs the `--json` document.
                 eprintln!("{}", stream_offer_line().yellow());
             }
 
-            // A Move run goes on to execute even with nothing new to import: its duplicates are
-            // sources the library already holds, which the release below may now delete.
-            if plan_result.counts.to_import == 0 && !r#move {
-                // Nothing executes, so the plan's own skips are the run's outcomes: a source
-                // that could not be read is reported, never an empty success.
-                // It goes through the executor all the same, which records the run.
-                let skipped = execute_with_source_metadata(
-                    &plan_result,
-                    &mut ws,
-                    &config,
-                    &source_metadata,
-                    |_| {},
-                    &CancellationToken::new(),
-                )
-                .map_err(|e| eyre!("The import failed: {e}"))?;
-                let mut report =
-                    import_report::ImportReport::new(candidates, files, counts, &skipped);
-                report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
-                if json {
-                    return finish(json, &report, |_| ());
-                }
-                for (path, outcome) in &skipped.outcomes {
-                    println!("{}", progress_line(path, outcome));
-                }
-                print_folders(report.folder_albums.as_ref());
-                println!("{}", "Nothing to import.".yellow());
-                // `--push` is still honored: an unchanged library is exactly the
-                // re-runnable case push exists to make cheap.
-                if push {
-                    push_workspace(
-                        &mut ws,
-                        push_options(false, false, staged, PathArgs::default())?,
-                        Vec::new(),
-                        false,
-                    )
-                    .await?;
-                }
-                return output::outcome(&report);
-            }
-
-            // Phase 3: Execute
+            // Phase 3: Execute. Which files are new shows as each is read.
             if human {
                 println!("{}", "Importing…".cyan());
             }
@@ -901,12 +847,18 @@ async fn dispatch(command: Commands) -> Result<()> {
             // Whoever stopped the import does not want what comes after it either.
             let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
-            let mut report = import_report::ImportReport::new(candidates, files, counts, &summary);
+            let mut report = import_report::ImportReport::new(candidates, files, &summary);
             report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
+            // A Move of files the library holds may still release them, below.
+            let nothing = report.planned == 0 && report.stopped.is_none() && !r#move;
             // Kept for the end: what was imported is still pushed when a file was not.
             let imported = finish(json, &report, |report| {
                 print_folders(report.folder_albums.as_ref());
-                println!("{}", import_report::summary_line(report).green());
+                if nothing {
+                    println!("{}", "Nothing to import.".yellow());
+                } else {
+                    println!("{}", import_report::summary_line(report).green());
+                }
             });
 
             // The executor never deletes a Move source: the local copy is not custody

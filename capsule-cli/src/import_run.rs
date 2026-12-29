@@ -23,8 +23,8 @@ use crate::import_report::ImportReport;
 /// Import `paths`, read as `provider`'s export (or as plain files and folders), into
 /// `workspace`, copying every source, and report every file's outcome.
 ///
-/// A run with nothing new to import reports the plan's own skips (duplicates, unreadable
-/// sources), exactly as `capsule import --json` does, and adds only the run's record to the library.
+/// A run with nothing new to import reports its skips (duplicates, unreadable sources), exactly as
+/// `capsule import --json` does, and adds only the run's record to the library.
 ///
 /// # Errors
 ///
@@ -62,15 +62,7 @@ pub(crate) fn import_scanned(
     };
     let plan_result = plan(scan_result, workspace.db(), &config)
         .map_err(|e| eyre!("Planning the import failed: {e}"))?;
-    let counts = &plan_result.counts;
-    tracing::debug!(
-        candidates,
-        files,
-        to_import = counts.to_import,
-        duplicates = counts.duplicates,
-        errors = counts.errors,
-        "import: planned"
-    );
+    tracing::debug!(candidates, files, "import: planned");
     let summary = execute_with_source_metadata(
         &plan_result,
         workspace,
@@ -80,7 +72,7 @@ pub(crate) fn import_scanned(
         &CancellationToken::new(),
     )
     .map_err(|e| eyre!("The import failed: {e}"))?;
-    let report = ImportReport::new(candidates, files, counts, &summary);
+    let report = ImportReport::new(candidates, files, &summary);
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,

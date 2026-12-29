@@ -8,6 +8,66 @@ use super::*;
 use crate::db::DatabaseDriver;
 use crate::import::scanner::scan;
 
+/// Most of these tests are of the decisions, which only the plan that reads the files has.
+fn plan(
+    scan: &ScanResult,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    plan_by_reading(scan, db, config, &SourceMetadataIndex::empty())
+}
+
+/// The plan of an import opens no file, so that the first is imported before the last is hashed. It
+/// has the order of the one that does, and counts a file as new unless an original has its size.
+#[test]
+fn an_import_is_planned_without_reading_a_file() {
+    use crate::import::steady::faults;
+
+    let tmp = TempDir::new().unwrap();
+    let scan = make_scan(tmp.path(), &["a.jpg", "b.jpg", "long name.jpg"]);
+    let db = make_db();
+    let config = ImportConfig::default();
+    let read = |scan: &ScanResult| -> u64 {
+        let paths = scan.candidates.iter().flat_map(|c| &c.source_paths);
+        paths.map(|path| faults::bytes_read(path)).sum()
+    };
+    let before = read(&scan);
+    let planned = super::plan(&scan, &db, &config).unwrap();
+    assert_eq!(read(&scan), before, "nothing was read");
+    let undecided = |(_, d): &(_, ImportDecision)| matches!(d, ImportDecision::Undecided);
+    assert!(planned.actions.iter().all(undecided));
+    assert_eq!(
+        (planned.counts.to_import, planned.counts.total_size),
+        (3, 23)
+    );
+
+    let decided = plan(&scan, &db, &config).unwrap();
+    assert_eq!(read(&scan), before + 23, "each file was read once");
+    let order = |plan: &ImportActionPlan| -> Vec<PathBuf> {
+        let paths = plan.actions.iter().map(|(c, _)| c.primary_path().clone());
+        paths.collect()
+    };
+    assert_eq!(order(&planned), order(&decided));
+}
+
+/// Space is refused for what is sure to be new: no size an asset has, and of files of one size one.
+#[test]
+fn only_sizes_that_nothing_has_are_sure_to_be_new() {
+    let tmp = TempDir::new().unwrap();
+    for (name, len) in [("a.jpg", 10), ("b.jpg", 10), ("c.jpg", 20), ("d.jpg", 30)] {
+        fs::write(tmp.path().join(name), vec![0u8; len]).unwrap();
+    }
+    let scan = scan(&[tmp.path().to_path_buf()]).unwrap();
+    let plan = super::plan(&scan, &make_db(), &ImportConfig::default()).unwrap();
+    let sum = |held: Option<HashSet<u64>>| -> u64 {
+        let sizes = plan.sure_sizes(held.as_ref());
+        sizes.iter().map(|(_, size)| size).sum()
+    };
+    assert_eq!(sum(Some(HashSet::new())), 60);
+    assert_eq!(sum(Some(HashSet::from([20]))), 40);
+    assert_eq!(sum(None), 70, "with --force each file is one more");
+}
+
 fn make_db() -> DatabaseDriver {
     DatabaseDriver::open_in_memory().unwrap()
 }
@@ -148,9 +208,6 @@ fn total_size_sums_only_imported_candidates() {
     assert_eq!(plan.counts.duplicates, 1);
     // Only the two imported files (10 + 25) are charged; the duplicate is not.
     assert_eq!(plan.counts.total_size, 35);
-    // Largest single import is the 25-byte file (the min-headroom input).
-    assert_eq!(plan.largest_import_size(), 25);
-    assert_eq!(plan.import_candidate_sizes(), vec![25, 10]);
 }
 
 /// Streaming auto-detect (unit): with `available_bytes()` mocked below and above
@@ -439,7 +496,6 @@ fn identical_files_are_planned_and_counted_once() {
     let first = planned();
     assert_eq!((first.counts.to_import, first.counts.duplicates), (2, 2));
     assert_eq!(first.counts.total_size, 45);
-    assert_eq!(first.import_candidate_sizes(), [40, 5]);
 
     let earlier = Holder::EarlierFile {
         path: tmp.path().join("a.jpg"),

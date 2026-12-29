@@ -1,12 +1,26 @@
 use std::fs;
 
+use capsule_core::domain::GpsDatum;
 use jiff::civil;
 use tempfile::TempDir;
 
 use super::*;
+use crate::exif::ExifExtract;
+use crate::import::enrichment::Embedded;
 use crate::import::steady::faults::{self, Op};
 
 // ── Fold precedence: one assertion per metadata-mapping rule ─────────────
+
+/// The record of a file as an import has it once it read the file, whose EXIF is `exif`.
+fn fold(
+    exif: &ExifExtract,
+    sidecar: Option<&TakeoutSidecar>,
+    albums: Vec<String>,
+) -> ExtractedMetadata {
+    let mut folded = super::fold(sidecar, albums);
+    Embedded::of(exif).precede(&mut folded);
+    folded
+}
 
 fn exif_floating(dt: &str) -> ExifExtract {
     ExifExtract {
@@ -589,13 +603,16 @@ fn fixture_import_is_resumable_and_skips_completed_work() {
     let summary1 = execute(&plan1, &mut ws, &config, |_| {}, &token).unwrap();
     assert!(summary1.imported_count() >= imported);
 
-    // Re-run over the same fixture: the deterministic planner now skips completed work — the
-    // adapter re-derives the same candidates and every primary hashes to an existing asset.
+    // Re-run over the same fixture: completed work is skipped — the adapter re-derives the same
+    // candidates and every primary hashes to an existing asset.
     let ex2 = adapter.extract(&[src.path().to_path_buf()]).unwrap();
     let plan2 = plan(&ex2.to_scan_result(), ws.db(), &config).unwrap();
-    assert_eq!(plan2.counts.to_import, 0, "re-run imports nothing new");
+    let decided = execute(&plan2, &mut ws, &config, |_| {}, &token)
+        .unwrap()
+        .decided;
+    assert_eq!(decided.to_import, 0, "re-run imports nothing new");
     assert_eq!(
-        plan2.counts.duplicates, imported,
+        decided.duplicates, imported,
         "all candidates skip as duplicates"
     );
 }
@@ -934,9 +951,11 @@ fn an_export_that_goes_away_stops_the_run_at_any_read() {
                     Err(other) => panic!("{name}, {op:?} after {passes}: {other:?}"),
                 }
             });
-            // A manifest is read once. Every other file is read, and compared with its copy.
+            // A manifest is read once, and only the start of a photo, to compare the parts. Every
+            // record is read, and compared with its copy.
+            let once = ["metadata.json", "a.jpg", "b(1).jpg"];
             let least = match op {
-                Op::Open if name.ends_with("metadata.json") => 1,
+                Op::Open if once.iter().any(|once| name.ends_with(once)) => 1,
                 Op::Open => 2,
                 _ => 0,
             };
@@ -1219,10 +1238,9 @@ fn a_source_named_twice_or_within_another_is_read_once() {
 fn a_part_there_twice_gives_each_photo_once() {
     use capsule_core::crypto::primitives::Argon2Params;
 
-    use crate::import::execute;
     use crate::import::executor_cancellation::CancellationToken;
-    use crate::import::planner::{ImportConfig, plan};
-    use crate::import::progress::ImportOutcome;
+    use crate::import::planner::{ImportConfig, PlanCounts, plan, plan_by_reading};
+    use crate::import::{SourceMetadataIndex, execute_with_source_metadata};
     use crate::lifecycle::Workspace;
 
     let [image, json] = theirs("me", "2021", "a.jpg");
@@ -1243,39 +1261,109 @@ fn a_part_there_twice_gives_each_photo_once() {
         let extracted = TakeoutAdapter::new()
             .extract(&[src.path().to_path_buf()])
             .unwrap();
-        let [entry] = extracted.entries.as_slice() else {
-            panic!("{:?}", extracted.entries);
-        };
-        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
-        assert_eq!(entry.candidate.members.len(), 2, "original and edited");
-        let kept = &entry.candidate.source_paths;
-        assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
-        for (path, note) in &extracted.notes {
-            assert!(
-                matches!(note, ScanNote::CopyOf(of) if kept.contains(of) && !kept.contains(path)),
-                "{note:?}"
-            );
+        let entries = extracted.entries.iter();
+        let kept = entries.clone().find(|e| e.candidate.members.len() == 2);
+        let kept = kept.expect("original and edited");
+        assert_eq!(kept.metadata.description.as_deref(), Some("me/2021/a.jpg"));
+        assert_eq!(
+            entries.count(),
+            3,
+            "and each copy, for the import to compare"
+        );
+        assert_eq!(extracted.notes, []);
+        let of = |path| kept.candidate.source_paths.contains(path);
+        assert_eq!(extracted.same_file.len(), 2);
+        for (copy, first) in &extracted.same_file {
+            assert!(of(first) && !of(copy), "{copy:?} is a copy of {first:?}");
         }
 
-        let lib = TempDir::new().unwrap();
-        let params = Argon2Params {
-            mem_kib: 64,
-            t_cost: 1,
-            p_cost: 1,
-        };
-        let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", params).unwrap();
-        let default = ws.default_album_id();
-        ws.create_album_with_id(default, "Imports").unwrap();
-        let config = ImportConfig::default();
-        let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
-        let cancel = CancellationToken::new();
-        let done = execute(&planned, &mut ws, &config, |_| {}, &cancel).unwrap();
-        assert_eq!(done.imported_count(), 2, "one asset for each file");
-        assert_eq!(done.duplicate_count(), 2);
-        let copies = done.outcomes.iter();
-        let copies = copies.filter(|(_, of)| matches!(of, ImportOutcome::CopySkipped { .. }));
-        assert_eq!(copies.count(), 2, "and the others are reported");
+        // `--force` imports copies, but not one file of the export twice.
+        for force_reimport_duplicates in [false, true] {
+            let lib = TempDir::new().unwrap();
+            let params = Argon2Params {
+                mem_kib: 64,
+                t_cost: 1,
+                p_cost: 1,
+            };
+            let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", params).unwrap();
+            let default = ws.default_album_id();
+            ws.create_album_with_id(default, "Imports").unwrap();
+            let config = ImportConfig {
+                force_reimport_duplicates,
+                ..ImportConfig::default()
+            };
+            let index = SourceMetadataIndex::from_extracted(&extracted);
+            let scan = extracted.to_scan_result();
+            let foretold = plan_by_reading(&scan, ws.db(), &config, &index).unwrap();
+            let planned = plan(&scan, ws.db(), &config).unwrap();
+            let cancel = CancellationToken::new();
+            let done =
+                execute_with_source_metadata(&planned, &mut ws, &config, &index, |_| {}, &cancel)
+                    .unwrap();
+            assert_eq!(done.imported_count(), 2, "one asset for each file");
+            assert_eq!(done.duplicate_count(), 2, "and the others are reported");
+            let counts = |c: &PlanCounts| (c.to_import, c.duplicates, c.errors, c.total_size);
+            assert_eq!(counts(&done.decided), counts(&foretold.counts));
+        }
     }
+}
+
+/// The adapter opens no photo, and the import reads each once, though copies share their records and
+/// an edited photo takes the time in the original.
+#[test]
+fn an_export_is_read_once() {
+    use capsule_core::crypto::primitives::Argon2Params;
+
+    use crate::import::executor_cancellation::CancellationToken;
+    use crate::import::planner::{ImportConfig, plan};
+    use crate::import::{SourceMetadataIndex, execute_with_source_metadata};
+    use crate::lifecycle::Workspace;
+
+    let src = TempDir::new().unwrap();
+    let photos = src.path().join("Takeout/Google Photos");
+    let [year, trip] = ["Photos from 2021", "Trip"].map(|folder| photos.join(folder));
+    let one = vec![5_u8; 200_000];
+    let other = vec![6_u8; 200_000];
+    let files = [
+        (year.join("a.jpg"), &one),
+        (trip.join("a.jpg"), &one),
+        (year.join("b.tiff"), &other),
+        (year.join("b-edited.tiff"), &other),
+    ];
+    for (path, bytes) in &files {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    fs::write(trip.join("metadata.json"), r#"{"title":"Trip"}"#).unwrap();
+    let extracted = TakeoutAdapter::new()
+        .extract(&[src.path().to_path_buf()])
+        .unwrap();
+    let read = || files.each_ref().map(|(path, _)| faults::bytes_read(path));
+    assert_eq!(read(), [0; 4]);
+
+    let lib = TempDir::new().unwrap();
+    let params = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", params).unwrap();
+    let default = ws.default_album_id();
+    ws.create_album_with_id(default, "Imports").unwrap();
+    let index = SourceMetadataIndex::from_extracted(&extracted);
+    let config = ImportConfig::default();
+    let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+    let cancel = CancellationToken::new();
+    let done =
+        execute_with_source_metadata(&planned, &mut ws, &config, &index, |_| {}, &cancel).unwrap();
+    assert_eq!((done.imported_count(), done.duplicate_count()), (2, 2));
+    assert_eq!(read(), [200_000; 4]);
+    let mut tagged = ws.asset_ids();
+    tagged.retain(|id| {
+        let tags = ws.asset(id).unwrap().sidecar.tags_user.value();
+        tags.iter().eq(["Trip"])
+    });
+    assert_eq!(tagged.len(), 1, "whichever copy was imported has the album");
 }
 
 /// A copy that was damaged on the way is not the photo, however late the first other byte is.
@@ -1301,8 +1389,21 @@ fn a_copy_that_differs_in_one_late_byte_stays_a_photo_of_its_own() {
     let extracted = TakeoutAdapter::new()
         .extract(&[tmp.path().to_path_buf()])
         .unwrap();
-    assert_eq!(extracted.entries.len(), 2, "one for each content");
-    assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
+    assert_eq!(extracted.same_file.len(), 3);
+    let index = crate::import::SourceMetadataIndex::from_extracted(&extracted);
+    let db = crate::db::DatabaseDriver::open_in_memory().unwrap();
+    for force_reimport_duplicates in [false, true] {
+        let config = crate::import::ImportConfig {
+            force_reimport_duplicates,
+            ..Default::default()
+        };
+        let scan = extracted.to_scan_result();
+        let counts = crate::import::plan_by_reading(&scan, &db, &config, &index)
+            .unwrap()
+            .counts;
+        let each = (counts.to_import, counts.duplicates);
+        assert_eq!(each, (2, 2), "one for each content");
+    }
 }
 
 /// A photo whose own record is missing takes none that only looks like it.

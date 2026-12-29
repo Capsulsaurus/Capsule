@@ -126,7 +126,7 @@ fn signed_workspace(dir: &Path) -> Workspace {
 
 /// The EXIF-bearing member: EXIF says 2021-06-01T12:00:00Z at 10°N 20°E, its JSON sidecar
 /// says 2001-09-09 at 40°N 70°W — and carries the three exporter-authoritative constructs.
-fn contested_jpeg() -> Vec<u8> {
+pub(crate) fn contested_jpeg() -> Vec<u8> {
     jpeg_with_exif(b"2021:06:01 12:00:00\0", Some((10, 20)))
 }
 
@@ -163,8 +163,7 @@ fn import_archive(src: &Path, ws: &mut Workspace) -> usize {
     let index = SourceMetadataIndex::from_extracted(&extracted);
     let config = ImportConfig::default();
     let action_plan = plan(&extracted.to_scan_result(), ws.db(), &config).expect("plan");
-    let to_import = action_plan.counts.to_import;
-    execute_with_source_metadata(
+    let summary = execute_with_source_metadata(
         &action_plan,
         ws,
         &config,
@@ -173,7 +172,7 @@ fn import_archive(src: &Path, ws: &mut Workspace) -> usize {
         &CancellationToken::new(),
     )
     .expect("execution");
-    to_import
+    summary.decided.to_import
 }
 
 fn asset_for(ws: &Workspace, bytes: &[u8]) -> Uuid {
@@ -393,6 +392,53 @@ fn an_edit_then_a_re_import_keeps_both_the_imported_and_the_user_values() {
         .expect("index")
         .expect("back in the rebuilt index");
     assert_eq!(rebuilt.capture_timestamp, 1_000_000_000);
+}
+
+/// Pipeline A1: the edited file of a stack has no EXIF, and is signed with the time and place in the
+/// original, not with those of the record. Both executors do so.
+#[test]
+fn an_edited_file_takes_the_time_and_place_in_its_original() {
+    use crate::import::streaming::tests::stream_plan;
+
+    let src = TempDir::new().expect("src");
+    let album = src.path().join("Takeout/Google Photos/Vacation");
+    let (original, edited) = (contested_jpeg(), b"edited, with no exif".to_vec());
+    write(&album.join("beach.jpg"), &original);
+    write(&album.join("beach.jpg.json"), CONTESTED_JSON);
+    write(&album.join("beach-edited.jpg"), &edited);
+    let extracted = TakeoutAdapter::new()
+        .extract(&[src.path().to_path_buf()])
+        .expect("extraction");
+    let index = SourceMetadataIndex::from_extracted(&extracted);
+
+    for streamed in [false, true] {
+        let lib = TempDir::new().expect("lib");
+        let mut ws = signed_workspace(lib.path());
+        if streamed {
+            let config = ImportConfig::default();
+            let planned = plan(&extracted.to_scan_result(), ws.db(), &config).expect("plan");
+            assert_eq!(planned.actions.len(), 1, "one stack");
+            stream_plan(&planned, &index, &mut ws, |_| {});
+        } else {
+            import_archive(src.path(), &mut ws);
+        }
+        assert_eq!(ws.asset_ids().len(), 2);
+        let sidecar = |bytes: &[u8]| {
+            ws.asset(&asset_for(&ws, bytes))
+                .expect("asset")
+                .sidecar
+                .clone()
+        };
+        let (original, edited) = (sidecar(&original), sidecar(&edited));
+        assert!(
+            original
+                .capture_timestamp
+                .starts_with("2021-06-01T12:00:00")
+        );
+        assert_eq!(edited.capture_timestamp, original.capture_timestamp);
+        let place = edited.gps.expect("a place");
+        assert_eq!((place.lat, place.lon), (10.0, 20.0));
+    }
 }
 
 /// Import `files` as a plain folder, and return the sidecar of the one photo it makes.

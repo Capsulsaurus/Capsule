@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
-use capsule_library::import::SourceGone;
+use capsule_library::import::{NotEnoughSpace, PlanCounts, SourceGone};
 use uuid::Uuid;
 
 use super::*;
@@ -27,6 +27,12 @@ fn imported(
 fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
     ImportExecutionSummary {
         outcomes,
+        decided: PlanCounts {
+            to_import: 5,
+            duplicates: 1,
+            errors: 0,
+            total_size: 1234,
+        },
         ..ImportExecutionSummary::default()
     }
 }
@@ -43,7 +49,7 @@ fn the_report_names_the_photos_without_a_preview_yet() {
     }
     let small = imported("/src/small.jpg", DerivativeStatus::Decoded, 0);
     let summary = ran(vec![(path, outcome), small]);
-    let report = ImportReport::new(2, 2, &PlanCounts::default(), &summary);
+    let report = ImportReport::new(2, 2, &summary);
     assert_eq!(report.previews_to_make, 1);
     let named: Vec<bool> = report.outcomes.iter().map(|o| o.preview_to_make).collect();
     assert_eq!(named, [true, false]);
@@ -63,7 +69,7 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
     }
     let plain = imported("/src/plain.jpg", DerivativeStatus::Decoded, 0);
     let outcomes = vec![(path, outcome), plain];
-    let report = ImportReport::new(2, 2, &counts(), &ran(outcomes));
+    let report = ImportReport::new(2, 2, &ran(outcomes));
 
     let json = serde_json::to_value(&report).expect("the report serializes");
     assert_eq!(json["text_not_taken"], 1);
@@ -88,7 +94,7 @@ fn a_packet_that_was_not_read_is_counted_apart() {
         *left_out = vec![LeftOut::Xmp];
     }
     let outcomes = vec![(path, outcome)];
-    let report = ImportReport::new(1, 1, &counts(), &ran(outcomes));
+    let report = ImportReport::new(1, 1, &ran(outcomes));
     assert_eq!((report.text_not_taken, report.xmp_not_read), (0, 1));
     assert_eq!(report.outcomes[0].not_taken, ["xmp"]);
     assert_eq!(
@@ -105,7 +111,7 @@ fn a_second_copy_is_a_duplicate_that_names_the_first() {
         of: PathBuf::from("/src/part1/a.jpg"),
     };
     let outcomes = vec![(PathBuf::from("/src/part2/a.jpg"), copy)];
-    let report = ImportReport::new(1, 2, &counts(), &ran(outcomes));
+    let report = ImportReport::new(1, 2, &ran(outcomes));
     assert_eq!((report.duplicates, report.errors), (1, 0));
     let json = serde_json::to_value(&report.outcomes[0]).expect("the line serializes");
     assert_eq!(json["path"], "/src/part2/a.jpg");
@@ -115,40 +121,28 @@ fn a_second_copy_is_a_duplicate_that_names_the_first() {
 }
 
 fn summary() -> ImportExecutionSummary {
-    ImportExecutionSummary {
-        outcomes: vec![
-            imported("/src/photo.jpg", DerivativeStatus::Decoded, 2),
-            imported("/src/iphone.heic", DerivativeStatus::DeferredNoCodec, 0),
-            imported("/src/clip.mp4", DerivativeStatus::DeferredNoCodec, 0),
-            imported("/src/broken.jpg", DerivativeStatus::DecodeFailed, 0),
-            imported("/src/scan.pdf", DerivativeStatus::NotAKnownStill, 0),
-            (
-                PathBuf::from("/src/again.jpg"),
-                ImportOutcome::DuplicateSkipped {
-                    existing_uuid: Uuid::from_u128(7).to_string(),
-                },
-            ),
-            (
-                PathBuf::from("/src/locked"),
-                ImportOutcome::PermissionDenied("permission denied".to_owned()),
-            ),
-        ],
-        ..ImportExecutionSummary::default()
-    }
-}
-
-fn counts() -> PlanCounts {
-    PlanCounts {
-        to_import: 5,
-        duplicates: 1,
-        errors: 0,
-        total_size: 1234,
-    }
+    ran(vec![
+        imported("/src/photo.jpg", DerivativeStatus::Decoded, 2),
+        imported("/src/iphone.heic", DerivativeStatus::DeferredNoCodec, 0),
+        imported("/src/clip.mp4", DerivativeStatus::DeferredNoCodec, 0),
+        imported("/src/broken.jpg", DerivativeStatus::DecodeFailed, 0),
+        imported("/src/scan.pdf", DerivativeStatus::NotAKnownStill, 0),
+        (
+            PathBuf::from("/src/again.jpg"),
+            ImportOutcome::DuplicateSkipped {
+                existing_uuid: Uuid::from_u128(7).to_string(),
+            },
+        ),
+        (
+            PathBuf::from("/src/locked"),
+            ImportOutcome::PermissionDenied("permission denied".to_owned()),
+        ),
+    ])
 }
 
 #[test]
 fn the_report_counts_every_reason_an_original_has_no_derivatives() {
-    let report = ImportReport::new(7, 7, &counts(), &summary());
+    let report = ImportReport::new(7, 7, &summary());
 
     assert_eq!(report.imported, 5);
     assert_eq!(report.duplicates, 1);
@@ -212,7 +206,7 @@ fn the_report_counts_every_reason_an_original_has_no_derivatives() {
 
 #[test]
 fn the_json_shape_names_each_status_in_snake_case() {
-    let report = ImportReport::new(7, 7, &counts(), &summary());
+    let report = ImportReport::new(7, 7, &summary());
     let json = serde_json::to_value(&report).expect("the report serializes");
 
     assert_eq!(json["derivatives_deferred"], 2);
@@ -227,7 +221,7 @@ fn the_json_shape_names_each_status_in_snake_case() {
 
 #[test]
 fn the_summary_line_names_deferred_and_failed_derivatives() {
-    let report = ImportReport::new(7, 7, &counts(), &summary());
+    let report = ImportReport::new(7, 7, &summary());
     assert_eq!(
         summary_line(&report),
         "Done: 5 imported, 1 duplicate(s), 1 error(s). 2 without previews until a build has \
@@ -237,7 +231,6 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     let clean = ImportReport::new(
         1,
         1,
-        &counts(),
         &ran(vec![imported(
             "/src/photo.jpg",
             DerivativeStatus::Decoded,
@@ -259,13 +252,19 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         outcomes: vec![imported("/mnt/photo.jpg", DerivativeStatus::Decoded, 0)],
         stopped: Some(stopped),
         not_reached: 4,
+        ..ImportExecutionSummary::default()
     };
     let gone = ImportStop::SourceGone(SourceGone(PathBuf::from("/mnt")));
+    let full = ImportStop::NoSpace(NotEnoughSpace {
+        needed: 3 << 20,
+        available: 1 << 20,
+    });
     for (stop, kind, said) in [
+        (full, "no_space", "needs 3 MiB and the library's volume has"),
         (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
         (gone, "source_gone", "/mnt is no longer there"),
     ] {
-        let report = ImportReport::new(5, 5, &counts(), &stopped(stop));
+        let report = ImportReport::new(5, 5, &stopped(stop));
         let json = serde_json::to_value(&report).expect("the report serializes");
         assert_eq!(json["stopped"]["kind"], kind);
         assert_eq!(json["not_reached"], 4);

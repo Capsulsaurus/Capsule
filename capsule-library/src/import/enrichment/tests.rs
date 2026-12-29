@@ -155,14 +155,12 @@ fn the_index_resolves_every_member_of_a_stacked_entry() {
         ..folded()
     };
     let extracted = ExtractedImport {
-        notes: Vec::new(),
-        staged_copies: false,
-        roots: Vec::new(),
         entries: vec![stacked_entry(
             "/x/edit.jpg",
             "/x/edit-edited.jpg",
             m.clone(),
         )],
+        ..ExtractedImport::default()
     };
     let index = SourceMetadataIndex::from_extracted(&extracted);
     assert_eq!(index.len(), 2);

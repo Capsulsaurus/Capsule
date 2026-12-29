@@ -42,7 +42,7 @@ flowchart TB
 
 C1. Enumeration is deterministic: by storage id, then object handle, then capture date.
 
-C2. Re-import is prevented by the planner's content hash. The adapter keeps no record of what it has seen.
+C2. Re-import is prevented by the import's content hash (:rule[design/import/pipeline#P2]). The adapter keeps no record of what it has seen.
 
 C3. Every object is hashed as it arrives, its staged bytes are read back and must hash to the same digest, and a byte count other than the camera declared fails the object. The staged file that matched is the one planned and signed, so corruption fails before signing.
 
