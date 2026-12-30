@@ -614,3 +614,134 @@ fn a_purge_that_was_begun_waits_for_the_folder() {
     let ws = reopen(&lib);
     assert!(ws.purge_record(&one).is_some() && !original.exists());
 }
+
+/// The index is lost while a month has the name of another. However often the library is opened, the
+/// photos in it are refused and reported, because no open writes down the folder they were found in.
+/// Once the folder is back, the index has every original again.
+#[test]
+fn a_lost_index_does_not_learn_the_folder_of_a_renamed_month() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, two], month) = library(&lib);
+    ws.write_cull(
+        &BTreeMap::from([(two, crate::lifecycle::CullFlag::Pick)]),
+        |_| {},
+    )
+    .unwrap();
+    let album = ws.asset(&one).unwrap().album_id;
+    let src = TempDir::new().unwrap();
+    let third = src.path().join("third.jpg");
+    fs::write(&third, bytes(3)).unwrap();
+    let corrected = ws.import_asset(album, &third).unwrap();
+    let date = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+    ws.correct_imported_capture_timestamp(&corrected, date)
+        .unwrap();
+    drop(ws);
+    let renamed = lib.path().join("media/1999/1999-12");
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    fs::rename(&month, &renamed).unwrap();
+    for entry in fs::read_dir(lib.path().join("index")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    let recorded = |ws: &Workspace| {
+        let mut ids: Vec<String> = ws
+            .db()
+            .assets_with_original()
+            .unwrap()
+            .into_iter()
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut reports = Vec::new();
+    for _ in 0..3 {
+        let mut ws = reopen(&lib);
+        assert_refused(&mut ws, &one, &[&renamed, &month]);
+        assert_refused(&mut ws, &two, &[&renamed, &month]);
+        assert_eq!(
+            ws.db().query_timeline(0, 9).unwrap().len(),
+            3,
+            "all are shown"
+        );
+        assert_eq!(recorded(&ws), Vec::<String>::new());
+        reports.push(ws.check(true).findings);
+    }
+    assert_eq!(reports[0].len(), 2);
+    assert!(
+        reports[0]
+            .iter()
+            .all(|found| found.path == month && !found.shares_folder)
+    );
+    assert_eq!(reports[0], reports[1]);
+    assert_eq!(reports[1], reports[2]);
+
+    fs::rename(&renamed, &month).unwrap();
+    let mut ws = reopen(&lib);
+    assert_eq!(ws.check(true).findings, []);
+    let mut all = [one, two, corrected].map(|id| id.to_string());
+    all.sort_unstable();
+    assert_eq!(recorded(&ws), all);
+    for id in [one, two, corrected] {
+        assert_eq!(ws.filed_in(&id), Some(month.clone()));
+        ws.tag_add(&id, "back").unwrap();
+    }
+}
+
+/// A photo that a restore filed by a corrected date, and whose date was then corrected back, looks like
+/// one that was moved when the index is lost. It is refused, and is well in the folder that is named.
+#[test]
+fn a_date_that_was_corrected_back_names_the_month_of_the_import() {
+    let (lib, other) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, [one, _], month) = library(&lib);
+    let imported = ws.asset(&one).unwrap().sidecar.capture_timestamp.clone();
+    let date = |text: &str| ResolvedCapture::outside(text.parse().unwrap());
+    ws.correct_imported_capture_timestamp(&one, date("2011-07-03T10:00:00Z"))
+        .unwrap();
+    let artifact = other.path().join("backup");
+    ws.export_backup_with_params(&artifact, b"passphrase", FAST_PARAMS)
+        .unwrap();
+    ws.db().remove_representations(&one.to_string()).unwrap();
+    drop(ws);
+    fs::remove_dir_all(lib.path().join("media")).unwrap();
+    let mut ws = reopen(&lib);
+    ws.import_backup(&artifact, b"passphrase").unwrap();
+    let restored = ws.dir_of(ws.asset(&one).unwrap());
+    assert_ne!(restored, month);
+    ws.correct_imported_capture_timestamp(&one, date(&imported))
+        .unwrap();
+    drop(ws);
+    // The index says that the restore filed it there.
+    let mut ws = reopen(&lib);
+    ws.tag_add(&one, "coast").unwrap();
+    let original = ws.original_path(&one).unwrap();
+    ws.db().remove_representations(&one.to_string()).unwrap();
+    drop(ws);
+    let mut ws = reopen(&lib);
+    assert_refused(&mut ws, &one, &[&restored, &month]);
+    drop(ws);
+    fs::create_dir_all(&month).unwrap();
+    for entry in fs::read_dir(&restored)
+        .unwrap()
+        .map(std::result::Result::unwrap)
+    {
+        let to = month.join(entry.file_name());
+        if entry.path().is_dir() {
+            fs::create_dir_all(&to).unwrap();
+            for inner in fs::read_dir(entry.path())
+                .unwrap()
+                .map(std::result::Result::unwrap)
+            {
+                fs::rename(inner.path(), to.join(inner.file_name())).unwrap();
+            }
+        } else {
+            fs::rename(entry.path(), to).unwrap();
+        }
+    }
+    assert!(!original.exists());
+    let mut ws = reopen(&lib);
+    ws.tag_add(&one, "sea").unwrap();
+    assert_eq!(ws.dir_of(ws.asset(&one).unwrap()), month);
+}

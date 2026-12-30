@@ -406,25 +406,33 @@ impl Workspace {
         gone
     }
 
+    /// Whether the files of `asset` are in their folder, and its date, the index or its import names
+    /// that folder. Otherwise it is displaced, or accepted only because all of its files are there.
+    pub(super) fn folder_is_told(&self, asset: &AssetState) -> bool {
+        self.is_in_place(&asset.asset_id) && self.names(&self.dir_of(asset), asset)
+    }
+
+    /// Whether the date of `asset`, the index or its import names the folder `dir`.
+    fn names(&self, dir: &Path, asset: &AssetState) -> bool {
+        month_folder_of(&self.root, &asset.sidecar).as_deref() == Some(dir)
+            || self.filed_in(&asset.asset_id).as_deref() == Some(dir)
+            || (asset.sidecar.copied_from.is_none()
+                && self.created_in(std::iter::once(dir), asset).as_deref() == Some(dir))
+    }
+
     /// The folder that what is known of `asset` names, `dir` before any other. `None` for an entry that
     /// only the photo it was made from can tell of.
     fn goes_to(&self, dir: &Path, asset: &AssetState) -> Option<PathBuf> {
-        let signed = month_folder_of(&self.root, &asset.sidecar);
-        let filed = self.filed_in(&asset.asset_id);
-        if [&signed, &filed]
-            .into_iter()
-            .any(|named| named.as_deref() == Some(dir))
-        {
+        if self.names(dir, asset) {
             return Some(dir.to_path_buf());
         }
+        let filed = self.filed_in(&asset.asset_id);
         if asset.sidecar.copied_from.is_some() {
             return filed;
         }
+        let signed = month_folder_of(&self.root, &asset.sidecar);
         let near = [Some(dir), signed.as_deref(), filed.as_deref()];
         let created = self.created_in(near.into_iter().flatten(), asset);
-        if created.as_deref() == Some(dir) {
-            return created;
-        }
         Some(filed.or(created).unwrap_or_else(|| dir.to_path_buf()))
     }
 
