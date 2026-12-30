@@ -930,10 +930,8 @@ fn a_source_that_holds_the_library_or_lies_in_it_is_refused() {
 fn elsewhere(from: &Path) -> Option<TempDir> {
     use std::os::unix::fs::MetadataExt as _;
     let dev = fs::metadata(from).unwrap().dev();
-    ["/dev/shm", "/var/tmp", "/tmp"].iter().find_map(|place| {
-        let there = fs::metadata(place).ok()?;
-        (there.dev() != dev).then(|| TempDir::new_in(place).ok())?
-    })
+    let there = fs::metadata("/dev/shm").ok()?;
+    (there.dev() != dev).then(|| TempDir::new_in("/dev/shm").ok())?
 }
 
 #[test]
