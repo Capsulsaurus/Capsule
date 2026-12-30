@@ -261,11 +261,13 @@ impl Workspace {
         self.link_original(&media, &entry)?;
         self.write_staged_asset(&entry, super::import::OriginalToWrite::Placed)?;
         self.persist_derivatives(&entry, &derivatives);
-        self.index_asset_with_original(
-            &entry,
-            usize::try_from(original.plaintext_size).unwrap_or(usize::MAX),
-            owner,
-        )?;
+        if self.folder_is_told(&entry) {
+            let bytes = usize::try_from(original.plaintext_size).unwrap_or(usize::MAX);
+            self.index_asset_with_original(&entry, bytes, owner)?;
+        } else {
+            tracing::debug!(entry = %entry_id, "index: no row for this original; nothing names the folder of its photo");
+            self.index_asset_row(&entry)?;
+        }
         self.assets.insert(entry_id, entry);
         tracing::info!(
             entry = %entry_id,

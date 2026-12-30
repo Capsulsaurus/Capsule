@@ -143,6 +143,6 @@ Fuzzing, mutation testing and the long soaks run nightly and gate nothing.
 - Nothing that CI runs loses power, moves a clock or damages a disk. The sandbox does ([](/development/sandbox/)), and
   needs KVM. `capsule-sandbox/tests/machines.rs::a_power_cut_during_a_relocating_import_loses_no_original` and
   `capsule-sandbox/tests/machines.rs::a_power_cut_during_a_copying_import_loses_no_original` cut the power of an import,
-  on ext4 only. [Performance](/development/performance/) has what a longer run by hand found. ZFS, disks that lie about
+  on ext4 only. [](/development/performance/) has what a longer run by hand found. ZFS, disks that lie about
   flushes and large libraries are open: [#2045](https://github.com/Capsulsaurus/Capsule/issues/2045).
 - What must pass before real data goes in: [#687](https://github.com/Capsulsaurus/Capsule/issues/687).
