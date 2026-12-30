@@ -2974,6 +2974,286 @@
     "origin": "machine",
     "source": "df0fe9e00d354b01"
   },
+  "app.import_folders.album.held": {
+    "message": "Album : {name}",
+    "origin": "machine",
+    "source": "be3b3d6a0480e1ab"
+  },
+  "app.import_folders.album.new": {
+    "message": "Nouvel album : {name}",
+    "origin": "machine",
+    "source": "ac08fff6613e8164"
+  },
+  "app.import_folders.albums.description": {
+    "message": "Les photos de chaque dossier situé directement dans un dossier choisi vont dans un album à son nom. Les autres vont dans votre album habituel.",
+    "origin": "machine",
+    "source": "72295d50850dbebc"
+  },
+  "app.import_folders.albums.title": {
+    "message": "Transformer les dossiers en albums",
+    "origin": "machine",
+    "source": "fd6c340a5b1daa4e"
+  },
+  "app.import_folders.by_album": {
+    "message": "Par album",
+    "origin": "machine",
+    "source": "5697c832603c36c2"
+  },
+  "app.import_folders.by_folder": {
+    "message": "Par dossier",
+    "origin": "machine",
+    "source": "0d6659258c3e9990"
+  },
+  "app.import_folders.by_type": {
+    "message": "Par type",
+    "origin": "machine",
+    "source": "26901eeda3b27dae"
+  },
+  "app.import_folders.changed": {
+    "message": "Il a changé pendant la lecture. Importez-le à nouveau quand plus rien n’y écrit.",
+    "origin": "machine",
+    "source": "6de93b9766e88243"
+  },
+  "app.import_folders.check.action": {
+    "message": "Vérifier d’abord",
+    "origin": "machine",
+    "source": "2fad034636766b18"
+  },
+  "app.import_folders.check.description": {
+    "message": "Une vérification montre ce qui serait importé et ne change rien. Elle lit chaque fichier, ce qui peut durer autant que leur copie.",
+    "origin": "machine",
+    "source": "b6d5cf9fc4759ba6"
+  },
+  "app.import_folders.check.result": {
+    "message": "À importer : {files}",
+    "origin": "machine",
+    "source": "f5fa55e83b40e5d4"
+  },
+  "app.import_folders.check.running": {
+    "message": "Vérification des fichiers…",
+    "origin": "machine",
+    "source": "2504021803bdc3b4"
+  },
+  "app.import_folders.check.stale": {
+    "message": "Vous avez modifié le choix après cette vérification. Vérifiez à nouveau pour voir ce qui serait importé.",
+    "origin": "machine",
+    "source": "4e30910d56e645c8"
+  },
+  "app.import_folders.check.stop": {
+    "message": "Arrêter la vérification",
+    "origin": "machine",
+    "source": "8e8e3b145b381188"
+  },
+  "app.import_folders.count.damaged": {
+    "message": "Importés, mais l’image est illisible : {count}",
+    "origin": "machine",
+    "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "Déjà dans la photothèque ou en double dans les dossiers : {count}",
+    "origin": "machine",
+    "source": "1e78f15a36f6f3d9"
+  },
+  "app.import_folders.count.excluded": {
+    "message": "Exclus à votre demande : {count}",
+    "origin": "machine",
+    "source": "6ddae29efc3c9a83"
+  },
+  "app.import_folders.count.failed": {
+    "message": "Impossibles à lire ou à importer : {count}",
+    "origin": "machine",
+    "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.imported": {
+    "message": "Importés : {count}",
+    "origin": "machine",
+    "source": "bc8da4f707489ba4"
+  },
+  "app.import_folders.count.links": {
+    "message": "Liens vers des dossiers, non suivis : {count}",
+    "origin": "machine",
+    "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "Dans un format que Capsule ne peut pas encore afficher : {count}",
+    "origin": "machine",
+    "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "Non atteints avant l’arrêt : {count}",
+    "origin": "machine",
+    "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.undated": {
+    "message": "Sans date, donc datés du moment de l’importation : {count}",
+    "origin": "machine",
+    "source": "395c8ff756d12728"
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "Fichiers de métadonnées sans leur photo : {count}",
+    "origin": "machine",
+    "source": "6530aa5b95927368"
+  },
+  "app.import_folders.description": {
+    "message": "Capsule copie vos photos dans la photothèque. Rien n’est modifié ni supprimé dans les dossiers choisis.",
+    "origin": "machine",
+    "source": "8f166184d3922a21"
+  },
+  "app.import_folders.exclude.action": {
+    "message": "Exclure",
+    "origin": "machine",
+    "source": "e60d6ae911d8a543"
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "Ce motif ne peut pas être utilisé : {detail}",
+    "origin": "machine",
+    "source": "7efd01445a69e80d"
+  },
+  "app.import_folders.exclude.field": {
+    "message": "Exclure, par exemple *.mov ou Thumbnails",
+    "origin": "machine",
+    "source": "70e70f758bbf603e"
+  },
+  "app.import_folders.exclude.name": {
+    "message": "Exclure {name}",
+    "origin": "machine",
+    "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.failed.folder": {
+    "message": "Un dossier ne peut pas devenir un album. Renommez-le ou excluez-le. {detail}",
+    "origin": "machine",
+    "source": "26dd936ba60edf29"
+  },
+  "app.import_folders.failed.other": {
+    "message": "Impossible d’importer les fichiers : {detail}",
+    "origin": "machine",
+    "source": "ced051bf8b187b49"
+  },
+  "app.import_folders.flag": {
+    "message": "Marque des nouvelles photos",
+    "origin": "machine",
+    "source": "63ad32c7faad9277"
+  },
+  "app.import_folders.folders.add": {
+    "message": "Ajouter des dossiers…",
+    "origin": "machine",
+    "source": "c130be3ef3f9e630"
+  },
+  "app.import_folders.folders.choose": {
+    "message": "Choisir les dossiers à importer",
+    "origin": "machine",
+    "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, one {Environ # jour restant} other {Environ # jours restants}}",
+    "origin": "machine",
+    "source": "e6cc0c4006818ec2"
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, one {Environ # heure restante} other {Environ # heures restantes}}",
+    "origin": "machine",
+    "source": "bc8aae3ddacd229c"
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, one {Environ # minute restante} other {Environ # minutes restantes}}",
+    "origin": "machine",
+    "source": "c15798b0ce506564"
+  },
+  "app.import_folders.loose": {
+    "message": "Fichiers hors dossier",
+    "origin": "machine",
+    "source": "7457bfb5d4e3bf8b"
+  },
+  "app.import_folders.more": {
+    "message": "Non affichés ici : {count}",
+    "origin": "machine",
+    "source": "67a24cde1d49f152"
+  },
+  "app.import_folders.no_extension": {
+    "message": "Sans extension",
+    "origin": "machine",
+    "source": "9923b3eb1fa12e6f"
+  },
+  "app.import_folders.not_imported": {
+    "message": "Non importés",
+    "origin": "machine",
+    "source": "dbec198778529401"
+  },
+  "app.import_folders.open": {
+    "message": "Importer…",
+    "origin": "machine",
+    "source": "ea94509e38cf6d64"
+  },
+  "app.import_folders.planning": {
+    "message": "Parcours des dossiers…",
+    "origin": "machine",
+    "source": "71f5d7641606e75a"
+  },
+  "app.import_folders.progress": {
+    "message": "{done} fichiers sur {total}",
+    "origin": "machine",
+    "source": "305d3a3d0c791bc8"
+  },
+  "app.import_folders.rate": {
+    "message": "{size} par seconde",
+    "origin": "machine",
+    "source": "2961e25de0a8ae7c"
+  },
+  "app.import_folders.remove": {
+    "message": "Retirer {name}",
+    "origin": "machine",
+    "source": "e6a3c4a1250a6ad3"
+  },
+  "app.import_folders.running.hint": {
+    "message": "Vous pouvez pendant ce temps continuer à parcourir et à marquer vos photos.",
+    "origin": "machine",
+    "source": "85d7ddea00ff8b35"
+  },
+  "app.import_folders.show_new": {
+    "message": "Afficher les nouvelles photos",
+    "origin": "machine",
+    "source": "02a6becf52d781af"
+  },
+  "app.import_folders.start": {
+    "message": "Importer",
+    "origin": "machine",
+    "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "Le disque de la photothèque est plein. Il faut {needed} et {available} sont libres. Libérez de l’espace, puis continuez.",
+    "origin": "machine",
+    "source": "164f70bd89b7f00b"
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "{path} n’est plus là : l’importation ne peut pas se poursuivre. Reconnectez-le, puis continuez.",
+    "origin": "machine",
+    "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopping": {
+    "message": "Arrêt après le fichier en cours…",
+    "origin": "machine",
+    "source": "44e1ae3e7bc68d17"
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, one {# fichier, {size}} other {# fichiers, {size}}}",
+    "origin": "machine",
+    "source": "b2898102b1b64dbb"
+  },
+  "app.import_folders.title": {
+    "message": "Importer des photos",
+    "origin": "machine",
+    "source": "d430e24a6cdf8153"
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "Plus rapide. Se fie à la taille et à la date du fichier sans le relire : un changement qui conserve les deux passe inaperçu.",
+    "origin": "machine",
+    "source": "a5203b3692da40f7"
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "Ignorer les fichiers déjà importés",
+    "origin": "machine",
+    "source": "a0f8fcd4d60a2b7a"
+  },
   "app.imports.empty.description": {
     "message": "Les photos importées dans Capsule apparaissent ici.",
     "origin": "machine",

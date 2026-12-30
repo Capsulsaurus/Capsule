@@ -588,6 +588,58 @@
     <string name="app_import_state_offline_description">Capsule 无法连接到您的服务器。扫描仍可进行，但规划导入需要恢复连接。</string>
     <string name="app_import_state_offline_title">无连接</string>
     <string name="app_import_state_retry">重试</string>
+    <string name="app_import_folders_album_held">相册：%s</string>
+    <string name="app_import_folders_album_new">新相册：%s</string>
+    <string name="app_import_folders_albums_description">所选文件夹中第一层的每个文件夹，其照片会放入同名相册。其他照片放入你常用的相册。</string>
+    <string name="app_import_folders_albums_title">将文件夹转为相册</string>
+    <string name="app_import_folders_by_album">按相册</string>
+    <string name="app_import_folders_by_folder">按文件夹</string>
+    <string name="app_import_folders_by_type">按类型</string>
+    <string name="app_import_folders_changed">读取时文件发生了更改。请在没有程序写入时重新导入。</string>
+    <string name="app_import_folders_check_action">先检查</string>
+    <string name="app_import_folders_check_description">检查会显示将导入的内容，不会更改任何内容。它会读取每个文件，可能与拷贝所需的时间一样长。</string>
+    <string name="app_import_folders_check_result">将导入：%s</string>
+    <string name="app_import_folders_check_running">正在检查文件…</string>
+    <string name="app_import_folders_check_stale">检查后你更改了选择。请重新检查以查看将导入的内容。</string>
+    <string name="app_import_folders_check_stop">停止检查</string>
+    <string name="app_import_folders_count_damaged">已导入，但无法读取图像：%s</string>
+    <string name="app_import_folders_count_duplicates">资料库中已有或文件夹中重复：%s</string>
+    <string name="app_import_folders_count_excluded">按你的要求排除：%s</string>
+    <string name="app_import_folders_count_failed">无法读取或导入：%s</string>
+    <string name="app_import_folders_count_imported">已导入：%s</string>
+    <string name="app_import_folders_count_links">指向文件夹的链接（未跟随）：%s</string>
+    <string name="app_import_folders_count_no_preview">Capsule 尚无法显示的格式：%s</string>
+    <string name="app_import_folders_count_not_reached">停止前未处理：%s</string>
+    <string name="app_import_folders_count_undated">没有日期，将使用导入时间：%s</string>
+    <string name="app_import_folders_count_unpaired">没有对应照片的元数据文件：%s</string>
+    <string name="app_import_folders_description">Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。</string>
+    <string name="app_import_folders_exclude_action">排除</string>
+    <string name="app_import_folders_exclude_bad">无法使用此匹配模式：%s</string>
+    <string name="app_import_folders_exclude_field">排除，例如 *.mov 或 Thumbnails</string>
+    <string name="app_import_folders_exclude_name">排除 %s</string>
+    <string name="app_import_folders_failed_folder">有一个文件夹无法转为相册。请重新命名或将其排除。%s</string>
+    <string name="app_import_folders_failed_other">无法导入文件：%s</string>
+    <string name="app_import_folders_flag">新照片的旗标</string>
+    <string name="app_import_folders_folders_add">添加文件夹…</string>
+    <string name="app_import_folders_folders_choose">选择要导入的文件夹</string>
+    <string name="app_import_folders_loose">不在文件夹中的文件</string>
+    <string name="app_import_folders_more">此处未显示：%s</string>
+    <string name="app_import_folders_no_extension">无扩展名</string>
+    <string name="app_import_folders_not_imported">未导入</string>
+    <string name="app_import_folders_open">导入…</string>
+    <string name="app_import_folders_planning">正在浏览文件夹…</string>
+    <string name="app_import_folders_progress">%1$s/%2$s 个文件</string>
+    <string name="app_import_folders_rate">每秒 %s</string>
+    <string name="app_import_folders_remove">移除 %s</string>
+    <string name="app_import_folders_running_hint">在此期间，你可以继续浏览照片并添加旗标。</string>
+    <string name="app_import_folders_show_new">显示新照片</string>
+    <string name="app_import_folders_start">导入</string>
+    <string name="app_import_folders_stopped_no_space">资料库所在磁盘已满。需要 %1$s，可用 %2$s。请腾出空间，然后继续。</string>
+    <string name="app_import_folders_stopped_source_gone">%s 已不存在，导入无法继续。请重新连接，然后继续。</string>
+    <string name="app_import_folders_stopping">将在当前文件后停止…</string>
+    <string name="app_import_folders_title">导入照片</string>
+    <string name="app_import_folders_unchanged_description">速度更快。根据文件大小和日期判断，不会重新读取，因此会漏掉两者都未改变的修改。</string>
+    <string name="app_import_folders_unchanged_title">跳过已导入的文件</string>
     <string name="app_imports_empty_description">导入 Capsule 的照片会显示在这里。</string>
     <string name="app_imports_empty_title">无导入</string>
     <string name="app_imports_title">导入</string>
@@ -2427,6 +2479,18 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">将 %d 张已排除的照片移到废纸篓？</item>
+    </plurals>
+    <plurals name="app_import_folders_left_days">
+        <item quantity="other">大约还剩 %d 天</item>
+    </plurals>
+    <plurals name="app_import_folders_left_hours">
+        <item quantity="other">大约还剩 %d 小时</item>
+    </plurals>
+    <plurals name="app_import_folders_left_minutes">
+        <item quantity="other">大约还剩 %d 分钟</item>
+    </plurals>
+    <plurals name="app_import_folders_tally">
+        <item quantity="other">%1$d 个文件，%2$s</item>
     </plurals>
     <plurals name="app_link_library_left_days">
         <item quantity="other">请在 %d 天内完成，否则服务器会删除该账户。</item>

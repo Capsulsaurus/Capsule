@@ -13,6 +13,7 @@
 //! file at most.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -21,9 +22,10 @@ use std::thread::{self, JoinHandle};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, Exclusions, ImportActionPlan, ImportConfig,
-    ImportExecutionSummary, ImportProgressEvent, Interlude, PlanCounts, SourceMetadataIndex,
-    execute_beside, plan, scan_paths_with_records,
+    CancellationToken, DefaultAlbumContext, Exclusions, FolderAlbumError, FolderAlbums,
+    ImportActionPlan, ImportConfig, ImportExecutionSummary, ImportProgressEvent, ImportRecords,
+    Interlude, NotEnoughSpace, PlanCounts, SourceGone, SourceMetadataIndex, execute_beside, plan,
+    scan_paths_with_records,
 };
 use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
 use thiserror::Error;
@@ -67,11 +69,53 @@ pub enum ImportRefused {
 pub struct Import {
     /// The files and folders to read.
     pub sources: Vec<PathBuf>,
+    /// What to leave out of them.
+    pub exclusions: Exclusions,
     /// The album to put them in, or `None` for the one the owner's settings give.
     pub album: Option<Uuid>,
-    /// How. Its `album` is filled in from the library. A move leaves the sources where they are:
-    /// releasing them is a step of its own, after the server has the files.
+    /// Whether each folder right below a source gives its files the album of its name.
+    pub folders_as_albums: bool,
+    /// Whether a file whose size and time are as an earlier run recorded them is taken to have the
+    /// bytes it had then, instead of being read again.
+    pub skip_unchanged: bool,
+    /// How. Its `album`, `folders` and `known` are filled in from the library. A move leaves the
+    /// sources where they are: releasing them is a step of its own, after the server has the files.
     pub config: ImportConfig,
+}
+
+/// Why an import ended without a summary. Nothing was imported, unless it is `Other`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ImportFailure {
+    /// A source went away while it was looked through.
+    #[error(transparent)]
+    SourceGone(SourceGone),
+    /// The files are sure not to fit.
+    #[error(transparent)]
+    NoSpace(NotEnoughSpace),
+    /// A folder has no one album.
+    #[error(transparent)]
+    Folder(Arc<FolderAlbumError>),
+    /// Anything else, in English.
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<Box<dyn std::error::Error + Send + Sync>> for ImportFailure {
+    fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
+        if let Some(gone) = error.downcast_ref::<SourceGone>() {
+            Self::SourceGone(gone.clone())
+        } else if let Some(space) = error.downcast_ref::<NotEnoughSpace>() {
+            Self::NoSpace(*space)
+        } else {
+            Self::Other(error.to_string())
+        }
+    }
+}
+
+impl From<FolderAlbumError> for ImportFailure {
+    fn from(error: FolderAlbumError) -> Self {
+        Self::Folder(Arc::new(error))
+    }
 }
 
 /// What a session has to tell. Sent from its thread, in the order things happened.
@@ -115,7 +159,7 @@ pub enum Event {
     /// The import is over, and another can start.
     ImportFinished {
         /// What became of each file, or why it stopped.
-        outcome: Result<ImportExecutionSummary, String>,
+        outcome: Result<ImportExecutionSummary, ImportFailure>,
         /// Whether it was cancelled. What it imported before stays.
         cancelled: bool,
     },
@@ -131,8 +175,8 @@ enum Job {
     Undo(Undo),
     Sweep(Sweep),
     Run(Task),
-    Import(Import, CancellationToken),
-    Planned(Box<Result<Planned, String>>, CancellationToken),
+    Import(Box<Import>, CancellationToken),
+    Planned(Box<Result<Planned, ImportFailure>>, CancellationToken),
     Close,
 }
 
@@ -276,7 +320,7 @@ impl Session {
             return Err(ImportRefused::Running);
         }
         let token = CancellationToken::new();
-        self.send(Job::Import(import, token.clone()))?;
+        self.send(Job::Import(Box::new(import), token.clone()))?;
         *running = Some(token.clone());
         Ok(token)
     }
@@ -352,7 +396,7 @@ impl Worker {
             let Some(job) = desk.next() else { break };
             match job {
                 Job::Import(import, token) => {
-                    if let Err(reason) = start_planning(&ws, import, &token, &planner) {
+                    if let Err(reason) = start_planning(&ws, *import, &token, &planner) {
                         finish_import(&running, emit, Err(reason), &token);
                     }
                 }
@@ -375,6 +419,26 @@ impl Worker {
     }
 }
 
+/// Look whether every one of `sources` is there, which can take a while on a network share. The scan
+/// takes one that is not for a file that cannot be read, and the import would be over with nothing
+/// imported and nothing to go on with.
+///
+/// # Errors
+///
+/// The first that is not.
+pub fn all_there(sources: &[PathBuf]) -> Result<(), SourceGone> {
+    for source in sources {
+        if let Err(error) = std::fs::metadata(source)
+            // It is there, whoever may read it.
+            && error.kind() != ErrorKind::PermissionDenied
+        {
+            tracing::error!(source = %source.display(), %error, "import: a source is not there");
+            return Err(SourceGone(source.clone()));
+        }
+    }
+    Ok(())
+}
+
 /// Read and plan the files on a thread of their own: it hashes every one of them, which takes hours
 /// for a large collection.
 fn start_planning(
@@ -382,27 +446,44 @@ fn start_planning(
     import: Import,
     token: &CancellationToken,
     planner: &Sender<Job>,
-) -> Result<(), String> {
+) -> Result<(), ImportFailure> {
     let Import {
         sources,
+        exclusions,
         album,
+        folders_as_albums,
+        skip_unchanged,
         mut config,
     } = import;
     config.album = ws.default_albums(&DefaultAlbumContext {
         explicit_pick: album,
         ..DefaultAlbumContext::default()
     });
-    let index = ws.index_reader().map_err(|error| error.to_string())?;
-    tracing::info!(sources = sources.len(), "session: import planning");
+    let albums = ws.albums();
+    let records = ImportRecords::of(ws.root());
+    let other = |error: &dyn std::error::Error| ImportFailure::Other(error.to_string());
+    let index = ws.index_reader().map_err(|error| other(&error))?;
+    tracing::info!(
+        sources = sources.len(),
+        folders_as_albums,
+        skip_unchanged,
+        "session: import planning"
+    );
     plan_apart(token, planner, move || {
-        let (scan, source) = scan_paths_with_records(&sources, &Exclusions::default())
-            .map_err(|error| error.to_string())?;
+        all_there(&sources).map_err(ImportFailure::SourceGone)?;
+        let (scan, source) = scan_paths_with_records(&sources, &exclusions)?;
         tracing::info!(
             candidates = scan.candidates.len(),
             covered_files = source.len(),
             "session: import scanned"
         );
-        let plan = plan(&scan, &index, &config).map_err(|error| error.to_string())?;
+        if folders_as_albums {
+            config.folders = Some(FolderAlbums::new(&scan, &sources, &albums)?);
+        }
+        if skip_unchanged {
+            config.known = records.known_sources().map_err(|error| other(&error))?;
+        }
+        let plan = plan(&scan, &index, &config)?;
         Ok(Planned {
             plan,
             source,
@@ -416,20 +497,22 @@ fn start_planning(
 fn plan_apart(
     token: &CancellationToken,
     planner: &Sender<Job>,
-    read: impl FnOnce() -> Result<Planned, String> + Send + 'static,
-) -> Result<(), String> {
+    read: impl FnOnce() -> Result<Planned, ImportFailure> + Send + 'static,
+) -> Result<(), ImportFailure> {
     let (planner, token) = (planner.clone(), token.clone());
     let work = move || {
         // Nothing `read` had is used after a crash.
         let planned = catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
             tracing::error!("session: the planning of an import crashed");
-            Err("the planning of the import crashed".to_owned())
+            let crashed = "the planning of the import crashed".to_owned();
+            Err(ImportFailure::Other(crashed))
         });
         // The session may be over.
         let _ = planner.send(Job::Planned(Box::new(planned), token));
     };
     let thread = thread::Builder::new().name("capsule-import-plan".to_owned());
-    thread.spawn(work).map_err(|error| error.to_string())?;
+    let started = thread.spawn(work);
+    started.map_err(|error| ImportFailure::Other(error.to_string()))?;
     Ok(())
 }
 
@@ -439,12 +522,12 @@ fn import(
     token: &CancellationToken,
     desk: &mut Desk,
     emit: &Emit,
-) -> Result<ImportExecutionSummary, String> {
+) -> Result<ImportExecutionSummary, ImportFailure> {
     if token.is_cancelled() {
         return Ok(ImportExecutionSummary::default());
     }
     emit(Event::ImportPlanned(planned.plan.counts.clone()));
-    execute_beside(
+    let summary = execute_beside(
         &planned.plan,
         ws,
         &planned.config,
@@ -452,14 +535,14 @@ fn import(
         |progress| emit(Event::ImportProgress(progress)),
         token,
         &mut Beside { desk, emit },
-    )
-    .map_err(|error| error.to_string())
+    )?;
+    Ok(summary)
 }
 
 fn finish_import(
     running: &Running,
     emit: &Emit,
-    outcome: Result<ImportExecutionSummary, String>,
+    outcome: Result<ImportExecutionSummary, ImportFailure>,
     token: &CancellationToken,
 ) {
     match &outcome {

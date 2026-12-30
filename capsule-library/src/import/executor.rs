@@ -213,10 +213,12 @@ pub(crate) fn execute_batched(
     let total = plan.actions.len() as u64;
     let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
     let total_files = files.sum::<usize>() as u64;
+    let total_bytes = plan.actions.iter().map(|(c, _)| size_in(plan, c)).sum();
 
     on_event(ImportProgressEvent::ImportStarted {
         total_candidates: total,
         total_files,
+        total_bytes,
     });
 
     let mut record = RunRecorder::start(workspace.root(), config.import_mode)
@@ -306,6 +308,7 @@ pub(crate) fn execute_batched(
 
                     on_event(ImportProgressEvent::CandidateCompleted {
                         index: i as u64,
+                        bytes: size_in(plan, candidate),
                         outcomes: outcomes.clone(),
                     });
                     summary.outcomes.extend(outcomes);
@@ -352,6 +355,14 @@ pub(crate) fn execute_batched(
         "import: execution complete"
     );
     Ok(summary)
+}
+
+/// The size of the files of `candidate`, as `plan` saw them.
+fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
+    let stats = candidate.source_paths.iter();
+    stats
+        .filter_map(|path| Some(plan.seen(path).stat?.len))
+        .sum()
 }
 
 /// The library's volume does not have room for the files an import would bring in: for all of them,

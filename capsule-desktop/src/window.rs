@@ -19,6 +19,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use zeroize::Zeroizing;
 
 use self::gallery::Gallery;
+use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
 use crate::strings::Strings;
@@ -32,10 +33,11 @@ const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
 
 mod gallery;
+mod import;
 mod link;
 
 mod imp {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
     use std::path::PathBuf;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -66,7 +68,11 @@ mod imp {
         pub(super) session: RefCell<Option<Arc<Session>>>,
         /// Shows its photos.
         pub(super) gallery: RefCell<Option<Rc<super::gallery::Gallery>>>,
-        /// Has the gallery hear the session, and ends with it.
+        /// Imports into it.
+        pub(super) importer: RefCell<Option<Rc<super::import::Importer>>>,
+        /// The window is closed once the file that is being imported is.
+        pub(super) is_closing: Cell<bool>,
+        /// Has the gallery and the importer hear the session, and ends with it.
         pub(super) listening: RefCell<Option<glib::JoinHandle<()>>>,
         /// Where the open library is.
         pub(super) path: RefCell<PathBuf>,
@@ -90,10 +96,27 @@ mod imp {
     }
 
     impl ObjectImpl for Window {}
-    impl WidgetImpl for Window {}
+    impl WidgetImpl for Window {
+        fn map(&self) {
+            // Asked for again before it was closed.
+            self.is_closing.set(false);
+            self.parent_map();
+        }
+    }
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
+            let importer = self.importer.borrow().clone();
+            if let Some(importer) = importer
+                && importer.is_writing()
+            {
+                // A file can be large and its disk slow, and nobody wants to look at that. Goes on when
+                // the import is over.
+                importer.end();
+                self.is_closing.set(true);
+                gtk::prelude::WidgetExt::set_visible(&*self.obj(), false);
+                return glib::Propagation::Stop;
+            }
             // Waits until what was asked of the library is on disk, for no server and no picture.
             drop(self.hold.take());
             drop(self.obj().let_gallery_go());
@@ -139,6 +162,9 @@ impl Window {
                 let gallery = window.imp().gallery.borrow().clone();
                 if let Some(gallery) = gallery {
                     gallery.left(page);
+                }
+                if let Some(importer) = &*window.imp().importer.borrow() {
+                    importer.left(page);
                 }
             }
         ));
@@ -402,7 +428,9 @@ impl Window {
                 window.close_library();
             }
         ));
+        let importer = Importer::new(self);
         let body = column();
+        body.append(&importer.side);
         let link = self.imp().link.get_or_init(column);
         // It is still on the page of the library that was open before.
         link.unparent();
@@ -410,7 +438,7 @@ impl Window {
         body.append(&close);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
-        let listening = listen(&gallery, opened.events);
+        let listening = listen(&gallery, &importer, opened.events);
         self.imp().listening.replace(Some(listening));
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
@@ -418,6 +446,7 @@ impl Window {
         self.imp().path.replace(opened.path);
         self.imp().session.replace(Some(session));
         self.imp().gallery.replace(Some(gallery));
+        self.imp().importer.replace(Some(importer));
         self.imp().form.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
@@ -425,9 +454,23 @@ impl Window {
         Ok(())
     }
 
-    /// Read no more pictures, so that the session is the library's only owner. The gallery is given to
+    /// Ask for the folders to import, `folders` among them.
+    ///
+    /// Nothing happens while no library is open.
+    pub fn import(&self, folders: impl IntoIterator<Item = PathBuf>) {
+        let importer = self.imp().importer.borrow().clone();
+        if let Some(importer) = importer {
+            importer.add(folders);
+            importer.show();
+        }
+    }
+
+    /// Read no more pictures and import no more files, so that the session is the library's only owner. The gallery is given to
     /// who wants to hear the session out.
     fn let_gallery_go(&self) -> Option<Rc<Gallery>> {
+        if let Some(importer) = self.imp().importer.take() {
+            importer.end();
+        }
         let gallery = self.imp().gallery.take();
         if let Some(gallery) = &gallery {
             gallery.let_go();
@@ -463,12 +506,32 @@ impl Window {
     }
 }
 
-/// Pass on to `gallery` what the library's session has to tell, until the session is over.
-fn listen(gallery: &Rc<Gallery>, mut events: UnboundedReceiver<Event>) -> glib::JoinHandle<()> {
-    let gallery = Rc::downgrade(gallery);
+/// Pass on to `gallery` and `importer` what the library's session has to tell, until the session is
+/// over.
+fn listen(
+    gallery: &Rc<Gallery>,
+    importer: &Rc<Importer>,
+    mut events: UnboundedReceiver<Event>,
+) -> glib::JoinHandle<()> {
+    let (gallery, importer) = (Rc::downgrade(gallery), Rc::downgrade(importer));
     glib::spawn_future_local(async move {
         while let Some(event) = events.recv().await {
-            if let Some(gallery) = gallery.upgrade() {
+            if matches!(event, Event::Ended) {
+                // Both, and the importer last, because it closes a window that waits for it.
+                if let Some(gallery) = gallery.upgrade() {
+                    gallery.hear(Event::Ended);
+                }
+                if let Some(importer) = importer.upgrade() {
+                    importer.hear(Event::Ended);
+                }
+            } else if matches!(
+                event,
+                Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. }
+            ) {
+                if let Some(importer) = importer.upgrade() {
+                    importer.hear(event);
+                }
+            } else if let Some(gallery) = gallery.upgrade() {
                 gallery.hear(event);
             }
         }
