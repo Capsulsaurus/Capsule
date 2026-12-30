@@ -50,7 +50,7 @@ use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
-use crate::import::json_text::as_utf8;
+use crate::import::json_text::{as_utf8, from_object};
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
 use crate::import::steady::{is_unread, waits_on};
@@ -197,7 +197,7 @@ impl ManifestDate {
 /// The title of the album whose manifest holds `bytes`, whatever its name is. `None` for one that a newer
 /// export wrote with a title alone, which only its name tells.
 pub(super) fn title_of_whole_manifest(bytes: &[u8]) -> Option<String> {
-    let manifest: WholeManifest = serde_json::from_slice(bytes).ok()?;
+    let manifest: WholeManifest = from_object(bytes).ok()?;
     manifest.date.is_exporters().then_some(manifest.title)
 }
 
@@ -872,9 +872,9 @@ impl ExportWalk {
             self.noted.push((path, note));
             return Ok(());
         }
-        let manifest = read.map_err(|e| e.to_string()).and_then(|b| {
-            serde_json::from_slice::<AlbumMetadata>(&as_utf8(b)).map_err(|e| e.to_string())
-        });
+        let manifest = read
+            .map_err(|e| e.to_string())
+            .and_then(|b| from_object::<AlbumMetadata>(&as_utf8(b)).map_err(|e| e.to_string()));
         let title = manifest
             .unwrap_or_else(|reason| {
                 // The album gets the name of its folder, which can be cut short.
@@ -930,7 +930,7 @@ impl ExportWalk {
         }
         let (sidecar, unreadable) = match read
             .map_err(|e| e.to_string())
-            .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
+            .and_then(|b| from_object::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
         {
             Ok(sidecar) => (sidecar, None),
             Err(reason) => (TakeoutSidecar::default(), Some(reason)),

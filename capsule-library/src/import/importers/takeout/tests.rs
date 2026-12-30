@@ -403,6 +403,24 @@ fn split_archive_reunites_media_and_sidecar() {
     assert_eq!(m.albums, vec!["Trip".to_string()]);
 }
 
+/// An array is not read as a record by the order of its elements.
+#[test]
+fn an_array_beside_a_photo_gives_it_no_title_and_no_album() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("Takeout/Google Photos/Trip");
+    write(&folder.join("a.jpg"), b"a photo");
+    write(&folder.join("a.jpg.json"), br#"["wrong.jpg","wrong"]"#);
+    write(&folder.join("metadata.json"), br#"["Wrong"]"#);
+    let extracted = TakeoutAdapter::new()
+        .extract(&[dir.path().to_path_buf()])
+        .unwrap();
+    let read = meta(&extracted, dir.path(), "a.jpg");
+    assert_eq!((&read.original_filename, &read.description), (&None, &None));
+    // The name of the folder, as for any manifest that does not read.
+    assert_eq!(read.albums, ["Trip"]);
+    assert_eq!(extracted.notes.len(), 2);
+}
+
 /// An album whose only sign is `Metadaten.json`. One with a title alone is not told from other JSON.
 #[test]
 fn an_albums_manifest_is_read_under_a_translated_name() {

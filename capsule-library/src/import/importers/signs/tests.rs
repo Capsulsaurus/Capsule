@@ -101,7 +101,12 @@ fn a_record_is_known_by_its_new_name_however_it_is_cut_short_and_whatever_it_hol
         "a.jpg.su.json",
         "a.jpg.s.json",
     ] {
-        assert_eq!(found(&[(name, "{ damaged")]), one("", 1), "{name}");
+        let cut_off = r#"{"title":"a.jp"#;
+        assert_eq!(found(&[(name, cut_off)]), one("", 1), "{name}");
+    }
+    // Whole, and of another program.
+    for held in ["[1,2,3]", "{ // a comment\n}", "text"] {
+        assert_eq!(found(&[("app.config.s.json", held)]), [], "{held}");
     }
     // A name that others use as well tells nothing, and what it holds decides.
     for name in [
@@ -157,6 +162,24 @@ fn json_of_other_programs_and_folders_with_the_exporters_names_are_no_sign() {
         ("takeout-menu.zip", "zip"),
     ];
     assert_eq!(found(&files), []);
+}
+
+/// Serde fills a struct from an array too: the first element would be the time of a photo.
+#[test]
+fn an_array_is_no_record_and_no_album() {
+    let exiftool = r#"[{"SourceFile":"a.jpg","DateTimeOriginal":"2019:03:04 05:06:07"}]"#;
+    let list = format!("[{PHOTO}]");
+    let long = format!("[{PHOTO}{}]", " ".repeat(70_000));
+    for held in [exiftool, "[1]", "\u{feff} [1]", &list, &long] {
+        for name in ["Trip/a.jpg.json", "Trip/all.json", "Trip/a.jpg.s.json"] {
+            let files = [(name, held), ("Trip/a.jpg", "photo")];
+            assert_eq!(found(&files), [], "{name}: {}", &held[..5]);
+        }
+    }
+    let album = r#"["Trip","public",{"timestamp":"1"}]"#;
+    for name in ["Trip/metadata.json", "Trip/Metadaten.json"] {
+        assert_eq!(found(&[(name, album), ("Trip/a.jpg", "photo")]), []);
+    }
 }
 
 #[test]

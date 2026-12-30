@@ -32,7 +32,7 @@ use super::takeout::{
 };
 use crate::import::archive::SourceFile;
 use crate::import::exclude::{literally, pattern_of_folder};
-use crate::import::json_text::{as_utf8, has_key};
+use crate::import::json_text::{as_utf8, from_object, has_key, is_no_object};
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::steady::is_unread;
 
@@ -674,10 +674,13 @@ fn look_at(path: &Path) -> io::Result<Json> {
     if name == NameOf::Record {
         return Ok(Json::Record);
     }
-    let what = SourceFile::open(path).and_then(|file| {
+    let what = SourceFile::open(path).and_then(|mut file| {
         if file.len()? > MAX_RECORD_BYTES {
-            let is_record =
-                !is_album_manifest(path) && has_key(file.take(MAX_SEARCHED_BYTES), TAKEN)?;
+            let mut start = Vec::new();
+            file.by_ref().take(1024).read_to_end(&mut start)?;
+            let is_record = !is_album_manifest(path)
+                && !is_no_object(&start)
+                && has_key(start.chain(file).take(MAX_SEARCHED_BYTES), TAKEN)?;
             return Ok(if is_record { Json::Record } else { Json::Other });
         }
         let mut bytes = Vec::new();
@@ -694,8 +697,11 @@ fn look_at(path: &Path) -> io::Result<Json> {
 
 /// What a JSON file is that holds `bytes`.
 fn what_is(path: &Path, name: NameOf, bytes: &[u8]) -> Json {
+    if is_no_object(bytes) {
+        return Json::Other;
+    }
     if is_album_manifest(path) {
-        let Ok(album) = serde_json::from_slice::<Album>(bytes) else {
+        let Ok(album) = from_object::<Album>(bytes) else {
             return Json::Other;
         };
         return if album.date.is_some_and(|date| date.is_exporters()) {
@@ -710,10 +716,13 @@ fn what_is(path: &Path, name: NameOf, bytes: &[u8]) -> Json {
     if can_be_translated_manifest(path) && title_of_whole_manifest(bytes).is_some() {
         return Json::Album;
     }
-    let is_record = match serde_json::from_slice::<Record>(bytes) {
+    let is_record = match from_object::<Record>(bytes) {
         Ok(record) => record.taken.is_some(),
-        // Damaged. What is left of it still tells, or a name that is cut short as an exporter does.
-        Err(_) => name == NameOf::CutShort || has_key(bytes, TAKEN).unwrap_or(false),
+        // What there is of it still tells. Of one that ends too early, so does a name that is cut short as
+        // an exporter does. Other programs have such names too, for text that is whole.
+        Err(error) => {
+            (name == NameOf::CutShort && error.is_eof()) || has_key(bytes, TAKEN).unwrap_or(false)
+        }
     };
     if is_record { Json::Record } else { Json::Other }
 }
