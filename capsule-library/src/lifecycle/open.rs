@@ -1363,7 +1363,7 @@ impl Workspace {
     }
 
     /// Write the row of every original that is here and has none, of the assets in `indexed`. One whose
-    /// folder nothing names gets none ([`folder_is_told`](Self::folder_is_told)), and has it at the next
+    /// folder nothing names gets none ([`with_told_folder`](Self::with_told_folder)), and has it at the next
     /// open once its files are back.
     fn reconcile_originals(&self, indexed: &std::collections::HashSet<String>) {
         let recorded = match self.library.db.assets_with_original() {
@@ -1373,21 +1373,20 @@ impl Workspace {
                 return;
             }
         };
-        let mut written = 0usize;
-        for asset in self.assets.values() {
+        let mut without: Vec<&AssetState> = self.assets.values().collect();
+        without.retain(|asset| {
             let id = asset.asset_id.to_string();
-            if recorded.contains(&id)
-                || !indexed.contains(&id)
-                || !self.has_original(&asset.asset_id)
-            {
-                continue;
-            }
+            !recorded.contains(&id) && indexed.contains(&id) && self.has_original(&asset.asset_id)
+        });
+        let found = without.len();
+        let mut written = 0usize;
+        for asset in self.with_told_folder(without) {
             let bytes = asset
                 .chain
                 .records()
                 .last()
                 .map_or(0, |head| head.manifest.core.plaintext_size);
-            match self.index_original_representation(
+            match self.write_original_row(
                 asset,
                 usize::try_from(bytes).unwrap_or(usize::MAX),
                 super::import::OriginalOwner::Device,
@@ -1400,7 +1399,11 @@ impl Workspace {
                 ),
             }
         }
-        tracing::debug!(written, "reconcile: looked at the originals without a row");
+        tracing::debug!(
+            found,
+            written,
+            "reconcile: looked at the originals without a row"
+        );
     }
 
     pub(super) fn restore_one_asset(

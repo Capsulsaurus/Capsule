@@ -224,6 +224,59 @@ fn an_entry_made_from_a_corrected_photo_is_in_its_place() {
     }
 }
 
+/// Delete the index of a library that is closed.
+fn lose_index(lib: &TempDir) {
+    for entry in fs::read_dir(lib.path().join("index")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+/// An index that was lost has the original of an entry again, by the folder of the photo it was made
+/// from, so its loss is reported although the server has it. An entry made from that entry is no other.
+/// In a renamed month nothing tells the folder of the photo, and so none of theirs.
+#[test]
+fn a_lost_index_learns_the_folder_of_an_entry_from_its_photo() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, _], month) = library(&lib);
+    let corrected = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+    ws.correct_imported_capture_timestamp(&one, corrected)
+        .unwrap();
+    let [other, third] = ["Other", "Third"].map(|name| ws.create_album(name).unwrap());
+    let entry = ws.add_to_album(&one, other).unwrap().asset_id;
+    let again = ws.add_to_album(&entry, third).unwrap().asset_id;
+    crate::lifecycle::reseal::tests::record_receipt(&ws, entry);
+    drop(ws);
+
+    let renamed = lib.path().join("media/1999/1999-12");
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    fs::rename(&month, &renamed).unwrap();
+    lose_index(&lib);
+    for _ in 0..2 {
+        let ws = reopen(&lib);
+        for id in [entry, again] {
+            assert_eq!(ws.filed_in(&id), None);
+        }
+    }
+
+    fs::rename(&renamed, &month).unwrap();
+    let ws = reopen(&lib);
+    for id in [one, entry, again] {
+        assert_eq!(ws.filed_in(&id), Some(month.clone()));
+    }
+    assert_eq!(ws.check(true).findings, []);
+    fs::remove_file(ws.original_path(&entry).unwrap()).unwrap();
+    drop(ws);
+    let found = reopen(&lib).check(false).findings;
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].asset_id, found[0].damage),
+        (entry, Damage::OriginalMissing)
+    );
+}
+
 /// A photo restored after its date was corrected is filed by the later date, and one more correction
 /// leaves it there, also when the index is lost.
 #[test]
@@ -639,12 +692,7 @@ fn a_lost_index_does_not_learn_the_folder_of_a_renamed_month() {
     let renamed = lib.path().join("media/1999/1999-12");
     fs::create_dir_all(renamed.parent().unwrap()).unwrap();
     fs::rename(&month, &renamed).unwrap();
-    for entry in fs::read_dir(lib.path().join("index")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_file() {
-            fs::remove_file(path).unwrap();
-        }
-    }
+    lose_index(&lib);
 
     let recorded = |ws: &Workspace| {
         let mut ids: Vec<String> = ws

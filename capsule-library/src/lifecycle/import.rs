@@ -1415,6 +1415,17 @@ impl Workspace {
             tracing::debug!(asset_id = %asset.asset_id, "index: no row for this original; nothing names the folder it is in");
             return Ok(());
         }
+        self.write_original_row(asset, bytes, owner)
+    }
+
+    /// The write of [`index_original_representation`](Self::index_original_representation), for an asset
+    /// whose folder is known to be told.
+    pub(super) fn write_original_row(
+        &self,
+        asset: &AssetState,
+        bytes: usize,
+        owner: OriginalOwner,
+    ) -> Result<()> {
         self.library
             .db
             .upsert_representation(&self.original_representation_row(asset, bytes, owner))
