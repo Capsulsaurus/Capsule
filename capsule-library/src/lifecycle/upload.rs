@@ -29,6 +29,7 @@ use capsule_core::derivative_format::{
 };
 use uuid::Uuid;
 
+use super::derivatives::local_tiers;
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
@@ -662,6 +663,8 @@ impl Workspace {
         } = set;
         // Last: from here on the derivatives count as sent.
         self.record_upload_guard(&asset.asset_id, &original)?;
+        let tiers = derivatives.iter().map(|derivative| derivative.role);
+        self.note_carried(asset.asset_id, tiers);
         tracing::debug!(
             album_id = %asset.album_id,
             amk_version = epoch,
@@ -842,7 +845,31 @@ impl Workspace {
     /// the bundles it built.
     pub fn note_sent(&self, asset_ids: impl IntoIterator<Item = Uuid>) {
         let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        sent.extend(asset_ids);
+        for asset_id in asset_ids {
+            sent.entry(asset_id).or_default();
+        }
+    }
+
+    /// [`note_sent`](Self::note_sent), where the server's feed was read: it lists derivative
+    /// manifests of these `tiers` of `asset_id`, and of no other.
+    pub fn note_listed(&self, asset_id: Uuid, tiers: impl IntoIterator<Item = DerivativeRole>) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        sent.insert(asset_id, Some(tiers.into_iter().collect()));
+    }
+
+    /// A bundle carries these `tiers` of `asset_id`, so what the feed listed before is out of date.
+    fn note_carried(&self, asset_id: Uuid, tiers: impl IntoIterator<Item = DerivativeRole>) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Some(listed)) = sent.get_mut(&asset_id) {
+            listed.extend(tiers);
+        }
+    }
+
+    /// Whether the feed was read and lists `asset_id` without a manifest of `tier`.
+    pub(super) fn is_listed_without(&self, asset_id: &Uuid, tier: DerivativeRole) -> bool {
+        let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let listed = sent.get(asset_id).and_then(Option::as_ref);
+        listed.is_some_and(|tiers| !tiers.contains(&tier))
     }
 
     /// Whether a server is known to have `asset`, or another device was given it: by a receipt on
@@ -850,7 +877,7 @@ impl Workspace {
     pub(super) fn is_known_sent(&self, asset: &AssetState) -> bool {
         let noted = |id| {
             let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-            sent.contains(id)
+            sent.contains_key(id)
         };
         noted(&asset.asset_id)
             || load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
@@ -978,8 +1005,17 @@ impl Workspace {
             blobs: Vec::with_capacity(manifests.len()),
             manifests: Vec::with_capacity(manifests.len()),
         };
+        let local = local_tiers(&manifests);
         for manifest in manifests {
             let role_name = derivative_role_name(manifest.core.role);
+            if local.contains(&manifest.core.role) {
+                tracing::info!(
+                    asset_id = %asset.asset_id,
+                    role = role_name,
+                    "upload bundle: this tier was made again after its record was lost; it stays here"
+                );
+                continue;
+            }
 
             // The marker stays here. A receiver reads from the sidecar's dimensions that the
             // original is this tier. `debug!`, because an expected absence logged as a warning

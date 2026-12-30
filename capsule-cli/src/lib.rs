@@ -104,6 +104,7 @@ mod reports;
 mod reset;
 pub mod restore;
 pub mod search;
+mod sent;
 mod server_keys;
 mod server_wait;
 pub mod session;
@@ -661,7 +662,11 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                previews::note_sent(&ws).await;
+                let sent = sent::known(ws.device_id()).await;
+                ws.note_sent(sent.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "previews: every photo counts as sent");
+                    ws.asset_ids()
+                }));
                 previews::make(&ws, &library, json)?;
             }
             LibraryCommands::Quarantine {
@@ -4097,7 +4102,7 @@ async fn push_workspace(
     // An asset handed to another device and still inside its deadline is that device's to
     // upload; a re-queued one is pushed from here.
     let delegated = peer::delegated_for_push(workspace.device_id());
-    peer::note_handed_off_for_push(workspace);
+    workspace.note_sent(sent::known_for_push(workspace.device_id()).await);
     let run = || remote::PushRun {
         assets: only.clone(),
         delegated: delegated.clone(),

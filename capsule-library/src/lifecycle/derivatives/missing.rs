@@ -26,7 +26,9 @@ use super::super::{
     AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
 use super::ahead::{Allowance, Limits, ahead};
-use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_manifests};
+use super::{
+    ExistingDerivatives, Sealing, StillSource, decode_still, local_tiers, stored_manifests,
+};
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
 use crate::library::media_name::Record;
@@ -299,6 +301,9 @@ impl Workspace {
         if !manifests.is_empty() && !has(DerivativeRole::Thumbnail) {
             return;
         }
+        if self.send_local_tiers(asset, &manifests) {
+            return;
+        }
         // An earlier bundle may have carried a record that is gone now.
         if self.is_known_sent(asset) || (manifests.is_empty() && self.may_be_sent(asset)) {
             return;
@@ -315,6 +320,29 @@ impl Workspace {
         if lacks.wanted.is_empty() {
             return;
         }
+        self.make_before_upload(asset, manifests, lacks);
+    }
+
+    /// Begin a chain that can be sent for each tier that was kept local and that the feed turned out
+    /// not to list. Returns whether there was one.
+    fn send_local_tiers(&self, asset: &AssetState, manifests: &[DerivativeManifest]) -> bool {
+        let mut anew = local_tiers(manifests);
+        anew.retain(|tier| self.is_listed_without(&asset.asset_id, *tier));
+        if anew.is_empty() || !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
+            return false;
+        }
+        let mut wanted = missing_from(&[]);
+        wanted.retain(|(tier, _)| anew.contains(&tier.role()));
+        self.make_before_upload(asset, manifests.to_vec(), Lacks { wanted, anew });
+        true
+    }
+
+    fn make_before_upload(
+        &self,
+        asset: &AssetState,
+        manifests: Vec<DerivativeManifest>,
+        lacks: Lacks,
+    ) {
         let job = self.job(asset, lacks);
         let kept = match job.work(&()) {
             Made::Encoded(encoded) => self
@@ -422,6 +450,24 @@ impl Workspace {
         }
     }
 
+    /// The tiers whose first chain a server or another device may have though the record, which is
+    /// `manifests`, does not know it, because an earlier record was lost ([`local_tiers`]).
+    fn lost_tiers(
+        &self,
+        asset: &AssetState,
+        manifests: &[DerivativeManifest],
+    ) -> Vec<DerivativeRole> {
+        // A record that was not lost names all that was sent: it was flushed before.
+        let is_lost = manifests.is_empty() || !local_tiers(manifests).is_empty();
+        if !is_lost || !self.may_be_sent(asset) {
+            return Vec::new();
+        }
+        let tiers = DerivativeTier::GENERATED.iter().map(|tier| tier.role());
+        tiers
+            .filter(|tier| !self.is_listed_without(&asset.asset_id, *tier))
+            .collect()
+    }
+
     /// The tiers of `anew` that lose a sound picture if they are replaced, because the encoder made
     /// none in that format this time (`refused`).
     fn tiers_that_stay(
@@ -486,8 +532,16 @@ impl Workspace {
         let dir = self.derivatives_dir(asset);
         // No key of a manifest that goes is drawn again either.
         let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
+        let lost = self.lost_tiers(asset, &manifests);
         manifests.retain(|manifest| !goes(manifest.core.role));
-        let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&manifests);
+        let ExistingDerivatives { mut heads, .. } = ExistingDerivatives::of(&manifests);
+        let create = asset.chain.records().first();
+        let create = create
+            .expect("a provenance chain is never empty")
+            .record_hash();
+        for tier in lost {
+            heads.entry(tier).or_insert(create);
+        }
         let existing = ExistingDerivatives { heads, sealed };
         let made = self
             .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?

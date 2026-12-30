@@ -505,6 +505,26 @@ fn stored_manifests(
     }
 }
 
+/// The tiers of `manifests` that never leave this library.
+///
+/// A photo may have been sent before its record of derivatives was lost. What is made then is no
+/// start of a chain, because receivers may hold that already and refuse a second. So its first
+/// manifest names a manifest before it, as every later one does, and as that one is not known, it
+/// names the photo's own `create`. No receiver could follow the link.
+pub(super) fn local_tiers(manifests: &[DerivativeManifest]) -> Vec<DerivativeRole> {
+    let mut met: Vec<DerivativeRole> = Vec::new();
+    let mut local = Vec::new();
+    for DerivativeManifest { core, .. } in manifests {
+        if !met.contains(&core.role) {
+            met.push(core.role);
+            if core.prior_provenance_hash.is_some() {
+                local.push(core.role);
+            }
+        }
+    }
+    local
+}
+
 impl ExistingDerivatives {
     fn of(manifests: &[DerivativeManifest]) -> Self {
         // Generation order is the chain order, so the last manifest of a role is that role's head.

@@ -91,7 +91,7 @@ use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::provenance::{ProvenanceChain, trashed_by};
+use capsule_core::crypto::provenance::{DerivativeRole, ProvenanceChain, trashed_by};
 use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
@@ -906,11 +906,12 @@ pub struct Workspace {
     stranded: Vec<StrandedOriginal>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
-    /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)).
+    /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
+    /// with the tiers the feed lists of each, where that is known.
     ///
     /// **Session-scoped**: whoever opens the workspace reads them again from the feed and the
     /// hand-off ledger. The library's own receipts and upload guards say the same of most.
-    sent: Mutex<HashSet<Uuid>>,
+    sent: Mutex<HashMap<Uuid, Option<HashSet<DerivativeRole>>>>,
 }
 
 fn now_rfc3339() -> String {

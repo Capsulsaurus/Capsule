@@ -453,7 +453,9 @@ fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
 /// bytes are the AVIF's, which only a decoder would notice.
 fn with_a_sound_webp(ws: &Workspace, id: Uuid) -> DerivativeManifest {
     let of_avif = |m: &DerivativeManifest| m.core.format == DerivativeFormat::Avif.mime();
-    let avif = stored(ws, id).into_iter().find(of_avif).unwrap();
+    let mut avif = stored(ws, id).into_iter().find(of_avif).unwrap();
+    // It is the first of the record, so it begins the chain.
+    avif.core.prior_provenance_hash = None;
     let mut webp = avif.clone();
     webp.core.format = DerivativeFormat::WebP.mime().to_owned();
     fs::copy(thumbnail_of(ws, id, "avif"), thumbnail_of(ws, id, "webp")).unwrap();
@@ -662,6 +664,69 @@ fn an_upload_cut_before_its_receipt_begins_no_second_chain() {
         fs::remove_file(record_of(&ws, id)).unwrap();
         assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
     }
+}
+
+/// A photo that may be sent and lost its record of derivatives gets its pictures again for this
+/// device alone: a chain begun for them could be a second one. Once the feed is read and lists none
+/// of a tier, that tier is begun properly and sent.
+#[test]
+fn pictures_made_after_a_lost_record_stay_here_until_the_feed_lists_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    ws.upload_bundle(&id).unwrap();
+    fs::remove_file(record_of(&ws, id)).unwrap();
+
+    run(&ws);
+    assert_eq!(held(&ws, id), both_tiers());
+    for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+        assert!(
+            ws.stored_derivative(&id, role).unwrap().is_some(),
+            "{role:?}"
+        );
+    }
+    assert!(!is_linked(&ws, album, id, &stored(&ws, id)));
+    let local = stored(&ws, id);
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(
+        (sent(&bundle).len(), bundle.derivative_manifests.len()),
+        (0, 0)
+    );
+
+    // What is made of them later stays with them.
+    tear_thumbnail(&ws, id, "avif");
+    run(&ws);
+    assert!(stored(&ws, id).len() > local.len());
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+
+    // The feed lists the thumbnail and no preview.
+    ws.note_listed(id, [DerivativeRole::Thumbnail]);
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Preview));
+    let preview: Vec<_> = stored(&ws, id)
+        .into_iter()
+        .filter(|m| m.core.role == DerivativeRole::Preview)
+        .collect();
+    assert!(is_linked(&ws, album, id, &preview));
+    let again = ws.upload_bundle(&id).unwrap();
+    assert_eq!(again.derivative_manifests, bundle.derivative_manifests);
+
+    // That bundle may have arrived, so what the feed listed before it no longer counts.
+    fs::remove_file(record_of(&ws, id)).unwrap();
+    run(&ws);
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+}
+
+/// The feed says that a photo has no thumbnail there, so a chain made for it is the first.
+#[test]
+fn a_tier_the_feed_does_not_list_is_begun_as_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
+    ws.note_listed(id, []);
+    run(&ws);
+    assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), both_tiers());
 }
 
 /// A photo the feed lists or that was handed to another device counts as sent without a receipt or a

@@ -28,13 +28,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use capsule_core::cbor;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::crypto::provenance::ProvenanceRecord;
+use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole, ProvenanceRecord};
 use capsule_library::lifecycle::Workspace;
 pub use capsule_sdk::albums::HoldReason;
 // What a run does with one asset's chain, and the rule that decides it.
 pub(crate) use capsule_sdk::albums::{HeldDelivery as Delivery, plan_delivery as plan};
-use capsule_sdk::sync::FeedEntry;
+use capsule_sdk::sync::{ChangeKind, FeedEntry};
 use uuid::Uuid;
 
 /// An asset's provenance chain as a delivery reads it from the library.
@@ -74,6 +75,20 @@ pub(crate) struct ServerChains {
     deadlines: HashMap<Uuid, jiff::Timestamp>,
     /// The assets it has purged.
     purged: HashSet<Uuid>,
+    /// The tiers the feed lists derivative manifests of, for each asset it lists. One that does not
+    /// decode may be of any tier. `None` for a deleted asset, of which the feed lists none.
+    tiers: HashMap<Uuid, Option<HashSet<DerivativeRole>>>,
+}
+
+/// The tier `manifest` is of, or every tier where that does not tell.
+fn tiers_of(manifest: &[u8]) -> Vec<DerivativeRole> {
+    match cbor::from_slice::<DerivativeManifest>(manifest) {
+        Ok(manifest) => vec![manifest.core.role],
+        Err(error) => {
+            tracing::debug!(%error, "held records: a listed derivative manifest does not decode");
+            vec![DerivativeRole::Thumbnail, DerivativeRole::Preview]
+        }
+    }
 }
 
 impl ServerChains {
@@ -92,6 +107,11 @@ impl ServerChains {
             // is the digest of exactly that encoding.
             let head = (!entry.manifest_cbor.is_empty()).then(|| hash_bytes(&entry.manifest_cbor));
             chains.heads.insert(asset_id, head);
+            let tiers = (entry.kind != ChangeKind::Deleted).then(|| {
+                let manifests = entry.derivative_manifests.iter();
+                manifests.flat_map(|manifest| tiers_of(manifest)).collect()
+            });
+            chains.tiers.insert(asset_id, tiers);
             chains.deadlines.remove(&asset_id);
             chains.purged.remove(&asset_id);
             if let Some(deadline) = entry.trash_deadline() {
@@ -107,6 +127,17 @@ impl ServerChains {
             "held records: the server's chain heads read off the feed"
         );
         chains
+    }
+
+    /// Tell `workspace` which of `asset_ids` the feed lists, and with which tiers.
+    pub(crate) fn note_in(&self, workspace: &Workspace, asset_ids: &[Uuid]) {
+        for asset_id in asset_ids {
+            match self.tiers.get(asset_id) {
+                None => {}
+                Some(None) => workspace.note_sent([*asset_id]),
+                Some(Some(tiers)) => workspace.note_listed(*asset_id, tiers.iter().copied()),
+            }
+        }
     }
 
     /// Whether the server has indexed `asset_id`, and if so the head it holds.
