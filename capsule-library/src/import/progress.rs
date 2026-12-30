@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
+use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::executor::NotEnoughSpace;
@@ -32,6 +33,9 @@ pub enum ImportOutcome {
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,
+        /// What its capture time was taken from. `None` for a file attached to a photo, whose own
+        /// date dates no photo.
+        capture_source: Option<CaptureSource>,
     },
     DuplicateSkipped {
         existing_uuid: String,
@@ -205,6 +209,18 @@ impl ImportExecutionSummary {
                 )
             })
             .count()
+    }
+
+    /// How many imported files have a capture time that was taken from `source`. Files attached to
+    /// a photo are not counted.
+    pub fn dated_by(&self, source: CaptureSource) -> usize {
+        let from_it = |o: &ImportOutcome| {
+            matches!(
+                o,
+                ImportOutcome::Imported { capture_source: Some(it), .. } if *it == source
+            )
+        };
+        self.outcomes.iter().filter(|(_, o)| from_it(o)).count()
     }
 
     /// How many imported photos have a thumbnail and no preview yet, because an import leaves it to

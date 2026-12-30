@@ -67,6 +67,27 @@ fn a_source_time_that_cannot_be_true_is_none() {
     }
 }
 
+/// The earlier date stands in for a capture time, to the second, whichever of the two it is.
+#[test]
+fn the_date_of_a_file_is_the_earlier_of_its_two() {
+    let now: Timestamp = "2026-05-31T10:00:00Z".parse().unwrap();
+    let earliest = |modified: Option<&str>, created: Option<&str>| {
+        let read = |time: Option<&str>| time.map(|time| time.parse().unwrap());
+        let times = SourceTimes::new(read(modified), read(created), now)?;
+        times.earliest().map(|time| time.to_string())
+    };
+    let (early, late) = ("2019-03-04T05:06:07.9Z", "2024-01-02T03:04:05Z");
+    let whole = Some("2019-03-04T05:06:07Z".to_owned());
+    assert_eq!(earliest(Some(early), Some(late)), whole);
+    assert_eq!(earliest(Some(late), Some(early)), whole);
+    assert_eq!(earliest(Some(early), None), whole);
+    // A time that cannot be true is not the earlier one, and one without an offset gets none.
+    let clock = "2019-03-04T05:06:08";
+    let zero = Some("1970-01-01T00:00:00Z");
+    assert_eq!(earliest(Some(clock), zero), Some(clock.to_owned()));
+    assert_eq!(earliest(zero, None), None);
+}
+
 #[test]
 fn a_file_name_keeps_its_extension_and_no_separator() {
     let clean = clean_file_name;

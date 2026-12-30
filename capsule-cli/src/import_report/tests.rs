@@ -19,6 +19,7 @@ fn imported(
             deferred_formats,
             preview_to_make: false,
             left_out: Vec::new(),
+            capture_source: Some(CaptureSource::Embedded),
         },
     )
 }
@@ -83,6 +84,57 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
         summary_line(&report),
         "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with a caption, keyword or rating that \
          was not all taken; their originals keep it."
+    );
+}
+
+/// A date that only stands in for a capture time is counted, named by file, and said with the
+/// command that lists them later. Files attached to a photo are not.
+#[test]
+fn the_report_names_the_files_that_do_not_say_when_they_were_taken() {
+    let from = |name: &str, source: Option<CaptureSource>| {
+        let (path, mut outcome) = imported(name, DerivativeStatus::Decoded, 0);
+        if let ImportOutcome::Imported { capture_source, .. } = &mut outcome {
+            *capture_source = source;
+        }
+        (path, outcome)
+    };
+    let report = ImportReport::new(
+        6,
+        6,
+        &ran(vec![
+            from("/src/1.jpg", Some(CaptureSource::Embedded)),
+            from("/src/2.jpg", Some(CaptureSource::Exporter)),
+            from("/src/3.jpg", Some(CaptureSource::Filesystem)),
+            from("/src/4.jpg", Some(CaptureSource::Filesystem)),
+            from("/src/5.jpg", Some(CaptureSource::ImportClock)),
+            from("/src/6.xmp", None),
+        ]),
+    );
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    assert_eq!(
+        (&json["dated_by_filesystem"], &json["undated"]),
+        (&2.into(), &1.into())
+    );
+    let sources = json["outcomes"].as_array().expect("outcomes").iter();
+    let sources: Vec<_> = sources
+        .map(|line| line["capture_source"].as_str())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            Some("embedded"),
+            Some("exporter"),
+            Some("filesystem"),
+            Some("filesystem"),
+            Some("import_clock"),
+            None
+        ]
+    );
+    assert_eq!(
+        summary_line(&report),
+        "Done: 6 imported, 0 duplicate(s), 0 error(s). 2 that do not say when they were taken are \
+         dated by their file; 'capsule repair capture-time' lists them. 1 without any usable date \
+         got the time of the import; 'capsule repair capture-time' lists them."
     );
 }
 

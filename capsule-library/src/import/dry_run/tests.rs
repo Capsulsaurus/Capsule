@@ -69,8 +69,15 @@ fn the_forecast_is_what_the_import_then_does() {
     let source = SourceMetadataIndex::empty();
 
     let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&decided, &source)
-        .unwrap()
+    let forecast = foresee(&decided, &source).unwrap();
+    let mut dates_foreseen: Vec<(PathBuf, Option<CaptureSource>)> = forecast
+        .iter()
+        .filter_map(|(path, file)| match file {
+            FileForecast::Import { capture_source, .. } => Some((path.clone(), *capture_source)),
+            FileForecast::Skip(_) => None,
+        })
+        .collect();
+    let mut foreseen: Vec<(PathBuf, &str)> = forecast
         .into_iter()
         .map(|(path, file)| match file {
             FileForecast::Import {
@@ -89,6 +96,24 @@ fn the_forecast_is_what_the_import_then_does() {
         .iter()
         .map(|(path, outcome)| (path.clone(), word(outcome)))
         .collect();
+    let mut dates: Vec<(PathBuf, Option<CaptureSource>)> = summary
+        .outcomes
+        .iter()
+        .filter_map(|(path, outcome)| match outcome {
+            ImportOutcome::Imported { capture_source, .. } => Some((path.clone(), *capture_source)),
+            _ => None,
+        })
+        .collect();
+    dates_foreseen.sort_by(|a, b| a.0.cmp(&b.0));
+    dates.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(dates_foreseen, dates);
+    for (path, source) in &dates {
+        // The date of a file attached to a photo dates no photo.
+        let attached = path.ends_with("pair.xmp");
+        let expected = (!attached).then_some(CaptureSource::Filesystem);
+        assert_eq!(*source, expected, "{}", path.display());
+    }
+    assert!(dates.iter().any(|(path, _)| path.ends_with("pair.xmp")));
     foreseen.sort();
     done.sort();
     assert_eq!(foreseen, done);
@@ -130,8 +155,8 @@ fn a_forecast_ends_when_its_source_is_gone() {
     assert_eq!(gone, SourceGone(src.path().to_path_buf()));
 }
 
-/// Each file of the export `src` that would be imported, by name, and whether it is dated.
-fn dated_files(src: &std::path::Path) -> Vec<(String, bool)> {
+/// Each file of the export `src` that would be imported, by name, and what would date it.
+fn dated_files(src: &std::path::Path) -> Vec<(String, CaptureSource)> {
     let lib = TempDir::new().unwrap();
     let ws = library(lib.path());
     let extracted = TakeoutAdapter::new().extract(&[src.to_path_buf()]).unwrap();
@@ -142,16 +167,17 @@ fn dated_files(src: &std::path::Path) -> Vec<(String, bool)> {
         .unwrap()
         .into_iter()
         .filter_map(|(path, file)| match file {
-            FileForecast::Import { dated, .. } => {
-                Some((path.file_name()?.to_string_lossy().into_owned(), dated))
-            }
+            FileForecast::Import { capture_source, .. } => Some((
+                path.file_name()?.to_string_lossy().into_owned(),
+                capture_source?,
+            )),
             FileForecast::Skip(_) => None,
         })
         .collect()
 }
 
 /// An edited file without EXIF or a record is dated by the original it is stacked with, as the import
-/// dates it, and one whose original has no date is not.
+/// dates it, and one whose original has no date is dated by its file.
 #[test]
 fn the_date_in_an_original_is_one_for_its_edited_file() {
     use crate::import::enrichment::archive_tests::contested_jpeg;
@@ -168,13 +194,13 @@ fn the_date_in_an_original_is_one_for_its_edited_file() {
         fs::write(folder.join(name), bytes).unwrap();
     }
     let mut dated = dated_files(src.path());
-    dated.sort();
-    let named = |(name, dated): (&str, bool)| (name.to_owned(), dated);
+    dated.sort_by(|a, b| a.0.cmp(&b.0));
+    let named = |(name, source): (&str, CaptureSource)| (name.to_owned(), source);
     let expected = [
-        ("dated-edited.jpg", true),
-        ("dated.jpg", true),
-        ("undated-edited.jpg", false),
-        ("undated.jpg", false),
+        ("dated-edited.jpg", CaptureSource::Embedded),
+        ("dated.jpg", CaptureSource::Embedded),
+        ("undated-edited.jpg", CaptureSource::Filesystem),
+        ("undated.jpg", CaptureSource::Filesystem),
     ];
     assert_eq!(dated, expected.map(named));
 }
@@ -194,6 +220,6 @@ fn a_date_of_the_exporter_is_a_date() {
 
     let dated = dated_files(src.path());
     assert_eq!(dated.len(), 2);
-    assert!(dated.contains(&("same.jpg".to_owned(), true)));
-    assert!(dated.contains(&("undated.jpg".to_owned(), false)));
+    assert!(dated.contains(&("same.jpg".to_owned(), CaptureSource::Exporter)));
+    assert!(dated.contains(&("undated.jpg".to_owned(), CaptureSource::Filesystem)));
 }

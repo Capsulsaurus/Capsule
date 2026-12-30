@@ -266,6 +266,9 @@ impl Workspace {
         let earlier = match (corrected(&own), corrected(from)) {
             (true, false) => false,
             (false, true) => true,
+            // A date that only stands in for one is never written as a correction.
+            _ if from.stand_in_date().is_some() => false,
+            _ if own.stand_in_date().is_some() => true,
             _ => match (own.effective_capture_time(), from.effective_capture_time()) {
                 (Some(own), Some(from)) => from.order() < own.order(),
                 (own, from) => own.is_none() && from.is_some(),

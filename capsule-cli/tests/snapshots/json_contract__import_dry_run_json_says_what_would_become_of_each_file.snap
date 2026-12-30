@@ -20,6 +20,7 @@ status: 0
     }
   ],
   "candidates": 2,
+  "dated_by_filesystem": 1,
   "derivatives_deferred": 0,
   "dry_run": true,
   "duplicates": 1,
@@ -33,7 +34,7 @@ status: 0
     {
       "asset_id": null,
       "bytes": null,
-      "dated": null,
+      "capture_source": null,
       "derivatives_deferred": null,
       "error": null,
       "path": "[SCRATCH]/source/clip.MOV",
@@ -42,7 +43,7 @@ status: 0
     {
       "asset_id": "[ASSET_ID]",
       "bytes": null,
-      "dated": null,
+      "capture_source": null,
       "derivatives_deferred": null,
       "error": null,
       "path": "[SCRATCH]/source/photo-0.jpg",
@@ -51,7 +52,7 @@ status: 0
     {
       "asset_id": null,
       "bytes": 17,
-      "dated": false,
+      "capture_source": "filesystem",
       "derivatives_deferred": false,
       "error": null,
       "path": "[SCRATCH]/source/scan.pdf",
@@ -63,7 +64,7 @@ status: 0
   "read_apart_from_import": true,
   "schema": 1,
   "sidecars_without_pair": 0,
-  "undated": 1,
+  "undated": 0,
   "would_import": 1
 }
 --- stderr ---

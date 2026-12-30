@@ -10,7 +10,9 @@ use capsule_core::crypto::provenance::Action;
 use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
 use capsule_core::ml::{AiTagSink, AssetSource, ModelId, Registry};
-use capsule_core::sidecar::{AiTag, Gps, GpsSource, MAX_CAPTION_BYTES, normalize_label};
+use capsule_core::sidecar::{
+    AiTag, CaptureSource, Gps, GpsSource, MAX_CAPTION_BYTES, normalize_label,
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -184,6 +186,7 @@ impl Workspace {
             s.capture_timestamp = time.to_string();
             tz.carry(&s.capture_tz);
             s.capture_tz = tz;
+            s.capture_source = Some(CaptureSource::Embedded);
         })?;
         tracing::info!(
             asset_id = %asset_id,

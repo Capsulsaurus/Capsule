@@ -246,6 +246,7 @@ fn sample_view() -> AssetView {
         capture_timestamp: "2019-03-04T05:06:07Z".into(),
         capture_timestamp_imported: None,
         capture_tz: None,
+        capture_source: None,
         import_timestamp: "2026-09-02T00:00:00Z".into(),
         caption: Some("On the beach".into()),
         rating: Some(5),

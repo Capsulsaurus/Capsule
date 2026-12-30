@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
@@ -140,6 +141,9 @@ pub struct StreamedOutcome {
     /// For an imported file, what its embedded caption, keywords and rating have and the sidecar
     /// does not.
     pub left_out: Vec<LeftOut>,
+    /// For an imported file, what its capture time was taken from. `None` for one attached to a
+    /// photo.
+    pub capture_source: Option<CaptureSource>,
 }
 
 /// What became of one file in the streaming window.
@@ -450,6 +454,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         source_path,
         state,
         left_out: Vec::new(),
+        capture_source: None,
     }
 }
 
@@ -569,6 +574,7 @@ where
                 source_path: path.clone(),
                 state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
                 left_out: Vec::new(),
+                capture_source: None,
             });
             continue;
         }
@@ -598,6 +604,7 @@ where
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
+                    capture_source: None,
                 });
                 continue;
             }
@@ -623,6 +630,7 @@ where
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
                 left_out: imported.left_out,
+                capture_source: photo.is_none().then_some(imported.capture_source),
             });
             halted = Some(halt.into());
             break;
@@ -636,6 +644,7 @@ where
             source_path: path.clone(),
             state,
             left_out: imported.left_out,
+            capture_source: photo.is_none().then_some(imported.capture_source),
         });
     }
 

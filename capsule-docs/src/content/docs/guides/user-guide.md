@@ -60,8 +60,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it
   also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
-  extension and by folder, and which files are duplicates, cannot be read, have no date, or would get no
-  preview yet. With `--json` it lists every file. To find duplicates it reads the whole source, and the import
+  extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
+  would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source, and the import
   reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
@@ -179,7 +179,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   searches are kept in the library's local catalog, which is not encrypted, until `capsule search clear`.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
-  time zone, which earlier versions dated by the import. `capsule edit location` and
+  time zone, which earlier versions dated by the import. A photo or a video that does not say when it was taken
+  is dated by its file, or by the import where the file has no usable date either. This command lists those
+  too, until you give them a date. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
 - `capsule metadata time shift -2h --from 2021-07-04 --to 2021-07-18` corrects a whole trip whose camera clock
   was wrong, and `capsule metadata time zone Asia/Tokyo` one whose time zone was. Choose the photos by

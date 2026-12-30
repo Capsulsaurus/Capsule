@@ -275,6 +275,7 @@ fn detect_and_apply_correct_only_the_assets_that_disagree_with_their_exif() {
     let fixed = ws.asset(&broken).expect("asset");
     assert_eq!(fixed.sidecar.capture_timestamp, EXIF_INSTANT);
     assert_eq!(fixed.sidecar.capture_tz, exif_instant().tz);
+    assert_eq!(fixed.sidecar.capture_source, Some(CaptureSource::Embedded));
     assert_eq!(fixed.chain.records().len(), 3);
     assert_eq!(ws.verify(&broken).expect("verify"), VerifyOutcome::Accept);
     assert_eq!(ws.asset(&good).expect("asset").chain.records().len(), 1);
@@ -477,6 +478,50 @@ fn apply_writes_exactly_the_recovered_instant() {
     );
 }
 
+/// What only has a date standing in for its capture time is listed with where that is from, until
+/// the user gives one. Nothing is written, because no original says better.
+#[test]
+fn assets_with_a_stand_in_date_are_listed_until_the_user_dates_them() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.workspace();
+    let album = ws.default_album_id();
+    let known = scratch.file("known.jpg", &exif_jpeg(true, b"known"));
+    ws.import_asset(album, &known).expect("import");
+    let by_file = scratch.file("scan.jpg", b"\xFF\xD8\xFF a scan");
+    let by_file = ws.import_asset(album, &by_file).expect("import");
+    let undated = ws
+        .import_bytes(album, "pasted.jpg", b"\xFF\xD8\xFF pasted")
+        .expect("import");
+
+    let request = RepairRequest {
+        apply: true,
+        limit: None,
+    };
+    let summary = run(&mut ws, request).expect("apply");
+    assert!(summary.corrected.is_empty());
+    let json = document(&summary);
+    assert_eq!(json["dated_by_filesystem"], serde_json::json!([by_file]));
+    assert_eq!(json["undated"], serde_json::json!([undated]));
+    let page = render(request, &summary);
+    assert!(
+        page.contains(&format!("{by_file}: dated by its file (")),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("{undated}: has the time of its import (")),
+        "{page}"
+    );
+    assert!(
+        page.contains("2 asset(s) have a date that only stands in"),
+        "{page}"
+    );
+
+    ws.set_capture_timestamp(&by_file, ts(1_234_567_890))
+        .expect("user edit");
+    let json = document(&run(&mut ws, request).expect("apply"));
+    assert_eq!(json["dated_by_filesystem"], serde_json::json!([]));
+}
+
 // ── render ───────────────────────────────────────────────────────────────
 
 fn sample_summary(apply: bool, corrected: bool) -> RepairSummary {
@@ -494,6 +539,7 @@ fn sample_summary(apply: bool, corrected: bool) -> RepairSummary {
             no_time: 1,
             unreadable: vec![],
             trashed: vec![],
+            stand_ins: vec![],
         },
         applied: apply,
         corrected: if corrected { vec![asset_id] } else { vec![] },

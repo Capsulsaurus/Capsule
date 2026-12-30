@@ -832,6 +832,7 @@ fn execute_candidate(
                         deferred_formats: receipt.deferred_formats,
                         preview_to_make: receipt.preview_to_make,
                         left_out: receipt.left_out,
+                        capture_source: photo.is_none().then_some(receipt.capture_source),
                     },
                 ));
             }

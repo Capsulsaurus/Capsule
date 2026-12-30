@@ -581,7 +581,7 @@ pub fn describe() -> Result<Description, String> {
 /// Each described type's module, read from the type itself (`schema_id` is its module path and
 /// name), so the files the artifact is hashed against follow the code.
 fn modules() -> BTreeMap<String, String> {
-    use super::capture_facts::MediaSubtype;
+    use super::capture_facts::{CaptureSource, MediaSubtype};
     use super::{CullFlag, GpsSource, RegionShape, StackRole};
     use crate::domain::{CaptureTzSource, GpsDatum, StackType};
     use crate::sidecar::gps_capture::{
@@ -633,6 +633,7 @@ fn modules() -> BTreeMap<String, String> {
         GpsSource,
         RegionShape,
         StackRole,
+        CaptureSource,
         CaptureTzSource,
         GpsDatum,
         StackType,

@@ -73,6 +73,7 @@ export const SECTIONS = [
             'StackType',
             'StackRole',
             'GpsSource',
+            'CaptureSource',
             'CaptureTzSource',
             'GpsDatum',
             'HeightReference',

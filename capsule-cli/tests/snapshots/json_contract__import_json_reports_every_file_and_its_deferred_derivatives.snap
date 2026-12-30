@@ -6,6 +6,7 @@ status: 0
 --- stdout ---
 {
   "candidates": 4,
+  "dated_by_filesystem": 4,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 2,
   "duplicates": 0,
@@ -20,6 +21,7 @@ status: 0
   "outcomes": [
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
@@ -30,6 +32,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
@@ -40,6 +43,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
@@ -50,6 +54,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
@@ -66,6 +71,7 @@ status: 0
   "sidecars_without_pair": 0,
   "stopped": null,
   "text_not_taken": 0,
+  "undated": 0,
   "xmp_not_read": 0
 }
 --- stderr ---

@@ -43,8 +43,8 @@ use capsule_core::sidecar::gps_capture::{
 };
 use capsule_core::sidecar::info::AssetInfo;
 use capsule_core::sidecar::{
-    CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
-    SourceTimes, StackRole, VideoInfo,
+    CameraId, CaptureSettings, CaptureSource, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource,
+    MediaSubtype, SourceTimes, StackRole, VideoInfo,
 };
 use capsule_library::lifecycle::{AssetState, AttachedFile, Workspace};
 use serde::Serialize;
@@ -151,6 +151,8 @@ pub struct AssetView {
     pub capture_timestamp_imported: Option<String>,
     /// How the as-imported capture time got its offset.
     pub capture_tz: Option<CaptureTz>,
+    /// What the as-imported capture time was taken from.
+    pub capture_source: Option<CaptureSource>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption register's current value.
@@ -299,6 +301,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> O
             .get()
             .map(|_| sidecar.capture_timestamp.clone()),
         capture_tz: sidecar.capture_tz.clone(),
+        capture_source: sidecar.capture_source,
         import_timestamp: sidecar.import_timestamp.clone(),
         caption: sidecar.caption.get().cloned(),
         rating: sidecar.rating.get().copied(),
@@ -632,6 +635,9 @@ pub struct ShowReport {
     pub capture_timestamp_imported: Option<String>,
     /// How the as-imported capture time got its offset; `null` when it is not the original's own.
     pub capture_tz: Option<CaptureTzReport>,
+    /// What the as-imported capture time was taken from: `embedded`, `exporter`, `filesystem` or
+    /// `import_clock`. The last two only stand in for a time nobody knows.
+    pub capture_source: Option<CaptureSource>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption.
@@ -705,6 +711,7 @@ impl ShowReport {
             capture_timestamp: view.capture_timestamp.clone(),
             capture_timestamp_imported: view.capture_timestamp_imported.clone(),
             capture_tz: view.capture_tz.as_ref().map(CaptureTzReport::from),
+            capture_source: view.capture_source,
             import_timestamp: view.import_timestamp.clone(),
             caption: view.caption.clone(),
             rating: view.rating,

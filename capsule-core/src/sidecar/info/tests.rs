@@ -3,7 +3,7 @@ use crate::domain::CaptureTzSource;
 use crate::metadata::crdt::Stamp;
 use crate::sidecar::gps_capture::{Altitude, GpsCapture};
 use crate::sidecar::sidecar_v1::tests::minimal;
-use crate::sidecar::{CaptureSettings, CaptureTz, VideoInfo};
+use crate::sidecar::{CaptureSettings, CaptureSource, CaptureTz, VideoInfo};
 
 fn facts() -> CatalogFacts {
     CatalogFacts {
@@ -96,6 +96,7 @@ fn an_empty_row_says_whose_silence_it_is() {
         InfoField::Coordinates,
         InfoField::Altitude,
         InfoField::FileName,
+        InfoField::CaptureSource,
         InfoField::CaptureOffset,
         InfoField::VideoCodec,
         InfoField::FrameRate,
@@ -207,6 +208,7 @@ fn values_are_typed() {
         zone_db: None,
         unknown: Default::default(),
     });
+    sidecar.capture_source = Some(CaptureSource::Filesystem);
     sidecar.capture_settings = Some(CaptureSettings {
         exposure_time: Some([1, 250]),
         f_number: Some([28, 0]),
@@ -214,6 +216,12 @@ fn values_are_typed() {
         ..CaptureSettings::default()
     });
     let info = AssetInfo::project(&sidecar, &facts());
+    assert_eq!(
+        content(&info, InfoField::CaptureSource),
+        InfoContent::Known(InfoValue::Choice {
+            choice: "filesystem"
+        })
+    );
     assert_eq!(
         content(&info, InfoField::ExposureTime),
         InfoContent::Known(InfoValue::Rational {
