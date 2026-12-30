@@ -167,7 +167,7 @@ pub struct DecodedImage {
     /// The pixels, `width * height * 4` bytes, alpha uniformly `255`.
     ///
     /// [`crate::lqip::RgbaImage`] rather than a new buffer type: it is already the shape
-    /// [`crate::lqip::Lqip::encode`] and [`downscale_rgba8`](super::downscale_rgba8) take, and
+    /// [`crate::lqip::Lqip::encode`] and [`downscale_rgba8`] take, and
     /// it is unconditional, so no `media`-only type reaches the LQIP contract.
     pub image: RgbaImage,
     /// The source colour space this frame's samples are in.
