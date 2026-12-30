@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use capsule_core::sidecar::CaptureSource;
 
+use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::executor::RunCopies;
+use crate::import::executor::{RunCopies, file_date};
 use crate::import::planner::{Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::roots::{SourceGone, unless_gone};
@@ -55,8 +56,9 @@ pub fn foresee(
     let mut copies = RunCopies::new(plan, source, held().any(|h| is_copy(&h.by)));
     for member in held() {
         if let Holder::EarlierFile { path, hash } = &member.by {
-            copies.learn(path, *hash);
-            copies.learn(&member.path, *hash);
+            // Their dates are looked at below, where one is needed.
+            copies.learn(path, *hash, FileTimes::default());
+            copies.learn(&member.path, *hash, FileTimes::default());
         }
     }
     let mut files: Vec<(PathBuf, FileForecast)> = plan
@@ -82,6 +84,16 @@ pub fn foresee(
             && copies.embedded_unread()
             && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
+            let copy_dated = || -> Result<bool, SourceGone> {
+                for copy in copies.copies_of(path) {
+                    let times = SourceFile::open(copy).map(|file| file.times());
+                    let times = unless_gone(&plan.roots, copy, times)?;
+                    if times.is_ok_and(|times| file_date(times).is_some()) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
             let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
                 Ok(_) if plan.seen(path).hash.is_none() => FileForecast::Skip(
@@ -89,7 +101,9 @@ pub fn foresee(
                 ),
                 Ok(file) => FileForecast::Import {
                     bytes: file.bytes,
-                    capture_source: candidate.photo_of(path).is_none().then(|| {
+                    capture_source: if candidate.photo_of(path).is_some() {
+                        None
+                    } else {
                         let folded = || {
                             let record = copies.folded(path)?;
                             Some(folded_source(
@@ -97,16 +111,18 @@ pub fn foresee(
                                 record.taken_time_stand_in,
                             ))
                         };
-                        if file.dated || primary_dated {
+                        Some(if file.dated || primary_dated {
                             CaptureSource::Embedded
                         } else if let Some(source) = folded() {
                             source
-                        } else if copies.dates(path, file.times) {
+                        } else if copies.are_staged() {
+                            CaptureSource::ImportClock
+                        } else if file_date(file.times).is_some() || copy_dated()? {
                             CaptureSource::Filesystem
                         } else {
                             CaptureSource::ImportClock
-                        }
-                    }),
+                        })
+                    },
                     previews_deferred: file.previews_deferred,
                 },
                 Err(error) => {

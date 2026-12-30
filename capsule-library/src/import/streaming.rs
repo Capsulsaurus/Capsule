@@ -34,7 +34,7 @@ use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopi
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
-use crate::import::progress::ImportOutcome;
+use crate::import::progress::{ImportOutcome, ImportStop};
 use crate::import::record::{RunRecorder, RunState};
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
@@ -181,6 +181,16 @@ pub enum StreamHalt {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+}
+
+impl From<ImportStop> for StreamHalt {
+    fn from(stop: ImportStop) -> Self {
+        match stop {
+            ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::SourceGone(gone) => Self::SourceGone(gone),
+            ImportStop::NoSpace(space) => Self::NoSpace(space),
+        }
+    }
 }
 
 impl From<UploadHalt> for StreamHalt {
@@ -382,9 +392,19 @@ where
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
     let reader = Reader::new(workspace, config);
-    let order = Order::of(plan, shares, ASIDE_BYTES);
+    let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
+        let reason = StreamHalt::from(stop);
+        on_event(StreamingEvent::Halted {
+            reason: reason.clone(),
+        });
+        report.halted = Some(reason);
+        Order::default()
+    });
     let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
+        if report.is_halted() {
+            break;
+        }
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
             on_event(StreamingEvent::Halted {

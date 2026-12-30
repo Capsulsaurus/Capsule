@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::domain::{ImportMode, MemberRole, StackType};
+use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
 use capsule_core::sidecar::SourceTimes;
@@ -30,7 +30,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
-use crate::import::archive::{FileTimes, SourceFile};
+use crate::import::archive::FileTimes;
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -245,7 +245,10 @@ pub(crate) fn execute_batched(
 
     // Every file is copied, hashed, decoded and given its thumbnail ahead of its turn, on all cores.
     // This thread decides and commits them one after the other, in the order of the plan.
-    let order = Order::of(plan, shares, limits.staging);
+    let order = Order::of(plan, shares, limits.staging, cancel).unwrap_or_else(|stop| {
+        stopped = Some(stop);
+        Order::default()
+    });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
     let reader = Reader::new(workspace, config);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
@@ -488,6 +491,11 @@ pub(crate) fn member_enrichment(
     })
 }
 
+/// What a file with these `times` is dated by, where nothing better does.
+pub(crate) fn file_date(times: FileTimes) -> Option<CaptureTime> {
+    SourceTimes::new(times.modified, times.created, Timestamp::now())?.earliest()
+}
+
 /// What identical files of a run share: the asset one of them became, the exporter's records, and the
 /// earliest date.
 ///
@@ -501,6 +509,8 @@ pub(crate) struct RunCopies<'a> {
     /// The files that share with their copies, with their places in the plan.
     places: HashMap<&'a Path, usize>,
     hashes: HashMap<&'a Path, Hash32>,
+    /// What each file was dated when it was read.
+    times: HashMap<&'a Path, FileTimes>,
     /// The files with each hash.
     alike: HashMap<Hash32, Vec<&'a Path>>,
 }
@@ -520,12 +530,13 @@ impl<'a> RunCopies<'a> {
             source,
             places: photos.zip(0..).map(|((p, _), at)| (&**p, at)).collect(),
             hashes: HashMap::new(),
+            times: HashMap::new(),
             alike: HashMap::new(),
         }
     }
 
-    /// Note that the file at `path` has the bytes of `hash`.
-    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32) {
+    /// Note that the file at `path` has the bytes of `hash` and was dated `times`.
+    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32, times: FileTimes) {
         // Empty files are not one photo.
         if self.places.contains_key(path)
             && identifies_photo(MemberRole::Primary, &hash)
@@ -533,6 +544,7 @@ impl<'a> RunCopies<'a> {
         {
             let alike = self.alike.entry(hash).or_default();
             alike.push(path);
+            self.times.insert(path, times);
             alike.sort_by_key(|path| self.places[path]);
         }
     }
@@ -567,11 +579,8 @@ impl<'a> RunCopies<'a> {
     /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
-        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
-        for record in copies
-            .into_iter()
-            .flatten()
-            .filter(|copy| **copy != path)
+        for record in self
+            .copies_of(path)
             .filter_map(|copy| self.source.get(copy))
         {
             let Some(own) = &mut folded else {
@@ -583,25 +592,23 @@ impl<'a> RunCopies<'a> {
         folded
     }
 
-    /// The dates of the file at `path`, whose own are `own`, or those of the copy of it that is dated
-    /// earliest. A copy made without its dates only has later ones. A copy whose dates do not read
-    /// does not count.
-    pub(crate) fn earliest_times(&self, path: &Path, own: FileTimes) -> FileTimes {
-        let now = Timestamp::now();
-        let dated = |times: FileTimes| {
-            let kept = SourceTimes::new(times.modified, times.created, now)?;
-            Some(kept.earliest()?.order())
-        };
-        let mut best = (dated(own), own);
+    /// The files with the bytes of `path`, itself left out.
+    pub(crate) fn copies_of(&self, path: &Path) -> impl Iterator<Item = &'a Path> {
         let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
-        for copy in copies.into_iter().flatten().filter(|copy| **copy != path) {
-            let times = match SourceFile::open(copy) {
-                Ok(file) => file.times(),
-                Err(error) => {
-                    tracing::warn!(copy = %copy.display(), %error, "import: the dates of a copy do not read");
-                    continue;
-                }
-            };
+        copies
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |copy| *copy != path)
+    }
+
+    /// The dates of the file at `path`, whose own are `own`, or those of the copy of it that is dated
+    /// earliest. A copy made without its dates only has later ones.
+    fn earliest_times(&self, path: &Path, own: FileTimes) -> FileTimes {
+        let dated = |times| file_date(times).map(|time| time.order());
+        let mut best = (dated(own), own);
+        for copy in self.copies_of(path) {
+            let times = self.times[copy];
             let order = dated(times);
             if order.is_some() && (best.0.is_none() || order < best.0) {
                 tracing::debug!(path = %path.display(), copy = %copy.display(), ?times, "import: a copy is dated earlier");
@@ -609,14 +616,6 @@ impl<'a> RunCopies<'a> {
             }
         }
         best.1
-    }
-
-    /// Whether the file at `path`, whose own dates are `own`, or a copy of it has a date to fall back
-    /// on.
-    pub(crate) fn dates(&self, path: &Path, own: FileTimes) -> bool {
-        let times = self.earliest_times(path, own);
-        !self.are_staged()
-            && SourceTimes::new(times.modified, times.created, Timestamp::now()).is_some()
     }
 
     /// Give `source`, the file at `path`, the dates of its earliest copy, where the date of the file
