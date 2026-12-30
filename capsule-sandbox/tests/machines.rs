@@ -96,6 +96,31 @@ impl Drop for Run {
     }
 }
 
+/// A snapshot that is removed with the value, whatever the test did. It is as large as the disks.
+struct Snapshot(&'static str);
+
+impl Snapshot {
+    fn take(name: &'static str) -> Self {
+        // Before the verb, which may fail with half of the disks copied.
+        let taken = Self(name);
+        verb(&["snapshot", name]);
+        taken
+    }
+
+    fn restore(&self) {
+        verb(&["restore", self.0]);
+    }
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        // It may run while a test fails, where a second panic would end all of them.
+        if let Err(error) = std::fs::remove_dir_all(state("snapshots").join(self.0)) {
+            eprintln!("the snapshot {} is left behind: {error}", self.0);
+        }
+    }
+}
+
 const PING: &str = "ping -c 20 -i 0.05 -W 1 10.77.0.22";
 
 #[test]
@@ -826,12 +851,99 @@ fn contents(places: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Files by their path, each with the hash of its content.
+type Files = [(String, String)];
+
 /// How far an import had come.
 struct Progress {
     /// The files that are in the library.
     arrived: usize,
     /// Those of them without the chain that makes them part of it.
-    unchained: usize,
+    unchained: Vec<(String, String)>,
+    /// All that is at the source and in the library.
+    found: Vec<(String, String)>,
+}
+
+/// The files of `found` in one of the two places.
+fn below(found: &Files, place: &str) -> Vec<(String, String)> {
+    let at = format!("{place}/");
+    let below = found.iter().filter(|(path, _)| path.starts_with(&at));
+    below.cloned().collect()
+}
+
+/// That a copying import leaves each file of `known` at the `source` as it was, and nothing else.
+fn is_untouched(known: &Files, source: &Files) -> Result<(), String> {
+    let of = |files: &Files| -> HashSet<(String, String)> { files.iter().cloned().collect() };
+    let (known, source) = (of(known), of(source));
+    let differ: Vec<_> = known.symmetric_difference(&source).collect();
+    differ
+        .is_empty()
+        .then_some(())
+        .ok_or_else(|| format!("the source is not as it was: {differ:?}"))
+}
+
+/// That an import which moves files left of each content all but one of the files that had it, each
+/// as it was, and nothing else.
+fn keeps_duplicates(known: &Files, source: &Files) -> Result<(), String> {
+    for file in source {
+        if !known.contains(file) {
+            return Err(format!("{file:?} was not at the source"));
+        }
+    }
+    let times = |files: &Files, hash: &str| files.iter().filter(|(_, of)| of == hash).count();
+    for (path, hash) in known {
+        let (were, are) = (times(known, hash), times(source, hash));
+        if are + 1 != were {
+            return Err(format!(
+                "{path} was there {were} times and is now {are} times"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a second cut found of a file that the next open had to put back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Recovery {
+    /// All is as the first cut left it.
+    NotBegun,
+    /// Some of it is done, and some is not.
+    Midway,
+    /// The file is at the source, and nothing of it is in the library.
+    Done,
+}
+
+/// How far the `unchained` originals were put back, by what was there before and is there now.
+fn recovery(unchained: &Files, before: &Files, now: &Files) -> Recovery {
+    let states: HashSet<Recovery> = unchained
+        .iter()
+        .map(|(path, hash)| {
+            let asset = path
+                .rsplit_once('.')
+                .map_or(path.as_str(), |(asset, _)| asset);
+            let of_it = |files: &Files| -> HashSet<String> {
+                let files = files.iter().map(|(path, _)| path);
+                files
+                    .filter(|path| path.starts_with(asset))
+                    .cloned()
+                    .collect()
+            };
+            let at_source = |files: &Files| {
+                let files = below(files, "source");
+                files.iter().filter(|(_, of)| of == hash).count()
+            };
+            let is_back = at_source(now) > at_source(before);
+            match (is_back, of_it(now)) {
+                (true, left) if left.is_empty() => Recovery::Done,
+                (false, left) if left == of_it(before) => Recovery::NotBegun,
+                _ => Recovery::Midway,
+            }
+        })
+        .collect();
+    match states.iter().next() {
+        Some(only) if states.len() == 1 => *only,
+        _ => Recovery::Midway,
+    }
 }
 
 /// That each of `known` is whole at the source or in the library, by its content.
@@ -846,23 +958,24 @@ fn nothing_is_lost(known: &[(String, String)], when: &str) -> Progress {
     assert!(lost.is_empty(), "{when}: lost {lost:?}");
     let wanted: HashSet<&str> = known.iter().map(|(_, hash)| hash.as_str()).collect();
     let paths: HashSet<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
-    let arrived: Vec<&String> = found
+    let arrived: Vec<&(String, String)> = found
         .iter()
         .filter(|(path, hash)| path.starts_with("library/media/") && wanted.contains(hash.as_str()))
-        .map(|(path, _)| path)
         .collect();
     let unchained = arrived
         .iter()
-        .filter(|path| {
+        .filter(|(path, _)| {
             let asset = path
                 .rsplit_once('.')
                 .map_or(path.as_str(), |(asset, _)| asset);
             !paths.contains(format!("{asset}.provenance.cbor").as_str())
         })
-        .count();
+        .map(|file| (*file).clone())
+        .collect();
     Progress {
         arrived: arrived.len(),
         unchained,
+        found,
     }
 }
 
@@ -882,17 +995,60 @@ fn finish(known: &[(String, String)], options: &str, when: &str) {
     );
     let (code, checked) = shell_within("client-1", "600", &capsule("library check --content"));
     assert_eq!(code, 0, "{when}: {checked} after {said}");
-    assert_eq!(
-        nothing_is_lost(known, when).unchained,
-        0,
-        "{when}: no chain"
-    );
+    let ended = nothing_is_lost(known, when);
+    assert_eq!(ended.unchained, [], "{when}: no chain");
+    let source = below(&ended.found, "source");
+    let left = if options.contains("--relocate") {
+        keeps_duplicates(known, &source)
+    } else {
+        is_untouched(known, &source)
+    };
+    assert_eq!(left, Ok(()), "{when}");
     let wanted: HashSet<&String> = known.iter().map(|(_, hash)| hash).collect();
     let media = contents("library/media");
     for hash in wanted {
         let times = media.iter().filter(|(_, found)| found == hash).count();
         assert_eq!(times, 1, "{when}: {hash} is {times} times in the library");
     }
+}
+
+/// Cut the power while the next open puts back what the first cut left in the library, at writes that
+/// close in on the moment it does so. Returns whether a cut fell inside it.
+fn cut_the_recovery(known: &[(String, String)], first: &Progress, when: &str) -> bool {
+    let begun = Snapshot::take("recovery");
+    let cut_at = |until: Option<u64>| {
+        shell_within("client-1", "600", &capsule("library check"));
+        let until = until.map(|until| until.to_string());
+        let mut words = vec!["power", "cut", "client-1"];
+        words.extend(until.iter().flat_map(|until| ["--until", until]));
+        let replayed = verb(&words);
+        verb(&["power", "on", "client-1"]);
+        let when = format!("{when}, and cut again at write {until:?}");
+        let now = nothing_is_lost(known, &when);
+        let state = recovery(&first.unchained, &first.found, &now.found);
+        println!("{when}: {state:?}");
+        (
+            state,
+            replayed["writes"].as_u64().expect("a number of writes"),
+        )
+    };
+    let (state, writes) = cut_at(None);
+    assert_eq!(
+        state,
+        Recovery::Done,
+        "{when}: the next open put nothing back"
+    );
+    let (mut before, mut after) = (0, writes);
+    while after - before > 1 {
+        let middle = before + (after - before) / 2;
+        begun.restore();
+        match cut_at(Some(middle)).0 {
+            Recovery::NotBegun => before = middle,
+            Recovery::Midway => return true,
+            Recovery::Done => after = middle,
+        }
+    }
+    false
 }
 
 /// Cut the power of an import `cuts` times or more, each time at another write of its disk. What the
@@ -913,8 +1069,8 @@ fn cut_an_import(options: &str, cuts: usize) {
     let relocates = options.contains("--relocate");
     // The first import tells how many writes one takes: the cuts are spread over them.
     let (mut writes, mut all) = (None, 0);
-    let (mut midway, mut between, mut cut) = (0, 0, 0);
-    while cut < cuts || (relocates && between == 0 && cut < 3 * cuts) {
+    let (mut midway, mut between, mut recovering, mut cut) = (0, 0, 0, 0);
+    while cut < cuts || (relocates && recovering == 0 && cut < 3 * cuts) {
         verb(&["restore", "before-import"]);
         shell_within("client-1", "600", &import);
         // By the golden ratio, so that any number of cuts lies evenly over the run.
@@ -933,15 +1089,23 @@ fn cut_an_import(options: &str, cuts: usize) {
         } else if (1..all).contains(&progress.arrived) {
             midway += 1;
         }
-        between += progress.unchained;
+        between += progress.unchained.len();
+        if !relocates {
+            let source = below(&progress.found, "source");
+            assert_eq!(is_untouched(&known, &source), Ok(()), "{when}");
+        }
         println!("{when}: {} of {all} arrived", progress.arrived);
-        if progress.unchained > 0 {
-            // Once more, while the next open puts the file back.
+        if relocates && recovering == 0 && !progress.unchained.is_empty() {
+            recovering += usize::from(cut_the_recovery(&known, &progress, &when));
+        } else if !progress.unchained.is_empty() {
+            // Once more, while the next open looks at the file.
             shell_within("client-1", "600", &capsule("library check"));
             let until = (30 + cut * 7 % 120).to_string();
             verb(&["power", "cut", "client-1", "--until", &until]);
             verb(&["power", "on", "client-1"]);
-            nothing_is_lost(&known, &format!("{when}, and cut again"));
+            let now = nothing_is_lost(&known, &format!("{when}, and cut again"));
+            let state = recovery(&progress.unchained, &progress.found, &now.found);
+            recovering += usize::from(relocates && state == Recovery::Midway);
         }
         finish(&known, options, &when);
         cut += 1;
@@ -953,6 +1117,11 @@ fn cut_an_import(options: &str, cuts: usize) {
     assert!(
         between > 0 || !relocates,
         "no cut fell between the move of an original and its chain"
+    );
+    println!("{recovering} second cuts fell while a file was put back");
+    assert!(
+        recovering > 0 || !relocates,
+        "no second cut fell while the next open put a file back"
     );
 }
 
@@ -966,4 +1135,52 @@ fn a_power_cut_during_a_relocating_import_loses_no_original() {
 #[ignore = "needs KVM: mise run test-sandbox"]
 fn a_power_cut_during_a_copying_import_loses_no_original() {
     cut_an_import("", 6);
+}
+
+fn files(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = files
+        .iter()
+        .map(|(path, hash)| ((*path).to_owned(), (*hash).to_owned()));
+    owned.collect()
+}
+
+/// No machine is needed to know what the cuts are judged by.
+#[test]
+fn a_source_that_an_import_should_not_have_changed_is_found() {
+    let known = files(&[("source/a", "1"), ("source/b", "2"), ("source/b2", "2")]);
+    is_untouched(&known, &known).unwrap();
+    for wrong in [
+        files(&[("source/a", "1"), ("source/b", "2")]),
+        files(&[("source/a", "9"), ("source/b", "2"), ("source/b2", "2")]),
+        [known.clone(), files(&[("source/c", "3")])].concat(),
+    ] {
+        assert!(is_untouched(&known, &wrong).is_err(), "{wrong:?}");
+    }
+
+    // Either of the two may be the one that stays.
+    keeps_duplicates(&known, &files(&[("source/b", "2")])).unwrap();
+    keeps_duplicates(&known, &files(&[("source/b2", "2")])).unwrap();
+    for wrong in [
+        files(&[]),
+        known.clone(),
+        files(&[("source/a", "1"), ("source/b", "2")]),
+        files(&[("source/c", "2")]),
+    ] {
+        assert!(keeps_duplicates(&known, &wrong).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_file_that_is_half_put_back_is_told_from_one_that_is_not_or_is() {
+    let original = files(&[("library/media/x.jpg", "1")]);
+    let record = files(&[("library/media/x.sidecar.cbor", "r")]);
+    // A copy of the same content was at the source all the time.
+    let copy = files(&[("source/copy", "1")]);
+    let back = files(&[("source/a", "1")]);
+    let before = [&original[..], &record, &copy].concat();
+    let state = |now: &[&[(String, String)]]| recovery(&original, &before, &now.concat());
+    assert_eq!(state(&[&original, &record, &copy]), Recovery::NotBegun);
+    assert_eq!(state(&[&record, &copy, &back]), Recovery::Midway);
+    assert_eq!(state(&[&original, &record, &copy, &back]), Recovery::Midway);
+    assert_eq!(state(&[&copy, &back]), Recovery::Done);
 }

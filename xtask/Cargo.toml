@@ -39,6 +39,8 @@ tracing-subscriber = { workspace = true }
 # `screenshot-tui`: how many cells a grapheme of a TUI frame covers. Already in the graph
 # through ratatui; xtask spawns the CLI for the frames rather than linking it.
 unicode-width = "0.2"
+# `rehearse-import`: an exported name that was cut is in this form. Already in the graph.
+unicode-normalization = "0.1.26"
 
 [dev-dependencies]
 # With `test-support`, so the fixture generators' own tests build without `kat`.
