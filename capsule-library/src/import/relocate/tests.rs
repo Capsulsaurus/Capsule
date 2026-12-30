@@ -1128,6 +1128,43 @@ fn a_file_that_changes_is_left_as_it_is_now() {
     assert!(!held.is_unchanged().unwrap());
 }
 
+/// The EXIF of a TIFF is read by itself, after the read for the hash. A file that is saved during it
+/// is not imported with what either of the two said.
+#[test]
+fn a_tiff_that_is_saved_while_its_metadata_is_read_is_left_as_it_is_now() {
+    // One directory with `Model`, and no picture.
+    let tiff = |model: &[u8; 3]| {
+        let mut tiff = b"II\x2A\0\x08\0\0\0\x01\0\x10\x01\x02\0\x04\0\0\0".to_vec();
+        tiff.extend(model);
+        tiff.resize(1 << 20, 0);
+        tiff
+    };
+    let fixture = Fixture::with(&[("a.tiff", tiff(b"Old"))]);
+    let path = fixture.source().join("a.tiff");
+    let mut ws = library(&fixture.library());
+    // Past the read for the hash and the start that tells what the file is.
+    let (hashed, head) = (1 << 20, 64 << 10);
+    faults::edit_after(&path, hashed + head, &tiff(b"New"));
+    let summary = relocate(&mut ws, &fixture.source());
+    assert!(
+        matches!(outcome_of(&summary, &path), ImportOutcome::ChangedSincePlan),
+        "{summary:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), tiff(b"New"));
+    assert!(ws.asset_ids().is_empty());
+
+    // Saved once more in peace, it is imported as it is.
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    let camera = ws
+        .asset(&ws.asset_ids()[0])
+        .unwrap()
+        .sidecar
+        .camera_id
+        .clone();
+    assert_eq!(camera.unwrap().model, "New");
+}
+
 /// Something is saved under the old name before the file is put back: neither is replaced, the
 /// original stays in the library, both paths are told, and it goes back once the place is free.
 #[test]

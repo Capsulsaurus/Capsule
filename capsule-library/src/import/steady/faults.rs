@@ -40,8 +40,16 @@ fn read_counts() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
 
 pub(crate) fn count(path: &Path, bytes: usize) {
     *read_counts().entry(path.to_path_buf()).or_default() += bytes as u64;
-    let edit = edits().remove(path);
-    if let Some(edit) = edit {
+    let edit = {
+        let mut edits = edits();
+        let due = edits.get_mut(path).is_some_and(|(after, _)| {
+            let is_due = *after <= bytes as u64;
+            *after = after.saturating_sub(bytes as u64);
+            is_due
+        });
+        due.then(|| edits.remove(path)).flatten()
+    };
+    if let Some((_, edit)) = edit {
         std::fs::write(path, edit).expect("the test edits its file");
     }
 }
@@ -60,16 +68,23 @@ pub(crate) fn paused(path: &Path) -> Duration {
     pauses.get(path).copied().unwrap_or_default()
 }
 
-/// What a file is overwritten with once a part of it was read.
-static EDITS: Mutex<BTreeMap<PathBuf, Vec<u8>>> = Mutex::new(BTreeMap::new());
+/// What a file is overwritten with, and how many more bytes of it are read before that.
+type Edits = BTreeMap<PathBuf, (u64, Vec<u8>)>;
 
-fn edits() -> MutexGuard<'static, BTreeMap<PathBuf, Vec<u8>>> {
+static EDITS: Mutex<Edits> = Mutex::new(BTreeMap::new());
+
+fn edits() -> MutexGuard<'static, Edits> {
     EDITS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Let somebody save `bytes` as the file at `path` while it is read for the next time.
 pub(crate) fn edit_during_read(path: &Path, bytes: &[u8]) {
-    edits().insert(path.to_path_buf(), bytes.to_vec());
+    edit_after(path, 0, bytes);
+}
+
+/// [`edit_during_read`], once `after` more bytes of the file were read.
+pub(crate) fn edit_after(path: &Path, after: u64, bytes: &[u8]) {
+    edits().insert(path.to_path_buf(), (after, bytes.to_vec()));
 }
 
 /// How many bytes were read of the file at `path`, those read again included.
