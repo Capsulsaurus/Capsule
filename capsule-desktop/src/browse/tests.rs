@@ -364,3 +364,42 @@ fn photos_that_were_imported_join_the_list_around_the_current_one() {
     assert_eq!(flag, Some(CullFlag::Pick));
     assert_eq!(browser.undo().map(|undo| undo.at), Some(every[2].id));
 }
+
+#[test]
+fn what_is_sent_is_what_the_list_is_of() {
+    let mut photos = photos(5, 1);
+    let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
+    // The second to the fourth are a burst, of which two are picks.
+    let stack = Uuid::from_u128(1 << 100);
+    for (at, photo) in photos[1..4].iter_mut().enumerate() {
+        photo.stack = Some(StackPlace {
+            stack_id: stack,
+            role: if at == 0 {
+                StackRole::Primary
+            } else {
+                StackRole::Member
+            },
+            member_index: None,
+        });
+    }
+    for at in [1, 3, 4] {
+        photos[at].grade.flag = CullFlag::Pick;
+    }
+    let mut browser = Browser::new(Shelves::new(photos, &ids, []));
+    assert_eq!(browser.len(), 3, "the burst is closed");
+    assert_eq!(browser.all_chosen(), ids);
+    assert_eq!(browser.chosen(&[1]), ids[1..4]);
+    assert!(browser.chosen(&[]).is_empty());
+
+    let picks = Filter {
+        flag: Some(CullFlag::Pick),
+        ..Filter::default()
+    };
+    browser.choose(Choice::Everything, picks);
+    assert_eq!(browser.all_chosen(), [ids[1], ids[3], ids[4]]);
+    assert_eq!(browser.chosen(&[0]), [ids[1], ids[3]]);
+
+    // Of the photos that were found, and not of their stack.
+    browser.choose(Choice::Found(vec![ids[2]]), Filter::default());
+    assert_eq!(browser.all_chosen(), [ids[2]]);
+}

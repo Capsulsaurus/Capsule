@@ -54,6 +54,10 @@ const OTHER: &[(&str, &str)] = &[
         "the format field of an exported sidecar",
     ),
     (
+        "capsule-edit-folder/v1",
+        "the format field of an edit folder's record",
+    ),
+    (
         "share-metadata/v2",
         "a record's version field, and the label that seals it",
     ),

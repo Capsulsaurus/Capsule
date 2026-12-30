@@ -266,6 +266,30 @@ impl Item<'_> {
     }
 }
 
+/// What a plan goes by beside its options.
+pub(super) struct Place {
+    /// The names it can hold.
+    pub target: Target,
+    /// The names it has already.
+    pub taken: Taken,
+    /// The assets that are there, which are left out of the plan.
+    pub there: BTreeSet<Uuid>,
+    /// Whether no two photos may have names that differ in their endings alone, but for those of one
+    /// pair. What another program makes of a photo often has its name with another ending.
+    pub one_stem_each: bool,
+}
+
+impl Place {
+    fn empty(target: Target) -> Self {
+        Self {
+            target,
+            taken: Taken::default(),
+            there: BTreeSet::new(),
+            one_stem_each: false,
+        }
+    }
+}
+
 /// What the options ask for.
 struct Selected<'a> {
     assets: Vec<&'a AssetState>,
@@ -327,6 +351,26 @@ impl Workspace {
         destination: PathBuf,
         places: Places<'_>,
     ) -> Result<Plan, PlanError> {
+        let place = Place::empty(Target::of(options.container, &destination));
+        let (plan, _) = self.plan_in(options, destination, places, place)?;
+        Ok(plan)
+    }
+
+    /// [`plan_export`](Self::plan_export) into a `place` that has files already. With the plan come
+    /// the assets that were asked for and are there.
+    pub(super) fn plan_in(
+        &self,
+        options: ExportOptions,
+        destination: PathBuf,
+        places: Places<'_>,
+        place: Place,
+    ) -> Result<(Plan, Vec<Uuid>), PlanError> {
+        let Place {
+            target,
+            taken,
+            there,
+            one_stem_each,
+        } = place;
         let format = options.kind.format(options.quality);
         if let Some(format) = format.filter(|format| !format.is_available()) {
             return Err(PlanError::UnavailableKind(format.extension()));
@@ -347,7 +391,10 @@ impl Workspace {
             mut refused,
             search_remarks,
         } = self.select(&options, places)?;
-        let target = Target::of(options.container, &destination);
+        let (sent, wanted): (Vec<_>, Vec<_>) = wanted
+            .into_iter()
+            .partition(|asset| there.contains(&asset.asset_id));
+        let sent = sent.into_iter().map(|asset| asset.asset_id).collect();
         let photos = wanted.iter().map(|asset| asset.asset_id).collect();
         let mut attached = self.attached_by_photo(&photos);
         let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
@@ -417,7 +464,7 @@ impl Workspace {
             .count();
         let videos_unexamined = items.iter().filter(|item| is_video(item.asset)).count();
 
-        let (groups, renamed) = self.lay_out(items, &options, target);
+        let (groups, renamed) = self.lay_out(items, &options, (target, one_stem_each), taken);
         let (parts, oversized) = split(groups, &options);
         refused.sort_by_key(|refusal| refusal.asset);
         let plan = Plan {
@@ -442,7 +489,7 @@ impl Workspace {
             renamed = plan.renamed.len(),
             "export: planned"
         );
-        Ok(plan)
+        Ok((plan, sent))
     }
 
     /// The assets asked for, oldest first, and those that may not leave. An asset the user named
@@ -546,7 +593,8 @@ impl Workspace {
         &self,
         items: Vec<Item<'_>>,
         options: &ExportOptions,
-        target: Target,
+        (target, one_stem_each): (Target, bool),
+        mut taken: Taken,
     ) -> (Vec<Vec<Entry>>, Vec<Renamed>) {
         let mut groups: Vec<Vec<Item<'_>>> = Vec::with_capacity(items.len());
         let mut pairs: BTreeMap<Uuid, usize> = BTreeMap::new();
@@ -568,7 +616,6 @@ impl Workspace {
             }
         }
         let width = groups.len().to_string().len();
-        let mut taken = Taken::default();
         let mut named: Vec<Vec<PathBuf>> = Vec::with_capacity(groups.len());
         for (at, group) in groups.iter_mut().enumerate() {
             // The still or the RAW names the pair.
@@ -586,6 +633,7 @@ impl Workspace {
                 &wanted,
                 &mut taken,
                 options.sidecars,
+                one_stem_each,
             ));
         }
 
@@ -761,6 +809,7 @@ fn name_media(
     wanted: &str,
     taken: &mut Taken,
     sidecars: Sidecars,
+    one_stem_each: bool,
 ) -> Vec<PathBuf> {
     let path = |item: &Item<'_>, counter: &str| match &item.own {
         Some((stem, ending)) => format!("{folder}{stem}{counter}{ending}"),
@@ -779,6 +828,11 @@ fn name_media(
             continue;
         }
         let photos: Vec<String> = group.iter().map(|item| path(item, &counter)).collect();
+        let is_free = |photo: &String| taken.is_free_stem(&stem_of(Path::new(photo)));
+        // Each keeps its own stem where nothing was made up above.
+        if one_stem_each && !is_generated && !photos.iter().all(is_free) {
+            continue;
+        }
         let mut kept = photos.clone();
         if sidecars.xmp {
             kept.extend(photos.iter().map(|photo| format!("{photo}.xmp")));
@@ -789,16 +843,21 @@ fn name_media(
         if taken.files(kept.iter().map(String::as_str)) {
             let photos: Vec<PathBuf> = photos.into_iter().map(PathBuf::from).collect();
             for photo in &photos {
-                taken.stem(&photo.with_extension("").display().to_string());
+                taken.stem(&stem_of(photo));
             }
             return photos;
         }
     }
 }
 
+/// The path of `photo` without its ending.
+pub(super) fn stem_of(photo: &Path) -> String {
+    photo.with_extension("").display().to_string()
+}
+
 /// What the photos that share a stem have in common.
 fn stem_key(photo: &Path) -> PathBuf {
-    names::key(&photo.with_extension("").display().to_string()).into()
+    names::key(&stem_of(photo)).into()
 }
 
 /// Fill parts in order. A group that does not fit in what is left of one starts the next.

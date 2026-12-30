@@ -415,6 +415,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: super::ExportCommands,
     },
+    /// Edit photos in another program: send copies to a folder, and collect what it made
+    EditFolder {
+        #[command(subcommand)]
+        command: super::EditFolderCommands,
+    },
     /// Name the places a library's photos were taken, offline
     Places {
         #[command(subcommand)]

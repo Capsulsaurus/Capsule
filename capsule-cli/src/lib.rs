@@ -74,6 +74,7 @@ mod drop_inbox;
 pub mod drop_links;
 mod duplicates;
 pub mod edit;
+mod edit_folder;
 pub mod export;
 mod failure;
 pub mod federation;
@@ -1163,6 +1164,7 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Export ────────────────────────────────────────────────────────
         Commands::Export { command } => Box::pin(export_command(command)).await?,
+        Commands::EditFolder { command } => edit_folder::run(command)?,
 
         // ── Places ────────────────────────────────────────────────────────
         Commands::Places { command } => match command {

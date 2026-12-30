@@ -34,7 +34,7 @@ use crate::strings::Strings;
 const FLAGS: [CullFlag; 3] = [CullFlag::Neutral, CullFlag::Pick, CullFlag::Reject];
 
 /// The most rows of a list. A collection has thousands of folders.
-const ROWS: usize = 100;
+pub(super) const ROWS: usize = 100;
 
 /// The strings that say how an import ended.
 const DONE: &str = "app.import.run.done.title";
@@ -592,14 +592,11 @@ impl Importer {
             Event::ImportFinished { outcome, cancelled } => self.finish(outcome, cancelled),
             Event::Ended => self.lose_session(),
             // For the gallery.
-            Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {}
-        }
-        let window = self.window.upgrade();
-        if !self.is_writing()
-            && let Some(window) = window
-            && window.imp().is_closing.get()
-        {
-            window.close();
+            // For the gallery, and for the page of the edit folder.
+            Event::Saved { .. }
+            | Event::NotSaved { .. }
+            | Event::Swept { .. }
+            | Event::EditFolder(_) => {}
         }
     }
 
@@ -657,7 +654,7 @@ impl Importer {
     // ── What was imported ──────────────────────────────────────────────────────────────────────
 
     /// The library has photos that the list does not show. An empty list shows them at once.
-    fn fall_behind(&self) {
+    pub(super) fn fall_behind(&self) {
         if self.is_behind.replace(true) {
             return;
         }
@@ -945,7 +942,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// A row that says `title`, and `subtitle` below it. Neither is markup: they are names of files.
-fn row(title: &str, subtitle: &str) -> adw::ActionRow {
+pub(super) fn row(title: &str, subtitle: &str) -> adw::ActionRow {
     adw::ActionRow::builder()
         .use_markup(false)
         .title(title)
@@ -953,7 +950,7 @@ fn row(title: &str, subtitle: &str) -> adw::ActionRow {
         .build()
 }
 
-fn heading(text: &str) -> gtk4::Label {
+pub(super) fn heading(text: &str) -> gtk4::Label {
     gtk4::Label::builder()
         .label(text)
         .css_classes(["heading"])

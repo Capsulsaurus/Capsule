@@ -462,6 +462,112 @@ impl Workspace {
     }
 }
 
+/// Writes the files of a plan of one part that its folder does not have, one with each
+/// [`step`](Self::step). No job is kept: the next run looks at the folder again, and one that was cut
+/// off leaves whole files and one temporary.
+pub(super) struct Missing {
+    /// The files that were written.
+    pub written: Vec<Written>,
+    pub failed: Vec<Failure>,
+    /// How many files are done with.
+    at: usize,
+    /// The assets of the files that failed.
+    left_out: BTreeSet<Uuid>,
+    bytes: u64,
+    told: Instant,
+    is_stopped: bool,
+}
+
+impl Missing {
+    /// Begin with `plan`, and tell how much there is.
+    pub(super) fn start(
+        plan: &Plan,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<Self, RunError> {
+        discard(&partial(plan)).map_err(RunError::Destination)?;
+        let planned = Event::Planned {
+            job: plan.id,
+            files: plan.entries().count(),
+            parts: plan.parts.len(),
+            bytes: plan.parts.iter().map(Part::bytes).sum(),
+        };
+        Ok(Self {
+            written: Vec::new(),
+            failed: Vec::new(),
+            at: 0,
+            left_out: BTreeSet::new(),
+            bytes: 0,
+            told: Instant::now(),
+            is_stopped: on_event(planned).is_break(),
+        })
+    }
+
+    /// The file that is next, or `None` at the end and once the run is stopped.
+    pub(super) fn next<'p>(&self, plan: &'p Plan) -> Option<&'p Entry> {
+        let entries = &plan.parts.first()?.entries;
+        entries.get(self.at).filter(|_| !self.is_stopped)
+    }
+
+    /// Whether every file is done with.
+    pub(super) fn is_finished(&self, plan: &Plan) -> bool {
+        self.at == plan.entries().count()
+    }
+
+    /// Write the next file. False when there is none.
+    pub(super) fn step(
+        &mut self,
+        workspace: &Workspace,
+        plan: &Plan,
+        originals: &mut dyn Originals,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<bool, RunError> {
+        let Some(entry) = self.next(plan) else {
+            return Ok(false);
+        };
+        self.at += 1;
+        let path = plan.destination.join(&entry.path);
+        if self.left_out.contains(&entry.asset) || path.symlink_metadata().is_ok() {
+            return Ok(true);
+        }
+        let mut run = Run {
+            workspace,
+            plan,
+            originals,
+            progress: Progress {
+                tell: on_event,
+                written: self.bytes,
+                told: self.told,
+                stopped: false,
+            },
+            failed: Vec::new(),
+        };
+        let done = run.missing(entry, &path);
+        (self.bytes, self.told, self.is_stopped) = (
+            run.progress.written,
+            run.progress.told,
+            run.progress.stopped,
+        );
+        match done {
+            Ok(written) => self.written.push(written),
+            Err(fault) => {
+                remove_partial(plan);
+                match fault {
+                    Fault::Stopped => self.at -= 1,
+                    Fault::Asset(failure) => {
+                        self.left_out.insert(entry.asset);
+                        self.failed.push(failure);
+                    }
+                    Fault::Destination(error) => return Err(RunError::Destination(error)),
+                    Fault::Occupied(path) => return Err(RunError::Occupied(path)),
+                    Fault::Unreachable(reason) => return Err(RunError::Unreachable(reason)),
+                    Fault::Job(error) => return Err(RunError::Job(error)),
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
 /// Refuse to start where files would be written over.
 fn check_destination(plan: &Plan) -> Result<(), RunError> {
     let mut listed = match fs::read_dir(&plan.destination) {
@@ -630,6 +736,33 @@ impl Run<'_, '_> {
             path: &entry.path,
             failure: failure.map(|failure| failure.reason.as_str()),
         });
+    }
+
+    /// Write `entry` to `path`, where nothing is.
+    fn missing(&mut self, entry: &Entry, path: &Path) -> Result<Written, Fault> {
+        let temporary = partial(self.plan);
+        self.progress.say(Event::EntryStarted { path: &entry.path });
+        let written = self.prepare(entry).and_then(|ready| {
+            self.write(entry, ready, |meta, from| {
+                fill(&temporary, meta.modified, |file| {
+                    io::copy(from, file).map(drop)
+                })
+            })
+        });
+        if let Err(Fault::Asset(failure)) = &written {
+            self.finished(entry, Some(failure));
+        }
+        let written = written?;
+        match move_to_free_name(&temporary, path) {
+            Ok(()) => {}
+            // Somebody put a file there meanwhile. It stays.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(Fault::Occupied(path.to_owned()));
+            }
+            Err(error) => return Err(Fault::Destination(error)),
+        }
+        self.finished(entry, None);
+        Ok(written)
     }
 
     fn folder(&mut self, job: &mut Job, report: &mut ExportReport) -> Result<(), Fault> {
