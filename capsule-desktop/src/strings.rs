@@ -1,5 +1,6 @@
 //! What the app says, from the catalogs under `locales/`, in the user's language.
 
+use std::path::Path;
 use std::time::Duration;
 
 use capsule_app::pass::{Give, StepFlag, Verb};
@@ -8,7 +9,7 @@ use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
-use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace, SourceGone};
+use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace};
 
 use crate::browse::{Filter, Kind, Photo};
 use crate::library::Refusal;
@@ -410,7 +411,8 @@ impl Strings {
         match &summary.stopped {
             // The title says that it was stopped.
             None | Some(ImportStop::Cancelled) => {}
-            Some(ImportStop::SourceGone(gone)) => said.push(self.source_gone(gone)),
+            Some(ImportStop::SourceGone(gone)) => said.push(self.gone(&gone.0)),
+            Some(ImportStop::LibraryGone(gone)) => said.push(self.gone(&gone.0)),
             Some(ImportStop::NoSpace(space)) => said.push(self.no_space(*space, size)),
         }
         said.push(self.counted(
@@ -434,7 +436,8 @@ impl Strings {
     #[must_use]
     pub fn import_failure(&self, failure: &ImportFailure, size: Size) -> String {
         match failure {
-            ImportFailure::SourceGone(gone) => self.source_gone(gone),
+            ImportFailure::SourceGone(gone) => self.gone(&gone.0),
+            ImportFailure::LibraryGone(gone) => self.gone(&gone.0),
             ImportFailure::NoSpace(space) => self.no_space(*space, size),
             ImportFailure::Folder(error) => {
                 let detail = error.to_string();
@@ -448,7 +451,8 @@ impl Strings {
         }
     }
 
-    fn source_gone(&self, SourceGone(path): &SourceGone) -> String {
+    /// That `path`, a source or the library, is no longer there.
+    fn gone(&self, path: &Path) -> String {
         let path = path.display().to_string();
         let path = [("path", Value::Str(&path))];
         self.with("app.import_folders.stopped.source_gone", &path)

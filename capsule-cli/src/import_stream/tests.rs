@@ -40,6 +40,7 @@ fn the_report_names_what_was_not_taken() {
             released("/src/a/3.jpg", vec![], CaptureSource::ImportClock),
         ],
         halted: None,
+        nothing_read: false,
     };
     run.outcomes[0].attributes = vec!["user.xdg.tags".to_owned()];
     let report = StreamImportReport::new(&plan, &run);
@@ -150,6 +151,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
             outcome("/src/b.jpg", StreamedState::Duplicate),
         ],
         halted: None,
+        nothing_read: false,
     };
     let report = StreamImportReport::new(&plan, &run);
     assert_eq!((report.released, report.duplicates), (1, 1));

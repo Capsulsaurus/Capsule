@@ -644,10 +644,7 @@ impl Importer {
             Ok(summary) => self.draw_done(title, &summary),
             Err(failure) => {
                 self.tell_failure(&failure);
-                if matches!(
-                    failure,
-                    ImportFailure::SourceGone(_) | ImportFailure::NoSpace(_)
-                ) {
+                if failure.can_go_on() {
                     self.offer_to_go_on();
                 }
             }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
 use capsule_library::import::{NotEnoughSpace, PlanCounts, SourceGone};
+use capsule_library::library::LibraryGone;
 use uuid::Uuid;
 
 use super::*;
@@ -349,6 +350,18 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     assert_eq!(clean.left_undone(), None);
 }
 
+/// A dead disk that nothing was read of cannot be known as one. The run says what it may be.
+#[test]
+fn a_run_that_could_read_nothing_says_so() {
+    let mut run = summary();
+    for (nothing_read, said) in [(false, false), (true, true)] {
+        run.nothing_read = nothing_read;
+        let report = ImportReport::new(7, 7, &run);
+        let undone = report.left_undone().expect("a file failed");
+        assert_eq!(undone.contains("Nothing could be read"), said, "{undone}");
+    }
+}
+
 /// A run that did not come to its last file says why, how much is left and what to do, and is not a
 /// success even when no file failed.
 #[test]
@@ -359,7 +372,11 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         not_reached: 4,
         ..ImportExecutionSummary::default()
     };
-    let gone = ImportStop::SourceGone(SourceGone(PathBuf::from("/mnt")));
+    let gone = ImportStop::SourceGone(SourceGone(
+        PathBuf::from("/mnt"),
+        Some(PathBuf::from("/mnt/bad.jpg")),
+    ));
+    let library = ImportStop::LibraryGone(LibraryGone(PathBuf::from("/usb")));
     let full = ImportStop::NoSpace(NotEnoughSpace {
         needed: 3 << 20,
         available: 1 << 20,
@@ -368,6 +385,7 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         (full, "no_space", "needs 3 MiB and the library's volume has"),
         (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
         (gone, "source_gone", "/mnt is no longer there"),
+        (library, "library_gone", "/usb can no longer be read"),
     ] {
         let report = ImportReport::new(5, 5, &stopped(stop));
         let json = serde_json::to_value(&report).expect("the report serializes");
@@ -376,6 +394,10 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         let undone = report.left_undone().expect("it is not done");
         assert!(undone.contains(said), "{undone}");
         assert!(undone.contains("run the same command again"), "{undone}");
+        if kind == "source_gone" {
+            assert_eq!(json["stopped"]["file"], "/mnt/bad.jpg");
+            assert!(undone.contains("at /mnt/bad.jpg") && undone.contains("--exclude"));
+        }
         let line = summary_line(&report);
         assert!(line.contains("Stopped with 4 file(s) to go"), "{line}");
     }

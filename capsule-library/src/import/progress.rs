@@ -9,6 +9,7 @@ use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
+use crate::library::LibraryGone;
 use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
 /// Outcome for a single imported file.
@@ -140,6 +141,8 @@ pub enum ImportStop {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+    /// The library's volume does not take writes any more.
+    LibraryGone(LibraryGone),
 }
 
 /// Summary of an import run.
@@ -153,6 +156,9 @@ pub struct ImportExecutionSummary {
     /// How many files of the plan a run that stopped did not come to. They have no outcome, and the
     /// next run of the same import takes them.
     pub not_reached: usize,
+    /// Whether files were to be read and each failed as those of a dead disk do. Then the disk may be
+    /// dead without having been known by it, as none of its files was read before.
+    pub nothing_read: bool,
 }
 
 impl ImportExecutionSummary {

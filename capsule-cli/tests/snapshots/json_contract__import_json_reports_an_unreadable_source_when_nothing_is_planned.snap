@@ -20,6 +20,7 @@ status: 8
   "left_in_place": 0,
   "links_not_followed": 0,
   "not_reached": 0,
+  "nothing_read": false,
   "outcomes": [
     {
       "asset_id": null,

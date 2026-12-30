@@ -43,13 +43,14 @@ pub(crate) fn walk(
     enter: impl Fn(&Path) -> bool,
     mut met: impl FnMut(Met),
 ) -> Result<Vec<SourceRoot>, SourceGone> {
+    crate::import::steady::begin();
     let watched = watch(source);
     let mut ahead = vec![(source.to_path_buf(), None)];
     while let Some((path, known)) = ahead.pop() {
         let kind = match kind_of(&path, known, path == source) {
             Ok(kind) => kind,
             Err(error) => {
-                gone(&watched, &path).map_or(Ok(()), Err)?;
+                gone(&watched, &path, &error).map_or(Ok(()), Err)?;
                 met(Met::Unknown(path, error));
                 continue;
             }
@@ -70,7 +71,10 @@ pub(crate) fn walk(
                 let (mut entries, failed) = list(&path);
                 if let Some(error) = failed {
                     // Asked of a file in it, so that the source itself is looked at too.
-                    gone(&watched, &path.join("_")).map_or(Ok(()), Err)?;
+                    if let Some(SourceGone(source, _)) = gone(&watched, &path.join("_"), &error) {
+                        let folder = (path != source).then_some(path);
+                        return Err(SourceGone(source, folder));
+                    }
                     met(Met::UnreadFolder(path, error));
                 }
                 entries.sort_unstable_by(|(a, _), (b, _)| b.cmp(a));

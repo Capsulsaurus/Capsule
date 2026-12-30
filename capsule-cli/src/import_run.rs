@@ -7,7 +7,7 @@
 //! mode only: a move deletes sources once the server holds them, which belongs to
 //! `capsule import --move --push`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use capsule_core::domain::ImportMode;
 use capsule_library::import::{
@@ -61,7 +61,7 @@ pub(crate) fn import_scanned(
         ..Default::default()
     };
     let plan_result = plan(scan_result, workspace.db(), &config)
-        .map_err(|e| eyre!("Planning the import failed: {e}"))?;
+        .map_err(|e| failed("Planning the import failed", workspace.root(), &e))?;
     tracing::debug!(candidates, files, "import: planned");
     let summary = execute_with_source_metadata(
         &plan_result,
@@ -71,7 +71,7 @@ pub(crate) fn import_scanned(
         |_| {},
         &CancellationToken::new(),
     )
-    .map_err(|e| eyre!("The import failed: {e}"))?;
+    .map_err(|e| failed("The import failed", workspace.root(), &e))?;
     let report = ImportReport::new(candidates, files, &summary)
         .with_stranded(workspace.stranded_originals());
     tracing::info!(
@@ -81,6 +81,13 @@ pub(crate) fn import_scanned(
         "import: finished"
     );
     Ok(report)
+}
+
+/// `what` failed with `error`, or because of the disk of the library at `root`, which is then said.
+pub(crate) fn failed(what: &str, root: &Path, error: &impl std::fmt::Display) -> eyre::Report {
+    let error = error.to_string();
+    let why = capsule_library::library::volume_failure(root, &error).unwrap_or(error);
+    eyre!("{what}: {why}")
 }
 
 #[cfg(test)]

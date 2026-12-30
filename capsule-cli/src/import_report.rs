@@ -11,7 +11,7 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
+use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -116,6 +116,8 @@ pub enum StoppedEarly {
     SourceGone {
         /// The source.
         path: String,
+        /// The file in it whose read failed. If each run ends there, `--exclude` leaves it out.
+        file: Option<String>,
     },
     /// The volume of the library had no room for the next file.
     NoSpace {
@@ -123,6 +125,11 @@ pub enum StoppedEarly {
         needed: u64,
         /// What was free.
         available: u64,
+    },
+    /// The library could no longer be read or written: its disk was pulled or has failed.
+    LibraryGone {
+        /// The library.
+        path: String,
     },
 }
 
@@ -134,8 +141,12 @@ impl From<&ImportStop> for StoppedEarly {
                 available: space.available,
             },
             ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::LibraryGone(gone) => Self::LibraryGone {
+                path: gone.0.display().to_string(),
+            },
             ImportStop::SourceGone(gone) => Self::SourceGone {
                 path: gone.0.display().to_string(),
+                file: gone.1.as_ref().map(|file| file.display().to_string()),
             },
         }
     }
@@ -208,6 +219,8 @@ pub struct ImportReport {
     pub stopped: Option<StoppedEarly>,
     /// Files a run that stopped did not come to. They are not in `outcomes`.
     pub not_reached: usize,
+    /// Files were to be read and each failed as those of a dead disk do.
+    pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
     /// One entry per source file the run reached, sorted by path.
@@ -259,6 +272,7 @@ impl ImportReport {
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
+            nothing_read: summary.nothing_read,
             stranded: Vec::new(),
             outcomes,
         }
@@ -291,6 +305,9 @@ impl ImportReport {
         if self.errors > 0 {
             parts.push(format!("{} file(s) could not be imported.", self.errors));
         }
+        if self.nothing_read && self.stopped.is_none() {
+            parts.push(NOTHING_READ.to_owned());
+        }
         if self.left_in_place > 0 {
             parts.push(format!(
                 "{} file(s) could not be moved in place and are where they were.",
@@ -305,16 +322,24 @@ impl ImportReport {
                 "The import was stopped with {to_go} file(s) to go; run the same command again to \
                  go on."
             )),
-            Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-                "The source {path} is no longer there, so the import stopped with {to_go} file(s) \
-                 to go. Connect it and run the same command again to go on."
+            Some(StoppedEarly::SourceGone { path, file }) => parts.push(format!(
+                "The source {path} is no longer there, or its disk can no longer be read, so the \
+                 import stopped with {to_go} file(s) to go. Connect it and run the same command \
+                 again to go on{}.",
+                file.as_deref()
+                    .map_or_default(|file| way_past(file.as_ref()))
+            )),
+            Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+                "The library {path} can no longer be read or written, so the import stopped with \
+                 {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
             Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
-                "The next file needs {} and the library's volume has {} free, so the import \
-                 stopped with {to_go} file(s) to go. Free some space and run the same command \
-                 again to go on.",
+                "The import needs {} and the library's volume has {} free, so it stopped with \
+                 {to_go} file(s) to go. Free at least {} more and run the same command again to go \
+                 on.",
                 human_bytes(*needed),
-                human_bytes(*available)
+                human_bytes(*available),
+                human_bytes(needed.saturating_sub(*available))
             )),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -335,6 +360,10 @@ impl ImportReport {
         filed.collect()
     }
 }
+
+/// What is said when files were to be read and none could be.
+pub(crate) const NOTHING_READ: &str = "Nothing could be read from the source. Its disk may have \
+     failed or be disconnected: connect it again and run the same command again.";
 
 /// Why an exporter's sidecar reached no file.
 pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
@@ -506,8 +535,12 @@ pub fn summary_line(report: &ImportReport) -> String {
                 report.not_reached
             ));
         }
-        Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because {path} is no longer there.",
+        Some(StoppedEarly::SourceGone { path, .. }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} is no longer there or cannot be read.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(

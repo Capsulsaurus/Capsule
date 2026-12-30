@@ -14,7 +14,7 @@ use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
     AssetUploader, CancellationToken, ImportActionPlan, ImportConfig, ImportOutcome,
     SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
-    StreamingOptions, StreamingReport, UploadHalt, execute_streaming,
+    StreamingOptions, StreamingReport, UploadHalt, execute_streaming, way_past,
 };
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
 use capsule_library::lifecycle::{LifecycleError, StreamedImport, Workspace};
@@ -100,10 +100,15 @@ pub struct StreamFileOutcome {
 /// Why a run stopped before the last file. The same command goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamPause {
-    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled`, `source_gone` or `no_space`.
+    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled`, `source_gone`, `no_space`
+    /// or `library_gone`.
     pub kind: &'static str,
-    /// The English detail, when there is one. For `source_gone`, the path of the source.
+    /// The English detail, when there is one. For `source_gone`, the path of the source, and for
+    /// `library_gone` that of the library.
     pub detail: Option<String>,
+    /// For `source_gone`, the file whose read failed. If each run ends there, `--exclude` leaves it
+    /// out.
+    pub file: Option<String>,
 }
 
 impl From<&StreamHalt> for StreamPause {
@@ -114,9 +119,14 @@ impl From<&StreamHalt> for StreamPause {
             StreamHalt::Transport(detail) => ("transport", Some(detail.clone())),
             StreamHalt::Cancelled => ("cancelled", None),
             StreamHalt::SourceGone(gone) => ("source_gone", Some(gone.0.display().to_string())),
+            StreamHalt::LibraryGone(gone) => ("library_gone", Some(gone.0.display().to_string())),
             StreamHalt::NoSpace(space) => ("no_space", Some(space.to_string())),
         };
-        Self { kind, detail }
+        let file = match halt {
+            StreamHalt::SourceGone(gone) => gone.1.as_ref().map(|file| file.display().to_string()),
+            _ => None,
+        };
+        Self { kind, detail, file }
     }
 }
 
@@ -153,6 +163,8 @@ pub struct StreamImportReport {
     pub undated: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
+    /// Files were to be read and each failed as those of a dead disk do.
+    pub nothing_read: bool,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
@@ -249,6 +261,7 @@ impl StreamImportReport {
             dated_by_filesystem: dated_by(CaptureSource::Filesystem),
             undated: dated_by(CaptureSource::ImportClock),
             paused: run.halted.as_ref().map(StreamPause::from),
+            nothing_read: run.nothing_read,
             folder_albums: None,
             outcomes,
             moved_duplicates: None,
@@ -291,13 +304,22 @@ impl StreamImportReport {
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(pause) = &self.paused {
             return Some(format!(
-                "the import paused ({}{}); run the same command again to go on",
+                "the import paused ({}{}); run the same command again to go on{}",
                 pause.kind,
-                pause.detail.as_deref().map_or_default(|d| format!(": {d}"))
+                pause.detail.as_deref().map_or_default(|d| format!(": {d}")),
+                pause
+                    .file
+                    .as_deref()
+                    .map_or_default(|file| way_past(file.as_ref()))
             ));
         }
         if self.errors > 0 {
-            return Some(format!("{} file(s) could not be imported", self.errors));
+            let failed = format!("{} file(s) could not be imported", self.errors);
+            return Some(if self.nothing_read {
+                format!("{failed}. {}", crate::import_report::NOTHING_READ)
+            } else {
+                failed
+            });
         }
         if let Some(error) = &self.moved_duplicates_error {
             return Some(format!(

@@ -27,6 +27,7 @@ use capsule_library::import::{
     Interlude, NotEnoughSpace, PlanCounts, SourceGone, SourceMetadataIndex, execute_beside, plan,
     scan_paths_with_records,
 };
+use capsule_library::library::LibraryGone;
 use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
 use thiserror::Error;
 use uuid::Uuid;
@@ -83,7 +84,8 @@ pub struct Import {
     pub config: ImportConfig,
 }
 
-/// Why an import ended without a summary. Nothing was imported, unless it is `Other`.
+/// Why an import ended without a summary. Nothing was imported, unless the library's disk failed or
+/// filled up on the way, or it is `Other`.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ImportFailure {
     /// A source went away while it was looked through.
@@ -92,6 +94,9 @@ pub enum ImportFailure {
     /// The files are sure not to fit.
     #[error(transparent)]
     NoSpace(NotEnoughSpace),
+    /// The library's disk does not take writes any more.
+    #[error(transparent)]
+    LibraryGone(LibraryGone),
     /// A folder has no one album.
     #[error(transparent)]
     Folder(Arc<FolderAlbumError>),
@@ -100,12 +105,25 @@ pub enum ImportFailure {
     Other(String),
 }
 
+impl ImportFailure {
+    /// Whether the same import goes on once the disk it names is back or has room.
+    #[must_use]
+    pub const fn can_go_on(&self) -> bool {
+        matches!(
+            self,
+            Self::SourceGone(_) | Self::NoSpace(_) | Self::LibraryGone(_)
+        )
+    }
+}
+
 impl From<Box<dyn std::error::Error + Send + Sync>> for ImportFailure {
     fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
         if let Some(gone) = error.downcast_ref::<SourceGone>() {
             Self::SourceGone(gone.clone())
         } else if let Some(space) = error.downcast_ref::<NotEnoughSpace>() {
             Self::NoSpace(*space)
+        } else if let Some(gone) = error.downcast_ref::<LibraryGone>() {
+            Self::LibraryGone(gone.clone())
         } else {
             Self::Other(error.to_string())
         }
@@ -433,7 +451,7 @@ pub fn all_there(sources: &[PathBuf]) -> Result<(), SourceGone> {
             && error.kind() != ErrorKind::PermissionDenied
         {
             tracing::error!(source = %source.display(), %error, "import: a source is not there");
-            return Err(SourceGone(source.clone()));
+            return Err(SourceGone(source.clone(), None));
         }
     }
     Ok(())

@@ -9,6 +9,7 @@ use capsule_core::sidecar::{CaptureSource, CullFlag};
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::archive::SourceFile;
 use crate::import::folders::FolderAlbums;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
@@ -1166,6 +1167,31 @@ fn identical_files_are_dated_by_the_earliest_of_them() {
     }
 }
 
+/// Metadata M2 when the source goes before the copy with the earliest date is read: the photo is left
+/// to the next run, because the date that is signed stays.
+#[test]
+fn a_photo_whose_copies_were_not_all_read_waits_for_the_next_run() {
+    let dir = TempDir::new().unwrap();
+    let (src, lib) = (dir.path().join("src"), TempDir::new().unwrap());
+    fs::create_dir(&src).unwrap();
+    copies_of_one_photo(&src);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+    assert!(planned.actions[0].0.primary_path().ends_with("stale.jpg"));
+    faults::fail(&src.join("kept.jpg"), faults::Op::Open, 100);
+    faults::fail(&src, faults::Op::Stat, 4);
+    let summary = run(&planned, &mut ws);
+    let gone = ImportStop::SourceGone(SourceGone(src.clone(), Some(src.join("kept.jpg"))));
+    assert_eq!(summary.stopped, Some(gone));
+    assert_eq!((summary.imported_count(), summary.not_reached), (0, 3));
+
+    let back = dir.path().join("back");
+    fs::rename(&src, &back).unwrap();
+    assert_eq!(import_all(&mut ws, &back).imported_count(), 1);
+    assert_dated_by_the_earliest_copy(&ws);
+}
+
 /// A video whose container says when it was taken needs no date of a copy, and keeps its own as what
 /// its file was dated.
 #[test]
@@ -1304,7 +1330,7 @@ fn planned_share(ws: &Workspace) -> (TempDir, Vec<PathBuf>, ImportActionPlan) {
     let share = dir.path().join("share");
     write_files(
         &share,
-        &[("1.jpg", b"one"), ("2.jpg", b"two"), ("3.jpg", b"three")],
+        &[("1.jpg", b"one"), ("2.jpg", b"pair"), ("3.jpg", b"three")],
     );
     let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
     let paths: Vec<PathBuf> = ["1.jpg", "2.jpg", "3.jpg"]
@@ -1396,7 +1422,10 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
     assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
     assert_eq!(
         summary.stopped,
-        Some(ImportStop::SourceGone(SourceGone(share.clone())))
+        Some(ImportStop::SourceGone(SourceGone(
+            share.clone(),
+            Some(paths[1].clone())
+        )))
     );
     assert_eq!(summary.not_reached, 1);
     let records = ImportRecords::of(lib_dir.path());
@@ -1422,6 +1451,282 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
     assert_eq!(
         (summary.imported_count(), summary.duplicate_count()),
         (2, 1)
+    );
+}
+
+/// Eight photos of different sizes, and the plan to import them in `mode`.
+fn planned_photos(src: &Path, ws: &Workspace, mode: ImportMode) -> ImportActionPlan {
+    let names: Vec<String> = (0..8).map(|n| format!("{n}.jpg")).collect();
+    for (n, name) in names.iter().enumerate() {
+        write_files(src, &[(name, &vec![b'x'; 100 + n])]);
+    }
+    let config = in_mode(mode);
+    plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap()
+}
+
+fn in_mode(import_mode: ImportMode) -> ImportConfig {
+    ImportConfig {
+        import_mode,
+        ..ImportConfig::default()
+    }
+}
+
+fn run_in(
+    mode: ImportMode,
+    planned: &ImportActionPlan,
+    ws: &mut Workspace,
+) -> Result<ImportExecutionSummary, ExecError> {
+    let token = CancellationToken::new();
+    execute(planned, ws, &in_mode(mode), noop_event, &token)
+}
+
+/// A run that has only a damaged file left to read does not call the disk dead when files were there
+/// unchanged. Without any sign of the disk it says that nothing could be read.
+#[test]
+fn a_damaged_file_beside_unchanged_ones_is_no_dead_disk() {
+    use crate::import::record::ImportRecords;
+
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(&src.path().join("bad"), &[("bad.jpg", b"damaged")]);
+    let bad = src.path().join("bad/bad.jpg");
+    faults::break_disk(&bad);
+    let alone = import_all(&mut ws, &src.path().join("bad"));
+    assert_eq!((alone.error_count(), alone.nothing_read), (1, true));
+
+    dated_file(&src.path().join("1.jpg"), b"one", 2000);
+    dated_file(&src.path().join("2.jpg"), b"second", 2000);
+    let first = import_all(&mut ws, src.path());
+    assert_eq!((first.imported_count(), first.nothing_read), (2, false));
+    let config = ImportConfig {
+        known: ImportRecords::of(lib_dir.path()).known_sources().unwrap(),
+        ..ImportConfig::default()
+    };
+    let read = faults::bytes_read(&src.path().join("1.jpg"));
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let token = CancellationToken::new();
+    let again = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+    assert_eq!(faults::bytes_read(&src.path().join("1.jpg")), read);
+    assert_eq!((again.error_count(), again.nothing_read), (1, false));
+}
+
+/// Pipeline S11 for a run that relocates: what reads is moved away, so only the library on the same
+/// disk can tell that the disk died.
+#[cfg(unix)]
+#[test]
+fn a_relocation_ends_when_the_disk_dies_after_its_files_moved() {
+    use crate::library::LibraryGone;
+    use crate::library::volume::faults::{BROKEN, fail};
+
+    let dir = TempDir::new().unwrap();
+    let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+    let mut ws = signed_workspace(&lib);
+    fs::create_dir_all(src.join("bad")).unwrap();
+    for n in 0..8_usize {
+        // The newest are taken first.
+        dated_file(&src.join(format!("{n}.jpg")), &vec![b'x'; 100 + n], 2000);
+    }
+    for n in 0..40_usize {
+        let path = src.join(format!("bad/{n}.jpg"));
+        dated_file(&path, &vec![b'y'; 500 + n], 1000);
+    }
+    let config = in_mode(ImportMode::Relocate);
+    let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+    faults::break_disk(&src.join("bad"));
+    let dies = |event| {
+        if matches!(
+            event,
+            ImportProgressEvent::CandidateStarted { index: 8, .. }
+        ) {
+            fail(&lib, BROKEN, 0);
+        }
+    };
+    let token = CancellationToken::new();
+    let summary = execute(&planned, &mut ws, &config, dies, &token).unwrap();
+    let gone = ImportStop::LibraryGone(LibraryGone(lib));
+    assert_eq!(summary.stopped, Some(gone));
+    let counts = (summary.imported_count(), summary.error_count());
+    assert_eq!((counts, summary.not_reached), ((8, 1), 39));
+}
+
+/// Pipeline S11: the disk of the source dies while the system still lists it from memory. The run
+/// stops at the first file and does not wait for each of the others.
+#[test]
+fn a_source_whose_disk_dies_stops_the_run() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    // Some were read before, as the scan and the plan read some.
+    for name in ["6.jpg", "7.jpg"] {
+        let mut file = SourceFile::open(&src.path().join(name)).unwrap();
+        io::copy(&mut file, &mut io::sink()).unwrap();
+    }
+    faults::break_disk(src.path());
+    let summary = run(&planned, &mut ws);
+    let first = planned.actions[0].0.primary_path().clone();
+    let gone = SourceGone(src.path().to_path_buf(), Some(first));
+    assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
+    assert_eq!((summary.error_count(), summary.not_reached), (1, 7));
+}
+
+/// Pipeline S11: a disk that answers is not gone, however many of its files are damaged. The run goes
+/// to its end and names each, also when it relocates and only the damaged ones are left behind.
+#[cfg(unix)]
+#[test]
+fn a_source_with_many_damaged_files_is_imported_to_its_end() {
+    for mode in [ImportMode::Copy, ImportMode::Relocate] {
+        let dir = TempDir::new().unwrap();
+        let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+        let mut ws = signed_workspace(&lib);
+        let bad = src.join("bad");
+        for n in 0..40_usize {
+            write_files(&bad, &[(&format!("{n}.jpg"), &vec![b'y'; 500 + n])]);
+        }
+        let config = in_mode(mode);
+        planned_photos(&src, &ws, mode);
+        let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+        faults::break_disk(&bad);
+        let summary = run_in(mode, &planned, &mut ws).unwrap();
+        assert_eq!(summary.stopped, None, "{mode:?}");
+        let counts = (summary.imported_count(), summary.error_count());
+        assert_eq!(counts, (8, 40), "{mode:?}");
+        assert!(!summary.nothing_read, "{mode:?}");
+
+        // Again, when nothing but them is new.
+        let planned = plan(&scan(&[src]).unwrap(), ws.db(), &config).unwrap();
+        let summary = run_in(mode, &planned, &mut ws).unwrap();
+        assert_eq!(
+            (
+                summary.stopped.clone(),
+                summary.error_count(),
+                summary.nothing_read
+            ),
+            (None, 40, false),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Pipeline P8: the index does not take a batch because the volume is full. The run ends with its
+/// report, which has what was imported, and the next open has it all.
+#[test]
+fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
+    use crate::library::volume::faults::{FULL, fail};
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    // The commit is what fails.
+    let db = ws.db().connection();
+    db.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE owner (id INTEGER PRIMARY KEY);
+         CREATE TABLE owned (id INTEGER REFERENCES owner DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER orphan AFTER INSERT ON assets BEGIN INSERT INTO owned VALUES (1); END;",
+    )
+    .unwrap();
+    let done = std::cell::Cell::new(0);
+    let on_event = |event| {
+        if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+            done.set(done.get() + 1);
+            if done.get() == 8 {
+                fail(lib_dir.path(), FULL, 0);
+            }
+        }
+    };
+    let token = CancellationToken::new();
+    let config = ImportConfig::default();
+    let summary = execute(&planned, &mut ws, &config, on_event, &token).unwrap();
+    assert!(
+        matches!(summary.stopped, Some(ImportStop::NoSpace(_))),
+        "{summary:?}"
+    );
+    assert_eq!((summary.imported_count(), summary.not_reached), (8, 0));
+}
+
+/// Pipeline P8 and S11: a volume of the library that fills up or fails at any write stops the run
+/// and says so, in one way, whichever write it was. Nothing is reported as a broken file, and the
+/// next run finishes.
+#[cfg(unix)]
+#[test]
+fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
+    use crate::library::volume::faults::{BROKEN, FULL, fail};
+
+    for mode in [ImportMode::Copy, ImportMode::Relocate] {
+        for code in [FULL, BROKEN] {
+            for passes in [0, 1, 2, 5, 13] {
+                let case = format!("{mode:?} {code} after {passes}");
+                let dir = TempDir::new().unwrap();
+                let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+                let mut ws = signed_workspace(&lib);
+                let planned = planned_photos(&src, &ws, mode);
+                fail(&lib, code, passes);
+                let summary = run_in(mode, &planned, &mut ws).expect(&case);
+                assert_eq!(summary.error_count(), 0, "{case}: {summary:?}");
+                let done = summary.imported_count() + summary.not_reached;
+                assert_eq!(done, 8, "{case}");
+                match summary.stopped.expect(&case) {
+                    ImportStop::NoSpace(space) if code == FULL => {
+                        assert!(space.needed > space.available, "{case}");
+                        assert!(space.to_string().contains("free at least"));
+                    }
+                    ImportStop::LibraryGone(gone) if code == BROKEN => {
+                        assert_eq!(gone, LibraryGone(lib.clone()), "{case}");
+                    }
+                    other => panic!("{case}: {other:?}"),
+                }
+
+                fail(&lib, code, u32::MAX);
+                drop(ws);
+                let kdf = Argon2Params {
+                    mem_kib: 64,
+                    t_cost: 1,
+                    p_cost: 1,
+                };
+                let mut ws = Workspace::open(&lib, b"passphrase", kdf).unwrap();
+                let config = in_mode(mode);
+                let planned = plan(&scan(&[src]).unwrap(), ws.db(), &config).unwrap();
+                let summary = run_in(mode, &planned, &mut ws).unwrap();
+                assert_eq!((summary.stopped, ws.asset_ids().len()), (None, 8), "{case}");
+            }
+        }
+    }
+}
+
+/// The catalog also says that a disk is full when it is that of its temporary files. The library is
+/// not blamed for it while its own volume has room.
+#[test]
+fn a_full_disk_that_is_not_the_librarys_is_named_as_such() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    let db = ws.db().connection();
+    // A few rows would fit in the pages there are, so each brings more than fits.
+    db.execute_batch(
+        "CREATE TABLE filler (bytes BLOB);
+         CREATE TRIGGER fill AFTER INSERT ON assets
+         BEGIN INSERT INTO filler VALUES (zeroblob(1000000)); END;
+         PRAGMA max_page_count = 1",
+    )
+    .unwrap();
+    let told = match run_in(ImportMode::Copy, &planned, &mut ws) {
+        Ok(summary) => {
+            assert_eq!(summary.stopped, None);
+            format!("{:?}", summary.outcomes)
+        }
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        told.contains("a disk is full, and not that of the library"),
+        "{told}"
     );
 }
 
@@ -1493,7 +1798,7 @@ fn a_plan_that_does_not_fit_is_refused_before_the_first_file() {
     let config = ImportConfig::default();
     let refused = execute(&planned, &mut ws, &config, |_| panic!("begun"), &token).unwrap_err();
     let space: &NotEnoughSpace = refused.downcast_ref().unwrap();
-    assert_eq!(space.needed, u64::MAX / 2 + 8);
+    assert_eq!(space.needed, u64::MAX / 2 + 9);
     assert_eq!(faults::bytes_read(&paths[1]), 0, "nothing was read");
     assert!(ws.asset_ids().is_empty());
     let records = crate::import::record::ImportRecords::of(lib_dir.path());

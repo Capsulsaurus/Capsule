@@ -18,6 +18,7 @@ pub(crate) mod receipts;
 pub(crate) mod scrub;
 pub(crate) mod space;
 pub(crate) mod storage_verify;
+pub(crate) mod volume;
 
 pub use attestations::{
     AttestationStoreError, StorageAttestation, append_attestation, load_attestation_log,
@@ -56,3 +57,4 @@ pub use storage_verify::{
     BlobRole, BlobVerdict, DeepResult, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,
     StorageVerifier, VerifierError, release_blobs, release_move_source, release_owned_original,
 };
+pub use volume::{LibraryGone, readable, volume_failure};
