@@ -1,6 +1,6 @@
 # ADR-0003 — LQIP is Chromahash, imported directly, and ThumbHash is retired
 
-- **Status:** accepted
+- **Status:** accepted (amended 2026-12-29)
 - **Date:** 2026-08-31
 - **Supersedes:** —
 - **Superseded by:** —
@@ -49,7 +49,28 @@ listing `chromahash` at the same time.
   decrypted `lqip` to render, it decodes through `capsule-wasm` over the same
   `capsule-core::lqip` code.
 
+## Amendment (2026-12-29)
+
+Capsule moves from Chromahash 0.7.2 to **0.8.0-rc1**, and the sidecar `lqip` format version from
+`1` to `2`. The record above keeps its version numbers as they were taken.
+
+- **Why.** 0.7.2 kept ten `f64` channels of the whole frame, about 80 bytes for each pixel, which
+  is 1.9 GB for a photo of 24 megapixels and most of an import's time. 0.8 averages the picture
+  down to the 32 pixels a placeholder can show, row by row, before it does anything else, so its
+  memory does not grow with the photo.
+- **Why a new version.** The bytes differ for the same frame, and 0.8 refuses a 0.7 hash of the
+  default tier. A placeholder of version `1` now shows as its `dominant_color`. Linking 0.7 as well,
+  only to decode them, was refused: nothing is released, and no library with real photos exists.
+- **Why a candidate.** Chromahash promises permanent decoding from 0.8.0 on, not for its
+  candidates, so the requirement is exact and no update can move it unseen. If the bytes or their
+  pixels change before 0.8.0, the release is format version `3` here and version `2` falls back in
+  its turn. If they do not, 0.8.0 is a change of the pin alone.
+
 ## Considered and rejected
+
+- **Averaging the photo down before Chromahash 0.7** — bounds the memory as well, but makes
+  Capsule's own resize part of a signed format, and the bytes change all the same.
+- **Feeding 0.7 by rows** — keeps the bytes, but it has no such interface.
 
 - **ThumbHash on its merits** — smaller wire size, worse colour fidelity for the wide-gamut
   and HDR sources Capsule expects.

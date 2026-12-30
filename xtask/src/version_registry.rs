@@ -289,8 +289,8 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "LQIP",
-        declared: "{LQIP_FORMAT_V1}",
-        constants: &[("LQIP_FORMAT_V1", "capsule-core/src/lqip/mod.rs")],
+        declared: "{LQIP_FORMAT_V2}",
+        constants: &[("LQIP_FORMAT_V2", "capsule-core/src/lqip/mod.rs")],
         bump: "Any encoding change",
         class: "F",
     },

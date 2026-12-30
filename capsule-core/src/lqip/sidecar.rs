@@ -6,14 +6,14 @@
 //! carries.
 //!
 //! `lqip` is a **signed** field: the sidecar signature covers it, so its encoding is
-//! signature-visible rather than a private detail. See [`LQIP_FORMAT_V1`] for why moving from
-//! ThumbHash to chromahash keeps version `1` and does not move `sidecar_schema`.
+//! signature-visible rather than a private detail. [`LQIP_FORMAT_V2`] says when its version moves.
+//! The shape of the record does not change with it, so `sidecar_schema` does not move.
 
-use super::{LQIP_FORMAT_V1, Lqip, RgbaImage, render};
+use super::{LQIP_FORMAT_V2, Lqip, RgbaImage, render};
 use crate::sidecar::sidecar_v1::Lqip as SidecarLqip;
 
 impl Lqip {
-    /// Build the encrypted-sidecar record: the chromahash payload, the [`LQIP_FORMAT_V1`] tag,
+    /// Build the encrypted-sidecar record: the chromahash payload, the [`LQIP_FORMAT_V2`] tag,
     /// and the `dominant_color` fill a reader paints when it cannot decode the payload.
     ///
     /// Infallible — `average_color` is a DC read that cannot fail, and the payload is this
@@ -21,7 +21,7 @@ impl Lqip {
     pub fn to_sidecar(&self) -> SidecarLqip {
         SidecarLqip {
             chromahash: self.as_bytes().to_vec(),
-            format_version: LQIP_FORMAT_V1,
+            format_version: LQIP_FORMAT_V2,
             dominant_color: self.dominant_color(),
             unknown: Default::default(),
         }

@@ -13,10 +13,9 @@
 //! Capsule imports it directly.
 //!
 //! This module is therefore **unconditional**: no feature gate, no `native`, and it compiles
-//! for `wasm32-unknown-unknown` (chromahash has zero runtime dependencies and ships a
-//! `simd128` backend). The one part that cannot be unconditional is the bridge to the sidecar
-//! record, because `crate::sidecar` is itself `native`-gated; that lives in
-//! [`sidecar`], behind the same gate, over this same encoder.
+//! for `wasm32-unknown-unknown` (chromahash has zero runtime dependencies). The one part that
+//! cannot be unconditional is the bridge to the sidecar record, because `crate::sidecar` is itself
+//! `native`-gated; that lives in [`sidecar`], behind the same gate, over this same encoder.
 //!
 //! # The contract
 //!
@@ -33,18 +32,19 @@
 //! | `from_bytes` / `as_bytes` | [`Lqip::from_bytes`](crate::lqip::Lqip::from_bytes) / [`Lqip::as_bytes`](crate::lqip::Lqip::as_bytes) — the sidecar round trip. |
 //!
 //! Notably absent: any pre-resize of the source. The 100 px downscale the retired ThumbHash
-//! implementation performed before hashing was a ThumbHash artifact — chromahash takes the full
-//! RGBA frame and band-limits on the *read* side via `decode_capped`, so pre-resizing here
-//! would silently cap fidelity that the format is able to carry.
+//! implementation performed before hashing was a ThumbHash artifact. Chromahash takes the full
+//! RGBA frame and averages it down itself, in linear light and one row at a time, to the size a
+//! hash can show. A resize here would change the bytes, and save nothing: beside the frame, an
+//! encode takes about a megabyte, whatever the size of the photo.
 //!
 //! # Versioned fallback
 //!
-//! [`LQIP_FORMAT_V1`] tags the payload inside the sidecar. A reader
+//! [`LQIP_FORMAT_V2`] tags the payload inside the sidecar. A reader
 //! that does not recognize the version — or that holds bytes `from_bytes` rejects — paints the
 //! solid `dominant_color` fill instead of misrendering (see [`render`]).
-//! That is the mechanism that makes a future chromahash revision a versioned change rather than a
-//! silent break, and it is also what makes any stale non-chromahash payload degrade to a flat
-//! colour rather than to noise.
+//! That is the mechanism that makes a chromahash revision a versioned change rather than a silent
+//! break, as from version 1 to 2, and it is also what makes any stale non-chromahash payload
+//! degrade to a flat colour rather than to noise.
 
 use thiserror::Error;
 
@@ -54,22 +54,20 @@ use thiserror::Error;
 #[cfg(feature = "native")]
 pub mod sidecar;
 
-/// The LQIP chromahash format version written into the sidecar.
+/// The LQIP chromahash format version written into the sidecar, and the only one that is decoded.
 ///
 /// This is Capsule's *sidecar* format version, not chromahash's own wire-format generation
-/// (`chromahash::FORMAT_VERSION`, which is self-describing inside the payload's first byte).
-/// It stays `1`: the sidecar schema has always declared this field as `Lqip.chromahash` and
-/// version 1 as the chromahash format version. The ThumbHash payloads the interim
-/// implementation wrote were an undeclared stand-in for a dependency that had not shipped, not
-/// the declared encoding — so writing real chromahash under version 1 makes the code match a
-/// contract that never changed.
+/// (`chromahash::FORMAT_VERSION`, which is self-describing inside the payload's first byte). It
+/// moves whenever the bytes of the same frame do, or the pixels of the same bytes: two encodings
+/// can have the same length, so length alone cannot tell them apart.
 ///
-/// That is legitimate **only** while the migration is total, i.e. no persisted sidecar carries
-/// a ThumbHash payload under version 1. ThumbHash payloads are shorter than 32 bytes but
-/// overlap the lower chromahash tiers in length, so byte length alone cannot discriminate a
-/// stale one. Should such a sidecar ever exist, the fix is a *new* format version — never a
-/// redefinition of this one.
-pub const LQIP_FORMAT_V1: u16 = 1;
+/// Version 1 was chromahash 0.7, which this build does not link. Its payloads paint the
+/// `dominant_color` fill.
+///
+/// Chromahash 0.8.0-rc1 writes version 2. Decoding is promised to be permanent from 0.8.0 on, and
+/// not for a candidate, so the pin in `Cargo.toml` is exact. Before it moves, the vectors in this
+/// module's tests must hold on the new release. Where they do not, that is version 3.
+pub const LQIP_FORMAT_V2: u16 = 2;
 
 /// The source colour space an [`Lqip::encode`] call is told to interpret its pixels in.
 ///
@@ -183,8 +181,8 @@ impl Lqip {
     /// Encode a full-resolution RGBA8 frame at the committed default tier.
     ///
     /// `rgba` must be exactly `width * height * 4` bytes of packed RGBA8, interpreted in
-    /// `gamut`. The frame is **not** pre-resized: chromahash consumes the whole thing and
-    /// band-limits at [`decode_capped`](Self::decode_capped) time.
+    /// `gamut`. The frame is **not** pre-resized: chromahash reads the whole thing row by row and
+    /// averages it down, in memory that does not grow with the frame.
     ///
     /// Bit-exact for a given `(width, height, rgba, gamut)` on every platform chromahash
     /// supports, which is what lets the CLI, the FFI and `capsule-wasm` agree byte-for-byte.
@@ -259,8 +257,8 @@ impl Lqip {
 
 /// Render a stored placeholder record, honouring the versioned fallback.
 ///
-/// The happy path is a recognized [`LQIP_FORMAT_V1`] payload that parses: it is decoded,
-/// band-limited to `max_width` x `max_height`. Anything else — an unknown future version, or
+/// The happy path is a recognized [`LQIP_FORMAT_V2`] payload that parses: it is decoded,
+/// band-limited to `max_width` x `max_height`. Anything else — another version, older or newer, or
 /// bytes `from_bytes` rejects (a corrupt payload, or a stale non-chromahash one) — returns the
 /// 1x1 solid `dominant_color` fill. A reader must never misrender a payload it does not
 /// understand.
@@ -271,10 +269,10 @@ pub fn render(
     max_width: u32,
     max_height: u32,
 ) -> RgbaImage {
-    if format_version != LQIP_FORMAT_V1 {
+    if format_version != LQIP_FORMAT_V2 {
         tracing::debug!(
             format_version,
-            known = LQIP_FORMAT_V1,
+            known = LQIP_FORMAT_V2,
             "unrecognized LQIP format version; painting the dominant-color fill"
         );
         return RgbaImage::solid(dominant_color);

@@ -615,13 +615,9 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
 /// bound on a hostile file, which [`MAX_DECODE_PIXELS`] is.
 const DECODE_BYTES_PER_PIXEL: u64 = 16;
 
-/// What is left of that once a frame is decoded: its RGBA.
+/// What is left of that once a frame is decoded: its RGBA. Beside it the placeholder takes about a
+/// megabyte and the thumbnail little more, whatever the size of the photo.
 const FRAME_BYTES_PER_PIXEL: u64 = 4;
-
-/// What the placeholder takes for each pixel beside the frame. Its encoder keeps ten `f64` channels
-/// of the whole frame at once, far more than any codec here.
-/// [#1972](https://github.com/Capsulsaurus/Capsule/issues/1972) is to end that.
-const PLACEHOLDER_BYTES_PER_PIXEL: u64 = 80;
 
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
@@ -807,11 +803,7 @@ impl ReadSource {
             let pixels = u64::from(frame.width()) * u64::from(frame.height());
             let freed = taken.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
             allowance.give_back(freed);
-            let placeholder = pixels * PLACEHOLDER_BYTES_PER_PIXEL;
-            if !allowance.take(placeholder) {
-                return Ok(None);
-            }
-            taken = taken - freed + placeholder;
+            taken -= freed;
         }
         // Encoded now when read ahead, because the frame is large and has to go. Where the import
         // waits for this very file, the picture shows first.
