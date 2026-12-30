@@ -626,6 +626,8 @@ impl StackPlacement {
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
     pub capture_time: Option<ResolvedCapture>,
+    /// What that time was taken from when its record says that it only stands in for one.
+    pub capture_time_stand_in: Option<CaptureSource>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
     /// The time the user corrected the capture time to. It is written as the user's correction,

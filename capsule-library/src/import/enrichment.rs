@@ -116,6 +116,7 @@ impl Embedded {
         if self.time.is_some() {
             metadata.taken_time.clone_from(&self.time);
             metadata.taken_time_source = FoldSource::Embedded;
+            metadata.taken_time_stand_in = None;
         }
         if self.gps.is_some() {
             metadata.gps = self.gps;
@@ -224,6 +225,7 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
     let tags = metadata.albums.iter().chain(&metadata.labels);
     let enrichment = SidecarEnrichment {
         capture_time: metadata.taken_time.clone(),
+        capture_time_stand_in: metadata.taken_time_stand_in,
         capture_time_user: metadata.taken_time_correction,
         gps: metadata.gps.as_ref().map(fix),
         gps_users: metadata.gps_users.iter().map(fix).collect(),

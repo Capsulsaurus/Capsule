@@ -90,11 +90,17 @@ pub fn foresee(
                 Ok(file) => FileForecast::Import {
                     bytes: file.bytes,
                     capture_source: candidate.photo_of(path).is_none().then(|| {
-                        let folded = || copies.folded(path)?.taken_time;
+                        let folded = || {
+                            let record = copies.folded(path)?;
+                            Some(folded_source(
+                                &record.taken_time?,
+                                record.taken_time_stand_in,
+                            ))
+                        };
                         if file.dated || primary_dated {
                             CaptureSource::Embedded
-                        } else if let Some(time) = folded() {
-                            folded_source(&time)
+                        } else if let Some(source) = folded() {
+                            source
                         } else if file.file_dated && !copies.are_staged() {
                             CaptureSource::Filesystem
                         } else {

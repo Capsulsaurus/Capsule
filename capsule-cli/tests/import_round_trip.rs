@@ -1318,8 +1318,11 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
         assert_eq!(count(report, name), 5, "{report}");
         assert_eq!(count(report, "sidecars_without_pair"), 2, "{report}");
     }
-    let stand_ins = ["undated", "dated_by_filesystem"].map(|name| count(&dry, name));
-    assert_eq!(stand_ins, [0, 0], "each sidecar has a date");
+    // The date of a file is no better known after an export than before it.
+    for report in [&dry, &done] {
+        let stand_ins = ["undated", "dated_by_filesystem"].map(|name| count(report, name));
+        assert_eq!(stand_ins, [0, 3], "the clip and the burst");
+    }
     let told: BTreeMap<String, String> = statuses(&done)
         .into_iter()
         .filter(|(_, status)| status != "imported")

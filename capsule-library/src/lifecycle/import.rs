@@ -348,16 +348,15 @@ fn stack_membership_register(
 /// [precedence]: https://docs/design/import/pipeline/#third-party-importers
 fn folded_capture(
     embedded: Option<ResolvedCapture>,
-    folded: Option<ResolvedCapture>,
+    folded: Option<(ResolvedCapture, CaptureSource)>,
     file: Option<&SourceTimes>,
     now: Timestamp,
 ) -> (ResolvedCapture, CaptureSource) {
     if let Some(capture) = embedded {
         return (capture, CaptureSource::Embedded);
     }
-    if let Some(capture) = folded {
-        let source = folded_source(&capture);
-        return (capture, source);
+    if let Some(folded) = folded {
+        return folded;
     }
     if let Some(time) = file.and_then(SourceTimes::earliest) {
         let capture = ResolvedCapture { time, tz: None };
@@ -368,12 +367,16 @@ fn folded_capture(
 }
 
 /// What an adapter's folded time was taken from: the EXIF of the file this one is an edit of, which
-/// alone says how its offset was found, else the exporter's record.
-pub(crate) const fn folded_source(capture: &ResolvedCapture) -> CaptureSource {
+/// alone says how its offset was found, else the exporter's record, or what that says it only has a
+/// `stand_in` from.
+pub(crate) fn folded_source(
+    capture: &ResolvedCapture,
+    stand_in: Option<CaptureSource>,
+) -> CaptureSource {
     if capture.tz.is_some() {
         CaptureSource::Embedded
     } else {
-        CaptureSource::Exporter
+        stand_in.unwrap_or(CaptureSource::Exporter)
     }
 }
 
@@ -1497,7 +1500,11 @@ impl Workspace {
         );
         let (capture, capture_source) = folded_capture(
             resolve_timezone(&exif),
-            enrichment.and_then(|e| e.capture_time.clone()),
+            enrichment.and_then(|e| {
+                let capture = e.capture_time.clone()?;
+                let source = folded_source(&capture, e.capture_time_stand_in);
+                Some((capture, source))
+            }),
             source_times.as_ref(),
             now,
         );

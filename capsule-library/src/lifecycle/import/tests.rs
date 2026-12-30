@@ -47,7 +47,7 @@ fn a_capture_time_comes_from_the_first_that_has_one() {
     let pick = |embedded: Option<&ResolvedCapture>, folded: Option<&ResolvedCapture>| {
         folded_capture(
             embedded.cloned(),
-            folded.cloned(),
+            folded.map(|capture| (capture.clone(), folded_source(capture, None))),
             Some(&file),
             import_clock(),
         )
@@ -74,8 +74,17 @@ fn a_folded_time_with_an_offset_source_is_embedded_metadata() {
         tz: Some(CaptureTz::new(CaptureTzSource::Floating)),
         ..at(1_609_502_400)
     };
-    let (_, source) = folded_capture(None, Some(of_the_original), None, import_clock());
-    assert_eq!(source, CaptureSource::Embedded);
+    assert_eq!(
+        folded_source(&of_the_original, None),
+        CaptureSource::Embedded
+    );
+    for source in [CaptureSource::Filesystem, CaptureSource::ImportClock] {
+        assert_eq!(
+            folded_source(&at(0), Some(source)),
+            source,
+            "the record says so"
+        );
+    }
 }
 
 #[test]
