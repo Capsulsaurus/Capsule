@@ -122,3 +122,70 @@ fn as_many_assets_are_not_the_same_assets() {
     }
     assert!(chosen("x", &set(&[]), &set(&[])).is_err(), "nothing chosen");
 }
+
+#[test]
+fn an_export_gives_each_file_its_name_or_says_why_not() {
+    let files = [
+        file("x/a.jpg", Kind::Photo),
+        file("x/a.jpg.dop", Kind::Sidecar),
+        file("y/a.jpg", Kind::Photo),
+        file("y/a.jpg.dop", Kind::Sidecar),
+        file("SCAN.CBOR", Kind::Odd),
+        file("README", Kind::Odd),
+    ];
+    let paths = |changed: &[(&str, &str)]| -> BTreeMap<String, String> {
+        let right = [
+            ("a.jpg", "x/a.jpg"),
+            ("a.jpg.dop", "x/a.jpg.dop"),
+            ("a (2).jpg", "y/a.jpg"),
+            ("a (2).jpg.dop", "y/a.jpg.dop"),
+            ("SCAN.CBOR", "SCAN.CBOR"),
+            ("README", "README"),
+        ];
+        right
+            .iter()
+            .map(|(path, of)| {
+                let now = changed.iter().find(|(from, _)| from == path);
+                (
+                    now.map_or(*path, |(_, to)| *to).to_owned(),
+                    format!("hash of {of}"),
+                )
+            })
+            .collect()
+    };
+    let photo = json!({"imported": "a.jpg", "path": "a (2).jpg", "reason": "clash"});
+    let beside =
+        json!({"imported": "a.jpg.dop", "path": "a (2).jpg.dop", "reason": "follows_photo"});
+    let said = |renamed: &[&Value]| json!({ "renamed": renamed });
+    let right = said(&[&photo, &beside]);
+    assert_eq!(exported(&files, &paths(&[]), &right).unwrap(), 2);
+
+    for changed in [
+        ("SCAN.CBOR", "SCAN.cbor"),
+        ("README", "README.bin"),
+        ("a (2).jpg.dop", "b.jpg.dop"),
+    ] {
+        assert!(
+            exported(&files, &paths(&[changed]), &right).is_err(),
+            "{changed:?}"
+        );
+    }
+    // A sidecar that is said to follow its photo and does not.
+    let astray = json!({"imported": "a.jpg.dop", "path": "b.jpg.dop", "reason": "follows_photo"});
+    let found = paths(&[("a (2).jpg.dop", "b.jpg.dop")]);
+    let error = exported(&files, &found, &said(&[&photo, &astray])).unwrap_err();
+    assert!(error.to_string().contains("not beside"), "{error}");
+
+    let no_clash = json!({"imported": "README", "path": "README.bin", "reason": "clash"});
+    let found = paths(&[("README", "README.bin")]);
+    assert!(exported(&files, &found, &said(&[&photo, &beside, &no_clash])).is_err());
+    let not_there = json!({"imported": "x", "path": "y", "reason": "clash"});
+    for wrong in [
+        said(&[&beside]),
+        said(&[&photo]),
+        said(&[&photo, &beside, &not_there]),
+        json!({}),
+    ] {
+        assert!(exported(&files, &paths(&[]), &wrong).is_err(), "{wrong}");
+    }
+}

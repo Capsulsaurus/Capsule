@@ -107,5 +107,96 @@ pub(super) fn grouped(
     Ok(())
 }
 
+/// That each exported file has exactly the name it was imported with, or is in the `renamed` list of
+/// the `report` for a reason that holds, and that each sidecar is beside its photo under that one's
+/// name. `exported` has the hash of each file by its path. Returns how many have another name.
+pub(super) fn exported(
+    files: &[SourceFile],
+    exported: &BTreeMap<String, String>,
+    report: &Value,
+) -> Result<usize> {
+    let mut names: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for file in files {
+        let names = names.entry(&file.sha256).or_default();
+        names.insert(name_of(&file.path));
+    }
+    let mut renamed = BTreeMap::new();
+    for file in list(report, "renamed")? {
+        let said = (text(file, "imported")?, text(file, "reason")?);
+        renamed.insert(text(file, "path")?, said);
+    }
+    let others = renamed.len();
+    let mut path_of = BTreeMap::new();
+    for (path, hash) in exported {
+        let names = names
+            .get(hash.as_str())
+            .with_context(|| format!("{path} is no file of the source"))?;
+        path_of.insert(hash.as_str(), path.as_str());
+        let Some((imported, reason)) = renamed.remove(path) else {
+            ensure!(
+                names.contains(name_of(path)),
+                "{path} was imported as {names:?}, and the report does not say it was renamed"
+            );
+            continue;
+        };
+        let taken = || {
+            let wanted = path
+                .strip_suffix(name_of(path))
+                .unwrap_or_default()
+                .to_owned()
+                + &imported;
+            exported
+                .keys()
+                .any(|other| other != path && other.to_lowercase() == wanted.to_lowercase())
+        };
+        let holds = match reason.as_str() {
+            "clash" => taken(),
+            // The place a rehearsal exports to is no file system of Windows.
+            "not_held" => imported.len() > 220 || imported.contains(char::is_control),
+            // Its place is looked at below.
+            "follows_photo" => files
+                .iter()
+                .any(|file| file.kind == Kind::Sidecar && file.sha256 == *hash),
+            _ => false,
+        };
+        ensure!(
+            names.contains(imported.as_str()) && name_of(path) != imported && holds,
+            "{path}, imported as {names:?}, is said to be {imported:?} renamed for {reason}"
+        );
+    }
+    ensure!(
+        renamed.is_empty(),
+        "the report names files as renamed that are not there: {renamed:?}"
+    );
+
+    let photos: BTreeMap<&str, &str> = files
+        .iter()
+        .filter(|file| file.kind == Kind::Photo)
+        .map(|file| (file.group(), file.sha256.as_str()))
+        .collect();
+    for file in files.iter().filter(|file| file.kind == Kind::Sidecar) {
+        let Some(path) = path_of.get(file.sha256.as_str()) else {
+            continue;
+        };
+        let photo = photos
+            .get(file.group())
+            .and_then(|hash| path_of.get(hash))
+            .with_context(|| format!("{path} was exported without its photo"))?;
+        let stem = photo.rsplit_once('.').map_or(*photo, |(stem, _)| stem);
+        let rest = path.strip_prefix(photo).or_else(|| path.strip_prefix(stem));
+        let ending = name_of(&file.path).rsplit('.').next().unwrap_or_default();
+        ensure!(
+            rest.and_then(|rest| rest.strip_prefix('.')) == Some(ending),
+            "{path} is not beside its photo {photo}"
+        );
+    }
+    Ok(others)
+}
+
+/// The last part of a path.
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 #[cfg(test)]
 mod tests;
