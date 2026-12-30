@@ -635,8 +635,8 @@ pub struct ShowReport {
     pub capture_timestamp_imported: Option<String>,
     /// How the as-imported capture time got its offset; `null` when it is not the original's own.
     pub capture_tz: Option<CaptureTzReport>,
-    /// What the as-imported capture time was taken from: `embedded`, `exporter`, `filesystem` or
-    /// `import_clock`. The last two only stand in for a time nobody knows.
+    /// What the as-imported capture time was taken from: `embedded`, `exporter`, `container`,
+    /// `filesystem` or `import_clock`. The last two only stand in for a time nobody knows.
     pub capture_source: Option<CaptureSource>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,

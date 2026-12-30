@@ -88,7 +88,7 @@ pub struct FileImportOutcome {
     /// `rating` or `xmp`, once for each. The original keeps it.
     pub not_taken: Vec<&'static str>,
     /// For an imported file, what its capture time was taken from: `embedded`, `exporter`,
-    /// `filesystem` or `import_clock`. Absent for a file attached to a photo.
+    /// `container`, `filesystem` or `import_clock`. Absent for a file attached to a photo.
     pub capture_source: Option<CaptureSource>,
     /// For a failed or skipped file or a second copy, why.
     pub error: Option<String>,
@@ -443,7 +443,8 @@ pub(crate) const fn stand_in_note(source: Option<CaptureSource>) -> Option<&'sta
     match source {
         Some(CaptureSource::Filesystem) => Some("dated by its file"),
         Some(CaptureSource::ImportClock) => Some("no date; got the time of the import"),
-        Some(CaptureSource::Embedded | CaptureSource::Exporter) | None => None,
+        Some(CaptureSource::Embedded | CaptureSource::Exporter | CaptureSource::Container)
+        | None => None,
     }
 }
 

@@ -224,6 +224,166 @@ fn a_date_of_the_exporter_is_a_date() {
     assert!(dated.contains(&("undated.jpg".to_owned(), CaptureSource::Filesystem)));
 }
 
+/// A video is dated by the clock of its camera, then by the exporter's record, then by its container
+/// and last by its file, in the forecast as in the import. An edited one takes the time of the
+/// original it is stacked with, that of its container too: its own can be when it was edited.
+#[test]
+fn a_video_is_dated_by_the_first_of_its_times() {
+    use capsule_core::media::video::fixtures::{avi_recorded, mov_recorded};
+
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let folder = src.path().join("Google Photos/A");
+    fs::create_dir_all(&folder).unwrap();
+    // 2022-03-04T05:06:07Z in the header, and the evening before on the clock.
+    let (made, clock) = (3_729_215_167, "2022-03-03T21:06:07-0800");
+    let record = br#"{"photoTakenTime":{"timestamp":"1000000000"}}"#;
+    let recorded_as = "2001-09-09T01:46:40Z";
+    for (name, bytes) in [
+        ("a.mov", &mov_recorded(made, Some(clock))[..]),
+        ("a.mov.json", record),
+        ("a-edited.mov", &mov_recorded(made + 60, None)),
+        ("b.mov", &mov_recorded(made + 1, None)),
+        ("b.mov.json", record),
+        ("c.mov", &mov_recorded(made + 2, None)),
+        ("c-edited.mov", &mov_recorded(made + 90, None)),
+        ("d.avi", &avi_recorded("Fri Mar 04 05:06:07 2022\n")),
+        ("d-edited.avi", b"says nothing"),
+        ("f.mov", &mov_recorded(made + 3, None)),
+        ("f-edited.mov", &mov_recorded(made + 95, Some(clock))),
+        ("e.mov", &mov_recorded(0, None)),
+    ] {
+        fs::write(folder.join(name), bytes).unwrap();
+    }
+
+    let mut ws = library(lib.path());
+    let extracted = TakeoutAdapter::new()
+        .extract(&[src.path().to_path_buf()])
+        .unwrap();
+    let source = SourceMetadataIndex::from_extracted(&extracted);
+    let scan = extracted.to_scan_result();
+    let config = ImportConfig::default();
+    let plan = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let forecast = foresee(&plan, &source).unwrap();
+    let cancel = CancellationToken::new();
+    let summary =
+        execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel).unwrap();
+
+    let embedded = CaptureSource::Embedded;
+    for (name, dated_by, time) in [
+        ("a.mov", embedded, Some("2022-03-03T21:06:07-08:00")),
+        ("a-edited.mov", embedded, Some("2022-03-03T21:06:07-08:00")),
+        ("b.mov", CaptureSource::Exporter, Some(recorded_as)),
+        (
+            "c.mov",
+            CaptureSource::Container,
+            Some("2022-03-04T05:06:09Z"),
+        ),
+        (
+            "c-edited.mov",
+            CaptureSource::Container,
+            Some("2022-03-04T05:06:09Z"),
+        ),
+        (
+            "d.avi",
+            CaptureSource::Container,
+            Some("2022-03-04T05:06:07"),
+        ),
+        (
+            "d-edited.avi",
+            CaptureSource::Container,
+            Some("2022-03-04T05:06:07"),
+        ),
+        ("f-edited.mov", embedded, Some("2022-03-03T21:06:07-08:00")),
+        ("e.mov", CaptureSource::Filesystem, None),
+    ] {
+        let path = folder.join(name);
+        let foreseen = forecast.iter().find(|(at, _)| *at == path);
+        assert!(
+            matches!(foreseen, Some((_, FileForecast::Import { capture_source, .. }))
+                if *capture_source == Some(dated_by)),
+            "{name}: {foreseen:?}"
+        );
+        let outcome = summary.outcomes.iter().find(|(at, _)| *at == path);
+        let Some((_, ImportOutcome::Imported { asset_id, .. })) = outcome else {
+            panic!("{name}: {outcome:?}");
+        };
+        let sidecar = &ws.asset(asset_id).unwrap().sidecar;
+        assert_eq!(sidecar.capture_source, Some(dated_by), "{name}");
+        if let Some(time) = time {
+            assert_eq!(sidecar.capture_timestamp, time, "{name}");
+        }
+    }
+}
+
+/// The container of a video goes before the date in an exporter's record that only stands in for a
+/// time, in the forecast as in the import, and after one that does not.
+#[test]
+fn the_container_of_a_video_goes_before_a_stand_in_of_its_record() {
+    use capsule_core::domain::CaptureTime;
+    use capsule_core::media::video::fixtures::mov_recorded;
+
+    use crate::exif::ResolvedCapture;
+    use crate::import::ExtractedMetadata;
+
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let record = ResolvedCapture::outside(jiff::Timestamp::from_second(1_000_000_000).unwrap());
+    let (file, clock) = (CaptureSource::Filesystem, CaptureSource::ImportClock);
+    let cases = [
+        ("a.mov", 3_729_215_167, Some(file), CaptureSource::Container),
+        (
+            "b.mov",
+            3_729_215_168,
+            Some(clock),
+            CaptureSource::Container,
+        ),
+        ("c.mov", 3_729_215_169, None, CaptureSource::Exporter),
+        // A header at zero is no time, so the record's stays.
+        ("d.mov", 0, Some(clock), clock),
+    ];
+    let mut records = std::collections::BTreeMap::new();
+    for (name, made, stand_in, _) in cases {
+        let path = src.path().join(name);
+        fs::write(&path, mov_recorded(made, None)).unwrap();
+        let metadata = ExtractedMetadata {
+            taken_time: Some(record.clone()),
+            taken_time_stand_in: stand_in,
+            ..ExtractedMetadata::default()
+        };
+        records.insert(path, metadata);
+    }
+    let source = SourceMetadataIndex::from_records(records);
+    let mut ws = library(lib.path());
+    let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+    let config = ImportConfig::default();
+    let plan = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let forecast = foresee(&plan, &source).unwrap();
+    let cancel = CancellationToken::new();
+    let summary =
+        execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel).unwrap();
+
+    for (name, _, _, dated_by) in cases {
+        let path = src.path().join(name);
+        let foreseen = forecast.iter().find(|(at, _)| *at == path);
+        assert!(
+            matches!(foreseen, Some((_, FileForecast::Import { capture_source, .. }))
+                if *capture_source == Some(dated_by)),
+            "{name}: {foreseen:?}"
+        );
+        let outcome = summary.outcomes.iter().find(|(at, _)| *at == path);
+        let Some((_, ImportOutcome::Imported { asset_id, .. })) = outcome else {
+            panic!("{name}: {outcome:?}");
+        };
+        let sidecar = &ws.asset(asset_id).unwrap().sidecar;
+        assert_eq!(sidecar.capture_source, Some(dated_by), "{name}");
+        let of_the_record = sidecar.capture_timestamp.parse::<CaptureTime>() == Ok(record.time);
+        assert_eq!(
+            of_the_record,
+            dated_by != CaptureSource::Container,
+            "{name}"
+        );
+    }
+}
+
 /// A file whose own date cannot be true is dated by its copy, in the forecast as in the import.
 #[test]
 fn a_file_without_a_date_is_forecast_by_that_of_its_copy() {

@@ -128,7 +128,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, folded_source, outlook, read_failed, scan_exif, watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
@@ -626,7 +626,8 @@ impl StackPlacement {
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
     pub capture_time: Option<ResolvedCapture>,
-    /// What that time was taken from when its record says that it only stands in for one.
+    /// What that time was taken from when its record says that it only stands in for one, or when it
+    /// is the container's of the video this file is stacked with.
     pub capture_time_stand_in: Option<CaptureSource>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,

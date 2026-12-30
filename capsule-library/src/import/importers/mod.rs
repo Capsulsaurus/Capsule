@@ -144,7 +144,8 @@ pub struct ExtractedMetadata {
     /// Which side [`taken_time`](Self::taken_time) came from.
     pub taken_time_source: FoldSource,
     /// Where [`taken_time`](Self::taken_time) is from when the exporter's record says that it only
-    /// stands in for a capture time nobody knows.
+    /// stands in for a capture time nobody knows, or when it is that of the container of the video
+    /// this file is stacked with.
     pub taken_time_stand_in: Option<CaptureSource>,
     /// GPS fix: embedded EXIF GPS if present, else the exporter's coordinates.
     pub gps: Option<GeoPoint>,

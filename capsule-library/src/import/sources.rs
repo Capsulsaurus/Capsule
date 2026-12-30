@@ -244,16 +244,22 @@ impl<'p> Order<'p> {
         } else {
             Vec::new()
         };
-        let mut group_of: HashMap<&Path, usize> = HashMap::new();
+        // A file whose start does not read is in several of them.
+        let mut groups_of: HashMap<&Path, Vec<usize>> = HashMap::new();
         for (group, paths) in siblings.iter().enumerate() {
-            group_of.extend(paths.iter().map(|path| (*path, group)));
+            for path in paths {
+                groups_of.entry(path).or_default().push(group);
+            }
         }
         let mut listed = HashSet::new();
         let mut jobs = Vec::new();
         let mut ends = Vec::with_capacity(plan.actions.len());
         for (candidate, _) in &plan.actions {
             let members = candidate.members.iter().map(|(path, _)| path.as_path());
-            let groups = members.clone().filter_map(|path| group_of.get(path));
+            let groups = members
+                .clone()
+                .filter_map(|path| groups_of.get(path))
+                .flatten();
             let copies = groups.flat_map(|group| siblings[*group].iter().copied());
             for path in members.chain(copies) {
                 if listed.insert(path) {

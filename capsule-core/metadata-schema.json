@@ -9,7 +9,7 @@
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
-    "capsule-core/src/sidecar/capture_facts.rs": "9fbf9a11be76f96448974c02886e36216e21f12d0c23e913463a6be973123785",
+    "capsule-core/src/sidecar/capture_facts.rs": "df0c8a101e979efa649e0379b08ba9b717d003ed5cab8873d48152f7e8222d26",
     "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "a1edde0caa53c573f4c110b6195758ccfcde753c51306b9466d2fead33608e7f",
@@ -586,6 +586,10 @@
         {
           "value": "exporter",
           "doc": "The record of the service or program it was exported from."
+        },
+        {
+          "value": "container",
+          "doc": "The time the container of a video states for the whole file, in UTC or on a clock nobody names. A program that wrote the file anew can have set it to when it did."
         },
         {
           "value": "filesystem",

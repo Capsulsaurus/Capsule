@@ -116,3 +116,38 @@ fn comparing_the_starts_of_files_can_end_and_leaves_none_out() {
         (Some(ImportStop::Cancelled), 4)
     );
 }
+
+/// A file whose start does not read may be a copy of any file of its size. When it comes first in the
+/// plan, all of them are read before it is imported, whichever of them it turns out to be a copy of.
+#[test]
+fn a_first_file_whose_start_does_not_read_is_read_with_all_it_may_be_a_copy_of() {
+    use std::time::{Duration, SystemTime};
+
+    use crate::import::planner::plan;
+    use crate::import::scanner::scan;
+
+    let dir = TempDir::new().unwrap();
+    let share = dir.path().join("share");
+    fs::create_dir(&share).unwrap();
+    let len = usize::try_from(HEAD).unwrap() + 1;
+    let files = [("a", 1), ("b", 1), ("c", 1), ("d", 2), ("e", 2), ("f", 3)];
+    for (age, (name, byte)) in (1..).zip(files) {
+        let path = share.join(name).with_extension("bin");
+        fs::write(&path, vec![byte; len]).unwrap();
+        // The newest comes first in the plan.
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 - age))
+            .unwrap();
+    }
+    let ws = fast_workspace(&dir.path().join("library"));
+    let scanned = scan(std::slice::from_ref(&share)).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    let first = share.join("a.bin");
+    assert_eq!(planned.actions[0].0.primary_path(), &first);
+
+    faults::fail(&first, faults::Op::Open, 100);
+    let order = Order::of(&planned, true, 0, &CancellationToken::new()).unwrap();
+    assert_eq!(order.jobs[0], first);
+    assert_eq!(order.jobs.len(), files.len());
+    assert_eq!(order.ends, [files.len(); 6]);
+}

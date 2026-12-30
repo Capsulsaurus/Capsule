@@ -454,6 +454,7 @@ fn an_exported_stand_in_date_stays_one() {
         ("filesystem", Some(CaptureSource::Filesystem)),
         ("import_clock", Some(CaptureSource::ImportClock)),
         ("embedded", None),
+        ("container", None),
         ("of a later version", None),
     ] {
         let record = said(json!({ "capture_source": source }));

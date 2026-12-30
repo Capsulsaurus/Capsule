@@ -35,7 +35,8 @@ pub enum FileForecast {
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
 /// each file of `plan`, which [`plan_by_reading`](crate::import::plan_by_reading) made, if no file
 /// changes and none fails to be written. It writes nothing. Each
-/// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
+/// file to be imported is opened and its start, its EXIF and the index of a video are read, and no
+/// pixel is decoded.
 ///
 /// # Errors
 ///
@@ -80,9 +81,13 @@ pub fn foresee(
         }
         // The time in the primary file goes for the others of its candidate too.
         let primary = candidate.primary_path();
-        let primary_dated = candidate.members.len() > 1
-            && copies.embedded_unread()
-            && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
+        let (primary_dated, primary_container_dated) =
+            if candidate.members.len() > 1 && copies.embedded_unread() {
+                unless_gone(&plan.roots, primary, outlook(primary))?
+                    .map_or((false, false), |file| (file.dated, file.container_dated))
+            } else {
+                (false, false)
+            };
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
             let copy_dated = || -> Result<bool, SourceGone> {
                 for copy in copies.copies_of(path) {
@@ -113,8 +118,12 @@ pub fn foresee(
                         };
                         Some(if file.dated || primary_dated {
                             CaptureSource::Embedded
-                        } else if let Some(source) = folded() {
+                        } else if let Some(source) = folded().filter(|it| !it.is_stand_in()) {
                             source
+                        } else if file.container_dated || primary_container_dated {
+                            CaptureSource::Container
+                        } else if let Some(stand_in) = folded() {
+                            stand_in
                         } else if copies.are_staged() {
                             CaptureSource::ImportClock
                         } else if file_date(file.times).is_some() || copy_dated()? {

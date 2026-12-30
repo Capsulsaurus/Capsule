@@ -223,6 +223,7 @@ fn choice_text(choice: &str) -> &str {
         "screen_recording" => "screen recording",
         "embedded" => "its own metadata",
         "exporter" => "the record of its export",
+        "container" => "the header of the video",
         "filesystem" => "the date of the file (when it was taken is not known)",
         "import_clock" => "the time of the import (when it was taken is not known)",
         "offset_exif" => "the camera",
