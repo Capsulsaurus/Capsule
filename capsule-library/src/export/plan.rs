@@ -266,6 +266,26 @@ impl Item<'_> {
     }
 }
 
+/// What a plan goes by beside its options.
+pub(super) struct Place {
+    /// The names it can hold.
+    pub target: Target,
+    /// The names it has already.
+    pub taken: Taken,
+    /// The assets that are there, which are left out of the plan.
+    pub there: BTreeSet<Uuid>,
+}
+
+impl Place {
+    fn empty(target: Target) -> Self {
+        Self {
+            target,
+            taken: Taken::default(),
+            there: BTreeSet::new(),
+        }
+    }
+}
+
 /// What the options ask for.
 struct Selected<'a> {
     assets: Vec<&'a AssetState>,
@@ -327,6 +347,25 @@ impl Workspace {
         destination: PathBuf,
         places: Places<'_>,
     ) -> Result<Plan, PlanError> {
+        let place = Place::empty(Target::of(options.container, &destination));
+        let (plan, _) = self.plan_in(options, destination, places, place)?;
+        Ok(plan)
+    }
+
+    /// [`plan_export`](Self::plan_export) into a `place` that has files already. With the plan come
+    /// the assets that were asked for and are there.
+    pub(super) fn plan_in(
+        &self,
+        options: ExportOptions,
+        destination: PathBuf,
+        places: Places<'_>,
+        place: Place,
+    ) -> Result<(Plan, Vec<Uuid>), PlanError> {
+        let Place {
+            target,
+            taken,
+            there,
+        } = place;
         let format = options.kind.format(options.quality);
         if let Some(format) = format.filter(|format| !format.is_available()) {
             return Err(PlanError::UnavailableKind(format.extension()));
@@ -347,7 +386,10 @@ impl Workspace {
             mut refused,
             search_remarks,
         } = self.select(&options, places)?;
-        let target = Target::of(options.container, &destination);
+        let (sent, wanted): (Vec<_>, Vec<_>) = wanted
+            .into_iter()
+            .partition(|asset| there.contains(&asset.asset_id));
+        let sent = sent.into_iter().map(|asset| asset.asset_id).collect();
         let photos = wanted.iter().map(|asset| asset.asset_id).collect();
         let mut attached = self.attached_by_photo(&photos);
         let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
@@ -417,7 +459,7 @@ impl Workspace {
             .count();
         let videos_unexamined = items.iter().filter(|item| is_video(item.asset)).count();
 
-        let (groups, renamed) = self.lay_out(items, &options, target);
+        let (groups, renamed) = self.lay_out(items, &options, target, taken);
         let (parts, oversized) = split(groups, &options);
         refused.sort_by_key(|refusal| refusal.asset);
         let plan = Plan {
@@ -442,7 +484,7 @@ impl Workspace {
             renamed = plan.renamed.len(),
             "export: planned"
         );
-        Ok(plan)
+        Ok((plan, sent))
     }
 
     /// The assets asked for, oldest first, and those that may not leave. An asset the user named
@@ -547,6 +589,7 @@ impl Workspace {
         items: Vec<Item<'_>>,
         options: &ExportOptions,
         target: Target,
+        mut taken: Taken,
     ) -> (Vec<Vec<Entry>>, Vec<Renamed>) {
         let mut groups: Vec<Vec<Item<'_>>> = Vec::with_capacity(items.len());
         let mut pairs: BTreeMap<Uuid, usize> = BTreeMap::new();
@@ -568,7 +611,6 @@ impl Workspace {
             }
         }
         let width = groups.len().to_string().len();
-        let mut taken = Taken::default();
         let mut named: Vec<Vec<PathBuf>> = Vec::with_capacity(groups.len());
         for (at, group) in groups.iter_mut().enumerate() {
             // The still or the RAW names the pair.

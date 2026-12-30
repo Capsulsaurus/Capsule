@@ -462,6 +462,72 @@ impl Workspace {
     }
 }
 
+/// What [`write_missing`] did.
+pub(super) struct Missing {
+    /// The files that were written.
+    pub written: Vec<Written>,
+    pub failed: Vec<Failure>,
+    /// Whether it was not stopped before its end.
+    pub finished: bool,
+}
+
+/// Write each file of `plan` that its folder does not have. No job is kept: the next run looks at the
+/// folder again, and one that was cut off leaves whole files and one temporary.
+pub(super) fn write_missing(
+    workspace: &Workspace,
+    plan: &Plan,
+    originals: &mut dyn Originals,
+    on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+) -> Result<Missing, RunError> {
+    discard(&partial(plan)).map_err(RunError::Destination)?;
+    let mut run = Run {
+        workspace,
+        plan,
+        originals,
+        progress: Progress {
+            tell: on_event,
+            written: 0,
+            told: Instant::now(),
+            stopped: false,
+        },
+        failed: Vec::new(),
+    };
+    run.progress.say(Event::Planned {
+        job: plan.id,
+        files: plan.entries().count(),
+        parts: plan.parts.len(),
+        bytes: plan.parts.iter().map(Part::bytes).sum(),
+    });
+    let mut written = Vec::new();
+    let finished = match run.missing(&mut written) {
+        Ok(()) => true,
+        Err(fault) => {
+            remove_partial(plan);
+            match fault {
+                Fault::Stopped => false,
+                Fault::Destination(error) => return Err(RunError::Destination(error)),
+                Fault::Occupied(path) => return Err(RunError::Occupied(path)),
+                Fault::Unreachable(reason) => return Err(RunError::Unreachable(reason)),
+                Fault::Job(error) => return Err(RunError::Job(error)),
+                Fault::Asset(failure) => {
+                    run.failed.push(failure);
+                    true
+                }
+            }
+        }
+    };
+    if finished {
+        run.progress.say(Event::Finished {
+            files: written.len(),
+        });
+    }
+    Ok(Missing {
+        written,
+        failed: run.failed,
+        finished,
+    })
+}
+
 /// Refuse to start where files would be written over.
 fn check_destination(plan: &Plan) -> Result<(), RunError> {
     let mut listed = match fs::read_dir(&plan.destination) {
@@ -630,6 +696,50 @@ impl Run<'_, '_> {
             path: &entry.path,
             failure: failure.map(|failure| failure.reason.as_str()),
         });
+    }
+
+    fn missing(&mut self, done: &mut Vec<Written>) -> Result<(), Fault> {
+        let plan = self.plan;
+        let temporary = partial(plan);
+        let mut left_out = BTreeSet::new();
+        for entry in plan.entries() {
+            if self.progress.stopped {
+                return Err(Fault::Stopped);
+            }
+            let path = plan.destination.join(&entry.path);
+            if left_out.contains(&entry.asset) || path.symlink_metadata().is_ok() {
+                continue;
+            }
+            self.progress.say(Event::EntryStarted { path: &entry.path });
+            let written = self.prepare(entry).and_then(|ready| {
+                self.write(entry, ready, |meta, from| {
+                    fill(&temporary, meta.modified, |file| {
+                        io::copy(from, file).map(drop)
+                    })
+                })
+            });
+            match written {
+                Ok(written) => match move_to_free_name(&temporary, &path) {
+                    Ok(()) => {
+                        done.push(written);
+                        self.finished(entry, None);
+                    }
+                    // Somebody put a file there meanwhile. It stays.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        return Err(Fault::Occupied(path));
+                    }
+                    Err(error) => return Err(Fault::Destination(error)),
+                },
+                Err(Fault::Asset(failure)) => {
+                    discard(&temporary).map_err(Fault::Destination)?;
+                    self.finished(entry, Some(&failure));
+                    left_out.insert(entry.asset);
+                    self.failed.push(failure);
+                }
+                Err(fault) => return Err(fault),
+            }
+        }
+        Ok(())
     }
 
     fn folder(&mut self, job: &mut Job, report: &mut ExportReport) -> Result<(), Fault> {

@@ -12,6 +12,8 @@ governs:
   - capsule-core/src/media/rendition.rs
   - capsule-cli/src/export.rs
   - capsule-cli/src/cli/export.rs
+  - capsule-cli/src/edit_folder.rs
+  - capsule-cli/src/cli/edit_folder.rs
   - capsule-library/src/import/archive.rs
   - capsule-library/src/import/importers/capsule_export.rs
 ---
@@ -214,6 +216,34 @@ L4. The exit status is non-zero when anything was refused or failed. A resumed j
 
 :::
 
+## Edit Folder
+
+A program that edits photos must not work inside the library, because a changed original no longer matches its signature. So `capsule edit-folder send` copies photos to a folder, which can be on a drive that another computer opens, and `capsule edit-folder collect` brings back what was made there. The program knows nothing of Capsule: files are matched by name.
+
+:::rules[Edit folder]{complete}
+
+E1. A send writes what an archive export of the same photos writes into one folder, without the JSON: each original under its imported name, the current version of each file attached to it, and an XMP. Its names are always those that every common system takes (:rule[N4]), because another computer opens the folder. Hidden photos need their option, and trashed ones never leave (:rule[T6]). An original that is not on this device is reported and not fetched.
+
+E2. `capsule-edit.json` in the folder says for each file which asset it is, what it is, and the digest it was written or collected with. The library keeps nothing of an edit folder, so the folder can be renamed, moved or deleted. The record is written before the files, so that the folder has no file it does not name. A path in it is only compared, unless it is one plain name. A record of a later version is refused and left as it is.
+
+E3. Neither command writes over a file or removes one, but for the record and its own temporary file. A send into a folder that has files and no record is refused, but for files that are hidden or that an operating system writes for itself. So is one into the library.
+
+E4. Both can be repeated. A send writes the files of the chosen photos that are not in the folder, which also finishes one that was cut off, and gives new photos names that are free. A file that is there stays as it is, whatever changed in the library since.
+
+E5. A collect judges a file by its bytes. One with the digest in the record is unchanged. A large picture is not read again while its size and modification time are as they were. The record is written last. Without it, the next collect finds each picture and each current sidecar in the library by its digest, takes none twice, and finishes a stack that was not made yet.
+
+E6. A picture or a video that the record does not name, or that has changed since it was collected, is of the photo with the longest stem that its name begins with, where neither a letter nor a digit follows. So `IMG_1_DxO.jpg` is of `IMG_1.nef` and not of `IMG_10.nef`. Of photos with one stem it is the one whose whole name it begins with, else one of the same kind, and a RAW before another. It is imported into the photo's album and joins the photo's stack, or a new one that the photo stands for. Where its file has no capture time it has the photo's, and it has the user's correction of it. The edit of a hidden photo is hidden.
+
+E7. A photo that was sent and came back with other bytes never replaces the original. It is imported as a picture of its own in the same stack, and the report says so.
+
+E8. A sidecar that changed becomes the newest version of the attached file it was (:rule[design/organization#F4]), also when it has the bytes of an older version. A new one is attached to the picture it is named after by :rule[design/organization#F2], under the name it would have in the library. The XMP that Capsule wrote is taken only once another program has changed it. Nothing in a sidecar is read, so a rating or a caption set elsewhere does not become the photo's.
+
+E9. A file that is still written is left for the next collect. That is one that changes while the collect waits, three seconds unless told otherwise, or while it is read, and an empty picture, or a JPEG, a PNG or a TIFF without its end.
+
+E10. A file of no photo, or of several that nothing tells apart, is reported and left. So is one whose photo is in the trash or not in this library, and a picture that is in the trash already. The exit status is non-zero when anything was left or failed. Both commands have `--json` and `--dry-run`.
+
+:::
+
 ## Reading Archives
 
 :::rules[Hostile archives]{complete}
@@ -241,6 +271,8 @@ I5. A sidecar does not say whether a value was stripped, was removed by the user
 :::
 
 ## Validation
+
+- The edit folder: :rule[E1]: `capsule-library/src/export/edit/tests.rs::photos_leave_under_their_own_names_with_their_files_and_an_xmp`, `capsule-library/src/export/edit/tests.rs::a_hidden_photo_leaves_only_when_that_is_asked_for`. :rule[E2]: `capsule-library/src/export/edit/collect/tests.rs::a_renamed_folder_still_knows_its_photos_and_another_has_no_record`, `capsule-library/src/export/edit/tests.rs::a_record_is_never_a_way_out_of_the_folder`, `capsule-library/src/export/edit/tests.rs::a_record_of_a_later_version_is_refused_and_left`. :rule[E3]: `capsule-library/src/export/edit/tests.rs::a_folder_with_other_files_and_one_in_the_library_are_refused`, `capsule-cli/tests/edit_folder.rs::picks_go_out_and_the_edits_come_back_to_their_photos`. :rule[E4]: `capsule-library/src/export/edit/tests.rs::sending_again_writes_nothing_and_more_photos_get_names_that_are_free`, `capsule-library/src/export/edit/tests.rs::a_send_that_was_cut_off_is_finished_by_the_same_command`. :rule[E5]: `capsule-library/src/export/edit/collect/tests.rs::a_collect_that_was_cut_off_is_finished_and_doubles_nothing`, `capsule-cli/tests/edit_folder.rs::a_killed_collect_is_finished_by_the_same_command`. :rule[E6]: `capsule-library/src/export/edit/collect/tests.rs::a_finished_picture_is_stacked_with_the_photo_it_was_made_of`, `capsule-library/src/export/edit/collect/tests.rs::two_photos_of_one_name_each_get_their_own`, `capsule-library/src/export/edit/collect/tests.rs::a_raw_and_its_jpeg_are_one_and_the_edit_joins_their_stack`, `capsule-library/src/export/edit/collect/tests.rs::an_edited_photo_has_the_time_of_its_photo`, `capsule-library/src/export/edit/collect/tests.rs::the_edit_of_a_hidden_photo_is_hidden`. :rule[E7]: `capsule-library/src/export/edit/collect/tests.rs::a_changed_original_replaces_nothing`. :rule[E8]: `capsule-library/src/export/edit/collect/tests.rs::a_changed_sidecar_is_a_new_version_also_when_it_goes_back`. :rule[E9]: `capsule-library/src/export/edit/collect/tests.rs::a_file_that_is_still_written_waits_for_the_next_collect`, `capsule-library/src/export/edit/whole/tests.rs::a_tiff_has_its_directory_and_every_strip_in_either_byte_order`. :rule[E10]: `capsule-library/src/export/edit/collect/tests.rs::a_file_of_no_photo_is_named_and_left`, `capsule-library/src/export/edit/collect/tests.rs::a_picture_that_was_thrown_away_does_not_come_back`, `capsule-cli/tests/edit_folder.rs::what_is_left_behind_makes_the_command_exit_as_a_partial_one`. No editor has been run against it.
 
 - Reading back: :rule[I1]: `capsule-cli/tests/import_round_trip.rs::an_export_imported_into_another_library_brings_its_metadata`, `capsule-library/src/import/importers/capsule_export/tests.rs::an_export_is_its_photos_and_what_the_sidecars_say_of_them`, `capsule-library/src/import/importers/capsule_export/tests.rs::a_value_that_cannot_be_kept_is_dropped`, `capsule-library/src/import/importers/capsule_export/tests.rs::an_exported_stand_in_date_stays_one`, `capsule-library/src/import/enrichment/archive_tests.rs::an_exported_value_that_is_the_files_own_corrects_nothing`, `capsule-library/src/import/enrichment/archive_tests.rs::a_correction_on_the_copy_that_is_not_imported_is_kept`, `capsule-library/src/import/enrichment/archive_tests.rs::a_place_only_another_copy_has_is_dropped_and_logged_without_a_fix_in_the_file`. :rule[I2]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_file_that_only_looks_like_the_exports_is_kept`, `capsule-library/src/import/importers/capsule_export/tests.rs::a_file_with_a_sidecar_of_its_own_is_an_original`, `capsule-library/src/import/importers/capsule_export/tests.rs::the_manifest_tells_an_attached_xmp_from_the_exports_own`, `capsule-library/src/import/importers/capsule_export/tests.rs::without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone`, `capsule-library/src/import/importers/capsule_export/tests.rs::a_manifest_that_a_failing_source_keeps_from_being_read_is_reported`, `capsule-library/src/import/record/tests.rs::a_run_records_the_notes_and_the_unreadable_files_of_its_plan`, `capsule-library/src/lifecycle/attachments/tests.rs::an_attached_xmp_that_capsule_once_wrote_comes_back`. :rule[I3]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_sidecar_that_describes_nothing_or_cannot_be_read_is_reported`. :rule[I4]: `capsule-library/src/import/importers/capsule_export/tests.rs::a_stack_is_put_together_again`, `capsule-cli/tests/import_round_trip.rs::two_exported_stacks_with_equal_sidecars_stay_two`. :rule[I5] is not tested.
 

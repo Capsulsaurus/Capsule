@@ -8,6 +8,7 @@
 pub(crate) mod album;
 pub(crate) mod commands;
 pub(crate) mod duplicates;
+pub(crate) mod edit_folder;
 pub(crate) mod export;
 pub(crate) mod moderation;
 pub(crate) mod stack;
@@ -19,6 +20,7 @@ use capsule_core::client_build::{BUILD_COMMIT, BUILD_DIRTY_SUFFIX};
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
 pub(crate) use duplicates::*;
+pub(crate) use edit_folder::*;
 pub(crate) use export::*;
 pub(crate) use moderation::*;
 use serde_json::{Map, Value};

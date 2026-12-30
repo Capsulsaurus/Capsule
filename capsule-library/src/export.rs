@@ -10,6 +10,7 @@
 
 mod archive;
 pub(crate) mod document;
+pub mod edit;
 mod job;
 pub(crate) mod names;
 mod options;

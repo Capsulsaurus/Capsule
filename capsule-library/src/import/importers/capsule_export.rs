@@ -12,6 +12,7 @@
 //! | --- | --- |
 //! | JSON sidecar, manifest | `format`, its first key |
 //! | XMP twin | [`XMP_HEAD`], which no other program writes, and its role in the manifest |
+//! | Record of an edit folder | `format`, its first key |
 //! | Checksums | their last line, which is of the manifest |
 //!
 //! A user can attach an XMP that an export once wrote to a photo, and it has that beginning too. The
@@ -35,9 +36,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
-use crate::export::Role;
 use crate::export::document::{JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_HEAD};
 use crate::export::names::{MANIFEST, SUMS};
+use crate::export::{Role, edit};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
 use crate::import::roots::{SourceGone, unless_gone};
@@ -67,6 +68,8 @@ enum Own {
     Sidecar(Result<Box<JsonSidecar<'static>>, String>),
     Manifest,
     Checksums,
+    /// The record of an edit folder.
+    EditRecord,
 }
 
 /// What an import reads of a manifest.
@@ -120,7 +123,7 @@ pub(crate) fn take(
     for (path, own) in own {
         let document = match own {
             Own::Manifest if unread.contains(&path) => continue,
-            Own::Manifest | Own::Checksums => {
+            Own::Manifest | Own::Checksums | Own::EditRecord => {
                 tracing::debug!(path = %path.display(), "import scan: left out a file of the export itself");
                 used.insert(path);
                 continue;
@@ -313,6 +316,9 @@ fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGon
     let Some(format) = format_of(&head) else {
         return Ok(None);
     };
+    if format.starts_with(edit::FORMAT_FAMILY) {
+        return Ok(Some(Own::EditRecord));
+    }
     if format.starts_with(MANIFEST_FAMILY) {
         return Ok(Some(Own::Manifest));
     }
