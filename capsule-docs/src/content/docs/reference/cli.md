@@ -22,7 +22,7 @@ definitions the binary parses with and verified in CI.
 <!-- pre-release-only -->
 
 No release has been published yet. From a checkout, `cargo run -p capsule-cli --` runs the binary
-against the working tree and `cargo install --path capsule-cli` installs it.
+against the working tree and `mise run install-cli` installs it.
 
 ## Documentation for your version
 

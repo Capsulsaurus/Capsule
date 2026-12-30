@@ -29,10 +29,12 @@ job.
 There is no package yet. This installs a release build for the current user:
 
 ```bash
-cargo install --locked --path capsule-desktop --features gtk --root ~/.local
-install -Dm644 -t ~/.local/share/applications capsule-desktop/data/com.justin13888.capsule.desktop
-install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps capsule-desktop/data/com.justin13888.capsule.svg
+mise run install-desktop
 ```
+
+It writes three files under `~/.local`: `bin/capsule-desktop`,
+`share/applications/com.justin13888.capsule.desktop` and
+`share/icons/hicolor/scalable/apps/com.justin13888.capsule.svg`.
 
 `~/.local/bin` is on Fedora's default `PATH`. A desktop that was running may show the icon only after
 the next login. To remove the app, delete the three files.
