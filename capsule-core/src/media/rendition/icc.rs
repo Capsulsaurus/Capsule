@@ -24,7 +24,7 @@ pub(super) fn is_rgb(profile: &[u8]) -> bool {
 }
 
 /// Whether `profile` describes RGB samples as sRGB does.
-pub(super) fn is_srgb(profile: &[u8]) -> bool {
+pub(in crate::media) fn is_srgb(profile: &[u8]) -> bool {
     is_rgb(profile)
         && SRGB_COLORANTS.iter().all(|(name, expected)| {
             colorant(profile, name).is_some_and(|found| {

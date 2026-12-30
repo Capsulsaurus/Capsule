@@ -101,6 +101,20 @@ run began.
 | `capsule library previews`, on all cores | 1.0 s  | 1.0 to 1.1 s       | 5.9 s          | 4.8 GB                 |
 | The last two together                    | 3.8 s  | 3.6 to 4.2 s       |                |                        |
 
+Those builds made AVIF and JXL. Each tier is now one JPEG (:adr[0059]). The same import with it, against a trial build
+that makes the preview during the import as well. Twelve copies each of three photographs, of 21 to 30 megapixels, three
+rounds with the two taking turns, the command line's release build on the same machine at a load of 12 to 26.
+
+| For all 36 photos                   | Median | Fastest to slowest | Processor time | Peak memory of the run |
+| ----------------------------------- | ------ | ------------------ | -------------- | ---------------------- |
+| Import with the thumbnail           | 5.2 s  | 5.0 to 8.0 s       | 19.8 s         | 1.9 to 2.3 GB          |
+| `capsule library previews` after it | 14.3 s | 14.2 to 17.2 s     | 23.4 s         | 2.1 to 2.6 GB          |
+| Import with both tiers              | 6.4 s  | 5.9 to 6.6 s       | 33.3 s         | 2.7 to 2.9 GB          |
+
+One tier of a noisy JPEG of 24 megapixels as such a JPEG, already decoded, reduced and encoded on one core, twenty rounds
+under a load of about 30: a median of 36 ms for the thumbnail and 307 ms for the preview. Converting a photo in a wider
+colour space (:rule[design/thumbnails#F6]) adds 0.2 ms to the thumbnail and 20 ms to the preview.
+
 Those imports made placeholders with Chromahash 0.7, which took about 4 s of one core for each photo and 80 bytes of
 memory for each pixel. Chromahash 0.8 averages the photo down first. One frame at a time, already decoded, three runs
 each, on the same machine while other builds kept it busy:

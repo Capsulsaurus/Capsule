@@ -103,6 +103,7 @@ fn icc_of(space: &[u8; 4], tags: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut icc = vec![0; 128];
     icc[12..16].copy_from_slice(b"mntr");
     icc[16..20].copy_from_slice(space);
+    icc[20..24].copy_from_slice(b"XYZ ");
     icc[36..40].copy_from_slice(b"acsp");
     icc.extend((all.len() as u32).to_be_bytes());
     let mut at = 132 + 12 * all.len();
@@ -131,7 +132,7 @@ fn fixed(kind: &[u8; 4], head: &[u8], values: &[f64]) -> Vec<u8> {
 }
 
 /// sRGB's curve as its formula.
-fn srgb_curve() -> Vec<u8> {
+pub(in crate::media) fn srgb_curve() -> Vec<u8> {
     fixed(
         b"para",
         &[0, 3, 0, 0],
@@ -139,13 +140,13 @@ fn srgb_curve() -> Vec<u8> {
     )
 }
 
-fn gamma(value: f64) -> Vec<u8> {
+pub(in crate::media) fn gamma(value: f64) -> Vec<u8> {
     let mut data = b"curv\0\0\0\0\0\0\0\x01".to_vec();
     data.extend(((value * 256.0) as u16).to_be_bytes());
     data
 }
 
-fn rgb_icc(colorants: [[f64; 3]; 3], curve: &[u8]) -> Vec<u8> {
+pub(in crate::media) fn rgb_icc(colorants: [[f64; 3]; 3], curve: &[u8]) -> Vec<u8> {
     let [r, g, b] = colorants.map(|values| fixed(b"XYZ ", &[], &values));
     let curve = || curve.to_vec();
     icc_of(

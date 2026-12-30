@@ -52,7 +52,6 @@ use uuid::Uuid;
 
 use super::decode::DecodedImage;
 use super::error::MediaError;
-use super::resize::downscale_rgba8;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{AssetEncryption, NONCE_PREFIX_LEN};
 use crate::crypto::hash::Hash32;
@@ -108,8 +107,7 @@ impl DerivativeTier {
     /// The JPEG quality of this tier, on libjpeg's scale of 1 to 100.
     pub const fn quality(self) -> u8 {
         match self {
-            Self::Thumbnail => 80,
-            Self::Preview => 80,
+            Self::Thumbnail | Self::Preview => 80,
         }
     }
 }
@@ -505,10 +503,7 @@ fn encode_with(
             continue;
         }
 
-        let work = match tier.max_long_edge() {
-            Some(cap) => downscale_rgba8(&decoded.image, cap),
-            None => decoded.image.clone(),
-        };
+        let work = decoded.srgb_within(tier.max_long_edge().unwrap_or(u32::MAX));
         for &(_, format) in of_tier {
             if !format.is_encodable() {
                 tracing::warn!(
@@ -611,7 +606,7 @@ pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaErr
     let (tier, format) = (DerivativeTier::Thumbnail, DerivativeFormat::STILL_MADE);
     super::decode::guarded("provisional thumbnail", || {
         let cap = tier.max_long_edge().unwrap_or(u32::MAX);
-        encode(&downscale_rgba8(&decoded.image, cap), format, tier)
+        encode(&decoded.srgb_within(cap), format, tier)
     })
 }
 
