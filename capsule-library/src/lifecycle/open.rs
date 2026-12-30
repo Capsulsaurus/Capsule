@@ -812,6 +812,7 @@ impl Workspace {
             stages: None,
             kept_though_failed: None,
             rows_missing: AtomicBool::new(false),
+            rows_refused: Mutex::default(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1074,6 +1075,7 @@ impl Workspace {
             stages: None,
             kept_though_failed: None,
             rows_missing: AtomicBool::new(false),
+            rows_refused: Mutex::default(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1389,7 +1391,11 @@ impl Workspace {
     #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
     pub(super) fn reconcile_edits(&self) -> bool {
         let db = &self.library.db;
-        let edited = |id: &Uuid| self.assets.get(id).filter(|a| a.chain.records().len() > 1);
+        // This version does not understand all that a newer one wrote, so it leaves the rows of that.
+        let edited = |id: &Uuid| {
+            let asset = self.assets.get(id).filter(|_| !self.newer.contains(id));
+            asset.filter(|asset| asset.chain.records().len() > 1)
+        };
         let mut old = Vec::new();
         let repaired = db
             .read_edit_columns(
@@ -1433,6 +1439,46 @@ impl Workspace {
         self.rows_missing.store(true, Ordering::Relaxed);
     }
 
+    /// Note that the index refused the rows of an edit of `assets`.
+    pub(super) fn note_refused_rows(&self, assets: &[Uuid]) {
+        self.refused_rows().extend(assets);
+        self.note_missing_rows();
+    }
+
+    /// Note that the index took all rows of `assets`.
+    pub(super) fn forget_refused_rows(&self, assets: &[Uuid]) {
+        self.refused_rows().retain(|id| !assets.contains(id));
+    }
+
+    fn refused_rows(&self) -> std::sync::MutexGuard<'_, BTreeSet<Uuid>> {
+        let refused = self.rows_refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Write all rows of the assets that the index refused them for, tags, place and search included.
+    /// Each asset is written alone, so one that is refused again holds back no other. Returns whether
+    /// none is left.
+    fn write_refused_rows(&self) -> bool {
+        let mut refused = self.refused_rows();
+        refused.retain(|asset_id| {
+            let Some(asset) = self.assets.get(asset_id) else {
+                return false;
+            };
+            let db = &self.library.db;
+            match db.with_transaction(|| self.write_asset_row(asset)) {
+                Ok(()) => {
+                    tracing::debug!(%asset_id, "index: wrote the rows that it had refused");
+                    false
+                }
+                Err(error) => {
+                    tracing::warn!(%asset_id, %error, "index: the rows of an edit are refused again");
+                    true
+                }
+            }
+        });
+        refused.is_empty()
+    }
+
     /// Whether the index may have no row, or an old one, for some of the assets held here.
     pub(crate) fn lacks_rows(&self) -> bool {
         self.rows_missing.load(Ordering::Relaxed)
@@ -1449,7 +1495,7 @@ impl Workspace {
             return HashMap::new();
         }
         self.reconcile_index();
-        let is_in_line = self.reconcile_edits();
+        let is_in_line = self.write_refused_rows() & self.reconcile_edits();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
             tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");
             std::collections::HashSet::new()

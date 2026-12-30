@@ -230,9 +230,10 @@ impl Workspace {
         });
         if let Err(error) = written {
             tracing::error!(%error, assets = ids.len(), "the edit is written, but not its index rows; the next edit, import or open writes them");
-            self.note_missing_rows();
+            self.note_refused_rows(&ids);
             return Err(LifecycleError::Db(error.to_string()));
         }
+        self.forget_refused_rows(&ids);
         // The index takes rows, so those it did not take before are written too. Nothing is to do
         // while none is missing.
         self.settle_index();

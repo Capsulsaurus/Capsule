@@ -2080,6 +2080,22 @@ fn the_next_edit_writes_the_rows_that_were_refused() {
     assert!(!ws.lacks_rows());
 }
 
+/// This version may not understand what a newer one wrote, so the row of the newer one stays.
+#[test]
+fn a_row_of_a_photo_that_a_newer_version_edited_is_left() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let lib = TempDir::new().unwrap();
+    let (mut ws, one, _) = two_photos(lib.path());
+    let before = stored_row(&ws, &one);
+    refuse_rows(&ws);
+    ws.set_rating(&one, 4).expect_err("the row is refused");
+    allow_rows(&ws);
+    ws.keep_newer(one);
+    assert!(ws.reconcile_edits());
+    assert_eq!(stored_row(&ws, &one), before);
+}
+
 /// What the comparison costs an open of a large library. It asserts nothing about time.
 #[test]
 #[ignore = "a measurement: a minute of work and gigabytes of memory"]
