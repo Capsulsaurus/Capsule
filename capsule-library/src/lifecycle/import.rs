@@ -1172,7 +1172,8 @@ impl Workspace {
         expected: Hash32,
         over: Over,
     ) -> Result<u64> {
-        let dir = media_dir(&self.root, asset.capture_utc);
+        self.ensure_in_place(&asset.asset_id)?;
+        let dir = self.dir_of(asset);
         create_dir_durable(&dir)?;
         let target = self.media_path(asset);
         let tmp = tmp_path(&target);
@@ -1255,7 +1256,7 @@ impl Workspace {
         let mut staged = Vec::new();
         let mut dirs = std::collections::BTreeSet::new();
         for asset in assets {
-            let dir = media_dir(&self.root, asset.capture_utc);
+            let dir = self.dir_of(asset);
             create_dir_durable(&dir)?;
             dirs.insert(dir);
             let chain = cbor::to_canonical_vec(&asset.chain.records().to_vec())

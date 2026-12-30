@@ -11,14 +11,23 @@ status: 6
     {
       "asset_id": "[ASSET_ID]",
       "damage": "sidecar_unreadable",
+      "file_name": null,
+      "found_at": null,
+      "hidden": true,
+      "longer_history": null,
       "path": "[PATH]",
       "reason": null,
+      "records": [],
       "repaired": false,
-      "server_copy": false
+      "server_copy": false,
+      "shares_folder": false
     }
   ],
   "originals_hashed": 0,
-  "schema": 1
+  "schema": 1,
+  "strays": [],
+  "unread": [],
+  "unread_in_folder": 0
 }
 --- stderr ---
-{"error":{"code":null,"exit_status":6,"kind":"integrity","message":"library check: 1 damaged file(s) left"},"schema":1}
+{"error":{"code":null,"exit_status":6,"kind":"integrity","message":"library check: 1 problem(s) left"},"schema":1}

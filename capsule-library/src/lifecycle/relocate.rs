@@ -19,7 +19,7 @@ use capsule_core::cbor;
 use uuid::Uuid;
 
 use super::import::{create_dir_durable, stage};
-use super::{AssetState, LifecycleError, Result, Workspace, media_dir};
+use super::{AssetState, LifecycleError, Result, Workspace};
 use crate::import::LeftInPlace;
 use crate::import::record::{UnfinishedRelocation, unfinished_relocations};
 use crate::import::relocate::steps::{Fault, Step, fails, reach};
@@ -236,7 +236,7 @@ impl Workspace {
         original: &HeldOpen,
     ) -> Result<bool> {
         self.ensure_replaceable(&asset.asset_id)?;
-        let dir = media_dir(&self.root, asset.capture_utc);
+        let dir = self.dir_of(asset);
         create_dir_durable(&dir)?;
         let files = Files::of(&dir, asset.asset_id, &asset.ext);
         let source = original.path();

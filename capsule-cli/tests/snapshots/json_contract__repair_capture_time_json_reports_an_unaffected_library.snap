@@ -14,6 +14,7 @@ status: 0
   ],
   "in_trash": [],
   "limit_reached": false,
+  "refused": [],
   "scanned": 1,
   "schema": 1,
   "undated": [],

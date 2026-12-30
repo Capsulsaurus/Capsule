@@ -181,10 +181,22 @@ table! {
     ChainUnreadable = "chain_unreadable", UserAction, Some("Restore the library's files from a backup");
     /// A chain does not verify.
     ChainRefused = "chain_refused", UserAction, Some("Restore the library's files from a backup");
+    /// The sealed metadata is missing, or is not what the chain commits to.
+    MetadataLost = "metadata_lost", UserAction, Some("Restore the library's files from a backup");
     /// An original that belongs here is not here.
     OriginalMissing = "original_missing", AtRisk, Some(REPAIR);
     /// An original's bytes are not the signed ones.
     OriginalCorrupt = "original_corrupt", AtRisk, Some("capsule library check --content --repair");
+    /// An original cannot be read, so nothing says whether it is sound.
+    OriginalUnreadable = "original_unreadable", UserAction, Some("Check the disk and the file's permissions");
+    /// A record of an asset cannot be read, so nothing says whether it is sound.
+    RecordUnreadable = "record_unreadable", UserAction, Some("Check the disk and the file's permissions");
+    /// Files of an asset are in another folder than the library looks in.
+    FilesMisplaced = "files_misplaced", UserAction, Some("capsule library check says where; move them back");
+    /// The same files of an asset are in several folders.
+    FilesTwice = "files_twice", UserAction, Some("capsule library check says which one to keep");
+    /// The index knows an asset, and none of its files is there.
+    FilesMissing = "files_missing", UserAction, Some("Look for renamed files, else restore from a backup");
     /// A capture time disagrees with the original's.
     CaptureTimeFault = "capture_time_fault", UserAction, Some("capsule repair capture-time");
     /// A newer version wrote the index.
