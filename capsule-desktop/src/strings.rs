@@ -9,7 +9,7 @@ use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
-use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace};
+use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace, SourceGone};
 
 use crate::browse::{Filter, Kind, Photo};
 use crate::library::Refusal;
@@ -411,9 +411,12 @@ impl Strings {
         match &summary.stopped {
             // The title says that it was stopped.
             None | Some(ImportStop::Cancelled) => {}
-            Some(ImportStop::SourceGone(gone)) => said.push(self.gone(&gone.0)),
+            Some(ImportStop::SourceGone(gone)) => said.extend(self.source_gone(gone)),
             Some(ImportStop::LibraryGone(gone)) => said.push(self.gone(&gone.0)),
             Some(ImportStop::NoSpace(space)) => said.push(self.no_space(*space, size)),
+        }
+        if summary.nothing_read && summary.stopped.is_none() {
+            said.push(self.get("app.import_folders.nothing_read"));
         }
         said.push(self.counted(
             "app.import_folders.count.imported",
@@ -436,7 +439,7 @@ impl Strings {
     #[must_use]
     pub fn import_failure(&self, failure: &ImportFailure, size: Size) -> String {
         match failure {
-            ImportFailure::SourceGone(gone) => self.gone(&gone.0),
+            ImportFailure::SourceGone(gone) => self.source_gone(gone).join("\n"),
             ImportFailure::LibraryGone(gone) => self.gone(&gone.0),
             ImportFailure::NoSpace(space) => self.no_space(*space, size),
             ImportFailure::Folder(error) => {
@@ -449,6 +452,18 @@ impl Strings {
                 self.with("app.import_folders.failed.other", &detail)
             }
         }
+    }
+
+    /// That a source is no longer there, and at which file it went away, where that is known. If it is
+    /// the file that takes the disk away, no import comes further until it is left out.
+    fn source_gone(&self, gone: &SourceGone) -> Vec<String> {
+        let mut said = vec![self.gone(&gone.0)];
+        if let Some(file) = &gone.1 {
+            let file = file.display().to_string();
+            let file = [("file", Value::Str(&file))];
+            said.push(self.with("app.import_folders.stopped.source_gone_at", &file));
+        }
+        said
     }
 
     /// That `path`, a source or the library, is no longer there.

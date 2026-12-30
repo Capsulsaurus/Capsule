@@ -53929,6 +53929,88 @@
         }
       }
     },
+    "app.import_folders.nothing_read": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّرت قراءة أي شيء. قد يكون القرص معطلًا أو غير متصل. أعد توصيله ثم استورد مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es konnte nichts gelesen werden. Der Datenträger ist vielleicht defekt oder nicht mehr verbunden. Verbinde ihn wieder und importiere dann noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing could be read. The disk may have failed or be disconnected. Connect it again, then import again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo leer nada. Puede que el disco haya fallado o esté desconectado. Vuelve a conectarlo e importa de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rien n’a pu être lu. Le disque est peut-être défaillant ou déconnecté. Reconnectez-le, puis relancez l’importation."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कुछ भी पढ़ा नहीं जा सका। हो सकता है कि डिस्क खराब हो या कनेक्ट न हो। उसे दोबारा कनेक्ट करें, फिर दोबारा इंपोर्ट करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è stato possibile leggere nulla. Il disco potrebbe essere guasto o scollegato. Ricollegalo, poi importa di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何も読み取れませんでした。ディスクが故障しているか、接続が切れている可能性があります。再接続してから、もう一度読み込んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아무것도 읽을 수 없습니다. 디스크가 고장 났거나 연결이 끊어졌을 수 있습니다. 다시 연결한 후 다시 가져오세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada pôde ser lido. O disco pode ter falhado ou estar desconectado. Conecte-o de novo e importe outra vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось ничего прочитать. Возможно, диск неисправен или отключён. Подключите его снова и повторите импорт."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取任何内容。磁盘可能已损坏或断开连接。请重新连接，然后再次导入。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取任何內容。磁碟可能已損壞或中斷連接。請重新連接，然後再次匯入。"
+          }
+        }
+      }
+    },
     "app.import_folders.open": {
       "localizations": {
         "ar": {
@@ -54745,6 +54827,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 已不存在，匯入無法繼續。請重新連接，然後繼續。"
+          }
+        }
+      }
+    },
+    "app.import_folders.stopped.source_gone_at": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدث ذلك عند %@ أو بالقرب منه. إذا تكرر ذلك هناك في كل مرة، فاستبعد هذا الملف أو مجلده."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es geschah bei oder nahe %@. Wenn es dort jedes Mal geschieht, lass diese Datei oder ihren Ordner aus."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It happened at or near %@. If it happens there every time, leave out that file or its folder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocurrió en %@ o cerca. Si ocurre ahí cada vez, omite ese archivo o su carpeta."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cela s’est produit à %@ ou à proximité. Si cela s’y produit à chaque fois, excluez ce fichier ou son dossier."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह %@ पर या उसके आसपास हुआ। अगर हर बार वहीं होता है, तो उस फ़ाइल या उसके फ़ोल्डर को छोड़ दें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "È successo in %@ o lì vicino. Se succede lì ogni volta, escludi quel file o la sua cartella."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@またはその付近で発生しました。毎回そこで発生する場合は、そのファイルまたはフォルダを除外してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 또는 그 근처에서 발생했습니다. 매번 그곳에서 발생하면 해당 파일이나 폴더를 제외하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aconteceu em %@ ou perto dele. Se acontecer ali todas as vezes, deixe de fora esse arquivo ou a pasta dele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это произошло на файле %@ или рядом с ним. Если это происходит там каждый раз, исключите этот файл или его папку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问题出现在 %@ 或其附近。如果每次都在此处出现，请排除该文件或其所在的文件夹。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題出現在 %@ 或其附近。如果每次都在此處出現，請排除該檔案或其所在的資料夾。"
           }
         }
       }

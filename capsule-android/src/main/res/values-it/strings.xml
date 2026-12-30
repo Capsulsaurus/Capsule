@@ -626,6 +626,7 @@
     <string name="app_import_folders_more">Non mostrati qui: %s</string>
     <string name="app_import_folders_no_extension">Senza estensione</string>
     <string name="app_import_folders_not_imported">Non importati</string>
+    <string name="app_import_folders_nothing_read">Non è stato possibile leggere nulla. Il disco potrebbe essere guasto o scollegato. Ricollegalo, poi importa di nuovo.</string>
     <string name="app_import_folders_open">Importa…</string>
     <string name="app_import_folders_planning">Esame delle cartelle…</string>
     <string name="app_import_folders_progress">%1$s di %2$s file</string>
@@ -636,6 +637,7 @@
     <string name="app_import_folders_start">Importa</string>
     <string name="app_import_folders_stopped_no_space">Il disco della libreria è pieno. Servono %1$s e sono liberi %2$s. Libera spazio, poi continua.</string>
     <string name="app_import_folders_stopped_source_gone">%s non è più disponibile, quindi l’importazione non può proseguire. Ricollegalo, poi continua.</string>
+    <string name="app_import_folders_stopped_source_gone_at">È successo in %s o lì vicino. Se succede lì ogni volta, escludi quel file o la sua cartella.</string>
     <string name="app_import_folders_stopping">Interruzione dopo il file corrente…</string>
     <string name="app_import_folders_title">Importa foto</string>
     <string name="app_import_folders_unchanged_description">Più veloce. Si basa su dimensione e data del file senza rileggerlo, quindi una modifica che le conserva entrambe sfugge.</string>

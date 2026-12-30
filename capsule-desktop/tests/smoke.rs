@@ -1082,7 +1082,10 @@ fn an_import_whose_source_disappears_says_so_and_goes_on_when_it_is_back() {
     let gone = app
         .strings
         .with("app.import_folders.stopped.source_gone", &gone);
-    app.wait_for(&gone);
+    // The file at which it went away may follow.
+    app.wait_until(&gone, || {
+        app.texts().iter().any(|shown| shown.starts_with(&gone))
+    });
     let first = app.reports("imported").unwrap_or_default();
     assert!(first < 10, "{first}");
 

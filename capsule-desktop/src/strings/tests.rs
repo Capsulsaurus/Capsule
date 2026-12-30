@@ -243,6 +243,43 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
     }
 }
 
+/// A damaged place on a disk can take the disk away each time it is read. Only the name of the file
+/// there lets somebody leave it out.
+#[test]
+fn the_file_at_which_a_source_went_away_is_named_in_every_language() {
+    let gone = SourceGone("/mnt/nas".into(), Some("/mnt/nas/2019/a.jpg".into()));
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let summary = ImportExecutionSummary {
+            stopped: Some(ImportStop::SourceGone(gone.clone())),
+            ..ImportExecutionSummary::default()
+        };
+        let said = strings.import_done(&summary, bytes);
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[1].contains("/mnt/nas/2019/a.jpg"), "{said:?}");
+        assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+        let failure = strings.import_failure(&ImportFailure::SourceGone(gone.clone()), bytes);
+        assert_eq!(failure, said[..2].join("\n"));
+    }
+}
+
+#[test]
+fn an_import_that_could_read_nothing_says_so_before_its_counts() {
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let hint = strings.get("app.import_folders.nothing_read");
+        let mut summary = ImportExecutionSummary {
+            nothing_read: true,
+            ..ImportExecutionSummary::default()
+        };
+        let said = strings.import_done(&summary, bytes);
+        assert_eq!((said.len(), &said[0]), (2, &hint), "{locale}");
+        // Why it stopped says more.
+        summary.stopped = Some(ImportStop::SourceGone(SourceGone("/mnt/nas".into(), None)));
+        assert!(!strings.import_done(&summary, bytes).contains(&hint));
+    }
+}
+
 #[test]
 fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
     let counts = capsule_library::import::PlanCounts::default();

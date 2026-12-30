@@ -3179,6 +3179,11 @@
     "origin": "machine",
     "source": "dbec198778529401"
   },
+  "app.import_folders.nothing_read": {
+    "message": "No se pudo leer nada. Puede que el disco haya fallado o esté desconectado. Vuelve a conectarlo e importa de nuevo.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Importar…",
     "origin": "machine",
@@ -3228,6 +3233,11 @@
     "message": "{path} ya no está, así que la importación no puede seguir. Vuelve a conectarlo y continúa.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "Ocurrió en {file} o cerca. Si ocurre ahí cada vez, omite ese archivo o su carpeta.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Se detendrá tras el archivo actual…",

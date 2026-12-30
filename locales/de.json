@@ -3179,6 +3179,11 @@
     "origin": "machine",
     "source": "dbec198778529401"
   },
+  "app.import_folders.nothing_read": {
+    "message": "Es konnte nichts gelesen werden. Der Datenträger ist vielleicht defekt oder nicht mehr verbunden. Verbinde ihn wieder und importiere dann noch einmal.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Importieren …",
     "origin": "machine",
@@ -3228,6 +3233,11 @@
     "message": "{path} ist nicht mehr da, daher kann der Import nicht weiterlaufen. Verbinde den Ordner wieder und setze dann fort.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "Es geschah bei oder nahe {file}. Wenn es dort jedes Mal geschieht, lass diese Datei oder ihren Ordner aus.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Stoppt nach der aktuellen Datei …",

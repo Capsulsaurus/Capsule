@@ -3179,6 +3179,11 @@
     "origin": "machine",
     "source": "dbec198778529401"
   },
+  "app.import_folders.nothing_read": {
+    "message": "无法读取任何内容。磁盘可能已损坏或断开连接。请重新连接，然后再次导入。",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "导入…",
     "origin": "machine",
@@ -3228,6 +3233,11 @@
     "message": "{path} 已不存在，导入无法继续。请重新连接，然后继续。",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "问题出现在 {file} 或其附近。如果每次都在此处出现，请排除该文件或其所在的文件夹。",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "将在当前文件后停止…",
