@@ -175,6 +175,27 @@ only while the files are in memory. A library of 249,993 photos opened in 175, 2
 time, so most of it was waiting, probably for the disk. A spinning disk or a network may take longer, and that is not
 measured.
 
+### Opening a library from a slow disk
+
+An open that keeps a copy of the records (:rule[design/filesystem/client#L23]), against the build before it, which read
+the files of each photo at every open. 49,996 generated photos, most with one record in their chain, opened with
+`capsule album default` in release builds. The machine is virtual, with 4 processors and 3 GB of memory, and ZFS on one
+disk that is held to 150 requests a second, reads and writes together.
+
+| Open                                    | Time            | Reads           | Runs |
+| --------------------------------------- | --------------- | --------------- | ---- |
+| Before, nothing in memory               | 1,257 s         | 166,028         | 1    |
+| Before, again at once                   | 422 s           | 60,369          | 1    |
+| Now, no copy yet, nothing in memory     | 889 s           | 120,531         | 1    |
+| Now, with the copy, nothing in memory   | 54.6 and 55.1 s | 7,515 and 7,518 | 2    |
+| Now, with the copy, the files in memory | 5.9 s           | 0               | 1    |
+
+For the opens with nothing in memory the pool was exported and imported again. The limit counts requests and knows no
+seeks, so it stands in for a hard disk and is not one. A real one was not measured. Other work ran on the host, and its
+load was not recorded. The copy takes 11.9 kB for each photo, 597 MB here, and more where photos were edited. The peak
+of the memory was the same within 4 MiB before and now, with the copy and without, in one or two runs of each on a disk
+without the limit.
+
 ### Memory of an open library
 
 An open library holds the records of all its photos. The first build kept the spare room that reading a list or a text
