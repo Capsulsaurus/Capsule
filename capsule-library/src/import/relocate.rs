@@ -741,6 +741,10 @@ pub(crate) mod steps {
         Linked,
         FlushBack,
         RemoveRecords,
+        Write,
+        Publish,
+        Picture,
+        ShowPicture,
     }
 
     #[derive(Clone, Copy)]

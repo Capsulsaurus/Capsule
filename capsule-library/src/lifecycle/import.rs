@@ -225,6 +225,7 @@ pub(super) fn stage(target: &Path, bytes: &[u8]) -> Result<Staged> {
 fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     crate::library::volume::faults::check(path)?;
+    reach(Step::Write)?;
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -253,6 +254,7 @@ fn rename_all(staged: impl IntoIterator<Item = Staged>) -> Result<()> {
                 _ => {}
             }
         }
+        reach(Step::Publish).map_err(|e| LifecycleError::Io(e.to_string()))?;
         file.commit()?;
     }
     Ok(())
@@ -2302,8 +2304,9 @@ impl Workspace {
                 tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next import or open writes it");
                 self.note_missing_rows();
             }
-        } else if let Err(error) =
-            self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
+        } else if let Err(error) = reach(Step::Index)
+            .map_err(|e| LifecycleError::Io(e.to_string()))
+            .and_then(|()| self.index_asset_with_original(&asset, bytes, OriginalOwner::Device))
         {
             self.keep_if_written(&asset);
             return Err(error);

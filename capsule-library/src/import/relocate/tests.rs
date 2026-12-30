@@ -31,6 +31,8 @@ use crate::library::space::room;
 use crate::lifecycle::Workspace;
 use crate::lifecycle::derivative_fixtures::jpeg;
 
+mod previews;
+
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
@@ -494,6 +496,11 @@ fn a_child_that_is_killed_at_a_step() {
         "import" => {
             let mut ws = reopen(dir);
             cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
+        }
+        "copy" => {
+            let mut ws = reopen(dir);
+            let copy = || import(&mut ws, source, ImportMode::Copy).unwrap();
+            cut_at(step, Cut::Kill, copy).1
         }
         "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
         other => panic!("{other}"),
