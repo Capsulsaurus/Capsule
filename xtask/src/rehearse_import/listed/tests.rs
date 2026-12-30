@@ -45,17 +45,20 @@ impl Said {
             file("b.xmp", Kind::Sidecar),
             file("c.ARW", Kind::Raw),
         ];
+        let records = self.attached.iter().map(|(id, photo)| {
+            let record = check::Record {
+                photo: photo.clone(),
+                name: None,
+                ending: String::new(),
+            };
+            (id.clone(), record)
+        });
+        let records = records.collect();
         let assets = files
             .iter()
             .map(|file| (file.sha256.as_str(), file.path.as_str()))
             .collect();
-        grouped(
-            &files,
-            &assets,
-            &self.stacks,
-            &self.timeline,
-            &self.attached,
-        )
+        grouped(&files, &assets, &self.stacks, &self.timeline, &records)
     }
 }
 

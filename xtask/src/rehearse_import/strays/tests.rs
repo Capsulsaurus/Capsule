@@ -3,36 +3,20 @@ use serde_json::json;
 use super::*;
 
 #[test]
-fn a_copying_import_gets_only_what_no_import_takes() {
-    let (all, some) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let strays = plant(all.path(), true).unwrap();
-    assert_eq!(strays.len(), BESIDE.len());
-    assert_eq!(
-        without(&strays, check::hashes(all.path()).unwrap())
-            .unwrap()
-            .len(),
-        0
-    );
-    let strays = plant(some.path(), false).unwrap();
-    assert!(strays.values().all(|stray| stray.because == NEVER));
-    assert_eq!(check::hashes(some.path()).unwrap().len(), strays.len());
-}
-
-#[test]
 fn a_stray_that_is_gone_or_changed_is_found() {
     let folder = tempfile::tempdir().unwrap();
-    let strays = plant(folder.path(), true).unwrap();
+    let strays = plant(folder.path()).unwrap();
     fs::write(folder.path().join("a.jpg"), "a photo").unwrap();
     let left = without(&strays, check::hashes(folder.path()).unwrap()).unwrap();
     assert_eq!(left.into_keys().collect::<Vec<_>>(), ["a.jpg"]);
 
-    fs::write(folder.path().join("unfinished.tmp"), "changed").unwrap();
+    fs::write(folder.path().join("._IMG_0000.jpg"), "changed").unwrap();
     fs::remove_file(folder.path().join(".DS_Store")).unwrap();
     let error = without(&strays, check::hashes(folder.path()).unwrap())
         .unwrap_err()
         .to_string();
     assert!(error.contains("1 missing (.DS_Store)"), "{error}");
-    assert!(error.contains("1 different (unfinished.tmp"), "{error}");
+    assert!(error.contains("1 different (._IMG_0000.jpg"), "{error}");
 }
 
 #[test]
@@ -61,7 +45,7 @@ fn a_report_has_to_name_each_stray_with_its_reason_and_nothing_else() {
     named(&report(1, vec![good.clone(), imported]), source, &strays).unwrap();
     for wrong in [
         report(0, vec![]),
-        report(1, vec![line("/s/a/.DS_Store", RESERVED)]),
+        report(1, vec![line("/s/a/.DS_Store", OTHER_LIBRARY)]),
         report(2, vec![good.clone(), line("/s/b.jpg", NEVER)]),
         report(2, vec![good]),
     ] {

@@ -54,7 +54,7 @@ pub(super) fn grouped(
     assets: &BTreeMap<&str, &str>,
     stacks: &BTreeMap<String, BTreeSet<String>>,
     timeline: &BTreeSet<String>,
-    attached: &BTreeMap<String, Option<String>>,
+    records: &BTreeMap<String, check::Record>,
 ) -> Result<()> {
     let asset_of = |file: &SourceFile| {
         let asset = assets.get(file.sha256.as_str());
@@ -70,9 +70,10 @@ pub(super) fn grouped(
     for file in files {
         let asset = asset_of(file)?;
         let photo = photos.get(file.group());
-        let on = attached
+        let on = &records
             .get(&asset)
-            .with_context(|| format!("{} has no record", file.path))?;
+            .with_context(|| format!("{} has no record", file.path))?
+            .photo;
         let wanted = match file.kind {
             Kind::Sidecar => {
                 Some(photo.with_context(|| format!("{} has no photo beside it", file.path))?)

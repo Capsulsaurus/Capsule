@@ -30,10 +30,10 @@ fn the_originals_are_told_from_what_is_written_about_them() {
     let derivatives = month.join("derivatives");
     fs::create_dir_all(&derivatives).unwrap();
     let id = ID.replace('-', "");
-    for own in ["cbor", "provenance.cbor", "metadata.bin", "jpg.tmp"] {
+    for own in ["sidecar.cbor", "provenance.cbor", "metadata.bin", "jpg.tmp"] {
         fs::write(month.join(format!("{id}.{own}")), own).unwrap();
     }
-    fs::write(derivatives.join(format!("{id}.thumb.jxl")), "thumb").unwrap();
+    fs::write(derivatives.join(format!("{id}.thumbnail.jxl")), "thumb").unwrap();
     assert!(originals(library.path()).unwrap().is_empty());
 
     fs::write(month.join(format!("{id}.jpg")), "abc").unwrap();
@@ -173,4 +173,51 @@ fn all_but_the_last_file_of_a_killed_run_are_said_to_be_done() {
     said(4, 5).unwrap();
     assert!(said(0, 2).is_err());
     assert!(said(3, 5).is_err());
+}
+
+#[test]
+fn an_original_has_one_dot_whatever_it_ends_in() {
+    let id = ID.replace('-', "");
+    for ending in ["cbor", "tmp", "bin", "jpg"] {
+        let path = format!("2024/2024-02/{id}.{ending}");
+        assert_eq!(asset_of_original(&path).as_deref(), Some(ID), "{ending}");
+    }
+    assert_eq!(ending("a.b.CBOR"), "cbor");
+    for name in [
+        "README",
+        ".profile",
+        "a.",
+        "a.j#g",
+        "a. a long sentence",
+        "a.12345678901234567",
+    ] {
+        assert_eq!(ending(name), "bin", "{name}");
+    }
+}
+
+#[test]
+fn an_original_has_the_name_of_its_file_and_that_ending() {
+    let files = [file("x/a.CBOR", "1"), file("y/b.cbor", "1")];
+    let originals = map(&[(ID, "1")]);
+    let check = |name: Option<&str>, ending: &str| {
+        let record = Record {
+            photo: None,
+            name: name.map(Into::into),
+            ending: ending.into(),
+        };
+        named(
+            &files,
+            &originals,
+            &BTreeMap::from([(ID.to_owned(), record)]),
+        )
+    };
+    check(Some("a.CBOR"), "cbor").unwrap();
+    check(Some("b.cbor"), "cbor").unwrap();
+    assert!(check(Some("a.CBOR"), "bin").is_err(), "another ending");
+    assert!(check(Some("c.cbor"), "cbor").is_err(), "another name");
+    assert!(check(None, "bin").is_err(), "no name");
+    assert!(
+        named(&files, &originals, &BTreeMap::new()).is_err(),
+        "no record"
+    );
 }
