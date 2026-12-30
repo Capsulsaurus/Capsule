@@ -26,14 +26,19 @@ pub fn extract_exif(path: &Path) -> io::Result<ExifExtract> {
 }
 
 /// A reader that keeps the failure of the system the extractor takes for the end of the metadata.
+/// The file is not asked again after one, because it was tried for seconds and the extractor looks at
+/// a file more than once.
 struct Noting<R> {
     inner: R,
     failed: Option<io::Error>,
 }
 
 impl<R> Noting<R> {
-    fn note<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
-        result.map_err(|error| {
+    fn note<T>(&mut self, call: impl FnOnce(&mut R) -> io::Result<T>) -> io::Result<T> {
+        if let Some(failed) = &self.failed {
+            return Err(failed.kind().into());
+        }
+        call(&mut self.inner).map_err(|error| {
             let kind = error.kind();
             // A seek to nowhere is what a damaged file asks for, not a failure to read it.
             if error.raw_os_error().is_none() || kind == io::ErrorKind::InvalidInput {
@@ -47,15 +52,13 @@ impl<R> Noting<R> {
 
 impl<R: Read> Read for Noting<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.inner.read(buf);
-        self.note(read)
+        self.note(|inner| inner.read(buf))
     }
 }
 
 impl<R: Seek> Seek for Noting<R> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let sought = self.inner.seek(to);
-        self.note(sought)
+        self.note(|inner| inner.seek(to))
     }
 }
 
