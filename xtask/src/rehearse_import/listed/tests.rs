@@ -189,3 +189,56 @@ fn an_export_gives_each_file_its_name_or_says_why_not() {
         assert!(exported(&files, &paths(&[]), &wrong).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn a_renamed_file_keeps_its_stem_and_ending() {
+    assert!(is_numbered("a (2).JPG", "a.JPG"));
+    assert!(is_numbered("a (12)", "a"));
+    assert!(is_numbered("a (1) (3).jpg", "a (1).jpg"));
+    for wrong in [
+        "b (2).JPG",
+        "a (2).jpg",
+        "a (2)",
+        "a.JPG",
+        "a (1).JPG",
+        "a (x).JPG",
+        "a(2).JPG",
+    ] {
+        assert!(!is_numbered(wrong, "a.JPG"), "{wrong}");
+    }
+
+    let long = format!("{}.CBOR", "n".repeat(230));
+    assert!(is_cut(&format!("{}.CBOR", "n".repeat(220)), &long));
+    assert!(is_cut(&format!("{} (2).CBOR", "n".repeat(216)), &long));
+    assert!(is_cut("a_b.jpg", "a\tb.jpg"));
+    assert!(is_cut("a_b. a long", "a\tb. a long sentence"));
+    for wrong in ["nn.cbor", "nn", ".CBOR", "mn.CBOR"] {
+        assert!(!is_cut(wrong, &long), "{wrong}");
+    }
+}
+
+#[test]
+fn a_name_that_is_wrong_is_found_although_the_reason_holds() {
+    let files = [
+        file("x/a.jpg", Kind::Photo),
+        file("y/a.jpg", Kind::Photo),
+        file("x/a.jpg.dop", Kind::Sidecar),
+    ];
+    let check = |second: &str, sidecar: &str, renamed: Value| {
+        let paths = [("a.jpg", 0), (second, 1), (sidecar, 2)]
+            .map(|(path, at)| (path.to_owned(), files[at].sha256.clone()));
+        exported(&files, &paths.into(), &json!({ "renamed": renamed }))
+    };
+    let clash = |path: &str| json!({"imported": "a.jpg", "path": path, "reason": "clash"});
+    check("a (2).jpg", "a.jpg.dop", json!([clash("a (2).jpg")])).unwrap();
+    for wrong in ["b.jpg", "a (2).jpeg", "a (2).JPG"] {
+        assert!(
+            check(wrong, "a.jpg.dop", json!([clash(wrong)])).is_err(),
+            "{wrong}"
+        );
+    }
+    // Its photo has the name it came with, so there is nothing to follow.
+    let follows = json!({"imported": "a.jpg.dop", "path": "a.dop", "reason": "follows_photo"});
+    let error = check("a (2).jpg", "a.dop", json!([clash("a (2).jpg"), follows])).unwrap_err();
+    assert!(error.to_string().contains("has its own name"), "{error}");
+}

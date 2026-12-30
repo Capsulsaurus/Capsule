@@ -125,7 +125,10 @@ pub(super) fn exported(
         let said = (text(file, "imported")?, text(file, "reason")?);
         renamed.insert(text(file, "path")?, said);
     }
-    let others = renamed.len();
+    let others: BTreeMap<String, String> = renamed
+        .iter()
+        .map(|(path, (_, reason))| (path.clone(), reason.clone()))
+        .collect();
     let mut path_of = BTreeMap::new();
     for (path, hash) in exported {
         let names = names
@@ -149,14 +152,18 @@ pub(super) fn exported(
                 .keys()
                 .any(|other| other != path && other.to_lowercase() == wanted.to_lowercase())
         };
+        // The new name of a sidecar is that of its photo, which is looked at below.
+        let is_sidecar = files
+            .iter()
+            .any(|file| file.kind == Kind::Sidecar && file.sha256 == *hash);
         let holds = match reason.as_str() {
-            "clash" => taken(),
+            "clash" => taken() && (is_sidecar || is_numbered(name_of(path), &imported)),
             // The place a rehearsal exports to is no file system of Windows.
-            "not_held" => imported.len() > 220 || imported.contains(char::is_control),
-            // Its place is looked at below.
-            "follows_photo" => files
-                .iter()
-                .any(|file| file.kind == Kind::Sidecar && file.sha256 == *hash),
+            "not_held" => {
+                (imported.len() > 220 || imported.contains(char::is_control))
+                    && (is_sidecar || is_cut(name_of(path), &imported))
+            }
+            "follows_photo" => is_sidecar,
             _ => false,
         };
         ensure!(
@@ -189,8 +196,63 @@ pub(super) fn exported(
             rest.and_then(|rest| rest.strip_prefix('.')) == Some(ending),
             "{path} is not beside its photo {photo}"
         );
+        ensure!(
+            others.get(*path).is_none_or(|why| why != "follows_photo")
+                || others.contains_key(*photo),
+            "{path} is said to be renamed for its photo {photo}, which has its own name"
+        );
     }
-    Ok(others)
+    Ok(others.len())
+}
+
+/// `name` before its ending, and the ending with its dot. A first dot begins none.
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+/// `stem` without a counter such as ` (2)` at its end, and whether it had one.
+fn without_number(stem: &str) -> (&str, bool) {
+    let number = |counter: &str| counter.parse::<usize>().is_ok_and(|number| number > 1);
+    match stem
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+    {
+        Some((before, counter)) if number(counter) => (before, true),
+        _ => (stem, false),
+    }
+}
+
+/// Whether `name` is `imported` with a counter before the ending, and nothing else changed.
+fn is_numbered(name: &str, imported: &str) -> bool {
+    let ((stem, ending), (wanted, same)) = (split(name), split(imported));
+    without_number(stem) == (wanted, true) && ending == same
+}
+
+/// Whether `name` is what is left of an `imported` name that no place holds: its beginning, with `_`
+/// for some characters, and the same ending if that is one an original keeps.
+fn is_cut(name: &str, imported: &str) -> bool {
+    let ((stem, ending), (wanted, same)) = (split(name), split(imported));
+    let is_kept = (2..=17).contains(&same.len())
+        && same
+            .bytes()
+            .skip(1)
+            .all(|byte| byte.is_ascii_alphanumeric());
+    let (stem, wanted) = if is_kept {
+        (stem, wanted)
+    } else {
+        (name, imported)
+    };
+    let (stem, _) = without_number(stem);
+    !stem.is_empty()
+        && stem.chars().count() <= wanted.chars().count()
+        && stem
+            .chars()
+            .zip(wanted.chars())
+            .all(|(now, was)| now == was || now == '_')
+        && (!is_kept || ending == same)
 }
 
 /// The last part of a path.
