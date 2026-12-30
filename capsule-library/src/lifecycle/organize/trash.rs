@@ -16,10 +16,12 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
+use capsule_core::derivative_format::is_original_marker;
 use capsule_core::sidecar::link;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use super::super::derivatives::DerivativeRecord;
 use super::super::entries::went_to;
 use super::super::newer::newer_files;
 use super::super::open::read_chain;
@@ -137,6 +139,9 @@ pub struct PurgeOutcome {
     pub reissue: Option<ProvenanceRecord>,
     /// The files removed, for the caller's log.
     pub removed_files: usize,
+    /// Whether its record names pictures and none was found, as when `derivatives/` is on a disk that
+    /// is not there. They may still exist ([`Workspace::remove_purged_pictures`]).
+    pub pictures_not_found: bool,
 }
 
 /// What purging a set of assets frees on this device ([`Workspace::purge_sizes`]).
@@ -218,6 +223,23 @@ fn derivative_files(dir: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<(St
             wanted(stem).then(|| (stem.to_owned(), entry.path()))
         })
         .collect())
+}
+
+/// What the removal of an asset's files did.
+struct Removed {
+    files: usize,
+    pictures_not_found: bool,
+}
+
+/// Whether the record of derivatives in `dir` says that `asset_id` has a picture. One that is damaged
+/// or cannot be read may.
+fn names_pictures(dir: &Path, asset_id: Uuid) -> bool {
+    let is_there = fs::symlink_metadata(DerivativeRecord::path(dir, asset_id)).is_ok();
+    let is_only_markers = |record: DerivativeRecord| {
+        let manifests = record.manifests();
+        !manifests.is_empty() && manifests.iter().all(is_original_marker)
+    };
+    is_there && !DerivativeRecord::read(dir, asset_id).is_ok_and(is_only_markers)
 }
 
 /// The signed window of a delete now that keeps the asset for `window`.
@@ -802,7 +824,10 @@ impl Workspace {
         };
 
         let marker = self.mark_purging(asset_id)?;
-        let removed_files = self.remove_asset_files(asset_id)?;
+        let Removed {
+            files: removed_files,
+            pictures_not_found,
+        } = self.remove_asset_files(asset_id)?;
         self.remove_index_rows(asset_id)?;
         remove_marker(&marker);
         if let Some(asset) = self.assets.remove(asset_id) {
@@ -819,6 +844,7 @@ impl Workspace {
             asset_id: *asset_id,
             reissue,
             removed_files,
+            pictures_not_found,
         })
     }
 
@@ -832,7 +858,7 @@ impl Workspace {
     }
 
     /// Remove every file of `asset_id` but its provenance, receipt and attestation logs.
-    fn remove_asset_files(&self, asset_id: &Uuid) -> Result<usize> {
+    fn remove_asset_files(&self, asset_id: &Uuid) -> Result<Removed> {
         let asset = &self.assets[asset_id];
         let dir = self.dir_of(asset);
         self.remove_superseded(asset_id)?;
@@ -841,11 +867,15 @@ impl Workspace {
 
     /// [`remove_asset_files`](Self::remove_asset_files) from the shard directory alone, for an
     /// asset this workspace has not restored. `ext` is the original's, when one is left.
-    fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<usize> {
+    fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<Removed> {
         let mut removed = 0;
         // Before anything goes: a purge that cannot see the pictures would leave them behind.
         let simple = asset_id.simple().to_string();
         let pictures = derivative_files(&self.pictures_dir(dir), |stem| stem == simple)?;
+        let pictures_not_found = pictures.is_empty() && names_pictures(dir, *asset_id);
+        if pictures_not_found {
+            tracing::warn!(%asset_id, root = %self.derivatives.path().display(), "purge: the pictures of this asset were not found; a check with a repair removes them once they are there");
+        }
         for path in self.original_files(dir, asset_id, ext)? {
             remove_if_present(&path, &mut removed)?;
         }
@@ -859,7 +889,10 @@ impl Workspace {
             remove_if_present(&path, &mut removed)?;
         }
         self.record_copy().forget(asset_id);
-        Ok(removed)
+        Ok(Removed {
+            files: removed,
+            pictures_not_found,
+        })
     }
 
     /// Where the plaintext of `asset_id`'s original may be, in the order a purge removes it: the
@@ -962,7 +995,7 @@ impl Workspace {
             return Ok(None);
         }
         let ext = names.ending(dir, &asset_id);
-        let removed_files = self.remove_files_in(dir, &asset_id, ext.as_deref())?;
+        let removed_files = self.remove_files_in(dir, &asset_id, ext.as_deref())?.files;
         self.remove_index_rows(&asset_id)?;
         remove_marker(&marker);
         tracing::info!(removed_files, "purge: finished one that was interrupted");

@@ -266,11 +266,14 @@ fn is_not_there(error: &walkdir::Error) -> bool {
 }
 
 impl Workspace {
-    /// The files in the tree of the derivatives that belong to nothing here: to no asset, or to one
-    /// that keeps its pictures in another folder. A tree that cannot be listed has none to show, and
+    /// Add the files in the tree of the derivatives that belong to nothing here: to no asset, or to one
+    /// that keeps its pictures in another folder. The pictures of a purged photo are told apart. A tree that cannot be listed has none to show, and
     /// is no damage: [`derivative_gaps`](Self::derivative_gaps) counts what it lacks.
-    pub(super) fn stray_derivatives(&self) -> Vec<Stray> {
-        let mut strays = Vec::new();
+    pub(super) fn find_stray_derivatives(&self, found: &Found, report: &mut IntegrityReport) {
+        let with_more = Self::with_more_than_a_chain(found);
+        let is_gone =
+            |id: &Uuid| report.unread.is_empty() && self.is_purged(id) && !with_more.contains(id);
+        let (mut strays, mut purged) = (Vec::new(), Vec::new());
         let root = walkdir::WalkDir::new(self.derivatives.path()).min_depth(1);
         for entry in root.sort_by_file_name() {
             let entry = match entry {
@@ -296,10 +299,64 @@ impl Workspace {
             });
             if !belongs {
                 let path = entry.path().to_path_buf();
-                strays.push(sized(Stray { path, bytes: 0 }, &entry));
+                let stray = sized(Stray { path, bytes: 0 }, &entry);
+                if named.is_some_and(|(id, _)| is_gone(&id)) {
+                    purged.push(stray);
+                } else {
+                    strays.push(stray);
+                }
             }
         }
-        strays
+        report.strays.extend(strays);
+        report.purged_pictures = purged;
+    }
+
+    /// Whether `asset_id` was purged, and nothing of it is held here.
+    fn is_purged(&self, asset_id: &Uuid) -> bool {
+        self.purged.contains_key(asset_id)
+            && !self.assets.contains_key(asset_id)
+            && !self.keeps_newer_files(asset_id)
+    }
+
+    /// The assets that have more records under `media/` than the one chain a purge leaves. Such a photo
+    /// may be a held one whose records cannot be read. One with an original never counts as purged.
+    fn with_more_than_a_chain(found: &Found) -> HashSet<Uuid> {
+        let mut chains = HashSet::new();
+        let mut with_more = HashSet::new();
+        for ((id, _), files) in found {
+            if files.sidecar || files.metadata || !chains.insert(*id) {
+                with_more.insert(*id);
+            }
+        }
+        with_more
+    }
+
+    /// Remove the pictures of purged photos that `report` names, as the purge would have if it had
+    /// seen them. Returns the files removed; one that cannot be removed is logged and left.
+    #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
+    pub fn remove_purged_pictures(&self, report: &IntegrityReport) -> Vec<PathBuf> {
+        let mut removed = Vec::new();
+        for picture in &report.purged_pictures {
+            let name = picture.path.file_name().and_then(|name| name.to_str());
+            // Looked at again: a repair since then may have brought a photo back.
+            let is_gone = name
+                .and_then(classify_derivative)
+                .is_some_and(|(id, _)| self.is_purged(&id));
+            if !is_gone {
+                continue;
+            }
+            match fs::remove_file(&picture.path) {
+                Ok(()) => removed.push(picture.path.clone()),
+                Err(error) => {
+                    tracing::warn!(path = %picture.path.display(), %error, "integrity: a picture of a purged photo could not be removed");
+                }
+            }
+        }
+        tracing::info!(
+            removed = removed.len(),
+            "integrity: removed pictures of purged photos"
+        );
+        removed
     }
 
     /// Whether the original of `asset_id` is not in its place, and the file `entry` has its size.

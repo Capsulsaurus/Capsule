@@ -581,3 +581,50 @@ fn a_dead_link_is_replaced_from_a_copy_as_the_check_says() {
     assert!(ok, "{shown}");
     fx.assert_sound();
 }
+
+/// A purge that does not find the thumbnails says so. Once they are there again, a check names them
+/// and only a repair removes them.
+#[test]
+fn thumbnails_a_purge_did_not_find_are_named_and_go_with_a_repair() {
+    let fx = Fixture::new();
+    let library = fx.library();
+    // Nobody can make a thumbnail of these photos. A record that cannot be read may name one.
+    std::fs::write(fx.record("derivatives.cbor"), b"rot").expect("a record");
+    let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.soft_delete(&fx.ids[0], 30).expect("trash");
+    drop(ws);
+    let library_arg = library.to_str().expect("UTF-8");
+    let output = fx.spawn(&[
+        "trash",
+        "empty",
+        "--yes",
+        "--library",
+        library_arg,
+        "--passphrase-stdin",
+    ]);
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        shown.contains("thumbnails of 1 asset") && shown.contains("check --repair"),
+        "{shown}"
+    );
+
+    let folder = library.join("derivatives/1999");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let picture = |n: usize| folder.join(format!("{}.thumbnail.jpg", fx.ids[n].simple()));
+    for n in [0, 1] {
+        std::fs::write(picture(n), b"small").expect("a picture");
+    }
+    let (ok, shown) = fx.check(&[]);
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("1 thumbnail(s)") && shown.contains("--repair"),
+        "{shown}"
+    );
+    assert!(picture(0).exists());
+    let (ok, report) = fx.check_json(&["--repair"]);
+    assert!(ok, "{report}");
+    assert_eq!(report["purged_pictures_removed"], 1);
+    let named = &report["purged_pictures"][0]["path"];
+    assert_eq!(named, picture(0).to_str().expect("UTF-8"));
+    assert!(!picture(0).exists() && picture(1).exists());
+}
