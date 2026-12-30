@@ -2725,6 +2725,7 @@ async fn auth_rotate_keys(
         "Library passphrase".to_owned(),
     )?);
     let mut workspace = open_workspace_with(library, &passphrase)?;
+    warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
         "Recovery secret".to_owned(),

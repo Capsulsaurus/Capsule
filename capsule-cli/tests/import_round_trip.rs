@@ -1886,7 +1886,7 @@ fn a_relocating_import_moves_what_it_can_and_names_the_rest() {
         ("trip/pair.arw.xmp", b"<x/>"),
         ("copy.jpg", &fx.image),
         ("linked.jpg", b"two names"),
-        ("old.tmp", b"named like scratch"),
+        ("old.dat", b"of no known kind"),
     ];
     write_files(&photos, &files);
     std::fs::hard_link(photos.join("linked.jpg"), fx.home.join("other.jpg")).expect("link");

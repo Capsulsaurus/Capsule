@@ -41,8 +41,8 @@ pub enum LeftInPlace {
     /// A rename does not cross file systems, and nothing is copied in its place.
     #[error("it is on another file system or mount than the library, and only a rename moves it")]
     OtherFilesystem,
-    /// The library keeps its own records under names with this ending.
-    #[error("the library keeps its own records under names with this ending")]
+    /// The library, or an older version of it, takes a file with this ending for one of its own.
+    #[error("the library takes files with this ending for its own, and could delete it")]
     ReservedName,
     /// With the library's own name for it before it, its ending is longer than a file name can be.
     #[error("its ending is too long for the name it would have in the library")]
@@ -320,11 +320,13 @@ fn left_for(facts: Facts, owner: u32, media: Mounted) -> Option<LeftInPlace> {
 const LONGEST_NAME: usize = 255;
 
 /// Why the name of `path` keeps it from being an original of the library, which is called
-/// `{asset id}.{ext}`: it is one the library uses for its records, or longer than a name can be.
+/// `{asset id}.{ext}`: it is one the library uses for its records, one that
+/// a version before this mode deletes from `media/` as a leftover once it is old, or longer than a name
+/// can be.
 fn left_for_its_name(path: &Path) -> Option<LeftInPlace> {
     let ext = source_extension(path);
     let id = uuid::fmt::Simple::LENGTH;
-    if ext == "cbor" {
+    if matches!(ext.as_str(), "cbor" | "tmp") {
         Some(LeftInPlace::ReservedName)
     } else if id + 1 + ext.len() > LONGEST_NAME {
         Some(LeftInPlace::NameTooLong)

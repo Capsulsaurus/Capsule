@@ -1080,29 +1080,24 @@ fn an_original_whose_place_is_taken_stays_in_the_library() {
     }
 }
 
-/// A source with the ending of the library's own temporary files is no temporary file, however old
-/// it is.
+/// A version before this mode deletes an old `{id}.tmp` below `media/` as a leftover of its own. So a
+/// source with that ending never goes there, where it would be the only copy.
 #[test]
 fn an_old_file_named_tmp_outlives_the_scrub() {
-    let files = vec![("x.tmp", b"named like scratch".to_vec())];
+    let files = [
+        ("x.tmp", b"named like scratch".to_vec()),
+        ("Y.TMP", b"the same in capitals".to_vec()),
+    ];
     let fixture = Fixture::with(&files);
-    drop(library(&fixture.library()));
-    // Cut before the chain, so that nothing but its name says what it is.
-    let fixture_cut = cut_before_the_chain(&files);
-    for fixture in [&fixture, &fixture_cut] {
-        let scrubbed = fixture.library().join("media");
-        // Later than any file here was written.
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 33);
-        if fixture.source().join("x.tmp").exists() {
-            relocate(&mut reopen(&fixture.library()), &fixture.source());
-        }
-        crate::library::scrub::scrub_tmp_files_before(&scrubbed, now).unwrap();
-        assert_all_whole(fixture, &files, "after the scrub");
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 0, "{summary:?}");
+    for (name, bytes) in &files {
+        let path = fixture.source().join(name);
+        assert_left(&summary, &path, LeftInPlace::ReservedName);
+        assert_eq!(&fs::read(&path).unwrap(), bytes);
     }
-    let ws = reopen(&fixture.library());
-    assert_clean(&ws, &files);
-    drop(reopen(&fixture_cut.library()));
-    assert!(fixture_cut.source().join("x.tmp").is_file());
+    assert!(files_below(&fixture.library().join("media")).is_empty());
 }
 
 // ── Refusals ────────────────────────────────────────────────────────────────
