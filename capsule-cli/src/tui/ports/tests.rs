@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use capsule_core::crypto::primitives::Argon2Params;
+use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::PersistedSession;
 
 use super::*;
@@ -489,20 +491,21 @@ fn preview_request(original: PathBuf, ext: &str) -> PreviewRequest {
 /// Neither the preview pane nor the label editor gives a guest's AVIF to the platform's decoder.
 #[tokio::test]
 async fn local_previews_leave_a_guests_avif_undecoded() {
-    use capsule_core::media::{
-        RawshiftDecoder, StillFormat, decode_guarded, provisional_thumbnail,
-    };
+    use capsule_core::media::StillFormat;
+    use gamut_avif::AvifEncoder;
+    use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
 
     let scratch = Scratch::new();
     let ports =
         LocalPorts::new(Some(scratch.session_path())).with_picker(Some(Picker::halfblocks()));
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(64, 32, image::Rgba([1, 2, 3, 255]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .expect("encode a PNG");
-    let decoded = decode_guarded(&RawshiftDecoder, &png.into_inner(), "png").expect("decodes");
+    let pixels = [90; 64 * 32 * 3];
+    let size = Dimensions::new(64, 32).expect("a size");
+    let image = ImageRef::<Rgb8>::new(&pixels, size).expect("its pixels");
+    let mut avif = Vec::new();
+    AvifEncoder::lossy(90)
+        .encode_image(image, &mut avif)
+        .expect("an AVIF");
     let original = scratch.0.join("photo.avif");
-    let avif = provisional_thumbnail(&decoded).expect("every build makes AVIF");
     std::fs::write(&original, avif).expect("write the original");
 
     let own = preview_request(original, "avif");
@@ -630,6 +633,34 @@ async fn local_import_reports_a_library_that_does_not_open() {
         reason.starts_with("Failed to open signed workspace"),
         "{reason}"
     );
+}
+
+/// Pipeline S12, for the text interface. It names what `capsule import` names.
+#[tokio::test]
+async fn local_import_refuses_an_export_that_is_picked_as_files() {
+    let scratch = Scratch::new();
+    let request = import_request(scratch.0.join("library"));
+    capsule_library::library::init_library(&request.library, "Photos").expect("a fresh library");
+    // A cheap one, so that the library opens in milliseconds.
+    let cost = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    drop(Workspace::open(&request.library, b"pw", cost).expect("the account"));
+    let export = scratch.0.join("drive/Takeout");
+    std::fs::create_dir_all(&export).expect("a folder");
+    std::fs::write(export.join("a.jpg"), "photo").expect("a photo");
+    let record = r#"{"photoTakenTime":{"timestamp":"1"}}"#;
+    std::fs::write(export.join("a.jpg.json"), record).expect("a record");
+    let request = ImportRequest {
+        sources: vec![scratch.0.join("drive")],
+        ..request
+    };
+    let ports = LocalPorts::new(Some(scratch.session_path()));
+    let reason = ports.import(request).await.expect_err("an export");
+    let command = format!("capsule import '{}' --provider", export.display());
+    assert!(reason.contains(&command), "{reason}");
 }
 
 /// The text interface asks for a passphrase once, so a typing error there must not become the

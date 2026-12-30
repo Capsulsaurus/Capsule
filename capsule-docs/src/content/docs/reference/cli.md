@@ -93,7 +93,7 @@ list is closed for this `schema`:
 
 A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
 an original that could not be read, an upload the server refused, a source that `import --move --push`
-kept because the server does not hold it yet, a file that `import --relocate` could not move, one that a cut `import --relocate` left in the library, or an original that `import --stream` could not release.
+kept because the server does not hold it yet, a file that `import` could not put with the photo it belongs to and that is shown by itself (`not_joined`), a file that `import --relocate` could not move, one that a cut `import --relocate` left in the library, or an original that `import --stream` could not release.
 Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An import that stopped early is
 `partial` too. Its document says why under `stopped`, whose `kind` is `cancelled` after a Ctrl-C,
@@ -101,6 +101,9 @@ purpose, such as a duplicate, is in its document and is no failure. An import th
 full and `library_gone` when the library can no longer be read or written, and counts the files left under `not_reached`; with `--stream` the reason is under `paused`. An export or import
 that a second Ctrl-C cuts off before it can stop is also `partial`, without its document; its message
 says how to go on with it.
+
+`capsule import` without `--provider` exits 2 and imports nothing when a source holds a Google Takeout export.
+The message names its folders. `--as-files` reads them as ordinary files.
 
 A command that sends files waits when the server cannot take them for now, for example because its disk
 is full or it limits requests. It says so on stderr as the wait begins, with the server, the reason and

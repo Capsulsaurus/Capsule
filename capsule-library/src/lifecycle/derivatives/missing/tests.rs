@@ -2,15 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use capsule_core::cbor;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::DerivativeFormat;
 
-use super::super::super::drops::tests::{adopt_avif, import_avif};
+use super::super::super::drops::tests::{adopt_avif, avif, import_avif};
 use super::super::super::reseal::tests::record_receipt;
 use super::super::super::{Previews, SignedImportOptions, UploadBundle};
 use super::super::ahead::tests::{Asked, Recorded};
-use super::super::tests::{jpeg, workspace};
+use super::super::tests::{jpeg, pictures_of, record_of, workspace};
 use super::super::without_codecs;
 use super::*;
 use crate::utils::paths::FLUSHED;
@@ -55,9 +56,7 @@ fn run(ws: &Workspace) -> MissingDerivatives {
 
 /// What `asset_id` has, as `(role, format)` in the order it was made.
 fn held(ws: &Workspace, asset_id: Uuid) -> Vec<(DerivativeRole, String)> {
-    let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
-    stored_manifests(&dir, asset_id)
-        .unwrap()
+    stored(ws, asset_id)
         .into_iter()
         .map(|m| (m.core.role, m.core.format))
         .collect()
@@ -69,20 +68,28 @@ fn sent(bundle: &UploadBundle) -> Vec<(DerivativeRole, String)> {
     blobs.map(|blob| (blob.role, blob.format.clone())).collect()
 }
 
-/// Every file under the library's `media/`, by name.
+/// The pictures and the record of `asset_id`, by name.
 fn files(ws: &Workspace, asset_id: Uuid) -> BTreeMap<String, Vec<u8>> {
-    let dir = ws.derivatives_dir(&ws.assets[&asset_id]);
-    let Ok(entries) = fs::read_dir(dir) else {
-        return BTreeMap::new();
-    };
-    entries
-        .flatten()
-        .filter(|e| e.path().is_file())
-        .map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            (name, fs::read(e.path()).unwrap())
+    let pictures = fs::read_dir(pictures_of(ws, &asset_id));
+    let pictures = pictures.into_iter().flatten().flatten().map(|e| e.path());
+    pictures
+        .chain([record_of(ws, &asset_id)])
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read(path).unwrap())
         })
         .collect()
+}
+
+/// Where the file `name` of [`files`] is.
+fn place(ws: &Workspace, asset_id: &Uuid, name: &str) -> PathBuf {
+    let record = record_of(ws, asset_id);
+    if record.ends_with(name) {
+        record
+    } else {
+        pictures_of(ws, asset_id).join(name)
+    }
 }
 
 fn encoded_formats() -> Vec<String> {
@@ -155,9 +162,8 @@ fn an_import_leaves_the_preview_and_a_run_adds_it() {
         assert_eq!(&after[name], bytes, "{name} is not replaced");
     }
 
-    let dir = ws.derivatives_dir(&ws.assets[&id]);
     let mut heads = std::collections::HashMap::new();
-    for manifest in stored_manifests(&dir, id).unwrap() {
+    for manifest in stored(&ws, id) {
         let prior = heads.insert(manifest.core.role, manifest.link_hash());
         assert_eq!(manifest.core.prior_provenance_hash, prior);
         let outcome = verify_derivative(
@@ -195,9 +201,7 @@ fn a_stopped_run_goes_on_where_it_ended() {
             import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo)
         })
         .collect();
-    let bundle = ws
-        .derivatives_dir(&ws.assets[&ids[3]])
-        .join(format!("{}.derivatives.cbor", ids[3].simple()));
+    let bundle = record_of(&ws, &ids[3]);
     let whole = fs::read(&bundle).unwrap();
     fs::write(&bundle, &whole[..whole.len() / 2]).unwrap();
 
@@ -239,9 +243,9 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     run(&ws);
     let whole = files(&ws, id);
-    let at = ws.derivatives_dir(&ws.assets[&id]);
     for (name, bytes) in &whole {
-        let is_bundle = name.contains(".derivatives.");
+        let path = &place(&ws, &id, name);
+        let is_bundle = *path == record_of(&ws, &id);
         for left in [
             Some(Vec::new()),
             Some(bytes[..bytes.len() / 2].to_vec()),
@@ -249,8 +253,8 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
             None,
         ] {
             match &left {
-                Some(left) => fs::write(at.join(name), left).unwrap(),
-                None => fs::remove_file(at.join(name)).unwrap(),
+                Some(left) => fs::write(path, left).unwrap(),
+                None => fs::remove_file(path).unwrap(),
             }
             let report = run(&ws);
             assert_eq!((report.made, report.failed.len()), (1, 0), "{name}");
@@ -264,10 +268,11 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
     assert!(!files(&ws, id).keys().any(|name| name.contains(".tmp")));
 }
 
-/// A bundle that is there and cannot be read may be a newer build's. Neither a run nor a first upload
-/// writes over it or the pictures it names, and the run says so. The other photos get theirs.
+/// A record that is there and cannot be read may be whole. Neither a run nor a first upload writes
+/// over it, and the run says so. In one that a newer version added a tier to, that entry stays byte
+/// for byte while the run makes what this version knows. The other photos get theirs.
 #[test]
-fn a_bundle_that_cannot_be_read_is_left_as_it_is() {
+fn a_record_that_cannot_be_read_and_the_entry_of_a_newer_version_stay() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let mut add = |n: u32| {
@@ -275,10 +280,7 @@ fn a_bundle_that_cannot_be_read_is_left_as_it_is() {
         import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo)
     };
     let (newer, no_file, good) = (add(0), add(1), add(2));
-    let bundle = |id: Uuid| {
-        ws.derivatives_dir(&ws.assets[&id])
-            .join(format!("{}.derivatives.cbor", id.simple()))
-    };
+    let bundle = |id: Uuid| record_of(&ws, &id);
     // A role this build does not know, in a bundle that is whole otherwise.
     let mut bytes = fs::read(bundle(newer)).unwrap();
     let role = b"thumbnail";
@@ -289,22 +291,32 @@ fn a_bundle_that_cannot_be_read_is_left_as_it_is() {
     fs::remove_file(bundle(no_file)).unwrap();
     fs::create_dir(bundle(no_file)).unwrap();
 
-    let of_newer = || {
-        let mut files = files(&ws, newer);
-        files.retain(|name, _| name.starts_with(&newer.simple().to_string()));
-        files
+    // The first of the entries, after the head of the array.
+    let mut rest = &bytes[1..];
+    ciborium::from_reader::<ciborium::Value, _>(&mut rest).unwrap();
+    let entry = bytes[1..bytes.len() - rest.len()].to_vec();
+    let keeps_entry = || {
+        let now = fs::read(bundle(newer)).unwrap();
+        now[1..].starts_with(&entry)
     };
-    let before = of_newer();
+
     let report = run(&ws);
     let failed: Vec<Uuid> = report.failed.iter().map(|(id, _)| *id).collect();
-    assert_eq!(failed, [newer, no_file]);
-    assert!(report.failed[0].1.contains("newer version"));
-    assert!(report.failed[1].1.contains("cannot be read"));
-    assert_eq!((report.made, report.elsewhere), (1, 0));
+    assert_eq!(failed, [no_file]);
+    assert!(report.failed[0].1.contains("cannot be read"));
+    assert_eq!((report.made, report.elsewhere), (2, 0));
     assert_eq!(held(&ws, good), both_tiers());
+    let mut tiers = held(&ws, newer);
+    let mut all = both_tiers();
+    tiers.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    all.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    assert_eq!(tiers, all, "what this version knows is made");
+    assert!(keeps_entry());
+    assert_eq!(run(&ws).complete, 2);
 
-    ws.upload_bundle(&newer).unwrap();
-    assert_eq!(of_newer(), before);
+    let sent_now = sent(&ws.upload_bundle(&newer).unwrap());
+    assert_eq!(sent_now.len(), all.len(), "and is sent");
+    assert!(keeps_entry());
     assert!(bundle(no_file).is_dir());
 }
 
@@ -314,18 +326,17 @@ fn a_bundle_that_turns_unreadable_during_a_run_is_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    let bundle = ws
-        .derivatives_dir(&ws.assets[&id])
-        .join(format!("{}.derivatives.cbor", id.simple()));
+    let bundle = record_of(&ws, &id);
     let report = ws
         .make_missing_derivatives(&CancellationToken::new(), |event| {
             if event == MissingEvent::Found(1) {
-                fs::write(&bundle, b"?").unwrap();
+                fs::remove_file(&bundle).unwrap();
+                fs::create_dir(&bundle).unwrap();
             }
         })
         .unwrap();
     assert_eq!((report.made, report.failed.len()), (0, 1));
-    assert_eq!(fs::read(&bundle).unwrap(), b"?");
+    assert!(bundle.is_dir());
 }
 
 /// A job takes memory for the file and then for decoding it, and stops where it gets none. Its share
@@ -386,8 +397,8 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
-    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
-    assert!(avif.is_encodable() && !webp.is_encodable());
+    let (made, webp) = (DerivativeFormat::STILL_MADE, DerivativeFormat::WebP);
+    assert!(made.is_encodable() && !webp.is_encodable());
     let settle = |wanted: Vec<StillVariant>| {
         let lacks = Lacks {
             withheld: false,
@@ -404,7 +415,7 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
 
     // The preview is refused whole, so only the thumbnail is counted.
     let report = settle(vec![
-        (DerivativeTier::Thumbnail, avif),
+        (DerivativeTier::Thumbnail, made),
         (DerivativeTier::Preview, webp),
     ]);
     let expected = MissingDerivatives {
@@ -414,12 +425,12 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
         ..MissingDerivatives::default()
     };
     assert_eq!(report, expected);
-    let thumbnail = (DerivativeRole::Thumbnail, avif.mime().to_owned());
+    let thumbnail = (DerivativeRole::Thumbnail, made.mime().to_owned());
     assert_eq!(held(&ws, id), std::slice::from_ref(&thumbnail));
 
     // The preview is made in one format of two, so it is counted, and the other is still said.
     let report = settle(vec![
-        (DerivativeTier::Preview, avif),
+        (DerivativeTier::Preview, made),
         (DerivativeTier::Preview, webp),
     ]);
     let expected = MissingDerivatives {
@@ -429,21 +440,16 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
         ..MissingDerivatives::default()
     };
     assert_eq!(report, expected);
-    let preview = (DerivativeRole::Preview, avif.mime().to_owned());
+    let preview = (DerivativeRole::Preview, made.mime().to_owned());
     assert_eq!(held(&ws, id), [thumbnail, preview]);
 }
 
 fn stored(ws: &Workspace, id: Uuid) -> Vec<DerivativeManifest> {
-    stored_manifests(&ws.derivatives_dir(&ws.assets[&id]), id).unwrap()
-}
-
-fn record_of(ws: &Workspace, id: Uuid) -> PathBuf {
-    Record::DerivativeManifests.path_in(&ws.derivatives_dir(&ws.assets[&id]), &id)
+    ws.derivative_record(&ws.assets[&id]).unwrap().manifests()
 }
 
 fn thumbnail_of(ws: &Workspace, id: Uuid, ext: &str) -> PathBuf {
-    ws.derivatives_dir(&ws.assets[&id])
-        .join(format!("{}.thumbnail.{ext}", id.simple()))
+    pictures_of(ws, &id).join(format!("{}.thumbnail.{ext}", id.simple()))
 }
 
 fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
@@ -452,16 +458,16 @@ fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
     fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
 }
 
-/// Give the thumbnail of `id` a WebP beside its AVIF and nothing else, as whole as the AVIF is. Its
-/// bytes are the AVIF's, which only a decoder would notice.
+/// Give the thumbnail of `id` a WebP beside its JPEG and nothing else, as whole as the JPEG is. Its
+/// bytes are the JPEG's, which only a decoder would notice.
 fn with_a_sound_webp(ws: &Workspace, id: Uuid) -> DerivativeManifest {
-    let of_avif = |m: &DerivativeManifest| m.core.format == DerivativeFormat::Avif.mime();
-    let avif = stored(ws, id).into_iter().find(of_avif).unwrap();
-    let mut webp = avif.clone();
+    let is_made = |m: &DerivativeManifest| m.core.format == DerivativeFormat::STILL_MADE.mime();
+    let jpeg = stored(ws, id).into_iter().find(is_made).unwrap();
+    let mut webp = jpeg.clone();
     webp.core.format = DerivativeFormat::WebP.mime().to_owned();
-    fs::copy(thumbnail_of(ws, id, "avif"), thumbnail_of(ws, id, "webp")).unwrap();
-    let record = cbor::to_canonical_vec(&vec![avif, webp.clone()]).unwrap();
-    fs::write(record_of(ws, id), record).unwrap();
+    fs::copy(thumbnail_of(ws, id, "jpg"), thumbnail_of(ws, id, "webp")).unwrap();
+    let record = cbor::to_canonical_vec(&vec![jpeg, webp.clone()]).unwrap();
+    fs::write(record_of(ws, &id), record).unwrap();
     webp
 }
 
@@ -508,8 +514,8 @@ fn a_tier_made_again_before_an_upload_starts_anew() {
         let id = import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo);
         last = Some(id);
         run(&ws);
-        let at = ws.derivatives_dir(&ws.assets[&id]);
-        let stored = || stored_manifests(&at, id).unwrap();
+        let at = pictures_of(&ws, &id);
+        let stored = || stored(&ws, id);
         let name = format!("{}.{picture}", id.simple());
         let before = stored();
         let bytes = fs::read(at.join(&name)).unwrap();
@@ -531,16 +537,15 @@ fn a_tier_made_again_before_an_upload_starts_anew() {
 
     // A server has it now, and others may have its chain.
     let id = last.unwrap();
-    let at = ws.derivatives_dir(&ws.assets[&id]);
-    let stored = || stored_manifests(&at, id).unwrap();
+    let at = pictures_of(&ws, &id);
+    let stored = || stored(&ws, id);
     record_receipt(&ws, id);
     let before = stored();
-    fs::write(at.join(format!("{}.thumbnail.jxl", id.simple())), b"").unwrap();
-    if run(&ws).made == 1 {
-        let after = stored();
-        assert_eq!(after[..before.len()], before);
-        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
-    }
+    fs::write(at.join(format!("{}.thumbnail.jpg", id.simple())), b"").unwrap();
+    assert_eq!(run(&ws).made, 1);
+    let after = stored();
+    assert_eq!(after[..before.len()], before);
+    assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
 }
 
 /// A tier with a format of a newer build is continued and not made anew, though a picture of it is
@@ -550,8 +555,8 @@ fn a_tier_with_an_unknown_format_is_not_made_anew() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    let at = ws.derivatives_dir(&ws.assets[&id]);
-    let mut manifests = stored_manifests(&at, id).unwrap();
+    let at = pictures_of(&ws, &id);
+    let mut manifests = stored(&ws, id);
     let mut newer = manifests[0].clone();
     newer.core.format = "image/future-codec".to_owned();
     manifests.push(newer);
@@ -560,7 +565,7 @@ fn a_tier_with_an_unknown_format_is_not_made_anew() {
             fs::write(at.join(name), b"").unwrap();
         }
     }
-    let lacks = ws.lacks(&ws.assets[&id], &manifests);
+    let lacks = ws.lacks(&ws.assets[&id], &DerivativeRecord::of(&manifests));
     assert_eq!(lacks.anew, []);
     let thumbnails = lacks
         .wanted
@@ -568,68 +573,26 @@ fn a_tier_with_an_unknown_format_is_not_made_anew() {
         .filter(|(tier, _)| tier.role() == DerivativeRole::Thumbnail);
     assert_eq!(thumbnails.count(), encoded_formats().len());
     manifests.pop();
-    let lacks = ws.lacks(&ws.assets[&id], &manifests);
+    let lacks = ws.lacks(&ws.assets[&id], &DerivativeRecord::of(&manifests));
     assert_eq!(lacks.anew, [DerivativeRole::Thumbnail]);
 }
 
 /// A tier with a format this build knows and has no encoder for is not made anew either: a sound
-/// picture would be dropped for a torn one. WebP stands for a JXL in a build without its encoder.
+/// picture would be dropped for a torn one. WebP stands for a format that a later version makes.
 #[test]
 fn a_tier_with_a_format_that_cannot_be_encoded_is_not_made_anew() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     let webp = with_a_sound_webp(&ws, id);
-    tear_thumbnail(&ws, id, "avif");
+    tear_thumbnail(&ws, id, "jpg");
 
-    let lacks = ws.lacks(&ws.assets[&id], &stored(&ws, id));
+    let lacks = ws.lacks(&ws.assets[&id], &DerivativeRecord::of(&stored(&ws, id)));
     assert_eq!(lacks.anew, []);
     let bundle = ws.upload_bundle(&id).unwrap();
     assert!(sent(&bundle).contains(&(webp.core.role, webp.core.format.clone())));
     run(&ws);
     assert!(stored(&ws, id).contains(&webp));
-}
-
-/// An encoder that refuses a format it made before costs no sound picture: the tier keeps its
-/// manifests and its files, and the photo is reported.
-#[test]
-fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut ws, album) = workspace(&dir.path().join("library"));
-    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
-    for is_sound in [true, false] {
-        let name = format!("{is_sound}.jpg");
-        let photo = jpeg(3200, 41 + u32::from(is_sound), None);
-        let id = import(&mut ws, album, dir.path(), &name, &photo);
-        with_a_sound_webp(&ws, id);
-        tear_thumbnail(&ws, id, "avif");
-        if !is_sound {
-            tear_thumbnail(&ws, id, "webp");
-        }
-        let (before, files_before) = (stored(&ws, id), files(&ws, id));
-
-        let tier = DerivativeTier::Thumbnail;
-        let lacks = Lacks {
-            withheld: false,
-            wanted: vec![(tier, avif), (tier, webp)],
-            anew: vec![tier.role()],
-        };
-        let job = ws.job(&ws.assets[&id], lacks);
-        let mut report = MissingDerivatives::default();
-        ws.settle(&job, job.work(&()), &mut report).unwrap();
-
-        assert_eq!(report.failed.len(), 1, "it is said either way");
-        assert_eq!(report.made, usize::from(!is_sound));
-        if is_sound {
-            assert_eq!(stored(&ws, id), before);
-            assert_eq!(files(&ws, id), files_before);
-        } else {
-            // Nothing sound was at stake, so what can be made is.
-            let made = (tier.role(), avif.mime().to_owned());
-            assert_eq!(held(&ws, id), [made]);
-            assert!(is_linked(&ws, album, id, &stored(&ws, id)));
-        }
-    }
 }
 
 /// The manifests of an upload reach the server before the original, and a receipt is stored after the
@@ -639,33 +602,27 @@ fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
 fn an_upload_cut_before_its_receipt_begins_no_second_chain() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
-    for ext in ["avif", "jxl"] {
-        if ext == "jxl" && !DerivativeFormat::Jxl.is_encodable() {
-            continue;
-        }
-        let photo = jpeg(3200, 40 + u32::try_from(ext.len()).unwrap(), None);
-        let id = import(&mut ws, album, dir.path(), &format!("{ext}.jpg"), &photo);
-        // The server took the manifests of this one, and then the upload was cut.
-        let cut = ws.upload_bundle(&id).unwrap();
-        assert_eq!(cut.derivative_manifests.len(), both_tiers().len());
-        assert!(!ws.create_is_receipted(&id));
-        let before = stored(&ws, id);
-        tear_thumbnail(&ws, id, ext);
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    // The server took the manifests of this one, and then the upload was cut.
+    let cut = ws.upload_bundle(&id).unwrap();
+    assert_eq!(cut.derivative_manifests.len(), both_tiers().len());
+    assert!(!ws.create_is_receipted(&id));
+    let before = stored(&ws, id);
+    tear_thumbnail(&ws, id, "jpg");
 
-        let again = ws.upload_bundle(&id).unwrap();
-        let is_the_same = |m: &Vec<u8>| cut.derivative_manifests.contains(m);
-        assert!(again.derivative_manifests.iter().all(is_the_same), "{ext}");
-        assert_eq!(stored(&ws, id), before, "{ext}");
+    let again = ws.upload_bundle(&id).unwrap();
+    let is_the_same = |m: &Vec<u8>| cut.derivative_manifests.contains(m);
+    assert!(again.derivative_manifests.iter().all(is_the_same));
+    assert_eq!(stored(&ws, id), before);
 
-        run(&ws);
-        let after = stored(&ws, id);
-        assert_eq!(after[..before.len()], before, "{ext}: the chain goes on");
-        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
+    run(&ws);
+    let after = stored(&ws, id);
+    assert_eq!(after[..before.len()], before, "the chain goes on");
+    assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
 
-        // The record of derivatives is lost too: the upload begins no chain either.
-        fs::remove_file(record_of(&ws, id)).unwrap();
-        assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
-    }
+    // The record of derivatives is lost too: the upload begins no chain either.
+    fs::remove_file(record_of(&ws, &id)).unwrap();
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
 }
 
 /// A photo that may be sent and lost its record of derivatives gets no new chain, which could be a
@@ -680,7 +637,7 @@ fn nothing_is_signed_after_a_lost_record_until_the_feed_lists_none() {
         ..MissingDerivatives::default()
     };
     let lose = |ws: &Workspace| {
-        fs::remove_file(record_of(ws, id)).unwrap();
+        fs::remove_file(record_of(ws, &id)).unwrap();
         assert_eq!(run(ws), withheld);
         assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
         assert_eq!(stored(ws, id), []);
@@ -721,7 +678,7 @@ fn no_thumbnail_is_begun_beside_a_lost_preview() {
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     ws.upload_bundle(&id).unwrap();
-    fs::remove_file(record_of(&ws, id)).unwrap();
+    fs::remove_file(record_of(&ws, &id)).unwrap();
     ws.note_listed(id, [DerivativeRole::Preview]);
     assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
     assert_eq!(run(&ws).maybe_sent, 1);
@@ -738,7 +695,7 @@ fn a_library_that_was_never_uploaded_gets_every_picture_back() {
     });
     assert_eq!(run(&ws).previews, 3);
     for id in ids {
-        let folder = ws.derivatives_dir(&ws.assets[&id]);
+        let folder = pictures_of(&ws, &id);
         if folder.exists() {
             fs::remove_dir_all(folder).unwrap();
         }
@@ -775,8 +732,14 @@ fn a_photo_known_to_be_sent_begins_no_second_chain() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    tear_thumbnail(&ws, id, "avif");
-    let anew = |ws: &Workspace| ws.lacks(&ws.assets[&id], &stored(ws, id)).anew;
+    tear_thumbnail(&ws, id, "jpg");
+    let anew = |ws: &Workspace| {
+        ws.lacks(
+            &ws.assets[&id],
+            &ws.derivative_record(&ws.assets[&id]).unwrap(),
+        )
+        .anew
+    };
     assert_eq!(anew(&ws), [DerivativeRole::Thumbnail]);
 
     ws.note_sent([id]);
@@ -796,8 +759,9 @@ fn a_bundle_flushes_the_pictures_it_carries_and_their_record() {
     ws.upload_bundle(&id).unwrap();
     let mut flushed = FLUSHED.take();
     flushed.sort();
-    let at = ws.derivatives_dir(&ws.assets[&id]);
-    let all: Vec<PathBuf> = files(&ws, id).into_keys().map(|n| at.join(n)).collect();
+    let names = files(&ws, id).into_keys();
+    let mut all: Vec<PathBuf> = names.map(|name| place(&ws, &id, &name)).collect();
+    all.sort();
     assert_eq!(flushed, all);
 }
 
@@ -821,8 +785,7 @@ fn a_first_upload_makes_a_torn_thumbnail_again() {
             let photo = jpeg(3200, height, None);
             height += 1;
             let id = import(&mut ws, album, dir.path(), &format!("{height}.jpg"), &photo);
-            let at = ws.derivatives_dir(&ws.assets[&id]);
-            let at = at.join(format!("{}{name}", id.simple()));
+            let at = place(&ws, &id, &format!("{}{name}", id.simple()));
             let bytes = fs::read(&at).unwrap();
             match left {
                 Some(part) => {
@@ -834,7 +797,7 @@ fn a_first_upload_makes_a_torn_thumbnail_again() {
             let bundle = ws.upload_bundle(&id).unwrap();
             assert!(is_both_tiers_once(sent(&bundle)), "{name} {left:?}");
             assert_eq!(bundle.derivative_manifests.len(), both_tiers().len());
-            let stored = stored_manifests(&ws.derivatives_dir(&ws.assets[&id]), id).unwrap();
+            let stored = stored(&ws, id);
             assert!(is_linked(&ws, album, id, &stored), "{name} {left:?}");
         }
     }
@@ -884,8 +847,13 @@ fn an_upload_goes_on_without_a_preview_that_cannot_be_made() {
     let Made::Encoded(thumbnail) = thumbnail.work(&()) else {
         panic!("the good photo gives a thumbnail");
     };
-    ws.keep_encoded(&ws.assets[&broken], Vec::new(), &[], thumbnail)
-        .unwrap();
+    ws.keep_encoded(
+        &ws.assets[&broken],
+        DerivativeRecord::default(),
+        &[],
+        thumbnail,
+    )
+    .unwrap();
     let preview = ws.job(&ws.assets[&broken], of_tier(DerivativeRole::Preview));
     assert!(matches!(preview.work(&()), Made::Failed(_)));
     let before = files(&ws, broken);
@@ -903,7 +871,7 @@ fn an_upload_goes_on_without_a_preview_that_cannot_be_kept() {
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     // An error of the disk, as far as a test can make one: no file replaces a folder.
-    let derivatives = ws.derivatives_dir(&ws.assets[&id]);
+    let derivatives = pictures_of(&ws, &id);
     let in_the_way: Vec<PathBuf> = DerivativeFormat::STILL_DELIVERY_ORDER
         .into_iter()
         .filter_map(DerivativeFormat::extension)
@@ -942,10 +910,7 @@ fn a_guests_avif_reaches_no_platform_decoder() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    let avif = files(&ws, id)
-        .into_iter()
-        .find_map(|(name, bytes)| name.contains(".thumbnail.avif").then_some(bytes))
-        .expect("every build makes AVIF");
+    let avif = avif(64);
     let work = |bytes: &[u8], ext: &str, from_guest| {
         let original = dir.path().join(format!("original.{ext}"));
         fs::write(&original, bytes).unwrap();
@@ -980,10 +945,8 @@ fn an_avif_of_ones_own_in_a_second_album_is_told_from_a_guests() {
     let all = held(&ws, own);
 
     for id in [own, own_in_trip, guests, guests_in_trip] {
-        let stem = id.simple().to_string();
-        let derivatives = ws.derivatives_dir(&ws.assets[&id]);
-        for name in files(&ws, id).into_keys().filter(|n| n.starts_with(&stem)) {
-            fs::remove_file(derivatives.join(name)).unwrap();
+        for name in files(&ws, id).into_keys() {
+            fs::remove_file(place(&ws, &id, &name)).unwrap();
         }
         assert_eq!(held(&ws, id), []);
     }
@@ -1030,7 +993,7 @@ fn a_check_counts_what_a_run_would_make() {
     run(&ws);
     assert_eq!(counted(&ws, true), (0, (0, 0), (0, 0)));
 
-    let dir = ws.derivatives_dir(&ws.assets[&photo]);
+    let dir = pictures_of(&ws, &photo);
     let named = |tier: &str| -> Vec<PathBuf> {
         let start = format!("{}.{tier}.", photo.simple());
         let pictures = files(&ws, photo).into_keys();
@@ -1046,12 +1009,15 @@ fn a_check_counts_what_a_run_would_make() {
     assert_eq!(counted(&ws, false), (1, (0, 1), (0, 0)));
     assert_eq!(counted(&ws, true), (1, (0, 1), (0, 1)));
 
-    let bundle = Record::DerivativeManifests.path_in(&dir, &photo);
+    let bundle = record_of(&ws, &photo);
     fs::write(&bundle, b"").unwrap();
     assert_eq!(counted(&ws, false), (1, (1, 0), (1, 0)));
     run(&ws);
     assert_eq!(counted(&ws, true), (0, (0, 0), (0, 0)));
 
     fs::write(&bundle, b"?").unwrap();
+    assert_eq!(counted(&ws, false), (1, (1, 0), (1, 0)), "damage is a loss");
+    fs::remove_file(&bundle).unwrap();
+    fs::create_dir(&bundle).unwrap();
     assert_eq!(ws.derivatives_to_make(false).unread, 1);
 }

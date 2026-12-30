@@ -24,14 +24,15 @@ pub enum ImportOutcome {
         /// The asset the file became — what a Move-mode caller releases the source against.
         asset_id: Uuid,
         derivatives: DerivativeStatus,
-        /// How many `(tier, format)` pairs the tier table commits to and this build cannot
-        /// encode. Orthogonal to `derivatives`: a `Decoded` asset with a renderable JXL
-        /// thumbnail still reports the AVIF delivery variant and WebP as deferred, and that
-        /// count is how the gap shrinks visibly as codecs land rather than silently.
+        /// How many `(tier, format)` pairs were wanted and not made, because the encoder refused
+        /// the frame. Orthogonal to `derivatives`: a `Decoded` asset can have a thumbnail and no
+        /// preview.
         deferred_formats: u32,
-        /// Whether its preview was left for later: a photo larger than the preview has a thumbnail
-        /// and no preview yet.
+        /// Whether it has no preview yet, because that was left for later or could not be written.
         preview_to_make: bool,
+        /// Why its thumbnail or preview is not on disk although it was made. The photo is imported
+        /// whole all the same.
+        pictures_not_written: Option<String>,
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,
@@ -145,10 +146,35 @@ pub enum ImportStop {
     LibraryGone(LibraryGone),
 }
 
+/// What a file belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    /// It is a file of a photo, such as a sidecar.
+    Photo,
+    /// It is a member of a stack, such as the RAW of a JPEG.
+    Stack,
+}
+
+/// A file that is in the library but not with the photo beside it, because the record that puts them
+/// together could not be written. It is shown by itself. The next import of both tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotJoined {
+    /// The file in the source.
+    pub path: PathBuf,
+    /// The asset that holds it.
+    pub asset_id: Uuid,
+    /// What it was to be joined to.
+    pub kind: JoinKind,
+    /// Why it was not.
+    pub reason: String,
+}
+
 /// Summary of an import run.
 #[derive(Debug, Clone, Default)]
 pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
+    /// The files that could not be put with the photo beside them. Each has its outcome as well.
+    pub not_joined: Vec<NotJoined>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.
@@ -198,10 +224,7 @@ impl ImportExecutionSummary {
     /// **Not a failure count, and not comparable to
     /// [`deferred_derivative_count`](Self::deferred_derivative_count).** That one counts *assets*
     /// with no thumbnail at all; this one counts *format variants* missing from assets that do
-    /// have one. A library of decodable JPEGs reports zero deferred derivatives and two deferred
-    /// formats per asset — the JXL master and the AVIF delivery variant — which is exactly the
-    /// number that should fall to zero as the encoders land, and the reason it is reported rather
-    /// than left implicit in a doc.
+    /// have one. It is zero unless an encoder refused a frame.
     pub fn deferred_format_count(&self) -> usize {
         self.outcomes
             .iter()
@@ -244,8 +267,25 @@ impl ImportExecutionSummary {
         self.outcomes.iter().filter(|(_, o)| from_it(o)).count()
     }
 
-    /// How many imported photos have a thumbnail and no preview yet, because an import leaves it to
-    /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
+    /// How many imported photos have a thumbnail or preview that could not be written.
+    pub fn pictures_not_written(&self) -> usize {
+        let is_unwritten = |o: &ImportOutcome| {
+            matches!(
+                o,
+                ImportOutcome::Imported {
+                    pictures_not_written: Some(_),
+                    ..
+                }
+            )
+        };
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| is_unwritten(o))
+            .count()
+    }
+
+    /// How many imported photos have no preview yet that
+    /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives) makes.
     pub fn previews_to_make(&self) -> usize {
         let to_make = |o: &ImportOutcome| {
             matches!(

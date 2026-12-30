@@ -38,7 +38,7 @@ use crate::import::executor::{
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
-use crate::import::progress::{ImportOutcome, ImportStop};
+use crate::import::progress::{ImportOutcome, ImportStop, NotJoined};
 use crate::import::record::{RunRecorder, RunState};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
@@ -227,6 +227,8 @@ impl From<UploadHalt> for StreamHalt {
 pub struct StreamingReport {
     /// Per-file outcomes in window order.
     pub outcomes: Vec<StreamedOutcome>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub not_joined: Vec<NotJoined>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
@@ -457,7 +459,7 @@ where
     crate::import::steady::begin();
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
-    let mut decider = Decider::new(config, opts.source);
+    let mut decider = Decider::new(config, opts.source).holding(workspace.settle_index());
     let rejoined = Rejoined::default();
     let reader = Reader::new(workspace, config, None, plan, &rejoined);
     let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
@@ -494,6 +496,7 @@ where
                     record: &mut record,
                     reader: &reader,
                     decider: &mut decider,
+                    not_joined: &mut report.not_joined,
                 };
                 stream_candidate(workspace, step, &opts, &on_event)
             });
@@ -572,6 +575,7 @@ struct Step<'r, 'p> {
     record: &'r mut RunRecorder,
     reader: &'r Reader<'r>,
     decider: &'r mut Decider<'p>,
+    not_joined: &'r mut Vec<NotJoined>,
 }
 
 /// Import → upload → verify → release each member of `candidate` in turn. A multi-file candidate
@@ -596,6 +600,7 @@ where
         record,
         reader,
         decider,
+        not_joined,
     } = step;
     let StreamingOptions {
         config,
@@ -610,6 +615,9 @@ where
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {
+        let apart = crate::import::executor::join_again(workspace, candidate, decision)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
+        not_joined.extend(apart);
         return Ok(CandidateFlow::Done(outcomes));
     }
     let move_source = matches!(config.import_mode, ImportMode::Move);
@@ -620,6 +628,8 @@ where
     let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        let role =
+            crate::import::executor::role_in_stack(stack.is_some(), *role, &imported_members);
         match held.find(workspace, copies, decision, path) {
             Held::Library => {
                 held.attach(workspace, candidate, path);
@@ -637,8 +647,7 @@ where
             Held::No => {}
         }
         let photo = held.photo_of(workspace, candidate, path);
-        let is_primary = *role == MemberRole::Primary || seq == 0;
-        let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
+        let membership = crate::import::executor::stack_membership(stack, role, seq);
 
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
@@ -723,10 +732,20 @@ where
                 } else {
                     record.failed(asset_id, e.to_string());
                 }
+                if workspace.asset(&asset_id).is_some() {
+                    // Its files are in the library, so what follows takes it for imported.
+                    decider.made(asset_id);
+                    copies.imported(decision, path, asset_id);
+                    held.imported(path, asset_id);
+                }
                 let next = seen_size(&decided, path);
                 if let Some(found) = trouble_behind(&e, workspace.root(), next) {
                     halted = Some(ImportStop::from(found).into());
                     break;
+                }
+                // As in the bulk executor: the next file must not get the same place in the stack.
+                if role != MemberRole::Sidecar && workspace.asset(&asset_id).is_some() {
+                    imported_members.push((asset_id.to_string(), role));
                 }
                 outcomes.push(StreamedOutcome {
                     asset_id: None,
@@ -747,8 +766,8 @@ where
         });
         copies.imported(decision, path, imported.asset_id);
         held.imported(path, imported.asset_id);
-        if *role != MemberRole::Sidecar {
-            imported_members.push((imported.asset_id.to_string(), *role));
+        if role != MemberRole::Sidecar {
+            imported_members.push((imported.asset_id.to_string(), role));
         }
 
         // Before the release, which can delete a source that is moved.
@@ -801,9 +820,15 @@ where
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
     if stack.is_none() {
-        crate::import::executor::join_held_members(workspace, candidate, &held, &imported_members)
-            .map_err(|e| StreamingError::Db(e.to_string()))?;
+        crate::import::executor::join_held_members(
+            workspace,
+            candidate,
+            &mut held,
+            &imported_members,
+        )
+        .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
+    not_joined.append(&mut held.not_joined);
 
     Ok(match halted {
         Some(reason) => CandidateFlow::Halt(reason, outcomes),

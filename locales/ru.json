@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "С датой своего файла, так как время съёмки в них не указано: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "Импортировано, но изображение не читается: {count}",
     "origin": "machine",
@@ -3334,6 +3339,11 @@
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
   },
+  "app.import_folders.count.import_time": {
+    "message": "Без даты, поэтому получили время импорта: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
+  },
   "app.import_folders.count.imported": {
     "message": "Импортировано: {count}",
     "origin": "machine",
@@ -3348,6 +3358,11 @@
     "message": "В формате, который Capsule пока не показывает: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "Импортировано, но показано отдельно от своего фото: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
   },
   "app.import_folders.count.not_reached": {
     "message": "Не обработано до остановки: {count}",
@@ -3388,6 +3403,26 @@
     "message": "Не импортировать {name}",
     "origin": "machine",
     "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.export.as_files": {
+    "message": "Импортировать как обычные файлы",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Не импортировать экспорт",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "В этих папках находится экспорт Google Takeout:\n{folders}\n\nПри импорте как обычных файлов его фото потеряли бы даты, места, подписи и альбомы, которые есть только в записях экспорта. Это приложение не может прочитать эти записи.\n\nИсключите экспорт здесь, закройте это окно и сначала импортируйте его в терминале:\n{command}\n\nЭкспорт копируется, поэтому на диске медиатеки нужно место для всех его фото и видео и ещё примерно десятая часть.\n\nЗатем импортируйте остальное здесь. Если сначала импортировать остальное, фото, которые есть и там и там, не получат данных из записей.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Эти записи экспорта Google Takeout лежат среди других файлов:\n{files}\n\nПри импорте как обычных файлов их фото потеряли бы даты, места, подписи и альбомы, которые есть только в записях. Переместите каждую запись вместе с её фото в новую отдельную папку и импортируйте снова. Для каждой исходной папки создайте свою, чтобы ни один файл не заменил другой с тем же именем. На том же диске ничего не копируется.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "Одна из папок не может стать альбомом. Переименуйте её или исключите. {detail}",
@@ -3448,6 +3483,11 @@
     "message": "Не импортировано",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "Отдельно от своего фото",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.nothing_read": {
     "message": "Не удалось ничего прочитать. Возможно, диск неисправен или отключён. Подключите его снова и повторите импорт.",

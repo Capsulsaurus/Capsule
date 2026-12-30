@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Verificando os arquivos…</string>
     <string name="app_import_folders_check_stale">Você mudou a escolha depois desta verificação. Verifique de novo para ver o que seria importado.</string>
     <string name="app_import_folders_check_stop">Parar verificação</string>
+    <string name="app_import_folders_count_by_file">Com a data do arquivo, porque não informam quando foram feitos: %s</string>
     <string name="app_import_folders_count_damaged">Importados, mas a imagem não pode ser lida: %s</string>
     <string name="app_import_folders_count_duplicates">Já na biblioteca ou repetidos nas pastas: %s</string>
     <string name="app_import_folders_count_excluded">Deixados de fora como você pediu: %s</string>
     <string name="app_import_folders_count_failed">Não puderam ser lidos ou importados: %s</string>
+    <string name="app_import_folders_count_import_time">Sem data, então receberam a hora da importação: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
     <string name="app_import_folders_count_links">Links para pastas, não seguidos: %s</string>
     <string name="app_import_folders_count_no_preview">Em um formato que o Capsule ainda não mostra: %s</string>
+    <string name="app_import_folders_count_not_joined">Importados, mas exibidos separados da sua foto: %s</string>
     <string name="app_import_folders_count_not_reached">Não alcançados antes da parada: %s</string>
     <string name="app_import_folders_count_undated">Sem data, então receberiam a hora da importação: %s</string>
     <string name="app_import_folders_count_unpaired">Arquivos de metadados sem a foto: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">Este padrão não pode ser usado: %s</string>
     <string name="app_import_folders_exclude_field">Deixar de fora, como *.mov ou Thumbnails</string>
     <string name="app_import_folders_exclude_name">Deixar %s de fora</string>
+    <string name="app_import_folders_export_as_files">Importar como arquivos comuns</string>
+    <string name="app_import_folders_export_leave_out">Deixar a exportação de fora</string>
+    <string name="app_import_folders_failed_export">Estas pastas contêm uma exportação do Google Takeout:\n%1$s\n\nImportadas como arquivos comuns, as fotos perderiam as datas, os lugares, as legendas e os álbuns que só estão nos registros da exportação. Este app não consegue ler esses registros.\n\nDeixe a exportação de fora aqui, feche esta janela e importe-a primeiro em um terminal:\n%2$s\n\nA exportação é copiada, então o disco da biblioteca precisa de espaço para todas as fotos e vídeos dela, e cerca de um décimo a mais.\n\nDepois importe o resto aqui. Se você importar o resto primeiro, as fotos que estão nos dois não recebem o que os registros dizem.</string>
+    <string name="app_import_folders_failed_export_loose">Estes registros de uma exportação do Google Takeout estão entre outros arquivos:\n%s\n\nImportadas como arquivos comuns, as fotos deles perderiam as datas, os lugares, as legendas e os álbuns que só estão nos registros. Mova cada registro, junto com a foto dele, para uma nova pasta separada e importe de novo. Crie uma para cada pasta de origem, para que nenhum arquivo substitua outro com o mesmo nome. No mesmo disco, nada é copiado.</string>
     <string name="app_import_folders_failed_folder">Uma pasta não pode virar álbum. Renomeie-a ou deixe-a de fora. %s</string>
     <string name="app_import_folders_failed_other">Não foi possível importar os arquivos: %s</string>
     <string name="app_import_folders_flag">Marcação das fotos novas</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">Não mostrados aqui: %s</string>
     <string name="app_import_folders_no_extension">Sem extensão</string>
     <string name="app_import_folders_not_imported">Não importados</string>
+    <string name="app_import_folders_not_joined">Separados da sua foto</string>
     <string name="app_import_folders_nothing_read">Nada pôde ser lido. O disco pode ter falhado ou estar desconectado. Conecte-o de novo e importe outra vez.</string>
     <string name="app_import_folders_open">Importar…</string>
     <string name="app_import_folders_planning">Examinando as pastas…</string>

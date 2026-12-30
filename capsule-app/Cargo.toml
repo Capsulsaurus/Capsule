@@ -32,6 +32,12 @@ uuid = { workspace = true }
 [dev-dependencies]
 # A test library derives its wrap key at a token cost, which a shipping build refuses.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
+# Tests count how often the library is gone through.
+capsule-library = { path = "../capsule-library", features = ["test-support"] }
+# AVIF fixtures, for the test that no platform decoder reads a guest's. At the commit
+# `[patch.crates-io]` in the root manifest names.
+gamut-avif = "3.0.0"
+gamut-core = "4.0.0"
 hex = { workspace = true }
 # PNG fixtures for the preview tests; no product code here names it.
 image = { workspace = true }

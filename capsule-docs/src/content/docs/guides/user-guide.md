@@ -44,7 +44,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 ## Import and back up
 
 - `capsule import <path>` copies files into the library, signs each asset's provenance and
-  metadata, and generates thumbnails. `--provider takeout` imports a Google Takeout archive
+  metadata, and makes a thumbnail and a larger preview of each photo. `--provider takeout` imports a Google Takeout archive
   with its sidecar metadata ([](/guides/google-photos-migration/)). A caption, keywords and a star rating that
   another program wrote into a JPEG, a TIFF or most RAW files become the photo's own. What could not be taken
   is counted, and named with `--json` as `not_taken`. A file whose data of this kind (XMP) was not read, such as a
@@ -57,17 +57,23 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   Each file is read from the source once. One that changes while it is read is not imported and is named, so
   run the command again for it. An import that is sure not to fit the free space is refused before it begins,
   and one that runs out of space stops, and goes on when you free some and run it again.
-- `capsule library previews --library ./photos` makes the previews, which are larger than the thumbnails
-  and take longer, on all cores. Stop it with Ctrl-C when you need the machine; the next run goes on from
-  there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it
-  also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
+- `--no-previews` leaves the previews out, which take about 0.6 MB for each photo. `capsule library previews
+  --library ./photos` makes them later, on all cores, but it has to read every photo again, so on a slow disk
+  let the import make them. The same command makes what is missing after a power cut, and after an update what
+  an earlier version could not, such as the previews of a photo format that is new to Capsule. Stop it with
+  Ctrl-C when you need the machine; the next run goes on from there. Run it before `capsule push`, which
+  otherwise makes them one photo at a time.
+- An extracted Google Takeout among the files, or one of its archives, stops the import before its first file
+  unless you add `--provider takeout`, because its photos would lose their dates and captions. The message
+  names the folders and the commands for both parts ([](/guides/google-photos-migration/)).
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
-  would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source,
+  can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
-  that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
-  left out is named, and so is a link to a folder, which an import does not follow.
+  that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
+  absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
+  tell them apart. Every file left out is named, and so is a link to a folder, which an import does not follow.
 - `--folders-as-albums` puts each folder right below the source into an album of its name, and makes the
   album if there is none. Name the folder that holds them all: `capsule import /mnt/photos --library ./photos
   --folders-as-albums`. A deeper folder goes with its top folder, and files in no folder go into your default

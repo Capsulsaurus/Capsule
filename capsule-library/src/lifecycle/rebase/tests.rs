@@ -421,7 +421,7 @@ fn a_device_that_never_saw_the_replaced_records_adopts_the_checkpoint() {
                 .unwrap(),
         )
         .unwrap(),
-        metadata_blob: pair.b.asset(&asset).unwrap().metadata_blob.clone(),
+        metadata_blob: pair.b.sealed_metadata(&asset).unwrap(),
         ciphertext: wire.ciphertext,
     };
     let (_, adoption) = pair

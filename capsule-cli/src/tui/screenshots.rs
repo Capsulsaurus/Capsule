@@ -542,6 +542,7 @@ fn import_report() -> ImportReport {
         asset_id: None,
         derivatives: None,
         preview_to_make: false,
+        pictures_not_written: None,
         deferred_formats: 0,
         not_taken: Vec::new(),
         attributes_not_taken: Vec::new(),

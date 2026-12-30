@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "撮影日時がなく、ファイルの日付を使うもの: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "読み込み済みだが画像を読み取れないもの: {count}",
     "origin": "machine",
@@ -3334,6 +3339,11 @@
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
   },
+  "app.import_folders.count.import_time": {
+    "message": "日付がなく、読み込み日時を付けたもの: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
+  },
   "app.import_folders.count.imported": {
     "message": "読み込み済み: {count}",
     "origin": "machine",
@@ -3348,6 +3358,11 @@
     "message": "Capsuleがまだ表示できない形式: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "読み込み済みだが対応する写真と別に表示されるもの: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
   },
   "app.import_folders.count.not_reached": {
     "message": "停止までに処理されなかったもの: {count}",
@@ -3388,6 +3403,26 @@
     "message": "{name}を除外",
     "origin": "machine",
     "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.export.as_files": {
+    "message": "通常のファイルとして読み込む",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "書き出しデータを除外",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "これらのフォルダには Google Takeout の書き出しデータがあります:\n{folders}\n\n通常のファイルとして読み込むと、書き出しデータの記録にしかない日付、場所、説明、アルバムが写真から失われます。このアプリはその記録を読み取れません。\n\nここでは書き出しデータを除外し、このウインドウを閉じて、先にターミナルで読み込んでください:\n{command}\n\n書き出しデータはコピーされるため、ライブラリのディスクには、そのすべての写真とビデオの分と、さらに約1割の空きが必要です。\n\nその後、残りをここで読み込んでください。残りを先に読み込むと、両方にある写真には記録の内容が付きません。",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Google Takeout の書き出しデータの記録が、ほかのファイルに混ざっています:\n{files}\n\n通常のファイルとして読み込むと、記録にしかない日付、場所、説明、アルバムが写真から失われます。それぞれの記録を写真と一緒に新しい専用のフォルダへ移動して、もう一度読み込んでください。同じ名前のファイルが置き換えられないよう、元のフォルダごとに新しいフォルダを作ってください。同じディスク内ならコピーは発生しません。",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "アルバムにできないフォルダがあります。名前を変更するか、除外してください。{detail}",
@@ -3448,6 +3483,11 @@
     "message": "読み込まれなかったもの",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "写真と別になっているもの",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.nothing_read": {
     "message": "何も読み取れませんでした。ディスクが故障しているか、接続が切れている可能性があります。再接続してから、もう一度読み込んでください。",

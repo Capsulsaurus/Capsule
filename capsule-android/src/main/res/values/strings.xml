@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Checking the files…</string>
     <string name="app_import_folders_check_stale">You changed the choice after this check. Check again to see what would be imported.</string>
     <string name="app_import_folders_check_stop">Stop Checking</string>
+    <string name="app_import_folders_count_by_file">Dated by their file, because they do not say when they were taken: %s</string>
     <string name="app_import_folders_count_damaged">Imported, but the picture can\'t be read: %s</string>
     <string name="app_import_folders_count_duplicates">Already in the library, or twice in the folders: %s</string>
     <string name="app_import_folders_count_excluded">Left out as you asked: %s</string>
     <string name="app_import_folders_count_failed">Could not be read or imported: %s</string>
+    <string name="app_import_folders_count_import_time">Without a date, so they got the time of the import: %s</string>
     <string name="app_import_folders_count_imported">Imported: %s</string>
     <string name="app_import_folders_count_links">Links to folders, not followed: %s</string>
     <string name="app_import_folders_count_no_preview">In a format Capsule can\'t show yet: %s</string>
+    <string name="app_import_folders_count_not_joined">Imported, but shown apart from the photo they belong to: %s</string>
     <string name="app_import_folders_count_not_reached">Not reached before it stopped: %s</string>
     <string name="app_import_folders_count_undated">Without a date, so they would get the time of the import: %s</string>
     <string name="app_import_folders_count_unpaired">Metadata files without their photo: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">This pattern can\'t be used: %s</string>
     <string name="app_import_folders_exclude_field">Leave Out, Such as *.mov or Thumbnails</string>
     <string name="app_import_folders_exclude_name">Leave out %s</string>
+    <string name="app_import_folders_export_as_files">Import as Ordinary Files</string>
+    <string name="app_import_folders_export_leave_out">Leave Out the Export</string>
+    <string name="app_import_folders_failed_export">These folders hold a Google Takeout export:\n%1$s\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export\'s records have. This app can\'t read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n%2$s\n\nThe export is copied, so the library\'s disk needs room for all its photos and videos, and about a tenth more.\n\nThen import the rest here. If you import the rest first, photos that are in both don\'t get what the records say.</string>
+    <string name="app_import_folders_failed_export_loose">These records of a Google Takeout export lie among other files:\n%s\n\nImported as ordinary files, their photos would lose the dates, places, captions and albums that only the records have. Move each record, together with its photo, into a new folder of their own, and import again. Make one for each folder they come from, so that no file replaces another of the same name. On the same disk that copies nothing.</string>
     <string name="app_import_folders_failed_folder">A folder can\'t become an album. Rename it or leave it out. %s</string>
     <string name="app_import_folders_failed_other">The files couldn\'t be imported: %s</string>
     <string name="app_import_folders_flag">Flag for New Photos</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">Not shown here: %s</string>
     <string name="app_import_folders_no_extension">Without an extension</string>
     <string name="app_import_folders_not_imported">Not Imported</string>
+    <string name="app_import_folders_not_joined">Not with Their Photo</string>
     <string name="app_import_folders_nothing_read">Nothing could be read. The disk may have failed or be disconnected. Connect it again, then import again.</string>
     <string name="app_import_folders_open">Import…</string>
     <string name="app_import_folders_planning">Looking through the folders…</string>

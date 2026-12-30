@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::import::exclude::Exclusions;
+use crate::import::importers::signs::ForeignExports;
 use crate::import::scanner::scan_with_records;
 use crate::test_warnings::warnings_of;
 
@@ -66,7 +67,12 @@ struct Read {
 fn read(dir: &TempDir, exclude: &[&str]) -> Read {
     let sources = [dir.path().to_path_buf()];
     let patterns: Vec<String> = exclude.iter().map(|&p| p.to_owned()).collect();
-    let (scan, index) = scan_with_records(&sources, &Exclusions::new(&patterns).unwrap()).unwrap();
+    let (scan, index) = scan_with_records(
+        &sources,
+        &Exclusions::new(&patterns).unwrap(),
+        ForeignExports::Refuse,
+    )
+    .unwrap();
     let name = |path: &Path| {
         let below = path.strip_prefix(dir.path()).unwrap();
         below.to_str().unwrap().to_owned()
@@ -429,6 +435,32 @@ fn a_stack_is_put_together_again() {
     );
 }
 
+/// An export of a stack that two files stood for gives one that the JPEG stands for.
+#[test]
+fn a_stack_of_two_primaries_has_one_again() {
+    let member = |asset: u8| {
+        let asset = format!("01937b3a-0000-7000-8000-0000000000{asset:02}");
+        let stack = json!({ "id": STACK, "kind": "burst", "role": "primary" });
+        sidecar(json!({ "asset_id": asset, "stack": stack }))
+    };
+    let dir = folder(&[
+        ("1.heic", b"1"),
+        ("1.heic.json", &member(1)),
+        ("2.jpg", b"2"),
+        ("2.jpg.json", &member(2)),
+    ]);
+    let read = read(&dir, &[]);
+    let members = &read.candidates[0].members;
+    let expected = [
+        ("2.jpg", MemberRole::Primary),
+        ("1.heic", MemberRole::Alternate),
+    ];
+    assert_eq!(
+        *members,
+        expected.map(|(name, role)| (dir.path().join(name), role))
+    );
+}
+
 /// A coarse place corrects nothing, and what no library can hold is dropped.
 #[test]
 fn a_value_that_cannot_be_kept_is_dropped() {
@@ -553,8 +585,9 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
 
     let manifest = manifest(&[("a.jpg.json", "json"), ("a.xmp", "xmp")]);
     let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
-    // A sidecar and a manifest are read to find their format, and then whole.
-    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 2), (SUMS, 1)] {
+    // A sidecar and a manifest are read for the signs of another service's export, then to find their
+    // format, and then whole.
+    for (name, reads) in [("a.jpg.json", 3), ("a.xmp", 1), (MANIFEST, 3), (SUMS, 1)] {
         for passes in 0..=reads {
             let dir = folder(&[
                 ("a.jpg", b"photo"),
@@ -566,7 +599,11 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
             let source = dir.path().to_path_buf();
             let file = source.join(name);
             lose(&source, &file, Op::Open, passes);
-            let scanned = scan_with_records(std::slice::from_ref(&source), &Exclusions::default());
+            let scanned = scan_with_records(
+                std::slice::from_ref(&source),
+                &Exclusions::default(),
+                ForeignExports::Refuse,
+            );
             if passes == reads {
                 assert!(scanned.is_ok(), "{name} is read {reads} times");
             } else {
@@ -601,7 +638,8 @@ fn a_photo_whose_sidecar_does_not_read_is_not_imported() {
 
     // At its start, which tells what it is, and behind it.
     for from in [0, HEAD_BYTES] {
-        fail_from(&json, Op::Read, from, 4);
+        // Two looks at it ask four times each.
+        fail_from(&json, Op::Read, from, 8);
         let read = read(&dir, &[]);
         assert_eq!(read.unread, ["a.jpg", "a.jpg.json", "a.jpg.xmp"], "{from}");
         assert!(!read.records.contains_key("a.jpg"));
@@ -633,7 +671,8 @@ fn two_xmp_files_wait_for_a_manifest_that_does_not_read() {
         ("a.xmp", &xmp()),
         (MANIFEST, &manifest(&entries)),
     ]);
-    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, 4);
+    // Two looks at it ask four times each.
+    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, 8);
     assert_eq!(read(&dir, &[]).unread, ["a.jpg.xmp", "a.xmp"]);
     let again = read(&dir, &[]);
     assert_eq!(again.kept, ["a.jpg", "a.xmp"]);

@@ -1,8 +1,11 @@
 //! The choice of a language, and a sentence for every refusal in each.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use capsule_library::import::SourceGone;
+use capsule_library::import::{
+    ExportFound, FoundExport, ImportOutcome, JoinKind, NotJoined, SourceGone,
+};
 use capsule_library::library::LibraryGone;
 
 use super::*;
@@ -209,6 +212,7 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
     let space = NotEnoughSpace {
         needed: 4711,
         available: 42,
+        no_more_files: false,
     };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
@@ -228,7 +232,10 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
                 ..ImportExecutionSummary::default()
             };
             let said = strings.import_done(&summary, bytes);
-            assert_eq!(said[0], strings.import_failure(&failure, bytes));
+            assert_eq!(
+                said[0],
+                strings.import_failure(&failure, Path::new("/lib"), bytes)
+            );
             assert!(facts.iter().all(|fact| said[0].contains(fact)), "{said:?}");
             assert!(said[1].contains('0') && said[2].contains('7'), "{said:?}");
             assert_eq!(said.len(), 3, "{said:?}");
@@ -237,9 +244,27 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
         let other = ImportFailure::Other("disk on fire".to_owned());
         assert!(
             strings
-                .import_failure(&other, bytes)
+                .import_failure(&other, Path::new("/lib"), bytes)
                 .contains("disk on fire")
         );
+        let found = ExportFound {
+            exports: vec![FoundExport {
+                path: "/mnt/Takeout".into(),
+                records: 1,
+                is_archive: false,
+            }],
+            loose: vec!["/mnt/x.jpg.json".into()],
+        };
+        let said = strings.import_failure(&ImportFailure::Export(found), Path::new("/lib"), bytes);
+        let facts = [
+            "/mnt/x.jpg.json",
+            "import '/mnt/Takeout' --provider takeout --library '/lib'",
+        ];
+        assert!(
+            facts.iter().all(|fact| said.contains(fact)),
+            "{locale}: {said}"
+        );
+        assert!(!said.contains('{'), "{locale}: {said}");
     }
 }
 
@@ -296,15 +321,66 @@ fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
     }
     (report.duplicates, report.errors, report.excluded) = (1, 2, 3);
     (report.links_not_followed, report.sidecars_without_pair) = (4, 5);
-    (report.undated, report.derivatives_deferred) = (6, 7);
+    (report.dated_by_filesystem, report.undated) = (6, 7);
+    report.derivatives_deferred = 8;
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         let said = strings.dry_run(&report, bytes);
-        for (count, sentence) in (1..=7).zip(&said[1..]) {
+        for (count, sentence) in (1..=8).zip(&said[1..]) {
             assert!(sentence.contains(&count.to_string()), "{locale}: {said:?}");
         }
-        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 8);
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 9);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+/// Before an import and after it, how many files have a date that only stands in for one.
+#[test]
+fn an_import_says_whose_dates_only_stand_in_for_one_in_every_language() {
+    use CaptureSource::{Embedded, Filesystem, ImportClock};
+    use capsule_library::lifecycle::DerivativeStatus;
+    let of = |capture_source| {
+        let imported = ImportOutcome::Imported {
+            asset_id: uuid::Uuid::nil(),
+            derivatives: DerivativeStatus::Decoded,
+            deferred_formats: 0,
+            preview_to_make: false,
+            pictures_not_written: None,
+            left_out: Vec::new(),
+            capture_source,
+            attributes: Vec::new(),
+        };
+        (std::path::PathBuf::new(), imported)
+    };
+    let sources = [Embedded, Filesystem, Filesystem, ImportClock, ImportClock];
+    let summary = ImportExecutionSummary {
+        outcomes: sources
+            .map(|from| of(Some(from)))
+            .into_iter()
+            .chain([of(Some(ImportClock)), of(None)])
+            .collect(),
+        ..ImportExecutionSummary::default()
+    };
+    let counts = capsule_library::import::PlanCounts::default();
+    let mut report = DryRunReport::new(0, 0, &counts, Vec::new());
+    (report.dated_by_filesystem, report.undated) = (2, 3);
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let after = strings.import_done(&summary, bytes);
+        let before = strings.dry_run(&report, bytes);
+        for said in [&after, &before] {
+            assert_eq!(said.len(), 3, "{locale}: {said:?}");
+            assert!(
+                said[1].contains('2') && said[2].contains('3'),
+                "{locale}: {said:?}"
+            );
+            assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+        }
+        assert_eq!(after[1], before[1], "{locale}");
+        assert_ne!(
+            after[2], before[2],
+            "{locale}: it would get a time, or it got one"
+        );
     }
 }
 
@@ -331,5 +407,25 @@ fn the_time_left_is_told_roughly_and_never_as_too_short() {
                 "{locale}: {said}"
             );
         }
+    }
+}
+
+/// A file that is in the library but not with its photo is counted, in every language.
+#[test]
+fn a_file_that_is_not_with_its_photo_is_told_of_in_every_language() {
+    let apart = NotJoined {
+        path: "/src/a.dop".into(),
+        asset_id: uuid::Uuid::nil(),
+        kind: JoinKind::Photo,
+        reason: "no".to_owned(),
+    };
+    let summary = ImportExecutionSummary {
+        not_joined: vec![apart; 23],
+        ..ImportExecutionSummary::default()
+    };
+    for locale in supported_locales() {
+        let said = Strings::for_languages([locale]).import_done(&summary, bytes);
+        assert_eq!(said.len(), 2, "{locale}: {said:?}");
+        assert!(said[1].contains("23"), "{locale}: {said:?}");
     }
 }

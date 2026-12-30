@@ -16,15 +16,16 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    CannotRelocate, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
+    CannotRelocate, DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig,
+    ImportOutcome, ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult,
+    SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
     scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, Places, StrandedOriginal, Workspace,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews,
+    StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
@@ -78,6 +79,7 @@ mod edit_folder;
 pub mod export;
 mod failure;
 pub mod federation;
+pub mod foreign_export;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
@@ -86,12 +88,14 @@ pub mod import_stream;
 mod imports;
 pub mod info;
 pub mod integrity;
+mod left_behind;
 mod library;
 mod lost_records;
 pub mod metadata_time;
 pub mod moderation;
 pub mod network;
 pub mod oidc;
+mod opening;
 mod output;
 pub mod peer;
 pub mod peering_state;
@@ -234,19 +238,30 @@ fn display_paths(paths: &[PathBuf]) -> String {
 /// record under the pipeline's precedence rule before the planner sees anything. The planner and
 /// executor are unchanged by the choice; only what they are fed differs.
 ///
+/// A source that holds Google Takeout's records is refused without `--provider`, unless `foreign` says
+/// that they are ordinary files. `library` is for the commands of that message.
+///
 /// Either way, what `exclusions` match is not a candidate, and the scan's notes name it.
 ///
 /// [source adapter]: capsule_library::import::TakeoutAdapter
 fn read_import_source(
     provider: Option<ImportProviderArg>,
+    foreign: ForeignExports,
     paths: &[PathBuf],
+    library: &Path,
     exclusions: &Exclusions,
     human: bool,
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
     match provider {
         None => {
-            let (scanned, index) = scan_paths_with_records(paths, exclusions)
-                .map_err(|e| eyre!("Scanning the source files failed: {e}"))?;
+            let scanned = scan_paths_with_records(paths, exclusions, foreign);
+            let (scanned, index) = scanned.map_err(|e| {
+                if let Some(found) = e.downcast_ref::<ExportFound>() {
+                    usage(foreign_export::ways_on(found, paths, library))
+                } else {
+                    eyre!("Scanning the source files failed: {e}")
+                }
+            })?;
             tracing::info!(
                 sources = paths.len(),
                 candidates = scanned.candidates.len(),
@@ -368,6 +383,7 @@ async fn import_streaming(
         }
         print_folders(report.folder_albums.as_ref());
         println!("{}", import_stream::summary_line(report).green());
+        print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
             for outcome in moved.outcomes.iter().filter(|o| !o.released) {
@@ -375,6 +391,13 @@ async fn import_streaming(
             }
         }
     })
+}
+
+/// Name each file that an import could not put with the photo beside it.
+fn print_not_joined(files: &[import_report::NotJoinedFile]) {
+    for file in files {
+        println!("{}", format!("✗ {}", file.line()).red());
+    }
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -385,9 +408,13 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::Imported {
             derivatives,
             capture_source,
+            pictures_not_written,
             ..
         } => {
             let previews = match derivatives {
+                _ if pictures_not_written.is_some() => {
+                    Some("original kept; its thumbnail or preview could not be written")
+                }
                 DerivativeStatus::DeferredNoCodec => {
                     Some("previews deferred: no codec in this build")
                 }
@@ -403,7 +430,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             } else {
                 format!("✓ {msg} ({})", notes.join("; "))
             };
-            if *derivatives == DerivativeStatus::DecodeFailed {
+            if *derivatives == DerivativeStatus::DecodeFailed || pictures_not_written.is_some() {
                 line.yellow()
             } else {
                 line.green()
@@ -738,6 +765,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Import {
             paths,
             provider,
+            as_files,
             exclude,
             dry_run,
             library,
@@ -748,6 +776,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             relocate,
             force,
             skip_unchanged,
+            no_previews,
             passphrase_stdin,
             push,
             staged,
@@ -760,10 +789,16 @@ async fn dispatch(command: Commands) -> Result<()> {
             let human = !json;
             // Before the passphrase is asked for.
             let exclusions = Exclusions::new(&exclude).map_err(|e| usage(e.to_string()))?;
+            let foreign = if as_files {
+                ForeignExports::AsFiles
+            } else {
+                ForeignExports::Refuse
+            };
             if dry_run {
                 return import_report::dry_run::run(import_report::dry_run::Request {
                     paths,
                     provider,
+                    foreign,
                     exclusions,
                     library,
                     album,
@@ -773,6 +808,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     relocate,
                     force,
                     skip_unchanged,
+                    no_previews,
                     passphrase_stdin,
                     json,
                 });
@@ -809,7 +845,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", "Scanning source files…".cyan());
             }
             let (scan_result, source_metadata) =
-                read_import_source(provider, &paths, &exclusions, human)?;
+                read_import_source(provider, foreign, &paths, &library, &exclusions, human)?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
                 println!(
@@ -824,6 +860,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 folders,
                 cull: flag.into(),
                 import_mode: import_mode(r#move, relocate),
+                previews: when_previews(no_previews),
                 force_reimport_duplicates: force,
                 known: if skip_unchanged {
                     ImportRecords::of(ws.root())
@@ -919,6 +956,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 } else {
                     println!("{}", import_report::summary_line(report).green());
                 }
+                print_not_joined(&report.not_joined);
             });
 
             // The executor never deletes a Move source: the local copy is not custody
@@ -1890,12 +1928,16 @@ async fn auth_register(
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
     let mut workspace = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params()).map_err(
-            |e| {
-                let why = describe_open_error(&e);
-                failed(&e, format!("Could not create the account: {why}"))
-            },
-        )?,
+        Workspace::open_watched(
+            library,
+            passphrase.as_bytes(),
+            DeviceTier::Normal.params(),
+            &mut opening::told(),
+        )
+        .map_err(|e| {
+            let why = describe_open_error(&e);
+            failed(&e, format!("Could not create the account: {why}"))
+        })?,
     );
     warn_unanchored(&workspace);
 
@@ -2521,8 +2563,13 @@ async fn auth_escrow(
 
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     let mut workspace = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
+        Workspace::open_watched(
+            library,
+            passphrase.as_bytes(),
+            DeviceTier::Normal.params(),
+            &mut opening::told(),
+        )
+        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
     );
     warn_unanchored(&workspace);
 
@@ -2747,7 +2794,7 @@ async fn auth_rotate_keys(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let passphrase = ask::library_passphrase(library, stdin.0)?;
-    let mut workspace = open_workspace_with(library, &passphrase)?;
+    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told())?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
@@ -3291,7 +3338,7 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// stderr, so every verb over such a library says why some assets are missing.
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let ws = open_workspace_with(library, &passphrase)?;
+    let ws = open_workspace_with(library, &passphrase, &mut opening::told())?;
     warn_unanchored(&ws);
     Ok(ws)
 }
@@ -3332,6 +3379,15 @@ fn import_mode(moves: bool, relocates: bool) -> ImportMode {
         (true, _) => ImportMode::Relocate,
         (false, true) => ImportMode::Move,
         (false, false) => ImportMode::Copy,
+    }
+}
+
+/// When an import with this flag makes the previews.
+fn when_previews(no_previews: bool) -> Previews {
+    if no_previews {
+        Previews::Later
+    } else {
+        Previews::Now
     }
 }
 
@@ -3801,8 +3857,13 @@ fn describe_open_error(error: &LifecycleError) -> String {
 
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
-fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
-    opener().open(library, passphrase).map_err(|e| match &e {
+fn open_workspace_with(
+    library: &Path,
+    passphrase: &str,
+    watch: &mut dyn FnMut(OpenProgress),
+) -> Result<Workspace> {
+    let opened = opener().open_watched(library, passphrase, watch);
+    opened.map_err(|e| match &e {
         OpenError::Library(cause) => {
             let why = describe_open_error(cause);
             failed(cause, format!("Failed to open signed workspace: {why}"))
@@ -3824,13 +3885,14 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
             library.display()
         )));
     }
-    open_workspace_with(library, passphrase)
+    // Nothing may be printed over its screen.
+    open_workspace_with(library, passphrase, &mut |_| ())
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
 fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    opener().open_as_it_is(library, passphrase)
+    opener().open_as_it_is(library, passphrase, &mut opening::told())
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports
@@ -4479,6 +4541,7 @@ async fn trash_workspace(
         for outcome in summary.failures() {
             eprintln!("{}", remote::trash_failure_line(outcome).red());
         }
+        left_behind::show(&summary.left_behind);
     })
 }
 

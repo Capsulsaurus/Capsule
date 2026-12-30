@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Comprobando los archivos…</string>
     <string name="app_import_folders_check_stale">Has cambiado la selección después de esta comprobación. Vuelve a comprobar para ver qué se importaría.</string>
     <string name="app_import_folders_check_stop">Detener comprobación</string>
+    <string name="app_import_folders_count_by_file">Con la fecha de su archivo, porque no indican cuándo se tomaron: %s</string>
     <string name="app_import_folders_count_damaged">Importados, pero la imagen no se puede leer: %s</string>
     <string name="app_import_folders_count_duplicates">Ya en la fototeca o repetidos en las carpetas: %s</string>
     <string name="app_import_folders_count_excluded">Omitidos como pediste: %s</string>
     <string name="app_import_folders_count_failed">No se pudieron leer o importar: %s</string>
+    <string name="app_import_folders_count_import_time">Sin fecha, así que recibieron la hora de la importación: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
     <string name="app_import_folders_count_links">Enlaces a carpetas, no seguidos: %s</string>
     <string name="app_import_folders_count_no_preview">En un formato que Capsule aún no puede mostrar: %s</string>
+    <string name="app_import_folders_count_not_joined">Importados, pero se muestran separados de su foto: %s</string>
     <string name="app_import_folders_count_not_reached">Sin procesar antes de detenerse: %s</string>
     <string name="app_import_folders_count_undated">Sin fecha, así que recibirían la hora de la importación: %s</string>
     <string name="app_import_folders_count_unpaired">Archivos de metadatos sin su foto: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">No se puede usar este patrón: %s</string>
     <string name="app_import_folders_exclude_field">Omitir, por ejemplo *.mov o Thumbnails</string>
     <string name="app_import_folders_exclude_name">Omitir %s</string>
+    <string name="app_import_folders_export_as_files">Importar como archivos normales</string>
+    <string name="app_import_folders_export_leave_out">Omitir la exportación</string>
+    <string name="app_import_folders_failed_export">Estas carpetas contienen una exportación de Google Takeout:\n%1$s\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n%2$s\n\nLa exportación se copia, así que el disco de la biblioteca necesita espacio para todas sus fotos y vídeos, y alrededor de una décima parte más.\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.</string>
+    <string name="app_import_folders_failed_export_loose">Estos registros de una exportación de Google Takeout están entre otros archivos:\n%s\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros. Mueve cada registro, junto con su foto, a una carpeta nueva y propia, y vuelve a importar. Crea una por cada carpeta de la que provengan, para que ningún archivo reemplace a otro con el mismo nombre. En el mismo disco no se copia nada.</string>
     <string name="app_import_folders_failed_folder">Una carpeta no puede convertirse en álbum. Cámbiale el nombre u omítela. %s</string>
     <string name="app_import_folders_failed_other">No se pudieron importar los archivos: %s</string>
     <string name="app_import_folders_flag">Marca para las fotos nuevas</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">No se muestran aquí: %s</string>
     <string name="app_import_folders_no_extension">Sin extensión</string>
     <string name="app_import_folders_not_imported">No importados</string>
+    <string name="app_import_folders_not_joined">Separados de su foto</string>
     <string name="app_import_folders_nothing_read">No se pudo leer nada. Puede que el disco haya fallado o esté desconectado. Vuelve a conectarlo e importa de nuevo.</string>
     <string name="app_import_folders_open">Importar…</string>
     <string name="app_import_folders_planning">Examinando las carpetas…</string>

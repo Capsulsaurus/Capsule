@@ -54,7 +54,8 @@ impl Desk {
                 refused,
             } => {
                 assert_eq!(of, serial);
-                pass.settle(serial, &stored);
+                let left_out: Vec<Uuid> = refused.iter().map(|photo| photo.asset_id).collect();
+                pass.settle_without(serial, &stored, &left_out);
                 (stored, refused)
             }
             event => panic!("{event:?}"),
@@ -379,6 +380,17 @@ fn an_undo_leaves_a_photo_this_device_may_not_change() {
     assert_eq!(refused[0].asset_id, newer);
     assert_eq!(desk.flags(&ids), [Neutral, Pick]);
     assert_eq!(flag_of(&pass, newer), Some(Pick), "shown as it is stored");
+
+    // The decision is kept until the photo has its earlier flag too.
+    desk.ask(|ws| ws.hold_newer(vec![]));
+    let again = pass.undo().expect("it can be undone again");
+    let serial = again.serial;
+    desk.session.undo(again).unwrap();
+    let (_, refused) = desk.settle(&mut pass, serial);
+    assert!(refused.is_empty());
+    assert_eq!(desk.flags(&ids), [Neutral, Neutral]);
+    assert_eq!(flag_of(&pass, newer), Some(Neutral));
+    assert!(pass.undo().is_none(), "nothing is left to undo");
 }
 
 /// Stars go to the cover of a stack alone, are written beside the flag, and are put back without it.
@@ -515,6 +527,44 @@ fn swept(
 fn in_trash(desk: &Desk, ids: &[Uuid]) -> usize {
     let ids = ids.to_vec();
     desk.ask(move |ws| ids.iter().filter(|id| ws.is_trashed(id)).count())
+}
+
+/// A file that cannot go to the trash with its photo is named by a sweep, in the session and in the
+/// command alike.
+#[test]
+fn a_sweep_names_a_file_that_stays_out_of_the_trash() {
+    let attached = |scratch: &Scratch| {
+        let (mut ws, ids) = scratch.with_photos(2);
+        let (photo, file) = (ids[0], ids[1]);
+        ws.set_attachment(&file, Some(photo)).unwrap();
+        ws.set_cull(&photo, Reject).unwrap();
+        ws.hold_newer(vec![file]);
+        (ws, photo, file)
+    };
+    let scratch = Scratch::new();
+    let (ws, photo, file) = attached(&scratch);
+    let desk = Desk::new(ws);
+    let (gone, refused, error) = swept(&desk, &[photo], false);
+    assert_eq!((gone, error.is_none()), (vec![photo], true));
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].asset_id, file);
+
+    let scratch = Scratch::new();
+    let (mut ws, photo, file) = attached(&scratch);
+    let request = crate::cull::CullRequest {
+        sweep: true,
+        ..Default::default()
+    };
+    let languages = Languages::new(["en"]).unwrap();
+    let places = Places {
+        finder: &(),
+        languages: &languages,
+    };
+    let summary = crate::cull::apply(&mut ws, &request, places).unwrap();
+    assert_eq!(summary.swept, [photo]);
+    let left: Vec<Uuid> = summary.refused.iter().map(|left| left.asset_id).collect();
+    assert_eq!(left, [file]);
+    assert!(summary.refused[0].reason.contains(&photo.to_string()));
 }
 
 #[test]
@@ -903,13 +953,19 @@ fn why_an_import_ended_is_told_by_kind() {
     type Cause = Box<dyn std::error::Error + Send + Sync>;
     let gone = SourceGone("/mnt/nas".into(), None);
     let library = capsule_library::library::LibraryGone("/mnt/usb".into());
+    let found = ExportFound {
+        exports: Vec::new(),
+        loose: Vec::new(),
+    };
     let space = NotEnoughSpace {
         needed: 2,
         available: 1,
+        no_more_files: false,
     };
     for (cause, failure) in [
         (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),
         (Cause::from(space), ImportFailure::NoSpace(space)),
+        (Cause::from(found.clone()), ImportFailure::Export(found)),
         (
             Cause::from(library.clone()),
             ImportFailure::LibraryGone(library),
@@ -919,7 +975,7 @@ fn why_an_import_ended_is_told_by_kind() {
         let failure_of = ImportFailure::from(cause);
         assert_eq!(failure_of, failure);
         // Once the disk it names is back or has room, the same import goes on.
-        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_));
+        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_) | ImportFailure::Export(_));
         assert_eq!(failure_of.can_go_on(), is_of_a_disk);
     }
 }

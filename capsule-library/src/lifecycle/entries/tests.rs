@@ -528,3 +528,50 @@ fn a_guests_avif_reaches_no_platform_decoder_in_another_album() {
     assert!(!ws.asset(&copy).unwrap().is_from_guest());
     assert!(was_decoded(&ws, &copy));
 }
+
+/// The files of an entry are written before its row. An index that refuses the row stops neither the
+/// move nor the add, and a second try makes no second entry.
+#[test]
+fn an_entry_whose_row_is_refused_is_in_its_album_all_the_same() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    for (is_move, is_mended) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("move: {is_move}, mended: {is_mended}");
+        let mut f = photo();
+        let put = |ws: &mut Workspace, asset: &Uuid| {
+            if is_move {
+                ws.move_to_album(asset, f.family)
+                    .map(|moved| moved.asset_id)
+            } else {
+                ws.add_to_album(asset, f.family).map(|added| added.asset_id)
+            }
+        };
+        refuse_rows(&f.ws);
+        let entry = put(&mut f.ws, &f.asset).unwrap_or_else(|error| panic!("{case}: {error}"));
+        if is_mended {
+            allow_rows(&f.ws);
+        }
+        let again = put(&mut f.ws, &f.asset).unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(again, entry, "{case}");
+        if !is_mended {
+            allow_rows(&f.ws);
+        }
+        let albums = if is_move {
+            vec![f.family]
+        } else {
+            vec![f.trip, f.family]
+        };
+        let check = |ws: &Workspace, when: &str| {
+            assert_eq!(ws.asset_ids().len(), 2, "{case}, {when}");
+            assert_eq!(ws.photo_albums(&f.asset), albums, "{case}, {when}");
+        };
+        check(&f.ws, "in the session");
+        drop(f.ws);
+        let ws = Workspace::open(f.lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+        check(&ws, "opened again");
+        for id in [f.asset, entry] {
+            let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+            assert_eq!(row.is_deleted, ws.is_trashed(&id), "{case}");
+        }
+    }
+}

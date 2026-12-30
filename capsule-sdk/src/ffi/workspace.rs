@@ -1025,6 +1025,22 @@ impl FfiTrashEntry {
     }
 }
 
+/// A file that did not go to the trash, or come back from it, with its photo.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLeftFile {
+    /// The file's own asset (UUID string).
+    pub asset_id: String,
+    /// The photo it is attached to (UUID string).
+    pub photo: String,
+    /// The name it was imported under.
+    pub name: Option<String>,
+    /// Whether the file is in the trash and the photo is not, or the other way round. In the trash it
+    /// is purged once its time is over.
+    pub in_trash: bool,
+    /// Why, in English.
+    pub reason: String,
+}
+
 /// What a [`FfiWorkspace::purge_asset`] did.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPurgeOutcome {
@@ -1171,7 +1187,7 @@ impl FfiWorkspace {
 
     /// The thumbnail to show for `asset_id` while its import is still sealing the original, or
     /// `None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed
-    /// derivative takes over. Never waits for a running import. The file is an AVIF that nobody
+    /// derivative takes over. Never waits for a running import. The file is a JPEG that nobody
     /// signed; it must not leave the device.
     pub fn provisional_thumbnail_path(&self, asset_id: String) -> Result<Option<String>, FfiError> {
         let asset_id = parse_uuid("asset_id", &asset_id)?;
@@ -2319,7 +2335,8 @@ impl FfiWorkspace {
         let asset_id = parse_uuid("asset_id", &asset_id)?;
         self.with(|ws| {
             if let Some(entry) = ws.trash_entry(&asset_id) {
-                tracing::debug!(%asset_id, "ffi: delete of an asset already in the trash; nothing signed");
+                ws.bring_left_behind(&asset_id).map_err(trash_error)?;
+                tracing::debug!(%asset_id, "ffi: delete of an asset already in the trash; nothing signed on it");
                 return Ok(FfiTrashEntry::new(&entry, Timestamp::now()));
             }
             ws.soft_delete(&asset_id, ws.at_least_the_albums(&asset_id, i64::from(retain_days)))
@@ -2329,6 +2346,29 @@ impl FfiWorkspace {
                 detail: format!("asset {asset_id} was deleted and is not in the trash"),
             })?;
             Ok(FfiTrashEntry::new(&entry, Timestamp::now()))
+        })
+    }
+
+    /// The files attached to `asset_ids` that did not go where their photo went, to the trash or back,
+    /// because they could not be written then. Ask after [`delete_asset`](Self::delete_asset),
+    /// [`restore_asset`](Self::restore_asset) and [`reject_sweep`](Self::reject_sweep), which do not
+    /// fail for them. The same call again, or the next edit of the photo, takes them along.
+    pub fn files_left_behind(&self, asset_ids: Vec<String>) -> Result<Vec<FfiLeftFile>, FfiError> {
+        let photos = asset_ids
+            .iter()
+            .map(|id| parse_uuid("asset_id", id))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.with(|ws| {
+            let left = ws.left_behind(&photos).into_iter();
+            Ok(left
+                .map(|file| FfiLeftFile {
+                    asset_id: file.asset_id.to_string(),
+                    photo: file.photo.to_string(),
+                    name: file.name,
+                    in_trash: file.in_trash,
+                    reason: file.reason,
+                })
+                .collect())
         })
     }
 

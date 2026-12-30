@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Проверка файлов…</string>
     <string name="app_import_folders_check_stale">Вы изменили выбор после этой проверки. Проверьте ещё раз, чтобы увидеть, что будет импортировано.</string>
     <string name="app_import_folders_check_stop">Остановить проверку</string>
+    <string name="app_import_folders_count_by_file">С датой своего файла, так как время съёмки в них не указано: %s</string>
     <string name="app_import_folders_count_damaged">Импортировано, но изображение не читается: %s</string>
     <string name="app_import_folders_count_duplicates">Уже в медиатеке или повторяются в папках: %s</string>
     <string name="app_import_folders_count_excluded">Исключено по вашему выбору: %s</string>
     <string name="app_import_folders_count_failed">Не удалось прочитать или импортировать: %s</string>
+    <string name="app_import_folders_count_import_time">Без даты, поэтому получили время импорта: %s</string>
     <string name="app_import_folders_count_imported">Импортировано: %s</string>
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>
+    <string name="app_import_folders_count_not_joined">Импортировано, но показано отдельно от своего фото: %s</string>
     <string name="app_import_folders_count_not_reached">Не обработано до остановки: %s</string>
     <string name="app_import_folders_count_undated">Без даты, поэтому получат время импорта: %s</string>
     <string name="app_import_folders_count_unpaired">Файлы метаданных без своего фото: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">Этот шаблон нельзя использовать: %s</string>
     <string name="app_import_folders_exclude_field">Не импортировать, например *.mov или Thumbnails</string>
     <string name="app_import_folders_exclude_name">Не импортировать %s</string>
+    <string name="app_import_folders_export_as_files">Импортировать как обычные файлы</string>
+    <string name="app_import_folders_export_leave_out">Не импортировать экспорт</string>
+    <string name="app_import_folders_failed_export">В этих папках находится экспорт Google Takeout:\n%1$s\n\nПри импорте как обычных файлов его фото потеряли бы даты, места, подписи и альбомы, которые есть только в записях экспорта. Это приложение не может прочитать эти записи.\n\nИсключите экспорт здесь, закройте это окно и сначала импортируйте его в терминале:\n%2$s\n\nЭкспорт копируется, поэтому на диске медиатеки нужно место для всех его фото и видео и ещё примерно десятая часть.\n\nЗатем импортируйте остальное здесь. Если сначала импортировать остальное, фото, которые есть и там и там, не получат данных из записей.</string>
+    <string name="app_import_folders_failed_export_loose">Эти записи экспорта Google Takeout лежат среди других файлов:\n%s\n\nПри импорте как обычных файлов их фото потеряли бы даты, места, подписи и альбомы, которые есть только в записях. Переместите каждую запись вместе с её фото в новую отдельную папку и импортируйте снова. Для каждой исходной папки создайте свою, чтобы ни один файл не заменил другой с тем же именем. На том же диске ничего не копируется.</string>
     <string name="app_import_folders_failed_folder">Одна из папок не может стать альбомом. Переименуйте её или исключите. %s</string>
     <string name="app_import_folders_failed_other">Не удалось импортировать файлы: %s</string>
     <string name="app_import_folders_flag">Отметка для новых фото</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">Здесь не показано: %s</string>
     <string name="app_import_folders_no_extension">Без расширения</string>
     <string name="app_import_folders_not_imported">Не импортировано</string>
+    <string name="app_import_folders_not_joined">Отдельно от своего фото</string>
     <string name="app_import_folders_nothing_read">Не удалось ничего прочитать. Возможно, диск неисправен или отключён. Подключите его снова и повторите импорт.</string>
     <string name="app_import_folders_open">Импортировать…</string>
     <string name="app_import_folders_planning">Просмотр папок…</string>

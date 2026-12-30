@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "Nach ihrer Datei datiert, weil sie keine Aufnahmezeit nennen: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importiert, aber das Bild ist nicht lesbar: {count}",
     "origin": "machine",
@@ -3334,6 +3339,11 @@
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
   },
+  "app.import_folders.count.import_time": {
+    "message": "Ohne Datum, haben daher die Zeit des Imports: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
+  },
   "app.import_folders.count.imported": {
     "message": "Importiert: {count}",
     "origin": "machine",
@@ -3348,6 +3358,11 @@
     "message": "In einem Format, das Capsule noch nicht anzeigen kann: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "Importiert, aber getrennt von ihrem Foto angezeigt: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
   },
   "app.import_folders.count.not_reached": {
     "message": "Vor dem Stopp nicht erreicht: {count}",
@@ -3388,6 +3403,26 @@
     "message": "{name} auslassen",
     "origin": "machine",
     "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.export.as_files": {
+    "message": "Als normale Dateien importieren",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Export auslassen",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Diese Ordner enthalten einen Google-Takeout-Export:\n{folders}\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n{command}\n\nDer Export wird kopiert. Auf dem Datenträger der Mediathek muss Platz für alle seine Fotos und Videos sein und etwa ein Zehntel mehr.\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Diese Einträge eines Google-Takeout-Exports liegen zwischen anderen Dateien:\n{files}\n\nAls normale Dateien importiert, würden ihre Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen stehen. Verschiebe jeden Eintrag zusammen mit seinem Foto in einen neuen eigenen Ordner und importiere noch einmal. Nimm für jeden Ordner, aus dem sie kommen, einen eigenen neuen, damit keine Datei eine andere mit gleichem Namen ersetzt. Auf demselben Datenträger wird dabei nichts kopiert.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "Ein Ordner kann kein Album werden. Benenne ihn um oder lass ihn aus. {detail}",
@@ -3448,6 +3483,11 @@
     "message": "Nicht importiert",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "Nicht bei ihrem Foto",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.nothing_read": {
     "message": "Es konnte nichts gelesen werden. Der Datenträger ist vielleicht defekt oder nicht mehr verbunden. Verbinde ihn wieder und importiere dann noch einmal.",

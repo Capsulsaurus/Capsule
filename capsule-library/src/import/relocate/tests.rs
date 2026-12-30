@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use capsule_core::crypto::hash::hash_bytes;
@@ -19,17 +21,21 @@ use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
 use super::*;
+use crate::import::executor::tests::{shown_for_good, shown_names};
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
 use crate::import::staging::{StagedSource, Staging};
 use crate::import::steady::faults::{self, Op};
+use crate::import::streaming::tests::stream;
 use crate::import::{
-    CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome, RunState,
-    execute, plan, scan_paths,
+    ApartGroup, CancellationToken, ImportConfig, ImportRecords, ImportStage, NotEnoughSpace,
+    RecordedOutcome, RunState, StageEvent, StageObserver, execute, plan, scan_paths,
 };
 use crate::library::space::room;
-use crate::lifecycle::Workspace;
 use crate::lifecycle::derivative_fixtures::jpeg;
+use crate::lifecycle::{Unwritable, Workspace};
+
+mod previews;
 
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
@@ -109,6 +115,9 @@ impl Fixture {
     }
 }
 
+/// As an iPhone writes it. Two files with another kind of text are not taken for a pair.
+const LIVE_ID: &str = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+
 /// A pair with the edits of both, a Live Photo, and a photo alone.
 fn photos() -> Vec<(&'static str, Vec<u8>)> {
     vec![
@@ -116,8 +125,8 @@ fn photos() -> Vec<(&'static str, Vec<u8>)> {
         ("trip/pair.jpg", b"the jpeg beside it".to_vec()),
         ("trip/pair.arw.xmp", b"<xmp>raw</xmp>".to_vec()),
         ("trip/pair.jpg.dop", b"the edit of the jpeg".to_vec()),
-        ("live/IMG_1.heic", iphone_heic("ONE")),
-        ("live/IMG_1.mov", iphone_mov("ONE")),
+        ("live/IMG_1.heic", iphone_heic(LIVE_ID)),
+        ("live/IMG_1.mov", iphone_mov(LIVE_ID)),
         ("alone.png", b"a photo alone".to_vec()),
     ]
 }
@@ -495,7 +504,22 @@ fn a_child_that_is_killed_at_a_step() {
             let mut ws = reopen(dir);
             cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
         }
+        "copy" => {
+            let mut ws = reopen(dir);
+            let copy = || import(&mut ws, source, ImportMode::Copy).unwrap();
+            cut_at(step, Cut::Kill, copy).1
+        }
         "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
+        "copy files" | "stream files" => {
+            let mut ws = reopen(dir);
+            ws.observe_import(Some(Arc::new(KillAfter(AtomicUsize::new(step)))));
+            if phase == "copy files" {
+                import(&mut ws, source, ImportMode::Copy).unwrap();
+            } else {
+                stream(&mut ws, source);
+            }
+            Vec::new()
+        }
         other => panic!("{other}"),
     };
     let reached = if rename == "without" {
@@ -504,6 +528,24 @@ fn a_child_that_is_killed_at_a_step() {
         run()
     };
     println!("REACHED {}", reached.len());
+}
+
+/// Kills the process with `SIGKILL` once this many files are in the library.
+struct KillAfter(AtomicUsize);
+
+impl StageObserver for KillAfter {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn stage(&self, event: StageEvent) {
+        if event.stage == ImportStage::Done && self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            println!("CUT-AT {:?}", event.stage);
+            let own = std::process::id().to_string();
+            let _ = Command::new("kill").args(["-KILL", &own]).status();
+            unreachable!("the process was killed");
+        }
+    }
 }
 
 /// Run `phase` in a process that kills itself with `SIGKILL` at its step number `step`. Returns the
@@ -550,7 +592,6 @@ fn was_killed(status: ExitStatus) -> bool {
 /// Run `each` with every number from 0 on several threads, until one returns `false`. Returns how
 /// many returned `true`.
 fn for_every_step(each: impl Fn(usize) -> bool + Sync) -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let (next, end) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
     std::thread::scope(|scope| {
         for _ in 0..8 {
@@ -613,6 +654,330 @@ fn cut_before_the_chain(files: &[(&str, Vec<u8>)]) -> Fixture {
         Some("Chain")
     );
     fixture
+}
+
+/// A pair that one kill split is put together by the next run, wherever that one is killed too: also
+/// right after the second half, when neither is in the source any more (#2081).
+#[test]
+fn a_pair_is_joined_after_two_kills_in_a_row() {
+    for pair in [["pair.jpg", "pair.arw"], ["live.heic", "live.mov"]] {
+        let files: Vec<(&str, Vec<u8>)> = match pair[0] {
+            "live.heic" => vec![
+                (pair[0], iphone_heic(LIVE_ID)),
+                (pair[1], iphone_mov(LIVE_ID)),
+            ],
+            _ => pair.map(|name| (name, name.as_bytes().to_vec())).to_vec(),
+        };
+        let expected = uncut(&files, ImportMode::Relocate);
+        assert_eq!(expected.1, (1, vec![2]), "{pair:?} is one photo");
+        let cut_once = |step| {
+            let fixture = Fixture::with(&files);
+            drop(library(&fixture.library()));
+            killed(&fixture, step, "import", "with").expect("the run has this step");
+            fixture
+        };
+        // The first step at which one half is in the library with its chain and the other is not.
+        let splits = (0..100)
+            .find(|step| {
+                let fixture = cut_once(*step);
+                reopen(&fixture.library()).asset_ids().len() == 1
+            })
+            .unwrap();
+        let joins = std::sync::atomic::AtomicUsize::new(0);
+        let steps = for_every_step(|step| {
+            let fixture = cut_once(splits);
+            let Some(at) = killed(&fixture, step, "import", "with") else {
+                return false;
+            };
+            if at == "Join" {
+                joins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let when = format!("{pair:?} killed at step {splits}, then at {step}, {at}");
+            assert_all_whole(&fixture, &files, &when);
+            assert_goes_on(&fixture, &files, &expected, &when);
+            true
+        });
+        assert!(steps > 12, "only {steps} steps");
+        assert!(joins.into_inner() > 0, "killed before the stack is written");
+    }
+}
+
+/// A HEIC, a RAW and a JPEG of one photograph.
+fn triple() -> Vec<(&'static str, Vec<u8>)> {
+    ["a.heic", "a.arw", "a.jpg"]
+        .map(|name| (name, name.as_bytes().to_vec()))
+        .to_vec()
+}
+
+/// Three files of one photograph are one stack that the JPEG stands for, after a kill at any step of
+/// the import that relocates them, and after a second one at any step of the next.
+#[test]
+fn a_photograph_in_three_files_is_shown_by_its_jpeg_after_kills() {
+    let files = triple();
+    let expected = uncut(&files, ImportMode::Relocate);
+    assert_eq!(expected.1, (1, vec![3]));
+    let cut_once = |step| {
+        let fixture = Fixture::with(&files);
+        drop(library(&fixture.library()));
+        let at = killed(&fixture, step, "import", "with");
+        (fixture, at)
+    };
+    let goes_on = |fixture: &Fixture, when: &str| {
+        assert_goes_on(fixture, &files, &expected, when);
+        let shown = shown_for_good(reopen(&fixture.library()));
+        assert_eq!(shown, ["a.jpg"], "{when}");
+    };
+    // The first step at which one of the files is in the library, and the first with two.
+    let firsts = std::sync::Mutex::new(BTreeMap::<usize, usize>::new());
+    let steps = for_every_step(|step| {
+        let (fixture, Some(at)) = cut_once(step) else {
+            return false;
+        };
+        let held = reopen(&fixture.library()).asset_ids().len();
+        let mut firsts = firsts.lock().unwrap();
+        let first = firsts.entry(held).or_insert(step);
+        *first = step.min(*first);
+        drop(firsts);
+        goes_on(&fixture, &format!("killed at step {step}, {at}"));
+        true
+    });
+    assert!(steps > 36, "only {steps} steps");
+
+    let firsts = firsts.into_inner().unwrap();
+    for held in [1, 2] {
+        let first = firsts[&held];
+        let steps = for_every_step(|step| {
+            let (fixture, _) = cut_once(first);
+            let Some(at) = killed(&fixture, step, "import", "with") else {
+                return false;
+            };
+            let when = format!("killed with {held} of them, then at step {step}, {at}");
+            goes_on(&fixture, &when);
+            true
+        });
+        assert!(steps > 12, "only {steps} steps with {held} held");
+    }
+}
+
+/// The same for an import that copies and for one through the streaming window, killed once some of the
+/// files are in the library. The JPEG may also come only after the kill.
+#[test]
+fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
+    for phase in ["copy files", "stream files"] {
+        for (at_first, held) in [(3, 1), (3, 2), (2, 1)] {
+            let when = format!("{phase}, {held} of {at_first} held");
+            let files = triple();
+            let fixture = Fixture::with(&files[..at_first]);
+            drop(library(&fixture.library()));
+            let at = killed(&fixture, held, phase, "with");
+            assert_eq!(at.as_deref(), Some("Done"), "{when}");
+            for (name, bytes) in &files[at_first..] {
+                fixture.write(name, bytes, 3);
+            }
+
+            let mut ws = reopen(&fixture.library());
+            assert_eq!(ws.asset_ids().len(), held, "{when}");
+            if phase == "copy files" {
+                let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+                assert_eq!(summary.not_joined, [], "{when}");
+            } else {
+                assert_eq!(stream(&mut ws, &fixture.source()).not_joined, [], "{when}");
+            }
+            assert_eq!(shown(&ws).0, 1, "{when}");
+            if phase == "stream files" {
+                // The index lacks members of the stack until it is rebuilt (#2098).
+                drop(ws);
+                fs::remove_file(fixture.library().join("index/library.sqlite")).unwrap();
+                let library = crate::library::open_library(&fixture.library()).unwrap();
+                crate::library::rebuild_index(&library).unwrap();
+                library.close().unwrap();
+                ws = reopen(&fixture.library());
+            }
+            assert_eq!(shown(&ws), (1, vec![3]), "{when}");
+            assert_eq!(shown_for_good(ws), ["a.jpg"], "{when}");
+        }
+    }
+}
+
+/// Import `source` through one of the three ways in, with every row of a photo that is shown refused
+/// when `is_refused`.
+fn import_as(mode: &str, ws: &mut Workspace, source: &Path, is_refused: bool) {
+    if is_refused {
+        let refuse = "CREATE TRIGGER refuse_shown BEFORE INSERT ON assets
+                      WHEN NEW.is_stack_hidden = 0
+                      BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
+        ws.db().connection().execute_batch(refuse).unwrap();
+    }
+    match mode {
+        "copy" => drop(import(ws, source, ImportMode::Copy).unwrap()),
+        "relocate" => drop(relocate(ws, source)),
+        _ => drop(stream(ws, source)),
+    }
+    if is_refused {
+        let allow = "DROP TRIGGER refuse_shown";
+        ws.db().connection().execute_batch(allow).unwrap();
+    }
+}
+
+fn standing(ws: &Workspace) -> Vec<String> {
+    let said = said(ws).into_iter();
+    said.filter(|(_, (_, role, _))| role.as_deref() == Some("Primary"))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// A file whose index row is refused is in the library all the same, and stands for its stack. The file
+/// after it does not stand for it too, and the index has a row for each of them.
+#[test]
+fn a_file_whose_row_is_refused_stands_for_its_stack_alone() {
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&triple());
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(shown(&ws), (1, vec![3]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
+/// A RAW whose row was refused gives its place to the JPEG that a later import finds.
+#[test]
+fn a_raw_whose_row_is_refused_gives_its_place_to_a_later_jpeg() {
+    let files = [("a.arw", b"raw".to_vec()), ("a.jpg", b"jpeg".to_vec())];
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&files[..1]);
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 1, "{mode}");
+
+        fixture.write(files[1].0, &files[1].1, 3);
+        // Beside the JPEG for the import to see that the two are one photograph.
+        if mode == "relocate" {
+            fixture.write(files[0].0, &files[0].1, 3);
+        }
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 2, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
+/// A library with a pair whose halves were both relocated and whose stack could not be written.
+fn with_a_pair_apart(fixture: &Fixture) -> Workspace {
+    let split = |fixture: &Fixture| {
+        let raw = fixture.source().join("pair.arw");
+        let second_name = fixture.dir.path().join("second-name");
+        fs::write(fixture.source().join("pair.jpg"), b"the jpeg").unwrap();
+        fs::write(&raw, b"the raw").unwrap();
+        fs::hard_link(&raw, &second_name).unwrap();
+        let mut ws = library(&fixture.library());
+        assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 1);
+        fs::remove_file(second_name).unwrap();
+        ws
+    };
+    let probe = Fixture::with(&[]);
+    let mut ws = split(&probe);
+    let (_, steps) = cut_at(usize::MAX, Cut::Fail, || relocate(&mut ws, &probe.source()));
+    let join = steps.iter().position(|step| *step == Step::Join).unwrap();
+
+    let mut ws = split(fixture);
+    let (summary, _) = cut_at(join, Cut::Fail, || relocate(&mut ws, &fixture.source()));
+    assert_eq!(
+        (summary.imported_count(), summary.not_joined.len()),
+        (1, 1),
+        "{summary:?}"
+    );
+    drop(ws);
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
+    let ws = reopen(&fixture.library());
+    assert_eq!(shown(&ws).0, 2, "each half shows by itself");
+    ws
+}
+
+/// Neither half is in the source, so only the record of the run says what they are.
+#[test]
+fn a_pair_left_apart_is_named_and_joined_from_the_record() {
+    let fixture = Fixture::with(&[]);
+    let mut ws = with_a_pair_apart(&fixture);
+    let apart = ws.groups_apart();
+    let [group] = &apart[..] else {
+        panic!("{apart:?}");
+    };
+    let paths: Vec<_> = group.members().iter().map(|file| &file.path).collect();
+    let pair = ["pair.jpg", "pair.arw"].map(|name| fixture.source().join(name));
+    assert_eq!(paths, pair.iter().collect::<Vec<_>>());
+
+    ws.join_group(group).unwrap();
+    assert_eq!(shown(&ws), (1, vec![2]));
+    assert_eq!(ws.groups_apart(), []);
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert_eq!((shown(&ws), ws.groups_apart()), ((1, vec![2]), vec![]));
+    assert_eq!(said(&ws)["pair.jpg"].1.as_deref(), Some("Primary"));
+    assert_eq!(ws.check(true).findings, []);
+}
+
+/// Any import does it, also one of another folder and one that copies.
+#[test]
+fn the_next_import_joins_a_pair_that_was_left_apart() {
+    for mode in [ImportMode::Relocate, ImportMode::Copy] {
+        let fixture = Fixture::with(&[]);
+        let mut ws = with_a_pair_apart(&fixture);
+        let other = fixture.dir.path().join("another-folder");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("later.png"), b"a later photo").unwrap();
+        let summary = import(&mut ws, &other, mode).unwrap();
+        assert_eq!((summary.imported_count(), summary.not_joined.len()), (1, 0));
+        assert_eq!(shown(&ws), (2, vec![2]));
+    }
+}
+
+#[test]
+fn a_pair_that_a_person_took_apart_or_threw_away_is_left() {
+    let empty = Vec::<ApartGroup>::new();
+    // Taken apart after it was whole, and only one half of it taken out.
+    for taken in [1, 2] {
+        let fixture = Fixture::with(&[]);
+        let mut ws = with_a_pair_apart(&fixture);
+        let group = ws.groups_apart().remove(0);
+        ws.join_group(&group).unwrap();
+        for file in group.members().iter().rev().take(taken) {
+            ws.set_stack_membership(&file.asset_id, None).unwrap();
+        }
+        assert_eq!(ws.groups_apart(), empty);
+        let before = said(&ws);
+        relocate(&mut ws, &fixture.source());
+        assert_eq!(said(&ws), before);
+        // Not even when it is asked for outright.
+        ws.join_group(&group).unwrap();
+        assert_eq!(said(&ws), before);
+    }
+    let fixture = Fixture::with(&[]);
+    let mut ws = with_a_pair_apart(&fixture);
+    let raw = ws.groups_apart()[0].members()[1].asset_id;
+    ws.soft_delete(&raw, 30).unwrap();
+    assert_eq!(ws.groups_apart(), empty);
+    let before = said(&ws);
+    relocate(&mut ws, &fixture.source());
+    assert_eq!(said(&ws), before);
+}
+
+/// Two files of one name that no import took as a pair are not made one afterwards.
+#[test]
+fn files_that_came_in_one_by_one_are_not_paired() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    relocate(&mut ws, &fixture.source());
+    fs::write(fixture.source().join("pair.arw"), b"the raw").unwrap();
+    relocate(&mut ws, &fixture.source());
+    relocate(&mut ws, &fixture.source());
+    assert_eq!(ws.groups_apart(), []);
+    assert_eq!(shown(&ws), (2, vec![]));
 }
 
 /// The open that puts a file back is killed at every step of that, with a rename that refuses to
@@ -1108,6 +1473,64 @@ fn a_file_that_stayed_joins_its_group_later() {
     assert_eq!(shown(&ws), (1, vec![2]));
 }
 
+/// A second file that comes late is imported and shows, when the sealed metadata of the first, which
+/// has to be written to stack them, went missing under the open library. Nothing is written in its
+/// place, and the first shows too.
+#[test]
+fn a_late_file_shows_when_the_first_cannot_be_written() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    let first = ws.asset_ids()[0];
+    let original = ws.original_path(&first).unwrap();
+    let blob = original.with_file_name(format!("{}.metadata.bin", first.simple()));
+    let sound = fs::read(&blob).unwrap();
+    fs::remove_file(&blob).unwrap();
+
+    fs::write(fixture.source().join("pair.arw"), b"the raw").unwrap();
+    let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert!(!blob.exists(), "nothing is written in its place");
+    let first = ws.asset(&first).unwrap();
+    assert_eq!(first.chain.records().len(), 1, "the refused record is gone");
+    assert_eq!(shown(&ws).0, 2, "neither is hidden");
+
+    fs::write(&blob, sound).unwrap();
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert_eq!(ws.check(true).findings, []);
+    assert_eq!(shown(&ws).0, 2);
+}
+
+/// The JPEG stands for a HEIC and a RAW that are relocated with it, and takes the place of the HEIC
+/// when an earlier run relocated that one alone.
+#[test]
+fn a_relocated_jpeg_stands_for_a_heic_and_a_raw() {
+    let files = [("a.heic", b"the heic".to_vec()), ("a.arw", b"raw".to_vec())];
+    let jpeg = ("a.jpg", b"the jpeg".to_vec());
+
+    let fixture = Fixture::with(&files);
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    let mut ws = library(&fixture.library());
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 3);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+
+    let fixture = Fixture::with(&files);
+    let raw = fixture.source().join("a.arw");
+    let other = fixture.dir.path().join("other-name");
+    fs::hard_link(&raw, &other).unwrap();
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_left(&summary, &raw, LeftInPlace::HardLinked);
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+    fs::remove_file(other).unwrap();
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 2);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+    assert_eq!(shown(&ws), (1, vec![3]));
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
+}
+
 #[test]
 fn a_read_only_file_goes_and_one_in_a_read_only_folder_stays() {
     let fixture = Fixture::with(&[
@@ -1585,7 +2008,8 @@ fn the_room_asked_for_is_that_of_the_records() {
     ];
     let fixture = Fixture::with(&files);
     let mut ws = library(&fixture.library());
-    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE;
+    let previews = 3 * 400_000 / 8;
+    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE + previews;
     room::say(&fixture.library(), needed - 1);
     let error = import(&mut ws, &fixture.source(), ImportMode::Relocate).unwrap_err();
     let space = *error.downcast::<NotEnoughSpace>().unwrap();
@@ -1614,4 +2038,28 @@ fn the_room_asked_for_is_that_of_the_records() {
     room::say(&fixture.library(), needed);
     assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), left);
     assert_clean(&ws, &files);
+}
+
+/// A RAW that is relocated beside a JPEG the library has, and cannot be stacked with it, is named. It
+/// is no longer in the source, and the next run stacks the two all the same.
+#[test]
+fn a_relocated_file_that_cannot_be_stacked_is_named_and_stacked_by_the_next_run() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+    let raw = fixture.source().join("pair.arw");
+    fs::write(&raw, b"the raw").unwrap();
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert!(!raw.exists(), "it is in the library");
+    assert!(summary.not_joined.iter().any(|file| file.path == raw));
+    assert_eq!(shown(&ws).0, 2, "neither is hidden");
+
+    broken.mend();
+    drop(ws);
+    let mut ws = reopen(&fixture.library());
+    assert_eq!(ws.check(true).findings, []);
+    assert_eq!(relocate(&mut ws, &fixture.source()).not_joined, []);
+    assert_eq!(shown(&ws), (1, vec![2]));
 }

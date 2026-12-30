@@ -101,6 +101,36 @@ run began.
 | `capsule library previews`, on all cores | 1.0 s  | 1.0 to 1.1 s       | 5.9 s          | 4.8 GB                 |
 | The last two together                    | 3.8 s  | 3.6 to 4.2 s       |                |                        |
 
+Those builds made AVIF and JXL. Each tier is now one JPEG (:adr[0059]). The same import with it, against a trial build
+that made the preview during the import as well, as an import now does. Twelve copies each of three photographs, of 21 to 30 megapixels, three
+rounds with the two taking turns, the command line's release build on the same machine at a load of 12 to 26.
+
+| For all 36 photos                   | Median | Fastest to slowest | Processor time | Peak memory of the run |
+| ----------------------------------- | ------ | ------------------ | -------------- | ---------------------- |
+| Import with the thumbnail           | 5.2 s  | 5.0 to 8.0 s       | 19.8 s         | 1.9 to 2.3 GB          |
+| `capsule library previews` after it | 14.3 s | 14.2 to 17.2 s     | 23.4 s         | 2.1 to 2.6 GB          |
+| Import with both tiers              | 6.4 s  | 5.9 to 6.6 s       | 33.3 s         | 2.7 to 2.9 GB          |
+
+One tier of a noisy JPEG of 24 megapixels as such a JPEG, already decoded, reduced and encoded on one core, twenty rounds
+under a load of about 30: a median of 36 ms for the thumbnail and 307 ms for the preview. Converting a photo in a wider
+colour space (:rule[design/thumbnails#F6]) adds 0.2 ms to the thumbnail and 20 ms to the preview.
+
+RAW photos, 24 copies of one file at a time, on 24 cores at a load of 13 to 20, the same machine. The first two are files
+of a Sony RX100 III and a Fujifilm X-T3. No camera file of more than 26 megapixels was at hand, so the last two are
+uncompressed DNG files with a made-up mosaic, which spare the decoder the unpacking and have small previews. One run
+with thumbnails only, and two with both tiers.
+
+| 24 RAW photos of                     | Thumbnails only | Processor time | Both tiers     | Processor time | Peak memory, both tiers |
+| ------------------------------------ | --------------- | -------------- | -------------- | -------------- | ----------------------- |
+| 20 megapixels, Sony ARW              | 10.7 s          | 23.7 s         | 5.4 to 5.7 s   | 30.9 to 32.4 s | 3.3 GB                  |
+| 26 megapixels, X-Trans, Fujifilm RAF | 9.6 s           | 73.3 s         | 10.5 to 11.6 s | 84.4 to 90.1 s | 3.3 GB                  |
+| 24 megapixels, synthetic DNG         | 9.0 s           | 43.8 s         | 8.7 to 8.9 s   | 49.5 to 50.2 s | 3.5 to 4.0 GB           |
+| 45 megapixels, synthetic DNG         | 19.7 s          | 83.0 s         | 20.1 to 22.3 s | 91.2 to 92.6 s | 5.7 to 6.1 GB           |
+
+The 10.7 s was one slow run, not a cost of thumbnails. The preview adds 0.3 to 0.7 s of one core to a RAW photo, and
+nothing measurable to the peak. At 45 megapixels the peak is above the allowance of 4 GiB
+(:rule[design/import/pipeline#E8]), with the preview and without it (6.4 GB). One such photo alone took 0.7 GB.
+
 Those imports made placeholders with Chromahash 0.7, which took about 4 s of one core for each photo and 80 bytes of
 memory for each pixel. Chromahash 0.8 averages the photo down first. One frame at a time, already decoded, three runs
 each, on the same machine while other builds kept it busy:
@@ -170,9 +200,52 @@ with the files in memory already.
 | 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
 
 Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
-once and at a higher load. An open runs on one core, and its peak memory did not change: 1.6 GiB at 49,996. From the last
-two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
-spinning disk or over a network it takes longer, and that is not measured.
+once and at a higher load. An open runs on one core. These times hold
+only while the files are in memory. A library of 249,993 photos opened in 175, 277 and 384 s, with 69 to 99 s of processor
+time, so most of it was waiting, probably for the disk. A spinning disk or a network may take longer, and that is not
+measured.
+
+### Opening a library from a slow disk
+
+An open that keeps a copy of the records (:rule[design/filesystem/client#L23]), against the build before it, which read
+the files of each photo at every open. 49,996 generated photos, most with one record in their chain, opened with
+`capsule album default` in release builds. The machine is virtual, with 4 processors and 3 GB of memory, and ZFS on one
+disk that is held to 150 requests a second, reads and writes together.
+
+| Open                                    | Time           | Reads               | Runs |
+| --------------------------------------- | -------------- | ------------------- | ---- |
+| Before, nothing in memory               | 1,257 s        | 166,028             | 1    |
+| Before, again at once                   | 422 s          | 60,369              | 1    |
+| Now, no copy yet, nothing in memory     | 872 and 889 s  | 120,245 and 120,531 | 2    |
+| Now, with the copy, nothing in memory   | 54.1 to 55.1 s | 7,371 to 7,518      | 3    |
+| Now, with the copy, the files in memory | 5.9 to 9.2 s   | 0                   | 14   |
+
+For the opens with nothing in memory the pool was exported and imported again. The limit counts requests and knows no
+seeks, so it stands in for a hard disk and is not one. A real one was not measured. Other work ran on the host. Its
+load was about 90 on 24 threads for twelve of the last fourteen runs, which took 7.4 s and more, and was not recorded for
+the others. The runs of now are of two builds, before and after other changes were merged, which took as long as each other. The copy takes 11.9 kB for each photo, 597 MB here, and more where photos were edited. The peak
+of the memory was the same within 4 MiB before and now, with the copy and without, in one or two runs of each on a disk
+without the limit.
+
+### Memory of an open library
+
+An open library holds the records of all its photos. The first build kept the spare room that reading a list or a text
+leaves in it. The second keeps what is needed, and the third also leaves the sealed metadata in its files
+([](/design/filesystem/client/#desktop-library-layout)). The libraries and the machine are those above, at a load of 6 to 43, with three
+opens of each or more, taking turns. The passphrase takes 256 MiB for a moment, which hides most of what 9,985 photos
+take.
+
+| Peak memory            | With spare room | Without   | Sealed metadata left in its files |
+| ---------------------- | --------------- | --------- | --------------------------------- |
+| Open 9,985 photos      | 352 MiB         | 276 MiB   | 276 MiB                           |
+| Open 49,996 photos     | 1,619 MiB       | 1,166 MiB | 976 MiB                           |
+| For each of the 49,996 | 34 kB           | 24 kB     | 20 kB                             |
+
+An open took no more processor time with either. At the last row, an open of 300,000 photos would take 5.7 GiB, where it
+was 9.5 GiB. That is an estimate and not a run.
+
+An import of 12,000 generated files held 22.2 kB more for each photo between the 4,000th and the 10,000th with the first
+build, 18.6 kB with the second and 14.6 kB with the third. The second and the third, importing 2,000 files at the same time as each other, took the same time in three rounds.
 
 ### The start of an import
 
@@ -235,8 +308,8 @@ An import of 2,000 generated files of 4 KB flushed 18,049 times when it moved th
 times when it copied them, which is 6. That is 2.7 million flushes for 300,000 files that are moved. If a spinning disk
 takes 8 to 15 ms for each, they alone take 6 to 11 hours, which is an estimate and not a run.
 
-How the memory of an import grows with its files is not measured. At 3,000 files or fewer the 0.27 GiB in the table is
-the same for every command that opens the library, so it hides what the files take.
+At 3,000 files or fewer the 0.27 GiB in the table is the same for every command that opens the library, so it hides what
+the files take. That is under [](#memory-of-an-open-library).
 
 **The numbers for 300,000 files are not taken yet**, and those above do not stand for them: an open and its memory grow
 with the library.
@@ -245,13 +318,14 @@ with the library.
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
-`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
+`capsule-core/src/media/tests.rs::measures_a_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
 open and a check list a folder, and
 `capsule-library/src/import/sources/tests.rs::files_of_one_size_are_not_compared_with_each_other` how many files an import
-looks at to find its order.
+looks at to find its order. `capsule-library/src/lifecycle/held_assets/tests.rs::a_photo_takes_little_memory` bounds the
+memory that each photo adds to an import and to an open library.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it

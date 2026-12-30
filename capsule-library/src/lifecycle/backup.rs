@@ -36,7 +36,9 @@ use super::admission::judge_under;
 use super::album::{read_doc_file, stack_doc_path};
 use super::import::{OriginalOwner, OriginalToWrite, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
-use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
+use super::{
+    AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, Workspace, now_rfc3339,
+};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
 use crate::library::media_name::Record;
@@ -415,7 +417,7 @@ impl Workspace {
                 asset_id: asset.asset_id,
                 // Export the exact sealed blob the manifest committed to (re-sealing would draw
                 // a fresh nonce and break the `metadata_blob_hash` content address).
-                metadata_blob: asset.metadata_blob.clone(),
+                metadata_blob: self.sealed_metadata_of(asset)?.into_owned(),
                 create_metadata_blob,
                 // The original as a source, not its bytes: the export streams it into the
                 // artifact one STREAM chunk at a time, as a push does, so exporting never holds
@@ -453,7 +455,7 @@ impl Workspace {
         let Some(bound) = bound else {
             return Ok(Vec::new());
         };
-        if blob_ciphertext_hash(&asset.metadata_blob) == bound {
+        if asset.metadata_blob.hash() == Some(bound) {
             return Ok(Vec::new());
         }
         match self.create_metadata_blob(asset, Some(bound)) {
@@ -761,7 +763,7 @@ impl Workspace {
         {
             return Ok(Judged::refused(&error));
         }
-        let metadata = match Self::sealed_metadata(&restored, &self.directory, |epoch| {
+        let metadata = match Self::restored_sidecar(&restored, &self.directory, |epoch| {
             keys.amk(&restored.album_id, epoch)
         }) {
             Ok(sidecar) => Ok(Box::new(sidecar)),
@@ -1010,6 +1012,8 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::Cbor("restored provenance is empty".into()))?
             .manifest;
         let held = self.assets.get(&restored.asset_id);
+        // It is replaced, so it has to be the one this library knows.
+        let held_metadata = held.map(|held| self.sealed_metadata_of(held)).transpose()?;
         let mut chain = ProvenanceChain::new();
         for rec in &restored.provenance {
             chain
@@ -1048,7 +1052,7 @@ impl Workspace {
             chain,
             sidecar,
             // The artifact preserves the exact sealed blob the manifest committed to.
-            metadata_blob: restored.metadata_blob.clone(),
+            metadata_blob: SealedMetadata::new(restored.metadata_blob.clone()),
             stack,
         };
         // An original that lost its records can be here under the name it was imported with.
@@ -1077,7 +1081,7 @@ impl Workspace {
         self.restore_create_metadata_blob(
             &asset,
             &restored.create_metadata_blob,
-            held.map(|h| h.metadata_blob.as_slice()),
+            held_metadata.as_deref(),
         )?;
         // The original of the version held until now, when this one replaces it.
         let superseded = match held.filter(|_| original.is_some()) {
@@ -1108,7 +1112,7 @@ impl Workspace {
         if issued.is_some_and(|issued| issued >= self.counter.peek()) {
             self.counter.reseed_from_max(issued);
         }
-        self.assets.insert(restored.asset_id, asset);
+        self.assets.insert_written(asset);
         self.admit_if_late(&restored.asset_id)?;
         if let Some(superseded) = &superseded {
             self.settle_replaced(superseded, fetched)?;
@@ -1176,7 +1180,7 @@ impl Workspace {
             match (bound, held_current) {
                 (Some(bound), Some(current))
                     if !current.is_empty()
-                        && current != asset.metadata_blob.as_slice()
+                        && asset.metadata_blob.hash() != Some(bound)
                         && blob_ciphertext_hash(current) == bound =>
                 {
                     tracing::debug!(
@@ -1305,13 +1309,13 @@ impl Workspace {
             });
         }
         let album = self.album(&restored.album_id)?;
-        Self::sealed_metadata(restored, directory, |epoch| album.amks.get(&epoch).copied())
+        Self::restored_sidecar(restored, directory, |epoch| album.amks.get(&epoch).copied())
             .map_err(|fault| sealed_refusal(restored.asset_id, &fault.to_string()))
     }
 
     /// The signed sidecar `restored` carries sealed, when it stands and describes the original
     /// `restored` decrypted. `amk_of` gives the key of an epoch of its album.
-    fn sealed_metadata(
+    fn restored_sidecar(
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
         amk_of: impl Fn(u32) -> Option<[u8; 32]>,

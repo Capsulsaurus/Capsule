@@ -50,12 +50,15 @@ use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
+use crate::import::json_text::{as_utf8, from_object};
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
 use crate::import::steady::{is_unread, waits_on};
 use crate::import::walk::{Met, walk};
 
 mod layout;
+
+pub(super) use self::layout::{Marked, export_folder};
 
 /// Minimum shared-prefix length before the truncation fallback will pair a media file with a
 /// truncated JSON sidecar — long enough that unrelated files in the same folder never collide.
@@ -166,6 +169,44 @@ struct GeoData {
 struct AlbumMetadata {
     #[serde(default)]
     title: Option<String>,
+}
+
+/// All that an older export writes of an album. No other program is known to write the three together, so
+/// the file is told by them under any name: the exporter translates `metadata.json` (`Metadaten.json`).
+#[derive(Debug, Deserialize)]
+struct WholeManifest {
+    title: String,
+    #[serde(rename = "access")]
+    _access: String,
+    date: ManifestDate,
+}
+
+/// When an album was made.
+#[derive(Debug, Deserialize)]
+pub(super) struct ManifestDate {
+    timestamp: String,
+}
+
+impl ManifestDate {
+    /// Whether it is written as the exporter does, in seconds.
+    pub(super) fn is_exporters(&self) -> bool {
+        !self.timestamp.is_empty() && self.timestamp.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+/// The title of the album whose manifest holds `bytes`, whatever its name is. `None` for one that a newer
+/// export wrote with a title alone, which only its name tells.
+pub(super) fn title_of_whole_manifest(bytes: &[u8]) -> Option<String> {
+    let manifest: WholeManifest = from_object(bytes).ok()?;
+    manifest.date.is_exporters().then_some(manifest.title)
+}
+
+/// Whether the file at `path` can be an album's manifest under a translated name. The record of a photo has
+/// the photo's whole name in its own, with a dot.
+pub(super) fn can_be_translated_manifest(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    name.strip_suffix(".json")
+        .is_some_and(|stem| !stem.contains('.'))
 }
 
 impl TakeoutSidecar {
@@ -291,6 +332,89 @@ fn strip_supplemental(s: &str) -> &str {
         }
         _ => s,
     }
+}
+
+/// What the name of a JSON file says of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NameOf {
+    /// It is the record of a photo: `photo.jpg.supplemental-metadata.json`.
+    Record,
+    /// The same with its end cut short, down to `photo.jpg..json`. `x.y.su.json` can be anything else too.
+    CutShort,
+    /// Nothing for sure. The older `photo.jpg.json` is a name that others use as well.
+    Any,
+}
+
+pub(super) fn name_of_record(path: &Path) -> NameOf {
+    let name = file_name_lower(path);
+    let (body, _) = split_trailing_dup(name.strip_suffix(".json").unwrap_or(&name));
+    match body.strip_prefix(strip_supplemental(&body)) {
+        Some(".supplemental-metadata") => NameOf::Record,
+        None | Some("") => NameOf::Any,
+        Some(_) => NameOf::CutShort,
+    }
+}
+
+/// `name`, which is in lower case, without what looks like the ending of a photo's name.
+fn without_ending(name: &str) -> &str {
+    let is_ending =
+        |ext: &str| (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric());
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if is_ending(ext) => stem,
+        _ => name,
+    }
+}
+
+/// The name of the photo that the record at `path` speaks of, in lower case and without its ending and
+/// its number. `None` for a file that is no JSON.
+pub(super) fn record_stem(path: &Path) -> Option<String> {
+    let start = Target::parse(&file_name_lower(path))?.start;
+    Some(split_trailing_dup(without_ending(&start)).0)
+}
+
+/// What [`record_stem`] can be of a record of the photo at `path`: one of its [`whole_stems`], or the start of
+/// one that [`can_be_cut_to`].
+pub(super) fn stems(path: &Path) -> BTreeSet<String> {
+    let mut stems = whole_stems(path);
+    let starts: Vec<String> = stems
+        .iter()
+        .flat_map(|stem| stem.char_indices().map(|(at, _)| &stem[..at]))
+        .filter(|start| can_be_cut_to(start))
+        .map(str::to_owned)
+        .collect();
+    stems.extend(starts);
+    stems
+}
+
+/// The name of the photo at `path` as [`record_stem`] gives it, and that of the photo it is an edit of.
+pub(super) fn whole_stems(path: &Path) -> BTreeSet<String> {
+    let name = file_name_lower(path);
+    let (stem, _) = split_trailing_dup(without_ending(&name));
+    let of_original = strip_edited_marker(&stem);
+    of_original.into_iter().chain([stem]).collect()
+}
+
+/// Whether the name of a record can be cut short to `start`. A shorter one could be of too many photos.
+pub(super) const fn can_be_cut_to(start: &str) -> bool {
+    start.len() >= TRUNCATION_MIN_PREFIX
+}
+
+/// Whether the file at `path` is one that Takeout writes for itself, beside photos and records.
+pub(super) fn is_own_file(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    is_takeout_artefact(&name) || (record_stem(path).is_some() && is_takeout_non_sidecar(&name))
+}
+
+/// Whether the file at `path` has the name of an album's manifest, numbered or not.
+pub(super) fn is_album_manifest(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    let stem = name.strip_suffix(".json");
+    stem.is_some_and(|stem| split_trailing_dup(stem).0 == "metadata")
+}
+
+/// Whether the file at `path` is an archive with the name Takeout gives a part of an export.
+pub(super) fn is_part_archive(path: &Path) -> bool {
+    is_zip(path) && PartName::parse(path).is_some()
 }
 
 /// Insert the counter `n` of a repeated name where a media file has it: `photo.jpg` and 1 give
@@ -750,7 +874,7 @@ impl ExportWalk {
         }
         let manifest = read
             .map_err(|e| e.to_string())
-            .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).map_err(|e| e.to_string()));
+            .and_then(|b| from_object::<AlbumMetadata>(&as_utf8(b)).map_err(|e| e.to_string()));
         let title = manifest
             .unwrap_or_else(|reason| {
                 // The album gets the name of its folder, which can be cut short.
@@ -765,15 +889,19 @@ impl ExportWalk {
                     .and_then(Path::file_name)
                     .map_or_default(|n| n.to_string_lossy().into_owned())
             });
+        self.add_album(path, folder, title);
+        Ok(())
+    }
+
+    fn add_album(&mut self, path: PathBuf, folder: usize, title: String) {
         if title.to_lowercase().starts_with("photos from ") {
-            return Ok(());
+            return;
         }
         self.albums.push(AlbumManifest {
             path,
             folder,
             title,
         });
-        Ok(())
     }
 
     fn absorb_sidecar(
@@ -791,9 +919,18 @@ impl ExportWalk {
         let read = archive::read_bounded(&path, MAX_JSON_BYTES);
         let read = unless_gone(&self.roots, &path, read)?;
         let is_unread = read.as_ref().is_err_and(is_unread);
+        let read = read.map(as_utf8);
+        if can_be_translated_manifest(&path)
+            && let Ok(bytes) = &read
+            && let Some(title) = title_of_whole_manifest(bytes)
+        {
+            tracing::debug!(path = %path.display(), title, "takeout import: an album's manifest under a translated name");
+            self.add_album(path, folder, title);
+            return Ok(());
+        }
         let (sidecar, unreadable) = match read
             .map_err(|e| e.to_string())
-            .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
+            .and_then(|b| from_object::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
         {
             Ok(sidecar) => (sidecar, None),
             Err(reason) => (TakeoutSidecar::default(), Some(reason)),

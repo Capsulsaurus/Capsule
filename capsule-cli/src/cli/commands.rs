@@ -120,16 +120,21 @@ pub(crate) enum Commands {
         /// membership) is folded into the imported assets.
         #[arg(long, value_name = "PROVIDER")]
         provider: Option<ImportProviderArg>,
+        /// Read another service's export as ordinary files. Without this or `--provider`, an import
+        /// that finds the records of a Google Takeout export stops before its first file, because the
+        /// photos would lose the dates, places, captions and albums that only the records have
+        #[arg(long, conflicts_with = "provider")]
+        as_files: bool,
         /// Leave out what matches this pattern, and name each file left out. Repeatable. A pattern
         /// without a `/`, such as `*.mov`, matches the name of a file or folder at any depth; one
         /// with a `/` matches the path below the source, or an absolute path. A folder is left out
-        /// with all it holds. `**` crosses folders, and the case of letters makes no difference.
-        /// Quote it, so that the shell does not fill it in
+        /// with all it holds. `**` crosses folders. The case of letters makes no difference, except
+        /// in an absolute path, which means that one folder or file. Quote it, so that the shell does not fill it in
         #[arg(long, value_name = "GLOB")]
         exclude: Vec<String>,
         /// Show what the import would do and import nothing: what would be imported, by extension
         /// and by folder, and which files are duplicates, are left out, cannot be read, have no
-        /// date, or get no preview yet
+        /// date, or can get no preview
         #[arg(long, conflicts_with_all = ["push", "staged", "stream", "stage_log"])]
         dry_run: bool,
         /// Path to the Capsule library
@@ -176,6 +181,10 @@ pub(crate) enum Commands {
         /// stayed the same is reported as a duplicate and not imported
         #[arg(long, conflicts_with = "force")]
         skip_unchanged: bool,
+        /// Make no previews, only thumbnails. The import needs less time and room, and
+        /// `capsule library previews` makes the previews later, for which it reads every photo again
+        #[arg(long, conflicts_with = "stream")]
+        no_previews: bool,
         /// Read the library passphrase from stdin instead of prompting, so imports
         /// work in scripts and CI where there is no terminal.
         #[arg(long)]

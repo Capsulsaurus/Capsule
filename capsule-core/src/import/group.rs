@@ -15,7 +15,9 @@ pub const RAW_EXTS: &[&str] = &[
     "erf", "mef", "mos", "mrw", "ptx", "rwl", "x3f",
 ];
 
-pub const PRIMARY_EXTS: &[&str] = &["jpg", "jpeg", "heic", "heif", "avif", "png", "tiff", "tif"];
+/// The stills that stand for a RAW beside them, the one to be shown first. A HEIC is last, because no
+/// build of Capsule decodes one.
+pub const PRIMARY_EXTS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "avif", "heic", "heif"];
 
 pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "mts", "m2ts"];
 
@@ -40,6 +42,36 @@ pub(crate) fn is_primary(ext: &str) -> bool {
 }
 pub fn is_video(ext: &str) -> bool {
     VIDEO_EXTS.contains(&ext.to_lowercase().as_str())
+}
+
+/// Where the file called `path` comes among the files of one photograph, of which the first stands
+/// for the others. Only the name counts, so the answer is the same in every run.
+#[must_use]
+pub fn stands_at(path: &Path) -> usize {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let ext = ext.to_lowercase();
+    let place = PRIMARY_EXTS.iter().position(|known| *known == ext);
+    place.unwrap_or(PRIMARY_EXTS.len())
+}
+
+/// Leave one [`MemberRole::Primary`] among `members`, the first by [`stands_at`] and then by path, and
+/// put it before the others.
+pub fn keep_one_primary(members: &mut [(PathBuf, MemberRole)]) {
+    let best = members
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, role))| *role == MemberRole::Primary)
+        .min_by_key(|(_, (path, _))| (stands_at(path), path))
+        .map(|(at, _)| at);
+    let Some(best) = best else {
+        return;
+    };
+    for (at, (_, role)) in members.iter_mut().enumerate() {
+        if at != best && *role == MemberRole::Primary {
+            *role = MemberRole::Alternate;
+        }
+    }
+    members[..=best].rotate_right(1);
 }
 
 /// Whether the name of `path` is one a sidecar can have: it has an extension, and that is not one
@@ -211,12 +243,12 @@ fn group_media(files: &[PathBuf]) -> Vec<ImportCandidate> {
     let mut candidates = Vec::new();
 
     for ((_, stem), paths_exts) in by_stem {
-        let raws: Vec<PathBuf> = paths_exts
+        let mut raws: Vec<PathBuf> = paths_exts
             .iter()
             .filter(|(_, e)| is_raw(e))
             .map(|(p, _)| p.clone())
             .collect();
-        let primaries: Vec<PathBuf> = paths_exts
+        let mut primaries: Vec<PathBuf> = paths_exts
             .iter()
             .filter(|(_, e)| is_primary(e))
             .map(|(p, _)| p.clone())
@@ -233,7 +265,9 @@ fn group_media(files: &[PathBuf]) -> Vec<ImportCandidate> {
             .collect();
 
         if !raws.is_empty() && !primaries.is_empty() {
-            // RAW+primary pair → RawJpeg stack
+            // RAW+primary pair → RawJpeg stack, which one still stands for.
+            primaries.sort();
+            raws.sort();
             let mut members: Vec<(PathBuf, MemberRole)> = Vec::new();
             for p in &primaries {
                 members.push((p.clone(), MemberRole::Primary));
@@ -241,6 +275,7 @@ fn group_media(files: &[PathBuf]) -> Vec<ImportCandidate> {
             for p in &raws {
                 members.push((p.clone(), MemberRole::Raw));
             }
+            keep_one_primary(&mut members);
             let source_paths: Vec<PathBuf> = members.iter().map(|(p, _)| p.clone()).collect();
             candidates.push(ImportCandidate {
                 source_paths,

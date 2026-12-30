@@ -19,6 +19,7 @@ status: 8
   "imported": 0,
   "left_in_place": 0,
   "links_not_followed": 0,
+  "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,
   "outcomes": [
@@ -32,10 +33,12 @@ status: 8
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/not-there",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "failed"
     }
   ],
+  "pictures_not_written": 0,
   "planned": 0,
   "planned_bytes": 0,
   "previews_to_make": 0,

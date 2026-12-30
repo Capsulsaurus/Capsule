@@ -6,9 +6,10 @@ use std::time::Duration;
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
 use capsule_app::session::{ImportFailure, ImportRefused};
+use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
-use capsule_core::sidecar::CullFlag;
+use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 use capsule_library::export::RefusalReason;
 use capsule_library::export::edit::{EditError, Kind as Returned, UnmatchedReason};
@@ -401,6 +402,7 @@ impl Strings {
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
+            ("by_file", report.dated_by_filesystem),
             ("undated", report.undated),
             ("no_preview", report.derivatives_deferred),
         ]));
@@ -429,9 +431,12 @@ impl Strings {
             ("not_reached", summary.not_reached),
             ("duplicates", summary.duplicate_count()),
             ("failed", summary.error_count()),
+            ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),
             ("unpaired", summary.sidecar_without_pair_count()),
+            ("by_file", summary.dated_by(CaptureSource::Filesystem)),
+            ("import_time", summary.dated_by(CaptureSource::ImportClock)),
             ("no_preview", summary.deferred_derivative_count()),
             ("damaged", summary.decode_failed_count()),
         ]));
@@ -440,11 +445,34 @@ impl Strings {
 
     /// Why nothing was imported, and what to do about it.
     #[must_use]
-    pub fn import_failure(&self, failure: &ImportFailure, size: Size) -> String {
+    pub fn import_failure(&self, failure: &ImportFailure, library: &Path, size: Size) -> String {
         match failure {
             ImportFailure::SourceGone(gone) => self.source_gone(gone).join("\n"),
             ImportFailure::LibraryGone(gone) => self.gone(&gone.0),
             ImportFailure::NoSpace(space) => self.no_space(*space, size),
+            ImportFailure::Export(found) => {
+                let listed = |(mut paths, more): (Vec<String>, usize)| {
+                    if more > 0 {
+                        paths.push(format!("+ {more}"));
+                    }
+                    paths.join("\n")
+                };
+                let mut said = Vec::new();
+                if !found.loose.is_empty() {
+                    let files = listed(found.loose_lines());
+                    let files = [("files", Value::Str(&files))];
+                    said.push(self.with("app.import_folders.failed.export_loose", &files));
+                }
+                if let Some(command) = foreign_export::command(found, library) {
+                    let folders = listed(found.export_lines());
+                    let both = [
+                        ("folders", Value::Str(&folders)),
+                        ("command", Value::Str(&command)),
+                    ];
+                    said.push(self.with("app.import_folders.failed.export", &both));
+                }
+                said.join("\n\n")
+            }
             ImportFailure::Folder(error) => {
                 let detail = error.to_string();
                 let detail = [("detail", Value::Str(&detail))];

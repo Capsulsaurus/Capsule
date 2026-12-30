@@ -269,6 +269,18 @@ pub fn resolve_among(
 /// chose. `None` for an id the workspace does not manage.
 #[must_use]
 pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> Option<AssetView> {
+    let mut view = collect_alone(ws, asset_id, place)?;
+    view.attached_files = ws.attached_files(asset_id);
+    Some(view)
+}
+
+/// [`collect`] without the attached files. Finding those goes through the whole library, which a
+/// caller that does this for every photo cannot afford.
+pub(crate) fn collect_alone(
+    ws: &Workspace,
+    asset_id: &Uuid,
+    place: Option<PlaceReport>,
+) -> Option<AssetView> {
     let asset: &AssetState = ws.asset(asset_id)?;
     let info = ws.asset_info(asset_id, place.as_ref().map(|place| place.label.clone()))?;
     let sidecar = &asset.sidecar;
@@ -322,7 +334,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> O
             .and_then(Option::as_ref)
             .map(|m| (m.stack_id, m.role)),
         attached_to: ws.photo_of(asset_id),
-        attached_files: ws.attached_files(asset_id),
+        attached_files: Vec::new(),
         lqip: sidecar.lqip.is_some(),
         info,
     })

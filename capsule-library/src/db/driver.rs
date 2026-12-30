@@ -404,6 +404,17 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// Remove a stack and the rows of its members.
+    pub(crate) fn delete_stack(&self, stack_id: &str) -> Result<(), rusqlite::Error> {
+        for delete in [
+            "DELETE FROM stack_members WHERE stack_id = ?1",
+            "DELETE FROM asset_stacks WHERE id = ?1",
+        ] {
+            self.conn.execute(delete, [stack_id])?;
+        }
+        Ok(())
+    }
+
     /// Write a member of a stack. One that left the stack by its register still has its row, which
     /// is written over when it comes back.
     pub fn insert_stack_member(&self, row: &StackMemberRow) -> Result<(), rusqlite::Error> {
@@ -425,14 +436,22 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// Let `primary_uuid` stand for the stack, and no other member.
     pub fn update_stack_primary(
         &self,
         stack_id: &str,
         primary_uuid: &str,
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
-            "UPDATE asset_stacks SET primary_asset_id = ?1, modified_at = ?2 WHERE id = ?3",
+            "UPDATE asset_stacks SET primary_asset_id = ?1, cover_asset_id = ?1, modified_at = ?2
+             WHERE id = ?3",
             params![primary_uuid, now_secs(), stack_id],
+        )?;
+        self.conn.execute(
+            "UPDATE stack_members
+             SET member_role = CASE asset_id WHEN ?1 THEN 'primary' ELSE 'alternate' END
+             WHERE stack_id = ?2 AND (asset_id = ?1 OR member_role = 'primary')",
+            params![primary_uuid, stack_id],
         )?;
         Ok(())
     }

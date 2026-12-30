@@ -9,7 +9,7 @@
 //!
 //! [Organization — Deletion State Machine]: https://docs/design/organization/#deletion-state-machine
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -26,10 +26,11 @@ use super::super::open::read_chain;
 use super::super::original_names::OriginalNames;
 use super::super::placement::is_month_folder;
 use super::super::provenance::Deletion;
+use super::super::record_files::Records;
 use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted,
 };
-use crate::library::media_name::{Record, original_name};
+use crate::library::media_name::{Record, asset_named, original_name};
 use crate::library::paths::{
     ThumbnailSize, meta_cache_path, recorded_path_within, thumbnail_path, transcode_h264_path,
     transcode_live_path,
@@ -196,16 +197,16 @@ fn names_of(_meta: &fs::Metadata) -> Option<((u64, u64), u64)> {
     None
 }
 
-/// The derivative files in the shard directory `dir` whose name, up to its first dot, is `wanted`.
+/// The files in `dir`, a folder of pictures, whose name up to its first dot is `wanted`: those of any
+/// tier and format, a later version's too.
 fn derivative_files(dir: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>> {
-    let derivatives = dir.join("derivatives");
-    let entries = match fs::read_dir(&derivatives) {
+    let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => {
             return Err(LifecycleError::Io(format!(
                 "purge: listing {}: {error}",
-                derivatives.display()
+                dir.display()
             )));
         }
     };
@@ -281,6 +282,22 @@ pub fn fetch_staging_name(asset_id: &Uuid, ciphertext_hash: &str) -> String {
 fn purge_marker(root: &Path, asset_id: &Uuid) -> PathBuf {
     let dir = root.join(".library").join(PURGING_DIR);
     dir.join(asset_id.simple().to_string())
+}
+
+/// The assets with such a marker in the library at `root`, or `None` when that cannot be told.
+pub(in crate::lifecycle) fn purges_begun(root: &Path) -> Option<HashSet<Uuid>> {
+    let marked = match fs::read_dir(root.join(".library").join(PURGING_DIR)) {
+        Ok(marked) => marked,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(HashSet::new()),
+        Err(error) => {
+            tracing::warn!(%error, "purge: the markers could not be listed; each asset is asked for");
+            return None;
+        }
+    };
+    marked
+        .map(|entry| Some(asset_named(&entry.ok()?.path())))
+        .collect::<Option<Vec<_>>>()
+        .map(|named| named.into_iter().flatten().collect())
 }
 
 /// Remove a marker whose purge is finished or void. A failure leaves it for the next open,
@@ -458,9 +475,13 @@ impl Workspace {
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::NotInTrash`] for one
     /// that is not in the trash, and [`LifecycleError::RetentionElapsed`] at or after its signed
-    /// `retention_until`. A refusal signs nothing.
+    /// `retention_until`. A refusal signs nothing. A photo that is back already and
+    /// [left files behind](Self::left_behind) is not refused: it brings those.
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, now = %now))]
     pub fn restore_at(&mut self, asset_id: &Uuid, now: Timestamp) -> Result<()> {
+        if !self.is_trashed(asset_id) && self.bring_left_behind(asset_id)? {
+            return Ok(());
+        }
         let entry = self.require_trashed(asset_id)?;
         if !entry.is_restorable_at(now) {
             let until = entry.retention_until.unwrap_or_default().to_string();
@@ -592,18 +613,19 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         self.ensure_in_place(asset_id)?;
         let dir = self.dir_of(asset);
-        if !shards.contains_key(&dir) {
+        let pictures = self.pictures_dir(&dir);
+        if !shards.contains_key(&pictures) {
             let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
-            for (stem, path) in derivative_files(&dir, |_| true)? {
+            for (stem, path) in derivative_files(&pictures, |_| true)? {
                 by_asset.entry(stem).or_default().push(path);
             }
-            shards.insert(dir.clone(), by_asset);
+            shards.insert(pictures.clone(), by_asset);
         }
         let mut files = superseded;
         files.extend(self.original_files(&dir, asset_id, Some(&asset.ext))?);
         files.extend(
             shards
-                .get_mut(&dir)
+                .get_mut(&pictures)
                 .and_then(|shard| shard.remove(&asset_id.simple().to_string()))
                 .unwrap_or_default(),
         );
@@ -633,13 +655,30 @@ impl Workspace {
     /// The trash entries whose signed retention window has closed at `now`: the retention
     /// sweep's input. Judged by `retention_until` alone, never by how long ago the delete was.
     ///
+    /// A file that its photo [left behind](Self::left_behind) is not among them while the photo lives.
     /// An asset a newer version of Capsule wrote is never among them. The delete read here may not
     /// be the last word on it, and a purge that waits for the app to be updated loses nothing.
     pub fn expired_trash(&self, now: Timestamp) -> Vec<TrashEntry> {
-        self.trash()
+        let expired = self
+            .trash()
             .into_iter()
             .filter(|entry| entry.is_expired_at(now) && !self.newer.contains(&entry.asset_id))
-            .collect()
+            .collect::<Vec<_>>();
+        self.but_the_missed(expired)
+    }
+
+    /// `expired` without what a living photo still misses.
+    fn but_the_missed(&self, mut expired: Vec<TrashEntry>) -> Vec<TrashEntry> {
+        let ids: Vec<Uuid> = expired.iter().map(|entry| entry.asset_id).collect();
+        let missed = self.still_missed(&ids);
+        if !missed.is_empty() {
+            tracing::warn!(
+                ?missed,
+                "trash: files that photos left behind are kept past their time"
+            );
+            expired.retain(|entry| !missed.contains(&entry.asset_id));
+        }
+        expired
     }
 
     /// The retention sweep's input after a sync: the entries past the deadline the server gave
@@ -684,6 +723,7 @@ impl Workspace {
                 indexed
             })
             .collect();
+        let expired = self.but_the_missed(expired);
         tracing::debug!(%now, expired = expired.len(), held, "trash: retention sweep judged after a drain");
         expired
     }
@@ -803,19 +843,22 @@ impl Workspace {
     /// asset this workspace has not restored. `ext` is the original's, when one is left.
     fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<usize> {
         let mut removed = 0;
+        // Before anything goes: a purge that cannot see the pictures would leave them behind.
+        let simple = asset_id.simple().to_string();
+        let pictures = derivative_files(&self.pictures_dir(dir), |stem| stem == simple)?;
         for path in self.original_files(dir, asset_id, ext)? {
             remove_if_present(&path, &mut removed)?;
         }
         #[cfg(test)]
         super::super::import::inject_write_fault(super::super::import::WriteFault::PurgeSidecar)?;
 
-        let simple = asset_id.simple().to_string();
-        for (_, path) in derivative_files(dir, |stem| stem == simple)? {
+        for (_, path) in pictures {
             remove_if_present(&path, &mut removed)?;
         }
         for path in self.record_files(dir, asset_id)? {
             remove_if_present(&path, &mut removed)?;
         }
+        self.record_copy().forget(asset_id);
         Ok(removed)
     }
 
@@ -836,10 +879,11 @@ impl Workspace {
         Ok(files)
     }
 
-    /// Where the rest of `asset_id` but its derivatives may be, in the order a purge removes it:
-    /// the cache entries, then the sidecar and the metadata blobs in the shard directory `dir`.
+    /// Where the rest of `asset_id` but its pictures may be, in the order a purge removes it:
+    /// the cache entries, the record of its derivatives, then the sidecar and the metadata blobs in the shard directory `dir`.
     fn record_files(&self, dir: &Path, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
         let mut files = self.cache_paths(asset_id)?;
+        files.push(Record::DerivativeManifests.path_in(dir, asset_id));
         files.push(Record::Sidecar.path_in(dir, asset_id));
         files.push(Record::SealedMetadata.path_in(dir, asset_id));
         files.push(Record::CreateMetadata.path_in(&dir.join(CREATE_METADATA_DIR), asset_id));
@@ -905,13 +949,14 @@ impl Workspace {
         }
         // Whoever moved the files since may have left the original, or a second set, elsewhere.
         let names = OriginalNames::default();
-        let is_home = match self.restore_one_asset(provenance, asset_id, &names) {
-            Ok(asset) => {
-                self.home_of(dir, &asset, &names) == dir && !self.is_apart(dir, &asset, &names)
-            }
-            // The sidecar goes after the original, so what is left here is not much.
-            Err(_) => is_month_folder(&self.root, dir),
-        };
+        let is_home =
+            match self.restore_one_asset(dir, asset_id, &Records::read(dir, &asset_id), &names) {
+                Ok(asset) => {
+                    self.home_of(dir, &asset, &names) == dir && !self.is_apart(dir, &asset, &names)
+                }
+                // The sidecar goes after the original, so what is left here is not much.
+                Err(_) => is_month_folder(&self.root, dir),
+            };
         if !is_home {
             tracing::warn!(dir = %dir.display(), "purge: the files of an asset whose purge was begun are in another folder; it waits until they are back");
             return Ok(None);

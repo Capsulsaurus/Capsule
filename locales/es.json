@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "Con la fecha de su archivo, porque no indican cuándo se tomaron: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importados, pero la imagen no se puede leer: {count}",
     "origin": "machine",
@@ -3334,6 +3339,11 @@
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
   },
+  "app.import_folders.count.import_time": {
+    "message": "Sin fecha, así que recibieron la hora de la importación: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
+  },
   "app.import_folders.count.imported": {
     "message": "Importados: {count}",
     "origin": "machine",
@@ -3348,6 +3358,11 @@
     "message": "En un formato que Capsule aún no puede mostrar: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "Importados, pero se muestran separados de su foto: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
   },
   "app.import_folders.count.not_reached": {
     "message": "Sin procesar antes de detenerse: {count}",
@@ -3388,6 +3403,26 @@
     "message": "Omitir {name}",
     "origin": "machine",
     "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.export.as_files": {
+    "message": "Importar como archivos normales",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Omitir la exportación",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Estas carpetas contienen una exportación de Google Takeout:\n{folders}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n{command}\n\nLa exportación se copia, así que el disco de la biblioteca necesita espacio para todas sus fotos y vídeos, y alrededor de una décima parte más.\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Estos registros de una exportación de Google Takeout están entre otros archivos:\n{files}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros. Mueve cada registro, junto con su foto, a una carpeta nueva y propia, y vuelve a importar. Crea una por cada carpeta de la que provengan, para que ningún archivo reemplace a otro con el mismo nombre. En el mismo disco no se copia nada.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "Una carpeta no puede convertirse en álbum. Cámbiale el nombre u omítela. {detail}",
@@ -3448,6 +3483,11 @@
     "message": "No importados",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "Separados de su foto",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.nothing_read": {
     "message": "No se pudo leer nada. Puede que el disco haya fallado o esté desconectado. Vuelve a conectarlo e importa de nuevo.",

@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
+use capsule_core::import::group::stands_at;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::media::StillFormat;
 use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
@@ -42,24 +44,27 @@ use crate::import::planner::{
     Decider, Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo, import_size,
 };
 use crate::import::progress::{
-    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop,
+    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop, JoinKind, NotJoined,
 };
 use crate::import::record::{GroupText, RunRecorder, RunState, SeenSource};
-use crate::import::rejoin::{Rejoined, rejoin};
+use crate::import::rejoin::{Rejoined, join_apart, recorded_groups, rejoin};
+use crate::import::relocate::steps::{Step, reach};
 use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
-use crate::library::volume::{Trouble, elsewhere_full, readable, trouble_of};
+use crate::library::volume::{
+    Trouble, elsewhere_full, no_more_files, readable, shows_room, trouble_of,
+};
 use crate::library::{LibraryGone, available_bytes};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
-    LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Watched,
-    Workspace, read_failed, scan_embedded,
+    AssetState, LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions,
+    Watched, Workspace, read_failed, scan_embedded,
 };
 
-type ExecError = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type ExecError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Phase 4 — execute the import plan against `workspace`.
 ///
@@ -266,7 +271,8 @@ fn run_batches(
         ImportMode::Relocate => Some(volume_for(plan, source, workspace.root())?),
         ImportMode::Copy | ImportMode::Move => None,
     };
-    let (plan, rejoined) = rejoin(plan, workspace);
+    let groups = recorded_groups(workspace);
+    let (plan, rejoined) = rejoin(plan, workspace, &groups);
     let plan = plan.as_ref();
     let available = ensure_space(plan, workspace, config)?;
     // What waits in staging must leave most of a small volume to the files that are kept.
@@ -290,7 +296,11 @@ fn run_batches(
         .map_err(|e| format!("cannot start the record of this import: {e}"))?;
     let mut stopped: Option<ImportStop> = None;
     crate::import::steady::begin();
-    let mut summary = ImportExecutionSummary::default();
+    let mut summary = ImportExecutionSummary {
+        not_joined: in_catalog_batch(workspace, |workspace| join_apart(workspace, &groups))?,
+        ..ImportExecutionSummary::default()
+    };
+    drop(groups);
     for (path, note) in &plan.notes {
         let outcome = ImportOutcome::from(note);
         record.skipped(path, plan.seen(path), &outcome);
@@ -302,7 +312,9 @@ fn run_batches(
     }
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
-    let mut decider = Decider::new(config, source).knowing(&rejoined);
+    let mut decider = Decider::new(config, source)
+        .knowing(&rejoined)
+        .holding(workspace.settle_index());
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -315,7 +327,7 @@ fn run_batches(
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
     let reader = Reader::new(workspace, config, volume.as_ref(), plan, &rejoined).dating_by(&order);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
-        reader.read_ahead(*job, path, Previews::Later, allowance)
+        reader.read_ahead(*job, path, config.previews, allowance)
     };
     ahead(&jobs, limits, read, |results| -> Result<(), ExecError> {
         let mut sources = Sources::new(&reader, &order, &plan.roots, Some(results), limits.staging);
@@ -367,6 +379,7 @@ fn run_batches(
                         decider: &mut decider,
                         rejoined: &rejoined,
                         stopped: &mut stopped,
+                        not_joined: &mut summary.not_joined,
                     };
                     let outcomes = execute_candidate(candidate, decided, workspace, run)?;
                     // One that turned out to be only copies carried nothing into the library.
@@ -390,7 +403,7 @@ fn run_batches(
                 Ok(())
             });
             if let Err(error) = batch {
-                // What was imported is on disk, and the next open puts it in the index.
+                // What was imported is on disk, and the next import or open puts it in the index.
                 let found = volume_trouble(workspace.root(), &error.to_string(), 0);
                 stopped = Some(found.ok_or(error)?.into());
                 break;
@@ -422,6 +435,7 @@ fn run_batches(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,
         // the second a genuine decode failure of a format we do support.
@@ -440,8 +454,36 @@ fn run_batches(
 pub(crate) const RELOCATION_FLOOR: u64 = 256 * 1024 * 1024;
 
 /// What the records and the thumbnail of one file may take: some 40 kB of signed records and 20 kB
-/// of thumbnail.
+/// of thumbnail. A preview comes on top ([`preview_estimate`]). Both count as if they were on the
+/// library's volume, where they may not be: that asks for too much room and never for too little.
 pub(crate) const RELOCATION_PER_FILE: u64 = 64 * 1024;
+
+/// What a preview of a photo of 9 to 30 megapixels takes on average.
+const PREVIEW_ESTIMATE: u64 = 640 * 1024;
+
+/// More than any preview measured took, the largest of which was 1.3 MB.
+const PREVIEW_MOST: u64 = 2 << 20;
+
+/// Whether an import makes a preview of the file at `path`, as far as its name says.
+fn has_preview(path: &Path, config: &ImportConfig) -> bool {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    config.previews == Previews::Now
+        && extension
+            .and_then(|ext| StillFormat::from_extension(&ext))
+            .is_some_and(StillFormat::is_decodable)
+}
+
+/// What the preview of the file at `path` is likely to take. A photo of few pixels has a small one or
+/// none, which its own size tells: a preview takes less than an eighth of a camera's JPEG.
+fn preview_estimate(path: &Path, len: u64, config: &ImportConfig) -> u64 {
+    if has_preview(path, config) {
+        (len / 8).min(PREVIEW_ESTIMATE)
+    } else {
+        0
+    }
+}
 
 /// The size of the files of `candidate`, as `plan` saw them.
 fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
@@ -454,19 +496,40 @@ fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
 /// The library's volume does not have room for the files an import would bring in: for all of them,
 /// and then nothing was written, or for the next one of a run that stopped there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the import needs {} and the library's volume has {} free; free at least {} more, or import a \
-     part of the source",
-    readable(*.needed),
-    readable(*.available),
-    readable(.needed.saturating_sub(*.available))
-)]
+#[error("{}", self.told())]
 pub struct NotEnoughSpace {
-    /// The size of the files to import. Their thumbnails and records come on top. For files that are
-    /// moved in place it is the room for those alone.
+    /// The size of the files to import, and what their previews are likely to take. Their thumbnails
+    /// and records come on top. For files that are moved in place it is the room for what is made
+    /// beside them.
     pub needed: u64,
-    /// What this user can still write to the volume.
+    /// What this user can still write to the volume, as the volume tells it.
     pub available: u64,
+    /// The volume refuses new files although it shows room for them, as one without inodes does. To
+    /// free the difference does not help then.
+    pub no_more_files: bool,
+}
+
+impl NotEnoughSpace {
+    /// What is wrong with the library's volume that shows room, and what to do.
+    #[must_use]
+    pub fn refusal(&self) -> Option<String> {
+        self.no_more_files.then(|| {
+            let what = no_more_files(self.available);
+            format!("the library's volume {what}")
+        })
+    }
+
+    fn told(&self) -> String {
+        self.refusal().unwrap_or_else(|| {
+            format!(
+                "the import needs {} and the library's volume has {} free; free at least {} more, or \
+                 import a part of the source",
+                readable(self.needed),
+                readable(self.available),
+                readable(self.needed.saturating_sub(self.available))
+            )
+        })
+    }
 }
 
 /// Why an import cannot go on writing to its library.
@@ -505,8 +568,18 @@ pub(crate) fn shortfall(root: &Path, next: u64) -> NotEnoughSpace {
         let least = RELOCATION_FLOOR.max(available.saturating_add(RELOCATION_PER_FILE));
         next.saturating_add(least)
     };
-    tracing::error!(needed, available, "import: the library's volume is full");
-    NotEnoughSpace { needed, available }
+    let no_more_files = shows_room(root, next);
+    tracing::error!(
+        needed,
+        available,
+        no_more_files,
+        "import: the library's volume is full"
+    );
+    NotEnoughSpace {
+        needed,
+        available,
+        no_more_files,
+    }
 }
 
 /// [`volume_trouble`], for a file that was not imported because of `error`. Not for one that says
@@ -523,31 +596,43 @@ pub(crate) fn trouble_behind(
 }
 
 /// Refuse a plan whose files do not fit beside what is on the library's volume, before the first is
-/// read. Only bytes that are sure to be new count, since no file was compared yet. For the rest the
-/// run stops at the first file that does not fit. Returns what is free.
+/// read. Only files that are sure to be new count, since no file was compared yet, each with the
+/// likely size of its preview. For the rest the run stops at the first file that does not fit. Returns
+/// what is free.
 ///
 /// An original that is relocated needs no room. What is made beside it does, so a stated amount is
-/// asked for each file.
+/// asked for each file, and the preview.
 fn ensure_space(
     plan: &ImportActionPlan,
     workspace: &Workspace,
     config: &ImportConfig,
 ) -> Result<u64, ExecError> {
     let held = held_sizes(workspace, config);
-    let sure = plan.sure_sizes(held.as_ref());
     let needed = if config.import_mode == ImportMode::Relocate {
-        let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
-        RELOCATION_PER_FILE
-            .saturating_mul(files.sum::<usize>() as u64)
-            .saturating_add(RELOCATION_FLOOR)
+        let files = plan.actions.iter().flat_map(|(c, _)| &c.source_paths);
+        files.fold(RELOCATION_FLOOR, |sum, path| {
+            let len = plan.seen(path).stat.map_or(0, |stat| stat.len);
+            sum.saturating_add(RELOCATION_PER_FILE)
+                .saturating_add(preview_estimate(path, len, config))
+        })
     } else {
-        sure.iter().map(|(_, size)| size).sum()
+        let sure = plan.sure_files(held.as_ref());
+        let files = sure.iter().flat_map(|(_, files)| files);
+        files.fold(0, |sum: u64, (path, len)| {
+            sum.saturating_add(*len)
+                .saturating_add(preview_estimate(path, *len, config))
+        })
     };
     let available = available_bytes(workspace.root())?;
     tracing::debug!(needed, available, "import: free space looked at");
     if needed > available {
         tracing::error!(needed, available, "import: refused, the files do not fit");
-        return Err(NotEnoughSpace { needed, available }.into());
+        return Err(NotEnoughSpace {
+            needed,
+            available,
+            no_more_files: false,
+        }
+        .into());
     }
     Ok(available)
 }
@@ -585,13 +670,14 @@ fn in_catalog_batch<T>(
     workspace.db().begin_batch()?;
     let outcome = body(workspace);
     if let Err(e) = workspace.db().commit_batch() {
-        // The bundles are durable; only their rows were lost with the batch, and the next
+        // The bundles are durable; only their rows were lost with the batch, and the next import or
         // `Workspace::open` reconciles them from their sidecars.
+        workspace.note_missing_rows();
         tracing::error!(
             error = %e,
             body_failed = outcome.is_err(),
             "import: catalog batch commit failed; its assets are on disk and are re-indexed \
-             on the next open"
+             by the next import or open"
         );
         return Err(e.into());
     }
@@ -978,6 +1064,7 @@ struct Run<'r, 'p> {
     rejoined: &'r Rejoined,
     /// Set when the run cannot go on after this candidate.
     stopped: &'r mut Option<ImportStop>,
+    not_joined: &'r mut Vec<NotJoined>,
 }
 
 /// Import every member of `candidate` that is not held through the signed path, then persist its
@@ -998,6 +1085,7 @@ fn execute_candidate(
         decider,
         rejoined,
         stopped,
+        not_joined,
     } = run;
     let mut outcomes = decided.settled(candidate, record);
     if let Some(gone) = decided.gone.take() {
@@ -1006,10 +1094,16 @@ fn execute_candidate(
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {
+        not_joined.extend(join_again(workspace, candidate, decision)?);
         return Ok(outcomes);
     }
     let relocates = config.import_mode == ImportMode::Relocate;
-    if relocates && let Some(space) = below_the_floor(workspace) {
+    let lacking = if relocates {
+        below_the_floor(workspace)
+    } else {
+        previews_do_not_fit(candidate, &decided, workspace, config)
+    };
+    if let Some(space) = lacking {
         // Before the first file of the group, so that this does not part it.
         *stopped = Some(ImportStop::NoSpace(space));
         return Ok(outcomes);
@@ -1024,6 +1118,7 @@ fn execute_candidate(
 
     // The sidecars come after the photos of their candidate, whose assets they are attached to.
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        let role = role_in_stack(stack.is_some(), *role, &imported);
         match held.find(workspace, copies, decision, path) {
             Held::Library => {
                 held.attach(workspace, candidate, path);
@@ -1041,8 +1136,7 @@ fn execute_candidate(
             Held::No => {}
         }
         let photo = held.photo_of(workspace, candidate, path);
-        let is_primary = *role == MemberRole::Primary || seq == 0;
-        let membership = stack_membership(stack, *role, is_primary, seq);
+        let membership = stack_membership(stack, role, seq);
         let other = path != candidate.primary_path();
         let enrichment = member_enrichment(copies, path, primary.as_ref().filter(|_| other));
         // Its reading is announced before it begins, under the id the asset gets.
@@ -1097,7 +1191,7 @@ fn execute_candidate(
             cull: cull_of(config, photo.is_some()),
             hidden: false,
             new_album,
-            previews: Previews::Later,
+            previews: config.previews,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -1139,8 +1233,8 @@ fn execute_candidate(
                 }
                 copies.imported(decision, path, receipt.asset_id);
                 held.imported(path, receipt.asset_id);
-                if *role != MemberRole::Sidecar {
-                    imported.push((receipt.asset_id.to_string(), *role));
+                if role != MemberRole::Sidecar {
+                    imported.push((receipt.asset_id.to_string(), role));
                 }
                 outcomes.push((
                     path.clone(),
@@ -1149,6 +1243,7 @@ fn execute_candidate(
                         derivatives: receipt.derivatives,
                         deferred_formats: receipt.deferred_formats,
                         preview_to_make: receipt.preview_to_make,
+                        pictures_not_written: receipt.pictures_not_written,
                         left_out: receipt.left_out,
                         capture_source: photo.is_none().then_some(receipt.capture_source),
                         // A relocated file is the source itself. A staged one has no attributes of
@@ -1173,6 +1268,12 @@ fn execute_candidate(
                     _ if workspace.may_be_kept(&asset_id) => record.leave_open(),
                     _ => record.failed(asset_id, e.to_string()),
                 }
+                if workspace.asset(&asset_id).is_some() {
+                    // Its files are in the library, so what follows takes it for imported.
+                    decider.made(asset_id);
+                    copies.imported(decision, path, asset_id);
+                    held.imported(path, asset_id);
+                }
                 let next = seen_size(&decided, path);
                 *stopped = trouble_behind(&e, workspace.root(), next).map(Into::into);
                 // Told once, as why the run stopped. The next run takes the file. Where a file that
@@ -1189,6 +1290,11 @@ fn execute_candidate(
                 if stopped.is_some() {
                     break;
                 }
+                // Kept with the place in the stack that it was signed with, so the next file does not
+                // get the same one, in its register or in the index.
+                if role != MemberRole::Sidecar && workspace.asset(&asset_id).is_some() {
+                    imported.push((asset_id.to_string(), role));
+                }
             }
         }
     }
@@ -1199,8 +1305,9 @@ fn execute_candidate(
         persist_stack(workspace, candidate, &stack_id.to_string(), &imported)?;
     }
     if stack.is_none() {
-        join_held_members(workspace, candidate, &held, &imported)?;
+        join_held_members(workspace, candidate, &mut held, &imported)?;
     }
+    not_joined.append(&mut held.not_joined);
 
     Ok(outcomes)
 }
@@ -1208,6 +1315,38 @@ fn execute_candidate(
 /// The size of the member `path` when it was read.
 pub(crate) fn seen_size(decided: &Decided, path: &Path) -> u64 {
     decided.seen(path).stat.map_or(0, |stat| stat.len)
+}
+
+/// What the previews of `candidate` may need and what there is, when that is too little. The copies of
+/// its files are in the library's volume by then, so without this the last photos that fit would
+/// be stored without their previews. A run that relocates keeps far more than this free.
+fn previews_do_not_fit(
+    candidate: &ImportCandidate,
+    decided: &Decided,
+    workspace: &Workspace,
+    config: &ImportConfig,
+) -> Option<NotEnoughSpace> {
+    let paths = candidate.source_paths.iter();
+    let needed: u64 = paths
+        .filter(|path| !decided.decision.holds(path) && has_preview(path, config))
+        .map(|path| seen_size(decided, path).min(PREVIEW_MOST))
+        .sum();
+    if needed == 0 {
+        return None;
+    }
+    let available = available_bytes(workspace.root()).ok()?;
+    (available < needed).then(|| {
+        tracing::error!(
+            needed,
+            available,
+            "import: no room for the previews of the next group"
+        );
+        NotEnoughSpace {
+            needed,
+            available,
+            no_more_files: false,
+        }
+    })
 }
 
 /// What a run that relocates needs and what there is, when that is too little to go on.
@@ -1218,6 +1357,7 @@ fn below_the_floor(workspace: &Workspace) -> Option<NotEnoughSpace> {
         NotEnoughSpace {
             needed: RELOCATION_FLOOR,
             available,
+            no_more_files: false,
         }
     })
 }
@@ -1242,6 +1382,8 @@ pub(crate) struct HeldAssets {
     imported: Vec<(PathBuf, Uuid)>,
     /// Those of them that this run imported.
     from_run: Vec<Uuid>,
+    /// Those that could not be put with the photo beside them.
+    pub(crate) not_joined: Vec<NotJoined>,
 }
 
 /// Whether, and since when, a member is held.
@@ -1264,6 +1406,7 @@ impl HeldAssets {
             by_path: settled.collect(),
             imported: Vec::new(),
             from_run: Vec::new(),
+            not_joined: Vec::new(),
         }
     }
 
@@ -1309,6 +1452,16 @@ impl HeldAssets {
         self.imported.push((path.to_owned(), asset));
     }
 
+    /// The member that `asset` holds.
+    fn path_of(&self, asset: &Uuid) -> Option<&Path> {
+        let new = self.imported.iter().find(|(_, id)| id == asset);
+        new.map(|(path, _)| path.as_path()).or_else(|| {
+            let held = |id: &str| id.parse().is_ok_and(|id: Uuid| id == *asset);
+            let (path, _) = self.by_path.iter().find(|(_, id)| held(id))?;
+            Some(path)
+        })
+    }
+
     fn asset_of(&self, path: &Path) -> Option<Uuid> {
         let new = self.imported.iter().find(|(p, _)| p == path);
         new.map(|(_, id)| *id).or_else(|| {
@@ -1335,9 +1488,9 @@ impl HeldAssets {
     }
 
     /// Attach the held sidecar `path` to its photo, when it was imported before that one and stands
-    /// for itself so far. One that cannot be attached stays as it is.
+    /// for itself so far. One that cannot be attached stays as it is and is [told of](Self::not_joined).
     pub(crate) fn attach(
-        &self,
+        &mut self,
         workspace: &mut Workspace,
         candidate: &ImportCandidate,
         path: &Path,
@@ -1359,11 +1512,74 @@ impl HeldAssets {
             Ok(()) => {
                 tracing::info!(%asset_id, %photo, "import: a file that came before its photo is attached to it");
             }
+            // As in two albums, where a file is never attached.
+            Err(error @ LifecycleError::NotAttachable { .. }) => {
+                tracing::info!(%asset_id, %photo, %error, "import: a file is not of the photo beside it; it stays imported on its own");
+            }
             Err(error) => {
                 tracing::warn!(%asset_id, %photo, %error, "import: a file could not be attached to its photo; it stays imported on its own");
+                self.not_joined.push(NotJoined {
+                    path: path.to_owned(),
+                    asset_id,
+                    kind: JoinKind::Photo,
+                    reason: error.to_string(),
+                });
             }
         }
     }
+}
+
+/// Put the files of `candidate` together, all of which the library holds, where an earlier run could
+/// not: its files are then assets of their own that were never attached or stacked. What a person took
+/// apart stays apart. Returns those that still cannot be.
+///
+/// # Errors
+///
+/// The index rows of a stack could not be written.
+pub(crate) fn join_again(
+    workspace: &mut Workspace,
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+) -> Result<Vec<NotJoined>, ExecError> {
+    if candidate.members.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut held = HeldAssets::new(decision);
+    for (path, role) in &candidate.members {
+        let was_never_attached = |id: Uuid| {
+            let file = workspace.asset(&id);
+            file.is_some_and(|file| file.sidecar.attached_to.get().is_none())
+        };
+        let photo = held.photo_of(workspace, candidate, path);
+        if *role == MemberRole::Sidecar
+            && photo.is_some_and(|(photo, _)| !workspace.is_trashed(&photo))
+            && held.asset_of(path).is_some_and(was_never_attached)
+        {
+            held.attach(workspace, candidate, path);
+        }
+    }
+
+    let Some(stack_type) = candidate.stack_type else {
+        return Ok(held.not_joined);
+    };
+    let members: Vec<&AssetState> = candidate
+        .members
+        .iter()
+        .filter(|(_, role)| *role != MemberRole::Sidecar)
+        .filter_map(|(path, _)| workspace.asset(&held.asset_of(path)?))
+        .filter(|asset| !workspace.is_trashed(&asset.asset_id))
+        .collect();
+    let membership = |asset: &&AssetState| asset.sidecar.stack_membership.get().cloned();
+    let was_taken_out = members.iter().any(|asset| membership(asset) == Some(None));
+    if was_taken_out || members.iter().all(|asset| membership(asset).is_some()) {
+        return Ok(held.not_joined);
+    }
+    let albums: std::collections::BTreeSet<Uuid> =
+        members.iter().map(|asset| asset.album_id).collect();
+    for album_id in albums {
+        join_in_album(workspace, candidate, stack_type, &mut held, album_id, &[])?;
+    }
+    Ok(held.not_joined)
 }
 
 /// The culling flag a file starts with. One that is attached to a photo is not culled for itself.
@@ -1393,7 +1609,7 @@ pub(crate) fn new_stack(
 ///
 /// # Errors
 ///
-/// The index rows of the stack could not be written.
+/// The record of one of them or the index rows of the stack could not be written.
 pub(crate) fn stack_with(
     workspace: &mut Workspace,
     photo: Uuid,
@@ -1414,15 +1630,19 @@ pub(crate) fn stack_with(
             .map(|(path, role, _)| (path.clone(), *role))
             .collect(),
     };
-    let held = HeldAssets {
+    let mut held = HeldAssets {
         by_path: members
             .iter()
             .map(|(path, _, id)| (path.clone(), id.to_string()))
             .collect(),
         imported: Vec::new(),
         from_run: vec![photo],
+        not_joined: Vec::new(),
     };
-    join_held_members(workspace, &candidate, &held, &[])
+    join_held_members(workspace, &candidate, &mut held, &[])?;
+    held.not_joined
+        .pop()
+        .map_or(Ok(()), |apart| Err(apart.reason.into()))
 }
 
 /// Stack the members just `imported` with the members of `candidate` that were already `held`.
@@ -1435,8 +1655,8 @@ pub(crate) fn stack_with(
 /// two albums. A sidecar is attached to its photo and in no stack. An empty file that is in a stack
 /// does not take part either: the same bytes stand beside many photos, and must not put one photo
 /// behind another. The representative's register is written first, so a failure part way leaves a
-/// member too visible, never hidden behind nothing. A refused write is logged and the files stay
-/// imported.
+/// member too visible, never hidden behind nothing. After a refused write the files that are not in
+/// the stack stay imported and are told of in `held`.
 ///
 /// # Errors
 ///
@@ -1444,7 +1664,7 @@ pub(crate) fn stack_with(
 pub(crate) fn join_held_members(
     workspace: &mut Workspace,
     candidate: &ImportCandidate,
-    held: &HeldAssets,
+    held: &mut HeldAssets,
     imported: &[(String, MemberRole)],
 ) -> Result<(), ExecError> {
     let Some(stack_type) = candidate.stack_type else {
@@ -1471,7 +1691,7 @@ fn join_in_album(
     workspace: &mut Workspace,
     candidate: &ImportCandidate,
     stack_type: StackType,
-    held: &HeldAssets,
+    held: &mut HeldAssets,
     album_id: Uuid,
     imported: &[(Uuid, MemberRole)],
 ) -> Result<(), ExecError> {
@@ -1528,17 +1748,21 @@ fn join_in_album(
 
     let joins = existing.first().copied();
     let stack_id = joins.unwrap_or_else(Uuid::now_v7);
-    let standing: Vec<StackMembership> = match joins {
+    let standing: Vec<(Uuid, StackMembership)> = match joins {
         Some(stack) => workspace
             .asset_ids()
-            .iter()
+            .into_iter()
             .filter(|id| !workspace.is_trashed(id))
-            .filter_map(|id| membership_of(workspace, id))
-            .filter(|m| m.stack_id == stack)
+            .filter_map(|id| Some((id, membership_of(workspace, &id)?)))
+            .filter(|(_, m)| m.stack_id == stack)
             .collect(),
         None => Vec::new(),
     };
-    let has_primary = standing.iter().any(|m| m.role == StackRole::Primary);
+    let primaries: Vec<Uuid> = standing
+        .iter()
+        .filter(|(_, m)| m.role == StackRole::Primary)
+        .map(|(id, _)| *id)
+        .collect();
     let next_index = match joins {
         Some(stack) => next_member_index(workspace, stack)?,
         None => 0,
@@ -1551,37 +1775,70 @@ fn join_in_album(
     // The representative first: the declared primary, else a held member.
     writes.sort_by_key(|(_, role)| *role != MemberRole::Primary);
 
+    // One import of them all would have let the declared primary stand for the stack.
+    let takes_over = writes
+        .first()
+        .filter(|(_, role)| *role == MemberRole::Primary && !primaries.is_empty())
+        .filter(|_| standing.iter().all(|(_, m)| m.stack_type == stack_type))
+        .is_some_and(|(id, _)| {
+            primaries.iter().all(|before| {
+                let beside = members.iter().any(|(member, _)| member == before);
+                beside || (stack_type == StackType::RawJpeg && comes_before(workspace, id, before))
+            })
+        });
+
     let mut joined = Vec::new();
     for (offset, (id, role)) in writes.iter().enumerate() {
-        let is_primary = offset == 0 && !has_primary;
-        let membership = stack_membership(
-            Some((stack_id, stack_type)),
-            if is_primary {
-                MemberRole::Primary
-            } else if *role == MemberRole::Primary {
-                MemberRole::Alternate
-            } else {
-                *role
-            },
-            is_primary,
-            next_index + offset,
-        );
-        if let Err(e) = workspace.set_stack_membership(id, membership) {
+        let role = if offset == 0 && (primaries.is_empty() || takes_over) {
+            MemberRole::Primary
+        } else if *role == MemberRole::Primary {
+            MemberRole::Alternate
+        } else {
+            *role
+        };
+        let membership = stack_membership(Some((stack_id, stack_type)), role, next_index + offset);
+        let written = reach(Step::Join)
+            .map_err(|error| LifecycleError::Io(error.to_string()))
+            .and_then(|()| match membership {
+                Some(membership) if offset == 0 && takes_over => {
+                    workspace.stand_for_stack(id, membership, &primaries)
+                }
+                membership => workspace.set_stack_membership(id, membership),
+            });
+        if let Err(e) = written {
             tracing::warn!(
                 asset_id = %id,
                 stack_id = %stack_id,
                 error = %e,
                 "import: a file could not join the stack of the file beside it; it stays imported"
             );
+            let reason = e.to_string();
+            let apart = writes[offset..].iter().filter_map(|(id, _)| {
+                Some(NotJoined {
+                    path: held.path_of(id)?.to_owned(),
+                    asset_id: *id,
+                    kind: JoinKind::Stack,
+                    reason: reason.clone(),
+                })
+            });
+            let apart: Vec<NotJoined> = apart.collect();
+            held.not_joined.extend(apart);
             break;
         }
-        joined.push((id.to_string(), *role));
+        joined.push((id.to_string(), role));
     }
     if joined.is_empty() {
         return Ok(());
     }
     if joins.is_some() {
-        persist_members(workspace, &stack_id.to_string(), next_index, &joined)?;
+        let primary = joined.first().filter(|_| takes_over).map(|(id, _)| &**id);
+        persist_members(
+            workspace,
+            &stack_id.to_string(),
+            next_index,
+            &joined,
+            primary,
+        )?;
     } else {
         persist_stack(workspace, candidate, &stack_id.to_string(), &joined)?;
     }
@@ -1589,9 +1846,22 @@ fn join_in_album(
         stack_id = %stack_id,
         joined = joined.len(),
         existing = joins.is_some(),
+        takes_over,
         "import: new files stacked with the members the library already held"
     );
     Ok(())
+}
+
+/// Whether the photo `id` stands for a RAW rather than the photo `other` does, by their names.
+fn comes_before(workspace: &Workspace, id: &Uuid, other: &Uuid) -> bool {
+    let name = |id: &Uuid| {
+        let asset = workspace.asset(id)?;
+        Some(PathBuf::from(asset.sidecar.original_filename.as_ref()?))
+    };
+    let (Some(name), Some(other)) = (name(id), name(other)) else {
+        return false;
+    };
+    stands_at(&name) < stands_at(&other)
 }
 
 /// The first index no member of `stack` has, those in the trash included: a trashed member keeps
@@ -1654,17 +1924,21 @@ pub(crate) fn persist_stack(
     Ok(())
 }
 
-/// Add the index rows of `members` to a stack that is already indexed, numbered from `first`.
+/// Add the index rows of `members` to a stack that is already indexed, numbered from `first`, and let
+/// `primary` stand for it if one of them does.
 fn persist_members(
     workspace: &Workspace,
     stack_id: &str,
     first: usize,
     members: &[(String, MemberRole)],
+    primary: Option<&str>,
 ) -> Result<(), ExecError> {
     let now = now_secs();
-    workspace
-        .db()
-        .with_transaction(|| insert_members(workspace, stack_id, first, members, now))?;
+    let db = workspace.db();
+    db.with_transaction(|| {
+        insert_members(workspace, stack_id, first, members, now)?;
+        primary.map_or(Ok(()), |id| db.update_stack_primary(stack_id, id))
+    })?;
     Ok(())
 }
 
@@ -1714,16 +1988,27 @@ fn import_error_outcome(root: &Path, e: &LifecycleError) -> ImportOutcome {
     }
 }
 
+/// What the next file of a candidate is in its stack, after the members `imported`. The first that gets
+/// into the library stands for the stack, and no other: a member behind a file that could not be
+/// imported would be shown nowhere.
+pub(crate) fn role_in_stack(
+    is_stacked: bool,
+    declared: MemberRole,
+    imported: &[(String, MemberRole)],
+) -> MemberRole {
+    match declared {
+        MemberRole::Sidecar => MemberRole::Sidecar,
+        _ if is_stacked && imported.is_empty() => MemberRole::Primary,
+        MemberRole::Primary if is_stacked => MemberRole::Alternate,
+        role => role,
+    }
+}
+
 /// The signed [`StackMembership`] one member of a multi-file candidate carries, or
-/// `None` for a standalone candidate.
-///
-/// `is_primary` is the executor's own rule (the declared primary, or the first member when none
-/// is declared), and it is what the index projection reads as "not stack-hidden" — so it wins
-/// over the declared [`MemberRole`], which is why the role mapping is applied only to the rest.
+/// `None` for a standalone candidate. The index shows the member whose role is primary.
 pub(crate) fn stack_membership(
     stack: Option<(Uuid, StackType)>,
     role: MemberRole,
-    is_primary: bool,
     seq: usize,
 ) -> Option<StackMembership> {
     // A sidecar is attached to its photo, and is in no stack.
@@ -1731,11 +2016,7 @@ pub(crate) fn stack_membership(
     Some(StackMembership {
         stack_id,
         stack_type,
-        role: if is_primary {
-            StackRole::Primary
-        } else {
-            stack_role(role)
-        },
+        role: stack_role(role),
         member_index: Some(seq as u32),
         unknown: Default::default(),
     })

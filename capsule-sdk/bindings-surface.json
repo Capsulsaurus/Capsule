@@ -696,6 +696,13 @@
             },
             {
               "kind": "func",
+              "name": "filesLeftBehind",
+              "signature": "func filesLeftBehind(assetIds: [String]) throws -> [FfiLeftFile]",
+              "doc": "The files attached to `asset_ids` that did not go where their photo went, to the trash or back,\nbecause they could not be written then. Ask after [`delete_asset`](Self::delete_asset),\n[`restore_asset`](Self::restore_asset) and [`reject_sweep`](Self::reject_sweep), which do not\nfail for them. The same call again, or the next edit of the photo, takes them along.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "importEvents",
               "signature": "func importEvents() -> FfiImportSubscription",
               "doc": "Subscribe to the stages of every import this workspace runs from now on. While nobody is\nsubscribed, no event and no provisional thumbnail is made.",
@@ -733,7 +740,7 @@
               "kind": "func",
               "name": "provisionalThumbnailPath",
               "signature": "func provisionalThumbnailPath(assetId: String) throws -> String?",
-              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is a JPEG that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -1623,6 +1630,49 @@
               "name": "rows",
               "signature": "public var rows: [FfiInfoRow]",
               "doc": "Every row, always all of them.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiLeftFile",
+          "signature": "public struct FfiLeftFile: Equatable, Hashable",
+          "doc": "A file that did not go to the trash, or come back from it, with its photo.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "assetId",
+              "signature": "public var assetId: String",
+              "doc": "The file's own asset (UUID string).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "photo",
+              "signature": "public var photo: String",
+              "doc": "The photo it is attached to (UUID string).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "name",
+              "signature": "public var name: String?",
+              "doc": "The name it was imported under.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "inTrash",
+              "signature": "public var inTrash: Bool",
+              "doc": "Whether the file is in the trash and the photo is not, or the other way round. In the trash it\nis purged once its time is over.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "reason",
+              "signature": "public var reason: String",
+              "doc": "Why, in English.",
               "members": []
             }
           ]
@@ -3238,7 +3288,7 @@
               "kind": "case",
               "name": "thumbnailReady",
               "signature": "case thumbnailReady",
-              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names a JPEG on this\ndevice until the asset is done.",
               "members": []
             },
             {
@@ -5822,6 +5872,13 @@
             },
             {
               "kind": "fun",
+              "name": "filesLeftBehind",
+              "signature": "fun filesLeftBehind(assetIds: List<kotlin.String>): List<FfiLeftFile>",
+              "doc": "The files attached to `asset_ids` that did not go where their photo went, to the trash or back,\nbecause they could not be written then. Ask after [`delete_asset`](Self::delete_asset),\n[`restore_asset`](Self::restore_asset) and [`reject_sweep`](Self::reject_sweep), which do not\nfail for them. The same call again, or the next edit of the photo, takes them along.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "importEvents",
               "signature": "fun importEvents(): FfiImportSubscription",
               "doc": "Subscribe to the stages of every import this workspace runs from now on. While nobody is\nsubscribed, no event and no provisional thumbnail is made.",
@@ -5859,7 +5916,7 @@
               "kind": "fun",
               "name": "provisionalThumbnailPath",
               "signature": "fun provisionalThumbnailPath(assetId: kotlin.String): kotlin.String?",
-              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is a JPEG that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -6749,6 +6806,49 @@
               "name": "rows",
               "signature": "var rows: List<FfiInfoRow>",
               "doc": "Every row, always all of them.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiLeftFile",
+          "signature": "data class FfiLeftFile",
+          "doc": "A file that did not go to the trash, or come back from it, with its photo.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "assetId",
+              "signature": "var assetId: kotlin.String",
+              "doc": "The file's own asset (UUID string).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "photo",
+              "signature": "var photo: kotlin.String",
+              "doc": "The photo it is attached to (UUID string).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "name",
+              "signature": "var name: kotlin.String?",
+              "doc": "The name it was imported under.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "inTrash",
+              "signature": "var inTrash: kotlin.Boolean",
+              "doc": "Whether the file is in the trash and the photo is not, or the other way round. In the trash it\nis purged once its time is over.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "reason",
+              "signature": "var reason: kotlin.String",
+              "doc": "Why, in English.",
               "members": []
             }
           ]
@@ -8364,7 +8464,7 @@
               "kind": "entry",
               "name": "THUMBNAIL_READY",
               "signature": "THUMBNAIL_READY,",
-              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names a JPEG on this\ndevice until the asset is done.",
               "members": []
             },
             {

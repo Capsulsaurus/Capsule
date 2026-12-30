@@ -1,4 +1,4 @@
-//! Cutting a relocation at a chosen step: by killing the process, or with an error.
+//! Cutting an import at a chosen step: by killing the process, or with an error.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -30,6 +30,8 @@ pub(crate) enum Step {
     Index,
     /// Recording what became of the file.
     Settle,
+    /// Writing that an asset is in the stack of files that came in before it.
+    Join,
     /// Renaming the original back.
     PutBack,
     /// Removing the library's name of an original that has its old name again, where the two are links.
@@ -38,6 +40,14 @@ pub(crate) enum Step {
     FlushBack,
     /// Removing a sidecar, a blob or a temporary file of an original that is back.
     RemoveRecords,
+    /// Writing and flushing a temporary file of an import that copies.
+    Write,
+    /// Renaming one into place.
+    Publish,
+    /// Writing the temporary file of a thumbnail, of a preview, or of a new record of them.
+    Picture,
+    /// Renaming it into place.
+    ShowPicture,
 }
 
 /// What happens at the step it is set for.
@@ -49,6 +59,8 @@ pub(crate) enum Cut {
     Fail,
     /// It fails, and every later one does too, as on a disk that broke.
     FailFromHere,
+    /// The disk is full from here on.
+    FullFromHere,
 }
 
 /// What goes wrong without being the next thing that is done.
@@ -128,6 +140,7 @@ pub(crate) fn reach(step: Step) -> io::Result<()> {
         Some((at, Cut::FailFromHere)) if at <= number => {
             Err(io::Error::other(format!("injected at {step:?}")))
         }
+        Some((at, Cut::FullFromHere)) if at <= number => Err(io::ErrorKind::StorageFull.into()),
         _ => Ok(()),
     }
 }

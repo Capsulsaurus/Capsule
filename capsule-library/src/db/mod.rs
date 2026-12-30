@@ -1,5 +1,6 @@
 pub(crate) mod album_order;
 pub(crate) mod driver;
+pub(crate) mod edit_columns;
 pub(crate) mod location;
 pub(crate) mod migrate;
 pub(crate) mod place_name;

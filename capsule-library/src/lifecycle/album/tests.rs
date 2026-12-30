@@ -95,6 +95,44 @@ fn an_album_without_a_record_reads_its_keystore_name() {
     assert_eq!(ws.albums(), vec![(album, "New".to_string())]);
 }
 
+/// The document written for an album that has none loses to one that another device holds, whatever
+/// the clocks say, and never replaces one that is there.
+#[test]
+fn a_missing_album_document_is_written_and_overrides_no_name() {
+    let (lib_a, lib_b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut a = fast_workspace(lib_a.path());
+    let album = a.create_album("Trip").unwrap();
+    let mut b = second_device(&a, lib_b.path());
+    let listing_both = b
+        .extend_account_directory(a.device_directory())
+        .unwrap()
+        .expect("b is new to the directory");
+    a.adopt_directory(listing_both).unwrap();
+    b.rename_album(album, "Its real name").unwrap();
+    b.add_album_label(album, "family").unwrap();
+    let from_b = b.seal_album_doc(&album).unwrap();
+
+    // As a kill leaves it: the write that did not finish is there, and nothing else.
+    let path = album_doc_path(lib_a.path(), &album);
+    let unfinished = path.with_extension("cbor.tmp");
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    fs::write(&unfinished, b"half").unwrap();
+    a.write_missing_album_doc(&album).unwrap();
+    assert_eq!(a.album_doc(&album).unwrap().current_name(), Some("Trip"));
+    assert!(!unfinished.exists(), "the write took its place");
+    let written = fs::read(&path).unwrap();
+    a.write_missing_album_doc(&album).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), written);
+
+    a.apply_remote_album_doc(album, &from_b).unwrap();
+    assert_eq!(a.albums(), vec![(album, "Its real name".to_string())]);
+    assert_eq!(
+        a.album_labels(&album).unwrap(),
+        BTreeSet::from(["family".to_string()])
+    );
+}
+
 /// Two devices rename and label the same album concurrently; exchanging the sealed records
 /// in either order converges both on the later name and the union of the labels.
 #[test]

@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Vérification des fichiers…</string>
     <string name="app_import_folders_check_stale">Vous avez modifié le choix après cette vérification. Vérifiez à nouveau pour voir ce qui serait importé.</string>
     <string name="app_import_folders_check_stop">Arrêter la vérification</string>
+    <string name="app_import_folders_count_by_file">Datés d’après leur fichier, car ils n’indiquent pas leur date de prise de vue : %s</string>
     <string name="app_import_folders_count_damaged">Importés, mais l’image est illisible : %s</string>
     <string name="app_import_folders_count_duplicates">Déjà dans la photothèque ou en double dans les dossiers : %s</string>
     <string name="app_import_folders_count_excluded">Exclus à votre demande : %s</string>
     <string name="app_import_folders_count_failed">Impossibles à lire ou à importer : %s</string>
+    <string name="app_import_folders_count_import_time">Sans date, ils ont reçu l’heure de l’importation : %s</string>
     <string name="app_import_folders_count_imported">Importés : %s</string>
     <string name="app_import_folders_count_links">Liens vers des dossiers, non suivis : %s</string>
     <string name="app_import_folders_count_no_preview">Dans un format que Capsule ne peut pas encore afficher : %s</string>
+    <string name="app_import_folders_count_not_joined">Importés, mais affichés séparément de leur photo : %s</string>
     <string name="app_import_folders_count_not_reached">Non atteints avant l’arrêt : %s</string>
     <string name="app_import_folders_count_undated">Sans date, donc datés du moment de l’importation : %s</string>
     <string name="app_import_folders_count_unpaired">Fichiers de métadonnées sans leur photo : %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">Ce motif ne peut pas être utilisé : %s</string>
     <string name="app_import_folders_exclude_field">Exclure, par exemple *.mov ou Thumbnails</string>
     <string name="app_import_folders_exclude_name">Exclure %s</string>
+    <string name="app_import_folders_export_as_files">Importer comme fichiers ordinaires</string>
+    <string name="app_import_folders_export_leave_out">Exclure l’export</string>
+    <string name="app_import_folders_failed_export">Ces dossiers contiennent un export Google Takeout :\n%1$s\n\nImportées comme fichiers ordinaires, ses photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches de l’export. Cette app ne peut pas lire ces fiches.\n\nExcluez l’export ici, fermez cette fenêtre et importez-le d’abord dans un terminal :\n%2$s\n\nL’export est copié : le disque de la bibliothèque doit avoir de la place pour toutes ses photos et vidéos, et environ un dixième de plus.\n\nImportez ensuite le reste ici. Si vous importez d’abord le reste, les photos présentes des deux côtés ne reçoivent pas ce que disent les fiches.</string>
+    <string name="app_import_folders_failed_export_loose">Ces fiches d’un export Google Takeout se trouvent parmi d’autres fichiers :\n%s\n\nImportées comme fichiers ordinaires, leurs photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches. Déplacez chaque fiche, avec sa photo, dans un nouveau dossier à part, puis importez de nouveau. Créez-en un pour chaque dossier d’origine, afin qu’aucun fichier n’en remplace un autre du même nom. Sur le même disque, rien n’est copié.</string>
     <string name="app_import_folders_failed_folder">Un dossier ne peut pas devenir un album. Renommez-le ou excluez-le. %s</string>
     <string name="app_import_folders_failed_other">Impossible d’importer les fichiers : %s</string>
     <string name="app_import_folders_flag">Marque des nouvelles photos</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">Non affichés ici : %s</string>
     <string name="app_import_folders_no_extension">Sans extension</string>
     <string name="app_import_folders_not_imported">Non importés</string>
+    <string name="app_import_folders_not_joined">Séparés de leur photo</string>
     <string name="app_import_folders_nothing_read">Rien n’a pu être lu. Le disque est peut-être défaillant ou déconnecté. Reconnectez-le, puis relancez l’importation.</string>
     <string name="app_import_folders_open">Importer…</string>
     <string name="app_import_folders_planning">Parcours des dossiers…</string>

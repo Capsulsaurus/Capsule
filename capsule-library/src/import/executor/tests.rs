@@ -15,6 +15,7 @@ use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
+use crate::lifecycle::Unwritable;
 
 fn noop_event(_: ImportProgressEvent) {}
 
@@ -1698,7 +1699,7 @@ fn a_source_with_many_damaged_files_is_imported_to_its_end() {
 }
 
 /// Pipeline P8: the index does not take a batch because the volume is full. The run ends with its
-/// report, which has what was imported, and the next open has it all.
+/// report, which has what was imported, and the next import or open has it all.
 #[test]
 fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
     use crate::library::volume::faults::{FULL, fail};
@@ -1733,6 +1734,15 @@ fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
         "{summary:?}"
     );
     assert_eq!((summary.imported_count(), summary.not_reached), (8, 0));
+
+    // The rows went with the batch, and the next import does not take the photos for new ones.
+    fail(lib_dir.path(), FULL, u32::MAX);
+    let mend = "DROP TRIGGER orphan; DROP TABLE owned; DROP TABLE owner;";
+    ws.db().connection().execute_batch(mend).unwrap();
+    assert!(ws.db().asset_ids().unwrap().is_empty());
+    let summary = execute(&planned, &mut ws, &config, |_| {}, &token).unwrap();
+    let counts = (summary.imported_count(), summary.duplicate_count());
+    assert_eq!((counts, ws.asset_ids().len()), ((0, 8), 8), "{summary:?}");
 }
 
 /// Pipeline P8 and S11: a volume of the library that fills up or fails at any write stops the run
@@ -1758,8 +1768,13 @@ fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
                 assert_eq!(done, 8, "{case}");
                 match summary.stopped.expect(&case) {
                     ImportStop::NoSpace(space) if code == FULL => {
-                        assert!(space.needed > space.available, "{case}");
-                        assert!(space.to_string().contains("free at least"));
+                        // The disk of this test has room, and refuses all the same.
+                        assert!(space.no_more_files, "{case}");
+                        let said = space.to_string();
+                        assert!(
+                            said.contains("inodes") && !said.contains("at least"),
+                            "{said}"
+                        );
                     }
                     ImportStop::LibraryGone(gone) if code == BROKEN => {
                         assert_eq!(gone, LibraryGone(lib.clone()), "{case}");
@@ -1882,7 +1897,7 @@ fn a_plan_that_does_not_fit_is_refused_before_the_first_file() {
     let config = ImportConfig::default();
     let refused = execute(&planned, &mut ws, &config, |_| panic!("begun"), &token).unwrap_err();
     let space: &NotEnoughSpace = refused.downcast_ref().unwrap();
-    assert_eq!(space.needed, u64::MAX / 2 + 9);
+    assert_eq!(space.needed, u64::MAX / 2 + PREVIEW_ESTIMATE + 9);
     assert_eq!(faults::bytes_read(&paths[1]), 0, "nothing was read");
     assert!(ws.asset_ids().is_empty());
     let records = crate::import::record::ImportRecords::of(lib_dir.path());
@@ -1934,6 +1949,7 @@ fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
     let space = NotEnoughSpace {
         needed: 100,
         available: 99,
+        no_more_files: false,
     };
     assert_eq!(summary.stopped, Some(ImportStop::NoSpace(space)));
     assert_eq!(
@@ -1948,6 +1964,172 @@ fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
         (summary.imported_count(), summary.duplicate_count()),
         (2, 2)
     );
+}
+
+/// The pictures of `asset`: whether it has a thumbnail, and whether it has a preview.
+fn pictures(ws: &Workspace, asset: Uuid) -> (bool, bool) {
+    use capsule_core::crypto::provenance::DerivativeRole;
+
+    let has = |role| ws.stored_derivative(&asset, role).unwrap().is_some();
+    (has(DerivativeRole::Thumbnail), has(DerivativeRole::Preview))
+}
+
+/// Import `src` into `ws` as `config` says, with `on_event` called for what happens.
+fn import_with(
+    ws: &mut Workspace,
+    src: &Path,
+    config: &ImportConfig,
+    on_event: impl Fn(ImportProgressEvent),
+) -> ImportExecutionSummary {
+    let planned = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), config).unwrap();
+    execute(&planned, ws, config, on_event, &CancellationToken::new()).unwrap()
+}
+
+/// Thumbnails M6: an import makes the preview of a photo larger than one. A run told to leave the
+/// previews makes none and says so, and they are made later.
+#[test]
+fn an_import_makes_the_previews_unless_told_to_leave_them() {
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    fs::write(src.path().join("large.jpg"), jpeg(3200, 40, None)).unwrap();
+    for (previews, to_make, has_preview) in [(Previews::Now, 0, true), (Previews::Later, 1, false)]
+    {
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        let summary = import_with(&mut ws, src.path(), &config, noop_event);
+        assert_eq!(summary.imported_count(), 1);
+        assert_eq!(summary.previews_to_make(), to_make);
+        let asset = ws.asset_ids()[0];
+        assert_eq!(pictures(&ws, asset), (true, has_preview));
+
+        let made = ws.make_missing_derivatives(&CancellationToken::new(), |_| ());
+        assert_eq!(made.unwrap().previews, to_make);
+        assert_eq!(pictures(&ws, asset), (true, true));
+    }
+    assert_eq!(ImportConfig::default().previews, Previews::Now);
+}
+
+/// Previews count in the room a plan is refused for, as far as their size can be foreseen. A file
+/// that has none adds nothing, and neither does a run that leaves them.
+#[test]
+fn the_likely_size_of_the_previews_is_asked_for() {
+    let len_of = |name: &str, len: u64, previews| {
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        preview_estimate(Path::new(name), len, &config)
+    };
+    assert_eq!(len_of("a.ARW", 25 << 20, Previews::Now), PREVIEW_ESTIMATE);
+    assert_eq!(len_of("a.jpg", 800_000, Previews::Now), 100_000);
+    for other in ["a.mov", "a.heic", "a.xmp", "a"] {
+        assert_eq!(len_of(other, 25 << 20, Previews::Now), 0, "{other}");
+    }
+    assert_eq!(len_of("a.ARW", 25 << 20, Previews::Later), 0);
+}
+
+/// A run that has no room for the previews of the next group stops before it, so that no photo is
+/// stored without its pictures for want of room. Without previews it goes on.
+#[test]
+fn a_run_stops_before_a_group_whose_previews_have_no_room() {
+    use crate::library::space::room;
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    for (n, height) in [(1, 40), (2, 41)] {
+        let photo = jpeg(3200, height, None);
+        fs::write(src.path().join(format!("{n}.jpg")), photo).unwrap();
+    }
+    for (previews, imported) in [(Previews::Now, 1), (Previews::Later, 2)] {
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        let full_after_the_first = |event| {
+            if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+                room::say(lib_dir.path(), 100);
+            }
+        };
+        let summary = import_with(&mut ws, src.path(), &config, full_after_the_first);
+        assert_eq!(summary.imported_count(), imported, "{previews:?}");
+        let ran_out = matches!(summary.stopped, Some(ImportStop::NoSpace(_)));
+        assert_eq!(
+            (ran_out, summary.not_reached),
+            (imported == 1, 2 - imported)
+        );
+        assert_eq!(ws.asset_ids().len(), imported);
+
+        room::say(lib_dir.path(), 1 << 30);
+        let summary = import_with(&mut ws, src.path(), &config, noop_event);
+        assert_eq!(summary.imported_count(), 2 - imported);
+        for asset in ws.asset_ids() {
+            assert_eq!(pictures(&ws, asset), (true, previews == Previews::Now));
+        }
+    }
+}
+
+/// Pictures that cannot be written cost the photo nothing, and are made later.
+#[test]
+fn a_photo_whose_pictures_cannot_be_written_is_imported() {
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    fs::write(src.path().join("a.jpg"), jpeg(3200, 40, None)).unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    // The folder the pictures go into is found by importing a first photo of the same date.
+    let first = import_with(&mut ws, src.path(), &ImportConfig::default(), noop_event);
+    assert_eq!(first.imported_count(), 1);
+    let mut folders = vec![lib_dir.path().to_path_buf()];
+    let pictures_dir = loop {
+        let folder = folders.pop().expect("the pictures are in the library");
+        let inside: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        if inside
+            .iter()
+            .any(|path| path.to_string_lossy().ends_with(".thumbnail.jpg"))
+        {
+            break folder;
+        }
+        folders.extend(inside.into_iter().filter(|path| path.is_dir()));
+    };
+    fs::remove_dir_all(&pictures_dir).unwrap();
+    fs::write(&pictures_dir, b"in the way").unwrap();
+
+    fs::remove_file(src.path().join("a.jpg")).unwrap();
+    fs::write(src.path().join("b.jpg"), jpeg(3200, 41, None)).unwrap();
+    let summary = import_with(&mut ws, src.path(), &ImportConfig::default(), noop_event);
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert_eq!(summary.stopped, None);
+    assert_eq!(summary.pictures_not_written(), 1);
+    assert_eq!(summary.previews_to_make(), 1);
+    let ImportOutcome::Imported {
+        asset_id,
+        pictures_not_written: Some(reason),
+        ..
+    } = &summary.outcomes[0].1
+    else {
+        panic!("it is imported, and what is missing is said");
+    };
+    assert!(
+        reason.contains(&*pictures_dir.to_string_lossy()),
+        "{reason}"
+    );
+    assert_eq!(ws.verify(asset_id).unwrap(), VerifyOutcome::Accept);
+
+    fs::remove_file(&pictures_dir).unwrap();
+    ws.make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .unwrap();
+    assert_eq!(pictures(&ws, *asset_id), (true, true));
 }
 
 /// How many photos the library shows, and how many assets it has.
@@ -2716,7 +2898,7 @@ fn what_is_kept_does_not_depend_on_the_threads() {
             &mut (),
         )
         .unwrap();
-        assert_eq!(summary.previews_to_make(), 1, "that of the large photo");
+        assert_eq!(summary.previews_to_make(), 0);
         let mut last = Uuid::nil();
         let kept: Vec<_> = summary
             .outcomes
@@ -2733,11 +2915,14 @@ fn what_is_kept_does_not_depend_on_the_threads() {
                 };
                 assert!(*asset_id > last, "ids follow the plan");
                 last = *asset_id;
-                let thumbnail = ws
-                    .stored_derivative(asset_id, DerivativeRole::Thumbnail)
-                    .unwrap()
-                    .map(|stored| stored.bytes);
-                (path.clone(), *derivatives, *preview_to_make, thumbnail)
+                assert!(!preview_to_make);
+                let picture = |role| {
+                    let stored = ws.stored_derivative(asset_id, role).unwrap();
+                    stored.map(|stored| stored.bytes)
+                };
+                let preview = picture(DerivativeRole::Preview);
+                let thumbnail = picture(DerivativeRole::Thumbnail);
+                (path.clone(), *derivatives, preview, thumbnail)
             })
             .collect();
         kept
@@ -2748,6 +2933,8 @@ fn what_is_kept_does_not_depend_on_the_threads() {
         staging: 0,
     });
     assert_eq!(alone.iter().filter(|(.., t)| t.is_some()).count(), 13);
+    let previews = alone.iter().filter(|(_, _, preview, _)| preview.is_some());
+    assert_eq!(previews.count(), 1, "that of the large photo");
     for limits in [
         Limits {
             threads: 8,
@@ -2815,4 +3002,263 @@ fn a_group_waits_for_a_primary_file_that_does_not_read() {
     );
     let (_, summary) = run(&mut ws);
     assert_eq!(summary.imported_count(), 1, "{summary:?}");
+}
+
+/// The second half of a pair that comes late and cannot be stacked is in the library and shows, the
+/// run names what is not in the stack, and the same import stacks them later. A pair that a person
+/// took apart stays apart.
+#[test]
+fn a_late_half_that_cannot_be_stacked_is_named_and_stacked_by_the_next_import() {
+    for (first, late, apart) in [
+        ("1.jpg", "1.arw", &["1.arw", "1.jpg"][..]),
+        ("1.arw", "1.jpg", &["1.arw"]),
+    ] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        write_files(src.path(), &[(first, first.as_bytes())]);
+        assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+        let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+        write_files(src.path(), &[(late, late.as_bytes())]);
+        for (imported, held) in [(1, 1), (0, 2)] {
+            let summary = import_all(&mut ws, src.path());
+            let counts = (summary.imported_count(), summary.duplicate_count());
+            assert_eq!(counts, (imported, held));
+            assert_eq!(summary.error_count(), 0);
+            let mut named: Vec<_> = summary.not_joined.iter().map(|file| &file.path).collect();
+            named.sort();
+            if imported == 1 {
+                let apart: Vec<_> = apart.iter().map(|name| src.path().join(name)).collect();
+                assert_eq!(named, apart.iter().collect::<Vec<_>>());
+            }
+            assert!(
+                named.contains(&&src.path().join(first)),
+                "{late}: {named:?}"
+            );
+            for file in &summary.not_joined {
+                assert_eq!(file.kind, JoinKind::Stack);
+                assert!(ws.asset(&file.asset_id).is_some() && !file.reason.is_empty());
+            }
+            assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 2, "both show");
+        }
+
+        broken.mend();
+        assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
+        let visible = ws.db().query_timeline(0, 10).unwrap();
+        assert_eq!(visible.len(), 1, "{late} joined the stack");
+        let stack = visible[0].stack_id.clone().expect("a stack");
+        assert_eq!(ws.db().list_stack_members(&stack).unwrap().len(), 2);
+        let records = |ws: &Workspace| -> usize {
+            let ids = ws.asset_ids().into_iter();
+            ids.map(|id| ws.asset(&id).unwrap().chain.records().len())
+                .sum()
+        };
+        let signed = records(&ws);
+        import_all(&mut ws, src.path());
+        assert_eq!(records(&ws), signed, "nothing more is signed");
+
+        for id in ws.asset_ids() {
+            ws.set_stack_membership(&id, None).unwrap();
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+        import_all(&mut ws, src.path());
+        for id in ws.asset_ids() {
+            let membership = ws.asset(&id).unwrap().sidecar.stack_membership.get();
+            assert_eq!(membership, Some(&None), "taken apart on purpose");
+        }
+    }
+}
+
+/// A person can take the one file out of a stack that the other never got into. The import then leaves
+/// both alone.
+#[test]
+fn a_half_that_was_taken_out_is_not_stacked_with_the_one_that_was_missed() {
+    let is_in_stack = |ws: &Workspace, id: &Uuid| {
+        let membership = ws.asset(id).unwrap().sidecar.stack_membership.get();
+        membership.is_some_and(Option::is_some)
+    };
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("1.arw", b"1.arw")]);
+    import_all(&mut ws, src.path());
+    let raw = ws.asset_ids()[0];
+    let broken = Unwritable::make(&ws, &raw);
+    write_files(src.path(), &[("1.jpg", b"1.jpg")]);
+    assert_eq!(import_all(&mut ws, src.path()).not_joined.len(), 1);
+    let ids = ws.asset_ids();
+    let jpeg = *ids.iter().find(|id| **id != raw).unwrap();
+    assert!(is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
+
+    ws.set_stack_membership(&jpeg, None).unwrap();
+    broken.mend();
+    assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
+    assert!(!is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
+}
+
+/// The names of the photos that the library shows. Each stack has one member that stands for it, and
+/// the registers and the index agree on which.
+pub(crate) fn shown_names(ws: &Workspace) -> Vec<String> {
+    shown_by(ws.db(), &registers(ws))
+}
+
+/// Each asset with its name and its place in a stack.
+type Registers = Vec<(Uuid, String, Option<(Uuid, StackRole)>)>;
+
+fn registers(ws: &Workspace) -> Registers {
+    let of = |id: Uuid| {
+        let sidecar = &ws.asset(&id).unwrap().sidecar;
+        let stack = sidecar.stack_membership.get().and_then(Option::as_ref);
+        let name = sidecar.original_filename.clone().unwrap();
+        (id, name, stack.map(|stack| (stack.stack_id, stack.role)))
+    };
+    ws.asset_ids().into_iter().map(of).collect()
+}
+
+fn shown_by(db: &crate::db::DatabaseDriver, registers: &Registers) -> Vec<String> {
+    let mut stacks = std::collections::BTreeMap::<Uuid, Vec<(String, StackRole)>>::new();
+    for (id, _, stack) in registers {
+        if let Some((stack, role)) = stack {
+            let members = stacks.entry(*stack).or_default();
+            members.push((id.to_string(), *role));
+        }
+    }
+    for (stack, members) in stacks {
+        let rows = db.list_stack_members(&stack.to_string()).unwrap();
+        assert_eq!(rows.len(), members.len());
+        let rows = rows.into_iter().filter(|row| row.member_role == "primary");
+        let indexed: Vec<String> = rows.map(|row| row.asset_id).collect();
+        let signed = members.into_iter();
+        let signed = signed.filter(|(_, role)| *role == StackRole::Primary);
+        let signed: Vec<String> = signed.map(|(id, _)| id).collect();
+        assert_eq!(signed.len(), 1, "one member stands for a stack");
+        assert_eq!(signed, indexed);
+    }
+    let timeline = db.query_timeline(0, 100).unwrap();
+    let name = |id: &str| {
+        let mut of = registers.iter().filter(|(of, ..)| of.to_string() == id);
+        of.next().unwrap().1.clone()
+    };
+    let mut names: Vec<String> = timeline.iter().map(|row| name(&row.uuid)).collect();
+    names.sort();
+    names
+}
+
+/// [`shown_names`], which an index that is made again from the files shows too.
+pub(crate) fn shown_for_good(ws: Workspace) -> Vec<String> {
+    let (names, registers) = (shown_names(&ws), registers(&ws));
+    let root = ws.root().to_owned();
+    drop(ws);
+    fs::remove_file(root.join("index/library.sqlite")).unwrap();
+    let library = crate::library::open_library(&root).unwrap();
+    crate::library::rebuild_index(&library).unwrap();
+    assert_eq!(shown_by(&library.db, &registers), names, "a rebuilt index");
+    names
+}
+
+/// A HEIC, a RAW and a JPEG of one name, by the run that finds each, with a video of the name and
+/// edits of two of them.
+pub(crate) const TRIPLES: [[&[&str]; 3]; 10] = [
+    [&["heic", "arw", "jpg"], &[], &[]],
+    [&["heic", "arw"], &["jpg"], &[]],
+    [&["heic", "jpg"], &["arw"], &[]],
+    [&["arw", "jpg"], &["heic"], &[]],
+    [&["heic"], &["arw", "jpg"], &[]],
+    [&["arw"], &["heic", "jpg"], &[]],
+    [&["jpg"], &["heic", "arw"], &[]],
+    [&["heic"], &["arw"], &["jpg"]],
+    [&["arw"], &["heic"], &["jpg"]],
+    [&["jpg"], &["arw"], &["heic"]],
+];
+
+/// Import the files of each of [`TRIPLES`] by `import`, and see that the JPEG stands for them.
+pub(crate) fn assert_the_jpeg_stands(import: impl Fn(&mut Workspace, &Path)) {
+    for runs in TRIPLES {
+        let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = signed_workspace(lib_dir.path());
+        write_files(src.path(), &[("a.mov", b"a video"), ("a.jpg.dop", b"edit")]);
+        for run in runs.iter().filter(|run| !run.is_empty()) {
+            for ext in *run {
+                write_files(src.path(), &[(&format!("a.{ext}"), ext.as_bytes())]);
+                if *ext == "arw" {
+                    write_files(src.path(), &[("a.xmp", b"<x/>")]);
+                }
+            }
+            import(&mut ws, src.path());
+        }
+        assert_eq!(ws.asset_ids().len(), 6, "{runs:?}");
+        assert_eq!(shown_for_good(ws), ["a.jpg", "a.mov"], "{runs:?}");
+    }
+}
+
+/// Three files of one photograph are shown once, by the JPEG, whichever run finds each of them.
+#[test]
+fn the_jpeg_stands_for_a_heic_and_a_raw_in_every_order_of_runs() {
+    assert_the_jpeg_stands(|ws, src| {
+        import_all(ws, src);
+        for id in ws.asset_ids() {
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+    });
+}
+
+/// The JPEG of another folder takes the place of a HEIC that is not beside it, and a HEIC takes the
+/// place of no JPEG.
+#[test]
+fn a_file_of_another_folder_stands_by_the_same_rule() {
+    for (first, second) in [("heic", "jpg"), ("jpg", "heic")] {
+        let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = signed_workspace(lib_dir.path());
+        for (folder, ext) in [("x", first), ("y", second)] {
+            write_files(
+                src.path(),
+                &[
+                    (&format!("{folder}/a.arw"), b"raw"),
+                    (&format!("{folder}/a.{ext}"), ext.as_bytes()),
+                ],
+            );
+            import_all(&mut ws, &src.path().join(folder));
+        }
+        assert_eq!(ws.asset_ids().len(), 3);
+        assert_eq!(shown_names(&ws), ["a.jpg"], "{first}, then {second}");
+    }
+}
+
+/// The still of a Live Photo stays the one that is shown.
+#[test]
+fn a_jpeg_does_not_take_the_place_of_a_live_photo() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let id = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    let (still, clip) = (iphone_heic(id), iphone_mov(id));
+    write_files(src.path(), &[("x/a.heic", &still), ("x/a.mov", &clip)]);
+    import_all(&mut ws, &src.path().join("x"));
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+    let pair = [
+        ("y/a.heic", &*still),
+        ("y/a.arw", b"raw"),
+        ("y/a.jpg", b"j"),
+    ];
+    write_files(src.path(), &pair);
+    import_all(&mut ws, &src.path().join("y"));
+    assert_eq!(ws.asset_ids().len(), 4);
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+}
+
+/// The first member that is imported stands for its stack, so none is hidden behind a file that
+/// could not be imported.
+#[test]
+fn the_first_imported_member_stands_for_the_stack() {
+    let one = [("id".to_owned(), MemberRole::Primary)];
+    for (is_stacked, declared, imported, role) in [
+        (true, MemberRole::Primary, &[][..], MemberRole::Primary),
+        (true, MemberRole::Raw, &[][..], MemberRole::Primary),
+        (true, MemberRole::Primary, &one, MemberRole::Alternate),
+        (true, MemberRole::Raw, &one, MemberRole::Raw),
+        (true, MemberRole::Sidecar, &[][..], MemberRole::Sidecar),
+        (false, MemberRole::Raw, &[][..], MemberRole::Raw),
+        (false, MemberRole::Primary, &one, MemberRole::Primary),
+    ] {
+        assert_eq!(role_in_stack(is_stacked, declared, imported), role);
+    }
 }

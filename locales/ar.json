@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "مؤرخة بتاريخ ملفها لأنها لا تذكر وقت التقاطها: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "استُوردت لكن تعذّرت قراءة الصورة: {count}",
     "origin": "machine",
@@ -3334,6 +3339,11 @@
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
   },
+  "app.import_folders.count.import_time": {
+    "message": "بلا تاريخ، لذا أخذت وقت الاستيراد: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
+  },
   "app.import_folders.count.imported": {
     "message": "المستوردة: {count}",
     "origin": "machine",
@@ -3348,6 +3358,11 @@
     "message": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
   },
   "app.import_folders.count.not_reached": {
     "message": "لم يصل إليها قبل التوقف: {count}",
@@ -3388,6 +3403,26 @@
     "message": "استبعاد {name}",
     "origin": "machine",
     "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.export.as_files": {
+    "message": "استيراد كملفات عادية",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "استبعاد التصدير",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "تحتوي هذه المجلدات على تصدير من Google Takeout:\n{folders}\n\nعند استيراده كملفات عادية ستفقد صوره التواريخ والأماكن والتعليقات والألبومات الموجودة في سجلات التصدير فقط. لا يستطيع هذا التطبيق قراءة تلك السجلات.\n\nاستبعد التصدير هنا، وأغلق هذه النافذة، واستورده أولًا في الطرفية:\n{command}\n\nيُنسخ التصدير، لذا يحتاج قرص المكتبة إلى مساحة لكل صوره ومقاطع الفيديو فيه، ونحو عُشر إضافي.\n\nثم استورد الباقي هنا. إذا استوردت الباقي أولًا، فلن تحصل الصور الموجودة في كليهما على ما تقوله السجلات.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "توجد سجلات من تصدير Google Takeout هذه بين ملفات أخرى:\n{files}\n\nعند استيرادها كملفات عادية ستفقد صورها التواريخ والأماكن والتعليقات والألبومات الموجودة في السجلات فقط. انقل كل سجل مع صورته إلى مجلد جديد خاص بها، ثم استورد مرة أخرى. أنشئ مجلدًا لكل مجلد جاءت منه، حتى لا يحل ملف محل آخر بالاسم نفسه. لا يُنسخ شيء على القرص نفسه.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "لا يمكن تحويل أحد المجلدات إلى ألبوم. أعد تسميته أو استبعده. {detail}",
@@ -3448,6 +3483,11 @@
     "message": "لم تُستورد",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "ليست مع صورتها",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.nothing_read": {
     "message": "تعذّرت قراءة أي شيء. قد يكون القرص معطلًا أو غير متصل. أعد توصيله ثم استورد مرة أخرى.",

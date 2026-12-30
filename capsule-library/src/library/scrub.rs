@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use capsule_core::sidecar::LibraryConfigCbor;
 use uuid::Uuid;
 
+use crate::library::derivative_root::{DerivativeName, DerivativeRoot, classify_derivative};
 use crate::library::error::LibraryError;
 use crate::library::media_name::{
     MediaName, Record, asset_of_record, classify_path, unfinished_original,
@@ -40,7 +41,7 @@ pub(crate) fn scrub_import_staging(root: &Path) {
 }
 
 /// Run a startup scrub if more than 7 days have passed since the last one.
-/// Removes the unfinished writes older than 5 minutes from `media/` and updates
+/// Removes the unfinished writes older than 5 minutes from `media/` and from the derivatives and updates
 /// `config.last_scrubbed_at`. `now` is in Unix seconds.
 pub(crate) fn startup_scrub(
     root: &Path,
@@ -56,15 +57,16 @@ pub(crate) fn startup_scrub(
         return Ok(());
     }
 
+    let stale_cutoff = u64::try_from(now)
+        .ok()
+        .and_then(|now| now.checked_sub(TMP_AGE_SECS))
+        .and_then(|cutoff| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(cutoff)))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let media_dir = root.join("media");
     if media_dir.exists() {
-        let stale_cutoff = u64::try_from(now)
-            .ok()
-            .and_then(|now| now.checked_sub(TMP_AGE_SECS))
-            .and_then(|cutoff| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(cutoff)))
-            .unwrap_or(SystemTime::UNIX_EPOCH);
         scrub_unfinished_before(&media_dir, stale_cutoff)?;
     }
+    scrub_unfinished_derivatives(&DerivativeRoot::of_library(root), stale_cutoff);
 
     config.last_scrubbed_at = Some(now);
     Ok(())
@@ -116,31 +118,50 @@ pub(crate) fn scrub_unfinished_before(
         .filter_map(Result::ok)
     {
         let path = entry.path();
-        if !path.is_file() {
+        // By its name first, which the listing has. To look at every file of a large library takes a
+        // disk that seeks many minutes, and the open waits for this.
+        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) || !path.is_file() {
             continue;
         }
-        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) {
+        if !is_older(path, stale_cutoff) {
             continue;
         }
-        match path.metadata().and_then(|m| m.modified()) {
-            Ok(mtime) if mtime < stale_cutoff => {
-                if lost.has(dir, path) {
-                    tracing::warn!(path = %path.display(), "scrub: this is the lost original of a photo under another name; it stays");
-                    continue;
-                }
-                match fs::remove_file(path) {
-                    Ok(()) => {
-                        tracing::info!(path = %path.display(), "scrub: removed what a write left");
-                    }
-                    Err(error) => {
-                        tracing::warn!(path = %path.display(), %error, "scrub: could not remove what a write left");
-                    }
-                }
-            }
-            _ => {}
+        if lost.has(dir, path) {
+            tracing::warn!(path = %path.display(), "scrub: this is the lost original of a photo under another name; it stays");
+            continue;
         }
+        remove_left(path);
     }
     Ok(())
+}
+
+/// Removes the unfinished writes of derivatives whose mtime is before `stale_cutoff`, and nothing
+/// else. A tree that is not there, or cannot be read, is left to be.
+fn scrub_unfinished_derivatives(root: &DerivativeRoot, stale_cutoff: SystemTime) {
+    let entries = walkdir::WalkDir::new(root.path())
+        .into_iter()
+        .filter_map(Result::ok);
+    for entry in entries {
+        let named = entry.file_name().to_str().and_then(classify_derivative);
+        let is_unfinished = matches!(named, Some((_, DerivativeName::Unfinished)));
+        if is_unfinished && entry.file_type().is_file() && is_older(entry.path(), stale_cutoff) {
+            remove_left(entry.path());
+        }
+    }
+}
+
+fn is_older(path: &Path, cutoff: SystemTime) -> bool {
+    let modified = path.metadata().and_then(|meta| meta.modified());
+    modified.is_ok_and(|modified| modified < cutoff)
+}
+
+fn remove_left(path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => tracing::info!(path = %path.display(), "scrub: removed what a write left"),
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "scrub: could not remove what a write left");
+        }
+    }
 }
 
 #[cfg(test)]

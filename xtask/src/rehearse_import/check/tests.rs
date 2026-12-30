@@ -27,7 +27,8 @@ fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 fn the_originals_are_told_from_what_is_written_about_them() {
     let library = tempfile::tempdir().unwrap();
     let month = library.path().join("media/2024/2024-02");
-    let derivatives = month.join("derivatives");
+    let derivatives = library.path().join("derivatives/2024/2024-02");
+    fs::create_dir_all(&month).unwrap();
     fs::create_dir_all(&derivatives).unwrap();
     let id = ID.replace('-', "");
     for own in ["sidecar.cbor", "provenance.cbor", "metadata.bin", "jpg.tmp"] {

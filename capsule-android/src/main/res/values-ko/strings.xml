@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">파일 확인 중…</string>
     <string name="app_import_folders_check_stale">이 확인 후에 선택을 변경했습니다. 무엇을 가져올지 보려면 다시 확인하세요.</string>
     <string name="app_import_folders_check_stop">확인 중단</string>
+    <string name="app_import_folders_count_by_file">촬영 시간이 없어 파일 날짜를 사용하는 항목: %s</string>
     <string name="app_import_folders_count_damaged">가져왔지만 이미지를 읽을 수 없음: %s</string>
     <string name="app_import_folders_count_duplicates">이미 보관함에 있거나 폴더에 중복됨: %s</string>
     <string name="app_import_folders_count_excluded">요청에 따라 제외됨: %s</string>
     <string name="app_import_folders_count_failed">읽거나 가져올 수 없음: %s</string>
+    <string name="app_import_folders_count_import_time">날짜가 없어 가져온 시간이 지정된 항목: %s</string>
     <string name="app_import_folders_count_imported">가져옴: %s</string>
     <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
     <string name="app_import_folders_count_no_preview">Capsule이 아직 표시할 수 없는 형식: %s</string>
+    <string name="app_import_folders_count_not_joined">가져왔지만 해당 사진과 따로 표시됨: %s</string>
     <string name="app_import_folders_count_not_reached">중단 전에 처리하지 못함: %s</string>
     <string name="app_import_folders_count_undated">날짜가 없어 가져온 시간이 지정될 항목: %s</string>
     <string name="app_import_folders_count_unpaired">사진이 없는 메타데이터 파일: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">이 패턴은 사용할 수 없습니다: %s</string>
     <string name="app_import_folders_exclude_field">제외할 항목(예: *.mov 또는 Thumbnails)</string>
     <string name="app_import_folders_exclude_name">%s 제외</string>
+    <string name="app_import_folders_export_as_files">일반 파일로 가져오기</string>
+    <string name="app_import_folders_export_leave_out">내보내기 자료 제외</string>
+    <string name="app_import_folders_failed_export">이 폴더에 Google Takeout 내보내기 자료가 있습니다:\n%1$s\n\n일반 파일로 가져오면 내보내기 자료의 기록에만 있는 날짜, 장소, 설명, 앨범이 사진에서 사라집니다. 이 앱은 그 기록을 읽을 수 없습니다.\n\n여기서는 내보내기 자료를 제외하고 이 창을 닫은 다음, 터미널에서 먼저 가져오세요:\n%2$s\n\n내보내기 자료는 복사되므로 라이브러리 디스크에 모든 사진과 비디오를 담을 공간과 약 10분의 1의 여유가 더 필요합니다.\n\n그런 다음 나머지를 여기에서 가져오세요. 나머지를 먼저 가져오면 양쪽에 있는 사진에는 기록의 내용이 들어가지 않습니다.</string>
+    <string name="app_import_folders_failed_export_loose">Google Takeout 내보내기 자료의 기록이 다른 파일 사이에 있습니다:\n%s\n\n일반 파일로 가져오면 기록에만 있는 날짜, 장소, 설명, 앨범이 사진에서 사라집니다. 각 기록을 해당 사진과 함께 새로운 별도 폴더로 옮긴 다음 다시 가져오세요. 이름이 같은 파일이 서로 대체되지 않도록 원래 폴더마다 새 폴더를 하나씩 만드세요. 같은 디스크에서는 아무것도 복사되지 않습니다.</string>
     <string name="app_import_folders_failed_folder">앨범으로 만들 수 없는 폴더가 있습니다. 이름을 바꾸거나 제외하세요. %s</string>
     <string name="app_import_folders_failed_other">파일을 가져올 수 없습니다: %s</string>
     <string name="app_import_folders_flag">새 사진의 깃발</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">여기에 표시되지 않음: %s</string>
     <string name="app_import_folders_no_extension">확장자 없음</string>
     <string name="app_import_folders_not_imported">가져오지 못한 항목</string>
+    <string name="app_import_folders_not_joined">사진과 따로 있는 항목</string>
     <string name="app_import_folders_nothing_read">아무것도 읽을 수 없습니다. 디스크가 고장 났거나 연결이 끊어졌을 수 있습니다. 다시 연결한 후 다시 가져오세요.</string>
     <string name="app_import_folders_open">가져오기…</string>
     <string name="app_import_folders_planning">폴더를 살펴보는 중…</string>

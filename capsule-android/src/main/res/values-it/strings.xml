@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">Controllo dei file…</string>
     <string name="app_import_folders_check_stale">Hai modificato la scelta dopo questo controllo. Controlla di nuovo per vedere cosa verrebbe importato.</string>
     <string name="app_import_folders_check_stop">Interrompi controllo</string>
+    <string name="app_import_folders_count_by_file">Con la data del loro file, perché non indicano quando sono stati scattati: %s</string>
     <string name="app_import_folders_count_damaged">Importati, ma l’immagine non è leggibile: %s</string>
     <string name="app_import_folders_count_duplicates">Già nella libreria o doppi nelle cartelle: %s</string>
     <string name="app_import_folders_count_excluded">Esclusi come richiesto: %s</string>
     <string name="app_import_folders_count_failed">Impossibili da leggere o importare: %s</string>
+    <string name="app_import_folders_count_import_time">Senza data, quindi hanno ricevuto l’ora dell’importazione: %s</string>
     <string name="app_import_folders_count_imported">Importati: %s</string>
     <string name="app_import_folders_count_links">Collegamenti a cartelle, non seguiti: %s</string>
     <string name="app_import_folders_count_no_preview">In un formato che Capsule non può ancora mostrare: %s</string>
+    <string name="app_import_folders_count_not_joined">Importati, ma mostrati separati dalla loro foto: %s</string>
     <string name="app_import_folders_count_not_reached">Non raggiunti prima dell’interruzione: %s</string>
     <string name="app_import_folders_count_undated">Senza data, quindi riceverebbero l’ora dell’importazione: %s</string>
     <string name="app_import_folders_count_unpaired">File di metadati senza la loro foto: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">Questo modello non può essere usato: %s</string>
     <string name="app_import_folders_exclude_field">Escludi, ad esempio *.mov o Thumbnails</string>
     <string name="app_import_folders_exclude_name">Escludi %s</string>
+    <string name="app_import_folders_export_as_files">Importa come file normali</string>
+    <string name="app_import_folders_export_leave_out">Escludi l’esportazione</string>
+    <string name="app_import_folders_failed_export">Queste cartelle contengono un’esportazione di Google Takeout:\n%1$s\n\nImportate come file normali, le sue foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede dell’esportazione. Questa app non può leggere quelle schede.\n\nEscludi qui l’esportazione, chiudi questa finestra e importala prima in un terminale:\n%2$s\n\nL’esportazione viene copiata, quindi il disco della libreria deve avere spazio per tutte le sue foto e i suoi video, e circa un decimo in più.\n\nPoi importa qui il resto. Se importi prima il resto, le foto presenti in entrambi non ricevono i dati delle schede.</string>
+    <string name="app_import_folders_failed_export_loose">Queste schede di un’esportazione di Google Takeout si trovano tra altri file:\n%s\n\nImportate come file normali, le loro foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede. Sposta ogni scheda, insieme alla sua foto, in una nuova cartella a parte e importa di nuovo. Creane una per ogni cartella di provenienza, così nessun file ne sostituisce un altro con lo stesso nome. Sullo stesso disco non viene copiato nulla.</string>
     <string name="app_import_folders_failed_folder">Una cartella non può diventare un album. Rinominala o escludila. %s</string>
     <string name="app_import_folders_failed_other">Impossibile importare i file: %s</string>
     <string name="app_import_folders_flag">Contrassegno per le nuove foto</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">Non mostrati qui: %s</string>
     <string name="app_import_folders_no_extension">Senza estensione</string>
     <string name="app_import_folders_not_imported">Non importati</string>
+    <string name="app_import_folders_not_joined">Separati dalla loro foto</string>
     <string name="app_import_folders_nothing_read">Non è stato possibile leggere nulla. Il disco potrebbe essere guasto o scollegato. Ricollegalo, poi importa di nuovo.</string>
     <string name="app_import_folders_open">Importa…</string>
     <string name="app_import_folders_planning">Esame delle cartelle…</string>

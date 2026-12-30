@@ -2651,6 +2651,10 @@
     "message": "Stop Checking",
     "context": "Button that stops the check."
   },
+  "app.import_folders.count.by_file": {
+    "message": "Dated by their file, because they do not say when they were taken: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files that do not say when they were taken. They get the date of the file itself."
+  },
   "app.import_folders.count.damaged": {
     "message": "Imported, but the picture can't be read: {count}",
     "context": "Line of the report of an import. {count} is a number of files that seem damaged. They are kept as they are."
@@ -2667,6 +2671,10 @@
     "message": "Could not be read or imported: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files."
   },
+  "app.import_folders.count.import_time": {
+    "message": "Without a date, so they got the time of the import: {count}",
+    "context": "Line of the report of an import. {count} is a number of files that do not say when they were taken, and whose file has no usable date either."
+  },
   "app.import_folders.count.imported": {
     "message": "Imported: {count}",
     "context": "Line of the report of an import. {count} is a number of files."
@@ -2678,6 +2686,10 @@
   "app.import_folders.count.no_preview": {
     "message": "In a format Capsule can't show yet: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files. They are imported all the same."
+  },
+  "app.import_folders.count.not_joined": {
+    "message": "Imported, but shown apart from the photo they belong to: {count}",
+    "context": "Line of the report of an import. {count} is a number of files, such as sidecars or the RAW of a JPEG, that are in the library and could not be joined to the photo they lay beside."
   },
   "app.import_folders.count.not_reached": {
     "message": "Not reached before it stopped: {count}",
@@ -2710,6 +2722,22 @@
   "app.import_folders.exclude.name": {
     "message": "Leave out {name}",
     "context": "Accessibility label of the Leave Out button. {name} is a file extension or a folder's path."
+  },
+  "app.import_folders.export.as_files": {
+    "message": "Import as Ordinary Files",
+    "context": "Button. Goes on although the folders hold an export from Google Photos, and reads its files like any others."
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Leave Out the Export",
+    "context": "Button (verb). Takes the folders of an export from Google Photos out of what is imported."
+  },
+  "app.import_folders.failed.export": {
+    "message": "These folders hold a Google Takeout export:\n{folders}\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export's records have. This app can't read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n{command}\n\nThe export is copied, so the library's disk needs room for all its photos and videos, and about a tenth more.\n\nThen import the rest here. If you import the rest first, photos that are in both don't get what the records say.",
+    "context": "Why nothing was imported. Google Takeout is the name of Google's export service. {folders} is a list of folders, one on a line, and {command} a command to type in a terminal. The button Leave Out the Export is below."
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "These records of a Google Takeout export lie among other files:\n{files}\n\nImported as ordinary files, their photos would lose the dates, places, captions and albums that only the records have. Move each record, together with its photo, into a new folder of their own, and import again. Make one for each folder they come from, so that no file replaces another of the same name. On the same disk that copies nothing.",
+    "context": "Why nothing was imported. Google Takeout is the name of Google's export service, and a record is the small file with which it describes one photo. {files} is a list of files, one on a line."
   },
   "app.import_folders.failed.folder": {
     "message": "A folder can't become an album. Rename it or leave it out. {detail}",
@@ -2758,6 +2786,10 @@
   "app.import_folders.not_imported": {
     "message": "Not Imported",
     "context": "Heading over the files that could not be read or imported, each with the reason."
+  },
+  "app.import_folders.not_joined": {
+    "message": "Not with Their Photo",
+    "context": "Heading over the files that were imported but could not be joined to the photo they belong to, each with the reason."
   },
   "app.import_folders.nothing_read": {
     "message": "Nothing could be read. The disk may have failed or be disconnected. Connect it again, then import again.",

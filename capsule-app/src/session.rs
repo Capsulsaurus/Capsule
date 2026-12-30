@@ -13,7 +13,7 @@
 //! file at most. A run of an edit folder ([`edit_folder`]) does the same, and the
 //! two take turns.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, Exclusions, FolderAlbumError, FolderAlbums,
-    ImportActionPlan, ImportConfig, ImportExecutionSummary, ImportProgressEvent, ImportRecords,
-    Interlude, NotEnoughSpace, PlanCounts, SourceGone, SourceMetadataIndex, execute_beside, plan,
-    scan_paths_with_records,
+    CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FolderAlbumError,
+    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportExecutionSummary,
+    ImportProgressEvent, ImportRecords, Interlude, NotEnoughSpace, PlanCounts, SourceGone,
+    SourceMetadataIndex, execute_beside, plan, scan_paths_with_records,
 };
 use capsule_library::library::LibraryGone;
 use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
@@ -75,6 +75,8 @@ pub struct Import {
     pub sources: Vec<PathBuf>,
     /// What to leave out of them.
     pub exclusions: Exclusions,
+    /// Whether another service's export among them is refused or read as ordinary files.
+    pub foreign: ForeignExports,
     /// The album to put them in, or `None` for the one the owner's settings give.
     pub album: Option<Uuid>,
     /// Whether each folder right below a source gives its files the album of its name.
@@ -100,6 +102,10 @@ pub enum ImportFailure {
     /// The library's disk does not take writes any more.
     #[error(transparent)]
     LibraryGone(LibraryGone),
+    /// The sources hold an export of another service, which has to be read as one or be said to be
+    /// ordinary files.
+    #[error(transparent)]
+    Export(ExportFound),
     /// A folder has no one album.
     #[error(transparent)]
     Folder(Arc<FolderAlbumError>),
@@ -127,6 +133,8 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for ImportFailure {
             Self::NoSpace(*space)
         } else if let Some(gone) = error.downcast_ref::<LibraryGone>() {
             Self::LibraryGone(gone.clone())
+        } else if let Some(found) = error.downcast_ref::<ExportFound>() {
+            Self::Export(found.clone())
         } else {
             Self::Other(error.to_string())
         }
@@ -167,7 +175,7 @@ pub enum Event {
     Swept {
         /// The photos that are in the trash now.
         ids: Vec<Uuid>,
-        /// Photos this device may not change.
+        /// Photos this device may not change, and files that did not go with their photo.
         refused: Vec<Refused>,
         /// What stopped it before the end.
         error: Option<WriteError>,
@@ -505,6 +513,7 @@ fn start_planning(
     let Import {
         sources,
         exclusions,
+        foreign,
         album,
         folders_as_albums,
         skip_unchanged,
@@ -526,7 +535,7 @@ fn start_planning(
     );
     plan_apart(token, planner, move || {
         all_there(&sources).map_err(ImportFailure::SourceGone)?;
-        let (scan, source) = scan_paths_with_records(&sources, &exclusions)?;
+        let (scan, source) = scan_paths_with_records(&sources, &exclusions, foreign)?;
         tracing::info!(
             candidates = scan.candidates.len(),
             covered_files = source.len(),
@@ -691,7 +700,8 @@ impl Desk {
                 // A verdict that was never written left nothing to put back.
                 let written = self.written.get(&undo.of).map_or(&[][..], Vec::as_slice);
                 let outcome = put_back(ws, &undo, written);
-                if outcome.is_ok() {
+                // One that left a photo out can be asked for again.
+                if matches!(&outcome, Ok((_, refused)) if refused.is_empty()) {
                     self.written.remove(&undo.of);
                 }
                 report(undo.serial, outcome, emit);
@@ -820,10 +830,11 @@ fn decide(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
     if let Some(id) = verdict.targets.iter().find(|id| ws.asset(id).is_none()) {
         return Err(LifecycleError::NotFound(format!("asset {id}")).into());
     }
+    let stacks: HashSet<Uuid> = verdict.stacks.iter().copied().collect();
     let is_whole = |id: &Uuid| {
         let asset = ws.asset(id);
         let stack = asset.and_then(|asset| asset.sidecar.stack_membership.get()?.as_ref());
-        stack.is_some_and(|stack| verdict.stacks.contains(&stack.stack_id))
+        stack.is_some_and(|stack| stacks.contains(&stack.stack_id))
     };
     // Those apart are flagged without the rest of a stack that is open.
     let (whole, apart): (Vec<Uuid>, Vec<Uuid>) =
@@ -896,10 +907,12 @@ fn sweep(ws: &mut Workspace, asked: &Sweep, cap: usize) -> Event {
     if let Err(error) = &done {
         tracing::warn!(swept = ids.len(), %error, "session: the sweep stopped");
     }
+    let left = ws.left_behind(&ids).into_iter().map(Refused::from);
+    let refused: Vec<Refused> = refused.into_iter().map(Refused::from).chain(left).collect();
     tracing::info!(swept = ids.len(), refused = refused.len(), "session: swept");
     Event::Swept {
         ids,
-        refused: refused.into_iter().map(Refused::from).collect(),
+        refused,
         error: done.err(),
     }
 }

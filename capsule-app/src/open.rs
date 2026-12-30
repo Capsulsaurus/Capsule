@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use capsule_core::crypto::primitives::DeviceTier;
-use capsule_library::lifecycle::{LifecycleError, Workspace};
+use capsule_library::lifecycle::{LifecycleError, OpenProgress, Workspace};
 use directories::ProjectDirs;
 use rusqlite::{Connection, OpenFlags};
 use thiserror::Error;
@@ -48,10 +48,24 @@ impl Opener<'_> {
     /// # Errors
     ///
     /// [`OpenError`].
-    #[tracing::instrument(skip_all, fields(library = %library.display()))]
     pub fn open(&self, library: &Path, passphrase: &str) -> Result<Workspace, OpenError> {
+        self.open_watched(library, passphrase, &mut |_| ())
+    }
+
+    /// [`open`](Self::open), telling `watch` how far it is ([`Workspace::open_watched`]).
+    ///
+    /// # Errors
+    ///
+    /// [`OpenError`].
+    #[tracing::instrument(skip_all, fields(library = %library.display()))]
+    pub fn open_watched(
+        &self,
+        library: &Path,
+        passphrase: &str,
+        watch: &mut dyn FnMut(OpenProgress),
+    ) -> Result<Workspace, OpenError> {
         let mut ws = self
-            .open_as_it_is(library, passphrase)
+            .open_as_it_is(library, passphrase, watch)
             .map_err(OpenError::Library)?;
         // An album's keys are durable, so this finds the one made before and never replaces it.
         let default_album = ws.default_album_id();
@@ -61,7 +75,7 @@ impl Opener<'_> {
         Ok(ws)
     }
 
-    /// [`open`](Self::open) without adding anything to the library, for a client that only looks.
+    /// [`open_watched`](Self::open_watched) without adding anything to the library, for a client that only looks.
     ///
     /// # Errors
     ///
@@ -70,9 +84,10 @@ impl Opener<'_> {
         &self,
         library: &Path,
         passphrase: &str,
+        watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Workspace, LifecycleError> {
         let params = DeviceTier::Normal.params();
-        let mut ws = Workspace::open(library, passphrase.as_bytes(), params)?
+        let mut ws = Workspace::open_watched(library, passphrase.as_bytes(), params, watch)?
             .with_client_id(self.client_id, self.client_version);
         if let Some(store) = &self.sync_store {
             let newer = newer_held(store);

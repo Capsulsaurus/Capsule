@@ -29,7 +29,7 @@ use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
-use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
+use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar, stands_at};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::sidecar::{CaptureSource, Gps, GpsSource, StackRole};
 use serde::Deserialize;
@@ -92,7 +92,9 @@ struct Listed {
 
 /// Remove the files that Capsule's own export wrote beside the photos from `files`, and return what
 /// they say. One that describes no file, or that is damaged, is named in `notes`. One that a failing read
-/// kept from being known stays in `files`, and is named with the photo beside it in [`Export::unread`].
+/// kept from being known stays in `files`, and is named with the photo beside it in
+/// [`Export::unread`]. So is one of `known_unread`, the files that an earlier look could not read, unless it
+/// is known now.
 ///
 /// # Errors
 ///
@@ -101,10 +103,16 @@ pub(crate) fn take(
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
     roots: &[SourceRoot],
+    known_unread: &BTreeMap<PathBuf, String>,
 ) -> Result<Export, SourceGone> {
     let mut own: BTreeMap<PathBuf, Own> = BTreeMap::new();
     for path in files.iter() {
-        if let Some(recognised) = recognise(path, roots)? {
+        // Its first bytes can tell what a file is that does not read to its end.
+        let recognised = recognise(path, roots)?.or_else(|| {
+            let reason = known_unread.get(path)?;
+            Some(Own::Unread(reason.clone()))
+        });
+        if let Some(recognised) = recognised {
             own.insert(path.clone(), recognised);
         }
     }
@@ -495,6 +503,11 @@ impl Export {
                 (path, role)
             })
             .collect();
+        // An export of a stack that two files stood for has both as the primary.
+        let place = |path: &Path, role: &MemberRole| match role {
+            MemberRole::Primary => stands_at(path),
+            _ => 0,
+        };
         // The representative comes first, and the rest in the order of their names, the sidecars
         // after the photos they are attached to.
         members.sort_by(|(a, a_role), (b, b_role)| {
@@ -503,7 +516,8 @@ impl Export {
                 MemberRole::Sidecar => 2,
                 _ => 1,
             };
-            (last(a_role), a).cmp(&(last(b_role), b))
+            let a = (last(a_role), place(a, a_role), a);
+            a.cmp(&(last(b_role), place(b, b_role), b))
         });
         let mut primaries = members
             .iter_mut()

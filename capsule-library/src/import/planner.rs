@@ -28,6 +28,7 @@ use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::scanner::passed_over_files;
 use crate::import::sources::shares_copies;
 use crate::library::{LibraryError, available_bytes};
+use crate::lifecycle::Previews;
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
 /// and one file cannot be deleted out of an archive, nor the archive for the sake of one file.
@@ -67,6 +68,10 @@ pub struct ImportConfig {
     /// instead of being read, while their size and modification time are the same. Empty by default,
     /// because bytes that changed while both stayed the same would be reported as held.
     pub known: KnownSources,
+    /// Whether the run makes each preview with the thumbnail, or leaves it for
+    /// [`Workspace::make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
+    /// A streaming import makes them whatever this says, because its originals leave the device.
+    pub previews: Previews,
 }
 
 impl Default for ImportConfig {
@@ -79,6 +84,7 @@ impl Default for ImportConfig {
             force_reimport_duplicates: false,
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
+            previews: Previews::Now,
         }
     }
 }
@@ -272,6 +278,9 @@ impl PlanCounts {
     }
 }
 
+/// The primary file of a candidate, and files of it with their sizes.
+type SureFiles<'a> = (&'a Path, Vec<(&'a Path, u64)>);
+
 impl ImportActionPlan {
     /// What the plan saw of `path`.
     pub(crate) fn seen(&self, path: &Path) -> SeenSource {
@@ -283,16 +292,27 @@ impl ImportActionPlan {
     /// one size the first is not a copy of another. `held` are the sizes of the assets, or `None`
     /// where every file is imported whatever the library holds.
     pub(crate) fn sure_sizes(&self, held: Option<&HashSet<u64>>) -> Vec<(&Path, u64)> {
+        let files = self.sure_files(held).into_iter();
+        files
+            .map(|(primary, files)| (primary, files.iter().map(|(_, len)| len).sum()))
+            .collect()
+    }
+
+    /// The files behind [`Self::sure_sizes`]: for each candidate its primary file, and those of its
+    /// files that are sure to be imported, with their sizes.
+    pub(crate) fn sure_files(&self, held: Option<&HashSet<u64>>) -> Vec<SureFiles<'_>> {
         let mut met = HashSet::new();
         let importing = self.actions.iter().filter(|(_, d)| d.imports());
         importing
             .map(|(candidate, decision)| {
                 let paths = candidate.source_paths.iter();
-                let sizes = paths
+                let files = paths
                     .filter(|path| !decision.holds(path))
-                    .filter_map(|path| Some(self.seen(path).stat?.len))
-                    .filter(|len| held.is_none_or(|held| !held.contains(len) && met.insert(*len)));
-                (candidate.primary_path().as_path(), sizes.sum())
+                    .filter_map(|path| Some((path.as_path(), self.seen(path).stat?.len)))
+                    .filter(|(_, len)| {
+                        held.is_none_or(|held| !held.contains(len) && met.insert(*len))
+                    });
+                (candidate.primary_path().as_path(), files.collect())
             })
             .collect()
     }
@@ -658,7 +678,11 @@ pub(crate) fn import_size(
 
 /// The files the plan imports, by the hash of their bytes and, for a file whose bytes do not say
 /// which photo it is of, by the hash of each file beside it that does ([`copy_keys`]).
-type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
+type PlannedFiles = HashMap<CopyKey, PathBuf>;
+
+/// What a copy of a file is known by: its bytes, and for a file whose bytes do not say which photo it
+/// is of, those of that photo.
+pub(crate) type CopyKey = (Hash32, Option<Hash32>);
 
 /// The asset that holds the sidecar with the bytes of `hash` that stands beside one of `photos`.
 ///
@@ -714,7 +738,7 @@ pub(crate) fn identifies_photo(role: MemberRole, hash: &Hash32) -> bool {
 /// resolves to, so that `a.arw.dop` and an equal `a.jpg.dop` are two files. For an empty file it is
 /// every member of its candidate that identifies a photo, and one in common is enough, because a
 /// folder may hold only the RAW of a pair that another holds whole.
-fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<(Hash32, Option<Hash32>)> {
+fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<CopyKey> {
     if photos.is_empty() || identifies_photo(role, &hash) {
         vec![(hash, None)]
     } else {
@@ -740,6 +764,8 @@ pub(crate) struct Decider<'a> {
     twins: HashMap<(PathBuf, Hash32), PathBuf>,
     /// The files an earlier run relocated, whose assets are known whatever their bytes say.
     rejoined: Option<&'a Rejoined>,
+    /// The assets of the library that its index has no row for.
+    unindexed: HashMap<CopyKey, Uuid>,
 }
 
 impl<'a> Decider<'a> {
@@ -752,7 +778,16 @@ impl<'a> Decider<'a> {
             made: HashSet::new(),
             twins: HashMap::new(),
             rejoined: None,
+            unindexed: HashMap::new(),
         }
+    }
+
+    /// Take the files of `unindexed` as held too ([`Workspace::settle_index`]).
+    ///
+    /// [`Workspace::settle_index`]: crate::lifecycle::Workspace::settle_index
+    pub(crate) fn holding(mut self, unindexed: HashMap<CopyKey, Uuid>) -> Self {
+        self.unindexed = unindexed;
+        self
     }
 
     /// Take the files of `rejoined` as held by the assets they are.
@@ -899,6 +934,12 @@ impl<'a> Decider<'a> {
                 let held = db.find_by_hash(&hash.to_hex())?.map(|row| row.uuid);
                 held.filter(|uuid| !self.made.contains(uuid))
             };
+            let existing = existing.or_else(|| {
+                let unindexed = keys.iter().find_map(|key| self.unindexed.get(key));
+                let unindexed = unindexed.filter(|_| earlier.is_none())?;
+                tracing::debug!(path = %path.display(), asset_id = %unindexed, "import plan: held by an asset without an index row");
+                Some(unindexed.to_string())
+            });
             if let Some(uuid) = existing {
                 held.push(HeldMember {
                     path: path.clone(),

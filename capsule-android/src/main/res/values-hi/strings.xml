@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">फ़ाइलें जाँची जा रही हैं…</string>
     <string name="app_import_folders_check_stale">इस जाँच के बाद आपने चुनाव बदला है। क्या इंपोर्ट होगा, यह देखने के लिए दोबारा जाँचें।</string>
     <string name="app_import_folders_check_stop">जाँच रोकें</string>
+    <string name="app_import_folders_count_by_file">फ़ाइल की तारीख वाली, क्योंकि इनमें खींचे जाने का समय नहीं है: %s</string>
     <string name="app_import_folders_count_damaged">इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: %s</string>
     <string name="app_import_folders_count_duplicates">पहले से लाइब्रेरी में, या फ़ोल्डर में दो बार: %s</string>
     <string name="app_import_folders_count_excluded">आपके कहने पर छोड़ी गईं: %s</string>
     <string name="app_import_folders_count_failed">पढ़ी या इंपोर्ट नहीं हो सकीं: %s</string>
+    <string name="app_import_folders_count_import_time">बिना तारीख, इसलिए इंपोर्ट का समय मिला: %s</string>
     <string name="app_import_folders_count_imported">इंपोर्ट हुईं: %s</string>
     <string name="app_import_folders_count_links">फ़ोल्डर के लिंक, जो नहीं खोले गए: %s</string>
     <string name="app_import_folders_count_no_preview">ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: %s</string>
+    <string name="app_import_folders_count_not_joined">इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: %s</string>
     <string name="app_import_folders_count_not_reached">रुकने से पहले नहीं पहुँची: %s</string>
     <string name="app_import_folders_count_undated">बिना तारीख, इसलिए इंपोर्ट का समय मिलेगा: %s</string>
     <string name="app_import_folders_count_unpaired">बिना फ़ोटो वाली मेटाडेटा फ़ाइलें: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">इस पैटर्न का उपयोग नहीं हो सकता: %s</string>
     <string name="app_import_folders_exclude_field">छोड़ें, जैसे *.mov या Thumbnails</string>
     <string name="app_import_folders_exclude_name">%s छोड़ें</string>
+    <string name="app_import_folders_export_as_files">सामान्य फ़ाइलों के रूप में इंपोर्ट करें</string>
+    <string name="app_import_folders_export_leave_out">एक्सपोर्ट छोड़ें</string>
+    <string name="app_import_folders_failed_export">इन फ़ोल्डरों में Google Takeout का एक्सपोर्ट है:\n%1$s\n\nसामान्य फ़ाइलों के रूप में इंपोर्ट करने पर इसकी फ़ोटो वे तारीखें, स्थान, कैप्शन और एल्बम खो देंगी जो केवल एक्सपोर्ट के रिकॉर्ड में हैं। यह ऐप उन रिकॉर्ड को नहीं पढ़ सकता।\n\nयहाँ एक्सपोर्ट को छोड़ दें, यह विंडो बंद करें और पहले उसे टर्मिनल में इंपोर्ट करें:\n%2$s\n\nएक्सपोर्ट कॉपी किया जाता है, इसलिए लाइब्रेरी की डिस्क पर उसकी सभी फ़ोटो और वीडियो के लिए और लगभग दसवाँ हिस्सा अतिरिक्त जगह चाहिए।\n\nफिर बाकी को यहाँ इंपोर्ट करें। अगर आप बाकी को पहले इंपोर्ट करते हैं, तो दोनों में मौजूद फ़ोटो को रिकॉर्ड की जानकारी नहीं मिलती।</string>
+    <string name="app_import_folders_failed_export_loose">Google Takeout एक्सपोर्ट के ये रिकॉर्ड दूसरी फ़ाइलों के बीच हैं:\n%s\n\nसामान्य फ़ाइलों के रूप में इंपोर्ट करने पर इनकी फ़ोटो वे तारीखें, स्थान, कैप्शन और एल्बम खो देंगी जो केवल रिकॉर्ड में हैं। हर रिकॉर्ड को उसकी फ़ोटो के साथ एक नए अलग फ़ोल्डर में ले जाएँ और फिर से इंपोर्ट करें। जिस-जिस फ़ोल्डर से वे आते हैं, हर एक के लिए अलग नया फ़ोल्डर बनाएँ, ताकि एक ही नाम की कोई फ़ाइल दूसरी की जगह न ले। उसी डिस्क पर कुछ भी कॉपी नहीं होता।</string>
     <string name="app_import_folders_failed_folder">एक फ़ोल्डर एल्बम नहीं बन सकता। उसका नाम बदलें या उसे छोड़ दें। %s</string>
     <string name="app_import_folders_failed_other">फ़ाइलें इंपोर्ट नहीं हो सकीं: %s</string>
     <string name="app_import_folders_flag">नई फ़ोटो का फ़्लैग</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">यहाँ नहीं दिखाई गईं: %s</string>
     <string name="app_import_folders_no_extension">बिना एक्सटेंशन</string>
     <string name="app_import_folders_not_imported">इंपोर्ट नहीं हुईं</string>
+    <string name="app_import_folders_not_joined">अपनी फ़ोटो के साथ नहीं</string>
     <string name="app_import_folders_nothing_read">कुछ भी पढ़ा नहीं जा सका। हो सकता है कि डिस्क खराब हो या कनेक्ट न हो। उसे दोबारा कनेक्ट करें, फिर दोबारा इंपोर्ट करें।</string>
     <string name="app_import_folders_open">इंपोर्ट करें…</string>
     <string name="app_import_folders_planning">फ़ोल्डर देखे जा रहे हैं…</string>

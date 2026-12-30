@@ -274,6 +274,41 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
     }
 }
 
+/// While the preview is made too, its share is kept beside the frame's, and the share is enough.
+#[test]
+fn a_preview_takes_memory_beside_the_frame() {
+    use capsule_core::media::{DerivativeTier, encode_still_derivatives, still_variants};
+
+    let (width, height) = (3200, 2200);
+    let photo = jpeg(width, height, None);
+    let frame = RawshiftDecoder.decode(&photo, "jpg").unwrap();
+    let wanted = still_variants(DerivativeTier::GENERATED);
+    let (made, peak) =
+        crate::test_heap::peak_during(|| encode_still_derivatives(&frame, &wanted).unwrap());
+    assert!(made.deferred().is_empty());
+    let share = |previews| derive_bytes(width, height, previews);
+    let frame_alone = u64::from(width) * u64::from(height) * FRAME_BYTES_PER_PIXEL;
+    assert_eq!(share(Previews::Later), frame_alone);
+    let beside = share(Previews::Now) - frame_alone;
+    assert!(
+        peak as u64 <= beside,
+        "{peak} bytes, and {beside} were counted"
+    );
+
+    // What is read ahead keeps that share until the tiers are made.
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("a.jpg");
+    fs::write(&src, &photo).unwrap();
+    let staged = Staging::of(dir.path()).read(&src, true).unwrap();
+    let allowance = Recorded::default();
+    let read = ReadSource::read_ahead(staged, &src, Previews::Now, None, &allowance);
+    assert!(read.unwrap().is_ok());
+    assert_eq!(
+        allowance.asked().last(),
+        Some(&Asked::GiveBack(share(Previews::Now)))
+    );
+}
+
 /// The video that a phone writes after a picture is not held with it, and what is made of the picture
 /// is the same. Of a file whose picture has no end to find, all is held.
 #[test]

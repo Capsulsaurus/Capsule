@@ -70,8 +70,27 @@ unreadable.
 - Add `--dry-run` to see what would be imported without importing it, and `--exclude '*.mp4'` to leave files
   out. The report names each one. Do not leave out one of the numbered parts: the run stops, because a part
   can hold the captions and dates of photos in the others.
-- Without `--provider takeout`, the Takeout JSON is ignored: originals import, but albums,
+- Without `--provider takeout`, an import that finds an export stops before its first file and names its
+  folders. `--as-files` imports the export as ordinary files all the same: the photos come in, but albums,
   favorites, captions and JSON-only times and locations do not.
+- An export that lies among other files, as on an old drive, takes two runs. **Import the export first.** Of a
+  photo that is in both, the library keeps what the first import says of it:
+
+  ```sh
+  capsule import /mnt/drive/old/Takeout --provider takeout --library ~/capsule-library
+  capsule import /mnt/drive --exclude '/mnt/drive/old/Takeout/' --library ~/capsule-library
+  ```
+
+  The second run may use `--relocate` or `--folders-as-albums`, which an export cannot. A photo that the
+  export brought already then stays where it is. The first run copies, so the library's disk needs room for all
+  photos and videos of the export, and about a tenth more.
+- If you extracted the parts, bring them together in one folder before you import. The record of a photo can be in
+  another part than the photo, and nothing tells Capsule that a part is missing which it is not shown.
+- A folder of the export without the ones around it, such as `Photos from 2019` alone, is named too, when most of its
+  photos have a record.
+- A few records that lie loose among other photos are named one by one. Move each with its photo into a new
+  folder of their own, and run the import again. Make one for each folder they come from, so that no file writes over
+  another of the same name.
 - `--move` is refused for an archive, because a file cannot be deleted out of one. Do not use it on
   extracted folders either; copying keeps your fallback intact.
 - Re-running is **idempotent**: existing assets are skipped by content hash. Re-run to resume an
@@ -89,6 +108,10 @@ unreadable.
 | Favorite             | 5-star rating (Capsule has no separate favorite flag)                               |
 | Album                | A user tag with the album title; assets land in the library's default album         |
 | Text in the photo    | Its own caption and star rating fill gaps; its keywords become user tags            |
+
+The title of an album is in its `metadata.json`. Google translates that name (`Metadaten.json`). Capsule reads the
+translated file only if it also says when the album was made and who may see it, as older exports do. Otherwise the
+report names the file, and its photos come in without that tag.
 
 A location taken from the JSON is recorded as **manual**, not EXIF, because it did not come from
 the file's bytes.

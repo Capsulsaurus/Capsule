@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::*;
+use crate::db::{AssetStackRow, StackMemberRow};
 use crate::library::init::init_library;
 use crate::library::open::open_library;
 use crate::lifecycle::Workspace;
@@ -336,6 +337,84 @@ fn signed_rebuild_projects_stack_membership_into_the_index() {
 
     let members = lib.db.list_stack_members(&stack_id.to_string()).unwrap();
     assert_eq!(members.len(), 2, "both members are in `stack_members`");
+}
+
+/// The rows of a stack come from the signed files alone. An old row neither keeps a member out by
+/// having its number, nor stays when no file puts its asset in the stack.
+#[test]
+fn a_rebuild_writes_the_rows_of_a_stack_anew() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("lib");
+    let lib = init_library(&root, "T").unwrap();
+    let stack_id = Uuid::from_u128(0x57ACC);
+    let [jpeg, raw, gone] = [0x91, 0x92, 0x93].map(Uuid::from_u128);
+    // Two devices may have given out one number.
+    let signed = [
+        (jpeg, StackRole::Primary, 0),
+        (raw, StackRole::Member, 1),
+        (Uuid::from_u128(0x94), StackRole::Member, 1),
+    ];
+    for (id, role, index) in signed {
+        let mut sidecar = signed_sidecar(id, 0x11);
+        let membership = StackMembership {
+            stack_id,
+            stack_type: StackType::RawJpeg,
+            role,
+            member_index: Some(index),
+            unknown: Default::default(),
+        };
+        let stamp = Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1));
+        sidecar.stack_membership.set(Some(membership), stamp);
+        write_signed(&root.join(FIXTURE_MEDIA), &sidecar);
+    }
+    let old = [(raw, 0, "primary"), (gone, 1, "raw")];
+    for (asset, number, role) in old {
+        let row = StackMemberRow {
+            id: format!("{stack_id}#{number}"),
+            stack_id: stack_id.to_string(),
+            asset_id: asset.to_string(),
+            sequence_order: number,
+            member_role: role.to_owned(),
+            created_at: 0,
+        };
+        lib.db.insert_stack_member(&row).unwrap();
+    }
+    lib.db
+        .insert_stack(&AssetStackRow {
+            id: stack_id.to_string(),
+            stack_type: "raw_jpeg".to_owned(),
+            primary_asset_id: raw.to_string(),
+            cover_asset_id: None,
+            is_collapsed: true,
+            is_auto_generated: true,
+            created_at: 0,
+            modified_at: 0,
+        })
+        .unwrap();
+
+    for _ in 0..2 {
+        rebuild_index(&lib).unwrap();
+        let rows = lib.db.list_stack_members(&stack_id.to_string()).unwrap();
+        let mut held: Vec<_> = rows
+            .iter()
+            .map(|row| (&*row.asset_id, row.member_role == "primary"))
+            .collect();
+        held.sort_unstable();
+        let mut expected = signed.map(|(id, role, _)| (id.to_string(), role == StackRole::Primary));
+        expected.sort_unstable();
+        assert!(
+            held.into_iter()
+                .eq(expected.iter().map(|(id, is)| (&**id, *is)))
+        );
+        let leads: String = lib
+            .db
+            .connection()
+            .query_row("SELECT primary_asset_id FROM asset_stacks", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(leads, jpeg.to_string());
+    }
 }
 
 /// The compatibility case for the older importer. A stack formed by an importer *of that

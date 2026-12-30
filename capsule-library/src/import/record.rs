@@ -680,16 +680,16 @@ impl ImportRecords {
     }
 }
 
-/// A group of files that a relocating run took only a part of.
+/// A group of files that a relocating run took, or a part of it.
 #[derive(Debug, Clone)]
-pub(crate) struct PartedGroup {
+pub(crate) struct RecordedGroup {
     pub(crate) stack_type: Option<StackType>,
-    pub(crate) members: Vec<PartedMember>,
+    pub(crate) members: Vec<RecordedMember>,
 }
 
-/// One file of a [`PartedGroup`].
+/// One file of a [`RecordedGroup`].
 #[derive(Debug, Clone)]
-pub(crate) struct PartedMember {
+pub(crate) struct RecordedMember {
     /// Where it is, or was before it was relocated.
     pub(crate) path: PathBuf,
     pub(crate) role: MemberRole,
@@ -699,7 +699,7 @@ pub(crate) struct PartedMember {
     pub(crate) asset_id: Option<Uuid>,
 }
 
-impl PartedMember {
+impl RecordedMember {
     fn of(member: &MemberText) -> Self {
         Self {
             path: member.source.path.to_path(),
@@ -724,16 +724,24 @@ pub(crate) fn recorded_path(path: &Path) -> PathBuf {
     absolute(path)
 }
 
+impl RecordedGroup {
+    /// Whether the run took one file and not another.
+    pub(crate) fn is_parted(&self) -> bool {
+        let taken = |member: &RecordedMember| member.asset_id.is_some();
+        self.members.iter().any(taken) && !self.members.iter().all(taken)
+    }
+}
+
 impl ImportRecords {
-    /// The groups of which relocating runs took one file and not another, oldest first.
+    /// The groups of files that relocating runs took, oldest first. Only such a run records them.
     ///
     /// # Errors
     ///
     /// The directory cannot be read. A record that cannot be read is logged and adds nothing.
-    pub(crate) fn parted_groups(&self) -> io::Result<Vec<PartedGroup>> {
+    pub(crate) fn groups(&self) -> io::Result<Vec<RecordedGroup>> {
         let mut groups = Vec::new();
         for run_id in self.run_ids()? {
-            match parted_groups_of(&record_path(&self.root, run_id)) {
+            match groups_of(&record_path(&self.root, run_id)) {
                 Ok(found) => groups.extend(found),
                 Err(error) => {
                     tracing::warn!(%run_id, %error, "import record: a run was not read; what it took of a group is not joined");
@@ -744,12 +752,12 @@ impl ImportRecords {
     }
 }
 
-fn parted_groups_of(path: &Path) -> Result<Vec<PartedGroup>, RecordError> {
+fn groups_of(path: &Path) -> Result<Vec<RecordedGroup>, RecordError> {
     let mut lines = BufReader::new(File::open(path)?).split(b'\n');
     if read_header(&lines.next().transpose()?.unwrap_or_default())?.mode != ImportMode::Relocate {
         return Ok(Vec::new());
     }
-    let mut groups: Vec<PartedGroup> = Vec::new();
+    let mut groups: Vec<RecordedGroup> = Vec::new();
     // The groups by their first file, and each file last begun by its asset.
     let mut known: HashMap<PathBuf, usize> = HashMap::new();
     let mut begun: HashMap<Uuid, (usize, PathBuf)> = HashMap::new();
@@ -760,13 +768,13 @@ fn parted_groups_of(path: &Path) -> Result<Vec<PartedGroup>, RecordError> {
                 asset_id,
                 group: Some(group),
             }) => {
-                let members: Vec<PartedMember> =
-                    group.members.iter().map(PartedMember::of).collect();
+                let members: Vec<RecordedMember> =
+                    group.members.iter().map(RecordedMember::of).collect();
                 let Some(first) = members.first().map(|member| member.path.clone()) else {
                     continue;
                 };
                 let at = *known.entry(first).or_insert_with(|| {
-                    groups.push(PartedGroup {
+                    groups.push(RecordedGroup {
                         stack_type: group.stack_type,
                         members,
                     });
@@ -789,10 +797,6 @@ fn parted_groups_of(path: &Path) -> Result<Vec<PartedGroup>, RecordError> {
             _ => {}
         }
     }
-    groups.retain(|group| {
-        let taken = |member: &PartedMember| member.asset_id.is_some();
-        group.members.iter().any(taken) && !group.members.iter().all(taken)
-    });
     Ok(groups)
 }
 
@@ -1147,4 +1151,4 @@ fn last_line(file: &mut File) -> io::Result<(Option<Line>, bool)> {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

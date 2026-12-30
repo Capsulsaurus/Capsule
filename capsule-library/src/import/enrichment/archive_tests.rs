@@ -13,6 +13,7 @@ use crate::import::exclude::Exclusions;
 use crate::import::execute_with_source_metadata;
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::importers::SourceAdapter;
+use crate::import::importers::signs::ForeignExports;
 use crate::import::importers::takeout::TakeoutAdapter;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::scanner::scan_with_records;
@@ -453,7 +454,8 @@ fn sidecar_of_the_one_photo(files: &[(&str, &[u8])]) -> SidecarV1 {
         file.set_modified(std::time::UNIX_EPOCH).expect("a time");
     }
     let sources = [src.path().to_path_buf()];
-    let (scan, index) = scan_with_records(&sources, &Exclusions::default()).expect("scan");
+    let (scan, index) =
+        scan_with_records(&sources, &Exclusions::default(), ForeignExports::Refuse).expect("scan");
     let mut ws = signed_workspace(lib.path());
     let config = ImportConfig::default();
     let planned = plan(&scan, ws.db(), &config).expect("plan");

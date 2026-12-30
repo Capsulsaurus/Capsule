@@ -5,17 +5,24 @@
 //! file to the asset of the other. A file that was relocated is not there to be found. The record of
 //! its run says what it was with, so here it is put back into the candidate, as a file that the
 //! library holds. The files are then stacked and attached as after any other import that took a part.
+//!
+//! A second cut can come after the last file of the group and before its stack is written. No file is
+//! left in the source then that a scan could find, so such a group is joined from the record alone.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::MemberRole;
+use capsule_core::domain::{MemberRole, StackType};
+use capsule_core::import::group::keep_one_primary;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::metadata::AssetType;
 use uuid::Uuid;
 
-use crate::import::planner::{ImportActionPlan, ImportDecision};
-use crate::import::record::{ImportRecords, PartedGroup, SeenSource, recorded_path};
+use crate::import::executor::{ExecError, join_again};
+use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
+use crate::import::progress::NotJoined;
+use crate::import::record::{ImportRecords, RecordedGroup, SeenSource, recorded_path};
 use crate::lifecycle::Workspace;
 
 /// The files of a plan that are in the library already and no longer where their paths say. Nothing
@@ -39,24 +46,30 @@ impl Rejoined {
     }
 }
 
-/// `plan` with each group whole again that an earlier relocating run took a part of.
+/// The groups in the import records of `workspace`. None when they cannot be listed: the files are then
+/// imported by themselves.
+pub(crate) fn recorded_groups(workspace: &Workspace) -> Vec<RecordedGroup> {
+    let groups = ImportRecords::of(workspace.root()).groups();
+    groups.unwrap_or_else(|error| {
+        tracing::warn!(%error, "import: the records could not be listed; no cut group is joined");
+        Vec::new()
+    })
+}
+
+/// `plan` with each of `groups` whole again that an earlier relocating run took a part of.
 ///
 /// Only a file that is unchanged since then is joined, and only to an asset that `workspace` still
-/// has and shows. Records that cannot be read join nothing: the files are then imported by
-/// themselves.
+/// has and shows.
 pub(crate) fn rejoin<'p>(
     plan: &'p ImportActionPlan,
     workspace: &Workspace,
+    groups: &[RecordedGroup],
 ) -> (Cow<'p, ImportActionPlan>, Rejoined) {
     let nothing = || (Cow::Borrowed(plan), Rejoined::default());
-    let groups = match ImportRecords::of(workspace.root()).parted_groups() {
-        Ok(groups) if groups.is_empty() => return nothing(),
-        Ok(groups) => groups,
-        Err(error) => {
-            tracing::warn!(%error, "import: the records could not be listed; no cut group is joined");
-            return nothing();
-        }
-    };
+    let groups: Vec<&RecordedGroup> = groups.iter().filter(|group| group.is_parted()).collect();
+    if groups.is_empty() {
+        return nothing();
+    }
     // Of two runs that took a part of a group, the later knows of both.
     let mut group_of: HashMap<&Path, (usize, usize)> = HashMap::new();
     for (at, group) in groups.iter().enumerate() {
@@ -85,7 +98,7 @@ pub(crate) fn rejoin<'p>(
     let mut merged: HashSet<usize> = HashSet::new();
     for (at, indices) in parts {
         let of: Vec<&ImportCandidate> = indices.iter().map(|i| &plan.actions[*i].0).collect();
-        let Some(candidate) = join(&groups[at], &of, &present, workspace, &mut rejoined) else {
+        let Some(candidate) = join(groups[at], &of, &present, workspace, &mut rejoined) else {
             continue;
         };
         merged.extend(&indices);
@@ -124,7 +137,7 @@ pub(crate) fn rejoin<'p>(
 /// The candidate of `group`, of which `parts` were found and the rest is in the library. `None` when
 /// nothing of it is there to be joined.
 fn join(
-    group: &PartedGroup,
+    group: &RecordedGroup,
     parts: &[&ImportCandidate],
     present: &HashSet<PathBuf>,
     workspace: &Workspace,
@@ -170,12 +183,7 @@ fn join(
             members.push(((*path).clone(), *role));
         }
     }
-    let mut has_primary = false;
-    for (_, role) in &mut members {
-        if *role == MemberRole::Primary && std::mem::replace(&mut has_primary, true) {
-            *role = MemberRole::Alternate;
-        }
-    }
+    keep_one_primary(&mut members);
     members.sort_by_key(|(_, role)| *role == MemberRole::Sidecar);
     rejoined.0.extend(gone);
     Some(ImportCandidate {
@@ -184,4 +192,162 @@ fn join(
         members,
         ..parts[0].clone()
     })
+}
+
+/// Files that one import took as one photo, such as a RAW and its JPEG, and that are in the library
+/// without their stack, so that each is shown by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApartGroup {
+    stack_type: StackType,
+    members: Vec<ApartMember>,
+}
+
+/// One file of an [`ApartGroup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApartMember {
+    /// The asset it is.
+    pub asset_id: Uuid,
+    /// Where it was when it was imported.
+    pub path: PathBuf,
+    role: MemberRole,
+}
+
+impl ApartGroup {
+    /// Its files, the attached ones left out.
+    #[must_use]
+    pub fn members(&self) -> &[ApartMember] {
+        &self.members
+    }
+
+    /// `group`, if all its files are in `workspace` and an import would stack them now.
+    ///
+    /// Nobody may have taken one of them out of a stack. Where one is in a stack already, as with an
+    /// edited copy that came later, the others go into that one.
+    fn of(group: &RecordedGroup, workspace: &Workspace) -> Option<Self> {
+        let stack_type = group.stack_type?;
+        let members: Vec<ApartMember> = group
+            .members
+            .iter()
+            .filter(|member| member.role != MemberRole::Sidecar)
+            .map(|member| {
+                Some(ApartMember {
+                    asset_id: member.asset_id?,
+                    path: member.path.clone(),
+                    role: member.role,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let mut albums = HashSet::new();
+        let mut stacks = HashSet::new();
+        let mut assets = HashSet::new();
+        let mut is_one_alone = false;
+        for member in &members {
+            let id = member.asset_id;
+            let asset = (!workspace.is_trashed(&id)).then(|| workspace.asset(&id))??;
+            match asset.sidecar.stack_membership.get() {
+                Some(None) => return None,
+                Some(Some(membership)) => {
+                    stacks.insert(membership.stack_id);
+                }
+                None => is_one_alone = true,
+            }
+            albums.insert(asset.album_id);
+            assets.insert(id);
+        }
+        // A stack is in one album, and two files with the same bytes are one asset.
+        if !is_one_alone || albums.len() > 1 || assets.len() < 2 || stacks.len() > 1 {
+            return None;
+        }
+        Some(Self {
+            stack_type,
+            members,
+        })
+    }
+
+    /// Stack its files, as the import that was cut would have. Returns those that could not be.
+    fn join(&self, workspace: &mut Workspace) -> Result<Vec<NotJoined>, ExecError> {
+        let files = || self.members.iter().map(|member| member.path.clone());
+        let candidate = ImportCandidate {
+            source_paths: files().collect(),
+            detected_type: AssetType::Photo,
+            stack_type: Some(self.stack_type),
+            detection_method: None,
+            detection_key: None,
+            members: files()
+                .zip(self.members.iter().map(|member| member.role))
+                .collect(),
+        };
+        let held = self.members.iter().map(|member| HeldMember {
+            path: member.path.clone(),
+            by: Holder::Asset(member.asset_id.to_string()),
+        });
+        let decision = ImportDecision::SkipDuplicate {
+            held: held.collect(),
+        };
+        join_again(workspace, &candidate, &decision)
+    }
+}
+
+/// Those of `groups` whose files are all in `workspace` without their stack.
+fn apart(workspace: &Workspace, groups: &[RecordedGroup]) -> Vec<ApartGroup> {
+    let mut seen = HashSet::new();
+    let apart = groups
+        .iter()
+        .filter_map(|group| ApartGroup::of(group, workspace));
+    apart
+        .filter(|group| {
+            let mut assets: Vec<Uuid> = group.members.iter().map(|m| m.asset_id).collect();
+            assets.sort_unstable();
+            seen.insert(assets)
+        })
+        .collect()
+}
+
+/// Stack those of `groups` whose last file came in right before its run was cut. Returns the files that
+/// could not be.
+///
+/// # Errors
+///
+/// The index rows of a stack could not be written.
+pub(crate) fn join_apart(
+    workspace: &mut Workspace,
+    groups: &[RecordedGroup],
+) -> Result<Vec<NotJoined>, ExecError> {
+    let mut not_joined = Vec::new();
+    for group in apart(workspace, groups) {
+        tracing::info!(
+            files = group.members.len(),
+            first = %group.members[0].asset_id,
+            "import: files that a cut run left without their stack are stacked"
+        );
+        not_joined.extend(group.join(workspace)?);
+    }
+    Ok(not_joined)
+}
+
+impl Workspace {
+    /// The groups of files that an import that relocated them left without their stack, because it was
+    /// cut or could not write it.
+    ///
+    /// Only such an import records what belongs together. After one that copies, the next import of
+    /// the same source joins the files.
+    #[must_use]
+    pub fn groups_apart(&self) -> Vec<ApartGroup> {
+        apart(self, &recorded_groups(self))
+    }
+
+    /// Stack the files of `group`. Nothing is moved or deleted.
+    ///
+    /// # Errors
+    ///
+    /// Why a file could not be put in the stack.
+    pub fn join_group(&mut self, group: &ApartGroup) -> Result<(), String> {
+        match group.join(self) {
+            Ok(not_joined) => match not_joined.first() {
+                Some(file) => Err(file.reason.clone()),
+                None => Ok(()),
+            },
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }

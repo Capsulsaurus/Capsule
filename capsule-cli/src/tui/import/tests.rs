@@ -209,6 +209,7 @@ fn outcome(path: &str, status: FileImportStatus, error: Option<&str>) -> FileImp
         asset_id: None,
         derivatives: None,
         preview_to_make: false,
+        pictures_not_written: None,
         deferred_formats: 0,
         not_taken: Vec::new(),
         attributes_not_taken: Vec::new(),
@@ -324,6 +325,17 @@ fn import_that_could_not_run() {
         "Failed to open signed workspace: wrong passphrase".to_owned(),
     ))));
     insta::assert_snapshot!(draw(&state));
+}
+
+/// Such as that the source holds an export, with the commands for it.
+#[test]
+fn a_reason_of_several_lines_is_shown_line_by_line() {
+    let mut state = on_import();
+    let reason = "The source holds an export:\n  /mnt/Takeout\nImport it first".to_owned();
+    state.update(Action::Import(ImportAction::Finished(Err(reason))));
+    let drawn = draw(&state);
+    let mut lines = drawn.lines().map(|line| line.trim_matches(['"', '│', ' ']));
+    assert!(lines.any(|line| line == "/mnt/Takeout"), "{drawn}");
 }
 
 #[test]

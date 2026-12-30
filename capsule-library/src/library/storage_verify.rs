@@ -159,7 +159,7 @@ pub fn release_blobs(asset: &AssetState) -> Vec<ReceiptExpectations> {
     if let Some(hash) = core.metadata_blob_hash {
         blobs.push(ReceiptExpectations {
             ciphertext_hash: hash,
-            size: asset.metadata_blob.len() as u64,
+            size: asset.metadata_blob.size(),
             role: BlobRole::Metadata,
             envelope_hash: None,
         });

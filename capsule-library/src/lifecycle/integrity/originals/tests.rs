@@ -4,6 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::library::media_name::Record;
+use crate::lifecycle::derivatives::tests::pictures_of;
 use crate::lifecycle::fast_workspace;
 
 /// Two photos of one size, so that only the bytes tell them apart.
@@ -203,13 +204,16 @@ fn only_files_that_belong_to_nothing_are_reported() {
     crate::lifecycle::reseal::tests::record_receipt(&ws, two);
     let dir = original(&ws, &one).parent().unwrap().to_path_buf();
     let simple = one.simple();
-    fs::create_dir_all(dir.join("derivatives")).unwrap();
+    let pictures = pictures_of(&ws, &one);
+    fs::create_dir_all(&pictures).unwrap();
     for own in [
-        format!("{simple}.xmp"),
-        format!("{simple}.sidecar.cbor.tmp"),
-        format!("derivatives/{simple}.thumbnail.avif"),
+        dir.join(format!("{simple}.xmp")),
+        dir.join(format!("{simple}.sidecar.cbor.tmp")),
+        pictures.join(format!("{simple}.thumbnail.avif")),
+        pictures.join(format!("{simple}.poster.webm")),
+        pictures.join(format!("{simple}.preview.avif.tmp")),
     ] {
-        fs::write(dir.join(own), b"own").unwrap();
+        fs::write(own, b"own").unwrap();
     }
     assert_eq!(ws.check(true).strays, []);
 
@@ -220,14 +224,27 @@ fn only_files_that_belong_to_nothing_are_reported() {
         dir.join(format!("{simple}.bak.jpg")),
         dir.join(format!("{one}.jpg")),
         dir.join(format!("{}.metadata.bin", Uuid::now_v7().simple())),
-        dir.join("derivatives").join("other.avif"),
+        dir.join(format!("{simple}.thumbnail.avif")),
         dir.join("deep").join(format!("{simple}.jpg")),
     ];
     fs::create_dir_all(dir.join("deep")).unwrap();
+    let elsewhere = pictures.with_file_name("1999-01");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let mut of_derivatives = vec![
+        pictures.join("other.avif"),
+        pictures.join(format!("{simple}.jpg")),
+        pictures.join(format!("{}.preview.jxl", Uuid::now_v7().simple())),
+        elsewhere.join(format!("{simple}.preview.jxl")),
+    ];
+    of_derivatives.sort();
+    for stray in &of_derivatives {
+        fs::write(stray, b"stray").unwrap();
+    }
     for stray in &strays {
         fs::write(stray, b"stray").unwrap();
     }
     strays.sort();
+    strays.append(&mut of_derivatives);
     let report = ws.check(true);
     assert_eq!(damage(&report), vec![]);
     let found: Vec<_> = report.strays.iter().map(|s| s.path.clone()).collect();
@@ -326,9 +343,10 @@ fn a_moved_month_folder_is_named_and_left_whole() {
         let (mut ws, one, two) = library(&lib);
         ws.tag_add(&one, "coast").unwrap();
         let month = original(&ws, &one).parent().unwrap().to_path_buf();
-        fs::create_dir_all(month.join("derivatives")).unwrap();
-        let thumbnail = format!("derivatives/{}.thumbnail.avif", one.simple());
-        fs::write(month.join(thumbnail), b"small").unwrap();
+        let pictures = pictures_of(&ws, &one);
+        fs::create_dir_all(&pictures).unwrap();
+        let thumbnail = format!("{}.thumbnail.avif", one.simple());
+        fs::write(pictures.join(thumbnail), b"small").unwrap();
         let moved = move_month(&lib, &ws, &one, to);
         drop(ws);
         let ws = reopen(&lib);

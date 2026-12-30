@@ -656,13 +656,16 @@
     <string name="app_import_folders_check_running">جارٍ التحقق من الملفات…</string>
     <string name="app_import_folders_check_stale">غيّرت الاختيار بعد هذا التحقق. تحقق مجددًا لمعرفة ما سيُستورد.</string>
     <string name="app_import_folders_check_stop">إيقاف التحقق</string>
+    <string name="app_import_folders_count_by_file">مؤرخة بتاريخ ملفها لأنها لا تذكر وقت التقاطها: %s</string>
     <string name="app_import_folders_count_damaged">استُوردت لكن تعذّرت قراءة الصورة: %s</string>
     <string name="app_import_folders_count_duplicates">موجودة في المكتبة أو مكررة في المجلدات: %s</string>
     <string name="app_import_folders_count_excluded">مستبعدة بناءً على طلبك: %s</string>
     <string name="app_import_folders_count_failed">تعذّرت قراءتها أو استيرادها: %s</string>
+    <string name="app_import_folders_count_import_time">بلا تاريخ، لذا أخذت وقت الاستيراد: %s</string>
     <string name="app_import_folders_count_imported">المستوردة: %s</string>
     <string name="app_import_folders_count_links">روابط إلى مجلدات لم تُتبع: %s</string>
     <string name="app_import_folders_count_no_preview">بتنسيق لا يستطيع Capsule عرضه بعد: %s</string>
+    <string name="app_import_folders_count_not_joined">استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: %s</string>
     <string name="app_import_folders_count_not_reached">لم يصل إليها قبل التوقف: %s</string>
     <string name="app_import_folders_count_undated">بلا تاريخ، لذا ستأخذ وقت الاستيراد: %s</string>
     <string name="app_import_folders_count_unpaired">ملفات بيانات وصفية بلا صورتها: %s</string>
@@ -671,6 +674,10 @@
     <string name="app_import_folders_exclude_bad">لا يمكن استخدام هذا النمط: %s</string>
     <string name="app_import_folders_exclude_field">استبعاد، مثل ‎*.mov أو Thumbnails</string>
     <string name="app_import_folders_exclude_name">استبعاد %s</string>
+    <string name="app_import_folders_export_as_files">استيراد كملفات عادية</string>
+    <string name="app_import_folders_export_leave_out">استبعاد التصدير</string>
+    <string name="app_import_folders_failed_export">تحتوي هذه المجلدات على تصدير من Google Takeout:\n%1$s\n\nعند استيراده كملفات عادية ستفقد صوره التواريخ والأماكن والتعليقات والألبومات الموجودة في سجلات التصدير فقط. لا يستطيع هذا التطبيق قراءة تلك السجلات.\n\nاستبعد التصدير هنا، وأغلق هذه النافذة، واستورده أولًا في الطرفية:\n%2$s\n\nيُنسخ التصدير، لذا يحتاج قرص المكتبة إلى مساحة لكل صوره ومقاطع الفيديو فيه، ونحو عُشر إضافي.\n\nثم استورد الباقي هنا. إذا استوردت الباقي أولًا، فلن تحصل الصور الموجودة في كليهما على ما تقوله السجلات.</string>
+    <string name="app_import_folders_failed_export_loose">توجد سجلات من تصدير Google Takeout هذه بين ملفات أخرى:\n%s\n\nعند استيرادها كملفات عادية ستفقد صورها التواريخ والأماكن والتعليقات والألبومات الموجودة في السجلات فقط. انقل كل سجل مع صورته إلى مجلد جديد خاص بها، ثم استورد مرة أخرى. أنشئ مجلدًا لكل مجلد جاءت منه، حتى لا يحل ملف محل آخر بالاسم نفسه. لا يُنسخ شيء على القرص نفسه.</string>
     <string name="app_import_folders_failed_folder">لا يمكن تحويل أحد المجلدات إلى ألبوم. أعد تسميته أو استبعده. %s</string>
     <string name="app_import_folders_failed_other">تعذّر استيراد الملفات: %s</string>
     <string name="app_import_folders_flag">علامة الصور الجديدة</string>
@@ -680,6 +687,7 @@
     <string name="app_import_folders_more">غير معروضة هنا: %s</string>
     <string name="app_import_folders_no_extension">بلا امتداد</string>
     <string name="app_import_folders_not_imported">لم تُستورد</string>
+    <string name="app_import_folders_not_joined">ليست مع صورتها</string>
     <string name="app_import_folders_nothing_read">تعذّرت قراءة أي شيء. قد يكون القرص معطلًا أو غير متصل. أعد توصيله ثم استورد مرة أخرى.</string>
     <string name="app_import_folders_open">استيراد…</string>
     <string name="app_import_folders_planning">جارٍ استعراض المجلدات…</string>

@@ -136,6 +136,32 @@ fn mark(parts: &[Component<'_>], from: usize) -> Option<(usize, Mark)> {
         .or_else(|| google.map(|at| (at, Mark::Google)))
 }
 
+/// The exporter's own folder around a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::import::importers) enum Marked<'a> {
+    /// `Takeout`.
+    Takeout(&'a Path),
+    /// `Google Photos`, without a `Takeout` around it. Others have folders of such names.
+    Google(&'a Path),
+}
+
+/// The exporter's own folder that `folder` is or is in. Only `source` and what is in it are looked at.
+/// Without one, the whole path is.
+pub(in crate::import::importers) fn export_folder<'a>(
+    folder: &'a Path,
+    source: Option<&Path>,
+) -> Option<Marked<'a>> {
+    let parts: Vec<Component<'_>> = folder.components().collect();
+    let from = source.map_or(0, |source| source.components().count().saturating_sub(1));
+    let (at, mark) = mark(&parts, from)?;
+    let marked = folder.ancestors().nth(parts.len() - 1 - at)?;
+    match mark {
+        Mark::Takeout => Some(Marked::Takeout(marked)),
+        Mark::Google => Some(Marked::Google(marked)),
+        Mark::Part | Mark::Nothing => None,
+    }
+}
+
 #[derive(Debug)]
 struct Root {
     path: PathBuf,

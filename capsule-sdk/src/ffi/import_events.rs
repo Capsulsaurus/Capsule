@@ -58,7 +58,7 @@ pub enum FfiImportStage {
     Queued,
     /// Its metadata is being read and its pixels decoded.
     Processing,
-    /// A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this
+    /// A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names a JPEG on this
     /// device until the asset is done.
     ThumbnailReady,
     /// The original is being copied into the library and encrypted.

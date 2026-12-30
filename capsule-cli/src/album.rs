@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::cli::{AlbumArgs, AlbumCommands};
 use crate::failure::{Failure, failed};
+use crate::left_behind::{self, LeftFile};
 use crate::output::{self, Done, finish, print_json};
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
@@ -76,31 +77,54 @@ pub struct Report {
     pub failed: usize,
     /// Every photo, in the order it was named.
     pub assets: Vec<Placed>,
+    /// The files that are not where their photo is.
+    pub left_behind: Vec<LeftFile>,
 }
 
 impl output::Report for Report {
     fn shortfall(&self) -> Option<Failure> {
-        (self.failed > 0).then(|| {
-            Failure::partial(format!(
-                "{} of {} photos are not in the album",
-                self.failed,
-                self.assets.len()
-            ))
-        })
+        (self.failed > 0)
+            .then(|| {
+                Failure::partial(format!(
+                    "{} of {} photos are not in the album",
+                    self.failed,
+                    self.assets.len()
+                ))
+            })
+            .or_else(|| left_behind::sentence(&self.left_behind).map(Failure::partial))
     }
 }
 
 /// Put each of `assets` in `album`. One that cannot be does not stop the others.
 pub fn add(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
-    each(album, assets, |asset| {
+    let mut report = each(album, assets, |asset| {
         let added = ws.add_to_album(asset, album)?;
         Ok(Outcome::placed(added.asset_id, added.created))
-    })
+    });
+    report.left_behind = left_after(ws, &report);
+    report
+}
+
+/// The files that the photos of `report` left behind, where they were and where they are.
+fn left_after(ws: &Workspace, report: &Report) -> Vec<LeftFile> {
+    let mut photos: Vec<Uuid> = Vec::new();
+    for placed in &report.assets {
+        photos.push(placed.asset_id);
+        match placed.outcome {
+            Outcome::Added { entry }
+            | Outcome::AlreadyThere { entry }
+            | Outcome::Trashed { entry, .. } => photos.push(entry),
+            Outcome::Failed { .. } => {}
+        }
+    }
+    photos.sort_unstable();
+    photos.dedup();
+    left_behind::of(ws, &photos)
 }
 
 /// Move each of `assets` to `album`. One that cannot be does not stop the others.
 pub fn relocate(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
-    each(album, assets, |asset| {
+    let mut report = each(album, assets, |asset| {
         let moved = ws.move_to_album(asset, album)?;
         Ok(match moved.trashed {
             Some(fields) => Outcome::Trashed {
@@ -109,7 +133,9 @@ pub fn relocate(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
             },
             None => Outcome::placed(moved.asset_id, moved.created),
         })
-    })
+    });
+    report.left_behind = left_after(ws, &report);
+    report
 }
 
 fn each(
@@ -140,6 +166,7 @@ fn each(
             .filter(|placed| matches!(placed.outcome, Outcome::Failed { .. }))
             .count(),
         assets: placed,
+        left_behind: Vec::new(),
     }
 }
 
@@ -297,6 +324,7 @@ fn show(report: &Report) {
             }
         }
     }
+    left_behind::show(&report.left_behind);
     if report.failed < report.assets.len() {
         println!("Run `capsule push` to send the change to the server.");
     }

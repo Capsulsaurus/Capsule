@@ -44,11 +44,8 @@ use jiff::{SignedDuration, Timestamp};
 /// server is a receiver that must accept every value it admits — the tests below fail the moment
 /// this list and that set disagree. The `original` sentinel is deliberately **absent**: a tier
 /// that references the original carries no bytes, opens no upload session, and never presents a
-/// `content_type`. `image/jxl` is here for
-/// the second reason only — nothing imports a JXL original today — and its absence is #470:
-/// every still larger than the 256 px thumbnail cap failed its T1 upload with
-/// `400 error.upload.unsupported_content_type`, because the ladder encodes that tier as JXL and
-/// the server had never been told the format existed.
+/// `content_type`. A derivative format missing here is #470: every upload of one fails with
+/// `400 error.upload.unsupported_content_type`.
 pub const DEFAULT_CONTENT_TYPES: &[&str] = &[
     "image/jpeg",
     "image/png",

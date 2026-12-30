@@ -355,7 +355,10 @@ fn place(
     };
     let records = [
         staged(&files.sidecar, &sidecar)?,
-        staged(&files.blob, &asset.metadata_blob)?,
+        staged(
+            &files.blob,
+            asset.metadata_blob.unwritten().unwrap_or_default(),
+        )?,
     ];
     let chain = staged(&files.chain, &chain)?;
     for record in records {

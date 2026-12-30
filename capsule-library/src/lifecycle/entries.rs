@@ -43,7 +43,8 @@ use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode
 use super::duplicates::{TextField, left_behind};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
-    AssetState, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339, original_error,
+    AssetState, LifecycleError, Result, SealedMetadata, Workspace, asset_is_deleted, now_rfc3339,
+    original_error,
 };
 use crate::exif::ExifExtract;
 
@@ -111,6 +112,8 @@ impl Workspace {
         // The catalog has an index on the digest. What it names is checked against the signed
         // metadata, and it is only passed over when it cannot be read.
         let ids: Vec<Uuid> = match self.library.db.ids_by_hash(&digest.to_hex()) {
+            // An entry without a row is found among the assets alone.
+            Ok(_) if self.lacks_rows() => self.assets.keys().copied().collect(),
             Ok(ids) => ids.iter().filter_map(|id| id.parse().ok()).collect(),
             Err(error) => {
                 tracing::warn!(%asset_id, %error, "the catalog was not read; every asset is looked at");
@@ -166,7 +169,8 @@ impl Workspace {
     /// Put the photo of `asset_id` in `album_id` as well: a new entry there, over the same stored
     /// original, whose file key is wrapped for that album. It starts with what the user wrote on
     /// `asset_id`, but for its stack, and from then on the two are edited apart. The files attached to
-    /// `asset_id` get entries beside it.
+    /// `asset_id` get entries beside it, and so do those that it left in the trash
+    /// ([`left_behind`](Self::left_behind)).
     ///
     /// An album that has the photo already answers its entry and nothing is written, so a caller
     /// that was cut off asks again.
@@ -180,11 +184,17 @@ impl Workspace {
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, album_id = %album_id))]
     pub fn add_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<AddedEntry> {
         self.ensure_editable(asset_id)?;
+        self.album(&album_id)?.write_tier_signer()?;
+        if !self.is_trashed(asset_id) {
+            // What stays in the trash all the same gets a copy in the album.
+            if let Err(error) = self.bring_left_behind(asset_id) {
+                tracing::warn!(%asset_id, %error, "a file that a photo left behind could not be brought before it goes into an album");
+            }
+        }
         let source = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        self.album(&album_id)?.write_tier_signer()?;
         if let Some(held) = self
             .photo_entries(asset_id)
             .into_iter()
@@ -262,14 +272,19 @@ impl Workspace {
         self.write_staged_asset(&entry, super::import::OriginalToWrite::Placed)?;
         self.persist_derivatives(&entry, &derivatives);
         // The entry is filed with its source, so what tells the folder of the one tells the other's.
-        if self.folder_is_told(&source) {
+        let indexed = if self.folder_is_told(&source) {
             let bytes = usize::try_from(original.plaintext_size).unwrap_or(usize::MAX);
-            self.index_asset_with_original(&entry, bytes, owner)?;
+            self.index_asset_with_original(&entry, bytes, owner)
         } else {
             tracing::debug!(entry = %entry_id, "index: no row for this original; nothing names the folder of its photo");
-            self.index_asset_row(&entry)?;
+            self.index_asset_row(&entry)
+        };
+        if let Err(error) = indexed {
+            // Its files are written, so the album has the photo whatever becomes of the row.
+            tracing::error!(entry = %entry_id, %error, "the entry has no index row; the next edit, import or open writes it");
+            self.note_missing_rows();
         }
-        self.assets.insert(entry_id, entry);
+        self.assets.insert_written(entry);
         tracing::info!(
             entry = %entry_id,
             from_album = %source.album_id,
@@ -321,12 +336,16 @@ impl Workspace {
         let mut left = None;
         if !trashed {
             if stacked {
-                self.set_stack_membership(asset_id, None)?;
+                let left = self.set_stack_membership(asset_id, None);
+                self.unless_written(left, |ws| {
+                    ws.assets[asset_id].sidecar.stack_membership.get() == Some(&None)
+                })?;
             }
             if self.assets[&entry.asset_id].sidecar.is_copy_of(asset_id) {
                 // The entry takes the edits in the write that says they left.
                 let departed = self.departed(asset_id, &entry.asset_id)?;
-                self.commit_states(vec![departed])?;
+                let left = self.commit_states(vec![departed]);
+                self.unless_written(left, |ws| asset_is_deleted(&ws.assets[asset_id]))?;
             } else {
                 let fields = left_behind(
                     &self.assets[&entry.asset_id].sidecar,
@@ -336,7 +355,8 @@ impl Workspace {
                     ?fields,
                     "the album has the photo from elsewhere; this one goes to the trash"
                 );
-                self.soft_delete(asset_id, None)?;
+                let deleted = self.soft_delete(asset_id, None);
+                self.unless_written(deleted, |ws| asset_is_deleted(&ws.assets[asset_id]))?;
                 left = Some(fields);
             }
             tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
@@ -346,6 +366,19 @@ impl Workspace {
             created: entry.created,
             trashed: left,
         })
+    }
+
+    /// `result` of a write, and no error where only the index failed and `is_written` finds the write in
+    /// the signed files. A move that stopped there would leave the photo in both albums.
+    fn unless_written(
+        &self,
+        result: Result<()>,
+        is_written: impl FnOnce(&Self) -> bool,
+    ) -> Result<()> {
+        match result {
+            Err(LifecycleError::Db(_)) if is_written(self) => Ok(()),
+            result => result,
+        }
     }
 
     /// The path of an original on this device whose bytes hash to `digest`: that of another entry
@@ -519,7 +552,7 @@ impl Workspace {
             capture_utc,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             stack,
         };
         Ok((asset, derivatives))

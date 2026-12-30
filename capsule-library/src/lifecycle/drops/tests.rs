@@ -82,7 +82,10 @@ fn upload_link_seal_stage_and_adopt() {
     assert_eq!(adopted.record.prior_provenance_hash, None);
     let state = &ws.assets[&asset_id];
     assert_eq!(state.chain.records(), std::slice::from_ref(&adopted.record));
-    assert_eq!(state.metadata_blob, adopted.metadata_blob);
+    assert_eq!(
+        ws.sealed_metadata(&asset_id).unwrap(),
+        adopted.metadata_blob
+    );
     assert_eq!(
         state.ext, "bin",
         "the guest named no file, so the fallback applies"
@@ -193,7 +196,10 @@ fn an_adopted_drop_survives_reopen_and_takes_edits() {
         restored.chain.records(),
         std::slice::from_ref(&adopted.record)
     );
-    assert_eq!(restored.metadata_blob, adopted.metadata_blob);
+    assert_eq!(
+        ws2.sealed_metadata(&asset_id).unwrap(),
+        adopted.metadata_blob
+    );
     assert_eq!(
         restored.sidecar.original_filename.as_deref(),
         Some("Beach.JPG"),
@@ -589,18 +595,8 @@ fn a_failed_adoption_leaves_no_plaintext() {
 }
 
 /// An AVIF of a picture this high, wide enough that its thumbnail is another file.
-fn avif(height: u32) -> Vec<u8> {
-    use capsule_core::derivative_format::DerivativeFormat;
-    use capsule_core::media::{
-        DerivativeTier, RawshiftDecoder, decode_guarded, encode_still_derivatives,
-    };
-
-    let picture = crate::lifecycle::derivatives::tests::jpeg(3200, height, None);
-    let decoded = decode_guarded(&RawshiftDecoder, &picture, "jpg").unwrap();
-    let (tier, format) = (DerivativeTier::Preview, DerivativeFormat::Avif);
-    let encoded = encode_still_derivatives(&decoded, &[(tier, format)]).unwrap();
-    let bytes = encoded.bytes(tier, format);
-    bytes.expect("every build makes AVIF").to_vec()
+pub(in crate::lifecycle) fn avif(height: u32) -> Vec<u8> {
+    crate::lifecycle::derivatives::tests::encoded(&gamut_avif::AvifEncoder::lossy(90), 512, height)
 }
 
 /// Put an AVIF into `album` through an upload link.

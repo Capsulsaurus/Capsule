@@ -19,7 +19,8 @@ use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
 use super::{
-    AlbumKeys, AssetState, LifecycleError, Result, Workspace, now_rfc3339, original_error,
+    AlbumKeys, AssetState, LifecycleError, Result, SealedMetadata, Workspace, now_rfc3339,
+    original_error,
 };
 
 /// What a `delete` says beside its action.
@@ -199,7 +200,13 @@ impl Workspace {
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         let next = self.with_attached(next)?;
         let next = self.with_heirs(next)?;
-        self.write_states(next)
+        let photos: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
+        self.write_states(next)?;
+        // What was asked for is written. The next write tries these again.
+        if let Err(error) = self.copy_left_behind(&photos) {
+            tracing::warn!(%error, "a file that a photo left behind could not be copied to it");
+        }
+        Ok(())
     }
 
     /// [`Self::commit_states`] of what another device signed. That device signed for the attached
@@ -214,15 +221,23 @@ impl Workspace {
     pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
         let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
-        self.assets
-            .extend(next.into_iter().map(|asset| (asset.asset_id, asset)));
-        self.library
-            .db
-            .with_transaction(|| {
-                ids.iter()
-                    .try_for_each(|id| self.write_asset_row(&self.assets[id]))
-            })
-            .map_err(|e| LifecycleError::Db(e.to_string()))
+        for asset in next {
+            self.assets.insert_written(asset);
+        }
+        let written = self.library.db.with_transaction(|| {
+            ids.iter()
+                .try_for_each(|id| self.write_asset_row(&self.assets[id]))
+        });
+        if let Err(error) = written {
+            tracing::error!(%error, assets = ids.len(), "the edit is written, but not its index rows; the next edit, import or open writes them");
+            self.note_refused_rows(&ids);
+            return Err(LifecycleError::Db(error.to_string()));
+        }
+        self.forget_refused_rows(&ids);
+        // The index takes rows, so those it did not take before are written too. Nothing is to do
+        // while none is missing.
+        self.settle_index();
+        Ok(())
     }
 
     /// `asset_id` with one more signed record: the state [`Self::commit_states`] writes. The
@@ -259,9 +274,9 @@ impl Workspace {
             let epoch = album.current_epoch;
             (epoch, Amk::from_bytes(album.amks[&epoch]))
         };
-        // Set by the metadata-bearing branch to the freshly derived blob key (nonce-folded),
+        // Set by the metadata-bearing branch to the new blob and its derived key (nonce-folded),
         // for the binding self-check below.
-        let mut sealed_blob_key: Option<[u8; 32]> = None;
+        let mut sealed: Option<(Vec<u8>, [u8; 32])> = None;
 
         // Before the first edit replaces the blob the create binds, keep it: an upload carries
         // the create, and only these bytes answer its `metadata_blob_hash`. Written before
@@ -291,8 +306,7 @@ impl Workspace {
                 &asset.sidecar.to_canonical_vec(),
                 &mut spent,
             )?;
-            asset.metadata_blob = blob;
-            sealed_blob_key = Some(blob_key);
+            sealed = Some((blob, blob_key));
         }
 
         // An edit of a long chain also stands for the edits before it, so a server may let them go.
@@ -312,7 +326,7 @@ impl Workspace {
             action,
             prior,
             deletion,
-            binds.then_some(asset.metadata_blob.as_slice()),
+            sealed.as_ref().map(|(blob, _)| blob.as_slice()),
             checkpoint,
         )?;
         asset
@@ -321,16 +335,17 @@ impl Workspace {
             .map_err(|e| LifecycleError::Cbor(format!("chain: {e}")))?;
 
         // Self-check the metadata↔manifest binding for a metadata-bearing write, enforcement on.
-        if binds {
+        if let Some((blob, blob_key)) = sealed {
             let binding = verify_metadata_binding(
                 &manifest,
-                &asset.metadata_blob,
-                &sealed_blob_key.expect("the metadata-bearing branch set the blob key"),
+                &blob,
+                &blob_key,
                 &asset.sidecar.to_canonical_vec(),
             );
             if binding != MetadataBinding::Bound {
                 return Err(LifecycleError::MetadataUnbound(binding));
             }
+            asset.metadata_blob = SealedMetadata::new(blob);
         }
 
         // Only the signed artifacts are written after this: a lifecycle write never changes the
@@ -344,6 +359,13 @@ impl Workspace {
     /// create that binds no blob, a blob an earlier edit already moved aside, and a library
     /// written before the blob was kept (whose current blob no longer answers the create) keep
     /// nothing.
+    ///
+    /// Called before anything replaces the current blob, so it is also what refuses that when the
+    /// file is not the one this library knows.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::MetadataChanged`], with nothing written, and the failure of the write.
     pub(super) fn keep_create_metadata_blob(&self, asset_id: &Uuid) -> Result<()> {
         let asset = &self.assets[asset_id];
         let bound = asset
@@ -354,12 +376,10 @@ impl Workspace {
             .manifest
             .core
             .metadata_blob_hash;
+        let current = self.sealed_metadata_of(asset)?;
         match bound {
-            Some(bound)
-                if !asset.metadata_blob.is_empty()
-                    && blob_ciphertext_hash(&asset.metadata_blob) == bound =>
-            {
-                self.write_create_metadata_blob(asset, &asset.metadata_blob)
+            Some(bound) if asset.metadata_blob.hash() == Some(bound) => {
+                self.write_create_metadata_blob(asset, &current)
             }
             _ => {
                 tracing::trace!(

@@ -12,6 +12,7 @@ pub(crate) mod executor;
 pub(crate) mod executor_cancellation;
 pub(crate) mod folders;
 pub(crate) mod importers;
+pub(crate) mod json_text;
 pub(crate) mod planner;
 pub(crate) mod progress;
 pub(crate) mod record;
@@ -24,7 +25,7 @@ pub(crate) mod stages;
 pub(crate) mod staging;
 pub(crate) mod steady;
 pub(crate) mod streaming;
-pub(crate) mod walk;
+mod walk;
 
 pub use camera::{
     CameraAdapter, CameraDevice, CameraError, CameraObject, CameraReceipt, ObjectFailure,
@@ -33,12 +34,13 @@ pub use camera::{
 pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
-pub use exclude::{BadPattern, Exclusions};
+pub use exclude::{BadPattern, Exclusions, literally, pattern_of_folder};
 pub use executor::{
     Interlude, NotEnoughSpace, execute, execute_beside, execute_with_source_metadata,
 };
 pub use executor_cancellation::CancellationToken;
 pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
+pub use importers::signs::{ExportFound, ForeignExports, FoundExport};
 pub use importers::takeout::TakeoutAdapter;
 pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint,
@@ -49,11 +51,14 @@ pub use planner::{
     PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,
     plan_relocation,
 };
-pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
+pub use progress::{
+    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop, JoinKind, NotJoined,
+};
 pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,
 };
+pub use rejoin::{ApartGroup, ApartMember};
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};
 pub use roots::{SourceGone, way_past};
 pub use scanner::{
