@@ -176,13 +176,14 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
-of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points and starts it again after
+of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it again after
 each, checks the content, flags and rates photos, deletes the index and rebuilds it, and exports the picks. It hashes the
 files itself, so that the library is not asked whether it is whole. Last it measures the rate on photos of 24 megapixels
 and large videos. It fails on a missed target of [#1907](https://github.com/Capsulsaurus/Capsule/issues/1907): 8 GiB of
-memory, 60 s to open, and 7 days for 10 TB. `-- --dir` puts it on another disk. `-- --mode` chooses an import that copies
-or one that moves the originals in place. The second is skipped, and named as skipped, while `capsule import` has no
-`--relocate` ([#2019](https://github.com/Capsulsaurus/Capsule/issues/2019)). `xtask/src/rehearse_import/check/tests.rs`
+memory, 60 s to open, and 7 days for 10 TB. `-- --dir` puts it on another disk. It does all of this twice, for an import that copies and for `--relocate`, which
+moves the originals in place; `-- --mode` chooses one. A moved file must be whole in one of its two places after each
+kill, and at the end be the same file on the disk and not a copy.
+`xtask/src/rehearse_import/check/tests.rs`
 tests that it finds a lost, changed or doubled file.
 
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing

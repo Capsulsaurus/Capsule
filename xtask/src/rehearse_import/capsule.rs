@@ -87,6 +87,14 @@ pub(super) const KILL_POINTS: &[KillPoint] = &[
     },
 ];
 
+/// One more for an import that moves its files: right before the renames of a file, so that the kill
+/// falls among them.
+pub(super) const RELOCATING: KillPoint = KillPoint {
+    name: "an original was about to be moved",
+    line: "import: relocating an original",
+    each_file: true,
+};
+
 impl fmt::Display for KillPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name)
@@ -129,16 +137,6 @@ impl Capsule {
         // A command that asks for no passphrase may have ended already.
         let _ = stdin.write_all(format!("{PASSPHRASE}\n").as_bytes());
         Ok(child)
-    }
-
-    /// Whether `capsule import` has the option `name`.
-    pub(super) fn import_has(&self, name: &str) -> Result<bool> {
-        let help = self
-            .command(&["import".into(), "--help".into()], "off")
-            .output()
-            .context("asking capsule import for its options")?;
-        let help = String::from_utf8_lossy(&help.stdout).into_owned();
-        Ok(help.split_whitespace().any(|word| word == name))
     }
 
     /// Run `args` with `--json` to its end. A run that fails is an error.

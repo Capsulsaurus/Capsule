@@ -95,3 +95,43 @@ fn a_long_list_of_differences_is_cut() {
         "{error}"
     );
 }
+
+#[test]
+fn a_moved_file_is_in_one_of_its_places_and_not_in_both() {
+    let files = [file("a", "1"), file("b", "2"), file("a copy", "1")];
+    let at_source = map(&[("a copy", "1"), ("b", "2")]);
+    in_one_place(&files, &at_source, &map(&[(ID, "1")])).unwrap();
+    // `a` is in neither, `b` in both, `b` damaged, and a file nobody made.
+    for (at_source, originals) in [
+        (at_source.clone(), map(&[])),
+        (at_source.clone(), map(&[(ID, "1"), ("x", "2")])),
+        (map(&[("a copy", "1"), ("b", "9")]), map(&[(ID, "1")])),
+        (
+            map(&[("a copy", "1"), ("b", "2"), ("new", "3")]),
+            map(&[(ID, "1")]),
+        ),
+    ] {
+        assert!(
+            in_one_place(&files, &at_source, &originals).is_err(),
+            "{at_source:?} {originals:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_keeps_the_inode_and_a_copy_does_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    for side in ["source", "library"] {
+        fs::create_dir(at(side)).unwrap();
+    }
+    fs::write(at("source/a"), "a").unwrap();
+    fs::write(at("source/b"), "b").unwrap();
+    let before = inodes(&at("source")).unwrap();
+    fs::rename(at("source/a"), at("library/a")).unwrap();
+    fs::copy(at("source/b"), at("library/b")).unwrap();
+    let after = inodes(&at("library")).unwrap();
+    assert_eq!(before.len(), 2);
+    assert_eq!(before.intersection(&after).count(), 1);
+}

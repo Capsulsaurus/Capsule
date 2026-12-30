@@ -143,6 +143,51 @@ pub(super) fn source_untouched(
     same("the source", &made, at_source)
 }
 
+/// That an import which moves files has each of them whole in one of its two places and not in both,
+/// and nothing else at the source.
+pub(super) fn in_one_place(
+    files: &[SourceFile],
+    at_source: &BTreeMap<String, String>,
+    originals: &BTreeMap<String, String>,
+) -> Result<()> {
+    let left: Vec<SourceFile> = files
+        .iter()
+        .filter(|file| at_source.contains_key(&file.path))
+        .cloned()
+        .collect();
+    source_untouched(&left, at_source)?;
+    let mut wanted = BTreeMap::new();
+    for file in files {
+        *wanted.entry(file.sha256.clone()).or_insert(0) += 1;
+    }
+    let mut found = BTreeMap::new();
+    for hash in at_source.values().chain(originals.values()) {
+        *found.entry(hash.clone()).or_insert(0) += 1;
+    }
+    same("the source and the library together", &wanted, &found)
+}
+
+/// What the file system calls each file below `root`. A rename keeps it, and a copy has another.
+pub(super) fn inodes(root: &Path) -> Result<BTreeSet<u64>> {
+    let mut paths = Vec::new();
+    files_below(root, &mut paths)?;
+    paths
+        .iter()
+        .map(|path| inode(path).with_context(|| format!("looking at {}", path.display())))
+        .collect()
+}
+
+#[cfg(unix)]
+fn inode(path: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    Ok(fs::symlink_metadata(path)?.ino())
+}
+
+#[cfg(not(unix))]
+fn inode(_: &Path) -> std::io::Result<u64> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// That the library has each distinct file once, and nothing else.
 pub(super) fn whole_library(
     files: &[SourceFile],

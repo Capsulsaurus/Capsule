@@ -78,13 +78,3 @@ fn a_failed_run_is_an_error_that_has_what_it_said() {
     let finished = capsule.run(&["import".into()]).unwrap();
     assert_eq!(finished.document["imported"], 1);
 }
-
-#[cfg(unix)]
-#[test]
-fn an_option_is_found_by_its_whole_name() {
-    let folder = tempfile::tempdir().unwrap();
-    let capsule = script(folder.path(), "echo '  --relocate-not  x'");
-    assert!(!capsule.import_has("--relocate").unwrap());
-    let capsule = script(folder.path(), "echo '      --relocate'");
-    assert!(capsule.import_has("--relocate").unwrap());
-}
