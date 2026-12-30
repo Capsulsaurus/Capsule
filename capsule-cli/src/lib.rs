@@ -16,9 +16,9 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    CannotRelocate, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
+    CannotRelocate, DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig,
+    ImportOutcome, ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult,
+    SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
     scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
@@ -78,6 +78,7 @@ mod edit_folder;
 pub mod export;
 mod failure;
 pub mod federation;
+pub mod foreign_export;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
@@ -234,19 +235,30 @@ fn display_paths(paths: &[PathBuf]) -> String {
 /// record under the pipeline's precedence rule before the planner sees anything. The planner and
 /// executor are unchanged by the choice; only what they are fed differs.
 ///
+/// A source that holds Google Takeout's records is refused without `--provider`, unless `foreign` says
+/// that they are ordinary files. `library` is for the commands of that message.
+///
 /// Either way, what `exclusions` match is not a candidate, and the scan's notes name it.
 ///
 /// [source adapter]: capsule_library::import::TakeoutAdapter
 fn read_import_source(
     provider: Option<ImportProviderArg>,
+    foreign: ForeignExports,
     paths: &[PathBuf],
+    library: &Path,
     exclusions: &Exclusions,
     human: bool,
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
     match provider {
         None => {
-            let (scanned, index) = scan_paths_with_records(paths, exclusions)
-                .map_err(|e| eyre!("Scanning the source files failed: {e}"))?;
+            let scanned = scan_paths_with_records(paths, exclusions, foreign);
+            let (scanned, index) = scanned.map_err(|e| {
+                if let Some(found) = e.downcast_ref::<ExportFound>() {
+                    usage(foreign_export::ways_on(found, paths, library))
+                } else {
+                    eyre!("Scanning the source files failed: {e}")
+                }
+            })?;
             tracing::info!(
                 sources = paths.len(),
                 candidates = scanned.candidates.len(),
@@ -738,6 +750,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Import {
             paths,
             provider,
+            as_files,
             exclude,
             dry_run,
             library,
@@ -760,10 +773,16 @@ async fn dispatch(command: Commands) -> Result<()> {
             let human = !json;
             // Before the passphrase is asked for.
             let exclusions = Exclusions::new(&exclude).map_err(|e| usage(e.to_string()))?;
+            let foreign = if as_files {
+                ForeignExports::AsFiles
+            } else {
+                ForeignExports::Refuse
+            };
             if dry_run {
                 return import_report::dry_run::run(import_report::dry_run::Request {
                     paths,
                     provider,
+                    foreign,
                     exclusions,
                     library,
                     album,
@@ -809,7 +828,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", "Scanning source files…".cyan());
             }
             let (scan_result, source_metadata) =
-                read_import_source(provider, &paths, &exclusions, human)?;
+                read_import_source(provider, foreign, &paths, &library, &exclusions, human)?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
                 println!(

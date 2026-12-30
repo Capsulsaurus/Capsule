@@ -101,6 +101,9 @@ full and `library_gone` when the library can no longer be read or written, and c
 that a second Ctrl-C cuts off before it can stop is also `partial`, without its document; its message
 says how to go on with it.
 
+`capsule import` without `--provider` exits 2 and imports nothing when a source holds a Google Takeout export.
+The message names its folders. `--as-files` reads them as ordinary files.
+
 A command that sends files waits when the server cannot take them for now, for example because its disk
 is full or it limits requests. It says so on stderr as the wait begins, with the server, the reason and
 the time the wait ends, and then goes on by itself. The document of `capsule push` adds the waits up by

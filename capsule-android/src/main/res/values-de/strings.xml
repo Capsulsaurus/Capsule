@@ -671,6 +671,10 @@
     <string name="app_import_folders_exclude_bad">Dieses Muster kann nicht verwendet werden: %s</string>
     <string name="app_import_folders_exclude_field">Auslassen, z. B. *.mov oder Thumbnails</string>
     <string name="app_import_folders_exclude_name">%s auslassen</string>
+    <string name="app_import_folders_export_as_files">Als normale Dateien importieren</string>
+    <string name="app_import_folders_export_leave_out">Export auslassen</string>
+    <string name="app_import_folders_failed_export">Diese Ordner enthalten einen Google-Takeout-Export:\n%1$s\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n%2$s\n\nDer Export wird kopiert. Auf dem Datenträger der Mediathek muss Platz für alle seine Fotos und Videos sein und etwa ein Zehntel mehr.\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht.</string>
+    <string name="app_import_folders_failed_export_loose">Diese Einträge eines Google-Takeout-Exports liegen zwischen anderen Dateien:\n%s\n\nAls normale Dateien importiert, würden ihre Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen stehen. Verschiebe jeden Eintrag zusammen mit seinem Foto in einen neuen eigenen Ordner und importiere noch einmal. Nimm für jeden Ordner, aus dem sie kommen, einen eigenen neuen, damit keine Datei eine andere mit gleichem Namen ersetzt. Auf demselben Datenträger wird dabei nichts kopiert.</string>
     <string name="app_import_folders_failed_folder">Ein Ordner kann kein Album werden. Benenne ihn um oder lass ihn aus. %s</string>
     <string name="app_import_folders_failed_other">Die Dateien konnten nicht importiert werden: %s</string>
     <string name="app_import_folders_flag">Markierung für neue Fotos</string>

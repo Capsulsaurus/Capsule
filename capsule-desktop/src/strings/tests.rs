@@ -1,8 +1,9 @@
 //! The choice of a language, and a sentence for every refusal in each.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
-use capsule_library::import::SourceGone;
+use capsule_library::import::{ExportFound, FoundExport, SourceGone};
 use capsule_library::library::LibraryGone;
 
 use super::*;
@@ -228,7 +229,10 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
                 ..ImportExecutionSummary::default()
             };
             let said = strings.import_done(&summary, bytes);
-            assert_eq!(said[0], strings.import_failure(&failure, bytes));
+            assert_eq!(
+                said[0],
+                strings.import_failure(&failure, Path::new("/lib"), bytes)
+            );
             assert!(facts.iter().all(|fact| said[0].contains(fact)), "{said:?}");
             assert!(said[1].contains('0') && said[2].contains('7'), "{said:?}");
             assert_eq!(said.len(), 3, "{said:?}");
@@ -237,9 +241,27 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
         let other = ImportFailure::Other("disk on fire".to_owned());
         assert!(
             strings
-                .import_failure(&other, bytes)
+                .import_failure(&other, Path::new("/lib"), bytes)
                 .contains("disk on fire")
         );
+        let found = ExportFound {
+            exports: vec![FoundExport {
+                path: "/mnt/Takeout".into(),
+                records: 1,
+                is_archive: false,
+            }],
+            loose: vec!["/mnt/x.jpg.json".into()],
+        };
+        let said = strings.import_failure(&ImportFailure::Export(found), Path::new("/lib"), bytes);
+        let facts = [
+            "/mnt/x.jpg.json",
+            "import '/mnt/Takeout' --provider takeout --library '/lib'",
+        ];
+        assert!(
+            facts.iter().all(|fact| said.contains(fact)),
+            "{locale}: {said}"
+        );
+        assert!(!said.contains('{'), "{locale}: {said}");
     }
 }
 
