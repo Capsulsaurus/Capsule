@@ -96,6 +96,31 @@ impl Drop for Run {
     }
 }
 
+/// A snapshot that is removed with the value, whatever the test did. It is as large as the disks.
+struct Snapshot(&'static str);
+
+impl Snapshot {
+    fn take(name: &'static str) -> Self {
+        // Before the verb, which may fail with half of the disks copied.
+        let taken = Self(name);
+        verb(&["snapshot", name]);
+        taken
+    }
+
+    fn restore(&self) {
+        verb(&["restore", self.0]);
+    }
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        // It may run while a test fails, where a second panic would end all of them.
+        if let Err(error) = std::fs::remove_dir_all(state("snapshots").join(self.0)) {
+            eprintln!("the snapshot {} is left behind: {error}", self.0);
+        }
+    }
+}
+
 const PING: &str = "ping -c 20 -i 0.05 -W 1 10.77.0.22";
 
 #[test]
@@ -989,8 +1014,8 @@ fn finish(known: &[(String, String)], options: &str, when: &str) {
 
 /// Cut the power while the next open puts back what the first cut left in the library, at writes that
 /// close in on the moment it does so. Returns whether a cut fell inside it.
-fn cut_the_recovery(known: &[(String, String)], first: &Progress, name: &str, when: &str) -> bool {
-    verb(&["snapshot", name]);
+fn cut_the_recovery(known: &[(String, String)], first: &Progress, when: &str) -> bool {
+    let begun = Snapshot::take("recovery");
     let cut_at = |until: Option<u64>| {
         shell_within("client-1", "600", &capsule("library check"));
         let until = until.map(|until| until.to_string());
@@ -1016,7 +1041,7 @@ fn cut_the_recovery(known: &[(String, String)], first: &Progress, name: &str, wh
     let (mut before, mut after) = (0, writes);
     while after - before > 1 {
         let middle = before + (after - before) / 2;
-        verb(&["restore", name]);
+        begun.restore();
         match cut_at(Some(middle)).0 {
             Recovery::NotBegun => before = middle,
             Recovery::Midway => return true,
@@ -1071,8 +1096,7 @@ fn cut_an_import(options: &str, cuts: usize) {
         }
         println!("{when}: {} of {all} arrived", progress.arrived);
         if relocates && recovering == 0 && !progress.unchained.is_empty() {
-            let name = format!("recovery-{cut}");
-            recovering += usize::from(cut_the_recovery(&known, &progress, &name, &when));
+            recovering += usize::from(cut_the_recovery(&known, &progress, &when));
         } else if !progress.unchained.is_empty() {
             // Once more, while the next open looks at the file.
             shell_within("client-1", "600", &capsule("library check"));

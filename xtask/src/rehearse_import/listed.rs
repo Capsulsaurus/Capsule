@@ -5,9 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eyre::{ContextCompat as _, Result, ensure};
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::source::{Kind, SourceFile};
 use super::{check, list, text};
+
+/// The bytes an export keeps of a name that is too long (rule N1).
+const LONGEST: usize = 220;
 
 /// The ids of the assets a document lists. A search says how many there are, and has to list all.
 pub(super) fn ids(document: &Value) -> Result<BTreeSet<String>> {
@@ -160,7 +164,7 @@ pub(super) fn exported(
             "clash" => taken() && (is_sidecar || is_numbered(name_of(path), &imported)),
             // The place a rehearsal exports to is no file system of Windows.
             "not_held" => {
-                (imported.len() > 220 || imported.contains(char::is_control))
+                (imported.len() > LONGEST || imported.contains(char::is_control))
                     && (is_sidecar || is_cut(name_of(path), &imported))
             }
             "follows_photo" => is_sidecar,
@@ -181,6 +185,11 @@ pub(super) fn exported(
         .filter(|file| file.kind == Kind::Photo)
         .map(|file| (file.group(), file.sha256.as_str()))
         .collect();
+    let media: BTreeSet<&str> = files
+        .iter()
+        .filter(|file| file.kind != Kind::Sidecar)
+        .filter_map(|file| path_of.get(file.sha256.as_str()).copied())
+        .collect();
     for file in files.iter().filter(|file| file.kind == Kind::Sidecar) {
         let Some(path) = path_of.get(file.sha256.as_str()) else {
             continue;
@@ -196,10 +205,16 @@ pub(super) fn exported(
             rest.and_then(|rest| rest.strip_prefix('.')) == Some(ending),
             "{path} is not beside its photo {photo}"
         );
+        // Where two photos share a stem, only the whole name of one says which the sidecar is of.
+        let tells_apart = || {
+            let shares = |other: &&str| *other != *photo && stem_key(other) == stem_key(photo);
+            path.starts_with(*photo) && media.iter().any(shares)
+        };
         ensure!(
             others.get(*path).is_none_or(|why| why != "follows_photo")
-                || others.contains_key(*photo),
-            "{path} is said to be renamed for its photo {photo}, which has its own name"
+                || others.contains_key(*photo)
+                || tells_apart(),
+            "{path} is said to be renamed for its photo {photo}, which has its own name and stem"
         );
     }
     Ok(others.len())
@@ -211,6 +226,12 @@ fn split(name: &str) -> (&str, &str) {
         Some(at) if at > 0 => name.split_at(at),
         _ => (name, ""),
     }
+}
+
+/// What the paths of two photos have in common that a sidecar named by the stem could be of.
+fn stem_key(path: &str) -> String {
+    let stem = path.strip_suffix(split(name_of(path)).1).unwrap_or(path);
+    stem.nfc().collect::<String>().to_lowercase()
 }
 
 /// `stem` without a counter such as ` (2)` at its end, and whether it had one.
@@ -231,8 +252,10 @@ fn is_numbered(name: &str, imported: &str) -> bool {
     without_number(stem) == (wanted, true) && ending == same
 }
 
-/// Whether `name` is what is left of an `imported` name that no place holds: its beginning, with `_`
-/// for some characters, and the same ending if that is one an original keeps.
+/// Whether `name` is what is left of an `imported` name that no place holds: all of it or its first
+/// [`LONGEST`] bytes, with `_` for some characters, a counter if need be, and the same ending if that
+/// is one an original keeps. A name that Windows takes for a device gets a `_` more, which this does
+/// not know: no file of a rehearsal has one.
 fn is_cut(name: &str, imported: &str) -> bool {
     let ((stem, ending), (wanted, same)) = (split(name), split(imported));
     let is_kept = (2..=17).contains(&same.len())
@@ -240,19 +263,31 @@ fn is_cut(name: &str, imported: &str) -> bool {
             .bytes()
             .skip(1)
             .all(|byte| byte.is_ascii_alphanumeric());
-    let (stem, wanted) = if is_kept {
-        (stem, wanted)
-    } else {
-        (name, imported)
-    };
-    let (stem, _) = without_number(stem);
-    !stem.is_empty()
-        && stem.chars().count() <= wanted.chars().count()
-        && stem
-            .chars()
-            .zip(wanted.chars())
-            .all(|(now, was)| now == was || now == '_')
-        && (!is_kept || ending == same)
+    // An imported name may itself end in what looks like a counter.
+    [stem, without_number(stem).0].into_iter().any(|stem| {
+        if is_kept {
+            ending == same && is_beginning(stem, wanted)
+        } else {
+            is_beginning(&format!("{stem}{ending}"), imported)
+        }
+    })
+}
+
+/// Whether `text` is as much of `whole` as [`LONGEST`] bytes hold, without spaces around it and dots
+/// at its end, and with `_` for some characters.
+fn is_beginning(text: &str, whole: &str) -> bool {
+    let whole: String = whole.trim().nfc().collect();
+    let mut rest = whole.chars();
+    let is_same = text
+        .chars()
+        .all(|now| rest.next().is_some_and(|was| now == was || now == '_'));
+    // Dots and spaces at the cut are dropped too, so what follows them is what had no room.
+    let is_dropped = |c: char| c == '.' || c.is_whitespace();
+    let rest = rest.as_str();
+    let after = rest.trim_start_matches(is_dropped);
+    let next = after.chars().next().map_or(0, char::len_utf8);
+    let reached = text.len() + rest.len() - after.len() + next;
+    is_same && !text.is_empty() && text.len() <= LONGEST && (after.is_empty() || reached > LONGEST)
 }
 
 /// The last part of a path.

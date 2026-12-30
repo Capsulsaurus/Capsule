@@ -209,12 +209,30 @@ fn a_renamed_file_keeps_its_stem_and_ending() {
 
     let long = format!("{}.CBOR", "n".repeat(230));
     assert!(is_cut(&format!("{}.CBOR", "n".repeat(220)), &long));
-    assert!(is_cut(&format!("{} (2).CBOR", "n".repeat(216)), &long));
+    assert!(is_cut(&format!("{} (2).CBOR", "n".repeat(220)), &long));
     assert!(is_cut("a_b.jpg", "a\tb.jpg"));
-    assert!(is_cut("a_b. a long", "a\tb. a long sentence"));
+    assert!(is_cut("a_b. a long", "a\tb. a long"));
     for wrong in ["nn.cbor", "nn", ".CBOR", "mn.CBOR"] {
         assert!(!is_cut(wrong, &long), "{wrong}");
     }
+    for length in [1, 219, 221] {
+        let wrong = format!("{}.CBOR", "n".repeat(length));
+        assert!(!is_cut(&wrong, &long), "{length}");
+    }
+    assert!(!is_cut("a_.jpg", "a\tb.jpg"), "cut although it is short");
+
+    // The counter is before the ending, also where the ending is none an original keeps.
+    assert!(is_cut("a_b (2). a long", "a\tb. a long"));
+    // An imported name that has a counter of its own.
+    assert!(is_cut("a_b (2).jpg", "a\tb (2).jpg"));
+    // Spaces around the name are dropped, and an accent becomes one character.
+    assert!(is_cut("\u{e9}_b.jpg", " e\u{301}\tb.jpg"));
+    // The cut falls before a character that does not fit, and drops the dots and spaces before it.
+    let accents = format!("{}\u{e9}n.jpg", "n".repeat(219));
+    assert!(is_cut(&format!("{}.jpg", "n".repeat(219)), &accents));
+    let dots = format!("{}. . nnnn.jpg", "n".repeat(217));
+    assert!(is_cut(&format!("{}.jpg", "n".repeat(217)), &dots));
+    assert!(!is_cut(&format!("{}.jpg", "n".repeat(216)), &dots));
 }
 
 #[test]
@@ -241,4 +259,29 @@ fn a_name_that_is_wrong_is_found_although_the_reason_holds() {
     let follows = json!({"imported": "a.jpg.dop", "path": "a.dop", "reason": "follows_photo"});
     let error = check("a (2).jpg", "a.dop", json!([clash("a (2).jpg"), follows])).unwrap_err();
     assert!(error.to_string().contains("has its own name"), "{error}");
+}
+
+#[test]
+fn a_sidecar_has_the_whole_name_of_a_photo_that_shares_its_stem() {
+    let check = |other: &str, sidecar: &str| {
+        let files = [
+            file("x/a.jpg", Kind::Photo),
+            file("x/a.xmp", Kind::Sidecar),
+            file(&format!("y/{other}"), Kind::Raw),
+        ];
+        let paths = ["a.jpg", sidecar, other]
+            .into_iter()
+            .zip(&files)
+            .map(|(path, file)| (path.to_owned(), file.sha256.clone()))
+            .collect();
+        let follows = json!({"imported": "a.xmp", "path": sidecar, "reason": "follows_photo"});
+        exported(&files, &paths, &json!({ "renamed": [follows] }))
+    };
+    assert_eq!(check("a.ARW", "a.jpg.xmp").unwrap(), 1);
+    assert_eq!(check("A.ARW", "a.jpg.xmp").unwrap(), 1);
+    // Nothing shares the stem, so the sidecar had no need of another name.
+    for other in ["b.ARW", "a.b.ARW", "ab.ARW"] {
+        let error = check(other, "a.jpg.xmp").unwrap_err();
+        assert!(error.to_string().contains("has its own name"), "{error}");
+    }
 }
