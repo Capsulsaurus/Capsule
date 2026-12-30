@@ -323,10 +323,9 @@ fn re_deriving_the_imported_capture_time_keeps_the_unknown_keys_of_its_zone() {
         unknown,
         ..CaptureTz::new(CaptureTzSource::OffsetExif)
     };
-    assert_eq!(
-        ws.asset(&id).unwrap().sidecar.capture_tz.as_ref(),
-        Some(&expected)
-    );
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    assert_eq!(sidecar.capture_tz.as_ref(), Some(&expected));
+    assert_eq!(sidecar.capture_source, Some(CaptureSource::Embedded));
     assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
     drop(ws);
     let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();

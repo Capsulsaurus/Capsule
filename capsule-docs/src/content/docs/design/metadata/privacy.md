@@ -67,8 +67,9 @@ What is stripped, and what one opt-in keeps. The list is closed, and a new sidec
 
 :::rules[What leaves]{complete}
 
-E1. Fields that identify no one leave unchanged: the capture time and how its offset was found, the camera model, the
-capture settings, the video facts and the media subtype. A time zone is far coarser than the grid of :rule[G1].
+E1. Fields that identify no one leave unchanged: the capture time, what it was taken from and how its offset was found,
+the camera model, the capture settings, the video facts and the media subtype. A time zone is far coarser than the grid of :rule[G1].
+A photo that only its file dates leaves with that date, to the second, because every photo needs a place in time.
 
 E2 (planned #1291). What was cropped out stays home. When a crop is set, a share carries the edited renditions and does
 not name the original unless the user opts in for that share, because the original, a derivative of the unedited frame

@@ -22,7 +22,7 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
-use capsule_core::domain::EntryDatum;
+use capsule_core::domain::{EntryDatum, ImportMode};
 use capsule_core::exif::raw_fixtures::cr3;
 use capsule_core::media::video::fixtures::mov;
 use capsule_core::sidecar::CullFlag;
@@ -49,7 +49,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 /// The golden library [`record_the_golden_library`] writes.
-const NEWEST: &str = "alpha";
+const NEWEST: &str = "alpha-2";
 
 /// It opens nothing but the golden libraries.
 const PASSPHRASE: &[u8] = b"golden library passphrase";
@@ -193,6 +193,7 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
             "capture_settings": sidecar.capture_settings,
             "video": sidecar.video,
             "source_times": sidecar.source_times,
+            "capture_source": sidecar.capture_source,
         }),
         location: sidecar.effective_gps().map(|gps| (gps.lat, gps.lon)),
         caption: sidecar.caption.get().cloned(),
@@ -643,9 +644,12 @@ fn source(dir: &Path, name: &str, bytes: &[u8]) {
 }
 
 /// Import all of `dir` in one recorded run, as `capsule import` does.
-fn import(ws: &mut Workspace, dir: &Path) {
+fn import(ws: &mut Workspace, dir: &Path, import_mode: ImportMode) {
     let scan = scan_paths(&[dir.to_path_buf()]).unwrap();
-    let config = ImportConfig::default();
+    let config = ImportConfig {
+        import_mode,
+        ..ImportConfig::default()
+    };
     let plan = plan(&scan, ws.db(), &config).unwrap();
     let done = execute(&plan, ws, &config, |_| {}, &CancellationToken::new()).unwrap();
     for (path, outcome) in &done.outcomes {
@@ -708,9 +712,18 @@ fn write_library(root: &Path, photos: &Path) {
     let mut ws = Workspace::create_with_params(root, PASSPHRASE, KDF).unwrap();
     let default = ws.default_album_id();
     ws.ensure_album(default, "Imports").unwrap();
-    import(&mut ws, photos);
+    import(&mut ws, photos, ImportMode::Copy);
     // Another run, over files the library already has.
-    import(&mut ws, photos);
+    import(&mut ws, photos, ImportMode::Copy);
+    // And one that renames its files in, whose record has a format of its own.
+    let moved = photos.with_file_name("moved");
+    fs::create_dir(&moved).unwrap();
+    let taken = civil::date(2020, 5, 4).at(9, 0, 0, 0);
+    source(&moved, "cliff.cr3", &cr3(taken));
+    let cliff = jpeg_taken(200, 100, "2020:05:04 09:00:00");
+    source(&moved, "cliff.jpg", &cliff);
+    import(&mut ws, &moved, ImportMode::Relocate);
+    assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
 
     let harbour = asset_named(&ws, "harbour.jpg");
     ws.set_caption(&harbour, "Boats").unwrap();

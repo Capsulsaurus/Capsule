@@ -88,3 +88,13 @@ slow-timeout = { period = "120s", terminate-after = 15 }
 filter = 'package(capsule-e2e) and binary(kill_anywhere)'
 test-group = 'containers'
 slow-timeout = { period = "120s", terminate-after = 15 }
+
+# These cut or fail a relocating import at each of its steps in turn, and reopen the library after
+# each, so one test is some hundred imports. On a busy machine that comes close to the 180 s.
+[[profile.default.overrides]]
+filter = 'package(capsule-library) and test(/^import::relocate::tests::a_(kill|failure)_/)'
+slow-timeout = { period = "120s", terminate-after = 5 }
+
+[[profile.ci.overrides]]
+filter = 'package(capsule-library) and test(/^import::relocate::tests::a_(kill|failure)_/)'
+slow-timeout = { period = "120s", terminate-after = 5 }

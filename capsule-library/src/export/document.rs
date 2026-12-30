@@ -160,6 +160,10 @@ pub(crate) struct JsonSidecar<'a> {
     pub(crate) asset_id: Uuid,
     /// As the camera or the source recorded it.
     pub(crate) capture_time_imported: Option<Cow<'a, str>>,
+    /// What the imported time was taken from. Text, so that a value of a later version does not
+    /// spoil the rest of the document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) capture_source: Option<Cow<'a, str>>,
     /// As the user corrected it, or else the same.
     pub(crate) capture_time: Cow<'a, str>,
     pub(crate) caption: Option<Cow<'a, str>>,
@@ -180,6 +184,7 @@ pub(super) fn json(copy: &SidecarV1, albums: Vec<&str>, detail: LocationDetail) 
         format: SIDECAR_FORMAT.into(),
         asset_id: copy.uuid,
         capture_time_imported: Some(copy.capture_timestamp.as_str().into()),
+        capture_source: copy.capture_source.map(|source| source.as_str().into()),
         capture_time: copy.effective_capture_timestamp().into(),
         caption: caption(copy).map(Cow::from),
         labels: copy.tags_user.value(),

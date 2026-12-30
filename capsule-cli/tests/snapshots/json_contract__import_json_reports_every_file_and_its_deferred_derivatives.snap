@@ -6,6 +6,7 @@ status: 0
 --- stdout ---
 {
   "candidates": 4,
+  "dated_by_filesystem": 4,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 2,
   "duplicates": 0,
@@ -15,14 +16,17 @@ status: 0
   "folder_albums": null,
   "formats_deferred": 0,
   "imported": 4,
+  "left_in_place": 0,
   "links_not_followed": 0,
   "not_reached": 0,
   "outcomes": [
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
+      "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/clip.mp4",
       "preview_to_make": false,
@@ -30,9 +34,11 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
+      "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/empty",
       "preview_to_make": false,
@@ -40,9 +46,11 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
       "error": null,
+      "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/iphone.heic",
       "preview_to_make": false,
@@ -50,9 +58,11 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",
       "error": null,
+      "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/scan.pdf",
       "preview_to_make": false,
@@ -62,10 +72,13 @@ status: 0
   "planned": 4,
   "planned_bytes": 65,
   "previews_to_make": 0,
+  "relocated": 0,
   "schema": 1,
   "sidecars_without_pair": 0,
   "stopped": null,
+  "stranded": [],
   "text_not_taken": 0,
+  "undated": 0,
   "xmp_not_read": 0
 }
 --- stderr ---

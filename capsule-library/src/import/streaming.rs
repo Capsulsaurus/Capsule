@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
@@ -33,10 +34,12 @@ use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopi
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
-use crate::import::progress::ImportOutcome;
+use crate::import::progress::{ImportOutcome, ImportStop};
 use crate::import::record::{RunRecorder, RunState};
+use crate::import::rejoin::Rejoined;
+use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
-use crate::import::sources::{NotRead, Order, Reader, Sources, shares_records};
+use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
@@ -116,6 +119,10 @@ pub enum StreamingError {
     #[error(transparent)]
     StagedPolicyConflict(#[from] capsule_core::import::upload::StagedStreamingConflict),
 
+    /// The run was to relocate its sources. Surfaced *before* any file is imported.
+    #[error(transparent)]
+    Relocates(CannotRelocate),
+
     /// A signed-path import failed hard enough to abort the run (not a per-file skip).
     #[error("streamed import: {0}")]
     Import(String),
@@ -140,6 +147,9 @@ pub struct StreamedOutcome {
     /// For an imported file, what its embedded caption, keywords and rating have and the sidecar
     /// does not.
     pub left_out: Vec<LeftOut>,
+    /// For an imported file, what its capture time was taken from. `None` for one attached to a
+    /// photo.
+    pub capture_source: Option<CaptureSource>,
 }
 
 /// What became of one file in the streaming window.
@@ -177,6 +187,16 @@ pub enum StreamHalt {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+}
+
+impl From<ImportStop> for StreamHalt {
+    fn from(stop: ImportStop) -> Self {
+        match stop {
+            ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::SourceGone(gone) => Self::SourceGone(gone),
+            ImportStop::NoSpace(space) => Self::NoSpace(space),
+        }
+    }
 }
 
 impl From<UploadHalt> for StreamHalt {
@@ -320,6 +340,10 @@ where
     // so a staged policy cannot reach `execute_streaming` even if a caller skips
     // confirmation. Surfaces before any file is imported (staged uploads).
     crate::import::ensure_streaming_compatible(config.upload_policy, true)?;
+    // The window gives up local originals, and a relocated one is the only copy on this disk.
+    if config.import_mode == ImportMode::Relocate {
+        return Err(StreamingError::Relocates(CannotRelocate::Streaming));
+    }
 
     // Same single resolution the executor runs: bind the owner's albums the library
     // knows (rules 2 and 3), then apply the order (SSoT: organization § The Default Album).
@@ -374,13 +398,24 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
-    let shares = shares_records(opts.source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
-    let reader = Reader::new(workspace, config);
-    let order = Order::of(plan, shares, ASIDE_BYTES);
+    let rejoined = Rejoined::default();
+    let reader = Reader::new(workspace, config, None, &rejoined);
+    let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
+        let reason = StreamHalt::from(stop);
+        on_event(StreamingEvent::Halted {
+            reason: reason.clone(),
+        });
+        report.halted = Some(reason);
+        Order::default()
+    });
     let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
+        if report.is_halted() {
+            break;
+        }
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
             on_event(StreamingEvent::Halted {
@@ -450,6 +485,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         source_path,
         state,
         left_out: Vec::new(),
+        capture_source: None,
     }
 }
 
@@ -554,7 +590,10 @@ where
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
         let (album_id, new_album) = match photo {
             Some((_, album_id)) => (album_id, None),
@@ -562,13 +601,14 @@ where
         };
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
-        if let Err(e) = record.importing(path, decided.seen(path), asset_id) {
+        if let Err(e) = record.importing(path, decided.seen(path), asset_id, None) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
             outcomes.push(StreamedOutcome {
                 asset_id: None,
                 source_path: path.clone(),
                 state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
                 left_out: Vec::new(),
+                capture_source: None,
             });
             continue;
         }
@@ -598,6 +638,7 @@ where
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
+                    capture_source: None,
                 });
                 continue;
             }
@@ -623,6 +664,7 @@ where
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
                 left_out: imported.left_out,
+                capture_source: photo.is_none().then_some(imported.capture_source),
             });
             halted = Some(halt.into());
             break;
@@ -636,6 +678,7 @@ where
             source_path: path.clone(),
             state,
             left_out: imported.left_out,
+            capture_source: photo.is_none().then_some(imported.capture_source),
         });
     }
 

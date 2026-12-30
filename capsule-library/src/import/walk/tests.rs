@@ -19,6 +19,8 @@ fn told(source: &Path) -> Vec<(&'static str, String)> {
                 Met::LinkedFolder(path) => ("link", path),
                 Met::Unknown(path, _) => ("unknown", path),
                 Met::UnreadFolder(path, _) => ("unread", path),
+                Met::PassedFolder(path) => ("passed", path),
+                Met::Other(path) => ("other", path),
             };
             let below = path.strip_prefix(source).unwrap();
             told.push((what, below.to_string_lossy().into_owned()));
@@ -43,6 +45,7 @@ fn a_walk_goes_by_name_and_passes_over_a_refused_folder() {
     let dir = tree(&["b.jpg", "a/2.jpg", "a/1.jpg", ".git/config"]);
     let expected = [
         ("folder", ""),
+        ("passed", ".git"),
         ("folder", "a"),
         ("file", "a/1.jpg"),
         ("file", "a/2.jpg"),

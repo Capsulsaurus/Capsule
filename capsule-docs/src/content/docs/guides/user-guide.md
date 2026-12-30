@@ -60,9 +60,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it
   also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
-  extension and by folder, and which files are duplicates, cannot be read, have no date, or would get no
-  preview yet. With `--json` it lists every file. To find duplicates it reads the whole source, and the import
-  reads it again, so on a slow share you may prefer to import at once.
+  extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
+  would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source,
+  and the import reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
   left out is named, and so is a link to a folder, which an import does not follow.
@@ -89,6 +89,27 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   uploads it, and deletes the library's local copy once the server confirms it holds the file. You
   must be signed in first. If the connection drops, the run stops; run the same command again.
   Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
+- `capsule import /mnt/photos --library /mnt/library --relocate` moves your files into the library instead
+  of copying them, so it needs almost no free space. It is for a collection too large to be on the disk
+  twice. **Have another copy of the files first.** Afterwards the library holds the only copy on that
+  disk, and emptying its trash deletes it for good.
+  - The files and the library must be on the same file system. The library must not be inside the folder
+    you import, nor the folder inside the library.
+  - Close every program that has the files open, and stop sync tools that write to the folder.
+  - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
+    second hard link, files of another user, and files of another Capsule library. They stay where they
+    are, and so do duplicates and files ending in `.tmp` or `.cbor`.
+  - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
+    10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
+  - Before you delete what is left of the folder, read the report. Every file in it that is not
+    `imported` is still in the folder or, for `not_put_back`, whole in the library. That includes files
+    Capsule never imports, such as `.DS_Store` and what a `.git` or `.dra` folder holds.
+  - If the import is cut off, by a crash or a power cut, run the same command again. A file that was
+    half way goes back to its folder when the library is next opened. If something new has its old name,
+    both files are kept, and Capsule says where each is.
+  - `capsule library check --content` afterwards reads every file and reports any that is damaged.
+  - The import has not been tested on ZFS, with a real power cut, or on a disk that
+    really runs full.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only
@@ -179,7 +200,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   searches are kept in the library's local catalog, which is not encrypted, until `capsule search clear`.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
-  time zone, which earlier versions dated by the import. `capsule edit location` and
+  time zone, which earlier versions dated by the import. A photo or a video that does not say when it was taken
+  is dated by its file, or by the import where the file has no usable date either. This command lists those
+  too, until you give them a date. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
 - `capsule repair video-info` finds videos that an earlier version imported without their codec, frame
   rate and duration, and with `--apply` records them. It needs the originals on this machine.

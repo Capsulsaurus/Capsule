@@ -18,16 +18,20 @@
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::domain::{ImportMode, MemberRole, StackType};
+use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::import::archive::FileTimes;
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -38,15 +42,17 @@ use crate::import::planner::{
 use crate::import::progress::{
     ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop,
 };
-use crate::import::record::{RunRecorder, RunState, SeenSource};
+use crate::import::record::{GroupText, RunRecorder, RunState, SeenSource};
+use crate::import::rejoin::{Rejoined, rejoin};
+use crate::import::relocate::{LeftInPlace, volume_for};
 use crate::import::roots::{SourceGone, gone};
-use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_records};
-use crate::import::staging::ReadError;
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
+use crate::import::staging::{Kept, ReadError};
 use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
-    read_failed, scan_exif,
+    read_failed, scan_embedded,
 };
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -203,6 +209,13 @@ pub(crate) fn execute_batched(
         "import destination resolved"
     );
     let mut destinations = Destinations::new(resolved.album_id, config.folders.as_ref());
+    // Refused as a whole before anything is written, whatever the caller looked at before.
+    let volume = match config.import_mode {
+        ImportMode::Relocate => Some(volume_for(plan, source, workspace.root())?),
+        ImportMode::Copy | ImportMode::Move => None,
+    };
+    let (plan, rejoined) = rejoin(plan, workspace);
+    let plan = plan.as_ref();
     let available = ensure_space(plan, workspace, config)?;
     // What waits in staging must leave most of a small volume to the files that are kept.
     let limits = Limits {
@@ -212,7 +225,7 @@ pub(crate) fn execute_batched(
 
     let total = plan.actions.len() as u64;
     let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
-    let total_files = files.sum::<usize>() as u64;
+    let total_files = files.sum::<usize>().saturating_sub(rejoined.len()) as u64;
     let total_bytes = plan.actions.iter().map(|(c, _)| size_in(plan, c)).sum();
 
     on_event(ImportProgressEvent::ImportStarted {
@@ -234,17 +247,20 @@ pub(crate) fn execute_batched(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
-    let shares = shares_records(source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
-    let mut decider = Decider::new(config, source);
+    let mut decider = Decider::new(config, source).knowing(&rejoined);
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
     // Every file is copied, hashed, decoded and given its thumbnail ahead of its turn, on all cores.
     // This thread decides and commits them one after the other, in the order of the plan.
-    let order = Order::of(plan, shares, limits.staging);
+    let order = Order::of(plan, shares, limits.staging, cancel).unwrap_or_else(|stop| {
+        stopped = Some(stop);
+        Order::default()
+    });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
-    let reader = Reader::new(workspace, config);
+    let reader = Reader::new(workspace, config, volume.as_ref(), &rejoined);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
         reader.read_ahead(*job, path, Previews::Later, allowance)
     };
@@ -296,6 +312,7 @@ pub(crate) fn execute_batched(
                         record: &mut record,
                         reader: &reader,
                         decider: &mut decider,
+                        rejoined: &rejoined,
                         stopped: &mut stopped,
                     };
                     let outcomes = execute_candidate(candidate, decided, workspace, run)?;
@@ -331,6 +348,7 @@ pub(crate) fn execute_batched(
     crate::import::archive::forget();
     if stopped.is_some() {
         let files: usize = plan.actions.iter().map(|(c, _)| c.source_paths.len()).sum();
+        let files = files - rejoined.len();
         summary.not_reached = (files + plan.notes.len()).saturating_sub(summary.outcomes.len());
         summary.stopped = stopped;
     }
@@ -357,6 +375,14 @@ pub(crate) fn execute_batched(
     Ok(summary)
 }
 
+/// What a run that relocates leaves free on the library's volume. The originals take no room, but the
+/// index and the records do, and a file system that is full to the brim fails in ways of its own.
+pub(crate) const RELOCATION_FLOOR: u64 = 256 * 1024 * 1024;
+
+/// What the records and the thumbnail of one file may take: some 40 kB of signed records and 20 kB
+/// of thumbnail.
+pub(crate) const RELOCATION_PER_FILE: u64 = 64 * 1024;
+
 /// The size of the files of `candidate`, as `plan` saw them.
 fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
     let stats = candidate.source_paths.iter();
@@ -373,7 +399,8 @@ fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
      {} more, or import a part of the source", .needed.saturating_sub(*.available)
 )]
 pub struct NotEnoughSpace {
-    /// The size of the files to import. Their thumbnails and records come on top.
+    /// The size of the files to import. Their thumbnails and records come on top. For files that are
+    /// moved in place it is the room for those alone.
     pub needed: u64,
     /// What this user can still write to the volume.
     pub available: u64,
@@ -382,6 +409,9 @@ pub struct NotEnoughSpace {
 /// Refuse a plan whose files do not fit beside what is on the library's volume, before the first is
 /// read. Only bytes that are sure to be new count, since no file was compared yet. For the rest the
 /// run stops at the first file that does not fit. Returns what is free.
+///
+/// An original that is relocated needs no room. What is made beside it does, so a stated amount is
+/// asked for each file.
 fn ensure_space(
     plan: &ImportActionPlan,
     workspace: &Workspace,
@@ -389,7 +419,14 @@ fn ensure_space(
 ) -> Result<u64, ExecError> {
     let held = held_sizes(workspace, config);
     let sure = plan.sure_sizes(held.as_ref());
-    let needed = sure.iter().map(|(_, size)| size).sum();
+    let needed = if config.import_mode == ImportMode::Relocate {
+        let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
+        RELOCATION_PER_FILE
+            .saturating_mul(files.sum::<usize>() as u64)
+            .saturating_add(RELOCATION_FLOOR)
+    } else {
+        sure.iter().map(|(_, size)| size).sum()
+    };
     let available = available_bytes(workspace.root())?;
     tracing::debug!(needed, available, "import: free space looked at");
     if needed > available {
@@ -485,7 +522,13 @@ pub(crate) fn member_enrichment(
     })
 }
 
-/// What identical files of a run share: the asset one of them became, and the exporter's records.
+/// What a file with these `times` is dated by, where nothing better does.
+pub(crate) fn file_date(times: FileTimes) -> Option<CaptureTime> {
+    SourceTimes::new(times.modified, times.created, Timestamp::now())?.earliest()
+}
+
+/// What identical files of a run share: the asset one of them became, the exporter's records, and the
+/// earliest date.
 ///
 /// An export holds a photo once for each album it is in, and only the copy in an album's folder
 /// says so. One copy is imported, so it takes what the records of the others add. The bytes of a
@@ -494,15 +537,18 @@ pub(crate) struct RunCopies<'a> {
     /// The asset each file became, or the copy imported in its place did.
     assets: HashMap<PathBuf, Uuid>,
     source: &'a SourceMetadataIndex,
-    /// The files whose record is shared, with their places in the plan.
+    /// The files that share with their copies, with their places in the plan.
     places: HashMap<&'a Path, usize>,
     hashes: HashMap<&'a Path, Hash32>,
+    /// What each file was dated when it was read.
+    times: HashMap<&'a Path, FileTimes>,
     /// The files with each hash.
     alike: HashMap<Hash32, Vec<&'a Path>>,
 }
 
 impl<'a> RunCopies<'a> {
-    /// The files of `plan`, none of them read. With `shares`, copies share their records.
+    /// The files of `plan`, none of them read. With `shares`, copies share their records and
+    /// dates.
     pub(crate) fn new(
         plan: &'a ImportActionPlan,
         source: &'a SourceMetadataIndex,
@@ -515,12 +561,13 @@ impl<'a> RunCopies<'a> {
             source,
             places: photos.zip(0..).map(|((p, _), at)| (&**p, at)).collect(),
             hashes: HashMap::new(),
+            times: HashMap::new(),
             alike: HashMap::new(),
         }
     }
 
-    /// Note that the file at `path` has the bytes of `hash`.
-    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32) {
+    /// Note that the file at `path` has the bytes of `hash` and was dated `times`.
+    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32, times: FileTimes) {
         // Empty files are not one photo.
         if self.places.contains_key(path)
             && identifies_photo(MemberRole::Primary, &hash)
@@ -528,6 +575,7 @@ impl<'a> RunCopies<'a> {
         {
             let alike = self.alike.entry(hash).or_default();
             alike.push(path);
+            self.times.insert(path, times);
             alike.sort_by_key(|path| self.places[path]);
         }
     }
@@ -562,11 +610,8 @@ impl<'a> RunCopies<'a> {
     /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
-        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
-        for record in copies
-            .into_iter()
-            .flatten()
-            .filter(|copy| **copy != path)
+        for record in self
+            .copies_of(path)
             .filter_map(|copy| self.source.get(copy))
         {
             let Some(own) = &mut folded else {
@@ -576,6 +621,46 @@ impl<'a> RunCopies<'a> {
             own.fill_from(record);
         }
         folded
+    }
+
+    /// The files with the bytes of `path`, itself left out.
+    pub(crate) fn copies_of(&self, path: &Path) -> impl Iterator<Item = &'a Path> {
+        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
+        copies
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |copy| *copy != path)
+    }
+
+    /// The dates of the file at `path`, whose own are `own`, or those of the copy of it that is dated
+    /// earliest. A copy made without its dates only has later ones.
+    fn earliest_times(&self, path: &Path, own: FileTimes) -> FileTimes {
+        let dated = |times| file_date(times).map(|time| time.order());
+        let mut best = (dated(own), own);
+        for copy in self.copies_of(path) {
+            let times = self.times[copy];
+            let order = dated(times);
+            if order.is_some() && (best.0.is_none() || order < best.0) {
+                tracing::debug!(path = %path.display(), copy = %copy.display(), ?times, "import: a copy is dated earlier");
+                best = (order, times);
+            }
+        }
+        best.1
+    }
+
+    /// Give `source`, the file at `path`, the dates of its earliest copy, where the date of the file
+    /// is all there is to date it by.
+    pub(crate) fn date(
+        &self,
+        path: &Path,
+        source: &mut ReadSource,
+        enrichment: Option<&SidecarEnrichment>,
+    ) {
+        let recorded = enrichment.is_some_and(|e| e.capture_time.is_some());
+        if !recorded && !self.are_staged() && !source.says_when_taken() {
+            source.times = self.earliest_times(path, source.times);
+        }
     }
 }
 
@@ -593,6 +678,8 @@ pub(crate) struct Decided {
     seen: HashMap<PathBuf, SeenSource>,
     /// The members that could not be read, and why.
     unread: HashMap<PathBuf, ReadError>,
+    /// The members an earlier run relocated. No outcome is told of them again.
+    rejoined: HashSet<PathBuf>,
     /// The source that turned out to be gone. Nothing of the candidate is to be imported then.
     pub(crate) gone: Option<SourceGone>,
 }
@@ -641,6 +728,12 @@ impl Decided {
             taken: read,
             seen,
             unread,
+            rejoined: candidate
+                .members
+                .iter()
+                .filter(|(path, _)| decider.is_rejoined(path))
+                .map(|(path, _)| path.clone())
+                .collect(),
             gone: gone_with,
         })
     }
@@ -662,9 +755,20 @@ impl Decided {
                 }
             }
         }
+        settled.retain(|(path, _)| !self.rejoined.contains(path));
+        let primary_left = matches!(
+            self.unread.get(candidate.primary_path()),
+            Some(ReadError::Left(_))
+        );
         for (path, outcome) in &mut settled {
-            if matches!(self.unread.get(path), Some(ReadError::Changed)) {
-                *outcome = ImportOutcome::ChangedSincePlan;
+            match self.unread.get(path) {
+                Some(ReadError::Changed) => *outcome = ImportOutcome::ChangedSincePlan,
+                Some(ReadError::Left(reason)) => *outcome = ImportOutcome::LeftInPlace(*reason),
+                // A group whose main file stays is not split.
+                _ if primary_left && matches!(outcome, ImportOutcome::CorruptUnreadable(_)) => {
+                    *outcome = ImportOutcome::LeftInPlace(LeftInPlace::WithPrimary);
+                }
+                _ => {}
             }
             record.skipped(path, self.seen(path), outcome);
         }
@@ -686,11 +790,17 @@ impl Decided {
             return None;
         }
         let path = candidate.primary_path();
-        let scanned = |at: &Path, len: u64| scan_exif(at, len).map(|exif| Embedded::of(&exif));
+        let scanned = |at: &Path, len: u64| {
+            let (exif, container_time) = scan_embedded(path, at, len)?;
+            Ok::<_, io::Error>(Embedded::of(&exif).with_container_time(container_time))
+        };
         let says = match self.taken.get(path)? {
-            Taken::Read(_, source) => return Some(Embedded::of(source.exif())),
+            Taken::Read(_, source) => {
+                let container_time = source.container_time().cloned();
+                return Some(Embedded::of(source.exif()).with_container_time(container_time));
+            }
             Taken::Staged(staged, _) if let Ok(copy) = &staged.copy => {
-                scanned(copy.path(), staged.stat.len)
+                scanned(Kept::path(copy), staged.stat.len)
             }
             // Nothing else reads it.
             taken => scanned(path, taken.seen().stat.map_or(0, |stat| stat.len)),
@@ -725,6 +835,7 @@ struct Run<'r, 'p> {
     record: &'r mut RunRecorder,
     reader: &'r Reader<'r>,
     decider: &'r mut Decider<'p>,
+    rejoined: &'r Rejoined,
     /// Set when the run cannot go on after this candidate.
     stopped: &'r mut Option<ImportStop>,
 }
@@ -745,6 +856,7 @@ fn execute_candidate(
         record,
         reader,
         decider,
+        rejoined,
         stopped,
     } = run;
     let mut outcomes = decided.settled(candidate, record);
@@ -754,6 +866,12 @@ fn execute_candidate(
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {
+        return Ok(outcomes);
+    }
+    let relocates = config.import_mode == ImportMode::Relocate;
+    if relocates && let Some(space) = below_the_floor(workspace) {
+        // Before the first file of the group, so that this does not part it.
+        *stopped = Some(ImportStop::NoSpace(space));
         return Ok(outcomes);
     }
     let move_source = matches!(config.import_mode, ImportMode::Move);
@@ -793,15 +911,28 @@ fn execute_candidate(
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
+        // It was looked at and stays, so no import of it begins.
+        if let Err(LifecycleError::LeftInPlace { reason, .. }) = &read {
+            let outcome = ImportOutcome::LeftInPlace(*reason);
+            record.skipped(path, decided.seen(path), &outcome);
+            outcomes.push((path.clone(), outcome));
+            continue;
+        }
         // A Move source is never deleted on the local commit: until the server holds the asset
         // it may be the only other copy (invariant 7). The caller releases it through
         // `Workspace::release_move_source` once the server's custody clears the gate, using the
         // asset id each `Imported` outcome carries.
         let (album_id, new_album) = match photo {
             Some((_, album_id)) => (album_id, None),
-            None => destinations.of(candidate),
+            None => match album_of_rejoined(workspace, candidate, rejoined) {
+                Some(album_id) => (album_id, None),
+                None => destinations.of(candidate),
+            },
         };
         let opts = SignedImportOptions {
             move_source,
@@ -817,7 +948,16 @@ fn execute_candidate(
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
-        if let Err(e) = record.importing(path, decided.seen(path), asset_id) {
+        let group = if relocates {
+            GroupText::of(
+                candidate,
+                |path| decided.seen(path),
+                |path| rejoined.asset(path),
+            )
+        } else {
+            None
+        };
+        if let Err(e) = record.importing(path, decided.seen(path), asset_id, group) {
             tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
             outcomes.push((
                 path.clone(),
@@ -829,7 +969,12 @@ fn execute_candidate(
         match workspace.import_read_asset(asset_id, album_id, path, &opts, read) {
             Ok(receipt) => {
                 decider.made(asset_id);
-                record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
+                if receipt.flushed {
+                    let hash = workspace.asset(&asset_id).map(|a| a.sidecar.hash);
+                    record.imported(asset_id, hash);
+                } else {
+                    record.leave_open();
+                }
                 copies.imported(decision, path, receipt.asset_id);
                 held.imported(path, receipt.asset_id);
                 if *role != MemberRole::Sidecar {
@@ -843,11 +988,21 @@ fn execute_candidate(
                         deferred_formats: receipt.deferred_formats,
                         preview_to_make: receipt.preview_to_make,
                         left_out: receipt.left_out,
+                        capture_source: photo.is_none().then_some(receipt.capture_source),
                     },
                 ));
             }
             Err(e) => {
-                record.failed(asset_id, e.to_string());
+                match &e {
+                    // Where the file is, or that it is there for good, is for the next open to settle.
+                    LifecycleError::NotPutBack(_)
+                    | LifecycleError::OriginalNotSeen { .. }
+                    | LifecycleError::PutBackUnfinished { .. } => {
+                        record.leave_open();
+                    }
+                    LifecycleError::LeftInPlace { reason, .. } => record.left(asset_id, *reason),
+                    _ => record.failed(asset_id, e.to_string()),
+                }
                 outcomes.push((path.clone(), import_error_outcome(&e)));
             }
         }
@@ -863,6 +1018,30 @@ fn execute_candidate(
     }
 
     Ok(outcomes)
+}
+
+/// What a run that relocates needs and what there is, when that is too little to go on.
+fn below_the_floor(workspace: &Workspace) -> Option<NotEnoughSpace> {
+    let available = available_bytes(workspace.root()).ok()?;
+    (available < RELOCATION_FLOOR).then(|| {
+        tracing::error!(available, "import: the library's volume is all but full");
+        NotEnoughSpace {
+            needed: RELOCATION_FLOOR,
+            available,
+        }
+    })
+}
+
+/// The album of what an earlier run relocated of `candidate`. The rest goes there too, because a
+/// stack does not span two albums.
+fn album_of_rejoined(
+    workspace: &Workspace,
+    candidate: &ImportCandidate,
+    rejoined: &Rejoined,
+) -> Option<Uuid> {
+    let mut assets = candidate.members.iter();
+    let asset = assets.find_map(|(path, _)| rejoined.asset(path))?;
+    Some(workspace.asset(&asset)?.album_id)
 }
 
 /// The assets that already hold members of one candidate, as its execution learns of them. Shared
@@ -1292,8 +1471,11 @@ pub(crate) fn unrecorded(error: &std::io::Error) -> String {
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the
 /// rest — including the "should never happen" self-verify failures — report as unreadable.
 fn import_error_outcome(e: &LifecycleError) -> ImportOutcome {
-    if matches!(e, LifecycleError::SourceChanged(_)) {
-        return ImportOutcome::ChangedSincePlan;
+    match e {
+        LifecycleError::SourceChanged(_) => return ImportOutcome::ChangedSincePlan,
+        LifecycleError::LeftInPlace { reason, .. } => return ImportOutcome::LeftInPlace(*reason),
+        LifecycleError::NotPutBack(stranded) => return ImportOutcome::NotPutBack(stranded.clone()),
+        _ => {}
     }
     let msg = e.to_string();
     if msg.contains("permission") {
@@ -1368,4 +1550,4 @@ fn now_secs() -> i64 {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

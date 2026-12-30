@@ -46,7 +46,7 @@ use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_core::domain::{GpsDatum, StackType};
-use capsule_core::media::video::fixtures::mov;
+use capsule_core::media::video::fixtures::{avi_recorded, mov, mov_recorded};
 use capsule_core::sidecar::{
     CullFlag, RegionShape, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole, live_region,
 };
@@ -851,6 +851,58 @@ fn the_dates_of_a_file_are_shown_and_outlive_an_edit_and_a_rebuild() {
     assert_eq!(after["source_times"], imported["source_times"]);
 }
 
+/// A photo that does not say when it was taken goes into the month of its file, and says so. It is
+/// found again later, a rebuild included, until its user dates it.
+#[test]
+fn a_photo_dated_by_its_file_says_so_and_is_found_later() {
+    let fx = fixture();
+    std::fs::remove_dir_all(&fx.source).expect("start over");
+    std::fs::create_dir_all(&fx.source).expect("a source");
+    let scan = fx.source.join("scan.jpg");
+    std::fs::write(&scan, b"\xFF\xD8\xFF a scan").expect("write a photo");
+    let file = std::fs::File::options().write(true).open(&scan).unwrap();
+    file.set_modified(
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_646_370_367),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let rest = ["--library", path(&fx.library), "--passphrase-stdin"];
+        fx.run(&[args, &rest].concat(), true)
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&[args, &["--json"]].concat())).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    assert_eq!(count(&report, "dated_by_filesystem"), 1);
+    let (_, asset) = sole_asset_on_disk(&fx.library);
+    let asset = asset.to_string();
+    let month = fx.library.join("media/2022/2022-03");
+    assert!(
+        files_of(&month)
+            .iter()
+            .any(|file| file.extension().is_some_and(|e| e == "jpg"))
+    );
+
+    fx.run(&["library", "rebuild", path(&fx.library)], false);
+    let shown = json(&["show", &asset]);
+    assert_eq!(shown["capture_timestamp"], "2022-03-04T05:06:07Z");
+    assert_eq!(shown["capture_source"], "filesystem");
+    let page = run(&["show", &asset]);
+    assert!(page.contains("the date of the file"), "{page}");
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([asset]));
+
+    run(&[
+        "edit",
+        "capture-time",
+        "2001-02-03T04:05:06Z",
+        "--asset",
+        &asset,
+    ]);
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([]));
+}
+
 /// `capsule show` says what a video is from its sidecar alone, also after an edit and a rebuild by
 /// other processes.
 #[test]
@@ -887,6 +939,88 @@ fn the_facts_of_a_video_are_shown_and_outlive_an_edit_and_a_rebuild() {
     for line in ["hvc1", "29.97 fps", "0:03.0"] {
         assert!(page.contains(line), "{line} in {page}");
     }
+}
+
+/// A video goes into the month of the time its camera's clock showed, else of that of its container,
+/// else of that of its file. `capsule show` says which, and a rebuild changes nothing of it.
+#[test]
+fn a_video_is_dated_by_its_container_and_a_rebuild_gives_the_same_dates() {
+    let fx = fixture();
+    std::fs::remove_dir_all(&fx.source).expect("start over");
+    std::fs::create_dir_all(&fx.source).expect("a source");
+    // 2022-03-01T05:06:07Z, which a phone also writes when it saves the video again.
+    let made = 3_728_955_967;
+    let videos = [
+        (
+            "phone.mov",
+            mov_recorded(made, Some("2022-02-20T21:06:07-0800")),
+            ["2022-02-20T21:06:07-08:00", "embedded", "offset_exif"],
+            "2022/2022-02",
+        ),
+        (
+            "header.mov",
+            mov_recorded(made, None),
+            ["2022-03-01T05:06:07Z", "container", "none"],
+            "2022/2022-03",
+        ),
+        (
+            "camera.avi",
+            avi_recorded("Fri Apr 01 05:06:07 2022\n"),
+            ["2022-04-01T05:06:07", "container", "floating"],
+            "2022/2022-04",
+        ),
+        (
+            "zero.mov",
+            mov_recorded(0, None),
+            ["2020-09-13T12:26:40Z", "filesystem", "none"],
+            "2020/2020-09",
+        ),
+    ];
+    let mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for (name, bytes, ..) in &videos {
+        let file = fx.source.join(name);
+        std::fs::write(&file, bytes).expect("write a video");
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(mtime).unwrap();
+    }
+    let json = |args: &[&str]| -> serde_json::Value {
+        let rest = [
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&[args, &rest].concat(), true)).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    assert_eq!(count(&report, "dated_by_filesystem"), 1);
+    for rebuilt in [false, true] {
+        if rebuilt {
+            fx.run(&["library", "rebuild", path(&fx.library)], false);
+        }
+        for (name, bytes, dated, month) in &videos {
+            let asset = asset_of(&report, &fx.source.join(name)).to_string();
+            let shown = json(&["show", &asset]);
+            let offset = &shown["capture_tz"]["source"];
+            let found = [
+                shown["capture_timestamp"].as_str().expect("a time"),
+                shown["capture_source"].as_str().expect("a source"),
+                offset.as_str().unwrap_or("none"),
+            ];
+            assert_eq!(found, *dated, "{name}, rebuilt: {rebuilt}");
+            let there = files_of(&fx.library.join("media").join(month));
+            assert!(
+                there
+                    .iter()
+                    .any(|file| std::fs::read(file).unwrap() == *bytes),
+                "{name} in {month}: {there:?}"
+            );
+        }
+    }
+    // Only the one that its file dates waits for its user.
+    let zero = asset_of(&report, &fx.source.join("zero.mov")).to_string();
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([zero]));
 }
 
 /// The number `report` has under `name`.
@@ -1013,9 +1147,9 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         assert_eq!(sum("bytes"), count(&done, "planned_bytes"));
     }
 
-    // A file said to have no date is the one whose asset has the time of the import.
+    // What a file is said to be dated by is what its asset then is, in the report and signed.
     let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
-    let mut undated = 0;
+    let mut by_file = 0;
     for (said, line) in dry["outcomes"]
         .as_array()
         .expect("outcomes")
@@ -1026,12 +1160,23 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         if line["status"] == "imported" {
             let id = line["asset_id"].as_str().expect("an asset").parse();
             let asset = ws.asset(&id.expect("an asset id")).expect("the asset");
-            let dated = asset.sidecar.capture_timestamp.starts_with("2019-03-04");
-            assert_eq!(said["dated"], dated, "{}", line["path"]);
-            undated += u64::from(!dated);
+            let own = asset.sidecar.capture_timestamp.starts_with("2019-03-04");
+            let source = if own { "embedded" } else { "filesystem" };
+            let signed = asset.sidecar.capture_source.expect("recorded");
+            assert_eq!(signed.as_str(), source);
+            // The date of a file attached to a photo dates no photo, so neither report has it.
+            let attached = asset.sidecar.photo().is_some();
+            let told = (!attached).then_some(source);
+            assert_eq!(said["capture_source"].as_str(), told, "{}", line["path"]);
+            assert_eq!(line["capture_source"], said["capture_source"]);
+            by_file += u64::from(told == Some("filesystem"));
         }
     }
-    assert_eq!(count(&dry, "undated"), undated);
+    assert!(by_file > 0);
+    for report in [&dry, &done] {
+        assert_eq!(count(report, "dated_by_filesystem"), by_file);
+        assert_eq!(count(report, "undated"), 0);
+    }
     drop(ws);
 
     let list = ["imports", "list", "--library", path(&fx.library)];
@@ -1255,7 +1400,11 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
         assert_eq!(count(report, name), 5, "{report}");
         assert_eq!(count(report, "sidecars_without_pair"), 2, "{report}");
     }
-    assert_eq!(count(&dry, "undated"), 0, "each sidecar has a date");
+    // The date of a file is no better known after an export than before it.
+    for report in [&dry, &done] {
+        let stand_ins = ["undated", "dated_by_filesystem"].map(|name| count(report, name));
+        assert_eq!(stand_ins, [0, 3], "the clip and the burst");
+    }
     let told: BTreeMap<String, String> = statuses(&done)
         .into_iter()
         .filter(|(_, status)| status != "imported")
@@ -1693,6 +1842,220 @@ fn until_a_file_is_imported(log: &Path) {
     while !std::fs::read_to_string(log).is_ok_and(|stages| stages.contains("done")) {
         assert!(std::time::Instant::now() < deadline, "no file was imported");
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The arguments of an import that relocates `photos`.
+#[cfg(unix)]
+fn relocating<'a>(fx: &'a Fixture, photos: &'a Path) -> Vec<&'a str> {
+    let mut args = vec!["import", path(photos), "--library", path(&fx.library)];
+    args.extend(["--passphrase-stdin", "--json", "--relocate"]);
+    args
+}
+
+/// `capsule library check --content` finds nothing wrong and hashes `originals` originals.
+#[cfg(unix)]
+fn assert_content_is_clean(fx: &Fixture, originals: u64) {
+    let args = [
+        "library",
+        "check",
+        "--content",
+        "--json",
+        "--passphrase-stdin",
+    ];
+    let args = [&args[..], &["--library", path(&fx.library)]].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    assert_eq!(count(&report, "originals_hashed"), originals, "{report}");
+}
+
+/// The originals become the library's own files by a rename, and what cannot be renamed stays and is
+/// told of with its reason, by the dry run before and by the import alike.
+#[cfg(unix)]
+#[test]
+fn a_relocating_import_moves_what_it_can_and_names_the_rest() {
+    use std::os::unix::fs::MetadataExt as _;
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let files: [(&str, &[u8]); 9] = [
+        ("trip/a.jpg", &fx.image),
+        ("trip/._a.jpg", b"written by a Mac"),
+        ("edit/.dra/project.db", b"a project"),
+        ("trip/pair.arw", b"a raw"),
+        ("trip/pair.jpg", b"its jpeg"),
+        ("trip/pair.arw.xmp", b"<x/>"),
+        ("copy.jpg", &fx.image),
+        ("linked.jpg", b"two names"),
+        ("old.dat", b"of no known kind"),
+    ];
+    write_files(&photos, &files);
+    std::fs::hard_link(photos.join("linked.jpg"), fx.home.join("other.jpg")).expect("link");
+    std::os::unix::fs::symlink(fx.home.join("other.jpg"), photos.join("soft.jpg")).expect("link");
+    let inode = |path: &Path| std::fs::metadata(path).expect("a file").ino();
+    let moved = inode(&photos.join("trip/pair.arw"));
+
+    let run = |more: &[&str]| {
+        let out = spawn(&fx.home, &[&relocating(&fx, &photos), more].concat(), true);
+        assert_eq!(out.status.code(), Some(8), "files stay, so it is partial");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
+    };
+    let before = files_of(&photos);
+    let dry = spawn(
+        &fx.home,
+        &[&relocating(&fx, &photos)[..], &["--dry-run"]].concat(),
+        true,
+    );
+    let dry: serde_json::Value = serde_json::from_slice(&dry.stdout).expect("one JSON document");
+    assert_eq!(files_of(&photos), before, "a dry run moves nothing");
+    let done = run(&[]);
+    assert_eq!(count(&done, "imported"), 5, "{done}");
+    assert_eq!(count(&done, "relocated"), 5);
+    assert_eq!(count(&dry, "would_import"), 5, "{dry}");
+    for name in [
+        "duplicates",
+        "errors",
+        "left_in_place",
+        "planned",
+        "planned_bytes",
+    ] {
+        assert_eq!(count(&dry, name), count(&done, name), "{name}");
+    }
+    assert_eq!(count(&done, "left_in_place"), 4);
+    for report in [&dry, &done] {
+        let left = |name: &str| {
+            let at = photos.join(name).display().to_string();
+            let outcomes = report["outcomes"].as_array().expect("outcomes");
+            let line = outcomes.iter().find(|line| line["path"] == at.as_str());
+            line.expect("its line")["left_because"].clone()
+        };
+        assert_eq!(left("linked.jpg"), "hard_linked");
+        assert_eq!(left("soft.jpg"), "symbolic_link");
+        assert_eq!(left("trip/._a.jpg"), "never_imported");
+        assert_eq!(left("edit/.dra/project.db"), "never_imported");
+    }
+    assert_eq!(
+        files_of(&photos).len(),
+        5,
+        "the copy, the linked file, the link, and what is never imported"
+    );
+
+    let kept = files_of(&fx.library.join("media"));
+    assert!(kept.iter().any(|at| inode(at) == moved), "the same file");
+    assert_content_is_clean(&fx, 5);
+
+    let args = [
+        "imports",
+        "list",
+        "--json",
+        "--passphrase-stdin",
+        "--library",
+    ];
+    let runs = fx.run(&[&args[..], &[path(&fx.library)]].concat(), true);
+    let runs: serde_json::Value = serde_json::from_str(&runs).expect("one JSON document");
+    assert_eq!(runs["runs"][0]["mode"], "relocate");
+    assert_eq!(runs["runs"][0]["counts"]["imported"], 5);
+    assert_eq!(runs["runs"][0]["counts"]["left_in_place"], 4);
+}
+
+/// Killed while it moves files, an import leaves each of them whole at one of its two places, and
+/// the same command ends it.
+#[cfg(unix)]
+#[test]
+fn a_relocating_import_that_is_killed_is_finished_by_the_next() {
+    const FILES: u64 = 150;
+    let fx = fixture();
+    let photos = numbered_photos(&fx, FILES);
+    let args = relocating(&fx, &photos);
+    let log = fx.home.join("stages.jsonl");
+    let mut child = start(
+        &fx.home,
+        &[&args[..], &["--stage-log", path(&log)]].concat(),
+        true,
+    );
+    until_a_file_is_imported(&log);
+    child.kill().expect("kill the import");
+    child.wait().expect("the import ends");
+
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    for folder in [&photos, &fx.library.join("media")] {
+        let files = files_of(folder).into_iter();
+        found.extend(files.map(|at| std::fs::read(at).expect("a file")));
+    }
+    for at in 0..FILES {
+        let bytes = format!("photo {at}").into_bytes();
+        assert!(found.contains(&bytes), "photo {at} is lost");
+    }
+
+    let done: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    let imported = count(&done, "imported");
+    assert!(
+        imported > 0 && imported < FILES,
+        "cut before {imported} files"
+    );
+    assert_eq!(files_of(&photos).len(), 0);
+    assert_content_is_clean(&fx, FILES);
+}
+
+/// An original that a cut import left in the library, and that cannot go back because its folder is
+/// gone, is in the report of the next import, which is partial until it is back.
+#[cfg(unix)]
+#[test]
+fn an_import_names_an_original_that_an_earlier_one_stranded() {
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    write_files(&photos, &[("trip/a.jpg", &fx.image)]);
+    let args = relocating(&fx, &photos);
+    fx.run(&args, true);
+    // As a kill right before the chain leaves the library.
+    let ends_in = |folder: &str, ending: &str| {
+        let mut files = files_of(&fx.library.join(folder)).into_iter();
+        files.find(|at| at.display().to_string().ends_with(ending))
+    };
+    std::fs::remove_file(ends_in("media", ".provenance.cbor").expect("a chain")).expect("remove");
+    let record = ends_in(".library/imports", ".jsonl").expect("a record");
+    let lines = std::fs::read_to_string(&record).expect("a record");
+    let cut: String = lines
+        .split_inclusive('\n')
+        .filter(|line| line.contains("\"run\"") || line.contains("\"importing\""))
+        .collect();
+    std::fs::write(&record, cut).expect("write");
+    let kept = ends_in("media", ".jpg").expect("the original");
+    std::fs::remove_dir(photos.join("trip")).expect("remove");
+
+    let out = spawn(&fx.home, &args, true);
+    assert_eq!(out.status.code(), Some(8), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(count(&report, "errors"), 0);
+    let [stranded] = &report["stranded"].as_array().expect("a list")[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(stranded["path"], path(&photos.join("trip/a.jpg")));
+    assert_eq!(stranded["library"], path(&kept));
+    let error = stranded["error"].as_str().expect("why");
+    assert!(error.contains("Create the folder"), "{error}");
+    assert_eq!(std::fs::read(&kept).expect("whole"), fx.image);
+
+    std::fs::create_dir(photos.join("trip")).expect("create");
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    assert_eq!(count(&report, "imported"), 1, "{report}");
+    assert_eq!(report["stranded"], serde_json::json!([]));
+    assert_content_is_clean(&fx, 1);
+}
+
+/// What cannot be relocated at all is refused before the passphrase is asked for.
+#[cfg(unix)]
+#[test]
+fn a_source_that_holds_the_library_is_not_relocated() {
+    let fx = fixture();
+    let holds = fx.library.parent().expect("a folder");
+    for more in [&[][..], &["--dry-run"]] {
+        let args = [&relocating(&fx, holds)[..], more].concat();
+        let out = spawn(&fx.home, &args, false);
+        assert_eq!(out.status.code(), Some(2));
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("are apart"), "{error}");
     }
 }
 

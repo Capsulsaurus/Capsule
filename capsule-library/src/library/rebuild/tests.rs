@@ -37,6 +37,7 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         hash: Hash32([hash_byte; 32]),
         capture_timestamp: "1970-01-05T00:00:00Z".into(),
         capture_tz: None,
+        capture_source: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "1970-01-06T00:00:00Z".into(),
         content_type: "image/jpeg".into(),

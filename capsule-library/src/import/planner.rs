@@ -21,7 +21,10 @@ use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
+use crate::import::rejoin::Rejoined;
+use crate::import::relocate::{Volume, volume_for};
 use crate::import::roots::gone;
+use crate::import::scanner::passed_over_files;
 use crate::library::{LibraryError, available_bytes};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -222,7 +225,7 @@ pub struct PlanCounts {
 }
 
 /// Output of Phase 2 (plan).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ImportActionPlan {
     pub actions: Vec<(ImportCandidate, ImportDecision)>,
     pub counts: PlanCounts,
@@ -378,6 +381,24 @@ pub fn plan_by_reading(
     plan_by_reading_while(scan, db, config, source, |_| true)
 }
 
+/// [`plan_by_reading`] for an import that relocates into the library at `root`. A file that it would
+/// leave where it is is not read and counts as one that is not imported.
+///
+/// # Errors
+///
+/// Those of [`plan_by_reading`], and [`CannotRelocate`](crate::import::CannotRelocate).
+pub fn plan_relocation(
+    scan: &ScanResult,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    root: &Path,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    let plan = in_order(scan, config)?;
+    let volume = volume_for(&plan, source, root)?;
+    read_plan(plan, db, config, source, Some(&volume), |_| true)
+}
+
 /// The caller of [`plan_by_reading_while`] ended it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("the reading of the sources was stopped")]
@@ -403,11 +424,23 @@ pub fn plan_by_reading_while(
     db: &DatabaseDriver,
     config: &ImportConfig,
     source: &SourceMetadataIndex,
+    go_on: impl FnMut(ReadSoFar) -> bool,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    read_plan(in_order(scan, config)?, db, config, source, None, go_on)
+}
+
+/// Make every decision of `plan`, which has none yet, for an import that relocates on `volume` if
+/// that is given.
+fn read_plan(
+    mut plan: ImportActionPlan,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    volume: Option<&Volume>,
     mut go_on: impl FnMut(ReadSoFar) -> bool,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
-    let mut plan = in_order(scan, config)?;
     let size = |stat: Option<SourceStat>| stat.map_or(0, |stat| stat.len);
-    let members = scan.candidates.iter().flat_map(|c| &c.members);
+    let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
     let mut far = ReadSoFar::default();
     for (path, _) in members {
         far.total_files += 1;
@@ -425,6 +458,13 @@ pub fn plan_by_reading_while(
             far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
             // Before the bytes are read, so that a change after it shows.
             let stat = SourceStat::of(path).ok();
+            // As in the import, one that stays is not read, so that no other is a copy of it.
+            if let Some(reason) = volume.and_then(|volume| volume.leaves(path)) {
+                plan.seen
+                    .insert(path.clone(), SeenSource { stat, hash: None });
+                hashes.push(Err(reason.to_string()));
+                continue;
+            }
             let hash = match config.known.hash_of(path, stat) {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
@@ -476,9 +516,17 @@ fn in_order(
     // binds the library's derived de facto album and runs the same resolution.
     let album = resolve_default_album(&config.album).ok();
 
+    let mut notes = scan.notes.clone();
+    if config.import_mode == ImportMode::Relocate {
+        // Whoever looks at what is left of the source has to find every file of it in the report.
+        let mut all = passed_over_files(scan);
+        all.extend(notes);
+        notes = all.into_iter().collect();
+    }
+
     let members = scan.candidates.iter().flat_map(|c| &c.source_paths);
     let mut seen = HashMap::new();
-    for path in members.chain(scan.notes.iter().map(|(path, _)| path)) {
+    for path in members.chain(notes.iter().map(|(path, _)| path)) {
         let stat = SourceStat::of(path).ok();
         if stat.is_none() {
             // A source that went away would fail each file for itself, after a wait for each.
@@ -504,7 +552,7 @@ fn in_order(
     Ok(ImportActionPlan {
         actions: actions.collect(),
         counts: PlanCounts::default(),
-        notes: scan.notes.clone(),
+        notes,
         seen,
         roots: scan.roots.clone(),
         streaming_recommended: None,
@@ -627,6 +675,8 @@ pub(crate) struct Decider<'a> {
     made: HashSet<String>,
     /// The first of the files that are one file of an export, by which one and by their bytes.
     twins: HashMap<(PathBuf, Hash32), PathBuf>,
+    /// The files an earlier run relocated, whose assets are known whatever their bytes say.
+    rejoined: Option<&'a Rejoined>,
 }
 
 impl<'a> Decider<'a> {
@@ -638,7 +688,42 @@ impl<'a> Decider<'a> {
             claimed: HashMap::new(),
             made: HashSet::new(),
             twins: HashMap::new(),
+            rejoined: None,
         }
+    }
+
+    /// Take the files of `rejoined` as held by the assets they are.
+    pub(crate) fn knowing(mut self, rejoined: &'a Rejoined) -> Self {
+        self.rejoined = Some(rejoined);
+        self
+    }
+
+    /// Whether an earlier run relocated the file that was at `path`.
+    pub(crate) fn is_rejoined(&self, path: &Path) -> bool {
+        self.rejoined
+            .is_some_and(|files| files.asset(path).is_some())
+    }
+
+    /// `decision` over `candidate`, with the files an earlier run relocated held by their assets.
+    fn with_rejoined(
+        &self,
+        candidate: &ImportCandidate,
+        decision: ImportDecision,
+    ) -> ImportDecision {
+        let assets = candidate.members.iter().filter_map(|(path, _)| {
+            let asset = self.rejoined?.asset(path)?;
+            Some(HeldMember {
+                path: path.clone(),
+                by: Holder::Asset(asset.to_string()),
+            })
+        });
+        let mut held: Vec<HeldMember> = assets.collect();
+        if held.is_empty() || matches!(decision, ImportDecision::SkipError(_)) {
+            return decision;
+        }
+        let others = decision.held().iter();
+        held.extend(others.filter(|h| !self.is_rejoined(&h.path)).cloned());
+        decision_of(candidate, held)
     }
 
     /// Note that the run made `asset`.
@@ -710,10 +795,12 @@ impl<'a> Decider<'a> {
                 }
             }
         }
-        if self.force {
-            return Ok(self.there_twice(candidate, &hashed));
-        }
-        self.compare(candidate, &hashed, db)
+        let decision = if self.force {
+            self.there_twice(candidate, &hashed)
+        } else {
+            self.compare(candidate, &hashed, db)?
+        };
+        Ok(self.with_rejoined(candidate, decision))
     }
 
     fn compare(

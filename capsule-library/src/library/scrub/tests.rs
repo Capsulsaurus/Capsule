@@ -129,3 +129,22 @@ fn opening_removes_an_interrupted_imports_plaintext_and_no_other_staging() {
         "a camera transfer resumes from its own staging"
     );
 }
+
+/// An original imported from `x.tmp` is `{id}.tmp`. It is older than any age floor, since a copy or a
+/// rename keeps the photo and not the moment of the import.
+#[test]
+fn an_original_whose_ending_is_tmp_is_no_debris() {
+    let tmp = TempDir::new().unwrap();
+    let id = Uuid::now_v7().simple().to_string();
+    let original = tmp.path().join(format!("{id}.tmp"));
+    let left = tmp.path().join(format!("{id}.jpg.tmp"));
+    let left_of_it = tmp.path().join(format!("{id}.tmp.tmp"));
+    for path in [&original, &left, &left_of_it] {
+        fs::write(path, b"bytes").unwrap();
+    }
+    let future = SystemTime::UNIX_EPOCH + Duration::from_secs(FAR_FUTURE.unsigned_abs());
+    scrub_tmp_files_before(tmp.path(), future).unwrap();
+    assert!(original.exists());
+    assert!(!left.exists());
+    assert!(!left_of_it.exists());
+}

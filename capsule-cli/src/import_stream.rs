@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
     AssetUploader, CancellationToken, ImportActionPlan, ImportConfig, ImportOutcome,
     SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
@@ -25,8 +26,8 @@ use thiserror::Error;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
-use crate::import_report::TextLeft;
 use crate::import_report::folders::{Filed, FolderReport};
+use crate::import_report::{TextLeft, stand_in_dates};
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
@@ -88,6 +89,9 @@ pub struct StreamFileOutcome {
     /// What the file carries and the library did not take, named as in the report of an import
     /// without `--stream`.
     pub not_taken: Vec<&'static str>,
+    /// For an imported file, what its capture time was taken from, as in the report of an import
+    /// without `--stream`.
+    pub capture_source: Option<CaptureSource>,
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -138,6 +142,10 @@ pub struct StreamImportReport {
     pub text_not_taken: usize,
     /// Imported files with an XMP packet that was not read, counted as without `--stream`.
     pub xmp_not_read: usize,
+    /// Imported files dated by their file, counted as without `--stream`.
+    pub dated_by_filesystem: usize,
+    /// Imported files that got the time of the import, counted as without `--stream`.
+    pub undated: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
@@ -178,6 +186,7 @@ impl StreamImportReport {
                     asset_id: None,
                     reason,
                     not_taken: Vec::new(),
+                    capture_source: None,
                 }
             })
             .collect();
@@ -203,12 +212,17 @@ impl StreamImportReport {
                 asset_id: o.asset_id.map(|id| id.to_string()),
                 reason,
                 not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
+                capture_source: o.capture_source,
             }
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
         let count =
             |wanted: StreamFileStatus| outcomes.iter().filter(|o| o.status == wanted).count();
+        let dated_by = |source: CaptureSource| {
+            let from_it = outcomes.iter().filter(|o| o.capture_source == Some(source));
+            from_it.count()
+        };
         Self {
             released_earlier: 0,
             kept_earlier: 0,
@@ -221,6 +235,8 @@ impl StreamImportReport {
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            dated_by_filesystem: dated_by(CaptureSource::Filesystem),
+            undated: dated_by(CaptureSource::ImportClock),
             paused: run.halted.as_ref().map(StreamPause::from),
             folder_albums: None,
             outcomes,
@@ -312,7 +328,8 @@ pub fn summary_line(report: &StreamImportReport) -> String {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,
     };
-    for sentence in text.sentences() {
+    let dates = stand_in_dates(report.dated_by_filesystem, report.undated);
+    for sentence in text.sentences().chain(dates) {
         let _ = write!(line, " {sentence}");
     }
     line

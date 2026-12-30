@@ -62,6 +62,7 @@ mod places;
 mod provenance;
 mod rebase;
 mod recovery_copy;
+mod relocate;
 mod reseal;
 mod root_escrow;
 mod rotation;
@@ -101,7 +102,9 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{CullFlag, Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions};
+use capsule_core::sidecar::{
+    CaptureSource, DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions,
+};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
@@ -126,7 +129,8 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, outlook, read_failed, scan_exif, watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, source_extension,
+    watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
@@ -140,6 +144,7 @@ pub use self::organize::{
     Uneditable, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
+pub use self::relocate::StrandedOriginal;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
@@ -174,6 +179,47 @@ pub enum LifecycleError {
          writes to it", .0.display()
     )]
     SourceChanged(PathBuf),
+    /// A relocating import could not take this file. It is untouched.
+    #[error("{} stays where it is: {reason}", .source_path.display())]
+    LeftInPlace {
+        /// The file.
+        source_path: PathBuf,
+        /// Why it stays.
+        reason: crate::import::LeftInPlace,
+    },
+    /// The import of a file failed after it was renamed into the library, and it could not be
+    /// renamed back. It is whole in the library, and the next open tries again.
+    #[error(
+        "{} was not imported and could not be put back; it is whole at {}, and the next open of the \
+         library tries again: {}", .0.source.display(), .0.library.display(), .0.why
+    )]
+    NotPutBack(Box<StrandedOriginal>),
+    /// The import of a file failed, and whether the file is at its old place or in the library could
+    /// not be looked at. The next open looks again.
+    #[error(
+        "{} was not imported, and where it is now could not be looked at: it is there or at {}, and \
+         the next open of the library looks again: {why}", .source_path.display(), .library.display()
+    )]
+    OriginalNotSeen {
+        /// Where it was.
+        source_path: PathBuf,
+        /// Where it may be.
+        library: PathBuf,
+        /// What failed.
+        why: String,
+    },
+    /// The import of a file failed and the file is where it was, but this was not all flushed or
+    /// tidied up. The next open does the rest.
+    #[error(
+        "{} was not imported and is where it was; the next open of the library tidies up: {why}",
+        .source_path.display()
+    )]
+    PutBackUnfinished {
+        /// The file.
+        source_path: PathBuf,
+        /// What failed.
+        why: String,
+    },
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
@@ -624,6 +670,9 @@ impl StackPlacement {
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
     pub capture_time: Option<ResolvedCapture>,
+    /// What that time was taken from when its record says that it only stands in for one, or when it
+    /// is the container's of the video this file is stacked with.
+    pub capture_time_stand_in: Option<CaptureSource>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
     /// The time the user corrected the capture time to. It is written as the user's correction,
@@ -726,6 +775,11 @@ pub struct SignedImport {
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,
+    /// Whether everything is known to be on disk. `false` only for a relocated original whose last
+    /// flush failed: the record of the run must then stay open for the next open to settle.
+    pub(crate) flushed: bool,
+    /// What its capture time was taken from.
+    pub capture_source: CaptureSource,
 }
 
 /// A streamed import: everything the [streaming window](crate::import::execute_streaming) needs
@@ -742,6 +796,8 @@ pub struct StreamedImport {
     pub move_source: Option<PathBuf>,
     /// What the file's embedded text has and the sidecar does not.
     pub left_out: Vec<LeftOut>,
+    /// What its capture time was taken from.
+    pub capture_source: CaptureSource,
 }
 
 /// An offline Capsule workspace over a client library directory.
@@ -841,6 +897,8 @@ pub struct Workspace {
     /// Those of [`newer_files`](Self::newer_files) whose chain this build could not take in, each
     /// with the album it states. Their creates are missing where this library's are counted.
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
+    /// The originals a cut import left in the library that could not be put back.
+    stranded: Vec<StrandedOriginal>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
 }

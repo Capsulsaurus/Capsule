@@ -19,6 +19,7 @@ fn imported(
             deferred_formats,
             preview_to_make: false,
             left_out: Vec::new(),
+            capture_source: Some(CaptureSource::Embedded),
         },
     )
 }
@@ -35,6 +36,30 @@ fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
         },
         ..ImportExecutionSummary::default()
     }
+}
+
+/// What lets a stranded original go back is said of what is there now: its place is taken, or the
+/// folder it was in is gone. The run is no success until it is back.
+#[test]
+fn the_report_names_an_original_that_an_earlier_run_stranded() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let stranded = |source: PathBuf| StrandedOriginal {
+        source,
+        library: PathBuf::from("/library/media/a.jpg"),
+        why: "no".to_owned(),
+    };
+    let taken = stranded(dir.path().join("a.jpg"));
+    let gone = stranded(dir.path().join("trip/b.jpg"));
+    let report = ImportReport::new(0, 0, &ran(Vec::new())).with_stranded(&[taken, gone]);
+    let [taken, gone] = &report.stranded[..] else {
+        panic!("{:?}", report.stranded);
+    };
+    assert!(taken.error.contains("Free its old place"), "{taken:?}");
+    assert!(gone.error.contains("Create the folder"), "{gone:?}");
+    assert!(!gone.error.contains("Free its old place"), "{gone:?}");
+    let undone = report.left_undone().expect("it is not done");
+    assert!(undone.contains("2 original(s)"), "{undone}");
+    assert!(summary_line(&report).contains("2 original(s)"));
 }
 
 /// A preview that was left for later is counted, named by file, and said with the command for it.
@@ -83,6 +108,57 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
         summary_line(&report),
         "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with a caption, keyword or rating that \
          was not all taken; their originals keep it."
+    );
+}
+
+/// A date that only stands in for a capture time is counted, named by file, and said with the
+/// command that lists them later. Files attached to a photo are not.
+#[test]
+fn the_report_names_the_files_that_do_not_say_when_they_were_taken() {
+    let from = |name: &str, source: Option<CaptureSource>| {
+        let (path, mut outcome) = imported(name, DerivativeStatus::Decoded, 0);
+        if let ImportOutcome::Imported { capture_source, .. } = &mut outcome {
+            *capture_source = source;
+        }
+        (path, outcome)
+    };
+    let report = ImportReport::new(
+        6,
+        6,
+        &ran(vec![
+            from("/src/1.jpg", Some(CaptureSource::Embedded)),
+            from("/src/2.jpg", Some(CaptureSource::Exporter)),
+            from("/src/3.jpg", Some(CaptureSource::Filesystem)),
+            from("/src/4.jpg", Some(CaptureSource::Filesystem)),
+            from("/src/5.jpg", Some(CaptureSource::ImportClock)),
+            from("/src/6.xmp", None),
+        ]),
+    );
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    assert_eq!(
+        (&json["dated_by_filesystem"], &json["undated"]),
+        (&2.into(), &1.into())
+    );
+    let sources = json["outcomes"].as_array().expect("outcomes").iter();
+    let sources: Vec<_> = sources
+        .map(|line| line["capture_source"].as_str())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            Some("embedded"),
+            Some("exporter"),
+            Some("filesystem"),
+            Some("filesystem"),
+            Some("import_clock"),
+            None
+        ]
+    );
+    assert_eq!(
+        summary_line(&report),
+        "Done: 6 imported, 0 duplicate(s), 0 error(s). 2 that do not say when they were taken are \
+         dated by their file; 'capsule repair capture-time' lists them. 1 without any usable date \
+         got the time of the import; 'capsule repair capture-time' lists them."
     );
 }
 

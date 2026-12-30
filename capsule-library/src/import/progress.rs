@@ -2,12 +2,14 @@ use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
+use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
+use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
-use crate::lifecycle::DerivativeStatus;
+use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
 /// Outcome for a single imported file.
 #[derive(Debug, Clone)]
@@ -32,6 +34,9 @@ pub enum ImportOutcome {
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,
+        /// What its capture time was taken from. `None` for a file attached to a photo, whose own
+        /// date dates no photo.
+        capture_source: Option<CaptureSource>,
     },
     DuplicateSkipped {
         existing_uuid: String,
@@ -45,6 +50,11 @@ pub enum ImportOutcome {
     /// as it is then.
     ChangedSincePlan,
     PermissionDenied(String),
+    /// A relocating run could not take the file, which stays where it is, untouched.
+    LeftInPlace(LeftInPlace),
+    /// The import of the file failed after it was renamed into the library, and it could not be
+    /// renamed back. It is whole, in the library, without being a photo of it.
+    NotPutBack(Box<StrandedOriginal>),
     PartialStackImported {
         imported: Vec<String>,
         skipped: Vec<String>,
@@ -77,6 +87,7 @@ impl From<&ScanNote> for ImportOutcome {
             )),
             ScanNote::Excluded => Self::Excluded,
             ScanNote::LinkedFolder => Self::LinkNotFollowed,
+            ScanNote::NeverImported => Self::LeftInPlace(LeftInPlace::NeverImported),
             ScanNote::UnreadableFolder(reason) => Self::CorruptUnreadable(format!(
                 "the folder could not be read to its end, so files in it may be missing: {reason}"
             )),
@@ -212,6 +223,18 @@ impl ImportExecutionSummary {
             .count()
     }
 
+    /// How many imported files have a capture time that was taken from `source`. Files attached to
+    /// a photo are not counted.
+    pub fn dated_by(&self, source: CaptureSource) -> usize {
+        let from_it = |o: &ImportOutcome| {
+            matches!(
+                o,
+                ImportOutcome::Imported { capture_source: Some(it), .. } if *it == source
+            )
+        };
+        self.outcomes.iter().filter(|(_, o)| from_it(o)).count()
+    }
+
     /// How many imported photos have a thumbnail and no preview yet, because an import leaves it to
     /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
     pub fn previews_to_make(&self) -> usize {
@@ -294,8 +317,17 @@ impl ImportExecutionSummary {
                     ImportOutcome::CorruptUnreadable(_)
                         | ImportOutcome::ChangedSincePlan
                         | ImportOutcome::PermissionDenied(_)
+                        | ImportOutcome::NotPutBack(_)
                 )
             })
+            .count()
+    }
+
+    /// How many files a relocating run could not take and left where they are.
+    pub fn left_in_place_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::LeftInPlace(_)))
             .count()
     }
 }

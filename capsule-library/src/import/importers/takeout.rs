@@ -525,6 +525,7 @@ impl ExportWalk {
                     self.absorb_found(root, &real, path)?;
                 }
                 Met::File(path) => self.absorb_found(root, &real, path)?,
+                Met::PassedFolder(_) | Met::Other(_) => {}
             }
         }
         Ok(())

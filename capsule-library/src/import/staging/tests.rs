@@ -36,7 +36,10 @@ fn a_copy_that_is_given_up_stays() {
     let dir = TempDir::new().unwrap();
     let staged = Staging::of(dir.path()).keep(b"in memory").unwrap();
     assert_eq!(staged.hash, hash_bytes(b"in memory"));
-    let path = staged.copy.unwrap().into_path();
+    let Ok(Kept::Copy(copy)) = staged.copy else {
+        panic!("no copy");
+    };
+    let path = copy.into_path();
     assert_eq!(fs::read(path).unwrap(), b"in memory");
 }
 

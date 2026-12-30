@@ -68,6 +68,9 @@ pub enum ScanNote {
     /// A folder that could not be read to its end; carries the reason. What it holds beyond the
     /// files that were found is not known.
     UnreadableFolder(String),
+    /// A file that is never imported, in a run that names it all the same: one that relocates, whose
+    /// user may delete the source after it.
+    NeverImported,
 }
 
 /// A place the files of a scan came from, for telling later whether it is still there.
@@ -87,6 +90,10 @@ pub struct ScanResult {
     pub notes: Vec<(PathBuf, ScanNote)>,
     /// The sources that were there when the scan began. Empty for files that an adapter staged.
     pub roots: Vec<SourceRoot>,
+    /// What was passed over because it is never imported, sorted: folder metadata of an operating
+    /// system, special folders such as `.git`, which were not looked into, and what is neither a
+    /// file nor a folder.
+    pub passed_over: Vec<PathBuf>,
 }
 
 impl ScanResult {

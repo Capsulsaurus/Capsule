@@ -48,6 +48,8 @@ pub enum FfiInfoField {
     Caption,
     /// When it was taken.
     CapturedAt,
+    /// What the imported capture time was taken from.
+    CaptureSource,
     /// Where the offset of the capture time came from.
     CaptureOffset,
     /// Screenshot or screen recording.
@@ -139,6 +141,7 @@ impl From<InfoField> for FfiInfoField {
         match it {
             InfoField::Caption => Self::Caption,
             InfoField::CapturedAt => Self::CapturedAt,
+            InfoField::CaptureSource => Self::CaptureSource,
             InfoField::CaptureOffset => Self::CaptureOffset,
             InfoField::Kind => Self::Kind,
             InfoField::ContentType => Self::ContentType,

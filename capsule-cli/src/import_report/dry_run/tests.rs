@@ -2,10 +2,15 @@ use capsule_library::import::ImportOutcome;
 
 use super::*;
 
-fn would_import(path: &str, bytes: u64, dated: bool, deferred: bool) -> (PathBuf, FileForecast) {
+fn would_import(
+    path: &str,
+    bytes: u64,
+    source: CaptureSource,
+    deferred: bool,
+) -> (PathBuf, FileForecast) {
     let file = FileForecast::Import {
         bytes,
-        dated,
+        capture_source: Some(source),
         previews_deferred: deferred,
     };
     (path.into(), file)
@@ -27,10 +32,10 @@ fn report() -> DryRunReport {
             "/s/link".into(),
             FileForecast::Skip(ImportOutcome::LinkNotFollowed),
         ),
-        would_import("/s/b/2.JPG", 10, true, false),
-        would_import("/s/a/1.jpg", 20, true, false),
-        would_import("/s/a/3.heic", 100, false, true),
-        would_import("/s/README", 30, false, false),
+        would_import("/s/b/2.JPG", 10, CaptureSource::Embedded, false),
+        would_import("/s/a/1.jpg", 20, CaptureSource::Exporter, false),
+        would_import("/s/a/3.heic", 100, CaptureSource::Filesystem, true),
+        would_import("/s/README", 30, CaptureSource::ImportClock, false),
         (
             "/s/copy.jpg".into(),
             FileForecast::Skip(ImportOutcome::CopySkipped {
@@ -70,8 +75,11 @@ fn every_file_is_tallied_once_and_the_largest_come_first() {
     );
     assert_eq!((report.would_import, report.duplicates), (4, 1));
     assert_eq!((report.errors, report.excluded), (1, 1));
-    assert_eq!((report.links_not_followed, report.undated), (1, 2));
-    assert_eq!(report.derivatives_deferred, 1);
+    assert_eq!((report.dated_by_filesystem, report.undated), (1, 1));
+    assert_eq!(
+        (report.links_not_followed, report.derivatives_deferred),
+        (1, 1)
+    );
     assert_eq!(report.outcomes.len(), 8);
 }
 
@@ -89,8 +97,8 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          By folder:\n  /s/a: 2 file(s), 120 B\n  /s: 1 file(s), 30 B\n  \
          /s/b: 1 file(s), 10 B\n\
          Would import 4 file(s), 160 B. 1 duplicate(s), 1 unreadable. 1 left out by --exclude. \
-         1 link(s) to a folder not followed. 2 without a date, which would get the time of the \
-         import. 1 without previews until a build has their codec. Nothing was imported. \
+         1 link(s) to a folder not followed. 1 that do not say when they were taken, which would be \
+         dated by their file. 1 without any usable date, which would get the time of the import. 1 without previews until a build has their codec. Nothing was imported. \
          This dry run read the source by itself; the import reads it again.\n"
     );
 }

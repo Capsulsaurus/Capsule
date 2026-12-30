@@ -389,7 +389,9 @@ fn a_second_copy_the_source_read_reports_names_the_asset_of_the_first() {
         },
     );
     let id = Uuid::now_v7();
-    record.importing(first, SeenSource::default(), id).unwrap();
+    record
+        .importing(first, SeenSource::default(), id, None)
+        .unwrap();
     record.imported(id, None);
     record.end(RunState::Completed);
 
@@ -414,12 +416,12 @@ fn a_record_cut_at_any_byte_is_settled_from_the_library() {
     let header = fs::metadata(&path).unwrap().len() as usize;
     let unseen = SeenSource::default;
     record
-        .importing(Path::new("/src/a.jpg"), unseen(), a)
+        .importing(Path::new("/src/a.jpg"), unseen(), a, None)
         .unwrap();
     let a_begun = fs::metadata(&path).unwrap().len() as usize;
     record.imported(a, Some(hash));
     record
-        .importing(Path::new("/src/b.jpg"), unseen(), b)
+        .importing(Path::new("/src/b.jpg"), unseen(), b, None)
         .unwrap();
     let b_begun = fs::metadata(&path).unwrap().len() as usize;
     drop(record);
@@ -428,10 +430,10 @@ fn a_record_cut_at_any_byte_is_settled_from_the_library() {
 
     for cut in header..=whole.len() {
         fs::write(&path, &whole[..cut]).unwrap();
-        settle(dir.path(), held);
+        settle(dir.path(), &HashSet::new(), held);
         let settled = fs::read(&path).unwrap();
         // Settled once: the next open has nothing to add.
-        settle(dir.path(), held);
+        settle(dir.path(), &HashSet::new(), held);
         assert_eq!(fs::read(&path).unwrap(), settled, "cut at {cut}");
 
         let run = ImportRecords::of(dir.path()).run(run_id).unwrap();
@@ -465,15 +467,15 @@ fn a_record_of_a_newer_version_is_left_as_it_is() {
     let run_id = Uuid::now_v7();
     fs::create_dir_all(dir.path().join(RECORDS_DIR)).unwrap();
     let path = record_path(dir.path(), run_id);
-    let text = "{\"event\":\"begin\",\"format\":2}\n{\"half";
+    let text = "{\"event\":\"begin\",\"format\":3}\n{\"half";
     fs::write(&path, text).unwrap();
 
-    settle(dir.path(), |_| None);
+    settle(dir.path(), &HashSet::new(), |_| None);
 
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
     assert!(matches!(
         ImportRecords::of(dir.path()).run(run_id),
-        Err(RecordError::Newer(2))
+        Err(RecordError::Newer(3))
     ));
     assert!(
         ImportRecords::of(dir.path())
@@ -507,7 +509,7 @@ fn a_path_that_is_not_text_is_kept_exactly() {
     let odd = Path::new(std::ffi::OsStr::from_bytes(b"/src/caf\xe9.jpg"));
     let mut record = RunRecorder::start(dir.path(), ImportMode::Copy).unwrap();
     record
-        .importing(odd, SeenSource::default(), Uuid::now_v7())
+        .importing(odd, SeenSource::default(), Uuid::now_v7(), None)
         .unwrap();
     assert_eq!(runs(dir.path())[0].files[0].path, odd);
 }
