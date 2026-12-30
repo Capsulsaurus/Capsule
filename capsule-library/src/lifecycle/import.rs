@@ -2097,7 +2097,7 @@ impl Workspace {
             album_id,
             &amk,
             &enc,
-            existing_derivatives(&media_dir(&self.root, bucket).join("derivatives"), asset_id),
+            existing_derivatives(&media_dir(&self.root, bucket), asset_id),
         )?;
         // Header-derived wherever the bytes name a still Capsule models; the extension table is
         // the fallback for everything else (video, unknown suffixes).

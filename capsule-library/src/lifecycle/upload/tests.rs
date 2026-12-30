@@ -6,9 +6,8 @@ use capsule_core::crypto::primitives::Argon2Params;
 use tempfile::TempDir;
 
 use super::*;
-use crate::lifecycle::derivatives::tests::png;
+use crate::lifecycle::derivatives::tests::{png, record_of};
 use crate::lifecycle::derivatives::without_codecs;
-use crate::lifecycle::media_dir;
 
 /// The fast-Argon2 cost the lifecycle suite uses; the production tier would dominate runtime.
 const FAST: Argon2Params = Argon2Params {
@@ -459,8 +458,7 @@ fn derivative_blobs_ship_ciphertext_that_decrypts_to_the_bytes_on_disk() {
 
     // The plaintext the local gallery paints, straight off disk.
     let asset = ws.asset(&asset_id).expect("the asset is held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    let stem = asset_id.simple().to_string();
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let plaintext = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
     assert!(
         format.has_magic(&plaintext),
@@ -479,7 +477,7 @@ fn derivative_blobs_ship_ciphertext_that_decrypts_to_the_bytes_on_disk() {
     );
 
     // And that address is the one the *signed* manifest committed to.
-    let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
+    let bundle_path = record_of(&ws, &asset_id);
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(&bundle_path).unwrap()).expect("the bundle decodes");
     let core = &manifests[0].core;
@@ -516,7 +514,7 @@ fn a_tampered_derivative_is_skipped_rather_than_shipped() {
 
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
     let asset = ws.asset(&asset_id).expect("the asset is held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let format = FirstFormat::of_this_build();
     let path = format.thumbnail_in(&dir, asset_id);
 
@@ -561,15 +559,10 @@ fn the_original_sentinel_contributes_no_blob_and_is_not_an_error() {
 }
 
 /// Rewrite an asset's derivative bundle with `manifests`, returning the directory it lives in.
-fn rewrite_bundle(lib: &TempDir, ws: &Workspace, asset_id: Uuid, manifests: &[DerivativeManifest]) {
-    let asset = ws.asset(&asset_id).expect("the asset is held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join(format!("{}.derivatives.cbor", asset_id.simple())),
-        cbor::to_canonical_vec(&manifests.to_vec()).unwrap(),
-    )
-    .unwrap();
+fn rewrite_bundle(ws: &Workspace, asset_id: Uuid, manifests: &[DerivativeManifest]) {
+    let record = record_of(ws, &asset_id);
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(record, cbor::to_canonical_vec(&manifests.to_vec()).unwrap()).unwrap();
 }
 
 /// Sign a derivative manifest with the given role and wire `format`, over `ciphertext_hash`.
@@ -638,7 +631,7 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
 
     // The bytes on disk stay exactly as the import wrote them; only the manifest's format moves.
     let asset = ws.asset(&asset_id).expect("held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let format = FirstFormat::of_this_build();
     let plaintext = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
     let album_keys = ws.album(&asset.album_id).unwrap();
@@ -655,7 +648,6 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
 
     // A recognised format ships...
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[signed_derivative(
@@ -673,7 +665,6 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
 
     // ...and an unrecognised one does not, with everything else held equal.
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[signed_derivative(
@@ -700,7 +691,7 @@ fn a_non_sentinel_manifest_with_no_bytes_is_still_skipped() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
 
     let asset = ws.asset(&asset_id).expect("held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let format = FirstFormat::of_this_build();
     fs::remove_file(format.thumbnail_in(&dir, asset_id)).unwrap();
 
@@ -727,7 +718,7 @@ fn the_pushed_thumbnail_is_not_the_file_on_disk() {
 
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
     let asset = ws.asset(&asset_id).expect("held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let format = FirstFormat::of_this_build();
     let disk = fs::read(format.thumbnail_in(&dir, asset_id)).unwrap();
     assert!(
@@ -814,7 +805,7 @@ fn two_formats_for_one_role_are_addressed_by_format_not_by_filename_order() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
 
     let asset = ws.asset(&asset_id).expect("held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let stem = asset_id.simple().to_string();
 
     // Stand-ins for both, so the case is the same whichever formats this build encodes: the
@@ -839,7 +830,6 @@ fn two_formats_for_one_role_are_addressed_by_format_not_by_filename_order() {
         hash::hash_bytes(&ct)
     };
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[
@@ -886,7 +876,6 @@ fn a_derivative_naming_an_unheld_epoch_is_skipped_rather_than_panicking() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
 
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[signed_derivative_at_epoch(
@@ -926,7 +915,6 @@ fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
 
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[signed_derivative(
@@ -1027,7 +1015,7 @@ fn a_skipped_derivative_ships_no_manifest() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
 
     let asset = ws.asset(&asset_id).expect("held");
-    let dir = media_dir(lib.path(), asset.capture_utc).join("derivatives");
+    let dir = ws.pictures_dir(&ws.dir_of(asset));
     let thumbnail = FirstFormat::of_this_build().thumbnail_in(&dir, asset_id);
     fs::remove_file(thumbnail).unwrap();
 
@@ -1059,7 +1047,6 @@ fn the_original_sentinel_is_never_shipped() {
         hash::hash_bytes(b"the original"),
     );
     rewrite_bundle(
-        &lib,
         &ws,
         asset_id,
         &[

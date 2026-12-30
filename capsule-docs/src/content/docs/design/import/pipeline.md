@@ -216,7 +216,7 @@ M7. If something else is at the source path by then, or its folder is gone, noth
 
 M8. A run that was cut inside a group goes on as if it had not been. The record names the files of the group, and the next run joins those that are left to the assets already made, with the same stack and the same attached files. A file is joined if it has the size and time it had, and a sidecar by its name alone. An asset that is gone or in the trash is not joined.
 
-M9. The originals need no free space. The run asks for 256 MiB, and for 64 KiB for each file, for the records, the thumbnails and the index. It stops before a group when less than 256 MiB are free.
+M9. The originals need no free space. The run asks for 256 MiB, and for 64 KiB for each file, for the records, the thumbnails and the index, as if the thumbnails (:rule[design/filesystem/client#L24]) were on the same volume. It stops before a group when less than 256 MiB are free.
 
 M10. A duplicate stays at its source path and is listed. So does a file that failed. A folder that is empty afterwards stays. The original name is in the sidecar and the whole path in the record.
 

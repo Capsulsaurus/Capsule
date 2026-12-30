@@ -177,11 +177,11 @@ impl Workspace {
         );
 
         // Every sealing this `file_id` has had: the old original's and every old derivative's.
-        let derivative_dir = self.dir_of(asset).join("derivatives");
+        let home = self.home_folder(asset);
         let ExistingDerivatives {
             sealed: mut history,
             ..
-        } = existing_derivatives(&derivative_dir, *asset_id);
+        } = existing_derivatives(&home, *asset_id);
         let mut spent = asset.chain.spent_originals(AmkVersion(current));
         for (epoch, commitment) in &history {
             spent.add(*epoch, *commitment);
@@ -204,7 +204,7 @@ impl Workspace {
                 sealed: history,
                 metadata: asset.chain.spent_metadata(AmkVersion(current)),
             })?;
-            return self.replace_genesis(entry, &derivatives, sealed, &derivative_dir);
+            return self.replace_genesis(entry, &derivatives, sealed, &home);
         }
 
         // (3) Re-encrypt the original under a fresh prefix, hashing the plaintext as it passes:
@@ -350,7 +350,7 @@ impl Workspace {
             stack: asset.stack.clone(),
         };
 
-        self.replace_genesis(resealed, &derivatives, sealed, &derivative_dir)
+        self.replace_genesis(resealed, &derivatives, sealed, &home)
     }
 
     /// Put `resealed` in the place of the create it was made from.
@@ -359,7 +359,7 @@ impl Workspace {
         resealed: AssetState,
         derivatives: &[GeneratedDerivative],
         from_epoch: u32,
-        derivative_dir: &std::path::Path,
+        home: &std::path::Path,
     ) -> Result<ResealOutcome> {
         let asset_id = resealed.asset_id;
         let album_id = resealed.album_id;
@@ -369,7 +369,7 @@ impl Workspace {
         // removed fails the re-seal before anything else moves. The new derivatives then land
         // (a failure there is logged and costs only a regenerable thumbnail), and the signed
         // artifacts last, the chain renamed after the blob, as every signed write orders them.
-        let old_bundle = Record::DerivativeManifests.path_in(derivative_dir, &asset_id);
+        let old_bundle = Record::DerivativeManifests.path_in(home, &asset_id);
         match fs::remove_file(&old_bundle) {
             Ok(()) => tracing::debug!("reseal: old-epoch derivative bundle removed"),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

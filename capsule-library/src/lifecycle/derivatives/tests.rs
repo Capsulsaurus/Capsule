@@ -124,7 +124,18 @@ fn sidecar_of(root: &Path, asset_id: Uuid) -> SidecarV1 {
     panic!("no sidecar for {asset_id}");
 }
 
-/// The derivatives directory for the bucket holding `asset_id`'s files.
+/// The folder of the pictures of `asset_id`.
+pub(crate) fn pictures_of(ws: &Workspace, asset_id: &Uuid) -> std::path::PathBuf {
+    ws.pictures_dir(&ws.dir_of(ws.asset(asset_id).unwrap()))
+}
+
+/// The record of the derivatives of `asset_id`.
+pub(crate) fn record_of(ws: &Workspace, asset_id: &Uuid) -> std::path::PathBuf {
+    let dir = ws.dir_of(ws.asset(asset_id).unwrap());
+    DerivativeRecord::path(&dir, *asset_id)
+}
+
+/// [`pictures_of`], from the library directory alone.
 fn derivatives_dir(root: &Path, asset_id: Uuid) -> std::path::PathBuf {
     let mut stack = vec![root.join("media")];
     let name = format!("{}.sidecar.cbor", asset_id.simple());
@@ -134,7 +145,8 @@ fn derivatives_dir(root: &Path, asset_id: Uuid) -> std::path::PathBuf {
             if path.is_dir() {
                 stack.push(path);
             } else if entry.file_name() == std::ffi::OsString::from(&name) {
-                return dir.join("derivatives");
+                let months = crate::library::derivative_root::DerivativeRoot::of_library(root);
+                return months.month(crate::lifecycle::open::month_dir_timestamp(&dir));
             }
         }
     }
@@ -267,7 +279,7 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     let stem = receipt.asset_id.simple().to_string();
     let (format, extension) = first_format();
     let thumb = dir.join(format!("{stem}.thumbnail.{extension}"));
-    let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
+    let bundle_path = record_of(&ws, &receipt.asset_id);
     assert!(thumb.is_file(), "thumbnail bytes at {}", thumb.display());
     assert!(bundle_path.is_file(), "a manifest bundle beside them");
 
@@ -321,21 +333,14 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     assert_eq!(receipt.deferred_formats, 0, "a sentinel defers nothing");
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
-    let stem = receipt.asset_id.simple().to_string();
 
-    let files: Vec<String> = fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(
-        files,
-        vec![format!("{stem}.derivatives.cbor")],
+    assert!(
+        !dir.exists(),
         "the sentinels write their manifests and no derivative bytes"
     );
 
     let manifests: Vec<DerivativeManifest> =
-        cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
+        cbor::from_slice(&fs::read(record_of(&ws, &receipt.asset_id)).unwrap())
             .expect("the bundle decodes");
     let roles: Vec<DerivativeRole> = manifests.iter().map(|m| m.core.role).collect();
     assert_eq!(roles, [DerivativeRole::Thumbnail, DerivativeRole::Preview]);
@@ -439,7 +444,7 @@ fn a_stored_derivative_is_read_back_while_its_file_is_the_signed_one() {
         .unwrap();
     assert_eq!(gone, None, "a manifest without its file");
 
-    fs::write(dir.join(format!("{}.derivatives.cbor", id.simple())), b"?").unwrap();
+    fs::write(record_of(&ws, &id), b"?").unwrap();
     let torn = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
     assert_eq!(torn, None, "a bundle that does not decode");
 }
@@ -653,7 +658,7 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
     let dir = derivatives_dir(lib.path(), asset_id);
     let stem = asset_id.simple().to_string();
     let manifests: Vec<DerivativeManifest> =
-        cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
+        cbor::from_slice(&fs::read(record_of(&ws, &asset_id)).unwrap())
             .expect("the bundle decodes");
     assert_eq!(manifests.len(), manifests_per_midsize_still());
     assert_eq!(manifests[0].core.source_asset_id, asset_id);
@@ -734,9 +739,7 @@ fn an_undecodable_drop_still_adopts_with_the_reason_reported() {
         assert!(sidecar.lqip.is_none());
         assert!(sidecar.dimensions.is_none(), "no pixels and no EXIF");
         assert!(
-            !derivatives_dir(lib.path(), asset_id)
-                .join(format!("{}.derivatives.cbor", asset_id.simple()))
-                .exists(),
+            !record_of(&ws, &asset_id).exists(),
             "no derivative bundle for an asset with no derivatives"
         );
         assert_eq!(

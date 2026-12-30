@@ -233,7 +233,12 @@ async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
         .workspace
         .original_path(&asset_id)
         .expect("its original");
-    let derivatives = original.with_file_name("derivatives");
+    let root = device.workspace.root();
+    let month = original.parent().expect("its month");
+    let month = month
+        .strip_prefix(root.join("media"))
+        .expect("in the library");
+    let derivatives = root.join("derivatives").join(month);
     std::fs::remove_dir_all(&derivatives).expect("it has none");
     // A push makes what a photo lacks before its first upload. A file in the place of the folder
     // lets it make none.

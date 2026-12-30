@@ -476,10 +476,7 @@ fn a_path_of_the_table_names_its_files_and_no_others() {
     let original = "media/{YYYY}/{YYYY-MM}/{uuid}.{ext}";
     assert!(names(original, "media/2024/2024-07/0190ab.jpg"));
     assert!(!names(original, "media/2024/2024-07/0190ab.receipts.cbor"));
-    assert!(!names(
-        original,
-        "media/2024/2024-07/derivatives/0190ab.jpg"
-    ));
+    assert!(!names(original, "media/2024/2024-07/more/0190ab.jpg"));
     assert!(names(
         "media/…/{uuid}.sidecar.cbor",
         "media/2024/2024-07/0190ab.sidecar.cbor"

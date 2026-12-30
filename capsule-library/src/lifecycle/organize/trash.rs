@@ -197,16 +197,16 @@ fn names_of(_meta: &fs::Metadata) -> Option<((u64, u64), u64)> {
     None
 }
 
-/// The derivative files in the shard directory `dir` whose name, up to its first dot, is `wanted`.
+/// The files in `dir`, a folder of pictures, whose name up to its first dot is `wanted`: those of any
+/// tier and format, a later version's too.
 fn derivative_files(dir: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>> {
-    let derivatives = dir.join("derivatives");
-    let entries = match fs::read_dir(&derivatives) {
+    let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => {
             return Err(LifecycleError::Io(format!(
                 "purge: listing {}: {error}",
-                derivatives.display()
+                dir.display()
             )));
         }
     };
@@ -613,18 +613,19 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         self.ensure_in_place(asset_id)?;
         let dir = self.dir_of(asset);
-        if !shards.contains_key(&dir) {
+        let pictures = self.pictures_dir(&dir);
+        if !shards.contains_key(&pictures) {
             let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
-            for (stem, path) in derivative_files(&dir, |_| true)? {
+            for (stem, path) in derivative_files(&pictures, |_| true)? {
                 by_asset.entry(stem).or_default().push(path);
             }
-            shards.insert(dir.clone(), by_asset);
+            shards.insert(pictures.clone(), by_asset);
         }
         let mut files = superseded;
         files.extend(self.original_files(&dir, asset_id, Some(&asset.ext))?);
         files.extend(
             shards
-                .get_mut(&dir)
+                .get_mut(&pictures)
                 .and_then(|shard| shard.remove(&asset_id.simple().to_string()))
                 .unwrap_or_default(),
         );
@@ -842,14 +843,16 @@ impl Workspace {
     /// asset this workspace has not restored. `ext` is the original's, when one is left.
     fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<usize> {
         let mut removed = 0;
+        // Before anything goes: a purge that cannot see the pictures would leave them behind.
+        let simple = asset_id.simple().to_string();
+        let pictures = derivative_files(&self.pictures_dir(dir), |stem| stem == simple)?;
         for path in self.original_files(dir, asset_id, ext)? {
             remove_if_present(&path, &mut removed)?;
         }
         #[cfg(test)]
         super::super::import::inject_write_fault(super::super::import::WriteFault::PurgeSidecar)?;
 
-        let simple = asset_id.simple().to_string();
-        for (_, path) in derivative_files(dir, |stem| stem == simple)? {
+        for (_, path) in pictures {
             remove_if_present(&path, &mut removed)?;
         }
         for path in self.record_files(dir, asset_id)? {
@@ -876,10 +879,11 @@ impl Workspace {
         Ok(files)
     }
 
-    /// Where the rest of `asset_id` but its derivatives may be, in the order a purge removes it:
-    /// the cache entries, then the sidecar and the metadata blobs in the shard directory `dir`.
+    /// Where the rest of `asset_id` but its pictures may be, in the order a purge removes it:
+    /// the cache entries, the record of its derivatives, then the sidecar and the metadata blobs in the shard directory `dir`.
     fn record_files(&self, dir: &Path, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
         let mut files = self.cache_paths(asset_id)?;
+        files.push(Record::DerivativeManifests.path_in(dir, asset_id));
         files.push(Record::Sidecar.path_in(dir, asset_id));
         files.push(Record::SealedMetadata.path_in(dir, asset_id));
         files.push(Record::CreateMetadata.path_in(&dir.join(CREATE_METADATA_DIR), asset_id));

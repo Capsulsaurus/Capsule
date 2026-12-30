@@ -133,8 +133,10 @@ fn other_version(found: u8, expected: u8) -> String {
     }
     format!(
         "the library has layout version {found}, and this Capsule reads version {expected}: an \
-         earlier test version of Capsule wrote it, and nothing converts it. Nothing was changed. \
-         Export its photos with the Capsule that wrote it, then import them into a new library"
+         earlier test version of Capsule wrote it, and nothing converts it. Nothing was changed, and \
+         your photos in it are as they were. Export them with the Capsule that wrote it, then import \
+         them into a new library. Keep this one until you have checked the new one: it may hold the \
+         only copy"
     )
 }
 

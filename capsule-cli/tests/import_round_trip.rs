@@ -229,6 +229,12 @@ fn fixture() -> Fixture {
 
 // ── Reading the library back from disk ───────────────────────────────────────
 
+/// The folder of the pictures of the photos in `month`, a folder of `media/`.
+fn pictures_of(library: &Path, month: &Path) -> PathBuf {
+    let month = month.strip_prefix(library.join("media"));
+    library.join("derivatives").join(month.expect("in media/"))
+}
+
 /// The `media/{YYYY}/{YYYY-MM}` bucket and asset id of the library's single asset, found by its
 /// provenance chain — the per-asset anchor `Workspace::open` and `rebuild_index` both key off.
 fn sole_asset_on_disk(library: &Path) -> (PathBuf, Uuid) {
@@ -336,27 +342,21 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
         "the stored original must be the bytes that were imported"
     );
 
-    // ── The signed derivatives, in `media/{YYYY}/{YYYY-MM}/derivatives/`. ──
+    // ── The signed record of the derivatives, beside the other records. ──
     //
     // The fixture is 8×8, well inside both tiers' caps, so each tier is satisfied by the signed
     // `format = "original"` sentinel — the contract's redundant-derivative rule.
     // A sentinel *references* the original, so what lands is its signed manifest and no bytes:
     // copying them would put this fixture's EXIF, GPS fix included, into a derivative blob.
-    let derivatives = bucket.join("derivatives");
-    let bundle = derivatives.join(format!("{simple}.derivatives.cbor"));
+    let derivatives = pictures_of(&fx.library, &bucket);
+    let bundle = bucket.join(format!("{simple}.derivatives.cbor"));
     assert!(
         bundle.is_file(),
         "a signed derivative-manifest bundle must exist in {}",
-        derivatives.display()
+        bucket.display()
     );
-    let derivative_files: Vec<String> = std::fs::read_dir(&derivatives)
-        .expect("read the derivatives directory")
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(
-        derivative_files,
-        vec![format!("{simple}.derivatives.cbor")],
+    assert!(
+        !derivatives.exists(),
         "the sentinels write their manifests and no derivative bytes"
     );
 
@@ -716,8 +716,17 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
     drop(ws);
     assert_eq!(made(&make()), (0, 1, 0, 2), "the record names a thumbnail");
 
-    let derivatives = sole_asset_on_disk(&fx.library).0.join("derivatives");
-    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    let (month, id) = sole_asset_on_disk(&fx.library);
+    let derivatives = pictures_of(&fx.library, &month);
+    std::fs::remove_dir_all(&derivatives).expect("take the pictures away");
+    assert_eq!(
+        made(&make()),
+        (1, 1, 0, 2),
+        "the record is there, so its chains go on"
+    );
+    std::fs::remove_dir_all(&derivatives).expect("take the pictures away");
+    std::fs::remove_file(month.join(format!("{}.derivatives.cbor", id.simple())))
+        .expect("and the record");
     assert_eq!(made(&make()), (0, 0, 1, 2), "no chain is begun again");
 
     std::fs::remove_file(fx.library.join(".library/directory.seen.cbor")).expect("no account");
@@ -775,7 +784,7 @@ fn the_previews_command_makes_what_an_import_left() {
     assert_eq!(derivative_tiers(&fx.library), (thumbnails, thumbnails, 1));
 
     let (bucket, asset_id) = sole_asset_on_disk(&fx.library);
-    let derivatives = bucket.join("derivatives");
+    let derivatives = pictures_of(&fx.library, &bucket);
     std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
     let made = make();
     assert_eq!(
@@ -2249,7 +2258,7 @@ fn a_check_after_a_power_cut_names_the_command_for_torn_thumbnails() {
     let previews = [&["library", "previews"], &library[..]].concat();
     fx.run(&previews, true);
     let is_thumbnail = |file: &PathBuf| path(file).contains(".thumbnail.");
-    let thumbnails: Vec<PathBuf> = files_of(&fx.library.join("media"))
+    let thumbnails: Vec<PathBuf> = files_of(&fx.library)
         .into_iter()
         .filter(is_thumbnail)
         .collect();

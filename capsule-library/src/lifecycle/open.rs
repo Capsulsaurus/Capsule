@@ -44,6 +44,7 @@ use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
 use crate::import::planner::CopyKey;
+use crate::library::derivative_root::DerivativeRoot;
 use crate::library::media_name::{NO_ENDING, Record, asset_named, original_ending, original_name};
 use crate::utils::paths::write_durable;
 
@@ -859,6 +860,7 @@ impl Workspace {
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
             stranded: Vec::new(),
+            derivatives: DerivativeRoot::of_library(root),
             displaced: BTreeMap::new(),
         })
     }
@@ -1129,6 +1131,7 @@ impl Workspace {
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
             stranded: std::mem::take(&mut unfinished.stranded),
+            derivatives: DerivativeRoot::of_library(root),
             displaced: BTreeMap::new(),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
