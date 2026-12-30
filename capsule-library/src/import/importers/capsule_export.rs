@@ -41,6 +41,7 @@ use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
 use crate::import::roots::{SourceGone, unless_gone};
+use crate::import::steady::{is_unread, waits_on};
 use crate::lifecycle::MAX_RATING;
 
 /// The largest sidecar that is read. A real one is a few kilobytes.
@@ -59,6 +60,9 @@ pub(crate) struct Export {
     pub(crate) records: BTreeMap<PathBuf, ExtractedMetadata>,
     /// The stack a file was in, and the asset it was, by the file.
     stacks: BTreeMap<PathBuf, (Stack, Uuid)>,
+    /// The files that are not to be imported in this run, with the reason: a failing read kept what
+    /// the export says of them from being known.
+    pub(crate) unread: BTreeMap<PathBuf, String>,
 }
 
 /// A file only an export writes.
@@ -67,6 +71,8 @@ enum Own {
     Sidecar(Result<Box<JsonSidecar<'static>>, String>),
     Manifest,
     Checksums,
+    /// Perhaps one of these. A failing read, which this names, kept it from being known.
+    Unread(String),
 }
 
 /// What an import reads of a manifest.
@@ -82,7 +88,8 @@ struct Listed {
 }
 
 /// Remove the files that Capsule's own export wrote beside the photos from `files`, and return what
-/// they say. One that describes no file, or that cannot be read, is named in `notes`.
+/// they say. One that describes no file, or that is damaged, is named in `notes`. One that a failing read
+/// kept from being known stays in `files`, and is named with the photo beside it in [`Export::unread`].
 ///
 /// # Errors
 ///
@@ -125,21 +132,62 @@ pub(crate) fn take(
                 used.insert(path);
                 continue;
             }
-            Own::Sidecar(document) => document,
+            Own::Sidecar(document) => Ok(document),
+            Own::Unread(reason) => Err(reason),
         };
         // `IMG.jpg.json` describes `IMG.jpg`.
         let photo = path.with_extension("");
+        let document = match document {
+            Ok(document) => document,
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), reason, "import scan: a file beside a photo could not be read; neither is imported in this run");
+                let its_twins = twins_of(&photo).into_iter().filter(|twin| {
+                    !originals.contains(twin)
+                        && !matches!(roles.get(twin), Some(Role::Original | Role::Rendition))
+                });
+                for file in its_twins.chain([photo]) {
+                    if present.contains(file.as_path()) {
+                        export.unread.insert(file, waits_on(&path, &reason));
+                    }
+                }
+                export.unread.insert(path, reason);
+                continue;
+            }
+        };
         let mut exported: Vec<PathBuf> = Vec::new();
         for twin in twins_of(&photo) {
-            if present.contains(twin.as_path())
-                && !originals.contains(&twin)
-                && !matches!(roles.get(&twin), Some(Role::Original | Role::Rendition))
-                && is_exported_xmp(&twin, roots)?
+            if !present.contains(twin.as_path())
+                || originals.contains(&twin)
+                || matches!(roles.get(&twin), Some(Role::Original | Role::Rendition))
             {
-                exported.push(twin);
+                continue;
+            }
+            match unless_gone(roots, &twin, is_exported_xmp(&twin))? {
+                Ok(true) => exported.push(twin),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(path = %twin.display(), %error, "import scan: whether an XMP file is the export's own could not be read");
+                    export.unread.insert(twin, error.to_string());
+                }
             }
         }
         let found = exported.len();
+        if found > 1
+            && !roles.contains_key(&path)
+            && let Some(manifest) = unread.iter().find(|manifest| {
+                let folder = manifest.parent().unwrap_or(Path::new(""));
+                path.starts_with(folder)
+            })
+        {
+            let reason = waits_on(
+                manifest,
+                "it would say which XMP files are the export's own",
+            );
+            let in_doubt = exported.iter().cloned();
+            export
+                .unread
+                .extend(in_doubt.map(|twin| (twin, reason.clone())));
+        }
         let mut its_files = twins_among(exported, &path, &roles);
         if !roles.contains_key(&path) {
             by_name += its_files.len();
@@ -194,7 +242,7 @@ pub(crate) fn take(
 fn originals_among(own: &BTreeMap<PathBuf, Own>) -> HashSet<PathBuf> {
     let mut sidecars: Vec<&PathBuf> = own
         .iter()
-        .filter(|(_, own)| matches!(own, Own::Sidecar(_)))
+        .filter(|(_, own)| matches!(own, Own::Sidecar(_) | Own::Unread(_)))
         .map(|(path, _)| path)
         .collect();
     sidecars.sort_by_key(|path| std::cmp::Reverse(path.as_os_str().len()));
@@ -249,10 +297,7 @@ fn roles_in<'a>(
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "import scan: the manifest of an export could not be read");
                 // Not one that was read and is damaged or of a later format.
-                if !matches!(
-                    error.kind(),
-                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
-                ) {
+                if is_unread(&error) {
                     let note = ScanNote::UnreadableManifest(error.to_string());
                     said.push((path.to_path_buf(), note));
                 }
@@ -303,12 +348,14 @@ fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGon
         if !name.starts_with(SUMS) {
             return Ok(None);
         }
-        let sums = unless_gone(roots, path, ends_with_manifest(path))?.unwrap_or(false);
-        return Ok(sums.then_some(Own::Checksums));
+        return Ok(match unless_gone(roots, path, ends_with_manifest(path))? {
+            Ok(is_it) => is_it.then_some(Own::Checksums),
+            Err(error) => Some(Own::Unread(error.to_string())),
+        });
     }
-    // A file that cannot be read stays a file to import, which reports it.
-    let Ok(head) = unless_gone(roots, path, head(path, HEAD_BYTES))? else {
-        return Ok(None);
+    let head = match unless_gone(roots, path, head(path, HEAD_BYTES))? {
+        Ok(head) => head,
+        Err(error) => return Ok(Some(Own::Unread(error.to_string()))),
     };
     let Some(format) = format_of(&head) else {
         return Ok(None);
@@ -318,10 +365,13 @@ fn recognise(path: &Path, roots: &[SourceRoot]) -> Result<Option<Own>, SourceGon
     }
     if format == SIDECAR_FORMAT {
         let read = unless_gone(roots, path, read_bounded(path, MAX_SIDECAR_BYTES))?;
-        let read = read.map_err(|error| error.to_string());
-        return Ok(Some(Own::Sidecar(read.and_then(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|error| error.to_string())
-        }))));
+        return Ok(Some(match read {
+            Err(error) if is_unread(&error) => Own::Unread(error.to_string()),
+            Err(error) => Own::Sidecar(Err(error.to_string())),
+            Ok(bytes) => {
+                Own::Sidecar(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+            }
+        }));
     }
     Ok(format.starts_with(SIDECAR_FAMILY).then(|| {
         Own::Sidecar(Err(format!(
@@ -363,9 +413,8 @@ fn ends_with_manifest(path: &Path) -> io::Result<bool> {
     Ok(end == line.as_bytes())
 }
 
-fn is_exported_xmp(path: &Path, roots: &[SourceRoot]) -> Result<bool, SourceGone> {
-    let head = unless_gone(roots, path, head(path, XMP_HEAD.len() as u64))?;
-    Ok(head.is_ok_and(|head| head == XMP_HEAD.as_bytes()))
+fn is_exported_xmp(path: &Path) -> io::Result<bool> {
+    Ok(head(path, XMP_HEAD.len() as u64)? == XMP_HEAD.as_bytes())
 }
 
 impl Export {

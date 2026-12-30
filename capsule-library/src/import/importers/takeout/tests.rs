@@ -965,7 +965,7 @@ fn an_export_that_goes_away_stops_the_run_at_any_read() {
 }
 
 /// The title of an album is in its manifest. Without it the album takes the name of its folder, so
-/// the run says that it could not be read.
+/// the run says that it could not be read, and imports none of its photos under that name (S10).
 #[test]
 fn an_album_manifest_that_cannot_be_read_is_reported() {
     let tmp = TempDir::new().unwrap();
@@ -1863,4 +1863,94 @@ fn a_link_to_a_folder_is_reported_and_one_to_a_file_is_imported() {
         import.notes,
         [(folder.join("link"), ScanNote::LinkedFolder)]
     );
+}
+
+/// The files of `import` that are not to be imported, by name.
+fn unread(import: &ExtractedImport) -> BTreeSet<String> {
+    let names = import.unread.keys().map(|path| file_name_lower(path));
+    names.collect()
+}
+
+/// Pipeline S10: a photo is not imported without what its record says because that could not be read,
+/// also where the name of the record was cut short, or its album has no title. The next run reads all.
+#[test]
+fn a_photo_whose_record_does_not_read_is_not_imported() {
+    let tmp = TempDir::new().unwrap();
+    build_takeout_fixture(tmp.path());
+    let extract = || {
+        let roots = [tmp.path().to_path_buf()];
+        TakeoutAdapter::new().extract(&roots).unwrap()
+    };
+    let photos = tmp.path().join("Takeout/Google Photos");
+    let long = "this_is_a_very_long_photo_name_1234567890.jpg";
+    let cases: [(&str, &[&str]); 5] = [
+        ("Vacation/beach.jpg.json", &["beach.jpg"]),
+        ("Vacation/beach.jpg(1).json", &["beach(1).jpg"]),
+        ("Vacation/edit.jpg.json", &["edit.jpg"]),
+        (
+            "Photos from 2021/this_is_a_very_long_photo_name_12345.json",
+            &[long],
+        ),
+        (
+            "Vacation/metadata.json",
+            &["beach.jpg", "beach(1).jpg", "edit.jpg", "edit-edited.jpg"],
+        ),
+    ];
+    for (record, held) in cases {
+        let path = photos.join(record);
+        faults::fail(&path, Op::Read, 4);
+        let import = extract();
+        let held: BTreeSet<String> = held.iter().map(|&name| name.to_owned()).collect();
+        assert_eq!(unread(&import), held, "{record}");
+        assert_eq!(import.to_scan_result().unread, import.unread);
+        assert!(import.notes.iter().any(|(noted, _)| *noted == path));
+        // The rest is as it was, and each file is still a candidate.
+        assert_eq!(import.entries.len(), extract().entries.len());
+        assert!(extract().unread.is_empty(), "{record}");
+    }
+
+    // A record that reads and is damaged says nothing, and its photo is imported.
+    fs::write(photos.join("Vacation/beach.jpg.json"), b"{").unwrap();
+    assert!(extract().unread.is_empty());
+}
+
+/// Two records of one photo are compared, and one that two folders hold shows whether they are of one
+/// export. A failed read is no answer to either.
+#[test]
+fn files_that_cannot_be_compared_are_not_taken_for_different_ones() {
+    let tmp = TempDir::new().unwrap();
+    let folder = "Takeout/Google Photos/Trip";
+    let json = br#"{"title":"b.jpg","description":"mine"}"#;
+    write(&tmp.path().join(folder).join("b(1).jpg"), b"photo");
+    for record in ["b(1).jpg.json", "b.jpg(1).json"] {
+        write(&tmp.path().join(folder).join(record), json);
+    }
+    let roots = [tmp.path().to_path_buf()];
+    let extract = || TakeoutAdapter::new().extract(&roots);
+    assert!(extract().unwrap().unread.is_empty());
+    // The record is read once whole, and then to be compared.
+    let compared = tmp.path().join(folder).join("b.jpg(1).json");
+    faults::fail_after(&compared, Op::Open, 1, 4);
+    assert_eq!(
+        unread(&extract().unwrap()),
+        BTreeSet::from(["b(1).jpg".to_owned()])
+    );
+
+    let parts = TempDir::new().unwrap();
+    for part in ["one", "two"] {
+        write(&parts.path().join(part).join(folder).join("a.jpg"), b"same");
+    }
+    let shared = parts.path().join("two").join(folder).join("a.jpg");
+    let roots = [parts.path().to_path_buf()];
+    faults::fail(&shared, Op::Open, 4);
+    let refused = TakeoutAdapter::new().extract(&roots);
+    assert!(
+        matches!(&refused, Err(AdapterError::NotCompared { other, .. }) if other.contains("two")),
+        "{refused:?}"
+    );
+    assert!(TakeoutAdapter::new().extract(&roots).is_ok());
+    // One that never reads can be left out.
+    faults::fail(&shared, Op::Open, u32::MAX);
+    let import = excluding("two", &roots);
+    assert_eq!(import.entries.len(), 1);
 }

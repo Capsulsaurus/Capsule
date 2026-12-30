@@ -4,9 +4,9 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::*;
-use crate::import::SourceMetadataIndex;
 use crate::import::roots::SourceGone;
 use crate::import::steady::faults;
+use crate::import::{SourceMetadataIndex, plan, scan_paths};
 use crate::lifecycle::fast_workspace;
 
 /// A run that ends once it was asked `left` times whether it is over.
@@ -43,7 +43,8 @@ fn a_file_read_ahead_is_given_up_when_the_run_is_over() {
     let ws = fast_workspace(&dir.path().join("library"));
     let config = ImportConfig::default();
     let rejoined = Rejoined::default();
-    let reader = Reader::new(&ws, &config, None, &rejoined);
+    let planned = plan(&scan_paths(&[]).unwrap(), ws.db(), &config).unwrap();
+    let reader = Reader::new(&ws, &config, None, &planned, &rejoined);
     let read = |left| {
         let run = EndsAfter {
             left: Cell::new(left),
@@ -199,7 +200,7 @@ fn a_source_that_is_gone_is_noticed_at_the_first_of_a_set() {
 
     faults::break_disk(&share);
     let rejoined = Rejoined::default();
-    let reader = Reader::new(&ws, &config, None, &rejoined);
+    let reader = Reader::new(&ws, &config, None, &planned, &rejoined);
     let mut sources = Sources::new(&reader, &order, &planned.roots, None, 1 << 20);
     let index = SourceMetadataIndex::empty();
     let mut copies = RunCopies::new(&planned, &index, true);

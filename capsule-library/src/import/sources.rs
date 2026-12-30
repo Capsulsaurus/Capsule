@@ -1,19 +1,20 @@
 //! The source files of a run, each read once and handed out in the order of the plan (SSoT:
 //! import/pipeline § Staging). Shared by both executors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, ErrorKind, Read as _};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
+use capsule_core::domain::MemberRole;
 use capsule_core::import::scan::{ImportCandidate, SourceRoot};
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::executor::{NotEnoughSpace, RunCopies, shortfall};
 use crate::import::executor_cancellation::CancellationToken;
-use crate::import::planner::{ImportActionPlan, ImportConfig};
+use crate::import::planner::{ImportActionPlan, ImportConfig, identifies_photo, waits_as_copy};
 use crate::import::progress::ImportStop;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
@@ -87,6 +88,8 @@ pub(crate) struct Reader<'a> {
     volume: Option<&'a Volume>,
     /// The files that an earlier run relocated. They are not there to be read.
     rejoined: &'a Rejoined,
+    /// The files that the scan could not read what would be signed of, with the reason.
+    unread: &'a BTreeMap<PathBuf, String>,
     /// `None` where every file is imported, whatever its hash.
     known: Option<&'a KnownSources>,
     /// The hashes the library held before the run.
@@ -103,12 +106,13 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// A reader for the files of a run. With a `volume` nothing is copied: each file is read where
+    /// A reader for the files of `plan`. With a `volume` nothing is copied: each file is read where
     /// it is, to be renamed.
     pub(crate) fn new(
         workspace: &Workspace,
         config: &'a ImportConfig,
         volume: Option<&'a Volume>,
+        plan: &'a ImportActionPlan,
         rejoined: &'a Rejoined,
     ) -> Self {
         let compares = !config.force_reimport_duplicates;
@@ -116,6 +120,7 @@ impl<'a> Reader<'a> {
             staging: Staging::of(workspace.root()),
             volume,
             rejoined,
+            unread: &plan.unread,
             known: compares.then_some(&config.known),
             held: workspace.originals().map(|(hash, _)| hash).collect(),
             met: Mutex::default(),
@@ -126,8 +131,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The same reader, which also hashes a file that a relocation leaves where it is, if by `order`
-    /// it may be a copy of another: the earliest date of identical files counts, wherever they stay.
+    /// The same reader, which also hashes a file that a relocation leaves where it is, or that waits, if
+    /// by `order` it may be a copy of another: the earliest date of identical files counts, wherever
+    /// they stay, and copies wait together.
     pub(crate) fn dating_by(mut self, order: &'a Order<'a>) -> Self {
         self.order = Some(order);
         self
@@ -183,16 +189,49 @@ impl<'a> Reader<'a> {
         keep: bool,
         over: &dyn Fn() -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
+        let unread = self.unread.get(path);
         match self.volume {
             Some(volume) => {
-                let read = self.staging.read_in_place(path, volume, over);
+                let read = match unread {
+                    // One that stays is told of as that.
+                    Some(reason) => volume
+                        .inspect(path)
+                        .and_then(|_| self.read_waiting(path, reason, over)),
+                    None => self.staging.read_in_place(path, volume, over),
+                };
                 if matches!(&read, Err(ReadError::Left(why)) if *why != LeftInPlace::NotAFile) {
                     self.note_dates(path, over);
                 }
                 read
             }
-            None => self.staging.read_until(path, keep, over),
+            None => match unread {
+                Some(reason) => self.read_waiting(path, reason, over),
+                None => self.staging.read_until(path, keep, over),
+            },
         }
+    }
+
+    /// Hash the file at `path`, which waits for the `reason`, if it may have a copy. The copy has to
+    /// wait too, because the asset that is made of the first gets what is known of all of them, and a
+    /// later run would find the others to be duplicates.
+    fn read_waiting(
+        &self,
+        path: &Path,
+        reason: &str,
+        over: &dyn Fn() -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
+        let hash = if self.order.is_some_and(|order| order.alike.contains(path)) {
+            let Some(read) = self.staging.read_until(path, false, over)? else {
+                return Ok(None);
+            };
+            Some(read.hash)
+        } else {
+            None
+        };
+        Err(ReadError::Unknown {
+            reason: reason.to_owned(),
+            hash,
+        })
     }
 
     /// Read the file at `path`, with a copy if `keep`.
@@ -497,6 +536,8 @@ pub(crate) struct Sources<'r, 'p, 's> {
     /// Files read before their turn, for their hash.
     aside: HashMap<&'p Path, Result<Taken, ReadError>>,
     met: HashSet<Hash32>,
+    /// The files that wait and may have copies, by their bytes, with the reason for a copy to wait.
+    waiting: HashMap<Hash32, String>,
     /// How many bytes the copies of those may come to, and come to.
     room: u64,
     kept: u64,
@@ -521,6 +562,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             answers: false,
             aside: HashMap::new(),
             met: HashSet::new(),
+            waiting: HashMap::new(),
             room,
             kept: 0,
         }
@@ -560,6 +602,14 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                     None => {}
                 }
             }
+            if let Err(ReadError::Unknown {
+                reason,
+                hash: Some(hash),
+            }) = &taken
+            {
+                let reason = waits_as_copy(path, reason);
+                self.waiting.entry(*hash).or_insert(reason);
+            }
             let taken = taken.map(|taken| {
                 if let Some(hash) = taken.seen().hash {
                     copies.learn(path, hash, taken.times());
@@ -577,7 +627,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         }
         self.next = self.next.max(self.order.ends[index]);
         let mut members = Vec::with_capacity(candidate.members.len());
-        for (path, _) in &candidate.members {
+        for (path, role) in &candidate.members {
             let taken = match self.aside.remove(path.as_path()) {
                 Some(taken) => taken,
                 None if lost.is_some() => break,
@@ -589,9 +639,32 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             };
             let freed = taken.as_ref().map_or(0, Taken::staged_len);
             self.kept = self.kept.saturating_sub(freed);
-            members.push(taken);
+            members.push(taken.and_then(|taken| self.unless_copy_waits(path, *role, taken)));
         }
         (members, lost)
+    }
+
+    /// `taken`, the file at `path`, unless it is a copy of one that waits. One that the library holds
+    /// is a duplicate either way.
+    fn unless_copy_waits(
+        &self,
+        path: &Path,
+        role: MemberRole,
+        taken: Taken,
+    ) -> Result<Taken, ReadError> {
+        let copied = taken
+            .seen()
+            .hash
+            .filter(|hash| identifies_photo(role, hash) && !self.reader.held.contains(hash))
+            .and_then(|hash| self.waiting.get(&hash));
+        let Some(reason) = copied else {
+            return Ok(taken);
+        };
+        tracing::warn!(path = %path.display(), reason, "import: a copy of a file that waits is not imported in this run");
+        Err(ReadError::Unknown {
+            reason: reason.clone(),
+            hash: None,
+        })
     }
 
     /// Whether files were to be read and each failed as those of a dead disk do, with nothing that
@@ -608,7 +681,8 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 self.failed += usize::from(is_of_the_device(error));
                 self.stop_behind(path, error)
             }
-            Ok(Taken::Staged(..) | Taken::Read(..)) => {
+            Ok(Taken::Staged(..) | Taken::Read(..))
+            | Err(ReadError::Unknown { hash: Some(_), .. }) => {
                 self.read += 1;
                 None
             }

@@ -30,3 +30,26 @@ fn a_file_without_exif_extracts_to_nothing() {
         ExifExtract::default()
     );
 }
+
+/// Import pipeline S10 and S11: the reader looks at a file more than once, and a disk that is gone
+/// costs the wait of one read all the same. The error is the system's, which tells that it is gone.
+#[test]
+fn a_disk_that_dies_costs_the_wait_of_one_read() {
+    use std::time::Duration;
+
+    use crate::import::steady::faults::{Op, fail_from, paused};
+
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let path = dir.path().join("photo.tiff");
+    let mut tiff = b"II\x2A\0\x08\0\0\0".to_vec();
+    tiff.resize(1 << 20, 0);
+    std::fs::write(&path, tiff).expect("write fixture");
+    fail_from(&path, Op::Read, 1 << 16, u32::MAX);
+    let error = extract_exif(&path).expect_err("the failure is passed on");
+    assert_eq!(error.raw_os_error(), Some(5));
+    assert!(
+        paused(&path) <= Duration::from_secs(7),
+        "{:?}",
+        paused(&path)
+    );
+}
