@@ -181,6 +181,11 @@ impl RecordCopy {
         copy
     }
 
+    /// Whether there is one that what is [added](Self::add) goes to.
+    pub(super) fn is_kept(&self) -> bool {
+        self.file.is_some()
+    }
+
     /// Open the file, or make it anew when it is not of this library and version.
     fn begin(&mut self) -> io::Result<File> {
         let mut file = OpenOptions::new()

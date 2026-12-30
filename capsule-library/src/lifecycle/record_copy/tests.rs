@@ -284,6 +284,16 @@ fn a_copy_that_cannot_be_kept_refuses_nothing() {
     fs::remove_file(&copy).unwrap();
     fs::create_dir(&copy).unwrap();
     assert_eq!(opened(lib.path()), (by_files, 6));
+
+    let mut told = Vec::new();
+    let watch = &mut |progress| told.push(progress);
+    Workspace::open_watched(lib.path(), b"passphrase", FAST_PARAMS, watch).unwrap();
+    let last = OpenProgress::Reading {
+        done: 2,
+        of: 2,
+        is_kept: false,
+    };
+    assert_eq!(told.last(), Some(&last));
 }
 
 /// Rot that changes no state of the file is not seen by an open that reads the copy. The check reads
@@ -357,11 +367,16 @@ fn an_open_that_was_stopped_is_gone_on_with() {
     let (lib, ids, _) = copied(300);
     let (copy, stopped) = (copy_of(lib.path()), lib.path().join("stopped"));
     fs::remove_file(&copy).unwrap();
+    let done = |done| OpenProgress::Reading {
+        done,
+        of: 300,
+        is_kept: true,
+    };
     let mut told = Vec::new();
     let ws = a_minute_later(|| {
         Workspace::open_watched(lib.path(), b"passphrase", FAST_PARAMS, &mut |progress| {
             told.push(progress);
-            if progress == (OpenProgress::Reading { done: 256, of: 300 }) {
+            if progress == done(256) {
                 fs::copy(&copy, &stopped).unwrap();
             }
         })
@@ -369,7 +384,6 @@ fn an_open_that_was_stopped_is_gone_on_with() {
     });
     assert_eq!(ws.asset_ids().len(), ids.len());
     drop(ws);
-    let done = |done| OpenProgress::Reading { done, of: 300 };
     assert_eq!(told[told.len() - 3..], [done(0), done(256), done(300)]);
     let listed = OpenProgress::Listing { done: 900, of: 900 };
     assert!(told.contains(&listed), "{told:?}");

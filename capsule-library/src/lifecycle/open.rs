@@ -396,6 +396,9 @@ pub enum OpenProgress {
         done: usize,
         /// Of how many.
         of: usize,
+        /// Whether what it reads is kept for the next open. There is no copy on a network file
+        /// system, on FAT or exFAT, or where it cannot be written.
+        is_kept: bool,
     },
 }
 
@@ -951,8 +954,8 @@ impl Workspace {
     /// As [`open`](Self::open), telling `watch` how far it is. The first open of a large library on a
     /// disk that seeks can take most of an hour, and so can one after all its files were copied.
     ///
-    /// A process that is stopped meanwhile loses nothing: what was read is copied as it goes, and the
-    /// next open goes on from there.
+    /// A process that is stopped meanwhile harms nothing. Where [`OpenProgress::Reading`] says that
+    /// what was read is kept, the next open goes on from there.
     pub fn open_watched(
         root: &Path,
         passphrase: &[u8],
@@ -1267,7 +1270,8 @@ impl Workspace {
         left.sort_unstable_by_key(|at| pass.listed.sets[*at].inode);
         let of = pass.listed.sets.len();
         let mut done = from_copy;
-        watch(OpenProgress::Reading { done, of });
+        let is_kept = copy.is_kept();
+        watch(OpenProgress::Reading { done, of, is_kept });
         left.retain(|at| {
             let seen = &pass.listed.sets[*at].seen;
             seen.chain.is_there() || seen.sidecar.is_there()
@@ -1296,7 +1300,8 @@ impl Workspace {
             // A process that is stopped now keeps them for the next open.
             copy.write_out();
             done += some.len();
-            watch(OpenProgress::Reading { done, of });
+            let is_kept = copy.is_kept();
+            watch(OpenProgress::Reading { done, of, is_kept });
         }
         // In one order, whatever order they were listed in.
         unanchored.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1394,6 +1399,7 @@ impl Workspace {
                 watch(OpenProgress::Reading {
                     done,
                     of: is_done.len(),
+                    is_kept: true,
                 });
             }
             if self.restore_set(pass, at, &entry.into_records()) {

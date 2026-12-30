@@ -12,8 +12,12 @@ const QUIET: Duration = Duration::from_secs(3);
 const EVERY: Duration = Duration::from_secs(10);
 
 /// What to do about it, said once.
-const HINT: &str = "This library is read from its files, which takes long on a hard disk. The next \
+const HINT_KEPT: &str = "This library is read from its files, which takes long on a hard disk. The next \
                     time is faster. Ctrl-C stops it, and the next command goes on from there.";
+
+/// The same where nothing of it is kept, so that neither is true.
+const HINT: &str = "This library is read from its files, which takes long on a hard disk. The next \
+                    time takes as long, because its disk or folder can keep no copy of the records.";
 
 /// Prints how far an open is to stderr, so that the document of `--json` stays by itself.
 pub(crate) fn told() -> impl FnMut(OpenProgress) {
@@ -46,21 +50,23 @@ impl Opening {
             return Vec::new();
         }
         self.said = Some(after);
-        let line = match progress {
+        let (line, hint) = match progress {
             OpenProgress::Listing { done, of } => {
                 return vec![format!(
                     "Opening the library: looked at {done} of {of} files."
                 )];
             }
-            OpenProgress::Reading { done, of } => {
+            OpenProgress::Reading { done, of, is_kept } => {
                 let millis = after.saturating_sub(since).as_millis().max(1);
                 let rate = (done - from) as u128 * 1000 / millis;
-                format!("Opening the library: {done} of {of} photos, {rate} each second.")
+                let line =
+                    format!("Opening the library: {done} of {of} photos, {rate} each second.");
+                (line, if is_kept { HINT_KEPT } else { HINT })
             }
         };
         let is_first = !std::mem::replace(&mut self.is_hinted, true);
         is_first
-            .then(|| HINT.to_owned())
+            .then(|| hint.to_owned())
             .into_iter()
             .chain([line])
             .collect()
