@@ -22,7 +22,7 @@ use capsule_library::import::{
     BadPattern, CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FileForecast,
     FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportOutcome,
     ImportProgressEvent, ImportRecords, KnownSources, ReadSoFar, ReadingStopped, foresee,
-    literally, pattern_of_folder, plan_by_reading_while, scan_paths_with_records,
+    literally, plan_by_reading_while, scan_paths_with_records,
 };
 use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
@@ -82,17 +82,19 @@ impl Request {
         Ok(())
     }
 
-    /// Leave out every folder of `found`. One that is a source itself is taken off the sources.
+    /// Leave out every folder and archive of `found`, but no record among other files. One that is a source itself is taken off the sources.
     pub fn leave_out_export(&mut self, found: &ExportFound) {
         for export in &found.exports {
-            if self.sources.contains(&export.folder) {
-                self.sources.retain(|source| *source != export.folder);
+            if self.sources.contains(&export.path) {
+                self.sources.retain(|source| *source != export.path);
                 continue;
             }
-            let pattern = pattern_of_folder(&export.folder.to_string_lossy());
-            if pattern.is_none_or(|pattern| self.leave_out(pattern).is_err()) {
+            if export
+                .pattern()
+                .is_none_or(|pattern| self.leave_out(pattern).is_err())
+            {
                 // The next check or import finds it again and says so.
-                tracing::warn!(folder = %export.folder.display(), "no pattern leaves this folder out");
+                tracing::warn!(path = %export.path.display(), "no pattern leaves this out");
             }
         }
     }

@@ -40,6 +40,7 @@ pub(crate) fn import_sources(
         provider,
         ForeignExports::Refuse,
         paths,
+        workspace.root(),
         &Exclusions::default(),
         false,
     )?;

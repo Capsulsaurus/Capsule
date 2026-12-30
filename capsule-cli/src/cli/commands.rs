@@ -128,8 +128,8 @@ pub(crate) enum Commands {
         /// Leave out what matches this pattern, and name each file left out. Repeatable. A pattern
         /// without a `/`, such as `*.mov`, matches the name of a file or folder at any depth; one
         /// with a `/` matches the path below the source, or an absolute path. A folder is left out
-        /// with all it holds. `**` crosses folders, and the case of letters makes no difference.
-        /// Quote it, so that the shell does not fill it in
+        /// with all it holds. `**` crosses folders. The case of letters makes no difference, except
+        /// in an absolute path, which means that one folder or file. Quote it, so that the shell does not fill it in
         #[arg(long, value_name = "GLOB")]
         exclude: Vec<String>,
         /// Show what the import would do and import nothing: what would be imported, by extension

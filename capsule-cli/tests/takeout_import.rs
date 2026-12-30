@@ -678,6 +678,7 @@ fn drive(fx: &Fixture) -> (PathBuf, PathBuf) {
     std::fs::rename(fx.parts[0].join("Takeout"), &export).expect("move the export");
     write(&drive.join("2019/own.jpg"), b"a photo of the drive alone");
     write(&drive.join("2021/copy.jpg"), &fx.media.plain);
+    write(&drive.join("2021/beach.jpg"), &fx.media.beach);
     (drive, export)
 }
 
@@ -709,6 +710,12 @@ fn a_drive_with_an_export_deep_inside_is_imported_in_two_runs() {
     let ws = reopen(&library);
     asset_for(&ws, b"a photo of the drive alone");
     assert_eq!(capture_secs(&ws, &fx.media.plain), PLAIN_EXPORTER_TAKEN);
+    // The album too, of a photo that the second run met again.
+    let (caption, _, tags) = authored(&ws, &fx.media.beach);
+    assert_eq!(
+        (caption.as_deref(), tags),
+        (Some("On the beach"), vec!["Vacation 2021".to_owned()])
+    );
     // Relocated, left where it is as a duplicate, and copied.
     assert!(!drive.join("2019/own.jpg").exists());
     assert!(drive.join("2021/copy.jpg").exists());
@@ -717,6 +724,119 @@ fn a_drive_with_an_export_deep_inside_is_imported_in_two_runs() {
             .join("Google Photos/Photos from 2021/plain.jpg")
             .exists()
     );
+}
+
+/// Pipeline S12: what hid a record from the look for one. Each is refused, and none gives a command that a
+/// shell or the user would take wrongly.
+#[test]
+fn a_record_is_found_however_it_is_given() {
+    let fx = fixture();
+    let library = fx.library();
+    let trip = fx._scratch.path().join("Trip");
+    let (photo, record) = (trip.join("a.jpg"), trip.join("a.jpg.json"));
+    write(&photo, b"a photo");
+    let text = r#"{"title":"a.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#;
+    let long = text.replace("a.jpg", &"x".repeat(100_000));
+    let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let marked = |mark: &[u8], text: &[u8]| [mark, text].concat();
+    let folder = [path(&trip)];
+    let mut missed = Vec::new();
+    for (what, held, args) in [
+        ("named alone", text.into(), &[path(&photo)][..]),
+        ("left out", text.into(), &[folder[0], "--exclude", "*.json"]),
+        (
+            "with a mark",
+            marked(b"\xEF\xBB\xBF", text.as_bytes()),
+            &folder,
+        ),
+        ("in UTF-16", marked(b"\xFF\xFE", &units), &folder),
+        ("long", long.into_bytes(), &folder),
+    ] {
+        write(&record, &held);
+        let (code, said) = import_with(&fx.home, &library, &[args, &["--dry-run"]].concat());
+        if code != Some(2) || said.contains('<') || !said.contains(path(&library)) {
+            missed.push(what);
+        }
+    }
+    assert_eq!(missed, [] as [&str; 0]);
+}
+
+/// A folder beside the export whose name differs in the case alone is imported by the second run.
+#[test]
+fn the_exclusion_that_the_message_gives_leaves_out_the_export_alone() {
+    let fx = fixture();
+    let library = fx.library();
+    let (drive, export) = drive(&fx);
+    write(
+        &drive.join("old/backup/takeout/own.jpg"),
+        b"in a folder of nearly that name",
+    );
+    let left_out = format!("{}/", path(&export));
+    let (code, said) = import_with(&fx.home, &library, &[path(&drive), "--exclude", &left_out]);
+    assert_eq!(code, Some(0), "{said}");
+    let ws = reopen(&library);
+    let mut ids = ws.asset_ids().into_iter();
+    let is_it = |id: Uuid| {
+        ws.read_plaintext(&id)
+            .is_ok_and(|p| p == b"in a folder of nearly that name")
+    };
+    assert!(ids.any(is_it), "it was left out");
+}
+
+/// Pipeline S12: a record that lies loose in a drive does not make the drive an export. Its photo and it
+/// are moved into a folder of their own, and then all goes the way the messages say.
+#[test]
+fn a_loose_record_in_the_root_of_a_drive_is_moved_and_imported_as_an_export() {
+    let fx = fixture();
+    let library = fx.library();
+    let (drive, export) = drive(&fx);
+    let (photo, record) = (drive.join("loose.jpg"), drive.join("loose.jpg.json"));
+    write(&photo, b"a loose photo");
+    write(
+        &record,
+        br#"{"title":"loose.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#,
+    );
+
+    let (code, said) = import_with(&fx.home, &library, &[path(&drive), "--relocate"]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains(&format!("\n  {}\n", path(&record))), "{said}");
+    assert!(
+        said.contains(&format!("capsule import '{}' --provider", path(&export))),
+        "{said}"
+    );
+    assert!(!said.contains(&format!("'{}'", path(&drive))), "{said}");
+
+    let own = drive.join("loose of Google");
+    std::fs::create_dir(&own).expect("a folder");
+    for file in [&photo, &record] {
+        std::fs::rename(file, own.join(file.file_name().expect("a name"))).expect("move it");
+    }
+    let (code, said) = import_with(&fx.home, &library, &[path(&drive), "--relocate"]);
+    assert_eq!(code, Some(2), "{said}");
+    let (own, export) = (path(&own), path(&export));
+    // In the order of the paths.
+    assert!(
+        said.contains(&format!("capsule import '{own}' '{export}' --provider")),
+        "{said}"
+    );
+
+    let first = [own, export, "--provider", "takeout"];
+    let (code, said) = import_with(&fx.home, &library, &first);
+    assert_eq!(code, Some(0), "{said}");
+    let (own, export) = (format!("{own}/"), format!("{export}/"));
+    let then = [
+        path(&drive),
+        "--relocate",
+        "--exclude",
+        &own,
+        "--exclude",
+        &export,
+    ];
+    let (code, said) = import_with(&fx.home, &library, &then);
+    assert_eq!(code, Some(0), "{said}");
+    let ws = reopen(&library);
+    assert_eq!(capture_secs(&ws, b"a loose photo"), 1_000_000_000);
+    asset_for(&ws, b"a photo of the drive alone");
 }
 
 /// Why the message says to import the export first. The date is kept in that order alone.
@@ -736,6 +856,42 @@ fn a_photo_in_both_keeps_what_the_first_import_said_of_it() {
     assert_eq!(code, Some(0), "{said}");
     let ws = reopen(&library);
     assert_ne!(capture_secs(&ws, &fx.media.plain), PLAIN_EXPORTER_TAKEN);
+    assert_eq!(authored(&ws, &fx.media.beach), (None, None, Vec::new()));
+}
+
+/// A program that touched the records can have written them with a byte order mark, or in UTF-16.
+#[test]
+fn records_in_another_writing_of_the_text_keep_date_caption_and_album() {
+    let fx = fixture();
+    let text = |path: &Path| std::fs::read_to_string(path).expect("a record");
+    let google = fx.parts[0].join("Takeout/Google Photos");
+    let beach = google.join("Vacation/beach.jpg.json");
+    let plain = google.join("Photos from 2021/plain.jpg.supplemental-metadata.json");
+    let album = google.join("Vacation/metadata.json");
+    for marked in [&beach, &album] {
+        write(marked, format!("\u{FEFF}{}", text(marked)).as_bytes());
+    }
+    let units: Vec<u16> = text(&plain).encode_utf16().collect();
+    let units = std::iter::once(0xFEFF).chain(units);
+    write(
+        &plain,
+        &units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>(),
+    );
+
+    let library = fx.library();
+    let out = fx.import(&library, true);
+    assert!(out.contains("0 error(s)"), "{out}");
+    let ws = reopen(&library);
+    let (caption, _, tags) = authored(&ws, &fx.media.beach);
+    assert_eq!(
+        (caption.as_deref(), tags),
+        (Some("On the beach"), vec!["Vacation 2021".to_owned()])
+    );
+    assert_eq!(capture_secs(&ws, &fx.media.plain), PLAIN_EXPORTER_TAKEN);
+    assert_eq!(
+        authored(&ws, &fx.media.plain).0.as_deref(),
+        Some("Snowy morning")
+    );
 }
 
 /// The migration guide's metadata-sampling step, executed as written. The user

@@ -3,56 +3,60 @@
 
 use std::path::{Path, PathBuf};
 
-use capsule_library::import::{ExportFound, pattern_of_folder};
+use capsule_library::import::{ExportFound, FoundExport};
 
-/// The command that imports `found` with its records. A folder of more than are named has a placeholder.
+/// The command that imports the folders and archives of `found` with their records into `library`. All
+/// are in it, since parts of one export need each other. `None` when no folder can be named.
 #[must_use]
-pub fn command(found: &ExportFound) -> String {
-    let (shown, more) = found.folder_lines();
-    let folders = found.exports.iter().take(shown.len());
-    let folders: Vec<String> = folders.map(|export| quoted(&export.folder)).collect();
-    let others = if more > 0 { " <EACH OTHER FOLDER>" } else { "" };
-    format!(
-        "capsule import {}{others} --provider takeout --library <LIBRARY>",
-        folders.join(" ")
-    )
+pub fn command(found: &ExportFound, library: &Path) -> Option<String> {
+    let paths = found.exports.iter().map(|export| quoted(&export.path));
+    let paths: Vec<String> = paths.collect();
+    (!paths.is_empty()).then(|| {
+        format!(
+            "capsule import {} --provider takeout --library {}",
+            paths.join(" "),
+            quoted(library)
+        )
+    })
 }
 
-/// Why the import of `sources` was refused, and the ways on. The export comes first in them, because
-/// the library keeps what the first import said of a photo and skips the second.
-pub(crate) fn ways_on(found: &ExportFound, sources: &[PathBuf]) -> String {
-    let (shown, more) = found.folder_lines();
-    let folders: Vec<&Path> = found.exports.iter().map(|e| e.folder.as_path()).collect();
-    let folders = &folders[..shown.len()];
+/// Why the import of `sources` into `library` was refused, and the ways on. The export comes first in
+/// them, because the library keeps what the first import said of a photo and skips the second.
+pub(crate) fn ways_on(found: &ExportFound, sources: &[PathBuf], library: &Path) -> String {
     let mut said = vec![capitalised(&found.to_string())];
-    let together = if found.exports.len() > 1 {
-        ", all of it in one command"
-    } else {
-        ""
-    };
-    said.push(format!(
-        "To keep them, import the export as one{together}. It is copied, not moved:\n  {}",
-        command(found)
-    ));
-    let is_export = |source: &PathBuf| found.exports.iter().any(|e| e.folder == *source);
-    if !sources.iter().all(is_export) {
-        let patterns = folders.iter().filter_map(|folder| {
-            let whole = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-            pattern_of_folder(&whole.to_string_lossy())
-        });
-        let left_out: Vec<String> = patterns
-            .map(|pattern| format!("--exclude {}", quoted(Path::new(&pattern))))
-            .collect();
-        let others = if more > 0 {
-            " --exclude <EACH OTHER FOLDER>"
+    if !found.loose.is_empty() {
+        said.push(
+            "Move each of the records that lie among other files, together with its photo, into a new folder \
+             of their own. Make one for each folder they come from, so that no file writes over another of \
+             the same name. On the same disk, moving copies nothing. Then run your command again: it names \
+             the new folders as an export."
+                .to_owned(),
+        );
+    }
+    if let Some(command) = command(found, library) {
+        let together = if found.exports.len() > 1 {
+            ", all of it in one command"
         } else {
             ""
         };
         said.push(format!(
-            "After that, import the other files: run your command again with\n  {}{others}\nKeep this order. \
-             Of a photo that is in both, the library keeps what the first import says of it.",
-            left_out.join(" ")
+            "To keep what the records say, import the export as one{together}. It is copied, not moved, so \
+             the library's disk needs room for all its photos and videos, and about a tenth more:\n  \
+             {command}"
         ));
+        let is_export =
+            |source: &PathBuf| found.exports.iter().any(|e| source.starts_with(&e.path));
+        if !sources.iter().all(is_export) {
+            let patterns = found.exports.iter().filter_map(FoundExport::pattern);
+            let left_out: Vec<String> = patterns
+                .map(|pattern| format!("--exclude {}", word(&pattern)))
+                .collect();
+            said.push(format!(
+                "After that, import the other files: run your command again with\n  {}\nKeep this order. Of \
+                 a photo that is in both, the library keeps what the first import says of it.",
+                left_out.join(" ")
+            ));
+        }
     }
     said.push(
         "If these are ordinary files to you, and what the records say does not matter, run your command \
@@ -70,9 +74,14 @@ fn capitalised(text: &str) -> String {
     })
 }
 
-/// `path` as a shell takes it for one word.
+/// `path` as a shell takes it for one word, from any folder.
 fn quoted(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    word(&whole.to_string_lossy())
+}
+
+fn word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]

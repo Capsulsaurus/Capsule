@@ -82,7 +82,13 @@ unreadable.
   ```
 
   The second run may use `--relocate` or `--folders-as-albums`, which an export cannot. A photo that the
-  export brought already then stays where it is.
+  export brought already then stays where it is. The first run copies, so the library's disk needs room for all
+  photos and videos of the export, and about a tenth more.
+- If you extracted the parts, bring them together in one folder before you import. The record of a photo can be in
+  another part than the photo, and nothing tells Capsule that a part is missing which it is not shown.
+- A few records that lie loose among other photos are named one by one. Move each with its photo into a new
+  folder of their own, and run the import again. Make one for each folder they come from, so that no file writes over
+  another of the same name.
 - `--move` is refused for an archive, because a file cannot be deleted out of one. Do not use it on
   extracted folders either; copying keeps your fallback intact.
 - Re-running is **idempotent**: existing assets are skipped by content hash. Re-run to resume an

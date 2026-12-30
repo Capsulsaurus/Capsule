@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 use capsule_app::session::Event;
-use capsule_library::import::{FoundExport, SourceGone};
+use capsule_library::import::{FoundExport, SourceGone, pattern_of_folder};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -240,20 +240,28 @@ fn a_pattern_of_a_name_means_that_name_alone() {
 
 #[test]
 fn an_export_is_left_out_by_its_folder_or_taken_off_the_sources() {
-    let export = |folder: &str| FoundExport {
-        folder: folder.into(),
+    let export = |path: &str| FoundExport {
+        path: path.into(),
         records: 1,
-        archives: 0,
+        is_archive: Path::new(path).extension().is_some(),
     };
     let mut request = Request {
         sources: vec!["/mnt/a".into(), "/mnt/b".into()],
         ..Request::default()
     };
     request.leave_out_export(&ExportFound {
-        exports: vec![export("/mnt/a/Takeout [1]"), export("/mnt/b")],
+        exports: vec![
+            export("/mnt/a/Takeout [1]"),
+            export("/mnt/a/part.zip"),
+            export("/mnt/b"),
+        ],
+        loose: vec!["/mnt/a/x.jpg.json".into()],
     });
     assert_eq!(request.sources, [Path::new("/mnt/a")]);
-    assert_eq!(request.left_out, ["/mnt/a/Takeout [[]1[]]/"]);
+    assert_eq!(
+        request.left_out,
+        ["/mnt/a/Takeout [[]1[]]/", "/mnt/a/part.zip"]
+    );
 }
 
 #[test]

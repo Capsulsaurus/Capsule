@@ -905,6 +905,7 @@ fn why_an_import_ended_is_told_by_kind() {
     let library = capsule_library::library::LibraryGone("/mnt/usb".into());
     let found = ExportFound {
         exports: Vec::new(),
+        loose: Vec::new(),
     };
     let space = NotEnoughSpace {
         needed: 2,

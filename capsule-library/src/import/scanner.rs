@@ -13,6 +13,7 @@ use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::capsule_export;
 use crate::import::importers::signs::{self, ForeignExports};
 use crate::import::roots::SourceGone;
+use crate::import::steady::waits_on;
 use crate::import::walk::{Met, walk as walk_source};
 
 mod live_photo;
@@ -74,16 +75,25 @@ pub fn scan_with_records(
 ) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
     let mut walked = walk(source_paths, exclusions)?;
     let unread = match foreign {
-        ForeignExports::Refuse => signs::refuse(&walked.files, source_paths, &walked.roots)??,
+        ForeignExports::Refuse => {
+            signs::refuse(&walked.files, &walked.notes, source_paths, &walked.roots)??
+        }
         ForeignExports::AsFiles => {
             tracing::info!("import scan: exports of other services are read as ordinary files");
-            BTreeMap::new()
+            signs::Unread::default()
         }
     };
     let (files, notes) = (&mut walked.files, &mut walked.notes);
-    let export = capsule_export::take(files, notes, &walked.roots, &unread)?;
+    let export = capsule_export::take(files, notes, &walked.roots, &unread.json)?;
     let mut scanned = walked.group()?;
     export.restack(&mut scanned.candidates);
+    for (photo, json) in unread.beside {
+        // The scan can know the file after all, or its photo as the file of an export of Capsule's.
+        if let Some(reason) = export.unread.get(&json) {
+            let reason = waits_on(&json, reason);
+            scanned.unread.entry(photo).or_insert(reason);
+        }
+    }
     scanned.unread.extend(export.unread);
     Ok((scanned, SourceMetadataIndex::from_records(export.records)))
 }

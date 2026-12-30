@@ -2504,8 +2504,12 @@
     "context": "Button (verb). Takes the folders of an export from Google Photos out of what is imported."
   },
   "app.import_folders.failed.export": {
-    "message": "These folders hold a Google Takeout export:\n{folders}\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export's records have. This app can't read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n{command}\n\nThen import the rest here. If you import the rest first, photos that are in both don't get what the records say.",
+    "message": "These folders hold a Google Takeout export:\n{folders}\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export's records have. This app can't read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n{command}\n\nThe export is copied, so the library's disk needs room for all its photos and videos, and about a tenth more.\n\nThen import the rest here. If you import the rest first, photos that are in both don't get what the records say.",
     "context": "Why nothing was imported. Google Takeout is the name of Google's export service. {folders} is a list of folders, one on a line, and {command} a command to type in a terminal. The button Leave Out the Export is below."
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "These records of a Google Takeout export lie among other files:\n{files}\n\nImported as ordinary files, their photos would lose the dates, places, captions and albums that only the records have. Move each record, together with its photo, into a new folder of their own, and import again. Make one for each folder they come from, so that no file replaces another of the same name. On the same disk that copies nothing.",
+    "context": "Why nothing was imported. Google Takeout is the name of Google's export service, and a record is the small file with which it describes one photo. {files} is a list of files, one on a line."
   },
   "app.import_folders.failed.folder": {
     "message": "A folder can't become an album. Rename it or leave it out. {detail}",

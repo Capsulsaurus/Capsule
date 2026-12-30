@@ -3130,9 +3130,14 @@
     "source": "5f13d466a38f599f"
   },
   "app.import_folders.failed.export": {
-    "message": "Estas carpetas contienen una exportación de Google Takeout:\n{folders}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n{command}\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.",
+    "message": "Estas carpetas contienen una exportación de Google Takeout:\n{folders}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n{command}\n\nLa exportación se copia, así que el disco de la biblioteca necesita espacio para todas sus fotos y vídeos, y alrededor de una décima parte más.\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.",
     "origin": "machine",
-    "source": "77cfb5f358dc4533"
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Estos registros de una exportación de Google Takeout están entre otros archivos:\n{files}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros. Mueve cada registro, junto con su foto, a una carpeta nueva y propia, y vuelve a importar. Crea una por cada carpeta de la que provengan, para que ningún archivo reemplace a otro con el mismo nombre. En el mismo disco no se copia nada.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "Una carpeta no puede convertirse en álbum. Cámbiale el nombre u omítela. {detail}",

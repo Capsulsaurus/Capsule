@@ -12,6 +12,7 @@ pub(crate) mod executor;
 pub(crate) mod executor_cancellation;
 pub(crate) mod folders;
 pub(crate) mod importers;
+pub(crate) mod json_text;
 pub(crate) mod planner;
 pub(crate) mod progress;
 pub(crate) mod record;
@@ -24,7 +25,7 @@ pub(crate) mod stages;
 pub(crate) mod staging;
 pub(crate) mod steady;
 pub(crate) mod streaming;
-pub(crate) mod walk;
+mod walk;
 
 pub use camera::{
     CameraAdapter, CameraDevice, CameraError, CameraObject, CameraReceipt, ObjectFailure,

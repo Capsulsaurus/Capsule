@@ -235,7 +235,7 @@ fn display_paths(paths: &[PathBuf]) -> String {
 /// executor are unchanged by the choice; only what they are fed differs.
 ///
 /// A source that holds Google Takeout's records is refused without `--provider`, unless `foreign` says
-/// that they are ordinary files.
+/// that they are ordinary files. `library` is for the commands of that message.
 ///
 /// Either way, what `exclusions` match is not a candidate, and the scan's notes name it.
 ///
@@ -244,6 +244,7 @@ fn read_import_source(
     provider: Option<ImportProviderArg>,
     foreign: ForeignExports,
     paths: &[PathBuf],
+    library: &Path,
     exclusions: &Exclusions,
     human: bool,
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
@@ -252,7 +253,7 @@ fn read_import_source(
             let scanned = scan_paths_with_records(paths, exclusions, foreign);
             let (scanned, index) = scanned.map_err(|e| {
                 if let Some(found) = e.downcast_ref::<ExportFound>() {
-                    usage(foreign_export::ways_on(found, paths))
+                    usage(foreign_export::ways_on(found, paths, library))
                 } else {
                     eyre!("Scanning the source files failed: {e}")
                 }
@@ -826,7 +827,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", "Scanning source files…".cyan());
             }
             let (scan_result, source_metadata) =
-                read_import_source(provider, foreign, &paths, &exclusions, human)?;
+                read_import_source(provider, foreign, &paths, &library, &exclusions, human)?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
                 println!(

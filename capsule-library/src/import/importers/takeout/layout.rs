@@ -83,7 +83,7 @@ pub(super) fn missing_part(parts: &BTreeSet<Vec<u32>>) -> Option<String> {
 
 /// Whether `name` is the folder every part holds, as an unpacker names it: `Takeout`, and
 /// `Takeout 2` or `Takeout (1)` when there is one already.
-pub(in crate::import::importers) fn is_takeout_folder(name: &OsStr) -> bool {
+fn is_takeout_folder(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_lowercase();
     name.strip_prefix("takeout").is_some_and(|rest| {
         let number = rest.trim_start_matches([' ', '-', '_', '(']);
@@ -94,7 +94,7 @@ pub(in crate::import::importers) fn is_takeout_folder(name: &OsStr) -> bool {
 
 /// Whether `name` is the folder of the photos in an export, which keeps its first word in every
 /// language (`Google Photos`, `Google Fotos`). `Google Drive` is where a user keeps an export.
-pub(in crate::import::importers) fn is_google_folder(name: &OsStr) -> bool {
+fn is_google_folder(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_lowercase();
     name.starts_with("google ") && !name.starts_with("google drive")
 }
@@ -134,6 +134,32 @@ fn mark(parts: &[Component<'_>], from: usize) -> Option<(usize, Mark)> {
     takeout
         .map(|at| (at, Mark::Takeout))
         .or_else(|| google.map(|at| (at, Mark::Google)))
+}
+
+/// The exporter's own folder around a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::import::importers) enum Marked<'a> {
+    /// `Takeout`.
+    Takeout(&'a Path),
+    /// `Google Photos`, without a `Takeout` around it. Others have folders of such names.
+    Google(&'a Path),
+}
+
+/// The exporter's own folder that `folder` is or is in. Only `source` and what is in it are looked at.
+/// Without one, the whole path is.
+pub(in crate::import::importers) fn export_folder<'a>(
+    folder: &'a Path,
+    source: Option<&Path>,
+) -> Option<Marked<'a>> {
+    let parts: Vec<Component<'_>> = folder.components().collect();
+    let from = source.map_or(0, |source| source.components().count().saturating_sub(1));
+    let (at, mark) = mark(&parts, from)?;
+    let marked = folder.ancestors().nth(parts.len() - 1 - at)?;
+    match mark {
+        Mark::Takeout => Some(Marked::Takeout(marked)),
+        Mark::Google => Some(Marked::Google(marked)),
+        Mark::Part | Mark::Nothing => None,
+    }
 }
 
 #[derive(Debug)]

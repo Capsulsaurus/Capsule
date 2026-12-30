@@ -805,7 +805,12 @@ impl Importer {
 
     fn tell_failure(&self, failure: &ImportFailure) {
         tracing::warn!(%failure, "nothing was imported");
-        let failure = self.strings.import_failure(failure, size);
+        let library = self
+            .window
+            .upgrade()
+            .map(|window| window.imp().path.borrow().clone());
+        let library = library.unwrap_or_default();
+        let failure = self.strings.import_failure(failure, &library, size);
         show_notice(&self.notice, Some(&failure));
     }
 
@@ -823,6 +828,7 @@ impl Importer {
     fn ask_about_export(self: &Rc<Self>, found: ExportFound, again: fn(&Rc<Self>)) {
         let answers = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         answers.set_halign(Align::Center);
+        let can_leave_out = !found.exports.is_empty();
         let leave_out = pill(&self.say("export.leave_out"));
         leave_out.connect_clicked(glib::clone!(
             #[weak(rename_to = importer)]
@@ -842,7 +848,10 @@ impl Importer {
                 again(&importer);
             }
         ));
-        answers.append(&leave_out);
+        // Records among other files are no folder to leave out.
+        if can_leave_out {
+            answers.append(&leave_out);
+        }
         answers.append(&as_files);
         self.result.append(&answers);
     }

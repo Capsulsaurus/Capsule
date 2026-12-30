@@ -3130,9 +3130,14 @@
     "source": "5f13d466a38f599f"
   },
   "app.import_folders.failed.export": {
-    "message": "Diese Ordner enthalten einen Google-Takeout-Export:\n{folders}\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n{command}\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht.",
+    "message": "Diese Ordner enthalten einen Google-Takeout-Export:\n{folders}\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n{command}\n\nDer Export wird kopiert. Auf dem Datenträger der Mediathek muss Platz für alle seine Fotos und Videos sein und etwa ein Zehntel mehr.\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht.",
     "origin": "machine",
-    "source": "77cfb5f358dc4533"
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Diese Einträge eines Google-Takeout-Exports liegen zwischen anderen Dateien:\n{files}\n\nAls normale Dateien importiert, würden ihre Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen stehen. Verschiebe jeden Eintrag zusammen mit seinem Foto in einen neuen eigenen Ordner und importiere noch einmal. Nimm für jeden Ordner, aus dem sie kommen, einen eigenen neuen, damit keine Datei eine andere mit gleichem Namen ersetzt. Auf demselben Datenträger wird dabei nichts kopiert.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
   },
   "app.import_folders.failed.folder": {
     "message": "Ein Ordner kann kein Album werden. Benenne ihn um oder lass ihn aus. {detail}",

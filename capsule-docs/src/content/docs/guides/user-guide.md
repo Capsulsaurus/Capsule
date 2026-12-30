@@ -68,8 +68,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
-  that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
-  left out is named, and so is a link to a folder, which an import does not follow.
+  that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
+  absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
+  tell them apart. Every file left out is named, and so is a link to a folder, which an import does not follow.
 - `--folders-as-albums` puts each folder right below the source into an album of its name, and makes the
   album if there is none. Name the folder that holds them all: `capsule import /mnt/photos --library ./photos
   --folders-as-albums`. A deeper folder goes with its top folder, and files in no folder go into your default

@@ -442,6 +442,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         request.provider,
         request.foreign,
         &request.paths,
+        &request.library,
         &request.exclusions,
         !request.json,
     )?;
