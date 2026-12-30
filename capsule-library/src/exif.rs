@@ -27,7 +27,7 @@ pub fn extract_exif(path: &Path) -> io::Result<ExifExtract> {
 
 /// A reader that keeps the failure of the system the extractor takes for the end of the metadata.
 /// The file is not asked again after one, because it was tried for seconds and the extractor looks at
-/// a file more than once.
+/// a file more than once. An interruption is no failure: whoever reads asks again at once.
 struct Noting<R> {
     inner: R,
     failed: Option<io::Error>,
@@ -41,7 +41,8 @@ impl<R> Noting<R> {
         call(&mut self.inner).map_err(|error| {
             let kind = error.kind();
             // A seek to nowhere is what a damaged file asks for, not a failure to read it.
-            if error.raw_os_error().is_none() || kind == io::ErrorKind::InvalidInput {
+            let passes = [io::ErrorKind::InvalidInput, io::ErrorKind::Interrupted];
+            if error.raw_os_error().is_none() || passes.contains(&kind) {
                 return error;
             }
             self.failed = Some(error);
