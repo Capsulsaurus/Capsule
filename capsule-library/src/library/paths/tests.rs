@@ -119,15 +119,6 @@ fn test_transcode_live_path() {
 }
 
 #[test]
-fn test_trash_path() {
-    let root = Path::new("/lib");
-    let uuid = test_uuid();
-    let path = trash_path(root, &uuid, "jpg");
-    assert!(path.to_str().unwrap().contains(".library/trash"));
-    assert_eq!(path.extension(), Some(OsStr::new("jpg")));
-}
-
-#[test]
 fn test_tmp_path() {
     let p = PathBuf::from("/lib/media/2024/2024-07/abc.jpg");
     let tmp = tmp_path(&p);

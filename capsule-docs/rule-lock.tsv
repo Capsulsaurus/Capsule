@@ -935,6 +935,7 @@ design/filesystem/client	L10	b42e624f6195996a
 design/filesystem/client	L11	8a3c79e8048407c9
 design/filesystem/client	L12	fa8194aef9fda089
 design/filesystem/client	L13	5cdc5d7a34d9b9a4
+design/filesystem/client	L14	203f89df379dcb87
 design/filesystem/client	M1	3a1efc0db34bcf9d
 design/filesystem/client	M2	ea9239c199fd1236
 design/filesystem/client	U1	b34edf522bd498a7
@@ -1080,7 +1081,7 @@ design/filesystem/server	U5	aaa21ec0e78e2f3e
 design/foundations/version-registry	F1	801b8d76f488b958
 design/foundations/version-registry	F2	4d4ceb608b9c8e43
 design/foundations/version-registry	F3	71ffd967082f3829
-design/foundations/version-registry	F4	e9f54dbde3d84dfe
+design/foundations/version-registry	F4	652188befc192370
 design/foundations/version-registry	V1	63e7509d90523d8c
 design/foundations/version-registry	V2	4ffbbe1d15f92ba3
 design/foundations/version-registry	V3	f0173767d51e1056
@@ -2549,6 +2550,12 @@ design/versioning	invariant-6	25a6672fc8bf7224
 design/versioning	invariant-7	a9b374b037a32e16
 design/versioning	invariant-8	ac14a6b92a6d1f22
 design/versioning	invariant-9	fac28b3bdb29678d
+design/versioning	L1	81fd24dcb61795d9
+design/versioning	L2	b33ed2db5ce2fd9f
+design/versioning	L3	a2e767166548c0eb
+design/versioning	L4	a9430a710ce9e20f
+design/versioning	L5	9ce2c6a2230b2074
+design/versioning	L6	70ff981cf0873349
 design/versioning	P1	11f4c475d6f5ce8f
 design/versioning	P2	d13c912621c8fb59
 design/versioning	P3	d9b48a0474a8ac77

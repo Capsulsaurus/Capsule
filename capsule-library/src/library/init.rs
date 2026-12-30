@@ -11,26 +11,9 @@ use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
 use crate::sidecar_io::{write_library_config, write_library_version};
 
-/// Skeleton directory paths (relative to library root).
-const SKELETON_DIRS: &[&str] = &[
-    "media",
-    "index",
-    "index/thumbnails",
-    "index/thumbnails/xs",
-    "index/thumbnails/s",
-    "index/thumbnails/m",
-    "index/thumbnails/l",
-    "index/thumbnails/xl",
-    "index/thumbnails/o",
-    "index/meta",
-    "index/transcodes",
-    "index/transcodes/h264",
-    "index/transcodes/live",
-    ".library",
-    ".library/imports",
-    ".library/migrations",
-    ".library/trash",
-];
+/// The directories a new library starts with, relative to its root. Every other one is made by what
+/// first writes into it. The table in design/filesystem/client.md lists them all.
+const SKELETON_DIRS: &[&str] = &["media", "index", ".library", ".library/imports"];
 
 /// Create a new Capsule library at `root` with the given name.
 ///
