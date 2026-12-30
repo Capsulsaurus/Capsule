@@ -145,30 +145,37 @@ alone. The lists of a library of 300,000 generated photos took 22 MB. Memory wit
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,000 generated files of 19 MB, then 24 noisy
-JPEGs of 24 megapixels and 2 videos of 512 MB. The release build on the same machine with 31 GB of memory, on btrfs, at
-the lowest processor priority and a load of about 13 to 17 from other work.
+JPEGs of 24 megapixels and 2 videos of 512 MB. The release build on the same machine with 31 GB of memory, on btrfs,
+while other work ran.
 
-An import that was killed eight times, or nine when it moves its files, lost no file that it had said was done, and the
-run after it finished. All 2,400 dates were right. The dates, albums, stacks, flags and stars were the same after the
-index was deleted and rebuilt, and each of the 83 exported files had the bytes of its source. The import that moves its
+The copying import was killed 8 times and the one that moves its files 17 times. No kill lost a file that the import had
+said was done, and the run after them finished. Eight of the 17 found an original in the library whose signed chain was
+not yet there, and the next open put each back where it was. All 2,520 dates were right. The dates, albums, stacks, flags
+and stars were the same after the index was deleted and rebuilt, and each of the 81 exported files had the bytes of its
+source. The originals were compared with the generated files again after each of these steps. The import that moves its
 files left the 27 that it must not take whole and where they were, and named each with its reason.
+
+**Every kill is one of the process**, which keeps what the system has cached. They say nothing about a power cut or a
+drive that is pulled out. The sandbox has faults for power and disks
+([#1556](https://github.com/Capsulsaurus/Capsule/issues/1556)), and no rehearsal has run with them.
 
 | Step                                               | Copy    | Relocate | Peak memory, the higher |
 | -------------------------------------------------- | ------- | -------- | ----------------------- |
-| Import what the killed runs left                   | 13.56 s | 16.55 s  | 0.27 GiB                |
-| Import the same folder again, which adds nothing   | 1.79 s  | 1.05 s   | 0.27 GiB                |
+| Import what the killed runs left                   | 17.13 s | 16.22 s  | 0.27 GiB                |
+| Import the same folder again, which adds nothing   | 1.46 s  | 1.03 s   | 0.27 GiB                |
 | Open the library, with its files in memory already | 1.03 s  | 1.00 s   | 0.27 GiB                |
-| Check the content of every original                | 2.24 s  | 2.01 s   | 0.27 GiB                |
-| Rebuild the index                                  | 4.75 s  | 3.74 s   | 0.06 GiB                |
-| Import the 24 large photos, by copying in both     | 5.31 s  | 4.59 s   | 2.58 GiB                |
-| Import the 2 large videos, by copying in both      | 5.09 s  | 4.95 s   | 0.27 GiB                |
+| Check the content of every original                | 2.14 s  | 1.98 s   | 0.27 GiB                |
+| Rebuild the index                                  | 3.36 s  | 3.46 s   | 0.06 GiB                |
+| Import the 24 large photos, by copying in both     | 4.67 s  | 5.67 s   | 2.58 GiB                |
+| Import the 2 large videos, by copying in both      | 4.45 s  | 6.60 s   | 0.27 GiB                |
 
-The killed runs left 1,344 files to copy and 1,325 to move, so the first row does not compare the modes.
+The killed runs left 1,321 files to copy and 1,216 to move, so the first row does not compare the modes.
 
-At those rates 10 TB in 300,000 files take 1.3 days in the run that copied and 1.2 days in the one that relocated, at
-0.22 s and 0.19 s a photo and 201 and 207 MiB/s for videos. **Both are estimates** from generated files on this machine's
-local disk while other work ran. Both come from copying, because the rate is measured without `--relocate`. A network
-share and a spinning disk with ZFS are untested.
+At those rates 10 TB in 300,000 files take 1.2 days in the run that copied and 1.5 days in the one that relocated, at
+0.19 s and 0.24 s a photo and 230 and 155 MiB/s for videos. An earlier run of each took 1.3 and 1.2 days, at 0.22 s and
+0.19 s a photo and 201 and 207 MiB/s. **All are estimates** from generated files on this machine's local disk while other
+work ran. All come from copying, because the rate is measured without `--relocate`, so they do not compare the modes. A
+network share and a spinning disk with ZFS are untested.
 
 An import of 2,000 generated files of 4 KB flushed 18,049 times when it moved them, which is 9 for each file, and 12,049
 times when it copied them, which is 6. That is 2.7 million flushes for 300,000 files that are moved. If a spinning disk
@@ -195,8 +202,9 @@ It hashes the files itself, so that the library is not asked whether it is whole
 [#1907](https://github.com/Capsulsaurus/Capsule/issues/1907): 8 GiB of memory, 60 s to open, and 7 days for 10 TB.
 `-- --dir` puts it on another disk.
 
-It does this twice, for an import that copies and for `--relocate`; `-- --mode` chooses one. A moved file must be whole
-in one of its two places after each kill, and at the end be the same file on the disk and not a copy. Files that must
+It does this twice, for an import that copies and for `--relocate`; `-- --mode` chooses one. It cuts the move of eight chosen files
+between the rename of the original and that of its chain, and fails if no kill found that state on the disk. A moved file
+must be whole in one of its two places after each kill, and at the end be the same file on the disk and not a copy. Files that must
 stay, such as `.DS_Store`, one that ends in `.tmp` and another Capsule library, have to stay whole, and the report of the
 moving import has to name each. `xtask/src/rehearse_import/check/tests.rs` tests that it finds a lost, changed or doubled
 file, and `xtask/src/rehearse_import/strays/tests.rs` that it finds one the report does not name.
