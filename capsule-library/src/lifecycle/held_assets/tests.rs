@@ -8,7 +8,7 @@ use crate::test_heap::held_after;
 
 /// What a photo with one record may take in an open library, in bytes. Its two signatures, that of
 /// its record and that of its sidecar, are 3.4 kB each, and the first is there twice.
-const MOST: usize = 20_000;
+const MOST: usize = 16_000;
 
 /// How much a library of `count` photos holds once they are imported, and once it is opened again.
 fn held(count: usize) -> (usize, usize) {

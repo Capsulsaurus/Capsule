@@ -24,6 +24,13 @@ impl HeldAssets {
         self.0.insert(id, kept).map(|before| *before)
     }
 
+    /// [`insert`](Self::insert) an asset whose files are written: its sealed metadata is left to its
+    /// file.
+    pub(super) fn insert_written(&mut self, mut asset: AssetState) -> Option<AssetState> {
+        asset.metadata_blob = std::mem::take(&mut asset.metadata_blob).written();
+        self.insert(asset.asset_id, asset)
+    }
+
     pub(super) fn get(&self, id: &Uuid) -> Option<&AssetState> {
         self.0.get(id).map(Box::as_ref)
     }

@@ -106,7 +106,7 @@ fn measures_the_search_and_place_budgets() {
     let (mut ws, album, ids) = workspace(&lib, 1);
     let mut base = ws.assets[&ids[0]].clone();
     // What search never reads is left out, so that a large library fits in memory.
-    base.metadata_blob = Vec::new();
+    base.metadata_blob = crate::lifecycle::SealedMetadata::default();
     base.chain = capsule_core::crypto::provenance::ProvenanceChain::new();
     ws.assets.clear();
     ws.reconcile_search();

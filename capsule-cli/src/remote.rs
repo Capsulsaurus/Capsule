@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
-use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{
@@ -3500,7 +3499,7 @@ fn create_metadata_superseded(workspace: &Workspace, asset_id: &Uuid) -> bool {
             .records()
             .first()
             .and_then(|create| create.manifest.core.metadata_blob_hash)
-            .is_some_and(|bound| blob_ciphertext_hash(&asset.metadata_blob) != bound)
+            .is_some_and(|bound| asset.metadata_blob.hash() != Some(bound))
     })
 }
 
@@ -4036,7 +4035,7 @@ pub fn delete_op(
     if head.manifest.core.action != capsule_core::crypto::provenance::Action::Delete {
         return Ok(None);
     }
-    encode_op(asset_id, Some(&asset.metadata_blob), head).map(Some)
+    encode_op(workspace, asset_id, head).map(Some)
 }
 
 /// The `POST /v1/albums/{album}/ops` bodies that carry `asset_id`'s chain from the record whose
@@ -4075,16 +4074,21 @@ pub fn lifecycle_ops_after(
     }
     tracing::debug!(%asset_id, records = tail.len(), "lifecycle ops: the stretch after the sealed head");
     tail.iter()
-        .map(|record| encode_op(asset_id, chain.metadata_blob, record))
+        .map(|record| encode_op(workspace, asset_id, record))
         .collect()
 }
 
-/// One provenance record of `asset_id` as the JSON body of a lifecycle op. `metadata_blob` is
-/// the sealed blob the library holds for the asset (`None` once a purge removed it); a record
-/// that binds a blob carries it only when it is the one the record commits to.
+/// One provenance record of `asset_id` as the JSON body of a lifecycle op. A record that binds a
+/// metadata blob carries the one `workspace` has for the asset only when it is the one the record
+/// commits to; a purge removed it.
+///
+/// # Errors
+///
+/// [`LifecycleError::MetadataChanged`] when that blob cannot be read as it was. The record is not
+/// made without it then, because a server refuses such an op for good.
 fn encode_op(
+    workspace: &Workspace,
     asset_id: &Uuid,
-    metadata_blob: Option<&[u8]>,
     record: &capsule_core::crypto::provenance::ProvenanceRecord,
 ) -> Result<Vec<u8>, LifecycleError> {
     use base64::Engine as _;
@@ -4092,19 +4096,24 @@ fn encode_op(
     let manifest = capsule_core::cbor::to_canonical_vec(record)
         .map_err(|e| LifecycleError::Cbor(format!("encoding the provenance record: {e}")))?;
     let base64 = base64::engine::general_purpose::STANDARD;
-    let blob = core.metadata_blob_hash.and_then(|hash| {
-        let held = metadata_blob
-            .filter(|blob| capsule_core::crypto::encryption::blob_ciphertext_hash(blob) == hash);
-        if held.is_none() {
+    let blob = if let Some(hash) = core.metadata_blob_hash {
+        let asset = workspace.asset(asset_id);
+        let held = asset.is_some_and(|asset| asset.metadata_blob.hash() == Some(hash));
+        if !held {
             tracing::warn!(
                 %asset_id,
                 action = ?core.action,
-                purged = metadata_blob.is_none(),
+                purged = asset.is_none(),
                 "lifecycle op: the library no longer holds the metadata blob this record binds; sent without it"
             );
         }
-        held.map(|blob| base64.encode(blob))
-    });
+        let blob = held
+            .then(|| workspace.sealed_metadata(asset_id))
+            .transpose()?;
+        blob.map(|blob| base64.encode(blob))
+    } else {
+        None
+    };
     let request = capsule_sdk::rest::types::OpRequest {
         manifest_envelope: capsule_sdk::albums::op_envelope(core),
         manifest_cbor: base64.encode(&manifest),
@@ -4731,7 +4740,7 @@ pub(crate) async fn deliver_chain(
     };
     let mut last = None;
     for record in stretch {
-        let op = match encode_op(asset_id, chain.metadata_blob, record) {
+        let op = match encode_op(workspace, asset_id, record) {
             Ok(op) => op,
             Err(error) => return library_failure(error.to_string()),
         };

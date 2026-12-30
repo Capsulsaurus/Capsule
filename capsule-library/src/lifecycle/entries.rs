@@ -43,7 +43,8 @@ use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode
 use super::duplicates::{TextField, left_behind};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
-    AssetState, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339, original_error,
+    AssetState, LifecycleError, Result, SealedMetadata, Workspace, asset_is_deleted, now_rfc3339,
+    original_error,
 };
 use crate::exif::ExifExtract;
 
@@ -269,7 +270,7 @@ impl Workspace {
             tracing::debug!(entry = %entry_id, "index: no row for this original; nothing names the folder of its photo");
             self.index_asset_row(&entry)?;
         }
-        self.assets.insert(entry_id, entry);
+        self.assets.insert_written(entry);
         tracing::info!(
             entry = %entry_id,
             from_album = %source.album_id,
@@ -519,7 +520,7 @@ impl Workspace {
             capture_utc,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             stack,
         };
         Ok((asset, derivatives))

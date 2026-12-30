@@ -70,6 +70,7 @@ mod relocate;
 mod reseal;
 mod root_escrow;
 mod rotation;
+mod sealed_metadata;
 mod search;
 mod seen_albums;
 mod sharing;
@@ -157,6 +158,7 @@ pub use self::relocate::StrandedOriginal;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
+pub use self::sealed_metadata::SealedMetadata;
 pub use self::search::{
     MatchClass, NameHit, Places, SearchHit, SearchResults, SearchScope, Suggestions,
 };
@@ -348,6 +350,21 @@ pub enum LifecycleError {
         asset_id: Uuid,
         /// The folders, for people.
         folders: String,
+    },
+    /// The file with an asset's sealed metadata is not what it was when the library was opened, or
+    /// cannot be read. What needs it was not done, and nothing was written.
+    #[error(
+        "the sealed metadata of photo {asset_id} cannot be used: {}: {why}. Nothing was changed. \
+         `capsule library check` looks at the files of the photo again",
+        .path.display()
+    )]
+    MetadataChanged {
+        /// The asset.
+        asset_id: Uuid,
+        /// The file.
+        path: PathBuf,
+        /// English detail.
+        why: String,
     },
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
@@ -664,13 +681,13 @@ pub struct AssetState {
     /// commits to via `metadata_blob_hash`. Because [`seal_metadata_blob`] draws a fresh nonce
     /// per call (folded into the blob key), the blob cannot be regenerated deterministically
     /// from the plaintext sidecar (unlike the asset ciphertext, which is re-derived from the
-    /// recorded `nonce_prefix`), so the bytes are retained to keep the content address stable
-    /// across export. Re-sealed on every
+    /// recorded `nonce_prefix`), so the bytes are kept in the asset's file, and read from there
+    /// where they are needed ([`Workspace::sealed_metadata`]). Re-sealed on every
     /// metadata-bearing write ([`Action::binds_metadata_blob`](capsule_core::crypto::provenance::Action::binds_metadata_blob)); untouched by `delete` /
     /// `trash-restore`, which mint no new blob.
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
-    pub metadata_blob: Vec<u8>,
+    pub metadata_blob: SealedMetadata,
     /// Placement within a multi-file stack (RAW+JPEG, Live Photo, …) when this asset was
     /// imported as a stack member; `None` for a standalone asset. Drives the queryable index
     /// row's `stack_id` / `is_stack_hidden` so a hidden secondary member stays out of the

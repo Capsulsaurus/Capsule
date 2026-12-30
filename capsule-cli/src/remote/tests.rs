@@ -1869,8 +1869,41 @@ async fn a_delete_op_carries_the_signed_delete_record_and_its_projection() {
             .metadata_blob
             .into_option()
             .map(|blob| base64.decode(blob).expect("base64")),
-        core.metadata_blob_hash.map(|_| asset.metadata_blob.clone())
+        core.metadata_blob_hash
+            .map(|_| ws.sealed_metadata(&other).expect("its blob"))
     );
+}
+
+/// An op whose metadata blob cannot be read as it was is not made: a server would refuse it for good
+/// without the blob. It is made once the file is back.
+#[tokio::test]
+async fn an_op_is_not_made_without_the_metadata_blob_its_record_binds() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    ws.tag_add(&other, "beach").expect("edits");
+    let op = head_op(&ws, &other);
+    let refused = |ws: &Workspace| {
+        let head = ws.asset(&other).expect("held").chain.records().last();
+        encode_op(ws, &other, head.expect("a head")).expect_err("no op without its blob")
+    };
+    let sound = ws.sealed_metadata(&other).expect("its blob");
+    let month = ws.original_path(&other).expect("a path");
+    let month = month.parent().expect("a folder");
+    let blob = month.join(format!("{}.metadata.bin", other.simple()));
+    std::fs::remove_file(&blob).expect("removes");
+
+    let refused = refused(&ws);
+    assert!(
+        matches!(refused, LifecycleError::MetadataChanged { asset_id, .. } if asset_id == other),
+        "{refused:?}"
+    );
+
+    std::fs::write(&blob, sound).expect("puts it back");
+    assert_eq!(head_op(&ws, &other), op);
 }
 
 /// A library of two albums against the escrow mock, which refuses one album's escrow as
@@ -2005,12 +2038,7 @@ fn chain_len(ws: &Workspace, asset: &Uuid) -> usize {
 /// The op body for `asset`'s chain head, as a delivery sends it.
 fn head_op(ws: &Workspace, asset: &Uuid) -> Vec<u8> {
     let state = ws.asset(asset).expect("held");
-    encode_op(
-        asset,
-        Some(&state.metadata_blob),
-        state.chain.records().last().expect("a head"),
-    )
-    .expect("encodes")
+    encode_op(ws, asset, state.chain.records().last().expect("a head")).expect("encodes")
 }
 
 fn head_action(ws: &Workspace, asset: &Uuid) -> capsule_core::crypto::provenance::Action {

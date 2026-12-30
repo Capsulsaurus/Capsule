@@ -718,17 +718,18 @@ impl Workspace {
     ///
     /// [`LifecycleError::CreateMetadataSuperseded`] when neither answers `bound`: an edit made
     /// before the library kept the create's blob replaced it, and it is gone.
-    /// [`LifecycleError::Io`] when the kept copy exists and cannot be read.
+    /// [`LifecycleError::Io`] when the kept copy exists and cannot be read, and
+    /// [`LifecycleError::MetadataChanged`] when the current blob is not the one it was.
     pub(super) fn create_metadata_blob(
         &self,
         asset: &AssetState,
         bound: Option<Hash32>,
     ) -> Result<Vec<u8>> {
         let Some(bound) = bound else {
-            return Ok(asset.metadata_blob.clone());
+            return Ok(self.sealed_metadata_of(asset)?.into_owned());
         };
-        if blob_ciphertext_hash(&asset.metadata_blob) == bound {
-            return Ok(asset.metadata_blob.clone());
+        if asset.metadata_blob.hash() == Some(bound) {
+            return Ok(self.sealed_metadata_of(asset)?.into_owned());
         }
         let path = self.create_metadata_blob_path_of(asset);
         let kept = match read_whole(&path) {

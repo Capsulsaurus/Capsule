@@ -162,22 +162,23 @@ spinning disk or over a network it takes longer, and that is not measured.
 
 ### Memory of an open library
 
-An open library holds the records of all its photos. The build before kept the spare room that reading a list or a text
-leaves in it, and this one keeps what is needed. The libraries and the machine are those above, at a load of 13 to 19,
-with three opens of each, taking turns. The passphrase takes 256 MiB for a moment, which hides most of what 9,985 photos
+An open library holds the records of all its photos. The first build kept the spare room that reading a list or a text
+leaves in it. The second keeps what is needed, and the third also leaves the sealed metadata in its files
+([](/design/filesystem/client/#desktop-library-layout)). The libraries and the machine are those above, at a load of 6 to 43, with three
+opens of each or more, taking turns. The passphrase takes 256 MiB for a moment, which hides most of what 9,985 photos
 take.
 
-| Peak memory            | With spare room | Without   |
-| ---------------------- | --------------- | --------- |
-| Open 9,985 photos      | 352 MiB         | 276 MiB   |
-| Open 49,996 photos     | 1,619 MiB       | 1,166 MiB |
-| For each of the 49,996 | 34 kB           | 24 kB     |
+| Peak memory            | With spare room | Without   | Sealed metadata left in its files |
+| ---------------------- | --------------- | --------- | --------------------------------- |
+| Open 9,985 photos      | 352 MiB         | 276 MiB   | 276 MiB                           |
+| Open 49,996 photos     | 1,619 MiB       | 1,166 MiB | 976 MiB                           |
+| For each of the 49,996 | 34 kB           | 24 kB     | 20 kB                             |
 
-The time to open did not get longer. At the last row, an open of 300,000 photos would take 6.8 GiB, where it was 9.5 GiB.
-That is an estimate and not a run.
+An open took no more processor time with either. At the last row, an open of 300,000 photos would take 5.7 GiB, where it
+was 9.5 GiB. That is an estimate and not a run.
 
-One import of 12,000 generated files with each build held 22.2 kB more for each photo between the 4,000th and the
-10,000th before, and 18.6 kB now.
+An import of 12,000 generated files held 22.2 kB more for each photo between the 4,000th and the 10,000th with the first
+build, 18.6 kB with the second and 14.6 kB with the third. The second and the third, importing 2,000 files at the same time as each other, took the same time in three rounds.
 
 ### The start of an import
 

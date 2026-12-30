@@ -3761,7 +3761,7 @@ fn remote_head(
     let state = ws.asset(&asset).unwrap();
     let head = state.chain.records().last().unwrap();
     let metadata_blob = if head.manifest.core.action.binds_metadata_blob() {
-        state.metadata_blob.clone()
+        ws.sealed_metadata(&asset).unwrap()
     } else {
         Vec::new()
     };
@@ -4163,7 +4163,7 @@ async fn ffi_an_asset_first_seen_at_a_delete_is_adopted_from_its_fetched_history
     // The feed entry of the delete names the asset's live metadata blob by address only; the
     // server serves it, as it serves the superseded records, while the asset is in trash.
     let (mut head, ciphertext) = remote_head(&other, asset, None, blobs.path());
-    let live_metadata = other.asset(&asset).unwrap().metadata_blob.clone();
+    let live_metadata = other.sealed_metadata(&asset).unwrap();
     let mut served = history.clone();
     served.push(live_metadata.clone());
 
@@ -4342,7 +4342,7 @@ async fn ffi_an_asset_first_seen_deleted_on_an_album_page_is_adopted_from_its_na
     // The album page's tombstone: its delete record, and no metadata blob.
     let (head, served_original) = remote_head(&other, asset, None, blobs.path());
     assert!(head.metadata_blob.is_empty(), "an album page names none");
-    let live_metadata = other.asset(&asset).unwrap().metadata_blob.clone();
+    let live_metadata = other.sealed_metadata(&asset).unwrap();
     let ciphertext = std::fs::read(&served_original).unwrap();
     let mut served = history.clone();
     served.extend([live_metadata.clone(), ciphertext.clone()]);
