@@ -18,6 +18,7 @@ use crate::import::archive::archive_of;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::planner::ImportActionPlan;
 use crate::import::staging::ReadError;
+use crate::lifecycle::source_extension;
 
 /// Why a relocating import leaves a file where it is. Nothing of the file was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -43,6 +44,18 @@ pub enum LeftInPlace {
     /// The library keeps its own records under names with this ending.
     #[error("the library keeps its own records under names with this ending")]
     ReservedName,
+    /// With the library's own name for it before it, its ending is longer than a file name can be.
+    #[error("its ending is too long for the name it would have in the library")]
+    NameTooLong,
+    /// It is in another Capsule library, which needs it.
+    #[error("it is in another Capsule library, which would be damaged without it")]
+    OtherLibrary,
+    /// Its name or its folder says that it is never imported.
+    #[error(
+        "it is of a kind that is never imported, such as .DS_Store, a name that begins with ._, or \
+         what a .git or .dra folder holds"
+    )]
+    NeverImported,
     /// The main file of its group stays, and the group stays with it.
     #[error("the main file of its group stays where it is")]
     WithPrimary,
@@ -60,6 +73,9 @@ impl LeftInPlace {
             Self::FolderNotWritable => "folder_not_writable",
             Self::OtherFilesystem => "other_filesystem",
             Self::ReservedName => "reserved_name",
+            Self::NameTooLong => "name_too_long",
+            Self::OtherLibrary => "other_library",
+            Self::NeverImported => "never_imported",
             Self::WithPrimary => "with_primary",
         }
     }
@@ -219,6 +235,11 @@ impl HeldOpen {
         Ok(open == self.place.identity && self.place.is_unchanged()?)
     }
 
+    /// Whether `there` is this file, whatever was written to it.
+    pub(crate) fn is(&self, there: &Identity) -> bool {
+        self.place.identity.is_same_file(there)
+    }
+
     /// Whether the file that is now at `to` is this one, and nobody wrote to it.
     pub(crate) fn is_now_at(&self, to: &Path) -> io::Result<bool> {
         let there = Identity::of(&fs::symlink_metadata(to)?);
@@ -227,14 +248,34 @@ impl HeldOpen {
     }
 }
 
+/// The file that makes a folder a Capsule library.
+const LIBRARY_MARK: &str = ".library/version.cbor";
+
 /// Where the library is, for telling which files a rename can reach.
 #[derive(Debug)]
 pub(crate) struct Volume {
     root: PathBuf,
-    root_id: (u64, u64),
+    /// The folders of the library itself: its root, and those in it that can be links to elsewhere.
+    own: Vec<OwnFolder>,
     media: Mounted,
-    /// What is known of each folder of the source: whether it is in the library.
-    inside: Mutex<HashMap<PathBuf, bool>>,
+    /// What is known of each folder of the source.
+    within: Mutex<HashMap<PathBuf, Within>>,
+}
+
+/// A folder that the library keeps its files in.
+#[derive(Debug)]
+struct OwnFolder {
+    path: PathBuf,
+    id: (u64, u64),
+}
+
+/// What library a folder lies in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    None,
+    /// The one that is imported into.
+    This,
+    Another,
 }
 
 /// The file system a file is on, and the mount it is reached through where the system tells.
@@ -275,10 +316,21 @@ fn left_for(facts: Facts, owner: u32, media: Mounted) -> Option<LeftInPlace> {
     }
 }
 
-/// Whether the name of `path` gives an original a name that the library uses for its records.
-fn is_reserved(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.to_string_lossy().to_lowercase() == "cbor")
+/// The longest file name of every file system that a library is likely to be on, in bytes.
+const LONGEST_NAME: usize = 255;
+
+/// Why the name of `path` keeps it from being an original of the library, which is called
+/// `{asset id}.{ext}`: it is one the library uses for its records, or longer than a name can be.
+fn left_for_its_name(path: &Path) -> Option<LeftInPlace> {
+    let ext = source_extension(path);
+    let id = uuid::fmt::Simple::LENGTH;
+    if ext == "cbor" {
+        Some(LeftInPlace::ReservedName)
+    } else if id + 1 + ext.len() > LONGEST_NAME {
+        Some(LeftInPlace::NameTooLong)
+    } else {
+        None
+    }
 }
 
 fn at(path: &Path) -> impl FnOnce(io::Error) -> CannotRelocate + '_ {
@@ -313,28 +365,67 @@ impl Volume {
         } else {
             root.to_path_buf()
         };
-        let meta = fs::metadata(root).map_err(at(root))?;
+        let mut own = Vec::new();
+        for path in [
+            root.to_path_buf(),
+            root.join("media"),
+            root.join(".library"),
+        ] {
+            match fs::metadata(&path) {
+                Ok(meta) => own.push(OwnFolder {
+                    id: system::id(&meta),
+                    path,
+                }),
+                Err(error) if error.kind() == ErrorKind::NotFound && path != root => {}
+                Err(error) => return Err(at(&path)(error)),
+            }
+        }
         Ok(Self {
             root: root.to_path_buf(),
-            root_id: system::id(&meta),
+            own,
             media: mounted_folder(&media).map_err(at(&media))?,
-            inside: Mutex::default(),
+            within: Mutex::default(),
         })
     }
 
-    /// Whether `folder` is the library or lies in it, whatever links or mounts it is named through.
-    fn holds(&self, folder: &Path) -> io::Result<bool> {
-        let known = |inside: &Mutex<HashMap<PathBuf, bool>>| {
-            let inside = inside.lock().unwrap_or_else(PoisonError::into_inner);
-            inside.get(folder).copied()
+    /// The library that `folder` is or lies in, whatever links or mounts it is named through.
+    fn within(&self, folder: &Path) -> io::Result<Within> {
+        let known = |within: &Mutex<HashMap<PathBuf, Within>>| {
+            let within = within.lock().unwrap_or_else(PoisonError::into_inner);
+            within.get(folder).copied()
         };
-        if let Some(known) = known(&self.inside) {
+        if let Some(known) = known(&self.within) {
             return Ok(known);
         }
-        let holds = lies_in(folder, self.root_id)?;
-        let mut inside = self.inside.lock().unwrap_or_else(PoisonError::into_inner);
-        inside.insert(folder.to_path_buf(), holds);
-        Ok(holds)
+        let mut found = Within::None;
+        for above in fs::canonicalize(folder)?.ancestors() {
+            let id = system::id(&fs::metadata(above)?);
+            if self.own.iter().any(|own| own.id == id) {
+                found = Within::This;
+                break;
+            }
+            if found == Within::None && above.join(LIBRARY_MARK).try_exists()? {
+                found = Within::Another;
+            }
+        }
+        let mut within = self.within.lock().unwrap_or_else(PoisonError::into_inner);
+        within.insert(folder.to_path_buf(), found);
+        Ok(found)
+    }
+
+    /// Whether `folder` is the library or lies in it.
+    fn holds(&self, folder: &Path) -> io::Result<bool> {
+        Ok(self.within(folder)? == Within::This)
+    }
+
+    /// Whether a folder of the library is the folder with the id `folder` or lies in it.
+    fn lies_in(&self, folder: (u64, u64)) -> io::Result<bool> {
+        for own in &self.own {
+            if lies_in(&own.path, folder)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Refuse `source` as a whole if nothing in it can be relocated.
@@ -343,8 +434,7 @@ impl Volume {
             return Err(CannotRelocate::Archive(source.to_path_buf()));
         }
         let meta = fs::metadata(source).map_err(at(source))?;
-        let contains =
-            meta.is_dir() && lies_in(&self.root, system::id(&meta)).map_err(at(source))?;
+        let contains = meta.is_dir() && self.lies_in(system::id(&meta)).map_err(at(source))?;
         let folder = if meta.is_dir() {
             source
         } else {
@@ -383,8 +473,10 @@ impl Volume {
     /// It could not be looked at, or it stays ([`ReadError::Left`]).
     pub(crate) fn inspect(&self, path: &Path) -> Result<InPlace, ReadError> {
         let meta = fs::symlink_metadata(path)?;
-        let left = if is_reserved(path) {
-            Some(LeftInPlace::ReservedName)
+        let left = if self.within(folder_of(path))? == Within::Another {
+            Some(LeftInPlace::OtherLibrary)
+        } else if let Some(named) = left_for_its_name(path) {
+            Some(named)
         } else {
             let root = fs::metadata(&self.root)?;
             let facts = Facts {
@@ -677,9 +769,22 @@ pub(crate) mod steps {
         RemoveRecords,
     }
 
+    #[derive(Clone, Copy)]
+    pub(crate) enum Fault {
+        Listing,
+        RenameReports,
+        Look,
+    }
+
     #[inline]
     #[expect(clippy::unnecessary_wraps, reason = "a test makes it fail")]
     pub(crate) fn reach(_: Step) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[inline]
+    #[expect(clippy::unnecessary_wraps, reason = "a test makes it fail")]
+    pub(crate) fn fails(_: Fault) -> io::Result<()> {
         Ok(())
     }
 }

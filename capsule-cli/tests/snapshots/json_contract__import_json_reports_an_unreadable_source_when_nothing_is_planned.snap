@@ -15,6 +15,7 @@ status: 8
   "folder_albums": null,
   "formats_deferred": 0,
   "imported": 0,
+  "left_in_place": 0,
   "links_not_followed": 0,
   "not_reached": 0,
   "outcomes": [
@@ -23,6 +24,7 @@ status: 8
       "deferred_formats": 0,
       "derivatives": null,
       "error": "failed to read [SCRATCH]/not-there: No such file or directory (os error 2)",
+      "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/not-there",
       "preview_to_make": false,
@@ -32,9 +34,11 @@ status: 8
   "planned": 0,
   "planned_bytes": 0,
   "previews_to_make": 0,
+  "relocated": 0,
   "schema": 1,
   "sidecars_without_pair": 0,
   "stopped": null,
+  "stranded": [],
   "text_not_taken": 0,
   "xmp_not_read": 0
 }

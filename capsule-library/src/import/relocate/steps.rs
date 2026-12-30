@@ -51,7 +51,19 @@ pub(crate) enum Cut {
     FailFromHere,
 }
 
+/// What goes wrong without being the next thing that is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The records of the imports cannot be listed.
+    Listing,
+    /// The rename of an original into the library is done, and reported as failed.
+    RenameReports,
+    /// Whether an original is in the library cannot be looked at.
+    Look,
+}
+
 thread_local! {
+    static FAULTS: Cell<Option<(Fault, usize)>> = const { Cell::new(None) };
     static CUT: Cell<Option<(usize, Cut)>> = const { Cell::new(None) };
     static REACHED: RefCell<Vec<Step>> = const { RefCell::new(Vec::new()) };
     static NO_RENAME: Cell<bool> = const { Cell::new(false) };
@@ -73,6 +85,24 @@ pub(crate) fn without_rename_to_free<T>(body: impl FnOnce() -> T) -> T {
     let given = body();
     NO_RENAME.set(false);
     given
+}
+
+/// Run `body` with `fault` the first `times` times it can happen.
+pub(crate) fn with_fault<T>(fault: Fault, times: usize, body: impl FnOnce() -> T) -> T {
+    FAULTS.set(Some((fault, times)));
+    let given = body();
+    FAULTS.set(None);
+    given
+}
+
+pub(crate) fn fails(fault: Fault) -> io::Result<()> {
+    match FAULTS.get() {
+        Some((set, times)) if set == fault && times > 0 => {
+            FAULTS.set(Some((set, times - 1)));
+            Err(io::Error::other(format!("injected: {fault:?}")))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn has_no_rename_to_free() -> bool {

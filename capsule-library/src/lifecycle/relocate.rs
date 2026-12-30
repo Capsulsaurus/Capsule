@@ -22,7 +22,7 @@ use super::import::{create_dir_durable, source_extension, stage};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir};
 use crate::import::LeftInPlace;
 use crate::import::record::{UnfinishedRelocation, unfinished_relocations};
-use crate::import::relocate::steps::{Step, reach};
+use crate::import::relocate::steps::{Fault, Step, fails, reach};
 use crate::import::relocate::{HeldOpen, Identity, rename_back, rename_in};
 use crate::utils::paths::{sync_dir, tmp_path};
 
@@ -36,6 +36,14 @@ pub struct StrandedOriginal {
     pub library: PathBuf,
     /// Why it was not put back.
     pub why: String,
+}
+
+impl StrandedOriginal {
+    /// Whether the folder it was in is there to take it back.
+    #[must_use]
+    pub fn has_its_folder(&self) -> bool {
+        self.source.parent().is_none_or(Path::is_dir)
+    }
 }
 
 /// The files of one asset in its folder.
@@ -56,15 +64,25 @@ enum PutBack {
     AtSource(String),
     /// It is whole in the library and stays there, for this reason.
     Stranded(String),
+    /// It was not seen, because a place could not be looked at, for this reason. Nothing was done.
+    Unseen(String),
     /// It is at neither place. Somebody else took it from its source path.
     Absent,
 }
 
-/// What the file system says of the file at `path`, a link not followed. `None` when nothing is there.
+/// What the file system says of the file at `path`, a link not followed. `None` when nothing is there,
+/// as under a name that is too long to be one.
 fn look(path: &Path) -> io::Result<Option<Identity>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(Identity::of(&meta))),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::InvalidFilename
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
@@ -87,6 +105,12 @@ impl Files {
             blob: named("metadata.bin"),
             chain: named("provenance.cbor"),
         }
+    }
+
+    /// Look at the original at its place in the library.
+    fn look_at_original(&self) -> io::Result<Option<Identity>> {
+        fails(Fault::Look)?;
+        look(&self.original)
     }
 
     /// The files an import made here itself, in the order they are removed in. The original is not
@@ -117,17 +141,19 @@ impl Files {
 
     /// Put the original back to `source` if it is here. There must be no chain.
     fn put_back(&self, source: &Path) -> PutBack {
-        let (here, there) = match (look(&self.original), look(source)) {
+        let (here, there) = match (self.look_at_original(), look(source)) {
             (Ok(here), Ok(there)) => (here, there),
-            (Err(error), _) => return PutBack::Stranded(error.to_string()),
+            (Err(error), _) | (Ok(None), Err(error)) => {
+                return PutBack::Unseen(error.to_string());
+            }
             (Ok(Some(_)), Err(error)) => {
                 return PutBack::Stranded(format!("its old place cannot be looked at: {error}"));
             }
-            (Ok(None), Err(error)) => return PutBack::AtSource(error.to_string()),
         };
         let returned = match (here, there) {
             (None, None) => return PutBack::Absent,
-            (None, Some(_)) => Ok(()),
+            // It may have come back by a rename that nobody flushed before the cut.
+            (None, Some(_)) => self.flush_return(source),
             (Some(here), Some(there)) if here.is_second_name_of(&there) => {
                 // A move that was cut between giving the one name and taking the other.
                 reach(Step::Linked)
@@ -233,7 +259,7 @@ impl Workspace {
                 return Ok(false);
             }
             Err(unknown) => {
-                return Err(not_put_back(&files, source, unknown.to_string()));
+                return Err(not_seen(&files, source, format!("{error}; {unknown}")));
             }
         }
         if !moved {
@@ -257,11 +283,29 @@ impl Workspace {
                 why: format!("{error}; {why}"),
             }),
             PutBack::Stranded(why) => Err(not_put_back(&files, source, format!("{error}; {why}"))),
-            PutBack::Absent => Err(not_put_back(
+            PutBack::Unseen(why) => Err(not_seen(&files, source, format!("{error}; {why}"))),
+            PutBack::Absent => Err(not_seen(
                 &files,
                 source,
-                format!("{error}; it is no longer in the library either"),
+                format!("{error}; it was found at neither place"),
             )),
+        }
+    }
+
+    /// Take the index rows away of assets that were begun and have no chain. A row can outlive its
+    /// chain in a power cut, and by it the next import would call the file that went back a duplicate
+    /// of an asset that is not there, and its user could delete the only copy.
+    pub(super) fn forget_chainless(&self, unfinished: &mut Unfinished) {
+        for (asset_id, run_id) in &unfinished.chainless {
+            if self.assets.contains_key(asset_id) {
+                continue;
+            }
+            if let Err(error) = self.library.db.purge_asset(&asset_id.to_string()) {
+                tracing::error!(%asset_id, %error, "workspace open: the index row of an import that was cut stays; the next open tries again");
+                if let Some(runs) = &mut unfinished.runs {
+                    runs.insert(*run_id);
+                }
+            }
         }
     }
 
@@ -270,6 +314,16 @@ impl Workspace {
     #[must_use]
     pub fn stranded_originals(&self) -> &[StrandedOriginal] {
         &self.stranded
+    }
+}
+
+/// The error for an original of which it is not known whether it is at `source` or in the library.
+fn not_seen(files: &Files, source: &Path, why: String) -> LifecycleError {
+    tracing::error!(source = %source.display(), library = %files.original.display(), why, "import: where an original is could not be looked at; the next open looks again");
+    LifecycleError::OriginalNotSeen {
+        source_path: source.to_path_buf(),
+        library: files.original.clone(),
+        why,
     }
 }
 
@@ -324,6 +378,7 @@ fn place(
     }
     reach(Step::Original)
         .and_then(|()| rename_in(source, &files.original))
+        .and_then(|()| fails(Fault::RenameReports))
         .map_err(|error| {
             if error.kind() == ErrorKind::CrossesDevices {
                 let reason = LeftInPlace::OtherFilesystem;
@@ -333,10 +388,15 @@ fn place(
                 });
             }
             // A rename that was reported as failed may have been done all the same.
-            let here = look(&files.original).map_or(true, |here| here.is_some());
+            // Where the library does not say, the source path does.
+            let is_it = |found: &Identity| original.is(found);
+            let moved = match files.look_at_original() {
+                Ok(here) => here.is_some_and(|here| is_it(&here)),
+                Err(_) => !matches!(look(source), Ok(Some(there)) if is_it(&there)),
+            };
             Failed {
                 error: failed("rename", source)(error),
-                moved: here,
+                moved,
             }
         })?;
     let same = original
@@ -376,8 +436,12 @@ fn flush_chain(asset_id: Uuid, files: &Files) -> bool {
 #[derive(Default)]
 pub(super) struct Unfinished {
     pub(super) stranded: Vec<StrandedOriginal>,
-    /// The runs whose record must stay open, for the next open to try again.
-    pub(super) runs: HashSet<Uuid>,
+    /// The assets that were begun and have no chain, so that they are none of the library, each with
+    /// its run.
+    pub(super) chainless: Vec<(Uuid, Uuid)>,
+    /// The runs whose record must stay open, for the next open to try again. `None` when that is not
+    /// known, and then every record stays as it is.
+    pub(super) runs: Option<HashSet<Uuid>>,
 }
 
 /// Put every original back that a relocating import renamed into the library at `root` and was cut
@@ -387,45 +451,73 @@ pub(super) struct Unfinished {
 /// the record is what says where a file was.
 #[tracing::instrument(skip_all, fields(root = %root.display()))]
 pub(super) fn put_back_unfinished(root: &Path) -> Unfinished {
-    let mut unfinished = Unfinished::default();
-    let (cut, unread) = unfinished_relocations(root);
-    unfinished.runs.extend(unread);
+    let (cut, unread) = match unfinished_relocations(root) {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::error!(%error, "workspace open: the records of the imports could not be listed; no original is put back now, and no record is settled");
+            return Unfinished {
+                runs: None,
+                ..Unfinished::default()
+            };
+        }
+    };
+    let mut runs: HashSet<Uuid> = unread.into_iter().collect();
     if cut.is_empty() {
-        return unfinished;
+        return Unfinished {
+            runs: Some(runs),
+            ..Unfinished::default()
+        };
     }
     let months = match month_dirs(&root.join("media")) {
         Ok(months) => months,
         Err(error) => {
             tracing::error!(%error, "workspace open: the media folders could not be listed; no original is put back now");
-            unfinished.runs.extend(cut.iter().map(|file| file.run_id));
-            return unfinished;
+            runs.extend(cut.iter().map(|file| file.run_id));
+            return Unfinished {
+                runs: Some(runs),
+                ..Unfinished::default()
+            };
         }
     };
+    let (mut stranded, mut chainless) = (Vec::new(), Vec::new());
     for file in cut {
+        let mut has_no_chain = true;
         let ext = source_extension(&file.source);
         for dir in &months {
             let files = Files::of(dir, file.asset_id, &ext);
-            settle_one(&file, &files, &mut unfinished);
+            has_no_chain &= settle_one(&file, &files, &mut stranded, &mut runs);
+        }
+        if has_no_chain {
+            chainless.push((file.asset_id, file.run_id));
         }
     }
-    unfinished
+    Unfinished {
+        stranded,
+        chainless,
+        runs: Some(runs),
+    }
 }
 
-/// Settle the files `file` may have left in one folder.
-fn settle_one(file: &UnfinishedRelocation, files: &Files, unfinished: &mut Unfinished) {
+/// Settle the files `file` may have left in one folder. Returns whether there is no chain in it.
+fn settle_one(
+    file: &UnfinishedRelocation,
+    files: &Files,
+    stranded: &mut Vec<StrandedOriginal>,
+    runs: &mut HashSet<Uuid>,
+) -> bool {
     let (source, asset_id) = (&file.source, file.asset_id);
     match look(&files.chain) {
         Ok(None) => {}
-        Ok(Some(_)) => return,
+        Ok(Some(_)) => return false,
         Err(error) => {
             tracing::error!(%asset_id, %error, "workspace open: a chain could not be looked at; nothing of its asset is touched");
-            unfinished.runs.insert(file.run_id);
-            return;
+            runs.insert(file.run_id);
+            return false;
         }
     }
     let here = |path: &PathBuf| !matches!(look(path), Ok(None));
-    if !here(&files.original) && !files.records().iter().any(here) {
-        return;
+    if matches!(files.look_at_original(), Ok(None)) && !files.records().iter().any(here) {
+        return true;
     }
     match files.put_back(source) {
         PutBack::Done => {
@@ -433,21 +525,26 @@ fn settle_one(file: &UnfinishedRelocation, files: &Files, unfinished: &mut Unfin
         }
         PutBack::AtSource(why) => {
             tracing::warn!(%asset_id, source = %source.display(), why, "workspace open: an original is where it was, and the rest is left for the next open");
-            unfinished.runs.insert(file.run_id);
+            runs.insert(file.run_id);
         }
         PutBack::Absent => {
             tracing::warn!(%asset_id, source = %source.display(), "workspace open: the source of an import that was cut is gone, and it never came here; its records stay");
         }
+        PutBack::Unseen(why) => {
+            tracing::error!(%asset_id, source = %source.display(), library = %files.original.display(), why, "workspace open: whether an original without a chain is in the library could not be looked at; the next open looks again");
+            runs.insert(file.run_id);
+        }
         PutBack::Stranded(why) => {
             tracing::error!(%asset_id, source = %source.display(), library = %files.original.display(), why, "workspace open: an original without a chain could not be put back; it stays in the library");
-            unfinished.runs.insert(file.run_id);
-            unfinished.stranded.push(StrandedOriginal {
+            runs.insert(file.run_id);
+            stranded.push(StrandedOriginal {
                 source: source.clone(),
                 library: files.original.clone(),
                 why,
             });
         }
     }
+    true
 }
 
 /// Every `{YYYY}/{YYYY-MM}` folder below `media`.

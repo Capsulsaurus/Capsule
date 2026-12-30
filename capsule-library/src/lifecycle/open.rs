@@ -911,7 +911,7 @@ impl Workspace {
         }
         // An original that a cut import renamed in goes back where it was, before the assets are read
         // and before the record that says where that is is closed.
-        let unfinished = super::relocate::put_back_unfinished(root);
+        let mut unfinished = super::relocate::put_back_unfinished(root);
         let account_path = account_path(root);
         let (account, device_signer) = if account_path.exists() {
             let bytes = fs::read(&account_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
@@ -998,7 +998,7 @@ impl Workspace {
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
-            stranded: unfinished.stranded,
+            stranded: std::mem::take(&mut unfinished.stranded),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
@@ -1006,12 +1006,16 @@ impl Workspace {
         // After the restore, which is what knows every bundle on disk: index the ones an
         // interrupted import left without a catalog row.
         ws.restore_superseded();
+        ws.forget_chainless(&mut unfinished);
         ws.reconcile_index();
         ws.reconcile_locations();
         ws.reconcile_search();
-        crate::import::record::settle(root, &unfinished.runs, |id| {
-            ws.assets.get(id).map(|a| a.sidecar.hash)
-        });
+        // Which runs have to stay open is not known where the records could not be listed.
+        if let Some(unfinished) = &unfinished.runs {
+            crate::import::record::settle(root, unfinished, |id| {
+                ws.assets.get(id).map(|a| a.sidecar.hash)
+            });
+        }
         tracing::info!(
             user_id = %user_id,
             albums = ws.albums.len(),

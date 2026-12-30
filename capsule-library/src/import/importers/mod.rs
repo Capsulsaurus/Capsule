@@ -291,6 +291,7 @@ impl ExtractedImport {
             candidates: self.entries.iter().map(|e| e.candidate.clone()).collect(),
             notes: self.notes.clone(),
             roots: self.roots.clone(),
+            passed_over: Vec::new(),
         }
     }
 

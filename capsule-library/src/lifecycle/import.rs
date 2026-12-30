@@ -502,7 +502,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
 }
 
 /// The lowercase extension an import files `src` under.
-pub(super) fn source_extension(src: &Path) -> String {
+pub(crate) fn source_extension(src: &Path) -> String {
     src.extension()
         .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase())
 }

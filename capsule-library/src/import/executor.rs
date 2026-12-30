@@ -930,7 +930,9 @@ fn execute_candidate(
             Err(e) => {
                 match &e {
                     // Where the file is, or that it is there for good, is for the next open to settle.
-                    LifecycleError::NotPutBack(_) | LifecycleError::PutBackUnfinished { .. } => {
+                    LifecycleError::NotPutBack(_)
+                    | LifecycleError::OriginalNotSeen { .. }
+                    | LifecycleError::PutBackUnfinished { .. } => {
                         record.leave_open();
                     }
                     LifecycleError::LeftInPlace { reason, .. } => record.left(asset_id, *reason),

@@ -858,7 +858,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             // Whoever stopped the import does not want what comes after it either.
             let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
-            let mut report = import_report::ImportReport::new(candidates, files, &summary);
+            let mut report = import_report::ImportReport::new(candidates, files, &summary)
+                .with_stranded(ws.stranded_originals());
             if relocate {
                 report = report.relocating();
             }
@@ -3281,11 +3282,11 @@ fn warn_unanchored(ws: &Workspace) {
 fn stranded_notice(stranded: &StrandedOriginal) -> String {
     format!(
         "An import with --relocate was cut while it moved {}. The file is whole at {} and could not \
-         be moved back: {}. Nothing was deleted. Free its old place, and the next command that opens \
-         the library moves it back.",
+         be moved back: {}. Nothing was deleted. {}",
         stranded.source.display(),
         stranded.library.display(),
-        stranded.why
+        stranded.why,
+        import_report::way_back(stranded)
     )
 }
 

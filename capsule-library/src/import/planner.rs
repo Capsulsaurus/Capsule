@@ -24,6 +24,7 @@ use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::{Volume, volume_for};
 use crate::import::roots::gone;
+use crate::import::scanner::passed_over_files;
 use crate::library::{LibraryError, available_bytes};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -515,9 +516,17 @@ fn in_order(
     // binds the library's derived de facto album and runs the same resolution.
     let album = resolve_default_album(&config.album).ok();
 
+    let mut notes = scan.notes.clone();
+    if config.import_mode == ImportMode::Relocate {
+        // Whoever looks at what is left of the source has to find every file of it in the report.
+        let mut all = passed_over_files(scan);
+        all.extend(notes);
+        notes = all.into_iter().collect();
+    }
+
     let members = scan.candidates.iter().flat_map(|c| &c.source_paths);
     let mut seen = HashMap::new();
-    for path in members.chain(scan.notes.iter().map(|(path, _)| path)) {
+    for path in members.chain(notes.iter().map(|(path, _)| path)) {
         let stat = SourceStat::of(path).ok();
         if stat.is_none() {
             // A source that went away would fail each file for itself, after a wait for each.
@@ -543,7 +552,7 @@ fn in_order(
     Ok(ImportActionPlan {
         actions: actions.collect(),
         counts: PlanCounts::default(),
-        notes: scan.notes.clone(),
+        notes,
         seen,
         roots: scan.roots.clone(),
         streaming_recommended: None,

@@ -97,12 +97,17 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
     you import, nor the folder inside the library.
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
-    second hard link, and files of another user. They stay where they are, and so do duplicates.
+    second hard link, files of another user, and files of another Capsule library. They stay where they
+    are, and so do duplicates.
+  - Before you delete what is left of the folder, read the report. Every file in it that is not
+    `imported` is still in the folder or, for `not_put_back`, whole in the library. That includes files
+    Capsule never imports, such as `.DS_Store` and what a `.git` or `.dra` folder holds.
   - If the import is cut off, by a crash or a power cut, run the same command again. A file that was
     half way goes back to its folder when the library is next opened. If something new has its old name,
     both files are kept, and Capsule says where each is.
   - `capsule library check --content` afterwards reads every file and reports any that is damaged.
-  - The import has not been tested on ZFS, nor with a real power cut.
+  - The import has not been tested on ZFS, with a real power cut, or on a disk that
+    really runs full.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only

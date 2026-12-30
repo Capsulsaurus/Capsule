@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
@@ -23,6 +24,7 @@ mod live_photo;
 /// unrecognised or missing extension is backed up byte for byte like a JPEG. The only files
 /// left out are the operating system's own folder metadata (`is_os_folder_metadata`) and the
 /// contents of special directories (`.git`, DaVinci Resolve), none of which is a user original.
+/// They are in [`ScanResult::passed_over`].
 ///
 /// What the walk cannot read is never dropped silently. A path it cannot look at (a vanished file,
 /// a link that leads nowhere, a missing source) becomes a candidate, which the planner then reports
@@ -74,6 +76,7 @@ pub fn scan_with_records(
 struct Walked {
     files: Vec<PathBuf>,
     notes: BTreeMap<PathBuf, ScanNote>,
+    passed_over: BTreeSet<PathBuf>,
     roots: Vec<SourceRoot>,
 }
 
@@ -81,6 +84,7 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
     let excluder = exclusions.within(source_paths);
     let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
+    let mut passed_over = BTreeSet::new();
 
     let mut roots = Vec::new();
 
@@ -90,6 +94,7 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
             &excluder,
             &mut all_files,
             &mut notes,
+            &mut passed_over,
         )?);
     }
 
@@ -100,11 +105,13 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
     tracing::debug!(
         files = all_files.len(),
         notes = notes.len(),
+        passed_over = passed_over.len(),
         "import scan: sources walked"
     );
     Ok(Walked {
         files: all_files,
         notes,
+        passed_over,
         roots,
     })
 }
@@ -115,6 +122,7 @@ impl Walked {
         let Self {
             files: all_files,
             notes,
+            passed_over,
             roots,
         } = self;
         let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files, &roots)?
@@ -154,6 +162,7 @@ impl Walked {
             candidates,
             notes: notes.into_iter().collect(),
             roots,
+            passed_over: passed_over.into_iter().collect(),
         })
     }
 }
@@ -163,6 +172,7 @@ fn collect_files(
     excluder: &Excluder,
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
+    passed_over: &mut BTreeSet<PathBuf>,
 ) -> Result<Vec<SourceRoot>, SourceGone> {
     let enter = |folder: &Path| match SpecialDirectoryStatus::from_path(folder) {
         Some(SpecialDirectoryStatus::Git | SpecialDirectoryStatus::DavinciResolve) => false,
@@ -172,6 +182,10 @@ fn collect_files(
         let (path, note) = match met {
             Met::Folder(_) => return,
             Met::File(path) => (path, None),
+            Met::PassedFolder(path) | Met::Other(path) => {
+                passed_over.insert(path);
+                return;
+            }
             Met::LinkedFolder(path) => (path, Some(ScanNote::LinkedFolder)),
             Met::Unknown(path, error) => {
                 // A candidate, so that the planner tries it again and reports it.
@@ -185,6 +199,7 @@ fn collect_files(
         };
         if is_os_folder_metadata(&path) && !matches!(note, Some(ScanNote::UnreadableFolder(_))) {
             tracing::trace!(path = %path.display(), "import scan: OS folder metadata left out");
+            passed_over.insert(path);
         } else if excluder.excludes(&path)
             || (matches!(note, Some(ScanNote::UnreadableFolder(_)))
                 && excluder.excludes_folder(&path))
@@ -198,6 +213,41 @@ fn collect_files(
             files.push(path);
         }
     })
+}
+
+/// Every file of [`ScanResult::passed_over`], those in its folders each by itself, for a run whose user
+/// has to know of all that is still in the source.
+pub(crate) fn passed_over_files(scanned: &ScanResult) -> BTreeMap<PathBuf, ScanNote> {
+    let mut notes = BTreeMap::new();
+    for path in &scanned.passed_over {
+        let is_folder = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+        if !is_folder {
+            notes.insert(path.clone(), ScanNote::NeverImported);
+            continue;
+        }
+        let walked = walk_source(
+            path,
+            |_| true,
+            |met| {
+                let (path, note) = match met {
+                    Met::Folder(_) => return,
+                    Met::File(path) | Met::Other(path) | Met::PassedFolder(path) => {
+                        (path, ScanNote::NeverImported)
+                    }
+                    Met::Unknown(path, _) => (path, ScanNote::NeverImported),
+                    Met::LinkedFolder(path) => (path, ScanNote::LinkedFolder),
+                    Met::UnreadFolder(path, error) => {
+                        (path, ScanNote::UnreadableFolder(error.to_string()))
+                    }
+                };
+                notes.insert(path, note);
+            },
+        );
+        if let Err(gone) = walked {
+            notes.insert(path.clone(), ScanNote::UnreadableFolder(gone.to_string()));
+        }
+    }
+    notes
 }
 
 /// Whether `path` is folder metadata an operating system writes beside a user's files, rather

@@ -91,7 +91,7 @@ list is closed for this `schema`:
 
 A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
 an original that could not be read, an upload the server refused, a source that `import --move --push`
-kept because the server does not hold it yet, a file that `import --relocate` could not move, or an original that `import --stream` could not release.
+kept because the server does not hold it yet, a file that `import --relocate` could not move, one that a cut `import --relocate` left in the library, or an original that `import --stream` could not release.
 Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An import that stopped early is
 `partial` too. Its document says why under `stopped`, whose `kind` is `cancelled` after a Ctrl-C,

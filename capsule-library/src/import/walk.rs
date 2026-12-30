@@ -21,13 +21,16 @@ pub(crate) enum Met {
     /// Something that could not be looked at, so what it is is not known. A link that leads
     /// nowhere is one.
     Unknown(PathBuf, io::Error),
+    /// A folder that `enter` refused. Nothing in it was looked at.
+    PassedFolder(PathBuf),
+    /// What is neither a file nor a folder, such as a socket.
+    Other(PathBuf),
     /// A folder that could not be read to its end. The files that were found in it are told of.
     UnreadFolder(PathBuf, io::Error),
 }
 
 /// Go through `source`, a folder or a file, and tell `met` of what is there, each folder in the order
-/// of its names. A folder that `enter` refuses is passed over, as is what is neither a file nor a
-/// folder, such as a socket.
+/// of its names. A folder that `enter` refuses is told of and not entered.
 ///
 /// The source may itself be a link, and is followed. No link to a folder below it is. Returned is
 /// what to watch to tell later whether the source is still there.
@@ -56,9 +59,11 @@ pub(crate) fn walk(
             Kind::LinkedFolder => met(Met::LinkedFolder(path)),
             Kind::Other => {
                 tracing::debug!(path = %path.display(), "import scan: neither a file nor a folder");
+                met(Met::Other(path));
             }
             Kind::Folder if !enter(&path) => {
                 tracing::debug!(path = %path.display(), "import scan: a folder is passed over");
+                met(Met::PassedFolder(path));
             }
             Kind::Folder => {
                 met(Met::Folder(path.clone()));

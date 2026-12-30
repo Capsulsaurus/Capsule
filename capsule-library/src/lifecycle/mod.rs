@@ -127,7 +127,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, outlook, read_failed, scan_exif, watched_from_now,
+    ReadSource, Watched, outlook, read_failed, scan_exif, source_extension, watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
@@ -191,6 +191,20 @@ pub enum LifecycleError {
          library tries again: {}", .0.source.display(), .0.library.display(), .0.why
     )]
     NotPutBack(Box<StrandedOriginal>),
+    /// The import of a file failed, and whether the file is at its old place or in the library could
+    /// not be looked at. The next open looks again.
+    #[error(
+        "{} was not imported, and where it is now could not be looked at: it is there or at {}, and \
+         the next open of the library looks again: {why}", .source_path.display(), .library.display()
+    )]
+    OriginalNotSeen {
+        /// Where it was.
+        source_path: PathBuf,
+        /// Where it may be.
+        library: PathBuf,
+        /// What failed.
+        why: String,
+    },
     /// The import of a file failed and the file is where it was, but this was not all flushed or
     /// tidied up. The next open does the rest.
     #[error(

@@ -93,7 +93,7 @@ pub struct FileImportOutcome {
     pub not_taken: Vec<&'static str>,
     /// For a file that `--relocate` left where it is, why, in one word: `symbolic_link`,
     /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
-    /// `reserved_name` or `with_primary`.
+    /// `reserved_name`, `name_too_long`, `other_library`, `never_imported` or `with_primary`.
     pub left_because: Option<&'static str>,
     /// For a failed or skipped file or a second copy, why.
     pub error: Option<String>,
@@ -132,6 +132,18 @@ impl From<&ImportStop> for StoppedEarly {
             },
         }
     }
+}
+
+/// An original that an earlier `--relocate` moved into the library, and that is no photo of it because
+/// that run was cut. It could not be moved back when this run opened the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StrandedFile {
+    /// Where it was.
+    pub path: String,
+    /// Where it is, whole.
+    pub library: String,
+    /// Why it was not moved back, and what lets the next command do it.
+    pub error: String,
 }
 
 /// The outcome of a `capsule import` run.
@@ -182,6 +194,8 @@ pub struct ImportReport {
     pub stopped: Option<StoppedEarly>,
     /// Files a run that stopped did not come to. They are not in `outcomes`.
     pub not_reached: usize,
+    /// The originals of earlier imports that are in the library without being photos of it.
+    pub stranded: Vec<StrandedFile>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -222,6 +236,7 @@ impl ImportReport {
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
+            stranded: Vec::new(),
             outcomes,
         }
     }
@@ -230,6 +245,19 @@ impl ImportReport {
     #[must_use]
     pub fn relocating(mut self) -> Self {
         self.relocated = self.imported;
+        self
+    }
+
+    /// The same report, naming what the open of the library could not move back
+    /// ([`Workspace::stranded_originals`](capsule_library::lifecycle::Workspace::stranded_originals)).
+    #[must_use]
+    pub fn with_stranded(mut self, stranded: &[StrandedOriginal]) -> Self {
+        let line = |file: &StrandedOriginal| StrandedFile {
+            path: file.source.display().to_string(),
+            library: file.library.display().to_string(),
+            error: format!("{}. {}", file.why, way_back(file)),
+        };
+        self.stranded = stranded.iter().map(line).collect();
         self
     }
 
@@ -246,6 +274,7 @@ impl ImportReport {
                 self.left_in_place
             ));
         }
+        parts.extend(stranded_sentence(self.stranded.len()));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -309,6 +338,30 @@ pub(crate) fn not_put_back(stranded: &StrandedOriginal) -> String {
         stranded.library.display(),
         stranded.why
     )
+}
+
+/// What lets the next open of the library move an original back.
+pub(crate) fn way_back(stranded: &StrandedOriginal) -> String {
+    match stranded.source.parent() {
+        Some(folder) if !stranded.has_its_folder() => format!(
+            "Create the folder {} again, and the next command that opens the library moves the file \
+             back.",
+            folder.display()
+        ),
+        _ => "Free its old place and make sure that its folder can be written to, and the next \
+              command that opens the library moves the file back."
+            .to_owned(),
+    }
+}
+
+/// How many originals of earlier imports are neither photos of the library nor where they were.
+fn stranded_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} original(s) that an earlier --relocate moved into the library are not photos of \
+             it yet and could not be moved back."
+        )
+    })
 }
 
 /// What was set aside on purpose, as the sentences a person reads.
@@ -415,6 +468,7 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.left_in_place
         ));
     }
+    parts.extend(stranded_sentence(report.stranded.len()));
     match &report.stopped {
         None => {}
         Some(StoppedEarly::Cancelled) => {

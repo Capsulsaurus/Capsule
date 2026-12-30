@@ -736,7 +736,7 @@ fn imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset() {
 
     // A record this version cannot read may hold the answer, so the command says so.
     let record = library.join(format!(".library/imports/{unknown}.jsonl"));
-    std::fs::write(record, "{\"event\":\"run\",\"format\":2}\n").unwrap();
+    std::fs::write(record, "{\"event\":\"run\",\"format\":99}\n").unwrap();
     let out = spawn(
         &scratch,
         &[&["imports", "find", path(&copy)][..], &end].concat(),
@@ -3036,7 +3036,7 @@ fn cull_json_tells_of_a_damaged_import_record() {
     assert_eq!(remarks.len(), 1, "{done}");
     assert!(remarks[0].as_str().unwrap().starts_with("1 line(s)"));
 
-    std::fs::write(&record, "{\"event\":\"run\",\"format\":2}\n").unwrap();
+    std::fs::write(&record, "{\"event\":\"run\",\"format\":99}\n").unwrap();
     let end = ["--library", path(&library), "--passphrase-stdin", "--json"];
     let out = spawn(&scratch, &[&mark[..], &end].concat(), "off");
     assert_eq!(out.status.code(), Some(1));

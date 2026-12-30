@@ -29,7 +29,7 @@ use crate::import::archive::SourceStat;
 use crate::import::planner::ImportActionPlan;
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
-use crate::import::relocate::steps::{Step, reach};
+use crate::import::relocate::steps::{Fault, Step, fails, reach};
 use crate::utils::paths::{sync_dir, write_durable};
 
 /// The directory of the records, relative to the library root.
@@ -1077,15 +1077,18 @@ pub(crate) struct UnfinishedRelocation {
 /// Every file of a relocating run in the library at `root` whose import began and of which no line
 /// says how it ended, and the relocating runs that could not be read to their end.
 ///
+/// # Errors
+///
+/// The records could not be listed. What is unfinished is not known then, so no record may be settled.
+///
 /// The caller holds the library's lock, so no run is in progress.
-pub(crate) fn unfinished_relocations(root: &Path) -> (Vec<UnfinishedRelocation>, Vec<Uuid>) {
+pub(crate) fn unfinished_relocations(
+    root: &Path,
+) -> io::Result<(Vec<UnfinishedRelocation>, Vec<Uuid>)> {
     let records = ImportRecords::of(root);
     let (mut files, mut unread) = (Vec::new(), Vec::new());
-    let run_ids = records.run_ids().unwrap_or_else(|error| {
-        tracing::error!(%error, "import record: the runs could not be listed; no original is put back");
-        Vec::new()
-    });
-    for run_id in run_ids {
+    fails(Fault::Listing)?;
+    for run_id in records.run_ids()? {
         match unfinished_of(&record_path(root, run_id), run_id) {
             Ok(found) => files.extend(found),
             // As `settle` leaves it alone too.
@@ -1096,7 +1099,7 @@ pub(crate) fn unfinished_relocations(root: &Path) -> (Vec<UnfinishedRelocation>,
             }
         }
     }
-    (files, unread)
+    Ok((files, unread))
 }
 
 fn unfinished_of(path: &Path, run_id: Uuid) -> Result<Vec<UnfinishedRelocation>, RecordError> {

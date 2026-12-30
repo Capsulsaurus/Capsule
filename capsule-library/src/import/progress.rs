@@ -83,6 +83,7 @@ impl From<&ScanNote> for ImportOutcome {
             )),
             ScanNote::Excluded => Self::Excluded,
             ScanNote::LinkedFolder => Self::LinkNotFollowed,
+            ScanNote::NeverImported => Self::LeftInPlace(LeftInPlace::NeverImported),
             ScanNote::UnreadableFolder(reason) => Self::CorruptUnreadable(format!(
                 "the folder could not be read to its end, so files in it may be missing: {reason}"
             )),
