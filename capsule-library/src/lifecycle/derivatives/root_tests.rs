@@ -416,3 +416,33 @@ fn a_tier_that_a_newer_version_went_on_with_is_left_to_it() {
             .all(|bytes| bytes == b"torn")
     );
 }
+
+/// When another tier of the photo is made, the entries this version knows of a tier that a newer
+/// version went on with stay, although their picture is torn: nothing here can put another in place.
+#[test]
+fn making_one_tier_keeps_the_entries_of_another_that_is_newer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), 0);
+    run(&ws);
+    let path = record_of(&ws, &id);
+    let record = DerivativeRecord::read(path.parent().unwrap(), id).unwrap();
+    let mut manifests = record.manifests();
+    manifests.retain(|manifest| manifest.core.role == DerivativeRole::Thumbnail);
+    let known = DerivativeRecord::of(&manifests).encode().unwrap();
+    let schema = b"derivative-manifest/v1";
+    let at = known.windows(schema.len()).position(|b| b == schema);
+    let mut later = known.clone();
+    later[at.unwrap() + schema.len() - 1] = b'2';
+    let entries = [&known[1..], &later[1..]].concat();
+    assert_eq!(known[0], 0x81);
+    fs::write(&path, [&[0x82], &entries[..]].concat()).unwrap();
+    for picture in tree(ws.derivatives.path()).into_keys() {
+        fs::write(picture, b"torn").unwrap();
+    }
+
+    run(&ws);
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[0], 0x83, "a preview was added");
+    assert!(bytes[1..].starts_with(&entries));
+}
