@@ -140,7 +140,8 @@ fn import_bytes_lands_a_signed_asset_and_clears_its_staging_copy() {
 }
 
 /// The dates of the source file are in its signed sidecar as they were read. They date a photo that
-/// says nothing itself, which the sidecar says, and decide its month folder. An edit, a rebuild of the index and a reopen leave them as they are.
+/// says nothing itself, which the sidecar says, and decide its month folder. An edit, a rebuild of
+/// the index and a reopen leave them as they are.
 #[test]
 fn a_photo_without_a_time_of_its_own_is_dated_by_its_file() {
     use crate::library::{open_library, rebuild_index};

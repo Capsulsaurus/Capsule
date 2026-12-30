@@ -61,8 +61,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
-  would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source, and the import
-  reads it again, so on a slow share you may prefer to import at once.
+  would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source,
+  and the import reads it again, so on a slow share you may prefer to import at once.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. Every file
   left out is named, and so is a link to a folder, which an import does not follow.

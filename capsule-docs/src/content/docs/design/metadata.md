@@ -279,7 +279,8 @@ the zone recorded, because choosing one of the two moments would be a guess insi
 A11. `capture_source` says what `capture_timestamp` was taken from: the original's own metadata or that of the photo it is
 an edit of (`embedded`), an exporter's record (`exporter`), the date of the file (`filesystem`), or the clock at the import
 (`import_clock`). The last two say nothing of when the photo was taken. The asset info page shows the source
-([](/design/clients/#asset-info-page)), and such a time is never written as a user's correction. The key is absent where nobody recorded the source.
+([](/design/clients/#asset-info-page)), and such a time is never written as a user's correction. The key is absent where
+nobody recorded the source.
 
 :::
 
