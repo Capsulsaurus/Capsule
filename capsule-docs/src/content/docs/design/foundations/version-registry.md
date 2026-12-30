@@ -231,6 +231,10 @@ Nothing is released, so any format may change in place with no bump, reader or m
 `format-break` label, discards test data and re-records the golden fixtures in the same pull request. Overwriting a
 recorded fixture is legitimate only now.
 
+The formats of a client library are the exception. They are pinned earlier, before the first real photo goes into a
+local library, and from then on a change of one ships with its migration
+([](/design/versioning/#client-library-format)).
+
 ### The Freeze
 
 The freeze is the commit that tags the first release holding real data
@@ -245,8 +249,9 @@ F2 (planned #687). Golden fixtures become append-only.
 F3 (planned #687). Blob header, label, signature-context and generator changes are in before it, because none is
 additive.
 
-F4 (planned #687). The first library layout change after the freeze ships with a migrator. Until then a newer or older
-layout is refused.
+F4 (planned #687). The formats of a client library do not wait for the freeze: :rule[design/versioning#L1] says when
+they are pinned, and :rule[design/versioning#L2] what a change of one ships with. A newer or older layout is refused
+until there is a migrator.
 
 :::
 
@@ -271,8 +276,9 @@ A value passes through these stages, and no others:
 - Receipts: `capsule-library/src/library/receipts/tests.rs::a_receipt_of_an_unknown_version_is_no_evidence_and_is_kept`.
 - Peering: `capsule-sdk/src/peering/tests.rs::version_window_negotiates_the_highest_common_version`.
 - Cursor: `capsule-server/src/sync/cursor/tests.rs::a_cursor_of_the_wrong_shape_is_malformed_not_unauthentic`.
+- Library layout: `capsule-library/tests/golden_library.rs::a_library_of_another_version_is_refused_untouched`.
 
-No test covers the refusal of another library layout or the library config.
+No test covers the version of the library config, which nothing compares.
 
 ## Gaps
 
