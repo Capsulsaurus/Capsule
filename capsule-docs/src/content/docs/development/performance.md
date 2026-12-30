@@ -7,6 +7,7 @@ audit:
   digest: sha256:4c63139607058a286774c6724aa57d9f7176cd6726d1aa0806f3a54d9f843673
 governs:
   - xtask/src/bench_apps.rs
+  - xtask/src/rehearse_import.rs
   - capsule-library/src/import/progress.rs
   - capsule-library/src/lifecycle/search/tests/scale.rs
   - capsule-sdk/src/events.rs
@@ -141,6 +142,32 @@ has a display without a graphics card, so what a real screen adds is not measure
 memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
 alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
 
+### A rehearsed import
+
+The short rehearsal of `mise run rehearse-import`, once: 3,000 generated files of 19 MB, then 24 noisy JPEGs of 24
+megapixels and 2 videos of 512 MB. The release build on the same machine with 31 GB of memory, on btrfs, at a load that
+fell from about 60 to 10. An import that was killed eight times lost no file that it had said was done, and the run after
+it finished. The dates, albums, stacks, flags and stars were the same after the index was deleted and rebuilt, and each
+of the 83 exported files had the bytes of its source.
+
+| Step                                               | Time   | Peak memory |
+| -------------------------------------------------- | ------ | ----------- |
+| Import the 1,298 files that the killed runs left   | 23.5 s | 0.27 GiB    |
+| Import the same folder again, which adds nothing   | 2.1 s  | 0.27 GiB    |
+| Open the library, with its files in memory already | 1.9 s  | 0.27 GiB    |
+| Check the content of every original                | 3.0 s  | 0.27 GiB    |
+| Rebuild the index                                  | 4.4 s  | 0.06 GiB    |
+| Import the 24 large photos                         | 3.9 s  | 2.56 GiB    |
+| Import the 2 large videos                          | 5.4 s  | 0.27 GiB    |
+
+At those rates 10 TB in 300,000 files take 1.1 days. That is an estimate from generated files on the local disk, and not
+of an import from a network share or a spinning disk, which are untested. Two other runs under more load estimated 1.5
+and 1.7 days. In the busiest one, at a load near 60, the slowest open took 36 s.
+
+**The numbers for 300,000 files are not taken yet**, and those above do not stand for them: an open and its memory grow
+with the library. The rehearsal ended with one miss. None of the 625 files without a date of their own got that of the
+file system, which waits for [#1880](https://github.com/Capsulsaurus/Capsule/issues/1880).
+
 ## Validation
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
@@ -148,11 +175,22 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
+`mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
+of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points and starts it again after
+each, checks the content, flags and rates photos, deletes the index and rebuilds it, and exports the picks. It hashes the
+files itself, so that the library is not asked whether it is whole. Last it measures the rate on photos of 24 megapixels
+and large videos. It fails on a missed target of [#1907](https://github.com/Capsulsaurus/Capsule/issues/1907): 8 GiB of
+memory, 60 s to open, and 7 days for 10 TB. `-- --dir` puts it on another disk. `-- --mode` chooses an import that copies
+or one that moves the originals in place. The second is skipped, and named as skipped, while `capsule import` has no
+`--relocate` ([#2019](https://github.com/Capsulsaurus/Capsule/issues/2019)). `xtask/src/rehearse_import/check/tests.rs`
+tests that it finds a lost, changed or doubled file.
+
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing
 enforces :rule[M8] today.
 
 ## Gaps
 
+- An import of 300,000 files is not measured: [#2023](https://github.com/Capsulsaurus/Capsule/issues/2023).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:
