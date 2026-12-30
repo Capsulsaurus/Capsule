@@ -172,8 +172,8 @@ drive that is pulled out. The sandbox has faults for power and disks
 | Import the 2 large videos, by copying in both      | 5.89 s  | 5.76 s   | 0.27 GiB                |
 
 The killed runs left 1,332 files to copy and 699 to move, so the first row does not compare the modes. Before the
-library's version 3 and at a lower load, 1,321 files were copied in 17.13 s and 1,216 moved in 16.22 s. Whether only the
-load made the difference is not known.
+library's version 3 and at a lower load, 1,321 files were copied in 17.13 s and 1,216 moved in 16.22 s. A later run at a load of about 8
+moved 699 files in 10.63 s and rebuilt the index in 4.50 s, so the slow times above are mostly those of a busy machine.
 
 At those rates 10 TB in 300,000 files take 1.7 days in the run that copied and 1.2 days in the one that relocated, at
 0.31 s and 0.17 s a photo and 174 and 178 MiB/s for videos. Earlier runs took 1.2 to 1.6 days. **All are estimates** from generated files on this machine's local disk while other
@@ -210,7 +210,8 @@ between the rename of the original and that of its chain, and fails if no kill f
 must be whole in one of its two places after each kill, and at the end be the same file on the disk and not a copy. Files that must
 stay, such as `.DS_Store` and another Capsule library, have to stay whole, and the report of the moving import has to
 name each. Files called `readings.cbor`, `README` or with other names that are odd for a photo have to arrive, with that
-name in their record. `xtask/src/rehearse_import/check/tests.rs` tests that it finds a lost, changed or doubled
+name in their record. An exported file has to have its exact imported name, or be one the report says is
+renamed for a reason that holds, and a sidecar has to be beside its photo. `xtask/src/rehearse_import/check/tests.rs` tests that it finds a lost, changed or doubled
 file, and `xtask/src/rehearse_import/strays/tests.rs` that it finds one the report does not name.
 
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing

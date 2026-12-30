@@ -872,15 +872,21 @@ impl Rehearsal {
         expect(&document, "files", picked.len()).context("the export")?;
 
         let wanted: BTreeMap<String, usize> = picked.iter().map(|hash| (hash.clone(), 1)).collect();
+        let mut exported = check::hashes(&out)?;
+        // What the export says about itself is not a photo.
+        exported.retain(|path, _| !EXPORT_OWN.contains(&path.as_str()));
         let mut found = BTreeMap::new();
-        for (path, hash) in check::hashes(&out)? {
-            // What the export says about itself is not a photo.
-            if !EXPORT_OWN.contains(&path.rsplit('/').next().unwrap_or(&path)) {
-                *found.entry(hash).or_insert(0) += 1;
-            }
+        for hash in exported.values() {
+            *found.entry(hash.clone()).or_insert(0) += 1;
         }
         check::same("the exported files", &wanted, &found)?;
-        println!("exported {} files, each byte as in the source", found.len());
+        let renamed = listed::exported(&case.files, &exported, &document)?;
+        println!(
+            "exported {} files, each byte as in the source: {} under their exact names, and \
+             {renamed} under another that the report gives a reason for",
+            exported.len(),
+            exported.len() - renamed
+        );
         Ok(())
     }
 
