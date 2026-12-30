@@ -153,7 +153,7 @@ impl<'a> DryRun<'a> {
 }
 
 /// A line for each original that has another name than it came with.
-fn tell_renamed(out: &mut String, renamed: &[Renamed]) {
+pub(crate) fn tell_renamed(out: &mut String, renamed: &[Renamed]) {
     for file in renamed {
         let (imported, path, reason) = (&file.imported, &file.path, file.reason);
         let _ = writeln!(out, "Renamed: {imported:?} is {path:?}: {reason}.");

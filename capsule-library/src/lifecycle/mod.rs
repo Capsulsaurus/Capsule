@@ -793,6 +793,9 @@ pub struct SignedImportOptions {
     /// The culling flag the asset starts with, in the signed sidecar of its create.
     /// [`CullFlag::Neutral`] leaves the register wire-absent.
     pub cull: CullFlag,
+    /// Whether the asset is hidden from its create on, so that there is no moment in which it is
+    /// shown. `false` leaves the register wire-absent.
+    pub hidden: bool,
     /// The name to make the album of the import under, where the library has no album of that id
     /// yet. It is made once the file has been read whole, so a file that cannot be read makes none.
     /// `None` refuses an album the library does not have.
@@ -1329,4 +1332,10 @@ const FAST_PARAMS: Argon2Params = Argon2Params {
 #[cfg(test)]
 pub(crate) fn fast_workspace(dir: &Path) -> Workspace {
     Workspace::create_with_params(dir, b"passphrase", FAST_PARAMS).unwrap()
+}
+
+/// The library at `dir`, which [`fast_workspace`] made.
+#[cfg(test)]
+pub(crate) fn reopen_fast(dir: &Path) -> Workspace {
+    Workspace::open(dir, b"passphrase", FAST_PARAMS).unwrap()
 }

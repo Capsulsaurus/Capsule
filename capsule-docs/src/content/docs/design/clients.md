@@ -29,7 +29,7 @@ End-to-end encryption moves the work that matters onto the client. The server ca
 - **In v1 every byte of remote origin is decoded in the client's own process.** A flaw in an image decoder is a flaw in the program that holds the keys ([](#sandboxed-decoder)).
 - **The web client is code the server serves.** Its guarantees hold only while that server is honest ([](#web-client)).
 - **Local originals and the index are plaintext**, guarded by the operating system alone ([](/design/filesystem/client/), [](/design/platform-integrations/#the-plaintext-boundary)).
-- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The Linux app creates, opens and unlocks a library, imports folders into it, links it to a new account on a server, and shows and culls its photos. The command line is the client these rules are tested on.
+- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The Linux app creates, opens and unlocks a library, imports folders into it, links it to a new account on a server, shows and culls its photos, and sends them to an edit folder and collects the results ([](/design/export/#edit-folder)). The command line is the client these rules are tested on.
 
 ## Threat
 

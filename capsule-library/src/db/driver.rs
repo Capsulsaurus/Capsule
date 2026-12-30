@@ -404,10 +404,14 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// Write a member of a stack. One that left the stack by its register still has its row, which
+    /// is written over when it comes back.
     pub fn insert_stack_member(&self, row: &StackMemberRow) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO stack_members (id, stack_id, asset_id, sequence_order, member_role, created_at)
-             VALUES (?1,?2,?3,?4,?5,?6)",
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(stack_id, asset_id) DO UPDATE SET
+               sequence_order = excluded.sequence_order, member_role = excluded.member_role",
             params![row.id, row.stack_id, row.asset_id, row.sequence_order, row.member_role, row.created_at],
         )?;
         Ok(())
