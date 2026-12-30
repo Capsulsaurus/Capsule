@@ -184,10 +184,11 @@ fn a_profile_that_is_srgb_or_not_understood_leaves_the_numbers() {
 #[test]
 fn a_damaged_profile_never_panics() {
     let of = |profile: &[u8]| {
-        ToSrgb::of(&ImageMetadata {
+        let metadata = ImageMetadata {
             icc_profile: Some(profile.to_vec()),
             ..ImageMetadata::default()
-        })
+        };
+        ToSrgb::of(&metadata, ColorDescription::SRGB)
     };
     let whole = display_p3();
     assert!(of(&whole).is_some());
@@ -212,6 +213,45 @@ fn a_damaged_profile_never_panics() {
     }
 }
 
+/// A PNG of `COLOURS` without a profile, whose `cICP` chunk names `primaries` and `transfer`.
+fn png_with_cicp(primaries: u8, transfer: u8) -> Vec<u8> {
+    let size = Dimensions::new(12, 1).unwrap();
+    let mut made = Vec::new();
+    PngEncoder::new()
+        .encode_image(
+            ImageRef::<Rgb8>::new(COLOURS.as_flattened(), size).unwrap(),
+            &mut made,
+        )
+        .unwrap();
+    let chunk = [b'c', b'I', b'C', b'P', primaries, transfer, 0, 1];
+    let mut crc = u32::MAX;
+    for byte in chunk {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    // Right after the header chunk, which ends at 33.
+    let mut whole = 4_u32.to_be_bytes().to_vec();
+    whole.extend(chunk);
+    whole.extend((!crc).to_be_bytes());
+    made.splice(33..33, whole);
+    made
+}
+
+/// A file can name its space by code points in place of a profile.
+#[test]
+fn a_file_that_names_display_p3_by_code_points_is_converted() {
+    let shown = |primaries, transfer| {
+        let photo = decode(&png_with_cicp(primaries, transfer), "png");
+        colours(&photo.srgb_within(u32::MAX))
+    };
+    assert_close(&shown(12, 13), &FROM_DISPLAY_P3, 1);
+    // sRGB, and Display P3 with the curve of HDR.
+    assert_eq!(shown(1, 13), COLOURS);
+    assert_eq!(shown(12, 16), COLOURS);
+}
+
 /// Cameras mark Adobe RGB by two EXIF tags and often write no profile.
 #[test]
 fn a_camera_file_marked_as_adobe_rgb_is_converted_without_a_profile() {
@@ -224,7 +264,8 @@ fn a_camera_file_marked_as_adobe_rgb_is_converted_without_a_profile() {
         put("0x0001", MetadataValue::Text(index.to_owned()));
         metadata
     };
-    let to_srgb = ToSrgb::of(&marked(0xFFFF, "R03")).expect("it is Adobe RGB");
+    let to_srgb =
+        ToSrgb::of(&marked(0xFFFF, "R03"), ColorDescription::SRGB).expect("it is Adobe RGB");
     let mut image = RgbaImage {
         width: 12,
         height: 1,
@@ -236,12 +277,12 @@ fn a_camera_file_marked_as_adobe_rgb_is_converted_without_a_profile() {
     to_srgb.apply(&mut image);
     assert_close(&colours(&image), &FROM_ADOBE_RGB, 1);
     for (space, index) in [(1, "R98"), (1, "R03"), (0xFFFF, "R98")] {
-        assert!(ToSrgb::of(&marked(space, index)).is_none());
+        assert!(ToSrgb::of(&marked(space, index), ColorDescription::SRGB).is_none());
     }
     // A profile in the file says more than the mark.
     let mut both = marked(0xFFFF, "R03");
     both.icc_profile = Some(rgb_icc(DISPLAY_P3, &srgb_curve()));
-    assert_ne!(ToSrgb::of(&both), Some(to_srgb));
+    assert_ne!(ToSrgb::of(&both, ColorDescription::SRGB), Some(to_srgb));
 }
 
 /// What the conversion adds to a photo of 24 megapixels (`--release --run-ignored only --nocapture`).

@@ -324,3 +324,54 @@ fn a_numbered_file_goes_with_the_photo_before_the_number() {
         [unattached("a.2.xmp"), unattached("a.arw.x2.xmp")]
     );
 }
+
+/// One still stands for a RAW, and the same one whatever order the files come in.
+#[test]
+fn one_still_stands_for_a_raw_in_every_order() {
+    let mut files = paths(&["/p/IMG.heic", "/p/IMG.arw", "/p/IMG.jpg", "/p/IMG.png"]);
+    let expected = [
+        ("/p/IMG.jpg", MemberRole::Primary),
+        ("/p/IMG.heic", MemberRole::Alternate),
+        ("/p/IMG.png", MemberRole::Alternate),
+        ("/p/IMG.arw", MemberRole::Raw),
+    ]
+    .map(|(path, role)| (PathBuf::from(path), role));
+    for _ in 0..files.len() {
+        files.rotate_left(1);
+        for swapped in 1..files.len() {
+            let mut files = files.clone();
+            files.swap(0, swapped);
+            let candidates = group_by_stem(&files);
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].members, expected, "{files:?}");
+            assert_eq!(candidates[0].primary_path(), &expected[0].0);
+        }
+    }
+}
+
+/// Of two names that differ in case only, the path decides.
+#[test]
+fn equal_formats_are_told_apart_by_their_path() {
+    for files in [
+        ["/p/a.jpg", "/p/a.JPG", "/p/a.arw"],
+        ["/p/a.JPG", "/p/a.arw", "/p/a.jpg"],
+    ] {
+        let candidates = group_by_stem(&paths(&files));
+        assert_eq!(candidates[0].primary_path(), Path::new("/p/a.JPG"));
+        let roles = candidates[0].members.iter().map(|(_, role)| *role);
+        let primaries = roles.filter(|role| *role == MemberRole::Primary);
+        assert_eq!(primaries.count(), 1);
+    }
+}
+
+/// What this build can show comes before what it cannot.
+#[cfg(feature = "media")]
+#[test]
+fn a_still_that_is_decoded_stands_before_one_that_is_not() {
+    use crate::media::StillFormat;
+
+    let decoded = PRIMARY_EXTS
+        .iter()
+        .map(|ext| StillFormat::from_extension(ext).is_some_and(StillFormat::is_decodable));
+    assert!(decoded.is_sorted_by_key(|decoded| !decoded));
+}

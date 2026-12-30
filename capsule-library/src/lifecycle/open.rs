@@ -29,6 +29,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::held_assets::HeldAssets;
+use super::import::asset_row_from_state;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::organize::trash::purges_begun;
 use super::original_names::OriginalNames;
@@ -856,6 +857,7 @@ impl Workspace {
             stages: None,
             kept_though_failed: None,
             rows_missing: AtomicBool::new(false),
+            rows_refused: Mutex::default(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1127,6 +1129,7 @@ impl Workspace {
             stages: None,
             kept_though_failed: None,
             rows_missing: AtomicBool::new(false),
+            rows_refused: Mutex::default(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1142,6 +1145,7 @@ impl Workspace {
         ws.restore_superseded();
         ws.forget_chainless(&mut unfinished);
         ws.reconcile_index();
+        ws.reconcile_edits();
         ws.reconcile_locations();
         ws.reconcile_search();
         // Which runs have to stay open is not known where the records could not be listed.
@@ -1502,13 +1506,15 @@ impl Workspace {
     /// the ids already restored in memory; no file is re-read unless its id is missing. A
     /// failure is a `warn`, never a failed open — the bundles are intact and the next open
     /// retries.
+    ///
+    /// Returns the assets that had no row. Their search words and place are not written here.
     #[tracing::instrument(skip_all, fields(root = %self.root.display(), restored = self.assets.len()))]
-    pub(super) fn reconcile_index(&self) {
+    pub(super) fn reconcile_index(&self) -> Vec<Uuid> {
         let indexed = match self.library.db.asset_ids() {
             Ok(ids) => ids,
             Err(e) => {
                 tracing::warn!(error = %e, "reconcile: could not list indexed assets; skipping");
-                return;
+                return Vec::new();
             }
         };
         let missing: Vec<&AssetState> = self
@@ -1522,8 +1528,9 @@ impl Workspace {
                 "reconcile: every restored asset has an index row"
             );
             self.reconcile_originals(&indexed);
-            return;
+            return Vec::new();
         }
+        let had_none = missing.iter().map(|asset| asset.asset_id).collect();
         for asset in &missing {
             tracing::debug!(
                 asset_id = %asset.asset_id,
@@ -1540,7 +1547,7 @@ impl Workspace {
                     error = %e,
                     "reconcile: re-indexing unindexed bundles failed; the next open retries"
                 );
-                return;
+                return had_none;
             }
         };
         tracing::info!(
@@ -1551,14 +1558,107 @@ impl Workspace {
         let mut indexed = indexed;
         indexed.extend(reindexed.iter().map(Uuid::to_string));
         self.reconcile_originals(&indexed);
+        had_none
     }
 
-    /// Note that the index has no row for some of the assets held here.
+    /// Bring the rows of edited assets in line with their signed files. An edit writes the files first,
+    /// so a crash before its row, or an index that refuses it, leaves the row as it was before.
+    ///
+    /// Cheap for a large library: one pass over the rows, and only an asset that has more than its
+    /// first record can have an old one. A failure is a `warn`, never a failed open: the next open
+    /// tries again. Returns whether the rows are in line now.
+    #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
+    pub(super) fn reconcile_edits(&self) -> bool {
+        let db = &self.library.db;
+        // This version does not understand all that a newer one wrote, so it leaves the rows of that.
+        let edited = |id: &Uuid| {
+            let asset = self.assets.get(id).filter(|_| !self.newer.contains(id));
+            asset.filter(|asset| asset.chain.records().len() > 1)
+        };
+        let mut old = Vec::new();
+        let repaired = db
+            .read_edit_columns(
+                |id| edited(id).is_some(),
+                |id, stored| {
+                    let Some(asset) = edited(&id) else { return };
+                    let row = asset_row_from_state(asset);
+                    let now = stored.brought_up_to(row, &asset.sidecar);
+                    if now != stored {
+                        old.push((id, now));
+                    }
+                },
+            )
+            .and_then(|()| {
+                if old.is_empty() {
+                    return Ok(());
+                }
+                db.with_transaction(|| {
+                    old.iter()
+                        .try_for_each(|(id, now)| db.write_edit_columns(id, now))
+                })
+            });
+        if let Err(error) = repaired {
+            tracing::warn!(%error, rows = old.len(), "reconcile: the rows of edited assets could not be put right; the next open tries again");
+            return false;
+        }
+        for (asset_id, _) in &old {
+            tracing::debug!(%asset_id, "reconcile: the row was older than the signed files");
+        }
+        if !old.is_empty() {
+            tracing::info!(
+                rows = old.len(),
+                "reconcile: rows older than the signed files written again"
+            );
+        }
+        true
+    }
+
+    /// Note that the index has no row, or an old one, for some of the assets held here.
     pub(crate) fn note_missing_rows(&self) {
         self.rows_missing.store(true, Ordering::Relaxed);
     }
 
-    /// Whether the index may have no row for some of the assets held here.
+    /// Note that the index refused the rows of an edit of `assets`.
+    pub(super) fn note_refused_rows(&self, assets: &[Uuid]) {
+        self.refused_rows().extend(assets);
+        self.note_missing_rows();
+    }
+
+    /// Note that the index took all rows of `assets`.
+    pub(super) fn forget_refused_rows(&self, assets: &[Uuid]) {
+        self.refused_rows().retain(|id| !assets.contains(id));
+    }
+
+    fn refused_rows(&self) -> std::sync::MutexGuard<'_, BTreeSet<Uuid>> {
+        let refused = self.rows_refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Write all rows of the assets that the index refused them for, tags, place and search included.
+    /// Each asset is written alone, so one that is refused again holds back no other. Returns whether
+    /// none is left.
+    fn write_refused_rows(&self) -> bool {
+        let mut refused = self.refused_rows();
+        refused.retain(|asset_id| {
+            let Some(asset) = self.assets.get(asset_id) else {
+                return false;
+            };
+            let db = &self.library.db;
+            match db.with_transaction(|| self.write_asset_row(asset)) {
+                Ok(()) => {
+                    tracing::debug!(%asset_id, "index: wrote the rows that it had refused");
+                    false
+                }
+                Err(error) => {
+                    tracing::warn!(%asset_id, %error, "index: the rows of an edit are refused again");
+                    true
+                }
+            }
+        });
+        refused.is_empty()
+    }
+
+    /// Whether the index may have no row, or an old one, for some of the assets held here.
     pub(crate) fn lacks_rows(&self) -> bool {
         self.rows_missing.load(Ordering::Relaxed)
     }
@@ -1573,7 +1673,9 @@ impl Workspace {
         if !self.lacks_rows() {
             return HashMap::new();
         }
-        self.reconcile_index();
+        let had_none = self.reconcile_index();
+        self.refused_rows().extend(had_none);
+        let is_in_line = self.write_refused_rows() & self.reconcile_edits();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
             tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");
             std::collections::HashSet::new()
@@ -1590,7 +1692,7 @@ impl Workspace {
             })
             .collect();
         self.rows_missing
-            .store(!without.is_empty(), Ordering::Relaxed);
+            .store(!without.is_empty() || !is_in_line, Ordering::Relaxed);
         tracing::info!(
             without = without.len(),
             "index: wrote the rows that were missing"

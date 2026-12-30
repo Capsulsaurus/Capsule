@@ -11,7 +11,10 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
+use capsule_library::import::{
+    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace, NotJoined,
+    way_past,
+};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -60,6 +63,8 @@ pub enum DerivativeReport {
     DecodeFailed,
     /// Nothing to derive: a document, a sidecar or an unknown kind of file.
     NotApplicable,
+    /// They were made, and at least one could not be written; `pictures_not_written` says why.
+    NotWritten,
 }
 
 impl From<DerivativeStatus> for DerivativeReport {
@@ -84,9 +89,11 @@ pub struct FileImportOutcome {
     pub asset_id: Option<String>,
     /// For an imported file, whether its derivatives exist yet.
     pub derivatives: Option<DerivativeReport>,
-    /// For an imported file, whether it has a thumbnail and waits for `capsule library previews`
-    /// to make its preview.
+    /// For an imported file, whether it waits for `capsule library previews` to make its preview.
     pub preview_to_make: bool,
+    /// For an imported file whose thumbnail or preview could not be written, why.
+    /// `capsule library previews` makes them.
+    pub pictures_not_written: Option<String>,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
     /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
@@ -124,8 +131,10 @@ pub enum StoppedEarly {
     NoSpace {
         /// The size of that file and those beside it.
         needed: u64,
-        /// What was free.
+        /// What was free, as the volume tells it.
         available: u64,
+        /// The volume refuses new files although it shows room for them.
+        no_more_files: bool,
     },
     /// The library could no longer be read or written: its disk was pulled or has failed.
     LibraryGone {
@@ -140,6 +149,7 @@ impl From<&ImportStop> for StoppedEarly {
             ImportStop::NoSpace(space) => Self::NoSpace {
                 needed: space.needed,
                 available: space.available,
+                no_more_files: space.no_more_files,
             },
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::LibraryGone(gone) => Self::LibraryGone {
@@ -163,6 +173,54 @@ pub struct StrandedFile {
     pub library: String,
     /// Why it was not moved back, and what lets the next command do it.
     pub error: String,
+}
+
+/// A file that is in the library but could not be put with the photo beside it. It is shown by itself,
+/// and the same command tries again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotJoinedFile {
+    /// The source file.
+    pub path: String,
+    /// The asset that holds it.
+    pub asset_id: String,
+    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like.
+    pub kind: &'static str,
+    /// Why.
+    pub error: String,
+}
+
+impl From<&NotJoined> for NotJoinedFile {
+    fn from(file: &NotJoined) -> Self {
+        Self {
+            path: file.path.display().to_string(),
+            asset_id: file.asset_id.to_string(),
+            kind: match file.kind {
+                JoinKind::Photo => "photo",
+                JoinKind::Stack => "stack",
+            },
+            error: file.reason.clone(),
+        }
+    }
+}
+
+impl NotJoinedFile {
+    /// What a person is told of it.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "{}: it is in the library as {}, but not with the photo beside it: {}",
+            self.path, self.asset_id, self.error
+        )
+    }
+}
+
+/// How many files are not with the photo beside them, and what to do.
+pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} file(s) are in the library but could not be put with the photo beside them, so \
+             they are shown by themselves; run the same command again to try again."
+        )
+    })
 }
 
 /// The outcome of a `capsule import` run.
@@ -196,8 +254,10 @@ pub struct ImportReport {
     pub links_not_followed: usize,
     /// Imported files whose derivatives are deferred until a build has their codec.
     pub derivatives_deferred: usize,
-    /// Imported files with a thumbnail whose preview `capsule library previews` makes.
+    /// Imported files whose preview `capsule library previews` makes.
     pub previews_to_make: usize,
+    /// Imported files whose thumbnail or preview could not be written.
+    pub pictures_not_written: usize,
     /// Imported files in a decodable format whose bytes did not decode.
     pub derivatives_decode_failed: usize,
     /// `(tier, format)` variants across the run this build cannot encode.
@@ -224,6 +284,8 @@ pub struct ImportReport {
     pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
+    /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
+    pub not_joined: Vec<NotJoinedFile>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -257,6 +319,7 @@ impl ImportReport {
             links_not_followed: summary.link_not_followed_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
             previews_to_make: summary.previews_to_make(),
+            pictures_not_written: summary.pictures_not_written(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
@@ -275,6 +338,7 @@ impl ImportReport {
             not_reached: summary.not_reached,
             nothing_read: summary.nothing_read,
             stranded: Vec::new(),
+            not_joined: summary.not_joined.iter().map(Into::into).collect(),
             outcomes,
         }
     }
@@ -316,6 +380,7 @@ impl ImportReport {
             ));
         }
         parts.extend(stranded_sentence(self.stranded.len()));
+        parts.extend(not_joined_sentence(self.not_joined.len()));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -334,14 +399,28 @@ impl ImportReport {
                 "The library {path} can no longer be read or written, so the import stopped with \
                  {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
-            Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
+            Some(StoppedEarly::NoSpace {
+                needed,
+                available,
+                no_more_files,
+            }) => parts.push(
+                NotEnoughSpace {
+                    needed: *needed,
+                    available: *available,
+                    no_more_files: *no_more_files,
+                }
+                .refusal()
+                .map_or_else(|| format!(
                 "The import needs {} and the library's volume has {} free, so it stopped with \
                  {to_go} file(s) to go. Free at least {} more and run the same command again to go \
                  on.",
                 human_bytes(*needed),
                 human_bytes(*available),
                 human_bytes(needed.saturating_sub(*available))
-            )),
+            ), |refusal| format!(
+                "The import stopped with {to_go} file(s) to go, because {refusal}. Then run the same \
+                 command again to go on."
+            ))),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -436,6 +515,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         asset_id: None,
         derivatives: None,
         preview_to_make: false,
+        pictures_not_written: None,
         deferred_formats: 0,
         not_taken: Vec::new(),
         attributes_not_taken: Vec::new(),
@@ -449,13 +529,19 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             derivatives,
             deferred_formats,
             preview_to_make,
+            pictures_not_written,
             left_out,
             capture_source,
             attributes,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
-            line.derivatives = Some((*derivatives).into());
+            line.derivatives = Some(if pictures_not_written.is_some() {
+                DerivativeReport::NotWritten
+            } else {
+                (*derivatives).into()
+            });
+            line.pictures_not_written.clone_from(pictures_not_written);
             line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
             line.capture_source = *capture_source;
@@ -528,6 +614,7 @@ pub fn summary_line(report: &ImportReport) -> String {
         ));
     }
     parts.extend(stranded_sentence(report.stranded.len()));
+    parts.extend(not_joined_sentence(report.not_joined.len()));
     match &report.stopped {
         None => {}
         Some(StoppedEarly::Cancelled) => {
@@ -542,6 +629,13 @@ pub fn summary_line(report: &ImportReport) -> String {
         )),
         Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
             "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::NoSpace {
+            no_more_files: true,
+            ..
+        }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because the library's volume takes no more files.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(
@@ -562,10 +656,20 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.derivatives_deferred
         ));
     }
-    if report.previews_to_make > 0 {
+    // Those that could not be written may lack the thumbnail too, and have a sentence of their own.
+    let left = report.outcomes.iter();
+    let left = left.filter(|file| file.preview_to_make && file.pictures_not_written.is_none());
+    let left = left.count();
+    if left > 0 {
         parts.push(format!(
-            "{} with a thumbnail and no preview yet; 'capsule library previews' makes them.",
-            report.previews_to_make
+            "{left} with a thumbnail and no preview yet; 'capsule library previews' makes them."
+        ));
+    }
+    if report.pictures_not_written > 0 {
+        parts.push(format!(
+            "{} imported whole, but their thumbnails or previews could not be written; 'capsule \
+             library previews' makes them, and '--json' says why.",
+            report.pictures_not_written
         ));
     }
     if report.derivatives_decode_failed > 0 {

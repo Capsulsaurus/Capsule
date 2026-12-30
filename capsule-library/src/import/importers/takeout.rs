@@ -50,7 +50,7 @@ use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
-use crate::import::json_text::as_utf8;
+use crate::import::json_text::{as_utf8, from_object};
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
 use crate::import::steady::{is_unread, waits_on};
@@ -169,6 +169,44 @@ struct GeoData {
 struct AlbumMetadata {
     #[serde(default)]
     title: Option<String>,
+}
+
+/// All that an older export writes of an album. No other program is known to write the three together, so
+/// the file is told by them under any name: the exporter translates `metadata.json` (`Metadaten.json`).
+#[derive(Debug, Deserialize)]
+struct WholeManifest {
+    title: String,
+    #[serde(rename = "access")]
+    _access: String,
+    date: ManifestDate,
+}
+
+/// When an album was made.
+#[derive(Debug, Deserialize)]
+pub(super) struct ManifestDate {
+    timestamp: String,
+}
+
+impl ManifestDate {
+    /// Whether it is written as the exporter does, in seconds.
+    pub(super) fn is_exporters(&self) -> bool {
+        !self.timestamp.is_empty() && self.timestamp.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+/// The title of the album whose manifest holds `bytes`, whatever its name is. `None` for one that a newer
+/// export wrote with a title alone, which only its name tells.
+pub(super) fn title_of_whole_manifest(bytes: &[u8]) -> Option<String> {
+    let manifest: WholeManifest = from_object(bytes).ok()?;
+    manifest.date.is_exporters().then_some(manifest.title)
+}
+
+/// Whether the file at `path` can be an album's manifest under a translated name. The record of a photo has
+/// the photo's whole name in its own, with a dot.
+pub(super) fn can_be_translated_manifest(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    name.strip_suffix(".json")
+        .is_some_and(|stem| !stem.contains('.'))
 }
 
 impl TakeoutSidecar {
@@ -334,17 +372,31 @@ pub(super) fn record_stem(path: &Path) -> Option<String> {
     Some(split_trailing_dup(without_ending(&start)).0)
 }
 
-/// What [`record_stem`] can be of a record of the photo at `path`: its own name, that of the photo it is an
-/// edit of, and the start of a long one, which a record's name can be cut to.
+/// What [`record_stem`] can be of a record of the photo at `path`: one of its [`whole_stems`], or the start of
+/// one that [`can_be_cut_to`].
 pub(super) fn stems(path: &Path) -> BTreeSet<String> {
+    let mut stems = whole_stems(path);
+    let starts: Vec<String> = stems
+        .iter()
+        .flat_map(|stem| stem.char_indices().map(|(at, _)| &stem[..at]))
+        .filter(|start| can_be_cut_to(start))
+        .map(str::to_owned)
+        .collect();
+    stems.extend(starts);
+    stems
+}
+
+/// The name of the photo at `path` as [`record_stem`] gives it, and that of the photo it is an edit of.
+pub(super) fn whole_stems(path: &Path) -> BTreeSet<String> {
     let name = file_name_lower(path);
     let (stem, _) = split_trailing_dup(without_ending(&name));
-    let mut stems = BTreeSet::from([stem.clone()]);
-    stems.extend(strip_edited_marker(&stem));
-    let cut = stem.char_indices().map(|(at, _)| at);
-    let cut = cut.filter(|at| *at >= TRUNCATION_MIN_PREFIX);
-    stems.extend(cut.map(|at| stem[..at].to_owned()));
-    stems
+    let of_original = strip_edited_marker(&stem);
+    of_original.into_iter().chain([stem]).collect()
+}
+
+/// Whether the name of a record can be cut short to `start`. A shorter one could be of too many photos.
+pub(super) const fn can_be_cut_to(start: &str) -> bool {
+    start.len() >= TRUNCATION_MIN_PREFIX
 }
 
 /// Whether the file at `path` is one that Takeout writes for itself, beside photos and records.
@@ -820,9 +872,9 @@ impl ExportWalk {
             self.noted.push((path, note));
             return Ok(());
         }
-        let manifest = read.map_err(|e| e.to_string()).and_then(|b| {
-            serde_json::from_slice::<AlbumMetadata>(&as_utf8(b)).map_err(|e| e.to_string())
-        });
+        let manifest = read
+            .map_err(|e| e.to_string())
+            .and_then(|b| from_object::<AlbumMetadata>(&as_utf8(b)).map_err(|e| e.to_string()));
         let title = manifest
             .unwrap_or_else(|reason| {
                 // The album gets the name of its folder, which can be cut short.
@@ -837,15 +889,19 @@ impl ExportWalk {
                     .and_then(Path::file_name)
                     .map_or_default(|n| n.to_string_lossy().into_owned())
             });
+        self.add_album(path, folder, title);
+        Ok(())
+    }
+
+    fn add_album(&mut self, path: PathBuf, folder: usize, title: String) {
         if title.to_lowercase().starts_with("photos from ") {
-            return Ok(());
+            return;
         }
         self.albums.push(AlbumManifest {
             path,
             folder,
             title,
         });
-        Ok(())
     }
 
     fn absorb_sidecar(
@@ -863,9 +919,19 @@ impl ExportWalk {
         let read = archive::read_bounded(&path, MAX_JSON_BYTES);
         let read = unless_gone(&self.roots, &path, read)?;
         let is_unread = read.as_ref().is_err_and(is_unread);
-        let (sidecar, unreadable) = match read.map_err(|e| e.to_string()).and_then(|b| {
-            serde_json::from_slice::<TakeoutSidecar>(&as_utf8(b)).map_err(|e| e.to_string())
-        }) {
+        let read = read.map(as_utf8);
+        if can_be_translated_manifest(&path)
+            && let Ok(bytes) = &read
+            && let Some(title) = title_of_whole_manifest(bytes)
+        {
+            tracing::debug!(path = %path.display(), title, "takeout import: an album's manifest under a translated name");
+            self.add_album(path, folder, title);
+            return Ok(());
+        }
+        let (sidecar, unreadable) = match read
+            .map_err(|e| e.to_string())
+            .and_then(|b| from_object::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
+        {
             Ok(sidecar) => (sidecar, None),
             Err(reason) => (TakeoutSidecar::default(), Some(reason)),
         };

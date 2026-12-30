@@ -357,6 +357,7 @@ fn what_failed_is_counted_apart_from_what_was_imported() {
         derivatives: capsule_library::lifecycle::DerivativeStatus::DeferredNoCodec,
         deferred_formats: 0,
         preview_to_make: false,
+        pictures_not_written: None,
         left_out: Vec::new(),
         capture_source: None,
         attributes: Vec::new(),

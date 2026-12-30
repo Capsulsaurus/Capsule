@@ -960,6 +960,7 @@ fn why_an_import_ended_is_told_by_kind() {
     let space = NotEnoughSpace {
         needed: 2,
         available: 1,
+        no_more_files: false,
     };
     for (cause, failure) in [
         (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),

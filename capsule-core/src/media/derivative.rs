@@ -122,6 +122,9 @@ pub const STILL_GENERATOR_VERSION: u16 = 4;
 /// The last version that made JXL and AVIF. No later one signed either.
 const LAST_VERSION_OF_JXL_AND_AVIF: u16 = 3;
 
+/// The first version that made a JPEG.
+const FIRST_VERSION_OF_JPEG: u16 = 4;
+
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
 /// quality and the encoder's effort. `None` for a format that is not made.
 ///
@@ -193,14 +196,17 @@ pub fn still_standing(core: &DerivativeCore) -> Option<GeneratorStanding> {
     };
     let format = DerivativeFormat::parse(&core.format)?;
     let (versions, rows) = match still_params(tier, format) {
-        Some(params) => (STILL_GENERATOR_VERSION, params),
-        None => (LAST_VERSION_OF_JXL_AND_AVIF, retired_rows(tier, format)?),
+        Some(params) => (FIRST_VERSION_OF_JPEG..=STILL_GENERATOR_VERSION, params),
+        None => (
+            1..=LAST_VERSION_OF_JXL_AND_AVIF,
+            retired_rows(tier, format)?,
+        ),
     };
     let Some(made_by) = core.generator else {
         return Some(GeneratorStanding::Outdated);
     };
     let listed = made_by.family == GeneratorFamily::Still
-        && (1..=versions).contains(&made_by.version)
+        && versions.contains(&made_by.version)
         && (1..=rows).contains(&made_by.params)
         && !is_source_size_preview(tier, format, made_by.params);
     Some(if still_generator(tier, format) == Some(made_by) {

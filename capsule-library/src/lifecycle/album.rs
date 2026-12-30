@@ -262,6 +262,22 @@ impl Workspace {
         self.store_album_doc(doc)
     }
 
+    /// Write the document of an album that has none, as when the import that made the album was cut
+    /// before it. It holds the name of the keystore under the oldest stamp there is, so a name or a
+    /// label that another device wrote is kept when the two merge. A document that exists stays.
+    pub fn write_missing_album_doc(&mut self, album_id: &Uuid) -> Result<()> {
+        if album_doc_path(&self.root, album_id)
+            .try_exists()
+            .map_err(|error| LifecycleError::Io(error.to_string()))?
+        {
+            return Ok(());
+        }
+        let doc = self.album_doc(album_id)?;
+        self.store_album_doc(doc)?;
+        tracing::info!(%album_id, "an album without a document has one again");
+        Ok(())
+    }
+
     /// Resolve `album_id` to the album this workspace already holds, or create it under `name`.
     ///
     /// This is the verb a client's "default album" wiring wants: minting a fresh

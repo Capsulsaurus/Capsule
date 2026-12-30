@@ -5,6 +5,7 @@ expression: "verb(\"check\", &[\"--content\", \"--repair\"])"
 status: 0
 --- stdout ---
 {
+  "album_documents_written": [],
   "assets": 1,
   "cache_pruned": 0,
   "derivatives_to_make": {
@@ -42,6 +43,7 @@ status: 0
     "unread": []
   },
   "originals_hashed": 1,
+  "pairs_apart": [],
   "schema": 1,
   "strays": [],
   "unread": [],

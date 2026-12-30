@@ -823,6 +823,8 @@ impl Workspace {
     /// The manifests go after those the asset has, if it has any. A record that cannot be read may be
     /// whole, so it stays, and then nothing is written.
     ///
+    /// Returns what could not be written, for the report of an import.
+    ///
     /// Nothing of a new photo is flushed: that would take three seeks for each photo of an import, and
     /// what a power cut leaves unfinished counts as missing and is made again. A record that has
     /// entries already is flushed, so that a power cut leaves it or the new one.
@@ -830,17 +832,24 @@ impl Workspace {
         &self,
         asset: &AssetState,
         derivatives: &[GeneratedDerivative],
-    ) {
+    ) -> Option<Unwritten> {
         if derivatives.is_empty() {
-            return;
+            return None;
         }
+        let is_preview = |made: &GeneratedDerivative| {
+            made.tier == DerivativeTier::Preview && made.format.extension().is_some()
+        };
+        let nothing = |reason: String| {
+            let preview = derivatives.iter().any(is_preview);
+            Some(Unwritten { reason, preview })
+        };
         let home = self.home_folder(asset);
         let dir = self.pictures_dir(&home);
         let mut record = match DerivativeRecord::read(&home, asset.asset_id) {
             Ok(record) => record,
             Err(reason) => {
                 tracing::warn!(asset_id = %asset.asset_id, %reason, "derivatives: left alone; none was stored");
-                return;
+                return nothing(reason);
             }
         };
         let write_record = if record.is_empty() {
@@ -859,11 +868,12 @@ impl Workspace {
                 "derivatives: could not create the derivative directory; the asset is committed \
                  and its derivatives are regenerable"
             );
-            return;
+            return nothing(format!("create {}: {error}", dir.display()));
         }
         let stem = asset.asset_id.simple();
 
         let mut count = 0_usize;
+        let mut unwritten: Option<Unwritten> = None;
         for derivative in derivatives {
             // The `original` sentinel has no bytes of its own: its manifest *references* the
             // original, whose content address it signs. Writing a byte-for-byte copy under a
@@ -884,6 +894,11 @@ impl Workspace {
                         %error,
                         "derivatives: could not write a derivative; skipping it"
                     );
+                    let first = unwritten.get_or_insert_with(|| Unwritten {
+                        reason: format!("write {}: {error}", path.display()),
+                        preview: false,
+                    });
+                    first.preview |= is_preview(derivative);
                     continue;
                 }
             } else {
@@ -900,7 +915,7 @@ impl Workspace {
         }
 
         if count == 0 {
-            return;
+            return unwritten;
         }
         match record.encode() {
             Ok(bundle) => {
@@ -913,7 +928,7 @@ impl Workspace {
                         "derivatives: could not write the manifest bundle; the bytes on disk are \
                          unusable without it and will be regenerated"
                     );
-                    return;
+                    return nothing(format!("write {}: {error}", path.display()));
                 }
                 tracing::debug!(
                     asset_id = %asset.asset_id,
@@ -921,14 +936,26 @@ impl Workspace {
                     dir = %dir.display(),
                     "derivatives: persisted with their signed manifest bundle"
                 );
+                unwritten
             }
-            Err(error) => tracing::warn!(
-                asset_id = %asset.asset_id,
-                %error,
-                "derivatives: the manifest bundle did not serialise; skipping persistence"
-            ),
+            Err(error) => {
+                tracing::warn!(
+                    asset_id = %asset.asset_id,
+                    %error,
+                    "derivatives: the manifest bundle did not serialise; skipping persistence"
+                );
+                nothing(error.to_string())
+            }
         }
     }
+}
+
+/// Pictures of a photo that were made and are not on disk.
+pub(super) struct Unwritten {
+    /// What failed first.
+    pub(super) reason: String,
+    /// Whether the preview is one of them.
+    pub(super) preview: bool,
 }
 
 /// A derivative this device holds, read back and checked against its signed manifest.

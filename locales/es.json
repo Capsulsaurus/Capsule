@@ -3359,6 +3359,11 @@
     "origin": "machine",
     "source": "c7302795d589258c"
   },
+  "app.import_folders.count.not_joined": {
+    "message": "Importados, pero se muestran separados de su foto: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
+  },
   "app.import_folders.count.not_reached": {
     "message": "Sin procesar antes de detenerse: {count}",
     "origin": "machine",
@@ -3478,6 +3483,11 @@
     "message": "No importados",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "Separados de su foto",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.open": {
     "message": "Importar…",

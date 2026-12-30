@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 use super::power_cut::{Step, note};
+use crate::import::relocate::steps::{Step as Cuts, reach};
 
 /// Make a directory entry durable: `fsync` the directory so a `rename`, `mkdir`, or newly
 /// created file inside it survives a crash that happens after the call returned. The partner
@@ -69,7 +70,9 @@ pub fn tmp_path(path: &Path) -> PathBuf {
 /// leave a short or an empty one, so whoever reads it has to notice that.
 pub(crate) fn write_replaceable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = tmp_path(path);
-    std::fs::write(&tmp, bytes)
+    reach(Cuts::Picture)
+        .and_then(|()| std::fs::write(&tmp, bytes))
+        .and_then(|()| reach(Cuts::ShowPicture))
         .and_then(|()| std::fs::rename(&tmp, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);

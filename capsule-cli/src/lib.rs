@@ -24,8 +24,8 @@ use capsule_library::import::{
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, StrandedOriginal,
-    Workspace,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews,
+    StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
@@ -383,6 +383,7 @@ async fn import_streaming(
         }
         print_folders(report.folder_albums.as_ref());
         println!("{}", import_stream::summary_line(report).green());
+        print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
             for outcome in moved.outcomes.iter().filter(|o| !o.released) {
@@ -390,6 +391,13 @@ async fn import_streaming(
             }
         }
     })
+}
+
+/// Name each file that an import could not put with the photo beside it.
+fn print_not_joined(files: &[import_report::NotJoinedFile]) {
+    for file in files {
+        println!("{}", format!("✗ {}", file.line()).red());
+    }
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -400,9 +408,13 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::Imported {
             derivatives,
             capture_source,
+            pictures_not_written,
             ..
         } => {
             let previews = match derivatives {
+                _ if pictures_not_written.is_some() => {
+                    Some("original kept; its thumbnail or preview could not be written")
+                }
                 DerivativeStatus::DeferredNoCodec => {
                     Some("previews deferred: no codec in this build")
                 }
@@ -418,7 +430,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             } else {
                 format!("✓ {msg} ({})", notes.join("; "))
             };
-            if *derivatives == DerivativeStatus::DecodeFailed {
+            if *derivatives == DerivativeStatus::DecodeFailed || pictures_not_written.is_some() {
                 line.yellow()
             } else {
                 line.green()
@@ -764,6 +776,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             relocate,
             force,
             skip_unchanged,
+            no_previews,
             passphrase_stdin,
             push,
             staged,
@@ -795,6 +808,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     relocate,
                     force,
                     skip_unchanged,
+                    no_previews,
                     passphrase_stdin,
                     json,
                 });
@@ -846,6 +860,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 folders,
                 cull: flag.into(),
                 import_mode: import_mode(r#move, relocate),
+                previews: when_previews(no_previews),
                 force_reimport_duplicates: force,
                 known: if skip_unchanged {
                     ImportRecords::of(ws.root())
@@ -941,6 +956,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 } else {
                     println!("{}", import_report::summary_line(report).green());
                 }
+                print_not_joined(&report.not_joined);
             });
 
             // The executor never deletes a Move source: the local copy is not custody
@@ -3363,6 +3379,15 @@ fn import_mode(moves: bool, relocates: bool) -> ImportMode {
         (true, _) => ImportMode::Relocate,
         (false, true) => ImportMode::Move,
         (false, false) => ImportMode::Copy,
+    }
+}
+
+/// When an import with this flag makes the previews.
+fn when_previews(no_previews: bool) -> Previews {
+    if no_previews {
+        Previews::Later
+    } else {
+        Previews::Now
     }
 }
 

@@ -177,15 +177,25 @@ impl Report for Sent {
 
 impl Report for Collected {
     fn shortfall(&self) -> Option<Failure> {
-        let left = self.unfinished.len() + self.unmatched.len() + self.failed.len();
+        let apart = self.failed.iter().filter(|file| file.asset.is_some());
+        let apart = apart.count();
+        let left = self.unfinished.len() + self.unmatched.len() + self.failed.len() - apart;
+        let files = |number: usize| match number {
+            1 => "1 file was".to_owned(),
+            _ => format!("{number} files were"),
+        };
         (!self.is_complete()).then(|| {
-            Failure::partial(format!(
-                "{} not collected.",
-                match left {
-                    1 => "1 file was".to_owned(),
-                    _ => format!("{left} files were"),
-                }
-            ))
+            let mut said = Vec::new();
+            if left > 0 || apart == 0 {
+                said.push(format!("{} not collected.", files(left)));
+            }
+            if apart > 0 {
+                said.push(format!(
+                    "{} collected and not put with the photo.",
+                    files(apart)
+                ));
+            }
+            Failure::partial(said.join(" "))
         })
     }
 }

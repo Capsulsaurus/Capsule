@@ -28,6 +28,7 @@ use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::scanner::passed_over_files;
 use crate::import::sources::shares_copies;
 use crate::library::{LibraryError, available_bytes};
+use crate::lifecycle::Previews;
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
 /// and one file cannot be deleted out of an archive, nor the archive for the sake of one file.
@@ -67,6 +68,10 @@ pub struct ImportConfig {
     /// instead of being read, while their size and modification time are the same. Empty by default,
     /// because bytes that changed while both stayed the same would be reported as held.
     pub known: KnownSources,
+    /// Whether the run makes each preview with the thumbnail, or leaves it for
+    /// [`Workspace::make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
+    /// A streaming import makes them whatever this says, because its originals leave the device.
+    pub previews: Previews,
 }
 
 impl Default for ImportConfig {
@@ -79,6 +84,7 @@ impl Default for ImportConfig {
             force_reimport_duplicates: false,
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
+            previews: Previews::Now,
         }
     }
 }
@@ -272,6 +278,9 @@ impl PlanCounts {
     }
 }
 
+/// The primary file of a candidate, and files of it with their sizes.
+type SureFiles<'a> = (&'a Path, Vec<(&'a Path, u64)>);
+
 impl ImportActionPlan {
     /// What the plan saw of `path`.
     pub(crate) fn seen(&self, path: &Path) -> SeenSource {
@@ -283,16 +292,27 @@ impl ImportActionPlan {
     /// one size the first is not a copy of another. `held` are the sizes of the assets, or `None`
     /// where every file is imported whatever the library holds.
     pub(crate) fn sure_sizes(&self, held: Option<&HashSet<u64>>) -> Vec<(&Path, u64)> {
+        let files = self.sure_files(held).into_iter();
+        files
+            .map(|(primary, files)| (primary, files.iter().map(|(_, len)| len).sum()))
+            .collect()
+    }
+
+    /// The files behind [`Self::sure_sizes`]: for each candidate its primary file, and those of its
+    /// files that are sure to be imported, with their sizes.
+    pub(crate) fn sure_files(&self, held: Option<&HashSet<u64>>) -> Vec<SureFiles<'_>> {
         let mut met = HashSet::new();
         let importing = self.actions.iter().filter(|(_, d)| d.imports());
         importing
             .map(|(candidate, decision)| {
                 let paths = candidate.source_paths.iter();
-                let sizes = paths
+                let files = paths
                     .filter(|path| !decision.holds(path))
-                    .filter_map(|path| Some(self.seen(path).stat?.len))
-                    .filter(|len| held.is_none_or(|held| !held.contains(len) && met.insert(*len)));
-                (candidate.primary_path().as_path(), sizes.sum())
+                    .filter_map(|path| Some((path.as_path(), self.seen(path).stat?.len)))
+                    .filter(|(_, len)| {
+                        held.is_none_or(|held| !held.contains(len) && met.insert(*len))
+                    });
+                (candidate.primary_path().as_path(), files.collect())
             })
             .collect()
     }

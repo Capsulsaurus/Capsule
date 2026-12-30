@@ -122,3 +122,42 @@ fn a_folder_that_others_belong_in_is_not_to_be_moved() {
     assert!(!shared.contains("Move or rename the folder back"));
     assert!(shown(false).contains("Move or rename the folder back"));
 }
+
+/// Two photos where there was one are no damage, and still somebody has to learn of them.
+#[test]
+fn a_photo_that_shows_as_two_is_named_and_fails_the_run_until_it_is_whole() {
+    let file = |name: &str| FileApart {
+        asset_id: Uuid::nil(),
+        source: name.into(),
+    };
+    let mut report = CheckReport {
+        pairs_apart: vec![PairApart {
+            files: vec![file("/card/1.jpg"), file("/card/1.arw")],
+            repaired: false,
+            reason: None,
+        }],
+        ..CheckReport::default()
+    };
+    let library = Path::new("/my photos");
+    let said = render(&report, false, library);
+    for part in [
+        "/card/1.jpg",
+        "/card/1.arw",
+        "is whole",
+        "library check --library '/my photos' --repair",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let failed = failed_run_reason(&report);
+    assert_eq!(failed.as_deref(), Some("1 photo(s) shown as several left"));
+
+    report.pairs_apart[0].reason = Some("the disk is full".to_owned());
+    let said = render(&report, true, library);
+    assert!(said.contains("the disk is full"), "{said}");
+    assert!(failed_run_reason(&report).is_some());
+
+    report.pairs_apart[0].reason = None;
+    report.pairs_apart[0].repaired = true;
+    assert!(render(&report, true, library).contains("PUT TOGETHER"));
+    assert_eq!(failed_run_reason(&report), None);
+}

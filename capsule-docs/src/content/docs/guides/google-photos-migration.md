@@ -86,6 +86,8 @@ unreadable.
   photos and videos of the export, and about a tenth more.
 - If you extracted the parts, bring them together in one folder before you import. The record of a photo can be in
   another part than the photo, and nothing tells Capsule that a part is missing which it is not shown.
+- A folder of the export without the ones around it, such as `Photos from 2019` alone, is named too, when most of its
+  photos have a record.
 - A few records that lie loose among other photos are named one by one. Move each with its photo into a new
   folder of their own, and run the import again. Make one for each folder they come from, so that no file writes over
   another of the same name.
@@ -106,6 +108,10 @@ unreadable.
 | Favorite             | 5-star rating (Capsule has no separate favorite flag)                               |
 | Album                | A user tag with the album title; assets land in the library's default album         |
 | Text in the photo    | Its own caption and star rating fill gaps; its keywords become user tags            |
+
+The title of an album is in its `metadata.json`. Google translates that name (`Metadaten.json`). Capsule reads the
+translated file only if it also says when the album was made and who may see it, as older exports do. Otherwise the
+report names the file, and its photos come in without that tag.
 
 A location taken from the JSON is recorded as **manual**, not EXIF, because it did not come from
 the file's bytes.

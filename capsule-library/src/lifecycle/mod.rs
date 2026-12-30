@@ -832,12 +832,12 @@ pub struct SignedImportOptions {
 /// When the preview of an imported still is made. Its thumbnail is always made at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Previews {
-    /// At import, for a caller that has nobody to make it later.
+    /// At import, so that no original is read again for it.
     #[default]
     Now,
-    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest:
-    /// a preview takes far longer than everything else an import does. A still that is its own
-    /// preview is marked so at import all the same.
+    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest,
+    /// for a user who is short of time or room. A still that is its own preview is marked so at import
+    /// all the same.
     Later,
 }
 
@@ -859,8 +859,11 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
-    /// Whether the preview was left for later, as [`SignedImportOptions::previews`] asked.
+    /// Whether there is no preview yet: it was left for later, as [`SignedImportOptions::previews`]
+    /// asked, or it could not be written.
     pub preview_to_make: bool,
+    /// Why its thumbnail or preview is not on disk although it was made.
+    pub pictures_not_written: Option<String>,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,
@@ -1002,6 +1005,8 @@ pub struct Workspace {
     /// Whether the index lacks rows it refused or lost since the open
     /// ([`settle_index`](Self::settle_index)).
     rows_missing: AtomicBool,
+    /// The assets whose rows the index refused after an edit, until it takes them.
+    rows_refused: Mutex<BTreeSet<Uuid>>,
     /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
     /// with the tiers the feed lists of each, where that is known.
     ///
@@ -1386,4 +1391,29 @@ pub(crate) fn fast_workspace(dir: &Path) -> Workspace {
 #[cfg(test)]
 pub(crate) fn reopen_fast(dir: &Path) -> Workspace {
     Workspace::open(dir, b"passphrase", FAST_PARAMS).unwrap()
+}
+
+/// An asset whose sealed metadata cannot be replaced, as on a disk that fails, until it is mended.
+#[cfg(test)]
+pub(crate) struct Unwritable {
+    blob: PathBuf,
+    sound: Vec<u8>,
+}
+
+#[cfg(test)]
+impl Unwritable {
+    pub(crate) fn make(ws: &Workspace, asset: &Uuid) -> Self {
+        let original = ws.original_path(asset).unwrap();
+        let blob = original.with_file_name(format!("{}.metadata.bin", asset.simple()));
+        let sound = std::fs::read(&blob).unwrap();
+        std::fs::remove_file(&blob).unwrap();
+        // No file can be put in the place of a folder.
+        std::fs::create_dir(&blob).unwrap();
+        Self { blob, sound }
+    }
+
+    pub(crate) fn mend(self) {
+        std::fs::remove_dir(&self.blob).unwrap();
+        std::fs::write(&self.blob, self.sound).unwrap();
+    }
 }

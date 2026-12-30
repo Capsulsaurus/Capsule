@@ -24,6 +24,7 @@ capsule-core/src/media/srgb/tests.rs	1	An ignored measurement of the colour conv
 capsule-core/src/media/tests.rs	1	A measurement, ignored by default; it asserts nothing about time.
 capsule-desktop/src/import/tests.rs	1	Origin.
 capsule-library/src/ambient/tests.rs	2	The test of the system clock itself: an id is stamped between two reads of it.
+capsule-library/src/lifecycle/open/tests.rs	1	A measurement of the comparison of the rows of a large library at open, ignored by default.
 capsule-library/src/lifecycle/search/tests/scale.rs	1	A measurement of search over a large library, ignored by default.
 capsule-sdk/src/enrollment/tests.rs	1	Origin: a deadline that has passed as soon as it is set.
 capsule-sdk/src/federation/tests.rs	2	Origin of a revocation list's age, and the test that a signature carries the system clock's time.

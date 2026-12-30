@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use capsule_library::import::{ExportFound, FoundExport, ImportOutcome, SourceGone};
+use capsule_library::import::{
+    ExportFound, FoundExport, ImportOutcome, JoinKind, NotJoined, SourceGone,
+};
 use capsule_library::library::LibraryGone;
 
 use super::*;
@@ -210,6 +212,7 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
     let space = NotEnoughSpace {
         needed: 4711,
         available: 42,
+        no_more_files: false,
     };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
@@ -305,6 +308,7 @@ fn an_import_says_whose_dates_only_stand_in_for_one_in_every_language() {
             derivatives: DerivativeStatus::Decoded,
             deferred_formats: 0,
             preview_to_make: false,
+            pictures_not_written: None,
             left_out: Vec::new(),
             capture_source,
             attributes: Vec::new(),
@@ -366,5 +370,25 @@ fn the_time_left_is_told_roughly_and_never_as_too_short() {
                 "{locale}: {said}"
             );
         }
+    }
+}
+
+/// A file that is in the library but not with its photo is counted, in every language.
+#[test]
+fn a_file_that_is_not_with_its_photo_is_told_of_in_every_language() {
+    let apart = NotJoined {
+        path: "/src/a.dop".into(),
+        asset_id: uuid::Uuid::nil(),
+        kind: JoinKind::Photo,
+        reason: "no".to_owned(),
+    };
+    let summary = ImportExecutionSummary {
+        not_joined: vec![apart; 23],
+        ..ImportExecutionSummary::default()
+    };
+    for locale in supported_locales() {
+        let said = Strings::for_languages([locale]).import_done(&summary, bytes);
+        assert_eq!(said.len(), 2, "{locale}: {said:?}");
+        assert!(said[1].contains("23"), "{locale}: {said:?}");
     }
 }
