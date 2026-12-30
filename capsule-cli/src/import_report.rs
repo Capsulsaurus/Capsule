@@ -11,7 +11,9 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
+use capsule_library::import::{
+    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotJoined, way_past,
+};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -165,6 +167,54 @@ pub struct StrandedFile {
     pub error: String,
 }
 
+/// A file that is in the library but could not be put with the photo beside it. It is shown by itself,
+/// and the same command tries again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotJoinedFile {
+    /// The source file.
+    pub path: String,
+    /// The asset that holds it.
+    pub asset_id: String,
+    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like.
+    pub kind: &'static str,
+    /// Why.
+    pub error: String,
+}
+
+impl From<&NotJoined> for NotJoinedFile {
+    fn from(file: &NotJoined) -> Self {
+        Self {
+            path: file.path.display().to_string(),
+            asset_id: file.asset_id.to_string(),
+            kind: match file.kind {
+                JoinKind::Photo => "photo",
+                JoinKind::Stack => "stack",
+            },
+            error: file.reason.clone(),
+        }
+    }
+}
+
+impl NotJoinedFile {
+    /// What a person is told of it.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "{}: it is in the library as {}, but not with the photo beside it: {}",
+            self.path, self.asset_id, self.error
+        )
+    }
+}
+
+/// How many files are not with the photo beside them, and what to do.
+pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} file(s) are in the library but could not be put with the photo beside them, so \
+             they are shown by themselves; run the same command again to try again."
+        )
+    })
+}
+
 /// The outcome of a `capsule import` run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
@@ -224,6 +274,8 @@ pub struct ImportReport {
     pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
+    /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
+    pub not_joined: Vec<NotJoinedFile>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -275,6 +327,7 @@ impl ImportReport {
             not_reached: summary.not_reached,
             nothing_read: summary.nothing_read,
             stranded: Vec::new(),
+            not_joined: summary.not_joined.iter().map(Into::into).collect(),
             outcomes,
         }
     }
@@ -316,6 +369,7 @@ impl ImportReport {
             ));
         }
         parts.extend(stranded_sentence(self.stranded.len()));
+        parts.extend(not_joined_sentence(self.not_joined.len()));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -528,6 +582,7 @@ pub fn summary_line(report: &ImportReport) -> String {
         ));
     }
     parts.extend(stranded_sentence(report.stranded.len()));
+    parts.extend(not_joined_sentence(report.not_joined.len()));
     match &report.stopped {
         None => {}
         Some(StoppedEarly::Cancelled) => {

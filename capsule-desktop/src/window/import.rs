@@ -826,6 +826,9 @@ impl Importer {
         self.draw_group("not_imported", failed, |(path, why)| {
             row(&path.display().to_string(), why)
         });
+        self.draw_group("not_joined", summary.not_joined.iter(), |file| {
+            row(&file.path.display().to_string(), &file.reason)
+        });
     }
 
     /// Show what an import would do, with a way to leave out what it should not.

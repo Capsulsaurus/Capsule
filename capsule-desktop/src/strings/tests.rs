@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use capsule_library::import::SourceGone;
+use capsule_library::import::{JoinKind, NotJoined, SourceGone};
 use capsule_library::library::LibraryGone;
 
 use super::*;
@@ -294,5 +294,25 @@ fn the_time_left_is_told_roughly_and_never_as_too_short() {
                 "{locale}: {said}"
             );
         }
+    }
+}
+
+/// A file that is in the library but not with its photo is counted, in every language.
+#[test]
+fn a_file_that_is_not_with_its_photo_is_told_of_in_every_language() {
+    let apart = NotJoined {
+        path: "/src/a.dop".into(),
+        asset_id: uuid::Uuid::nil(),
+        kind: JoinKind::Photo,
+        reason: "no".to_owned(),
+    };
+    let summary = ImportExecutionSummary {
+        not_joined: vec![apart; 23],
+        ..ImportExecutionSummary::default()
+    };
+    for locale in supported_locales() {
+        let said = Strings::for_languages([locale]).import_done(&summary, bytes);
+        assert_eq!(said.len(), 2, "{locale}: {said:?}");
+        assert!(said[1].contains("23"), "{locale}: {said:?}");
     }
 }

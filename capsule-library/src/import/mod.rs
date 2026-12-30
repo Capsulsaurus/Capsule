@@ -49,7 +49,9 @@ pub use planner::{
     PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,
     plan_relocation,
 };
-pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
+pub use progress::{
+    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop, JoinKind, NotJoined,
+};
 pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,

@@ -28,8 +28,8 @@ use crate::import::{
     execute, plan, scan_paths,
 };
 use crate::library::space::room;
-use crate::lifecycle::Workspace;
 use crate::lifecycle::derivative_fixtures::jpeg;
+use crate::lifecycle::{Unwritable, Workspace};
 
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
@@ -1614,4 +1614,28 @@ fn the_room_asked_for_is_that_of_the_records() {
     room::say(&fixture.library(), needed);
     assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), left);
     assert_clean(&ws, &files);
+}
+
+/// A RAW that is relocated beside a JPEG the library has, and cannot be stacked with it, is named. It
+/// is no longer in the source, and the next run stacks the two all the same.
+#[test]
+fn a_relocated_file_that_cannot_be_stacked_is_named_and_stacked_by_the_next_run() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+    let raw = fixture.source().join("pair.arw");
+    fs::write(&raw, b"the raw").unwrap();
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert!(!raw.exists(), "it is in the library");
+    assert!(summary.not_joined.iter().any(|file| file.path == raw));
+    assert_eq!(shown(&ws).0, 2, "neither is hidden");
+
+    broken.mend();
+    drop(ws);
+    let mut ws = reopen(&fixture.library());
+    assert_eq!(ws.check(true).findings, []);
+    assert_eq!(relocate(&mut ws, &fixture.source()).not_joined, []);
+    assert_eq!(shown(&ws), (1, vec![2]));
 }

@@ -3349,6 +3349,11 @@
     "origin": "machine",
     "source": "c7302795d589258c"
   },
+  "app.import_folders.count.not_joined": {
+    "message": "استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
+  },
   "app.import_folders.count.not_reached": {
     "message": "لم يصل إليها قبل التوقف: {count}",
     "origin": "machine",
@@ -3448,6 +3453,11 @@
     "message": "لم تُستورد",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "ليست مع صورتها",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.open": {
     "message": "استيراد…",

@@ -663,6 +663,7 @@
     <string name="app_import_folders_count_imported">Импортировано: %s</string>
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>
+    <string name="app_import_folders_count_not_joined">Импортировано, но показано отдельно от своего фото: %s</string>
     <string name="app_import_folders_count_not_reached">Не обработано до остановки: %s</string>
     <string name="app_import_folders_count_undated">Без даты, поэтому получат время импорта: %s</string>
     <string name="app_import_folders_count_unpaired">Файлы метаданных без своего фото: %s</string>
@@ -680,6 +681,7 @@
     <string name="app_import_folders_more">Здесь не показано: %s</string>
     <string name="app_import_folders_no_extension">Без расширения</string>
     <string name="app_import_folders_not_imported">Не импортировано</string>
+    <string name="app_import_folders_not_joined">Отдельно от своего фото</string>
     <string name="app_import_folders_open">Импортировать…</string>
     <string name="app_import_folders_planning">Просмотр папок…</string>
     <string name="app_import_folders_progress">%1$s из %2$s файлов</string>
