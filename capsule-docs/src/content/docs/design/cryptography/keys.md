@@ -153,7 +153,7 @@ R7. An escrow with no sealed identity cannot recover as itself. The error is `er
 
 R8. A library passphrase is wrapped in composed Unicode (NFC), so that `é` is one passphrase whether a keyboard types it as one character or as two. Opening tries the passphrase as it was typed and then its NFC form, because an older library is under what was typed. It never leaves the device. An account's password only signs in, is a secret of its own, and is sent as it was typed.
 
-R9. Where a person sets a library passphrase, they type it twice, and are told first that nobody can reset it, before anything is imported. A caller that sends it on stdin sends it once.
+R9. Where a person sets a library passphrase, they type it twice, and are told first that nobody can reset it, before anything is imported. A caller that sends it on stdin sends it once. The password of a new server account is typed twice too.
 
 :::
 
@@ -389,7 +389,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
 - A wrong passphrase, a swapped seal or another account's id never unlocks: `capsule-core/src/crypto/keys/keystore/tests.rs::wrong_passphrase_fails_to_unlock`, `exchanged_identity_and_device_seals_do_not_unlock`, `an_account_file_naming_other_ids_does_not_unlock`, `a_sealed_identity_refuses_another_account_id`.
 - One passphrase in either Unicode form, :rule[R8]: `capsule-core/src/crypto/keys/keystore/tests.rs::a_new_passphrase_opens_in_either_unicode_form`, `an_older_file_under_a_decomposed_passphrase_still_opens`, `a_passphrase_that_is_no_text_opens_what_it_locked`.
-- A passphrase is chosen by typing it twice, :rule[R9]: `capsule-cli/tests/passphrase_prompt.rs::a_new_passphrase_is_typed_twice_before_anything_is_imported`, `capsule-cli/src/ask/tests.rs::only_a_library_that_was_never_used_gets_its_passphrase`. Not tested: the two fields of the desktop app.
+- A passphrase is chosen by typing it twice, :rule[R9]: `capsule-cli/tests/passphrase_prompt.rs::a_new_passphrase_is_typed_twice_before_anything_is_imported`, `a_new_account_password_is_typed_twice`, `capsule-cli/src/tui/ports/tests.rs::the_text_interface_sets_no_passphrase`, `capsule-cli/src/ask/tests.rs::only_a_library_that_was_never_used_gets_its_passphrase`. Not tested: the two fields of the desktop app.
 - The default album outlives its master key: `capsule-core/src/crypto/keys/keystore/tests.rs::another_master_key_keeps_the_default_album`, `a_seal_without_a_stored_album_derives_its_id`.
 - The escrow keeps what it must: `capsule-core/src/crypto/keys/albumstore/tests.rs::a_read_only_album_never_supersedes_an_escrow_that_carries_its_seeds`.
 - Recovery adopts albums first: `capsule-library/src/lifecycle/album/tests.rs::a_recovered_library_adopts_every_escrowed_album_before_ensure_album`.

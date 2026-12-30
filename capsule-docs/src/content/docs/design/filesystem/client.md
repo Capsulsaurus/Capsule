@@ -97,7 +97,7 @@ L11. A library is not created on a network filesystem, such as an SMB or NFS sha
 
 L12. The import records in `.library/imports/` hold the paths of the user's files, which can name people, those of purged assets included (:rule[design/organization/deletion#P8]). They stay on this device: nothing uploads them, and a backup artifact leaves them out. A copy of the whole library directory has them.
 
-L13. A library that was used and has no `.library/account.cbor` is not opened. Used means that it has the album keystore, the device directory, or a file of an asset under `media/`. A new account could open none of them and would write over the album keys. The refusal names the file to put back and writes nothing, so putting it back is enough. A library that was made and never used gets its account on the first open.
+L13. A library that was used and has no `.library/account.cbor` is not opened. Used means that it has the album keystore, the device directory, or anything that shows it had an album (:rule[L18]). A new account could open none of them and would write over the album keys. The refusal names the file to put back and writes nothing, so putting it back is enough. A library that was made and never used gets its account on the first open.
 
 L14. The month folder is that of the capture date, which is taken from the first source that has one: the file's own metadata, an exporter's record, the file system, the clock of the import (:rule[design/import/pipeline#A2]). The signed sidecar says which source it was (:rule[design/metadata#A11]), so a rebuild recovers it.
 

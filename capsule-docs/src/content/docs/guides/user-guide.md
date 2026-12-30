@@ -24,7 +24,7 @@ CLI reference ([](/reference/cli/)) lists them all.
    `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
    `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
 3. Create your account with `capsule auth register --library ./photos`, or sign in to one you have
-   with `capsule auth login`. An account belongs to the library it is registered for: the key that
+   with `capsule auth login`. A new account's password is typed twice. An account belongs to the library it is registered for: the key that
    proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.

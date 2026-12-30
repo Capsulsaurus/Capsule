@@ -282,8 +282,8 @@ fn is_there(path: &Path) -> Result<bool> {
 }
 
 /// The first thing found in the library at `root` that only an account can have made: the album
-/// keystore, the device directory, or any file of an asset, which is one under `media/` whose name
-/// starts with an asset id. Anything else there, such as what a file manager leaves, is not.
+/// keystore, the device directory, or anything of an album ([`made_in_an_album`]). Anything else
+/// there, such as what a file manager leaves, is not.
 ///
 /// The account file is written before every one of them, so an open that was cut short leaves none
 /// of them without it.
@@ -293,7 +293,7 @@ fn made_by_an_account(root: &Path) -> Result<Option<PathBuf>> {
             return Ok(Some(path));
         }
     }
-    file_of_an_asset(root)
+    made_in_an_album(root)
 }
 
 /// The first thing found in the library at `root` that shows it had an album: the record of the

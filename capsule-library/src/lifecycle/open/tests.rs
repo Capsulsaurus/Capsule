@@ -1845,10 +1845,20 @@ fn a_used_library_without_its_account_file_is_refused_and_left_alone() {
         .filter(|path| path.is_file() && path.starts_with(lib.path().join("media")))
         .cloned()
         .collect();
+    let of_the_albums: Vec<PathBuf> = whole
+        .keys()
+        .filter(|path| {
+            path.is_file()
+                && (path.starts_with(state.join("docs")) || path.ends_with("albums.seen.cbor"))
+        })
+        .cloned()
+        .collect();
     let evidence = [state.join("albums.cbor"), state.join("directory.cbor")]
         .into_iter()
+        .chain(of_the_albums.iter().cloned())
         .chain(of_the_asset.iter().cloned());
     assert!(of_the_asset.len() >= 3, "original, sidecar and chain");
+    assert!(of_the_albums.len() >= 2, "a document, and the albums seen");
 
     for kept in evidence.clone() {
         for path in evidence.clone().chain([account.clone()]) {

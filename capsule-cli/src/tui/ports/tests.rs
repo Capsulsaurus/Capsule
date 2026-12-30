@@ -632,6 +632,24 @@ async fn local_import_reports_a_library_that_does_not_open() {
     );
 }
 
+/// The text interface asks for a passphrase once, so a typing error there must not become the
+/// passphrase of a library that has none yet.
+#[tokio::test]
+async fn the_text_interface_sets_no_passphrase() {
+    let scratch = Scratch::new();
+    let library = scratch.0.join("library");
+    capsule_library::library::init_library(&library, "Photos").expect("a fresh library");
+    let ports = LocalPorts::new(Some(scratch.session_path()));
+
+    let reason = ports
+        .import(import_request(library.clone()))
+        .await
+        .expect_err("no passphrase yet");
+
+    assert!(reason.contains("capsule library list"), "{reason}");
+    assert!(!library.join(".library/account.cbor").exists());
+}
+
 /// The server the relayed runs push to.
 const SERVER: &str = "https://photos.example.org";
 

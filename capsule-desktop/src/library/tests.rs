@@ -122,6 +122,12 @@ fn a_library_that_lost_its_account_file_is_not_given_a_new_one() {
         Err(Refusal::KeysMissing { file: ACCOUNT_FILE })
     );
     fs::remove_file(state.join("directory.cbor")).unwrap();
+    assert_eq!(
+        next_step(&path, Intent::Open),
+        Err(Refusal::KeysMissing { file: ACCOUNT_FILE })
+    );
+    fs::remove_file(state.join("albums.seen.cbor")).unwrap();
+    fs::remove_dir_all(state.join("docs")).unwrap();
     assert_eq!(next_step(&path, Intent::Open), Ok(Step::Protect));
 }
 

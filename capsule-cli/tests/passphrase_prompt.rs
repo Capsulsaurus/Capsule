@@ -1,5 +1,6 @@
-//! The passphrase of a library that has none yet, chosen at a terminal through the real `capsule`
-//! binary: it is asked for twice, and nothing is imported until both answers are alike.
+//! Secrets that are chosen at a terminal, through the real `capsule` binary: the passphrase of a
+//! library that has none yet and the password of a new account are asked for twice, and nothing goes
+//! on until both answers are alike.
 #![cfg(unix)]
 
 use std::fs::File;
@@ -8,6 +9,8 @@ use std::os::fd::{FromRawFd as _, OwnedFd};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+
+use capsule_e2e::{PASSWORD, Server};
 
 const CHOSEN: &str = "a passphrase typed twice alike";
 
@@ -62,14 +65,17 @@ fn bound(child: &Child) -> std::sync::mpsc::Sender<()> {
 /// Run `capsule` at a terminal, type each of `answers` once its prompt is on the screen, and give
 /// back everything the screen showed. The command has to succeed.
 fn at_a_terminal(home: &Path, args: &[&str], answers: &[(&str, &str)]) -> String {
+    typed_into(capsule(home, args), answers)
+}
+
+/// [`at_a_terminal`], for a command that is made already.
+fn typed_into(mut command: Command, answers: &[(&str, &str)]) -> String {
     let (mut ours, theirs) = terminal();
     let end = || Stdio::from(theirs.try_clone().expect("another handle on the terminal"));
-    let mut child = capsule(home, args)
-        .stdin(end())
-        .stdout(end())
-        .stderr(end())
-        .spawn()
-        .expect("spawn capsule");
+    command.stdin(end()).stdout(end()).stderr(end());
+    let mut child = command.spawn().expect("spawn capsule");
+    // The command holds the far end until it is dropped, and the screen ends when nobody does.
+    drop(command);
     drop(theirs);
     let guard = bound(&child);
 
@@ -129,4 +135,43 @@ fn a_new_passphrase_is_typed_twice_before_anything_is_imported() {
     let screen = at_a_terminal(home, &list, &[("Library passphrase", CHOSEN)]);
     assert!(!screen.contains("New library passphrase"), "{screen}");
     assert!(screen.contains("jpg"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_account_password_is_typed_twice() {
+    let server = Server::boot().await;
+    let endpoint = server.base_url().to_owned();
+    // The command blocks, so it runs off the runtime that the server answers on.
+    tokio::task::spawn_blocking(move || {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let home = scratch.path();
+        let library = home.join("library");
+        let at = library.to_str().expect("scratch paths are UTF-8");
+        let made = capsule(home, &["library", "init", at, "--name", "Photos"])
+            .output()
+            .expect("run capsule");
+        assert!(made.status.success(), "{made:?}");
+        let (password, repeat) = ("New account password", "Repeat the account password");
+        let (first, second) = ("New library passphrase", "Repeat the library passphrase");
+        let register = ["auth", "register", "--library", at];
+        let mut command = capsule(home, &register);
+        command
+            .args(["--email", "typed-twice@capsule.test"])
+            .env("CAPSULE_ENDPOINT", &endpoint);
+        let screen = typed_into(
+            command,
+            &[
+                (password, "correct horse battery stapel"),
+                (repeat, PASSWORD),
+                (password, PASSWORD),
+                (repeat, PASSWORD),
+                (first, CHOSEN),
+                (second, CHOSEN),
+            ],
+        );
+        assert!(screen.contains("The passwords do not match"), "{screen}");
+        assert!(screen.contains("Account created"), "{screen}");
+    })
+    .await
+    .expect("the command ran");
 }
