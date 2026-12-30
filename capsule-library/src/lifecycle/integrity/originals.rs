@@ -260,6 +260,11 @@ pub fn overlaps_library(root: &Path, from: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+fn is_not_there(error: &walkdir::Error) -> bool {
+    let kind = error.io_error().map(io::Error::kind);
+    kind == Some(io::ErrorKind::NotFound)
+}
+
 impl Workspace {
     /// The files in the tree of the derivatives that belong to nothing here: to no asset, or to one
     /// that keeps its pictures in another folder. A tree that cannot be listed has none to show, and
@@ -270,6 +275,8 @@ impl Workspace {
         for entry in root.sort_by_file_name() {
             let entry = match entry {
                 Ok(entry) => entry,
+                // Made on the first write, so a library may have none.
+                Err(error) if is_not_there(&error) => continue,
                 Err(error) => {
                     tracing::warn!(%error, "integrity: a part of the derivatives could not be read");
                     continue;
