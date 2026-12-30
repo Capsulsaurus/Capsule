@@ -328,11 +328,10 @@ fn show(report: &Emptying, dry_run: bool) {
         let unseen = unseen.count();
         if unseen > 0 {
             println!(
-                "The thumbnails of {} of these were not found in the library's folder \
+                "The thumbnails of {unseen} of these assets were not found in the library's folder \
                  `derivatives`. If that folder is on a disk that is not connected, or was moved, they \
                  are still there and still show the photos. Put it back and run \
-                 `capsule library check --repair` to delete them.",
-                counted(unseen)
+                 `capsule library check --repair` to delete them."
             );
         }
     }

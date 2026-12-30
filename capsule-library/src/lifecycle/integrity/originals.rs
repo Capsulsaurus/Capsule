@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use capsule_core::crypto::hash::Hash32;
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -22,6 +23,7 @@ use crate::library::derivative_root::{DerivativeName, DerivativeRoot, classify_d
 use crate::library::media_name::{MediaName, classify_path, unfinished_original};
 use crate::lifecycle::import::{create_dir_durable, sync_dir_entries};
 use crate::lifecycle::open::is_foreign;
+use crate::lifecycle::organize::trash::may_be_purged_at;
 use crate::lifecycle::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace};
 
 /// A file under `media/` that belongs to nothing in the library.
@@ -311,9 +313,11 @@ impl Workspace {
         report.purged_pictures = purged;
     }
 
-    /// Whether `asset_id` was purged, and nothing of it is held here.
+    /// Whether `asset_id` was purged, and nothing of it is held here. A photo in the trash that lost all
+    /// its files but the chain looks like a purged one, but its window is open.
     fn is_purged(&self, asset_id: &Uuid) -> bool {
-        self.purged.contains_key(asset_id)
+        let chain = self.purged.get(asset_id);
+        chain.is_some_and(|chain| may_be_purged_at(chain, Timestamp::now()))
             && !self.assets.contains_key(asset_id)
             && !self.keeps_newer_files(asset_id)
     }

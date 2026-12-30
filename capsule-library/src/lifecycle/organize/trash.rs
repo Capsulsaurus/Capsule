@@ -263,22 +263,35 @@ fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
         .rev()
         .find(|rec| rec.manifest.core.action == Action::Delete)?;
     let core = &record.manifest.core;
-    let retention_until = core
-        .retention_until
-        .as_deref()
-        .and_then(|until| match until.parse::<Timestamp>() {
-            Ok(until) => Some(until),
-            Err(error) => {
-                tracing::warn!(asset_id = %asset.asset_id, retention_until = %until, %error, "trash: unreadable retention_until; treating the window as open");
-                None
-            }
-        });
+    let retention_until = signed_until(record);
     Some(TrashEntry {
         asset_id: asset.asset_id,
         deleted_at: core.timestamp.parse().unwrap_or(Timestamp::UNIX_EPOCH),
         retention_until,
         departed: core.departed.is_some(),
     })
+}
+
+/// The end of the window that the delete `record` signs. `None` where it signs none that can be read,
+/// so the window counts as open.
+fn signed_until(record: &ProvenanceRecord) -> Option<Timestamp> {
+    let core = &record.manifest.core;
+    let until = core.retention_until.as_deref()?;
+    until
+        .parse()
+        .inspect_err(|error| {
+            tracing::warn!(file_id = %core.file_id, retention_until = %until, %error, "trash: unreadable retention_until; treating the window as open");
+        })
+        .ok()
+}
+
+/// Whether the delete at the head of `chain` lets a purge go on at `now`. One whose window is open was
+/// not purged: a purge before the end signs a delete that ends at once.
+pub(in crate::lifecycle) fn may_be_purged_at(chain: &ProvenanceChain, now: Timestamp) -> bool {
+    let head = chain.records().last();
+    head.filter(|head| head.manifest.core.action == Action::Delete)
+        .and_then(signed_until)
+        .is_some_and(|until| now >= until)
 }
 
 /// Where a purge that has begun is recorded: `.library/purging/{uuid}`, outside the media

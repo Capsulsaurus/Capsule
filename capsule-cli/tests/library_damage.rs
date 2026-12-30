@@ -604,7 +604,7 @@ fn thumbnails_a_purge_did_not_find_are_named_and_go_with_a_repair() {
     ]);
     let shown = String::from_utf8_lossy(&output.stdout);
     assert!(
-        shown.contains("thumbnails of 1 asset") && shown.contains("check --repair"),
+        shown.contains("thumbnails of 1 of these") && shown.contains("check --repair"),
         "{shown}"
     );
 

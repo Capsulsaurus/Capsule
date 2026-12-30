@@ -12,6 +12,7 @@ use super::tests::{jpeg, pictures_of, record_of, workspace};
 use super::*;
 use crate::import::CancellationToken;
 use crate::library::media_name::Record;
+use crate::lifecycle::IntegrityReport;
 use crate::utils::power_cut::{Disk, Kept, steps_of};
 
 /// Every file below `dir`, with its bytes.
@@ -352,6 +353,38 @@ fn a_picture_goes_only_when_its_photo_is_known_to_be_purged() {
     assert_eq!(of_held.purged_pictures.len(), 2);
     assert_eq!(ws.remove_purged_pictures(&of_held), [] as [PathBuf; 0]);
     assert_eq!(ws.remove_purged_pictures(&report).len(), 2);
+}
+
+/// A photo in the trash that lost every file but its chain was not purged, and its picture may be all
+/// that is left of it.
+#[test]
+fn the_last_picture_of_a_photo_in_the_trash_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (mut ws, album) = workspace(&library);
+    let id = import(&mut ws, album, dir.path(), 0);
+    run(&ws);
+    ws.soft_delete(&id, 30).unwrap();
+    let month = ws.dir_of(ws.asset(&id).unwrap());
+    let pictures = tree(ws.derivatives.path());
+    drop(ws);
+    let chain = Record::Chain.path_in(&month, &id);
+    for path in tree(&library.join("media")).into_keys() {
+        if path != chain {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    let ws = open(&library);
+    let report = ws.check(false);
+    assert_eq!(report.purged_pictures, []);
+    assert_eq!(report.strays.len(), pictures.len());
+    let forced = IntegrityReport {
+        purged_pictures: report.strays,
+        ..IntegrityReport::default()
+    };
+    assert_eq!(ws.remove_purged_pictures(&forced), [] as [PathBuf; 0]);
+    assert_eq!(tree(ws.derivatives.path()), pictures);
 }
 
 /// The clean-up of each tree removes what a write left in it, and no other file of either.
