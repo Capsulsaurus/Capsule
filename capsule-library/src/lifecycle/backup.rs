@@ -1085,6 +1085,10 @@ impl Workspace {
             Some(held) => self.hold_superseded(held)?,
             None => None,
         };
+        let original = match held {
+            Some(_) => original.map(StagedOriginal::replacing),
+            None => original,
+        };
         let fetched = self.original_is_fetched(&asset.asset_id);
         self.write_staged_asset(&asset, original)
             .inspect_err(|_| self.restore_superseded())?;

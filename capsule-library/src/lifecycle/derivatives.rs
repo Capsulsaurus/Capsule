@@ -50,6 +50,7 @@ use super::{
     AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Previews, Result, Workspace, media_dir,
 };
 use crate::exif::ExifExtract;
+use crate::library::media_name::Record;
 
 pub(crate) mod ahead;
 mod missing;
@@ -474,7 +475,7 @@ fn stored_manifests(
     dir: &Path,
     asset_id: Uuid,
 ) -> std::result::Result<Vec<DerivativeManifest>, String> {
-    let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
+    let path = Record::DerivativeManifests.path_in(dir, &asset_id);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -910,7 +911,7 @@ impl Workspace {
         }
         match cbor::to_canonical_vec(&manifests) {
             Ok(bundle) => {
-                let path = dir.join(format!("{stem}.derivatives.cbor"));
+                let path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
                 if let Err(error) = fs::write(&path, bundle) {
                     tracing::warn!(
                         asset_id = %asset.asset_id,
@@ -971,7 +972,7 @@ impl Workspace {
         let album = self.album(&asset.album_id)?;
         let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
         let stem = asset_id.simple().to_string();
-        let bundle = match fs::read(dir.join(format!("{stem}.derivatives.cbor"))) {
+        let bundle = match fs::read(Record::DerivativeManifests.path_in(&dir, asset_id)) {
             Ok(bundle) => bundle,
             Err(error) => {
                 tracing::debug!(%error, "derivatives: no bundle to read one from");

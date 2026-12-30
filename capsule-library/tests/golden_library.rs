@@ -400,7 +400,7 @@ fn a_golden_library_gets_its_sidecars_back_from_the_sealed_metadata() {
     for golden in golden_libraries() {
         for (id, asset) in &golden.expected.assets {
             let folder = golden.root().join("media").join(&asset.folder);
-            let sidecar = folder.join(format!("{}.cbor", id.simple()));
+            let sidecar = folder.join(format!("{}.sidecar.cbor", id.simple()));
             assert!(sidecar.is_file());
             fs::write(sidecar, b"damaged").unwrap();
         }
@@ -481,8 +481,8 @@ fn a_path_of_the_table_names_its_files_and_no_others() {
         "media/2024/2024-07/derivatives/0190ab.jpg"
     ));
     assert!(names(
-        "media/…/{uuid}.cbor",
-        "media/2024/2024-07/0190ab.cbor"
+        "media/…/{uuid}.sidecar.cbor",
+        "media/2024/2024-07/0190ab.sidecar.cbor"
     ));
     assert!(names(".library/docs/", ".library/docs/albums/0190ab.cbor"));
     assert!(!names(".library/docs/", ".library/documents"));

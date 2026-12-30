@@ -751,11 +751,10 @@ fn assert_left(summary: &ImportExecutionSummary, path: &Path, reason: LeftInPlac
 }
 
 #[test]
-fn links_hard_links_and_reserved_names_stay_and_the_rest_goes() {
+fn links_and_hard_links_stay_and_the_rest_goes() {
     let fixture = Fixture::with(&[
         ("a.jpg", b"plain".to_vec()),
         ("b.jpg", b"two names".to_vec()),
-        ("c.cbor", b"another program's".to_vec()),
         ("pair.jpg", b"linked pair".to_vec()),
         ("pair.arw", b"its raw file".to_vec()),
     ]);
@@ -769,19 +768,18 @@ fn links_hard_links_and_reserved_names_stay_and_the_rest_goes() {
     let mut ws = library(&fixture.library());
     let summary = relocate(&mut ws, &source);
     assert_eq!(summary.imported_count(), 1, "{summary:?}");
-    assert_eq!(summary.left_in_place_count(), 5);
+    assert_eq!(summary.left_in_place_count(), 4);
     assert_eq!(summary.error_count(), 0);
     assert_left(&summary, &source.join("link.jpg"), LeftInPlace::Link);
     assert_left(&summary, &source.join("b.jpg"), LeftInPlace::HardLinked);
-    assert_left(&summary, &source.join("c.cbor"), LeftInPlace::ReservedName);
     assert_left(&summary, &source.join("pair.jpg"), LeftInPlace::HardLinked);
     assert_left(&summary, &source.join("pair.arw"), LeftInPlace::WithPrimary);
-    assert_eq!(files_below(&source).len(), 4, "and the link");
+    assert_eq!(files_below(&source).len(), 3, "and the link");
     assert_eq!(fs::read(&outside).unwrap(), b"behind the link");
 
     let records = ImportRecords::of(ws.root());
     let run = records.run(records.run_ids().unwrap()[0]).unwrap();
-    assert_eq!(run.counts()[&RecordedOutcome::LeftInPlace], 5);
+    assert_eq!(run.counts()[&RecordedOutcome::LeftInPlace], 4);
 
     // Once the reason is gone, the next run takes the pair as one.
     fs::remove_file(fixture.dir.path().join("third")).unwrap();
@@ -814,56 +812,41 @@ fn a_file_that_stays_dates_its_copy_that_goes() {
     assert_eq!(faults::bytes_read(&other), unread, "no other has its size");
 }
 
-/// A leftover of another program beside a photo or in its group stays, and the photos go.
+/// The signed name is cleaned. The record of the run has the path as it was, bytes included.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_tmp_file_beside_a_photo_stays_and_the_photo_goes() {
-    let fixture = Fixture::with(&[
-        ("a.jpg", b"the photo".to_vec()),
-        ("a.jpg.tmp", b"half of the photo".to_vec()),
-        ("pair.arw", b"the raw".to_vec()),
-        ("pair.jpg", b"the jpeg".to_vec()),
-        ("pair.tmp", b"beside the pair".to_vec()),
-    ]);
-    let mut ws = library(&fixture.library());
-    let summary = relocate(&mut ws, &fixture.source());
-    assert_eq!(summary.imported_count(), 3, "{summary:?}");
-    assert_eq!(
-        (summary.left_in_place_count(), summary.error_count()),
-        (2, 0)
-    );
-    for name in ["a.jpg.tmp", "pair.tmp"] {
-        let path = fixture.source().join(name);
-        assert_left(&summary, &path, LeftInPlace::ReservedName);
+fn the_import_record_keeps_a_path_the_signed_name_cannot() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.source()).unwrap();
+    let names: [&[u8]; 3] = [b" b\xffd.jpg", b"back\\slash.jpg", b"line\nbreak.jpg "];
+    let mut paths = names.map(|name| fixture.source().join(std::ffi::OsStr::from_bytes(name)));
+    for path in &paths {
+        fs::write(path, path.as_os_str().as_bytes()).unwrap();
     }
-    assert_eq!(files_below(&fixture.source()).len(), 2);
-    assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
-}
+    let mut ws = library(&fixture.library());
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 3);
+    let mut signed: Vec<_> = ws
+        .asset_ids()
+        .iter()
+        .map(|id| {
+            ws.asset(id)
+                .unwrap()
+                .sidecar
+                .original_filename
+                .clone()
+                .unwrap()
+        })
+        .collect();
+    signed.sort();
+    assert_eq!(signed, ["backslash.jpg", "b\u{fffd}d.jpg", "linebreak.jpg"]);
 
-/// The library's name of an original is its id and its ending, so the ending can be too long.
-#[test]
-fn a_file_with_too_long_an_ending_stays() {
-    let longest = format!("a.{}", "x".repeat(222));
-    let too_long = format!("a.{}", "x".repeat(223));
-    let far_too_long = format!("a.{}", "x".repeat(240));
-    let bytes = |name: &str| name.len().to_string().into_bytes();
-    let files = [&longest, &too_long, &far_too_long].map(|name| (name.as_str(), bytes(name)));
-    let fixture = Fixture::with(&files);
-    let mut ws = library(&fixture.library());
-    let summary = relocate(&mut ws, &fixture.source());
-    assert_eq!(
-        (summary.imported_count(), summary.error_count()),
-        (1, 0),
-        "{summary:?}"
-    );
-    for name in [&too_long, &far_too_long] {
-        let path = fixture.source().join(name);
-        assert_left(&summary, &path, LeftInPlace::NameTooLong);
-        assert_eq!(fs::read(&path).unwrap(), bytes(name));
-    }
-    drop(ws);
-    let ws = reopen(&fixture.library());
-    assert!(ws.stranded_originals().is_empty());
-    assert_clean(&ws, &files[..1]);
+    let records = ImportRecords::of(ws.root());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    let mut recorded: Vec<_> = run.files.iter().map(|file| file.path.clone()).collect();
+    recorded.sort();
+    paths.sort();
+    assert_eq!(recorded, paths);
 }
 
 /// Another library in the source keeps every one of its files, and is as good as before.
@@ -1130,24 +1113,49 @@ fn an_original_whose_place_is_taken_stays_in_the_library() {
     }
 }
 
-/// A version before this mode deletes an old `{id}.tmp` below `media/` as a leftover of its own. So a
-/// source with that ending never goes there, where it would be the only copy.
+/// No ending is reserved: a file that has the ending of a record or of an unfinished write goes like
+/// any other, and no scrub takes it for one of the library's own.
 #[test]
-fn an_old_file_named_tmp_outlives_the_scrub() {
-    let files = [
-        ("x.tmp", b"named like scratch".to_vec()),
-        ("Y.TMP", b"the same in capitals".to_vec()),
-    ];
+fn files_with_the_endings_of_records_go_and_outlive_the_scrub() {
+    let files: Vec<(&str, Vec<u8>)> = [
+        "x.cbor",
+        "x.CBOR",
+        "x.tmp",
+        "Y.TMP",
+        "x.new",
+        "x.provenance.cbor",
+        "x.sidecar.cbor",
+        "x.metadata.bin",
+        "a.jpg.tmp",
+        "none",
+        "trailing.",
+    ]
+    .map(|name| (name, format!("the bytes of {name}").into_bytes()))
+    .to_vec();
     let fixture = Fixture::with(&files);
     let mut ws = library(&fixture.library());
     let summary = relocate(&mut ws, &fixture.source());
-    assert_eq!(summary.imported_count(), 0, "{summary:?}");
-    for (name, bytes) in &files {
-        let path = fixture.source().join(name);
-        assert_left(&summary, &path, LeftInPlace::ReservedName);
-        assert_eq!(&fs::read(&path).unwrap(), bytes);
+    assert_eq!(summary.imported_count(), files.len(), "{summary:?}");
+    assert!(files_below(&fixture.source()).is_empty());
+    drop(ws);
+
+    let media = fixture.library().join("media");
+    // The start of the year 2100.
+    let later = std::time::UNIX_EPOCH + std::time::Duration::from_hours(24 * 47_482);
+    crate::library::scrub::scrub_unfinished_before(&media, later).unwrap();
+    let ws = reopen(&fixture.library());
+    assert!(ws.check(true).findings.is_empty());
+    for id in ws.asset_ids() {
+        let name = ws
+            .asset(&id)
+            .unwrap()
+            .sidecar
+            .original_filename
+            .clone()
+            .unwrap();
+        let held = fs::read(ws.original_path(&id).unwrap()).unwrap();
+        assert_eq!(held, format!("the bytes of {name}").into_bytes());
     }
-    assert!(files_below(&fixture.library().join("media")).is_empty());
 }
 
 // ── Refusals ────────────────────────────────────────────────────────────────

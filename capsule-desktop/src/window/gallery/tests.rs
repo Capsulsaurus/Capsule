@@ -314,7 +314,7 @@ fn a_flag_that_fails_while_the_library_closes_is_told_on_the_first_page() {
         // Nothing can take the place of a folder.
         let original = ws.original_path(&one).unwrap();
         let sidecar = original.parent().map(Path::to_owned).unwrap();
-        let sidecar = sidecar.join(format!("{}.cbor", one.simple()));
+        let sidecar = sidecar.join(format!("{}.sidecar.cbor", one.simple()));
         std::fs::remove_file(&sidecar).unwrap();
         std::fs::create_dir(&sidecar).unwrap();
     });

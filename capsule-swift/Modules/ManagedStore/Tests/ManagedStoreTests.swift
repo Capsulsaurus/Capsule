@@ -22,7 +22,7 @@ struct ManagedLibraryLayoutTests {
         let date = Date(timeIntervalSince1970: 1720000000)
         let media = layout.mediaFile(uuid: "abc", fileExtension: "heic", captureDate: date)
         let sidecar = layout.sidecarFile(forMediaFile: media)
-        #expect(sidecar.lastPathComponent == "abc.cbor")
+        #expect(sidecar.lastPathComponent == "abc.sidecar.cbor")
         #expect(sidecar.deletingLastPathComponent() == media.deletingLastPathComponent())
         #expect(sidecar == layout.sidecarFile(uuid: "abc", captureDate: date))
     }

@@ -98,7 +98,7 @@ fn write_signed(dir: &Path, sidecar: &SidecarV1) {
 fn write_sidecar_alone(dir: &Path, sidecar: &SidecarV1) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
-        dir.join(format!("{}.cbor", sidecar.uuid.simple())),
+        dir.join(format!("{}.sidecar.cbor", sidecar.uuid.simple())),
         sidecar.to_canonical_vec(),
     )
     .unwrap();
@@ -160,7 +160,7 @@ fn an_unsigned_sidecar_is_skipped_not_indexed() {
     fs::create_dir_all(&media_dir).unwrap();
 
     fs::write(
-        media_dir.join("dddd000000000000000000000000004.cbor"),
+        media_dir.join("dddd0000000000000000000000000004.sidecar.cbor"),
         legacy_sidecar_bytes("dddd0000-0000-0000-0000-000000000004", &"d".repeat(64)),
     )
     .unwrap();
@@ -512,7 +512,7 @@ fn a_rebuild_does_not_index_a_sidecar_without_a_readable_chain() {
 
     for id in [missing, torn] {
         assert!(lib.db.find_by_uuid(&id.to_string()).unwrap().is_none());
-        assert!(media.join(format!("{}.cbor", id.simple())).exists());
+        assert!(media.join(format!("{}.sidecar.cbor", id.simple())).exists());
     }
     assert_eq!(fs::read(&chain).unwrap(), b"torn");
 }
@@ -529,7 +529,7 @@ fn mutate_signed_sidecar_on_disk(
     asset_id: &Uuid,
     mutate: impl FnOnce(&mut SidecarV1),
 ) {
-    let name = format!("{}.cbor", asset_id.simple());
+    let name = format!("{}.sidecar.cbor", asset_id.simple());
     let path = WalkDir::new(root.join("media"))
         .into_iter()
         .filter_map(std::result::Result::ok)

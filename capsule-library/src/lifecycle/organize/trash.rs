@@ -27,6 +27,7 @@ use super::super::provenance::Deletion;
 use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
+use crate::library::media_name::{Record, original_name};
 use crate::library::paths::{
     ThumbnailSize, meta_cache_path, recorded_path_within, thumbnail_path, transcode_h264_path,
     transcode_live_path,
@@ -825,7 +826,7 @@ impl Workspace {
         ext: Option<&str>,
     ) -> Result<Vec<PathBuf>> {
         let mut files: Vec<PathBuf> = ext
-            .map(|ext| dir.join(format!("{}.{ext}", asset_id.simple())))
+            .map(|ext| dir.join(original_name(asset_id, ext)))
             .into_iter()
             .collect();
         files.extend(self.fetched_files(asset_id)?);
@@ -835,11 +836,10 @@ impl Workspace {
     /// Where the rest of `asset_id` but its derivatives may be, in the order a purge removes it:
     /// the cache entries, then the sidecar and the metadata blobs in the shard directory `dir`.
     fn record_files(&self, dir: &Path, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
-        let simple = asset_id.simple();
         let mut files = self.cache_paths(asset_id)?;
-        files.push(dir.join(format!("{simple}.cbor")));
-        files.push(dir.join(format!("{simple}.metadata.bin")));
-        files.push(dir.join(CREATE_METADATA_DIR).join(format!("{simple}.bin")));
+        files.push(Record::Sidecar.path_in(dir, asset_id));
+        files.push(Record::SealedMetadata.path_in(dir, asset_id));
+        files.push(Record::CreateMetadata.path_in(&dir.join(CREATE_METADATA_DIR), asset_id));
         Ok(files)
     }
 
@@ -874,20 +874,20 @@ impl Workspace {
     /// `provenance`, and return its tombstone. `None` when no purge of this chain head was
     /// begun; a marker that names another head is stale and is dropped. `None` too, with the marker
     /// left for a later version, when a newer one wrote the asset.
-    #[tracing::instrument(skip_all, fields(asset = stem))]
+    #[tracing::instrument(skip_all, fields(%asset_id))]
     pub(in crate::lifecycle) fn resume_purge(
         &self,
         provenance: &Path,
-        stem: &str,
+        asset_id: Uuid,
     ) -> Result<Option<(Uuid, ProvenanceChain)>> {
-        let (Some(dir), Ok(asset_id)) = (provenance.parent(), Uuid::parse_str(stem)) else {
+        let Some(dir) = provenance.parent() else {
             return Ok(None);
         };
         let marker = purge_marker(&self.root, &asset_id);
         let Ok(marked) = fs::read_to_string(&marker) else {
             return Ok(None);
         };
-        if let Some(newer) = newer_files(dir, stem) {
+        if let Some(newer) = newer_files(dir, &asset_id) {
             tracing::warn!(%newer, "purge: a newer version wrote this asset; the purge begun is left to it");
             return Ok(None);
         }

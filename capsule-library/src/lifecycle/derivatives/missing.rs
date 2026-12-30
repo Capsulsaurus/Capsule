@@ -29,6 +29,7 @@ use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_mani
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
 use crate::library::load_receipts;
+use crate::library::media_name::Record;
 use crate::utils::paths::write_durable;
 
 /// What a run of [`Workspace::make_missing_derivatives`] found and did.
@@ -388,7 +389,7 @@ impl Workspace {
             manifests.push(derivative.manifest);
         }
         // Last, and whole: until it names them, the files above are nobody's and are made again.
-        let path = dir.join(format!("{stem}.derivatives.cbor"));
+        let path = Record::DerivativeManifests.path_in(&dir, &asset_id);
         let bundle =
             cbor::to_canonical_vec(&manifests).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         write_durable(&path, &bundle).map_err(|e| write_error(&path, &e))?;

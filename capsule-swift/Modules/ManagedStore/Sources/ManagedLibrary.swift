@@ -130,8 +130,8 @@ public actor ManagedLibrary {
     /// The media file an asset's bytes live in, or `nil` when none is on disk.
     ///
     /// Found by stem: the catalog does not record the extension the importer
-    /// derived. The paired `.cbor` sidecar shares the stem and is skipped, so the
-    /// answer is always the original, never its record.
+    /// derived. An original's name has one dot and that of its records two, so a
+    /// name that is the id without its last extension is always the original.
     ///
     /// The stem is compared in ``fileStemKey(_:)`` form, so the lookup holds on
     /// both lanes: the Rust workspace names an original `{uuid.simple()}.{ext}`
@@ -146,7 +146,6 @@ public actor ManagedLibrary {
         let key = Self.fileStemKey(uuid)
         return try await fileStore.contentsOfDirectory(at: directory).first { entry in
             Self.fileStemKey(entry.deletingPathExtension().lastPathComponent) == key
-                && entry.pathExtension.lowercased() != Self.sidecarExtension
         }
     }
 
@@ -184,7 +183,4 @@ public actor ManagedLibrary {
         try await fileStore.write(coder.encode(sidecar), to: url)
         CapsuleLog.managedStore.debug("sidecar updated for \(uuid, privacy: .public)")
     }
-
-    /// The extension every sidecar is written under; see ``ManagedLibraryLayout``.
-    private static let sidecarExtension = "cbor"
 }
