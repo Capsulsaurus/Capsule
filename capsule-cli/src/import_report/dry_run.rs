@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::ImportMode;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
