@@ -274,6 +274,9 @@ pub(super) struct Place {
     pub taken: Taken,
     /// The assets that are there, which are left out of the plan.
     pub there: BTreeSet<Uuid>,
+    /// Whether no two photos may have names that differ in their endings alone, but for those of one
+    /// pair. What another program makes of a photo often has its name with another ending.
+    pub one_stem_each: bool,
 }
 
 impl Place {
@@ -282,6 +285,7 @@ impl Place {
             target,
             taken: Taken::default(),
             there: BTreeSet::new(),
+            one_stem_each: false,
         }
     }
 }
@@ -365,6 +369,7 @@ impl Workspace {
             target,
             taken,
             there,
+            one_stem_each,
         } = place;
         let format = options.kind.format(options.quality);
         if let Some(format) = format.filter(|format| !format.is_available()) {
@@ -459,7 +464,7 @@ impl Workspace {
             .count();
         let videos_unexamined = items.iter().filter(|item| is_video(item.asset)).count();
 
-        let (groups, renamed) = self.lay_out(items, &options, target, taken);
+        let (groups, renamed) = self.lay_out(items, &options, (target, one_stem_each), taken);
         let (parts, oversized) = split(groups, &options);
         refused.sort_by_key(|refusal| refusal.asset);
         let plan = Plan {
@@ -588,7 +593,7 @@ impl Workspace {
         &self,
         items: Vec<Item<'_>>,
         options: &ExportOptions,
-        target: Target,
+        (target, one_stem_each): (Target, bool),
         mut taken: Taken,
     ) -> (Vec<Vec<Entry>>, Vec<Renamed>) {
         let mut groups: Vec<Vec<Item<'_>>> = Vec::with_capacity(items.len());
@@ -628,6 +633,7 @@ impl Workspace {
                 &wanted,
                 &mut taken,
                 options.sidecars,
+                one_stem_each,
             ));
         }
 
@@ -803,6 +809,7 @@ fn name_media(
     wanted: &str,
     taken: &mut Taken,
     sidecars: Sidecars,
+    one_stem_each: bool,
 ) -> Vec<PathBuf> {
     let path = |item: &Item<'_>, counter: &str| match &item.own {
         Some((stem, ending)) => format!("{folder}{stem}{counter}{ending}"),
@@ -821,6 +828,11 @@ fn name_media(
             continue;
         }
         let photos: Vec<String> = group.iter().map(|item| path(item, &counter)).collect();
+        let is_free = |photo: &String| taken.is_free_stem(&stem_of(Path::new(photo)));
+        // Each keeps its own stem where nothing was made up above.
+        if one_stem_each && !is_generated && !photos.iter().all(is_free) {
+            continue;
+        }
         let mut kept = photos.clone();
         if sidecars.xmp {
             kept.extend(photos.iter().map(|photo| format!("{photo}.xmp")));
@@ -831,16 +843,21 @@ fn name_media(
         if taken.files(kept.iter().map(String::as_str)) {
             let photos: Vec<PathBuf> = photos.into_iter().map(PathBuf::from).collect();
             for photo in &photos {
-                taken.stem(&photo.with_extension("").display().to_string());
+                taken.stem(&stem_of(photo));
             }
             return photos;
         }
     }
 }
 
+/// The path of `photo` without its ending.
+pub(super) fn stem_of(photo: &Path) -> String {
+    photo.with_extension("").display().to_string()
+}
+
 /// What the photos that share a stem have in common.
 fn stem_key(photo: &Path) -> PathBuf {
-    names::key(&photo.with_extension("").display().to_string()).into()
+    names::key(&stem_of(photo)).into()
 }
 
 /// Fill parts in order. A group that does not fit in what is left of one starts the next.

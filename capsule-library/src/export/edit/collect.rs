@@ -4,7 +4,7 @@
 //! cut off leaves nothing that the next one would do twice. The record is written last.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -65,6 +65,8 @@ pub enum UnmatchedReason {
     InTrash,
     /// Its name is not Unicode.
     Name,
+    /// It is a link, which is not followed, or something else that is no plain file.
+    NotAFile,
 }
 
 impl std::fmt::Display for UnmatchedReason {
@@ -75,6 +77,7 @@ impl std::fmt::Display for UnmatchedReason {
             Self::PhotoGone => "its photo is in the trash or not in this library",
             Self::InTrash => "the same picture is in the trash",
             Self::Name => "its name is not Unicode",
+            Self::NotAFile => "it is a link or something else that is no plain file",
         })
     }
 }
@@ -152,7 +155,8 @@ struct Photo {
 /// Which photo `name` was made of: the one with the longest stem that `name` starts with, up to its
 /// end or a character that is neither a letter nor a digit. So `IMG_1_DxO.jpg` is of `IMG_1.nef` and
 /// not of `IMG_10.nef`. Of photos that share a stem it is the one whose whole name `name` starts
-/// with, else one of the same kind, a video or a picture, and the RAW before another.
+/// with, else one of the same kind, a video or a picture. Where those are one stack it is the RAW, and
+/// where they are not, nothing tells them apart.
 fn photo_of(
     name: &str,
     photos: &[Photo],
@@ -169,13 +173,18 @@ fn photo_of(
             Reverse(photo.stem.len()),
             !name.starts_with(&photo.whole),
             is_video(&photo.ext) != is_video(ext),
-            !RAW_EXTS.contains(&photo.ext.as_str()),
         )
     };
-    let best = photos.iter().filter(starts).min_by_key(|photo| rank(photo));
-    let best = best.ok_or(UnmatchedReason::NoPhoto)?;
-    let mut equal = photos.iter().filter(starts);
-    if equal.any(|other| rank(other) == rank(best) && !are_one(&other.asset, &best.asset)) {
+    let first = photos.iter().filter(starts).map(rank).min();
+    let first = first.ok_or(UnmatchedReason::NoPhoto)?;
+    let equal = photos.iter().filter(starts);
+    let equal: Vec<&Photo> = equal.filter(|photo| rank(photo) == first).collect();
+    let is_raw = |photo: &&&Photo| RAW_EXTS.contains(&photo.ext.as_str());
+    let best = equal.iter().find(is_raw).unwrap_or(&equal[0]);
+    if equal
+        .iter()
+        .any(|other| !are_one(&other.asset, &best.asset))
+    {
         return Err(UnmatchedReason::SeveralPhotos);
     }
     Ok(best.asset)
@@ -183,7 +192,7 @@ fn photo_of(
 
 /// The name a file attached to a photo has in the library, where the photo is `imported` and in the
 /// folder `photo`. The two differ where two photos had one name.
-fn attached_name(file: &str, photo: &str, imported: Option<&str>) -> String {
+pub(super) fn attached_name(file: &str, photo: &str, imported: Option<&str>) -> String {
     let (file, photo): (String, String) = (file.nfc().collect(), photo.nfc().collect());
     let stem = |name: &str| match name.rfind('.') {
         Some(at) if at > 0 => name[..at].to_owned(),
@@ -203,6 +212,13 @@ fn attached_name(file: &str, photo: &str, imported: Option<&str>) -> String {
     } else {
         file
     }
+}
+
+/// Whether `name` is one that programs give a file while they write it.
+fn has_temporary_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let endings = ["~", ".part", ".partial", ".tmp", ".crdownload"];
+    endings.iter().any(|ending| name.ends_with(ending))
 }
 
 impl Workspace {
@@ -232,6 +248,7 @@ impl Workspace {
                 ..Collected::default()
             },
             workspace: self,
+            paths: BTreeMap::new(),
         };
         let before = run.record.clone();
         let mut found = run.changed(folder)?;
@@ -269,6 +286,8 @@ struct Collecting<'a> {
     workspace: &'a mut Workspace,
     record: Record,
     report: Collected,
+    /// The files that are in the folder, by their names as names are compared.
+    paths: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Collecting<'_> {
@@ -281,7 +300,7 @@ impl Collecting<'_> {
         let mut found = Vec::new();
         for entry in walk {
             let entry = entry.map_err(|error| EditError::Folder(error.into()))?;
-            if !entry.file_type().is_file() {
+            if entry.file_type().is_dir() {
                 continue;
             }
             let below = entry.path().strip_prefix(folder).unwrap_or(entry.path());
@@ -297,34 +316,67 @@ impl Collecting<'_> {
             if path == RECORD {
                 continue;
             }
+            if !entry.file_type().is_file() {
+                tracing::debug!(path, "edit folder: what is no plain file is left there");
+                self.report.unmatched.push(Unmatched {
+                    path,
+                    reason: UnmatchedReason::NotAFile,
+                });
+                continue;
+            }
             let meta = entry
                 .metadata()
                 .map_err(|error| EditError::Folder(error.into()))?;
-            let seen = Seen::of(&meta);
-            // A small file is always read, so that no change of a sidecar is missed.
-            let looks_the_same = self.filed(&path).is_some_and(|(_, filed)| {
-                matches!(filed.what, What::Photo | What::Result) && filed.seen == Some(seen)
+            let of_name = self.paths.entry(key(&path)).or_default();
+            of_name.insert(path.clone());
+            found.push(Found {
+                path,
+                full: entry.path().to_owned(),
+                seen: Seen::of(&meta),
             });
-            if looks_the_same {
-                self.report.unchanged += 1;
-            } else {
-                found.push(Found {
-                    path,
-                    full: entry.path().to_owned(),
-                    seen,
-                });
-            }
         }
+        // Once every name is known.
+        let mut unchanged = 0;
+        found.retain(|file| {
+            // A small file is always read, so that no change of a sidecar is missed.
+            let looks_the_same = self.filed(&file.path).is_some_and(|(_, filed)| {
+                matches!(filed.what, What::Photo | What::Result)
+                    && filed.seen == Some(file.seen)
+                    && self.has(&filed)
+            });
+            unchanged += usize::from(looks_the_same);
+            !looks_the_same
+        });
+        self.report.unchanged = unchanged;
         Ok(found)
     }
 
+    /// Whether this library has what the record says of a file. The record can be of another library,
+    /// or this one restored from before the file was collected.
+    fn has(&self, filed: &Filed) -> bool {
+        let Some(asset) = self.workspace.asset(&filed.asset) else {
+            return false;
+        };
+        let is_it = asset.sidecar.hash.to_hex() == filed.sha256;
+        match filed.what {
+            // Capsule wrote it, and nothing in it is to be collected.
+            What::Xmp => true,
+            What::Attached => is_it && self.workspace.photo_of(&filed.asset).is_some(),
+            What::Result => is_it,
+            // One that came back with other bytes is an asset beside the photo.
+            What::Photo => is_it || matches!(self.held(&filed.sha256, &filed.asset), Ok(Some(_))),
+        }
+    }
+
     /// What the record says of the file at `path`, and how it spells it. A computer can give a
-    /// name back with its accents written in another way.
+    /// name back with its accents or its case written in another way, but where the folder has two
+    /// such names they are two files.
     fn filed(&self, path: &str) -> Option<(String, Filed)> {
         let exact = self.record.files.get_key_value(path);
         exact
             .or_else(|| {
                 let wanted = key(path);
+                self.paths.get(&wanted).filter(|there| there.len() == 1)?;
                 self.record
                     .files
                     .iter()
@@ -365,14 +417,23 @@ impl Collecting<'_> {
         }
         // A picture that was sent is most often as it was, so it is copied only once it is not.
         let filed = self.filed(&file.path);
+        let known = filed.as_ref().filter(|(_, filed)| self.has(filed));
+        // A program can begin with an empty file, and give it its name before it is whole.
+        let is_begun = file.seen.size == 0 || has_temporary_name(file.name());
+        if known.is_none() && is_begun {
+            return self.unfinished(file);
+        }
         let staging = Staging::of(self.workspace.root());
-        let mut read = staging.read(&file.full, filed.is_none() && !self.report.dry_run);
-        if let (Some((path, filed)), Ok(source)) = (&filed, &read) {
+        let mut read = staging.read(&file.full, known.is_none() && !self.report.dry_run);
+        if let (Some((path, filed)), Ok(source)) = (known, &read) {
             if source.hash.to_hex() == filed.sha256 {
                 self.report.unchanged += 1;
                 let (path, filed) = (path.clone(), filed.clone());
                 self.file(path, file, filed.asset, filed.what, source.hash);
                 return;
+            }
+            if is_begun {
+                return self.unfinished(file);
             }
             if !self.report.dry_run {
                 read = staging.read(&file.full, true);
@@ -432,7 +493,7 @@ impl Collecting<'_> {
         let Some(photo) = self.live(&photo) else {
             return self.unmatched(file, UnmatchedReason::PhotoGone);
         };
-        let held = match self.held(source.hash, &photo) {
+        let held = match self.held(&source.hash.to_hex(), &photo) {
             Ok(held) => held,
             Err(error) => return self.failed(file, &error),
         };
@@ -451,8 +512,12 @@ impl Collecting<'_> {
                 Some(_) => self.report.already_held += 1,
                 None => self.brought(file, kind, photo, None, true),
             }
-            // Not written, but a sidecar of this picture finds it.
-            return self.file(path, file, known.unwrap_or(photo), What::Result, hash);
+            // Not written, but a sidecar of this picture finds it, and a photo is still one.
+            return if sent.is_some() {
+                self.file(path, file, photo, What::Photo, hash);
+            } else {
+                self.file(path, file, known.unwrap_or(photo), What::Result, hash);
+            };
         }
         let asset = match known {
             Some(asset) => asset,
@@ -578,6 +643,12 @@ impl Collecting<'_> {
             let all = self.record.files.iter();
             all.filter(|(_, filed)| matches!(filed.what, What::Photo | What::Result))
         };
+        // As it is written first, since two names there can differ in their case alone.
+        let exact: Vec<PathBuf> = pictures().map(|(path, _)| PathBuf::from(path)).collect();
+        let found = photo_of_sidecar(Path::new(path), &exact).and_then(|of| of.to_str());
+        if let Some((of, filed)) = found.and_then(|of| self.record.files.get_key_value(of)) {
+            return Some((name(of), filed.asset));
+        }
         let beside: BTreeMap<PathBuf, &String> = pictures()
             .map(|(path, _)| (PathBuf::from(key(path)), path))
             .collect();
@@ -605,12 +676,12 @@ impl Collecting<'_> {
 
     /// The asset with these bytes in the album of `photo`, and whether it is in the trash. One that
     /// is not goes first.
-    fn held(&self, hash: Hash32, photo: &Uuid) -> Result<Option<(Uuid, bool)>, LifecycleError> {
+    fn held(&self, sha256: &str, photo: &Uuid) -> Result<Option<(Uuid, bool)>, LifecycleError> {
         let ws = &self.workspace;
         let album = ws.asset(photo).map(|photo| photo.album_id);
         let ids = ws
             .db()
-            .ids_by_hash(&hash.to_hex())
+            .ids_by_hash(sha256)
             .map_err(|error| LifecycleError::Db(error.to_string()))?;
         let same = ids.iter().filter_map(|id| ws.asset(&id.parse().ok()?));
         let mut same: Vec<(bool, Uuid)> = same
@@ -654,6 +725,8 @@ impl Collecting<'_> {
             defer_source_release: true,
             attached_to: attached.is_some().then_some(*photo),
             enrichment: Some(enrichment),
+            // From the start, or a run that is cut off here shows what the user hid.
+            hidden: attached.is_none() && self.workspace.is_hidden(photo),
             ..SignedImportOptions::default()
         };
         let read = self

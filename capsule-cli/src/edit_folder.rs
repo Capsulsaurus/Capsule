@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use capsule_library::export::edit::{Collected, Kind, Order, Sent};
 use capsule_library::export::{Event, OriginalsHere};
-use capsule_library::lifecycle::Places;
+use capsule_library::lifecycle::{Places, Workspace};
 use capsule_library::places::Languages;
 use colored::Colorize as _;
 use eyre::Result;
+use uuid::Uuid;
 
 use crate::cli::EditFolderCommands;
 use crate::failure::Failure;
@@ -43,16 +44,30 @@ pub(crate) fn run(command: EditFolderCommands) -> Result<()> {
             for remark in &sent.search_remarks {
                 eprintln!("{}", format!("About the search: {remark}.").yellow());
             }
-            finish(args.json, &sent, |sent| print!("{}", render_sent(sent)))
+            let name = |id: &Uuid| name_of(&ws, id);
+            finish(args.json, &sent, |sent| {
+                print!("{}", render_sent(sent, &name));
+            })
         }
         EditFolderCommands::Collect { args, settle } => {
             let mut ws = open_workspace(&args.library, args.passphrase_stdin)?;
             let wait = || std::thread::sleep(Duration::from_secs(settle));
             let collected = ws.collect_edits(&args.folder, args.dry_run, &wait)?;
+            let name = |id: &Uuid| name_of(&ws, id);
             finish(args.json, &collected, |collected| {
-                print!("{}", render_collected(collected));
+                print!("{}", render_collected(collected, &name));
             })
         }
+    }
+}
+
+/// What the user calls the photo `id`, the name it was imported with, and its id, since two can have
+/// one name.
+fn name_of(ws: &Workspace, id: &Uuid) -> String {
+    let held = ws.asset(id);
+    match held.and_then(|asset| asset.sidecar.original_filename.as_deref()) {
+        Some(name) => format!("{name:?} ({id})"),
+        None => id.to_string(),
     }
 }
 
@@ -63,14 +78,26 @@ fn count(number: usize, one: &str) -> String {
 }
 
 /// What a send did, as lines.
-fn render_sent(sent: &Sent) -> String {
+fn render_sent(sent: &Sent, name: &dyn Fn(&Uuid) -> String) -> String {
     let mut out = String::new();
     for refusal in &sent.refused {
-        let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
+        let _ = writeln!(
+            out,
+            "Left out: {}: {}.",
+            name(&refusal.asset),
+            refusal.reason
+        );
     }
     export::tell_renamed(&mut out, &sent.renamed);
     for failure in &sent.failed {
-        let _ = writeln!(out, "Failed: {}: {}.", failure.asset, failure.reason);
+        let _ = writeln!(out, "Failed: {}: {}.", name(&failure.asset), failure.reason);
+    }
+    for path in &sent.differing {
+        let _ = writeln!(
+            out,
+            "Left as it is: {path:?} is not what the library has now. A collect takes it if it was \
+             changed in the folder."
+        );
     }
     if sent.dry_run {
         for path in &sent.written {
@@ -90,7 +117,7 @@ fn render_sent(sent: &Sent) -> String {
 }
 
 /// What a collect did, as lines.
-fn render_collected(collected: &Collected) -> String {
+fn render_collected(collected: &Collected, name: &dyn Fn(&Uuid) -> String) -> String {
     let mut out = String::new();
     let would = if collected.dry_run {
         "Would take"
@@ -104,7 +131,12 @@ fn render_collected(collected: &Collected) -> String {
             Kind::ChangedPhoto => "a changed copy, beside the original, of",
             Kind::Attached => "a file attached to",
         };
-        let _ = writeln!(out, "{would}: {:?}, {as_what} {}.", file.path, file.photo);
+        let _ = writeln!(
+            out,
+            "{would}: {:?}, {as_what} {}.",
+            file.path,
+            name(&file.photo)
+        );
     }
     for path in &collected.unfinished {
         let _ = writeln!(out, "Still written: {path:?}. The next collect takes it.");

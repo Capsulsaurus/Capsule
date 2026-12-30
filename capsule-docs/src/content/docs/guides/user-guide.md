@@ -278,7 +278,8 @@ results:
    stacked with its photo, and a changed `.dop` is kept as a new version. The files stay in the folder.
 
 Your originals never change, and neither command writes over a file or deletes one. Run either again whenever you
-like: a photo or a result that is there already is not taken twice. A file that is still written is left for the
+like: a photo or a result that is there already is not taken twice. A second send also brings a `.dop` that the photo
+got since, and names one that differs in the folder without touching it. A file that is still written is left for the
 next collect. Read the report before you delete the folder: a file whose name matches no photo is named there and is
 not in the library. Look first with `--dry-run`. Leave `capsule-edit.json` in the folder, because without it nothing
 can be collected.

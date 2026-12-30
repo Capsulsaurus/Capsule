@@ -214,16 +214,20 @@ fn a_collect_that_was_cut_off_is_finished_and_doubles_nothing() {
 fn a_file_of_no_photo_is_named_and_left() {
     let mut desk = Desk::new();
     let photos = desk.import(&[
-        ("a.png", &picture("1")),
-        ("a.webp", &picture("2")),
+        ("a.NEF", &picture("1")),
+        ("a.jpg", &picture("2")),
         ("b.png", &picture("3")),
     ]);
     desk.send(&photos);
     desk.ws.soft_delete(&photos[2], 30).unwrap();
+    // They were a pair when they left, and are two photos now.
+    for photo in &photos[..2] {
+        desk.ws.set_stack_membership(photo, None).unwrap();
+    }
     for name in [
         "other.png",
         "a_1.png",
-        "a.png_1.png",
+        "a.NEF_1.png",
         "b_1.png",
         "other.dop",
     ] {
@@ -325,4 +329,208 @@ fn a_raw_and_its_jpeg_are_one_and_the_edit_joins_their_stack() {
     );
     let asset = report.collected[0].asset.unwrap();
     assert_eq!(desk.stack(&asset).unwrap().0, stack);
+}
+
+/// Copy the folder `from`, with all it holds, to `to`.
+fn copy(from: &Path, to: &Path) {
+    for entry in walkdir::WalkDir::new(from) {
+        let entry = entry.unwrap();
+        let to = to.join(entry.path().strip_prefix(from).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(to).unwrap();
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_older_library_that_was_restored_gets_what_it_does_not_have() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.NEF", &picture("1")), ("a.NEF.dop", b"one")])[0];
+    let (library, backup) = (
+        desk.root.path().join("library"),
+        desk.root.path().join("old"),
+    );
+    copy(&library, &backup);
+    let later = desk.import(&[("b.png", &picture("2"))])[0];
+    desk.send(&[photo, later]);
+    desk.put("a_DxO.png", &picture("edited"));
+    desk.put("a.NEF.dop", b"two");
+    desk.put("a.NEF", &picture("painted over"));
+    assert_eq!(desk.collect().collected.len(), 3);
+    desk.is_settled();
+
+    desk.ws = crate::lifecycle::reopen_fast(&backup);
+    let report = desk.collect();
+    let taken: Vec<_> = report
+        .collected
+        .iter()
+        .map(|file| (file.path.as_str(), file.kind))
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            ("a.NEF", Kind::ChangedPhoto),
+            ("a_DxO.png", Kind::Picture),
+            ("a.NEF.dop", Kind::Attached),
+        ]
+    );
+    assert_eq!(desk.attached(&photo)[0].1, b"two");
+    // This one was imported after the backup, so nothing of it counts as done.
+    let left: Vec<_> = report
+        .unmatched
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(left, ["b.png", "b.xmp"]);
+    assert_eq!(report.unmatched[0].reason, UnmatchedReason::PhotoGone);
+    desk.is_settled();
+}
+
+#[test]
+fn a_file_that_was_detached_is_not_said_to_be_attached() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.NEF", &picture("1")), ("a.NEF.dop", b"one")])[0];
+    desk.send(&[photo]);
+    let file = desk.ws.attached_files(&photo)[0].asset_id;
+    desk.ws.set_attachment(&file, None).unwrap();
+    assert_eq!(desk.collect().collected[0].kind, Kind::Attached);
+    assert_eq!(desk.attached(&photo).len(), 1);
+    desk.is_settled();
+}
+
+#[test]
+fn the_edit_of_one_photo_never_goes_to_another_with_its_stem() {
+    let mut desk = Desk::new();
+    let raw = desk.import(&[("IMG_1.NEF", &picture("a raw"))])[0];
+    let other = desk.import(&[("IMG_1.JPG", &picture("another photo"))])[0];
+    desk.send(&[raw, other]);
+    // As a folder of an earlier version, which gave both the one stem.
+    let mut record = Record::read(&desk.folder()).unwrap().unwrap();
+    let is_other = |filed: &Filed| filed.asset == other && filed.what == What::Photo;
+    let named = record.files.iter().find(|(_, filed)| is_other(filed));
+    let (path, filed) = named.map(|(p, f)| (p.clone(), f.clone())).unwrap();
+    assert_eq!(path, "IMG_1 (2).JPG");
+    desk.put("IMG_1 (2)_DxO.png", &picture("of the other"));
+    assert_eq!(desk.collect().collected[0].photo, other);
+
+    record.files.remove(&path);
+    record.files.insert("IMG_1.JPG".to_owned(), filed);
+    record.write(&desk.folder()).unwrap();
+    std::fs::remove_file(desk.folder().join("IMG_1 (2)_DxO.png")).unwrap();
+    desk.put("IMG_1_DxO.png", &picture("of either"));
+    desk.put("IMG_1.JPG_DxO.png", &picture("of the other again"));
+    let report = desk.collect();
+    assert_eq!(report.collected.len(), 1);
+    assert_eq!(report.collected[0].photo, other);
+    let several = Unmatched {
+        path: "IMG_1_DxO.png".to_owned(),
+        reason: UnmatchedReason::SeveralPhotos,
+    };
+    assert!(report.unmatched.contains(&several), "{report:#?}");
+}
+
+#[test]
+fn two_names_that_differ_in_case_alone_are_two_files() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    desk.put("A.png", &picture("2"));
+    if desk.files().len() < 3 {
+        // This file system has one name for the two.
+        return;
+    }
+    let report = desk.collect();
+    assert_eq!(report.collected.len(), 1);
+    let brought = &report.collected[0];
+    assert_eq!(
+        (brought.path.as_str(), brought.kind),
+        ("A.png", Kind::Picture)
+    );
+    desk.is_settled();
+    // The two each have their sidecar.
+    let other = brought.asset.unwrap();
+    desk.put("A.png.dop", b"of the other");
+    desk.put("a.png.dop", b"of the photo");
+    assert!(desk.collect().is_complete());
+    assert_eq!(desk.attached(&other)[0].1, b"of the other");
+    assert_eq!(desk.attached(&photo)[0].1, b"of the photo");
+
+    // Where the folder has only one of them, another computer spelled it.
+    let folder = desk.folder();
+    std::fs::remove_file(folder.join("A.png")).unwrap();
+    std::fs::rename(folder.join("a.png"), folder.join("a.PNG")).unwrap();
+    let report = desk.collect();
+    assert!(
+        report.collected.is_empty() && report.is_complete(),
+        "{report:#?}"
+    );
+}
+
+#[test]
+fn an_empty_file_and_one_with_a_temporary_name_wait() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1")), ("a.png.dop", b"one")])[0];
+    desk.send(&[photo]);
+    let names = [
+        "a.png.cos",
+        "a.png.dop",
+        "a_1.png.crdownload",
+        "a_1.png.part",
+        "a_1.png.partial",
+        "a_1.png.tmp",
+        "a_1.png~",
+    ];
+    for name in names {
+        let bytes = if name.ends_with("cos") || name.ends_with("dop") {
+            Vec::new()
+        } else {
+            picture(name)
+        };
+        desk.put(name, &bytes);
+    }
+    let report = desk.collect();
+    assert!(
+        report.collected.is_empty() && report.unmatched.is_empty(),
+        "{report:#?}"
+    );
+    let mut waiting = report.unfinished;
+    waiting.sort_unstable();
+    assert_eq!(waiting, names);
+}
+
+#[test]
+fn an_edit_is_hidden_from_its_first_record_on() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    desk.ws.set_hidden(&photo, true).unwrap();
+    desk.put("a_1.png", &picture("edited"));
+    let asset = desk.collect().collected[0].asset.unwrap();
+    let hidden = desk.sidecar(&asset).hidden.clone();
+    assert_eq!(hidden.get(), Some(&true));
+    // The create and the stack, and none that hides it later.
+    let records = desk.ws.asset(&asset).unwrap().chain.records().len();
+    assert_eq!(records, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_named_and_not_followed() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    let elsewhere = desk.root.path().join("elsewhere.png");
+    std::fs::write(&elsewhere, picture("edited")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, desk.folder().join("a_1.png")).unwrap();
+    let report = desk.collect();
+    let left = Unmatched {
+        path: "a_1.png".to_owned(),
+        reason: UnmatchedReason::NotAFile,
+    };
+    assert_eq!(
+        (report.unmatched.as_slice(), report.collected.len()),
+        (&[left][..], 0)
+    );
 }

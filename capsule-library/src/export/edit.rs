@@ -15,6 +15,7 @@ use std::io::{self, BufReader, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use capsule_core::import::group::{may_be_sidecar, photo_of_sidecar};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,10 +23,11 @@ use uuid::Uuid;
 use super::document;
 use super::names::{self, Taken, Target};
 use super::options::{Container, ExportOptions, Folders, Selection, Sidecars};
-use super::plan::{Entry, Part, Place, PlanError, Refusal, Renamed, Role};
+use super::place::{begin, digest};
+use super::plan::{Entry, Part, Place, PlanError, Refusal, Renamed, Role, stem_of};
 use super::run::{self, Event, Failure, Originals, RunError};
 use crate::import::scanner::is_os_folder_metadata;
-use crate::lifecycle::{LifecycleError, Places, Workspace};
+use crate::lifecycle::{AttachedFile, LifecycleError, Places, Workspace};
 
 mod collect;
 mod whole;
@@ -170,7 +172,9 @@ impl Record {
         let temporary = folder.join(RECORD_TEMPORARY);
         let mut bytes = serde_json::to_vec_pretty(self).expect("the record has string keys");
         bytes.push(b'\n');
-        let written = File::create(&temporary)
+        // Always a new file. Another computer can have put a link there, and what that leads to is not
+        // to be written over.
+        let written = begin(&temporary)
             .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.sync_all()))
             .and_then(|()| fs::rename(&temporary, folder.join(RECORD)));
         written.map_err(EditError::Folder)?;
@@ -217,6 +221,9 @@ pub struct Sent {
     pub bytes: u64,
     /// How many of the photos were in the folder before.
     pub already_there: usize,
+    /// The files attached to one of those photos whose copy in the folder is not what the library has
+    /// now. It stays as it is, and a collect takes one that was changed there.
+    pub differing: Vec<String>,
     /// The photos that have another name there than the one they were imported with.
     pub renamed: Vec<Renamed>,
     /// What the reader of the search has to know.
@@ -280,6 +287,7 @@ impl Workspace {
             },
         };
 
+        let is_picture = |filed: &&Filed| matches!(filed.what, What::Photo | What::Result);
         let mut taken = Taken::default();
         taken.file(RECORD);
         for path in &listed {
@@ -288,28 +296,38 @@ impl Workspace {
         for path in record.files.keys() {
             taken.file(path);
         }
-        let is_picture = |filed: &&Filed| matches!(filed.what, What::Photo | What::Result);
-        let there = record.files.values().filter(is_picture);
+        // What is made of a photo gets a name that begins with the photo's, so none may begin with
+        // that of two.
+        let in_folder = listed.iter().filter_map(|path| path.file_name());
+        let recorded = record.files.iter().filter(|(_, filed)| is_picture(filed));
+        let pictures = in_folder
+            .map(Path::new)
+            .chain(recorded.map(|(path, _)| Path::new(path)));
+        for picture in pictures.filter(|path| !may_be_sidecar(path)) {
+            taken.stem(&stem_of(picture));
+        }
+        let there = record
+            .files
+            .values()
+            .filter(|filed| filed.what != What::Xmp);
         let place = Place {
             // Another computer opens the folder, so its names are those every system takes.
             target: Target::Portable,
             taken,
             there: there.map(|filed| filed.asset).collect(),
+            one_stem_each: true,
         };
         let options = options(selection, include_hidden);
         let (mut plan, sent) = self.plan_in(options, folder.to_owned(), places, place)?;
         plan.id = record.id;
         let mut entries = self.not_there(&record, &sent, &plan.options, folder);
+        let (attached, differing) = self.attached_since(&record, &sent, &listed);
+        entries.extend(attached);
+        // A photo goes before what is written of it.
+        entries.sort_by_key(|entry| entry.role != Role::Original);
+        entries.extend(plan.parts.drain(..).flat_map(|part| part.entries));
         // A run that was cut off is no more than photos that are not there yet.
         for entry in &entries {
-            if entry.role == Role::Xmp {
-                let sha256 = self.sha256_of(entry, &plan.options);
-                if let Some(filed) = record.files.get_mut(&entry.path) {
-                    filed.sha256 = sha256;
-                }
-            }
-        }
-        for entry in plan.parts.iter().flat_map(|part| &part.entries) {
             let filed = Filed {
                 asset: entry.asset,
                 what: match entry.role {
@@ -322,7 +340,6 @@ impl Workspace {
             };
             record.files.insert(entry.path.clone(), filed);
         }
-        entries.extend(plan.parts.drain(..).flat_map(|part| part.entries));
         plan.parts = vec![Part {
             name: None,
             entries,
@@ -335,6 +352,7 @@ impl Workspace {
             written: Vec::new(),
             bytes: plan.parts[0].bytes(),
             already_there: sent.len(),
+            differing,
             renamed: plan.renamed.clone(),
             search_remarks: plan.search_remarks.clone(),
             refused: plan.refused.clone(),
@@ -393,7 +411,6 @@ impl Workspace {
         let sent: BTreeSet<Uuid> = sent.iter().copied().collect();
         let mut entries = Vec::new();
         for (path, filed) in &record.files {
-            let photo = self.photo_of(&filed.asset).unwrap_or(filed.asset);
             let role = match filed.what {
                 What::Photo | What::Attached => Role::Original,
                 What::Xmp => Role::Xmp,
@@ -401,7 +418,9 @@ impl Workspace {
                 What::Result => continue,
             };
             let is_there = || folder.join(path).symlink_metadata().is_ok();
-            let Some(asset) = self.asset(&filed.asset).filter(|_| sent.contains(&photo)) else {
+            // A file attached to a photo is one of these only where it was asked for by itself.
+            let asked_for = sent.contains(&filed.asset);
+            let Some(asset) = self.asset(&filed.asset).filter(|_| asked_for) else {
                 continue;
             };
             if !is_plain(path) || is_there() {
@@ -426,9 +445,95 @@ impl Workspace {
                 remote: !self.has_original(&filed.asset),
             });
         }
-        // A photo goes before what is written of it.
-        entries.sort_by_key(|entry| entry.role != Role::Original);
         entries
+    }
+
+    /// The current version of each file attached to the photos `sent` that the folder does not have,
+    /// under the name the photo's name there gives it. With them come the names in the folder that
+    /// have other bytes than the library has now. What is in the folder is never written over.
+    fn attached_since(
+        &self,
+        record: &Record,
+        sent: &[Uuid],
+        listed: &[PathBuf],
+    ) -> (Vec<Entry>, Vec<String>) {
+        let wanted: BTreeSet<Uuid> = sent.iter().copied().collect();
+        let listed: BTreeMap<String, &PathBuf> = listed
+            .iter()
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default();
+                (key(&name.to_string_lossy()), path)
+            })
+            .collect();
+        let (mut photos, mut attached) = (BTreeMap::new(), BTreeMap::new());
+        for (path, filed) in record.files.iter().filter(|(path, _)| is_plain(path)) {
+            match filed.what {
+                // The name it was sent under, and not that of a result.
+                What::Photo => drop(photos.insert(filed.asset, path)),
+                What::Result => drop(photos.entry(filed.asset).or_insert(path)),
+                What::Attached => drop(attached.insert(filed.asset, path)),
+                What::Xmp => {}
+            }
+        }
+        let pictures: Vec<PathBuf> = record
+            .files
+            .iter()
+            .filter(|(_, filed)| matches!(filed.what, What::Photo | What::Result))
+            .map(|(path, _)| PathBuf::from(path))
+            .collect();
+        // The names that are given. One of an asset that this library does not have is free.
+        let mut given: BTreeSet<String> = record
+            .files
+            .iter()
+            .filter(|(_, filed)| self.asset(&filed.asset).is_some())
+            .map(|(path, _)| key(path))
+            .collect();
+        let (mut entries, mut differing) = (Vec::new(), Vec::new());
+        for (photo, files) in self.attached_by_photo(&wanted) {
+            let (Some(beside), Some(asset)) = (photos.get(&photo), self.asset(&photo)) else {
+                continue;
+            };
+            let versions = self.in_versions(files);
+            for file in versions.iter().filter(|file| file.current) {
+                let Some(held) = self.asset(&file.asset_id) else {
+                    continue;
+                };
+                let same = |one: &&AttachedFile| {
+                    one.name.as_deref().map(key) == file.name.as_deref().map(key)
+                };
+                let mut before = versions.iter().filter(same);
+                let recorded = before.find_map(|one| attached.get(&one.asset_id));
+                let name = recorded.map_or_else(
+                    || {
+                        let imported = asset.sidecar.original_filename.as_deref();
+                        let own = file.name.as_deref().unwrap_or_default();
+                        name_beside(own, beside, imported, &pictures, &given)
+                    },
+                    |path| (*path).clone(),
+                );
+                given.insert(key(&name));
+                if let Some(path) = listed.get(&key(&name)) {
+                    // Not followed where it is a link, which is never the library's copy.
+                    let is_file = path.symlink_metadata().is_ok_and(|meta| meta.is_file());
+                    let there = if is_file { digest(path).ok() } else { None };
+                    if there != Some(held.sidecar.hash.to_hex()) {
+                        differing.push(name);
+                    }
+                    continue;
+                }
+                let recorded = held.chain.records().first();
+                entries.push(Entry {
+                    path: name,
+                    asset: file.asset_id,
+                    role: Role::Original,
+                    size: recorded.map_or(0, |create| create.manifest.core.plaintext_size),
+                    remote: !self.has_original(&file.asset_id),
+                });
+            }
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        differing.sort_unstable();
+        (entries, differing)
     }
 
     /// The digest of the bytes that `entry` is written with.
@@ -443,6 +548,31 @@ impl Workspace {
         let bytes = document::xmp(&copy, options.location);
         capsule_core::crypto::hash::hash_bytes(&bytes).to_hex()
     }
+}
+
+/// The name of the attached file `own` beside its photo, which was `imported` and is `beside` in the
+/// folder with its `pictures`: its own where the photo has its own, and else after the photo's name
+/// there. It is none that is `given`.
+fn name_beside(
+    own: &str,
+    beside: &str,
+    imported: Option<&str>,
+    pictures: &[PathBuf],
+    given: &BTreeSet<String>,
+) -> String {
+    let named = collect::attached_name(own, imported.unwrap_or(beside), Some(beside));
+    let is_of_photo =
+        |name: &String| photo_of_sidecar(name.as_ref(), pictures) == Some(&PathBuf::from(beside));
+    let named = Some(named).filter(|name| Target::Portable.holds(name) && is_of_photo(name));
+    let suffix = Path::new(own).extension().unwrap_or_default();
+    let suffix = suffix.to_string_lossy();
+    let numbered = (2..).map(|n| format!("{beside}.{n}.{suffix}"));
+    named
+        .into_iter()
+        .chain([format!("{beside}.{suffix}")])
+        .chain(numbered)
+        .find(|name| !given.contains(&key(name)))
+        .expect("the numbers do not end")
 }
 
 /// Every name directly in `folder`, none where it does not exist.

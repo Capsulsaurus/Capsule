@@ -24,7 +24,7 @@ pub(super) fn picture(salt: &str) -> Vec<u8> {
 /// A library, and beside it an edit folder.
 pub(super) struct Desk {
     pub(super) ws: Workspace,
-    root: TempDir,
+    pub(super) root: TempDir,
     sources: usize,
 }
 
@@ -210,6 +210,82 @@ fn a_send_that_was_cut_off_is_finished_by_the_same_command() {
     let rest = desk.send(&photos);
     assert_eq!(rest.written.len(), 2);
     assert_eq!(names(&desk.files()), ["a.png", "a.xmp", "b.png", "b.xmp"]);
+}
+
+#[test]
+fn photos_that_are_no_pair_get_names_that_differ_before_the_ending() {
+    let mut desk = Desk::new();
+    let raw = desk.import(&[("IMG_1.NEF", &picture("a raw"))])[0];
+    let other = desk.import(&[("IMG_1.JPG", &picture("another photo"))])[0];
+    let pair = desk.import(&[("b.NEF", &picture("b")), ("b.JPG", &picture("of b"))]);
+    desk.send(&[raw]);
+    desk.put("IMG_3_DxO.jpg", b"a result");
+    let third = desk.import(&[("IMG_3_DxO.NEF", &picture("3"))])[0];
+    desk.send(&[other, pair[0], pair[1], third]);
+    let files = desk.files();
+    let mut photos = names(&files);
+    photos.retain(|name| Path::new(name).extension() != Some("xmp".as_ref()));
+    assert_eq!(
+        photos,
+        [
+            "IMG_1 (2).JPG",
+            "IMG_1.NEF",
+            "IMG_3_DxO (2).NEF",
+            "IMG_3_DxO.jpg",
+            "b.JPG",
+            "b.NEF"
+        ]
+    );
+}
+
+#[test]
+fn a_file_attached_since_the_first_send_is_sent_and_one_that_differs_is_named() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.NEF", &picture("1"))])[0];
+    let twin = desk.import(&[("a.NEF", &picture("2"))])[0];
+    desk.send(&[photo, twin]);
+    let attach = |desk: &mut Desk, photo: Uuid, name: &str, bytes: &[u8]| {
+        let file = desk.import(&[(name, bytes)])[0];
+        desk.ws.set_attachment(&file, Some(photo)).unwrap();
+    };
+    attach(&mut desk, photo, "a.NEF.dop", b"one");
+    attach(&mut desk, twin, "a.NEF.dop", b"of the twin");
+    attach(&mut desk, photo, "a.cos", b"cos");
+    // The program was quicker with this one.
+    desk.put("a.cos", b"its own");
+    let sent = desk.send(&[photo, twin]);
+    assert_eq!(sent.written, ["a (2).NEF.dop", "a.NEF.dop"]);
+    assert_eq!(sent.differing, ["a.cos"]);
+    let files = desk.files();
+    assert_eq!(files["a.NEF.dop"], b"one");
+    assert_eq!(files["a (2).NEF.dop"], b"of the twin");
+    assert_eq!(files["a.cos"], b"its own");
+
+    // A newer version does not replace the older one there, and stands in for it once it is gone.
+    attach(&mut desk, photo, "a.NEF.dop", b"two");
+    let sent = desk.send(&[photo]);
+    assert!(sent.written.is_empty(), "{sent:#?}");
+    assert_eq!(sent.differing, ["a.NEF.dop", "a.cos"]);
+    assert_eq!(desk.files()["a.NEF.dop"], b"one");
+    fs::remove_file(desk.folder().join("a.NEF.dop")).unwrap();
+    assert_eq!(desk.send(&[photo]).written, ["a.NEF.dop"]);
+    assert_eq!(desk.files()["a.NEF.dop"], b"two");
+    assert_eq!(desk.send(&[photo]).differing, ["a.cos"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_under_the_name_of_the_records_temporary_is_not_followed() {
+    let mut desk = Desk::new();
+    let photos = desk.import(&[("a.png", &picture("1"))]);
+    let precious = desk.root.path().join("precious");
+    fs::write(&precious, b"mine").unwrap();
+    fs::create_dir(desk.folder()).unwrap();
+    std::os::unix::fs::symlink(&precious, desk.folder().join(RECORD_TEMPORARY)).unwrap();
+    assert!(desk.send(&photos).is_complete());
+    assert_eq!(fs::read(&precious).unwrap(), b"mine");
+    let record = desk.folder().join(RECORD).symlink_metadata().unwrap();
+    assert!(record.is_file());
 }
 
 #[test]

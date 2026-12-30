@@ -695,6 +695,7 @@ where
                 enrichment,
                 staged_copy: copies.are_staged(),
                 cull: crate::import::executor::cull_of(config, photo.is_some()),
+                hidden: false,
                 new_album,
                 // The original leaves this device once it is uploaded, so there is no later.
                 previews: Previews::Now,

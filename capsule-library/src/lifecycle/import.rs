@@ -1830,6 +1830,10 @@ impl Workspace {
         if opts.cull != CullFlag::Neutral {
             cull.set(opts.cull, stamp.clone());
         }
+        let mut hidden = Lww::new();
+        if opts.hidden {
+            hidden.set(true, stamp.clone());
+        }
         // What the user corrected in the library the photo comes from is a correction here too. The
         // file's own record stays what was imported.
         let mut capture_timestamp_user = Lww::new();
@@ -2036,7 +2040,7 @@ impl Workspace {
             attached_to: self.attached_register(opts.attached_to),
             regions,
             cull,
-            hidden: Lww::new(),
+            hidden,
             copied_from: None,
             camera_id: exif.camera_id,
             capture_settings: exif.capture_settings,

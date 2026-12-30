@@ -594,6 +594,13 @@ const TOOLING: &[Row] = &[
         class: "F",
     },
     Row {
+        scheme: "Edit folder record",
+        declared: "{FORMAT}, the first key of an edit folder's `capsule-edit.json`",
+        constants: &[("FORMAT", "capsule-library/src/export/edit.rs")],
+        bump: "A member removed, renamed or given another meaning, or a new kind of file",
+        class: "R",
+    },
+    Row {
         scheme: "FFI surface",
         declared: "{SCHEMA} in `capsule-sdk/bindings-surface.json`",
         constants: &[("SCHEMA", "xtask/src/bindings_surface.rs")],

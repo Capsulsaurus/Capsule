@@ -1054,6 +1054,7 @@ fn execute_candidate(
             enrichment,
             staged_copy: copies.are_staged(),
             cull: cull_of(config, photo.is_some()),
+            hidden: false,
             new_album,
             previews: Previews::Later,
         };

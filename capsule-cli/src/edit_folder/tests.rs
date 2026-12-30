@@ -1,5 +1,4 @@
 use capsule_library::export::edit::{Brought, FailedFile, Unmatched, UnmatchedReason};
-use uuid::Uuid;
 
 use super::*;
 
@@ -8,6 +7,10 @@ fn collected() -> Collected {
         folder: "edit".into(),
         ..Collected::default()
     }
+}
+
+fn name(_: &Uuid) -> String {
+    "\"a.nef\" (0)".to_owned()
 }
 
 #[test]
@@ -30,12 +33,12 @@ fn a_collect_that_took_everything_is_a_success_and_says_what_it_took() {
         ..collected()
     };
     assert!(report.shortfall().is_none());
-    let lines = render_collected(&report);
+    let lines = render_collected(&report, &name);
     for line in [
-        "Took: \"a_DxO.jpg\", a picture of 0",
-        "Took: \"b.jpg\", a changed copy, beside the original, of 0",
-        "Took: \"a.nef.dop\", a file attached to 0",
-        "Took: \"c.jpg\", a picture, not stacked because it is in another stack, of 0",
+        "Took: \"a_DxO.jpg\", a picture of \"a.nef\" (0).",
+        "Took: \"b.jpg\", a changed copy, beside the original, of \"a.nef\" (0).",
+        "Took: \"a.nef.dop\", a file attached to \"a.nef\" (0).",
+        "Took: \"c.jpg\", a picture, not stacked because it is in another stack, of \"a.nef\" (0).",
         "Took 4 files. 2 unchanged, 0 in the library before.",
     ] {
         assert!(lines.contains(line), "{line}\n{lines}");
@@ -59,7 +62,7 @@ fn a_file_that_stays_behind_is_named_and_is_no_success() {
     };
     let shortfall = report.shortfall().expect("three files are left");
     assert_eq!(shortfall.message, "3 files were not collected.");
-    let lines = render_collected(&report);
+    let lines = render_collected(&report, &name);
     for line in [
         "Still written: \"a.tif\". The next collect takes it.",
         "Left there: \"x.jpg\": no photo of this folder has such a name.",
@@ -79,14 +82,16 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
         written: vec!["a.jpg".to_owned()],
         bytes: 1_000,
         already_there: 1,
+        differing: vec!["b.nef.dop".to_owned()],
         renamed: Vec::new(),
         search_remarks: Vec::new(),
         refused: Vec::new(),
         failed: Vec::new(),
     };
-    let lines = render_sent(&sent);
+    let lines = render_sent(&sent, &name);
     assert!(
-        lines.starts_with("  a.jpg\nWould write 1 file, about "),
+        lines.contains("Left as it is: \"b.nef.dop\" is not what the library has now.")
+            && lines.contains("\n  a.jpg\nWould write 1 file, about "),
         "{lines}"
     );
     assert!(
@@ -94,6 +99,7 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
         "{lines}"
     );
     sent.dry_run = false;
-    assert!(render_sent(&sent).starts_with("Wrote 1 file"));
+    sent.differing.clear();
+    assert!(render_sent(&sent, &name).starts_with("Wrote 1 file"));
     assert!(sent.shortfall().is_none());
 }
