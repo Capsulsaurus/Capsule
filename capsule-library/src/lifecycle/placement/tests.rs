@@ -277,6 +277,37 @@ fn a_lost_index_learns_the_folder_of_an_entry_from_its_photo() {
     );
 }
 
+/// An entry made while the month of its photo has another name does not record that folder for its own,
+/// and has a row once the month is back.
+#[test]
+fn an_entry_made_in_a_renamed_month_records_no_folder() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, _], month) = library(&lib);
+    let corrected = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+    ws.correct_imported_capture_timestamp(&one, corrected)
+        .unwrap();
+    let album = ws.create_album("Other").unwrap();
+    drop(ws);
+    let renamed = lib.path().join("media/1999/1999-12");
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    fs::rename(&month, &renamed).unwrap();
+
+    let mut ws = reopen(&lib);
+    let entry = ws.add_to_album(&one, album).unwrap().asset_id;
+    assert_eq!(ws.dir_of(ws.asset(&entry).unwrap()), renamed);
+    assert_eq!(ws.filed_in(&entry), None);
+    drop(ws);
+    let ws = reopen(&lib);
+    assert_eq!(ws.filed_in(&entry), None);
+    assert_eq!(ws.db().query_timeline(0, 9).unwrap().len(), 3);
+    drop(ws);
+
+    fs::rename(&renamed, &month).unwrap();
+    let ws = reopen(&lib);
+    assert_eq!(ws.filed_in(&entry), Some(month));
+    assert_eq!(ws.check(true).findings, []);
+}
+
 /// A photo restored after its date was corrected is filed by the later date, and one more correction
 /// leaves it there, also when the index is lost.
 #[test]
