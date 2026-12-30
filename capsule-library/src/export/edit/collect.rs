@@ -382,13 +382,14 @@ impl Collecting<'_> {
         }
     }
 
-    /// Whether what the record says of a file was here and was deleted for good, itself or the photo
-    /// it was attached to. A library restored from before it had the file does not know that.
+    /// Whether what the record says of a file was here and was deleted for good, itself, the photo it
+    /// was attached to, or what a sent photo came back as. A library restored from before it had the file does not know that.
     fn was_deleted(&self, filed: &Filed) -> bool {
         let is_purged = |id: &Uuid| self.workspace.purge_record(id).is_some();
         let asset = self.workspace.asset(&filed.asset);
         let photo = asset.and_then(|asset| asset.sidecar.photo());
-        is_purged(&filed.asset) || photo.as_ref().is_some_and(is_purged)
+        let others = [photo, filed.came_back];
+        is_purged(&filed.asset) || others.iter().flatten().any(is_purged)
     }
 
     /// What the record says of the file at `path`, and how it spells it. A computer can give a
@@ -451,14 +452,15 @@ impl Collecting<'_> {
         let mut read = staging.read(&file.full, known.is_none() && !self.report.dry_run);
         if let (Some((path, filed)), Ok(source)) = (known, &read) {
             if source.hash.to_hex() == filed.sha256 {
-                let (path, filed) = (path.clone(), filed.clone());
+                let (path, mut filed) = (path.clone(), filed.clone());
                 if self.has(&filed) {
                     self.report.unchanged += 1;
                 } else {
                     tracing::debug!(path, "edit folder: a file was deleted here");
                     self.report.deleted.push(file.path.clone());
                 }
-                self.file(path, file, filed.asset, filed.what, source.hash);
+                filed.seen = Some(file.seen);
+                self.record.files.insert(path, filed);
                 return;
             }
             if is_begun {
@@ -487,6 +489,27 @@ impl Collecting<'_> {
             what,
             sha256: hash.to_hex(),
             seen: Some(file.seen),
+            came_back: None,
+        };
+        self.record.files.insert(path, filed);
+    }
+
+    /// Say in the record that the photo `photo`, which was sent, came back as `asset`. Its name still
+    /// says which photo it is.
+    fn file_changed(
+        &mut self,
+        path: String,
+        file: &Found,
+        photo: Uuid,
+        asset: Option<Uuid>,
+        hash: Hash32,
+    ) {
+        let filed = Filed {
+            asset: photo,
+            what: What::Photo,
+            sha256: hash.to_hex(),
+            seen: Some(file.seen),
+            came_back: asset.filter(|asset| *asset != photo),
         };
         self.record.files.insert(path, filed);
     }
@@ -546,7 +569,7 @@ impl Collecting<'_> {
             }
             // Not written, but a sidecar of this picture finds it, and a photo is still one.
             return if sent.is_some() {
-                self.file(path, file, photo, What::Photo, hash);
+                self.file_changed(path, file, photo, known, hash);
             } else {
                 self.file(path, file, known.unwrap_or(photo), What::Result, hash);
             };
@@ -569,8 +592,7 @@ impl Collecting<'_> {
             self.brought(file, kind, photo, Some(asset), stacked);
         }
         if sent.is_some() {
-            // Its name still says which photo it is.
-            self.file(path, file, photo, What::Photo, hash);
+            self.file_changed(path, file, photo, Some(asset), hash);
         } else {
             self.file(path, file, asset, What::Result, hash);
         }

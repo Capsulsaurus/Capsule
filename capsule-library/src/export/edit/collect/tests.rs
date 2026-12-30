@@ -299,17 +299,83 @@ fn what_was_deleted_for_good_does_not_come_back() {
     let again = desk.collect().collected[0].asset.unwrap();
     assert_eq!(desk.original(&again), picture("made again"));
 
+    delete(&mut desk, &again);
+
+    // Every kind of file that can come back, deleted one after the other, and all of them stay away.
+    let pair = desk.import(&[("b.NEF", &picture("raw")), ("b.jpg", &picture("jpeg"))]);
+    desk.send(&pair);
+    desk.put("a.png", &picture("changed"));
+    desk.put("a_2.png", &picture("a second result"));
+    desk.put("a_2.png.dop", b"of the result");
+    desk.put("a.png.dop", b"two");
+    desk.put("b_1.png", &picture("of the pair"));
+    desk.put("b.jpg", &picture("a changed half"));
+    let report = desk.collect();
+    let mut gone: std::collections::BTreeSet<String> = report.deleted.into_iter().collect();
+    assert_eq!(gone.iter().collect::<Vec<_>>(), ["a_1.png"]);
+    let of = |path: &str| {
+        let file = report.collected.iter().find(|file| file.path == path);
+        file.and_then(|file| file.asset).expect(path)
+    };
+    // The sidecar of a result goes with it, so it is deleted first.
+    let came = [
+        "a.png",
+        "a_2.png.dop",
+        "a_2.png",
+        "a.png.dop",
+        "b_1.png",
+        "b.jpg",
+    ];
+    assert_eq!(report.collected.len(), came.len());
+    for path in came {
+        delete(&mut desk, &of(path));
+        gone.insert(path.to_owned());
+        // The second time from the record that the first wrote, the third where the file is read.
+        for reads in [false, false, true] {
+            if reads {
+                let file = desk.folder().join(path);
+                let bytes = std::fs::read(&file).unwrap();
+                std::fs::remove_file(&file).unwrap();
+                desk.put(path, &bytes);
+            }
+            let assets = desk.ws.asset_ids();
+            let report = desk.collect();
+            let deleted: std::collections::BTreeSet<String> =
+                report.deleted.iter().cloned().collect();
+            assert_eq!(deleted, gone, "{path}");
+            assert!(
+                report.is_complete() && report.collected.is_empty(),
+                "{path}: {report:#?}"
+            );
+            assert_eq!(desk.ws.asset_ids(), assets, "{path}");
+        }
+    }
+    // Changed once more it is new, and as it was sent it is the photo.
+    desk.put("a.png", &picture("changed again"));
+    let report = desk.collect();
+    assert_eq!(report.collected[0].kind, Kind::ChangedPhoto);
+    delete(&mut desk, &report.collected[0].asset.unwrap());
+    desk.put("a.png", &picture("1"));
+    let report = desk.collect();
+    assert!(report.collected.is_empty() && !report.deleted.contains(&"a.png".to_owned()));
+
     // With its photo a sidecar goes too, and what was made of the photo stays.
+    desk.put("a_3.png", &picture("a third result"));
+    desk.collect();
+    let kept = gone;
     delete(&mut desk, &photo);
     let assets = desk.ws.asset_ids();
     for _ in 0..2 {
         let report = desk.collect();
-        assert_eq!(report.deleted, ["a.png", "a.png.dop", "a.xmp"]);
+        let deleted: std::collections::BTreeSet<String> = report.deleted.iter().cloned().collect();
+        let with_photo = ["a.png", "a.png.dop", "a.xmp"].map(str::to_owned);
+        assert_eq!(deleted, kept.iter().cloned().chain(with_photo).collect());
         assert!(
             report.is_complete() && report.collected.is_empty(),
             "{report:#?}"
         );
-        assert_eq!(report.unchanged, 1);
+        // The third result, the RAW and the XMP of the pair.
+        assert_eq!(report.unchanged, 4, "{report:#?}");
     }
     assert_eq!(desk.ws.asset_ids(), assets);
 }
