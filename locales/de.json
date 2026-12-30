@@ -1769,6 +1769,276 @@
     "origin": "machine",
     "source": "94835ea2fcf775cd"
   },
+  "app.edit_folder.check": {
+    "message": "Prüfen",
+    "origin": "machine",
+    "source": "9d60841e0a7891df"
+  },
+  "app.edit_folder.choose": {
+    "message": "Ordner auswählen …",
+    "origin": "machine",
+    "source": "e272a99cb1842ce2"
+  },
+  "app.edit_folder.collect": {
+    "message": "Bearbeitungen abholen",
+    "origin": "machine",
+    "source": "ce63bddb781bf0a4"
+  },
+  "app.edit_folder.collect.description": {
+    "message": "Speichere die bearbeiteten Bilder im selben Ordner und hole sie dann ab. Jedes wird mit seinem Foto gestapelt.",
+    "origin": "machine",
+    "source": "f4879ad4ab8e08bf"
+  },
+  "app.edit_folder.count.already_held": {
+    "message": "Bereits in der Mediathek: {count}",
+    "origin": "machine",
+    "source": "c0557320831bd29a"
+  },
+  "app.edit_folder.count.already_there": {
+    "message": "Fotos bereits im Ordner: {count}",
+    "origin": "machine",
+    "source": "dcc8e1d782d6a919"
+  },
+  "app.edit_folder.count.attached": {
+    "message": "Dateien mit Bearbeitungseinstellungen: {count}",
+    "origin": "machine",
+    "source": "38397241c9059425"
+  },
+  "app.edit_folder.count.changed": {
+    "message": "Vom anderen Programm geänderte Fotos: {count}",
+    "origin": "machine",
+    "source": "32d5152b3c6a347e"
+  },
+  "app.edit_folder.count.deleted": {
+    "message": "Hier gelöscht, nicht erneut abgeholt: {count}",
+    "origin": "machine",
+    "source": "968f1d60ac15cfb6"
+  },
+  "app.edit_folder.count.not_collected": {
+    "message": "Nicht abgeholt: {count}",
+    "origin": "machine",
+    "source": "4dcfe59ba5bf735f"
+  },
+  "app.edit_folder.count.not_sent": {
+    "message": "Nicht gesendet: {count}",
+    "origin": "machine",
+    "source": "66c779759a27c0f7"
+  },
+  "app.edit_folder.count.pictures": {
+    "message": "Bearbeitete Bilder: {count}",
+    "origin": "machine",
+    "source": "2f5ff1d4691c8986"
+  },
+  "app.edit_folder.count.sent": {
+    "message": "Gesendete Dateien: {count}",
+    "origin": "machine",
+    "source": "9072ce7fa527aee8"
+  },
+  "app.edit_folder.count.unchanged": {
+    "message": "Seit dem letzten Mal unverändert: {count}",
+    "origin": "machine",
+    "source": "274ea734b0478b4a"
+  },
+  "app.edit_folder.description": {
+    "message": "Kopien der Fotos kommen in einen Ordner, den ein anderes Programm öffnet. Deine Originale bleiben, wie sie sind.",
+    "origin": "machine",
+    "source": "50bf911d1d3a1fcc"
+  },
+  "app.edit_folder.failed": {
+    "message": "Das hat nicht geklappt: {detail}",
+    "origin": "machine",
+    "source": "e5b7982502dda9e1"
+  },
+  "app.edit_folder.folder": {
+    "message": "Bearbeitungsordner",
+    "origin": "machine",
+    "source": "fe82f5a54ad3a3dd"
+  },
+  "app.edit_folder.folder.none": {
+    "message": "Kein Ordner ausgewählt",
+    "origin": "machine",
+    "source": "8c98e5d5ca222e9d"
+  },
+  "app.edit_folder.left.not_collected": {
+    "message": "Nicht abgeholt",
+    "origin": "machine",
+    "source": "126a5f99698e0000"
+  },
+  "app.edit_folder.left.not_sent": {
+    "message": "Nicht gesendet",
+    "origin": "machine",
+    "source": "103c704d47114ab5"
+  },
+  "app.edit_folder.nothing": {
+    "message": "Es gab nichts zu tun.",
+    "origin": "machine",
+    "source": "70652292d03272b7"
+  },
+  "app.edit_folder.open": {
+    "message": "In anderem Programm bearbeiten …",
+    "origin": "machine",
+    "source": "162e261dfc6fa392"
+  },
+  "app.edit_folder.out.none": {
+    "message": "Alle gesendeten Fotos sind zurück.",
+    "origin": "machine",
+    "source": "b758042b6af0f623"
+  },
+  "app.edit_folder.out.show": {
+    "message": "Noch ausstehende Fotos anzeigen",
+    "origin": "machine",
+    "source": "b391985a2ea29060"
+  },
+  "app.edit_folder.out.title": {
+    "message": "In Bearbeitung",
+    "origin": "machine",
+    "source": "4d1ca6e78f703dab"
+  },
+  "app.edit_folder.refused.busy": {
+    "message": "Warte, bis der Import oder der andere Vorgang fertig ist.",
+    "origin": "machine",
+    "source": "e702185e766ee9ec"
+  },
+  "app.edit_folder.refused.in_library": {
+    "message": "Dieser Ordner gehört zur Mediathek. Wähle einen anderen aus.",
+    "origin": "machine",
+    "source": "20ef04c58404ea93"
+  },
+  "app.edit_folder.refused.no_folder": {
+    "message": "Wähle zuerst einen Ordner auf diesem Computer aus.",
+    "origin": "machine",
+    "source": "025a9b6288af8e24"
+  },
+  "app.edit_folder.refused.no_photo": {
+    "message": "Es gibt keine Fotos zum Senden.",
+    "origin": "machine",
+    "source": "075747b4676af7fd"
+  },
+  "app.edit_folder.refused.no_record": {
+    "message": "An diesen Ordner wurden keine Fotos gesendet. Sende zuerst welche.",
+    "origin": "machine",
+    "source": "0d148e56744ffe02"
+  },
+  "app.edit_folder.refused.occupied": {
+    "message": "Diese Datei ist im Weg: {path}. Verschiebe sie und sende dann erneut.",
+    "origin": "machine",
+    "source": "d2d8110f0c7907dc"
+  },
+  "app.edit_folder.running.check": {
+    "message": "Der Ordner wird geprüft …",
+    "origin": "machine",
+    "source": "d218d0917bd31f33"
+  },
+  "app.edit_folder.running.collect": {
+    "message": "Bearbeitungen werden abgeholt …",
+    "origin": "machine",
+    "source": "e571808eb477a600"
+  },
+  "app.edit_folder.running.send": {
+    "message": "Fotos werden gesendet …",
+    "origin": "machine",
+    "source": "7d37d2913f0230b9"
+  },
+  "app.edit_folder.send.selected": {
+    "message": "Ausgewählte Fotos senden ({count})",
+    "origin": "machine",
+    "source": "8b2281a579becc21"
+  },
+  "app.edit_folder.send.shown": {
+    "message": "Alle angezeigten Fotos senden ({count})",
+    "origin": "machine",
+    "source": "7e1df2ee439b0de0"
+  },
+  "app.edit_folder.stop": {
+    "message": "Stoppen",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.edit_folder.stopped": {
+    "message": "Vor dem Ende gestoppt. Wiederhole den Vorgang, um fortzufahren.",
+    "origin": "machine",
+    "source": "4c151eefb19acf36"
+  },
+  "app.edit_folder.taken.attached": {
+    "message": "Bearbeitungseinstellungen von {name}",
+    "origin": "machine",
+    "source": "5877f11d73a8741b"
+  },
+  "app.edit_folder.taken.changed": {
+    "message": "Geänderte Kopie von {name}. Das Original bleibt erhalten.",
+    "origin": "machine",
+    "source": "cf36ce5b29223195"
+  },
+  "app.edit_folder.taken.check": {
+    "message": "Würde abgeholt",
+    "origin": "machine",
+    "source": "fffc9437fd71a4dd"
+  },
+  "app.edit_folder.taken.collect": {
+    "message": "Abgeholt",
+    "origin": "machine",
+    "source": "1533d367e933e4c2"
+  },
+  "app.edit_folder.taken.picture": {
+    "message": "Bearbeitetes Bild von {name}",
+    "origin": "machine",
+    "source": "ccdeb6d5911a711b"
+  },
+  "app.edit_folder.title": {
+    "message": "In anderem Programm bearbeiten",
+    "origin": "machine",
+    "source": "0d6eda5ad5952901"
+  },
+  "app.edit_folder.why.differs": {
+    "message": "Im Ordner liegt eine andere Version dieser Datei. Sie bleibt, wie sie ist.",
+    "origin": "machine",
+    "source": "fa42457851a1a14f"
+  },
+  "app.edit_folder.why.hidden": {
+    "message": "Es ist ausgeblendet.",
+    "origin": "machine",
+    "source": "dc40643b234fbf87"
+  },
+  "app.edit_folder.why.in_trash": {
+    "message": "Das Foto dazu ist im Papierkorb. Stelle es wieder her und hole die Datei dann erneut ab.",
+    "origin": "machine",
+    "source": "f4471d8d818e971e"
+  },
+  "app.edit_folder.why.name": {
+    "message": "Die Mediathek kann diesen Dateinamen nicht behalten. Benenne die Datei um.",
+    "origin": "machine",
+    "source": "7b449d7031b93224"
+  },
+  "app.edit_folder.why.no_photo": {
+    "message": "Kein gesendetes Foto hat diesen Namen. Beginne den Namen mit dem des Fotos.",
+    "origin": "machine",
+    "source": "2aaab3067312e399"
+  },
+  "app.edit_folder.why.not_a_file": {
+    "message": "Es ist ein Link oder keine gewöhnliche Datei. Lege die Datei selbst dort ab.",
+    "origin": "machine",
+    "source": "a28fac9e3d64f164"
+  },
+  "app.edit_folder.why.photo_gone": {
+    "message": "Das Foto dazu ist nicht mehr in der Mediathek.",
+    "origin": "machine",
+    "source": "8f7eb0a4eb2bffca"
+  },
+  "app.edit_folder.why.several_photos": {
+    "message": "Mehrere gesendete Fotos haben diesen Namen. Gib der Datei den vollständigen Namen ihres Fotos.",
+    "origin": "machine",
+    "source": "c6ff866de37702b8"
+  },
+  "app.edit_folder.why.trashed": {
+    "message": "Es ist im Papierkorb.",
+    "origin": "machine",
+    "source": "78f487c31a193b30"
+  },
+  "app.edit_folder.why.unfinished": {
+    "message": "Die Datei wird noch geschrieben. Hole sie erneut ab, wenn sie gespeichert ist.",
+    "origin": "machine",
+    "source": "577968a20f580c2f"
+  },
   "app.enrollment.cancel": {
     "message": "Einrichtung abbrechen",
     "origin": "machine",

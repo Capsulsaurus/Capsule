@@ -1769,6 +1769,276 @@
     "origin": "machine",
     "source": "94835ea2fcf775cd"
   },
+  "app.edit_folder.check": {
+    "message": "檢查",
+    "origin": "machine",
+    "source": "9d60841e0a7891df"
+  },
+  "app.edit_folder.choose": {
+    "message": "選擇檔案夾…",
+    "origin": "machine",
+    "source": "e272a99cb1842ce2"
+  },
+  "app.edit_folder.collect": {
+    "message": "取回編輯結果",
+    "origin": "machine",
+    "source": "ce63bddb781bf0a4"
+  },
+  "app.edit_folder.collect.description": {
+    "message": "將編輯後的圖片儲存在同一個檔案夾中，然後取回。每張圖片會與其照片堆疊。",
+    "origin": "machine",
+    "source": "f4879ad4ab8e08bf"
+  },
+  "app.edit_folder.count.already_held": {
+    "message": "圖庫中已有：{count}",
+    "origin": "machine",
+    "source": "c0557320831bd29a"
+  },
+  "app.edit_folder.count.already_there": {
+    "message": "檔案夾中已有的照片：{count}",
+    "origin": "machine",
+    "source": "dcc8e1d782d6a919"
+  },
+  "app.edit_folder.count.attached": {
+    "message": "編輯設定檔案：{count}",
+    "origin": "machine",
+    "source": "38397241c9059425"
+  },
+  "app.edit_folder.count.changed": {
+    "message": "被其他程式更改的照片：{count}",
+    "origin": "machine",
+    "source": "32d5152b3c6a347e"
+  },
+  "app.edit_folder.count.deleted": {
+    "message": "已在此處刪除，不再取回：{count}",
+    "origin": "machine",
+    "source": "968f1d60ac15cfb6"
+  },
+  "app.edit_folder.count.not_collected": {
+    "message": "未取回：{count}",
+    "origin": "machine",
+    "source": "4dcfe59ba5bf735f"
+  },
+  "app.edit_folder.count.not_sent": {
+    "message": "未傳送：{count}",
+    "origin": "machine",
+    "source": "66c779759a27c0f7"
+  },
+  "app.edit_folder.count.pictures": {
+    "message": "編輯後的圖片：{count}",
+    "origin": "machine",
+    "source": "2f5ff1d4691c8986"
+  },
+  "app.edit_folder.count.sent": {
+    "message": "已傳送的檔案：{count}",
+    "origin": "machine",
+    "source": "9072ce7fa527aee8"
+  },
+  "app.edit_folder.count.unchanged": {
+    "message": "自上次以來未更改：{count}",
+    "origin": "machine",
+    "source": "274ea734b0478b4a"
+  },
+  "app.edit_folder.description": {
+    "message": "照片的副本會放入由其他程式打開的檔案夾。你的原始檔保持不變。",
+    "origin": "machine",
+    "source": "50bf911d1d3a1fcc"
+  },
+  "app.edit_folder.failed": {
+    "message": "操作未成功：{detail}",
+    "origin": "machine",
+    "source": "e5b7982502dda9e1"
+  },
+  "app.edit_folder.folder": {
+    "message": "編輯檔案夾",
+    "origin": "machine",
+    "source": "fe82f5a54ad3a3dd"
+  },
+  "app.edit_folder.folder.none": {
+    "message": "未選擇檔案夾",
+    "origin": "machine",
+    "source": "8c98e5d5ca222e9d"
+  },
+  "app.edit_folder.left.not_collected": {
+    "message": "未取回",
+    "origin": "machine",
+    "source": "126a5f99698e0000"
+  },
+  "app.edit_folder.left.not_sent": {
+    "message": "未傳送",
+    "origin": "machine",
+    "source": "103c704d47114ab5"
+  },
+  "app.edit_folder.nothing": {
+    "message": "沒有需要處理的內容。",
+    "origin": "machine",
+    "source": "70652292d03272b7"
+  },
+  "app.edit_folder.open": {
+    "message": "在其他程式中編輯…",
+    "origin": "machine",
+    "source": "162e261dfc6fa392"
+  },
+  "app.edit_folder.out.none": {
+    "message": "傳送的照片都已返回。",
+    "origin": "machine",
+    "source": "b758042b6af0f623"
+  },
+  "app.edit_folder.out.show": {
+    "message": "顯示尚未返回的照片",
+    "origin": "machine",
+    "source": "b391985a2ea29060"
+  },
+  "app.edit_folder.out.title": {
+    "message": "正在編輯",
+    "origin": "machine",
+    "source": "4d1ca6e78f703dab"
+  },
+  "app.edit_folder.refused.busy": {
+    "message": "請等待匯入或其他工作完成。",
+    "origin": "machine",
+    "source": "e702185e766ee9ec"
+  },
+  "app.edit_folder.refused.in_library": {
+    "message": "此檔案夾是圖庫的一部分。請選擇其他檔案夾。",
+    "origin": "machine",
+    "source": "20ef04c58404ea93"
+  },
+  "app.edit_folder.refused.no_folder": {
+    "message": "請先選擇此電腦上的檔案夾。",
+    "origin": "machine",
+    "source": "025a9b6288af8e24"
+  },
+  "app.edit_folder.refused.no_photo": {
+    "message": "沒有可傳送的照片。",
+    "origin": "machine",
+    "source": "075747b4676af7fd"
+  },
+  "app.edit_folder.refused.no_record": {
+    "message": "沒有照片傳送到此檔案夾。請先傳送照片。",
+    "origin": "machine",
+    "source": "0d148e56744ffe02"
+  },
+  "app.edit_folder.refused.occupied": {
+    "message": "此檔案佔用了位置：{path}。請將其移走，然後重新傳送。",
+    "origin": "machine",
+    "source": "d2d8110f0c7907dc"
+  },
+  "app.edit_folder.running.check": {
+    "message": "正在檢查檔案夾…",
+    "origin": "machine",
+    "source": "d218d0917bd31f33"
+  },
+  "app.edit_folder.running.collect": {
+    "message": "正在取回編輯結果…",
+    "origin": "machine",
+    "source": "e571808eb477a600"
+  },
+  "app.edit_folder.running.send": {
+    "message": "正在傳送照片…",
+    "origin": "machine",
+    "source": "7d37d2913f0230b9"
+  },
+  "app.edit_folder.send.selected": {
+    "message": "傳送所選照片（{count}）",
+    "origin": "machine",
+    "source": "8b2281a579becc21"
+  },
+  "app.edit_folder.send.shown": {
+    "message": "傳送顯示的所有照片（{count}）",
+    "origin": "machine",
+    "source": "7e1df2ee439b0de0"
+  },
+  "app.edit_folder.stop": {
+    "message": "停止",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.edit_folder.stopped": {
+    "message": "在完成前已停止。再次執行相同操作即可繼續。",
+    "origin": "machine",
+    "source": "4c151eefb19acf36"
+  },
+  "app.edit_folder.taken.attached": {
+    "message": "{name} 的編輯設定",
+    "origin": "machine",
+    "source": "5877f11d73a8741b"
+  },
+  "app.edit_folder.taken.changed": {
+    "message": "{name} 的更改後副本。原始檔會保留。",
+    "origin": "machine",
+    "source": "cf36ce5b29223195"
+  },
+  "app.edit_folder.taken.check": {
+    "message": "將取回",
+    "origin": "machine",
+    "source": "fffc9437fd71a4dd"
+  },
+  "app.edit_folder.taken.collect": {
+    "message": "已取回",
+    "origin": "machine",
+    "source": "1533d367e933e4c2"
+  },
+  "app.edit_folder.taken.picture": {
+    "message": "{name} 的編輯後圖片",
+    "origin": "machine",
+    "source": "ccdeb6d5911a711b"
+  },
+  "app.edit_folder.title": {
+    "message": "在其他程式中編輯",
+    "origin": "machine",
+    "source": "0d6eda5ad5952901"
+  },
+  "app.edit_folder.why.differs": {
+    "message": "檔案夾中有此檔案的其他版本。它會保持不變。",
+    "origin": "machine",
+    "source": "fa42457851a1a14f"
+  },
+  "app.edit_folder.why.hidden": {
+    "message": "照片已隱藏。",
+    "origin": "machine",
+    "source": "dc40643b234fbf87"
+  },
+  "app.edit_folder.why.in_trash": {
+    "message": "其照片在垃圾桶中。請還原照片，然後重新取回。",
+    "origin": "machine",
+    "source": "f4471d8d818e971e"
+  },
+  "app.edit_folder.why.name": {
+    "message": "圖庫無法保留此檔名。請重新命名檔案。",
+    "origin": "machine",
+    "source": "7b449d7031b93224"
+  },
+  "app.edit_folder.why.no_photo": {
+    "message": "傳送的照片中沒有這個名稱。請讓檔名以照片的名稱開頭。",
+    "origin": "machine",
+    "source": "2aaab3067312e399"
+  },
+  "app.edit_folder.why.not_a_file": {
+    "message": "它是連結或不是一般檔案。請將檔案本身放在那裡。",
+    "origin": "machine",
+    "source": "a28fac9e3d64f164"
+  },
+  "app.edit_folder.why.photo_gone": {
+    "message": "其照片已不在圖庫中。",
+    "origin": "machine",
+    "source": "8f7eb0a4eb2bffca"
+  },
+  "app.edit_folder.why.several_photos": {
+    "message": "傳送的多張照片都有這個名稱。請使用其照片的完整名稱。",
+    "origin": "machine",
+    "source": "c6ff866de37702b8"
+  },
+  "app.edit_folder.why.trashed": {
+    "message": "照片在垃圾桶中。",
+    "origin": "machine",
+    "source": "78f487c31a193b30"
+  },
+  "app.edit_folder.why.unfinished": {
+    "message": "檔案仍在寫入。請在儲存後重新取回。",
+    "origin": "machine",
+    "source": "577968a20f580c2f"
+  },
   "app.enrollment.cancel": {
     "message": "取消設定",
     "origin": "machine",

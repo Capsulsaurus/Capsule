@@ -52,8 +52,7 @@ hooks {
 
       // The boundary gates out of `check-rust` that cost seconds, not minutes. They are
       // deliberately a subset: `openapi-check-kynos` codegen-links capsule-server and the
-      // whole Kynos tree, and `build-*`/`gen-bindings`/`verify-examples` are fresh builds,
-      // so those stay in CI, as CONTRIBUTING.md says. No
+      // whole Kynos tree, and `build-*`/`verify-examples` are fresh builds, so those stay in CI. No
       // `depends`: none of these globs matches the Rust steps' `**/*.rs`, and this repo only
       // chains steps whose globs are identical (see the pre-commit note) — cargo's own
       // target-dir lock serialises whatever does overlap. Each glob is the set of files the
@@ -61,6 +60,9 @@ hooks {
       ["i18n-check"]          { glob = List("locales/**", "capsule-i18n/src/**", "capsule-web/src/i18n/messages/**", "capsule-swift/Generated/**", "capsule-android/src/main/res/values*/strings.xml", "xtask/src/i18n.rs", "xtask/src/i18n/**"); check = "mise run i18n-check" }
       ["i18n-guard"]          { glob = List("locales/**", "capsule-web/src/{routes,components}/**/*.tsx", "capsule-swift/{App,Modules}/**/*.swift", "capsule-android/src/**/*.kt", "capsule-cli/src/**/*.rs", "xtask/src/i18n_guard.rs", "xtask/src/i18n_guard/**"); check = "mise run i18n-guard" }
       ["architecture-check"]  { glob = List("**/*.{js,json,kt,md,rs,swift,toml,ts,tsx,yaml,yml}"); check = "mise run architecture-check" }
+      // The dump of what the apps see goes stale with a doc comment in capsule-sdk. A minute after a
+      // change to capsule-core, two or three for the first build, and seconds when nothing changed.
+      ["gen-bindings-check"]  { glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "capsule-core-kotlin/src/main/**", "capsule-core-swift/Sources/**", "capsule-sdk/bindings-surface.json", "mise-tasks/gen-bindings"); check = "mise run gen-bindings --check" }
       ["test-layout-check"]   { glob = List("**/*.rs", "xtask/test-clock-allowlist.tsv"); check = "mise run test-layout-check" }
       ["license-check"]       { glob = List("**/Cargo.toml", "Cargo.lock", "deny.toml"); check = "mise run license-check" }
 

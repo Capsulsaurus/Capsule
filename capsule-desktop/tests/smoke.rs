@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use capsule_app::edit_folder::Memory;
 use capsule_app::pass::{StepFlag, Verb};
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
@@ -1238,4 +1239,130 @@ fn a_window_that_is_closed_during_an_import_finishes_its_file() {
     let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
     let held = change(&opened, |ws| ws.asset_ids().len());
     assert!((1..30).contains(&held), "{held}");
+}
+
+impl App {
+    fn edit_say(&self, key: &str) -> String {
+        self.strings.get(&format!("app.edit_folder.{key}"))
+    }
+
+    /// A sentence of the summary, or the text of a button, with its number.
+    fn edit_count(&self, key: &str, count: i64) -> String {
+        let count = [("count", Value::Int(count))];
+        self.strings.with(&format!("app.edit_folder.{key}"), &count)
+    }
+}
+
+#[gtk4::test]
+fn photos_go_to_an_edit_folder_and_what_was_made_of_them_comes_back() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let edits = scratch.path().join("edits");
+    let memory = Memory::new(scratch.path().join("edit-folders.json"));
+    let app = App::open_with(&path, Some(memory.clone()));
+    app.wait_for(&app.photos(2));
+
+    app.press(&app.edit_say("open"));
+    app.wait_for(&app.edit_say("folder.none"));
+    let send = app.edit_count("send.shown", 2);
+    assert!(!app.button(&send).is_sensitive());
+    assert!(!app.button(&app.edit_say("collect")).is_sensitive());
+    app.window.edit_in(edits.clone());
+    app.wait_for(&edits.display().to_string());
+    app.press(&send);
+    app.wait_for(&app.edit_count("count.sent", 4));
+    assert!(edits.join("one.png").is_file() && edits.join("two.xmp").is_file());
+
+    // Another program makes a picture of the first, and the user puts another file there.
+    write_photo(&edits.join("one_DxO.png"));
+    write_photo(&edits.join("holiday.png"));
+    app.press(&app.edit_say("check"));
+    app.wait_for(&app.edit_say("taken.check"));
+    for text in ["one_DxO.png", "holiday.png", &app.edit_say("why.no_photo")] {
+        assert!(app.texts().iter().any(|shown| shown == text), "{text}");
+    }
+    app.press(&app.edit_say("collect"));
+    app.wait_for(&app.edit_say("taken.collect"));
+    assert!(app.texts().contains(&app.edit_count("count.pictures", 1)));
+    assert!(
+        app.texts()
+            .contains(&app.edit_count("count.not_collected", 1))
+    );
+
+    // The other one is still out, and the list of those is a list like any other.
+    app.press(&app.edit_say("out.show"));
+    app.wait_for(&app.edit_say("out.title"));
+    app.wait_for(&app.photos(1));
+    app.press(&app.edit_say("open"));
+    app.wait_for(&app.edit_count("send.selected", 1));
+    app.press(&app.edit_count("send.selected", 1));
+    app.wait_for(&app.edit_count("count.already_there", 1));
+    app.window.close();
+
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let stacked = change(&opened, |ws| {
+        let id = photo(ws, "one");
+        let held = ws.asset(&id).expect("a photo");
+        held.sidecar.stack_membership.get().is_some()
+    });
+    assert!(stacked);
+    drop(opened);
+    let app = App::open_with(&path, Some(memory));
+    app.press(&app.edit_say("open"));
+    app.wait_for(&edits.display().to_string());
+}
+
+/// The record is written last: what came in before that failed is offered all the same.
+#[gtk4::test]
+fn pictures_of_a_collect_that_failed_can_be_shown() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let edits = scratch.path().join("edits");
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    app.press(&app.edit_say("open"));
+    app.window.edit_in(edits.clone());
+    app.press(&app.edit_count("send.shown", 1));
+    app.wait_for(&app.edit_count("count.sent", 2));
+    write_photo(&edits.join("one_DxO.png"));
+    std::fs::create_dir_all(edits.join(".capsule-edit.json.tmp/full")).unwrap();
+    app.press(&app.edit_say("collect"));
+    app.pages().pop();
+    let show_new = app.import_say("show_new");
+    app.wait_until("the button", || {
+        let buttons = app.shown::<gtk4::Button>().into_iter();
+        let mut labels = buttons.filter_map(|button| button.label());
+        labels.any(|label| label.as_str() == show_new)
+    });
+    app.window.close();
+}
+
+#[gtk4::test]
+fn a_collect_is_stopped_and_a_window_that_is_closed_ends_one() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let edits = scratch.path().join("edits");
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    app.press(&app.edit_say("open"));
+    app.window.edit_in(edits.clone());
+    // Nothing was sent there.
+    app.press(&app.edit_say("collect"));
+    app.wait_for(&app.edit_say("refused.no_record"));
+    app.press(&app.edit_count("send.shown", 1));
+    app.wait_for(&app.edit_count("count.sent", 2));
+
+    // It watches the new file for a while, in which it is stopped.
+    write_photo(&edits.join("one_DxO.png"));
+    app.press(&app.edit_say("collect"));
+    app.press(&app.edit_say("stop"));
+    app.wait_for(&app.edit_say("stopped"));
+    app.press(&app.edit_say("collect"));
+    app.window.close();
+    assert!(!app.window.is_visible());
+    app.wait_until("the library is free", || {
+        library::enter(&path, Step::Unlock, PASSPHRASE).is_ok()
+    });
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    assert_eq!(change(&opened, |ws| ws.asset_ids().len()), 1);
 }

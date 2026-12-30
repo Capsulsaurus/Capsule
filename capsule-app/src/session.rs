@@ -10,15 +10,17 @@
 //!
 //! An import runs in the same session. It is planned on a third thread, over a reader of its own,
 //! and between two files it lets the session do what was asked meanwhile. A flag then waits for one
-//! file at most.
+//! file at most. A run of an edit folder ([`edit_folder`]) does the same, and the
+//! two take turns.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
@@ -33,6 +35,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::cull::Refused;
+use crate::edit_folder::{self, Company};
 use crate::pass::{Give, Grade, Stored, Undo, Verdict};
 
 /// Why a write was not made.
@@ -54,11 +57,11 @@ pub enum WriteError {
 #[error("the library session has ended")]
 pub struct Ended;
 
-/// Why an import did not start.
+/// Why an import or a run of an edit folder did not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ImportRefused {
-    /// One is running.
-    #[error("an import is running already")]
+    /// One of the two is running.
+    #[error("an import or an edit folder is at work already")]
     Running,
     /// The session is over.
     #[error(transparent)]
@@ -189,6 +192,8 @@ pub enum Event {
         /// Whether it was cancelled. What it imported before stays.
         cancelled: bool,
     },
+    /// Of an edit folder.
+    EditFolder(edit_folder::Told),
     /// The session is over and the library closed. The last event, sent after a crash of the thread
     /// too: a write without an outcome by now was not reported saved.
     Ended,
@@ -203,6 +208,7 @@ enum Job {
     Run(Task),
     Import(Box<Import>, CancellationToken),
     Planned(Box<Result<Planned, ImportFailure>>, CancellationToken),
+    EditFolder(edit_folder::Run, CancellationToken),
     Close,
 }
 
@@ -224,7 +230,7 @@ struct Planned {
     config: ImportConfig,
 }
 
-/// The token of the import that runs.
+/// The token of the import or the edit folder that runs.
 type Running = Arc<Mutex<Option<CancellationToken>>>;
 
 fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
@@ -234,7 +240,7 @@ fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
 
 /// An open library, and the thread that owns it.
 ///
-/// Dropping it cancels an import, writes what was asked before, and waits for that.
+/// Dropping it cancels an import or a run of an edit folder, writes what was asked before, and waits for that.
 pub struct Session {
     jobs: Sender<Job>,
     running: Running,
@@ -244,7 +250,7 @@ pub struct Session {
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Session")
-            .field("importing", &lock(&self.running).is_some())
+            .field("busy", &lock(&self.running).is_some())
             .finish_non_exhaustive()
     }
 }
@@ -341,12 +347,29 @@ impl Session {
     ///
     /// [`ImportRefused`].
     pub fn import(&self, import: Import) -> Result<CancellationToken, ImportRefused> {
+        self.begin(|token| Job::Import(Box::new(import), token))
+    }
+
+    /// Send photos to an edit folder, or collect from one, while the session goes on. One run at a
+    /// time, and none during an import; the token stops it.
+    ///
+    /// # Errors
+    ///
+    /// [`ImportRefused`].
+    pub fn edit_folder(&self, run: edit_folder::Run) -> Result<CancellationToken, ImportRefused> {
+        self.begin(|token| Job::EditFolder(run, token))
+    }
+
+    fn begin(
+        &self,
+        job: impl FnOnce(CancellationToken) -> Job,
+    ) -> Result<CancellationToken, ImportRefused> {
         let mut running = lock(&self.running);
         if running.is_some() {
             return Err(ImportRefused::Running);
         }
         let token = CancellationToken::new();
-        self.send(Job::Import(Box::new(import), token.clone()))?;
+        self.send(job(token.clone()))?;
         *running = Some(token.clone());
         Ok(token)
     }
@@ -431,10 +454,24 @@ impl Worker {
                         .and_then(|planned| import(&mut ws, &planned, &token, &mut desk, emit));
                     finish_import(&running, emit, outcome, &token);
                 }
+                Job::EditFolder(run, token) => {
+                    let tell = |far| emit(Event::EditFolder(edit_folder::Told::Far(far)));
+                    let mut beside = Beside {
+                        desk: &mut desk,
+                        emit,
+                    };
+                    let done = edit_folder::execute(&mut ws, &run, &token, &mut beside, &tell);
+                    if let Err(error) = &done {
+                        tracing::error!(%error, "session: the edit folder failed");
+                    }
+                    // Before the event, so that a client that hears it can start the next.
+                    lock(&running).take();
+                    emit(Event::EditFolder(edit_folder::Told::Done(done)));
+                }
                 job => desk.serve(job, &mut ws, emit),
             }
         }
-        // Still planning: its plan will find nobody.
+        // An import that is still planning: its plan will find nobody.
         let planning = lock(&running).take();
         if let Some(token) = planning {
             emit(Event::ImportFinished {
@@ -586,7 +623,7 @@ fn finish_import(
     });
 }
 
-/// The desk, served between the files of an import.
+/// The desk, served between the files of an import or of an edit folder.
 struct Beside<'a> {
     desk: &'a mut Desk,
     emit: &'a Emit,
@@ -603,6 +640,29 @@ impl Interlude for Beside<'_> {
             && let Some(job) = self.desk.queue.pop_front()
         {
             self.desk.serve(job, workspace, self.emit);
+        }
+    }
+}
+
+impl Company for Beside<'_> {
+    fn pass_time(&mut self, workspace: &mut Workspace, time: Duration, stop: &CancellationToken) {
+        /// How long a stop can go unnoticed.
+        const LOOK: Duration = Duration::from_millis(100);
+        let began = Instant::now();
+        while let Some(left) = time.checked_sub(began.elapsed())
+            && !left.is_zero()
+            && !stop.is_cancelled()
+            && !self.desk.closing
+        {
+            match self.desk.inbox.recv_timeout(left.min(LOOK)) {
+                Ok(job) => {
+                    self.desk.queue.push_back(job);
+                    self.serve(workspace);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                // Nobody is left to ask for anything, or to hear of this.
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     }
 }
@@ -648,9 +708,9 @@ impl Desk {
             Job::Sweep(asked) => emit(sweep(ws, &asked, self.cap_if(asked.confirmed))),
             Job::Run(task) => task(ws),
             Job::Close => self.closing = true,
-            // `Session::import` lets one through at a time, and `Worker::run` takes both.
-            Job::Import(..) | Job::Planned(..) => {
-                tracing::error!("session: an import inside another was left out");
+            // `Session::begin` lets one through at a time, and `Worker::run` takes all three.
+            Job::Import(..) | Job::Planned(..) | Job::EditFolder(..) => {
+                tracing::error!("session: a run inside another was left out");
             }
         }
     }

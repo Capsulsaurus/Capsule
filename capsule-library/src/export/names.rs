@@ -296,6 +296,11 @@ impl Taken {
         self.stems.insert(key(stem))
     }
 
+    /// Whether `stem` is free.
+    pub(super) fn is_free_stem(&self, stem: &str) -> bool {
+        !self.stems.contains(&key(stem))
+    }
+
     /// Take `path`, unless it is taken.
     pub(super) fn file(&mut self, path: &str) -> bool {
         self.files([path].into_iter())

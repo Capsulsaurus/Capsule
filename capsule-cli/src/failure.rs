@@ -9,6 +9,7 @@
 use std::fmt;
 
 use capsule_core::backup::BackupError;
+use capsule_library::export::edit::EditError as EditFolderError;
 use capsule_library::export::{PlanError, RunError};
 use capsule_library::import::CameraError;
 use capsule_library::lifecycle::LifecycleError;
@@ -299,6 +300,7 @@ fn classify(error: &(dyn std::error::Error + 'static)) -> Option<Class> {
         TimeBatchError,
         PlanError,
         RunError,
+        EditFolderError,
         RegistrationError,
         ServerKeysError,
         PeerError,
@@ -776,6 +778,18 @@ impl Classify for RunError {
             Self::Nothing | Self::Occupied(_) => (Kind::Usage, None),
             Self::Destination(_) | Self::Job(_) => (Kind::Failed, None),
             Self::Unreachable(_) => (Kind::Unreachable, None),
+            Self::Library(error) => error.classify(),
+        }
+    }
+}
+
+impl Classify for EditFolderError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::Occupied(_) | Self::NoRecord(_) | Self::InLibrary(_) => (Kind::Usage, None),
+            Self::BadRecord(_) | Self::Folder(_) => (Kind::Failed, None),
+            Self::Plan(error) => error.classify(),
+            Self::Run(error) => error.classify(),
             Self::Library(error) => error.classify(),
         }
     }

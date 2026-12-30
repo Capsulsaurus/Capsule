@@ -6,6 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use capsule_app::edit_folder::Memory;
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::{StackMembership, StackRole};
 use capsule_desktop::browse;
@@ -124,8 +125,14 @@ impl App {
 
     /// Open the library at `path`, with nothing that asks for a server.
     pub(crate) fn open(path: &Path) -> Self {
+        Self::open_with(path, None)
+    }
+
+    /// [`open`](Self::open) with a note of the edit folders.
+    pub(crate) fn open_with(path: &Path, edit_folders: Option<Memory>) -> Self {
         let app = Self::start("en");
         app.window.link_with(None);
+        app.window.note_edit_folders_in(edit_folders);
         app.window.choose(path.to_owned(), Intent::Open);
         app.unlock_with(PASSPHRASE);
         app.wait_for(&app.strings.get("app.sidebar.albums"));

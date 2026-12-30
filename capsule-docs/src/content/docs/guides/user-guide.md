@@ -268,6 +268,31 @@ Every edit is a signed, append-only change: the earlier value stays in the asset
 history. An edit made on one device against an older version than the server holds is refused, and stays on
 that device until it is made again.
 
+## Edit in another program
+
+Do not open photos in the library folder with an editor. Send copies to a folder, edit there, and collect the
+results:
+
+1. `capsule edit-folder send /srv/edit --library ./photos --search is:pick` copies your picks there, under their
+   own names, with their `.dop` and other sidecar files. `--album` and `--asset` choose photos too. To edit on
+   another computer, such as a Mac, share that folder with it. It must be able to write there.
+2. Edit the photos. Export the results into the same folder, or one inside it, and keep the start of the name:
+   `IMG_1_DxO.jpg` goes back to `IMG_1.NEF`.
+3. `capsule edit-folder collect /srv/edit --library ./photos` takes the results into the library. Each is
+   stacked with its photo, and a changed `.dop` is kept as a new version. The files stay in the folder.
+
+Your originals never change, and neither command writes over a file or deletes one. Run either again whenever you
+like: a photo or a result that is there already is not taken twice. A second send also brings a `.dop` that the photo
+got since, and names one that differs in the folder without touching it. A file that is still written is left for the
+next collect. Read the report before you delete the folder: a file whose name matches no photo is named there and is
+not in the library. Look first with `--dry-run`. Leave `capsule-edit.json` in the folder, because without it nothing
+can be collected.
+
+In the Linux app, `Edit in Another Program…` does the same for the photos you selected or for all that a filter
+shows, such as your picks. `Check` is the `--dry-run` of a collect.
+
+A star or a caption that you set in the other program stays in its own file. Capsule does not read it.
+
 ## Delete safely
 
 Fix metadata such as geolocation before you delete, while the surrounding assets still give you

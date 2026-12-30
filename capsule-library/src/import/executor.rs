@@ -25,6 +25,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
 use jiff::Timestamp;
@@ -1094,6 +1095,7 @@ fn execute_candidate(
             enrichment,
             staged_copy: copies.are_staged(),
             cull: cull_of(config, photo.is_some()),
+            hidden: false,
             new_album,
             previews: Previews::Later,
         };
@@ -1384,6 +1386,43 @@ pub(crate) fn new_stack(
         .stack_type
         .filter(|_| decision.held().is_empty())
         .map(|st| (Uuid::now_v7(), st))
+}
+
+/// Put `edited` into the stack of `photo`, or both into a new one that `photo` stands for. Nothing is
+/// written when they are in one already, and nothing when each is in a stack of its own.
+///
+/// # Errors
+///
+/// The index rows of the stack could not be written.
+pub(crate) fn stack_with(
+    workspace: &mut Workspace,
+    photo: Uuid,
+    edited: Uuid,
+) -> Result<(), ExecError> {
+    let members = [
+        (PathBuf::from("photo"), MemberRole::Primary, photo),
+        (PathBuf::from("edited"), MemberRole::Processed, edited),
+    ];
+    let candidate = ImportCandidate {
+        source_paths: members.iter().map(|(path, ..)| path.clone()).collect(),
+        detected_type: AssetType::Photo,
+        stack_type: Some(StackType::Custom),
+        detection_method: None,
+        detection_key: None,
+        members: members
+            .iter()
+            .map(|(path, role, _)| (path.clone(), *role))
+            .collect(),
+    };
+    let held = HeldAssets {
+        by_path: members
+            .iter()
+            .map(|(path, _, id)| (path.clone(), id.to_string()))
+            .collect(),
+        imported: Vec::new(),
+        from_run: vec![photo],
+    };
+    join_held_members(workspace, &candidate, &held, &[])
 }
 
 /// Stack the members just `imported` with the members of `candidate` that were already `held`.
