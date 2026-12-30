@@ -665,6 +665,7 @@
     <string name="app_import_folders_count_imported">इंपोर्ट हुईं: %s</string>
     <string name="app_import_folders_count_links">फ़ोल्डर के लिंक, जो नहीं खोले गए: %s</string>
     <string name="app_import_folders_count_no_preview">ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: %s</string>
+    <string name="app_import_folders_count_not_joined">इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: %s</string>
     <string name="app_import_folders_count_not_reached">रुकने से पहले नहीं पहुँची: %s</string>
     <string name="app_import_folders_count_undated">बिना तारीख, इसलिए इंपोर्ट का समय मिलेगा: %s</string>
     <string name="app_import_folders_count_unpaired">बिना फ़ोटो वाली मेटाडेटा फ़ाइलें: %s</string>
@@ -686,6 +687,7 @@
     <string name="app_import_folders_more">यहाँ नहीं दिखाई गईं: %s</string>
     <string name="app_import_folders_no_extension">बिना एक्सटेंशन</string>
     <string name="app_import_folders_not_imported">इंपोर्ट नहीं हुईं</string>
+    <string name="app_import_folders_not_joined">अपनी फ़ोटो के साथ नहीं</string>
     <string name="app_import_folders_open">इंपोर्ट करें…</string>
     <string name="app_import_folders_planning">फ़ोल्डर देखे जा रहे हैं…</string>
     <string name="app_import_folders_progress">%2$s में से %1$s फ़ाइलें</string>

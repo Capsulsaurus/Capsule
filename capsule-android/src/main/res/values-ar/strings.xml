@@ -665,6 +665,7 @@
     <string name="app_import_folders_count_imported">المستوردة: %s</string>
     <string name="app_import_folders_count_links">روابط إلى مجلدات لم تُتبع: %s</string>
     <string name="app_import_folders_count_no_preview">بتنسيق لا يستطيع Capsule عرضه بعد: %s</string>
+    <string name="app_import_folders_count_not_joined">استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: %s</string>
     <string name="app_import_folders_count_not_reached">لم يصل إليها قبل التوقف: %s</string>
     <string name="app_import_folders_count_undated">بلا تاريخ، لذا ستأخذ وقت الاستيراد: %s</string>
     <string name="app_import_folders_count_unpaired">ملفات بيانات وصفية بلا صورتها: %s</string>
@@ -686,6 +687,7 @@
     <string name="app_import_folders_more">غير معروضة هنا: %s</string>
     <string name="app_import_folders_no_extension">بلا امتداد</string>
     <string name="app_import_folders_not_imported">لم تُستورد</string>
+    <string name="app_import_folders_not_joined">ليست مع صورتها</string>
     <string name="app_import_folders_open">استيراد…</string>
     <string name="app_import_folders_planning">جارٍ استعراض المجلدات…</string>
     <string name="app_import_folders_progress">%1$s من %2$s ملف</string>

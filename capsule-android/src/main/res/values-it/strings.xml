@@ -665,6 +665,7 @@
     <string name="app_import_folders_count_imported">Importati: %s</string>
     <string name="app_import_folders_count_links">Collegamenti a cartelle, non seguiti: %s</string>
     <string name="app_import_folders_count_no_preview">In un formato che Capsule non può ancora mostrare: %s</string>
+    <string name="app_import_folders_count_not_joined">Importati, ma mostrati separati dalla loro foto: %s</string>
     <string name="app_import_folders_count_not_reached">Non raggiunti prima dell’interruzione: %s</string>
     <string name="app_import_folders_count_undated">Senza data, quindi riceverebbero l’ora dell’importazione: %s</string>
     <string name="app_import_folders_count_unpaired">File di metadati senza la loro foto: %s</string>
@@ -686,6 +687,7 @@
     <string name="app_import_folders_more">Non mostrati qui: %s</string>
     <string name="app_import_folders_no_extension">Senza estensione</string>
     <string name="app_import_folders_not_imported">Non importati</string>
+    <string name="app_import_folders_not_joined">Separati dalla loro foto</string>
     <string name="app_import_folders_open">Importa…</string>
     <string name="app_import_folders_planning">Esame delle cartelle…</string>
     <string name="app_import_folders_progress">%1$s di %2$s file</string>

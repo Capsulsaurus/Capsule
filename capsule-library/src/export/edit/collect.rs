@@ -94,11 +94,14 @@ pub struct Unmatched {
     pub reason: UnmatchedReason,
 }
 
-/// A file that could not be read or imported.
+/// A file that could not be read or imported, or that was imported and could not be put into the stack
+/// of its photo. The next collect tries again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FailedFile {
     /// Its path in the folder.
     pub path: String,
+    /// The asset it is in the library, where only the stack is missing.
+    pub asset: Option<Uuid>,
     /// Why.
     pub reason: String,
 }
@@ -116,7 +119,8 @@ pub struct Collected {
     pub collected: Vec<Brought>,
     /// How many files are as they were sent or collected.
     pub unchanged: usize,
-    /// How many files the library had already, although the folder did not say so.
+    /// How many files the library had already, although the folder did not say so, or it had them
+    /// without the stack of their photo, which they are in now.
     pub already_held: usize,
     /// The files that are as they were sent or collected, and that the user has deleted here for good
     /// since. They are not collected again.
@@ -125,12 +129,12 @@ pub struct Collected {
     pub unfinished: Vec<String>,
     /// The files that belong to no photo.
     pub unmatched: Vec<Unmatched>,
-    /// The files that could not be taken.
+    /// The files that could not be taken, or not be put with their photo.
     pub failed: Vec<FailedFile>,
 }
 
 impl Collected {
-    /// Whether everything in the folder is in the library.
+    /// Whether everything in the folder is in the library, each edit with its photo.
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.finished
@@ -318,6 +322,7 @@ impl Workspace {
             workspace: self,
             imports: None,
             paths: BTreeMap::new(),
+            not_stacked: Vec::new(),
         };
         let before = run.record.clone();
         let mut found = run.changed(folder)?;
@@ -348,9 +353,10 @@ impl Workspace {
         }
         run.report.finished = far.files == far.total_files;
         let Collecting {
-            record,
+            mut record,
             report,
             imports,
+            not_stacked,
             ..
         } = run;
         if let Some(imports) = imports {
@@ -359,6 +365,13 @@ impl Workspace {
             } else {
                 RunState::Stopped
             });
+        }
+        // Collected is what is with its photo too, so the next collect takes these again.
+        for (path, filed) in not_stacked.into_iter().rev() {
+            match filed {
+                Some(filed) => record.files.insert(path, filed),
+                None => record.files.remove(&path),
+            };
         }
         if !dry_run && record != before {
             record.write(folder)?;
@@ -386,6 +399,9 @@ struct Collecting<'a> {
     imports: Option<RunRecorder>,
     /// The files that are in the folder, by their names as names are compared.
     paths: BTreeMap<String, BTreeSet<String>>,
+    /// The files whose stack could not be written, and what the record said of each before. This run
+    /// has them in its record, so that their sidecars find them.
+    not_stacked: Vec<(String, Option<Filed>)>,
 }
 
 impl Collecting<'_> {
@@ -445,8 +461,9 @@ impl Collecting<'_> {
                 return true;
             };
             if self.has(&filed) {
-                unchanged += 1;
-                return false;
+                let is_done = self.lacks_its_stack(file, &filed).is_none();
+                unchanged += usize::from(is_done);
+                return !is_done;
             }
             let was_deleted = self.was_deleted(&filed);
             if was_deleted {
@@ -474,6 +491,41 @@ impl Collecting<'_> {
             // One that came back with other bytes is an asset beside the photo.
             What::Photo => is_it || matches!(self.held(&filed.sha256, &filed.asset), Ok(Some(_))),
         }
+    }
+
+    /// The photo and the edit that the record names for `file`, where the edit was never put into a
+    /// stack. Its write was refused, and an earlier version noted the file as collected all the same.
+    /// An edit that a person took out of a stack says so itself, and is none.
+    fn lacks_its_stack(&self, file: &Found, filed: &Filed) -> Option<(Uuid, Uuid)> {
+        let ws = &self.workspace;
+        let was_never_stacked = |id: &Uuid| {
+            let asset = ws.asset(id)?;
+            let was_not = asset.sidecar.stack_membership.get().is_none();
+            (was_not && ws.stack_of(id).is_none()).then_some(asset.album_id)
+        };
+        let (photo, edit) = match filed.what {
+            What::Photo => {
+                let photo = ws.asset(&filed.asset)?;
+                if photo.sidecar.hash.to_hex() == filed.sha256 {
+                    return None;
+                }
+                let edit = filed.came_back.or_else(|| {
+                    let held = self.held(&filed.sha256, &filed.asset).ok()?;
+                    held.map(|(edit, _)| edit)
+                })?;
+                was_never_stacked(&edit)?;
+                (filed.asset, edit)
+            }
+            What::Result => {
+                was_never_stacked(&filed.asset)?;
+                let photo = photo_of(file.name(), &self.photos(), |a, b| self.are_one(a, b));
+                (photo.ok()?, filed.asset)
+            }
+            What::Attached | What::Xmp => return None,
+        };
+        let (photo, edit) = (self.live(&photo)?, self.live(&edit)?);
+        let album = ws.asset(&photo)?.album_id;
+        (photo != edit && was_never_stacked(&edit) == Some(album)).then_some((photo, edit))
     }
 
     /// Whether what the record says of a file was here and was deleted for good, itself, the photo it
@@ -524,7 +576,21 @@ impl Collecting<'_> {
         tracing::warn!(path = file.path, %reason, "edit folder: a file was not collected");
         self.report.failed.push(FailedFile {
             path: file.path.clone(),
+            asset: None,
             reason: reason.to_string(),
+        });
+    }
+
+    /// `asset` is in the library and shows beside its photo, not with it.
+    fn not_stacked(&mut self, file: &Found, asset: Uuid, reason: &LifecycleError) {
+        tracing::warn!(path = file.path, %asset, %reason, "edit folder: a file was not put with its photo");
+        self.report.failed.push(FailedFile {
+            path: file.path.clone(),
+            asset: Some(asset),
+            reason: format!(
+                "it is in the library, but could not be put with its photo ({reason}). The next \
+                 collect tries again"
+            ),
         });
     }
 
@@ -548,7 +614,16 @@ impl Collecting<'_> {
             if source.hash.to_hex() == filed.sha256 {
                 let (path, mut filed) = (path.clone(), filed.clone());
                 if self.has(&filed) {
-                    self.report.unchanged += 1;
+                    if let Some((photo, edit)) = self.lacks_its_stack(file, &filed) {
+                        if !self.report.dry_run
+                            && let Err(error) = self.put_with(&photo, &edit)
+                        {
+                            return self.not_stacked(file, edit, &error);
+                        }
+                        self.report.already_held += 1;
+                    } else {
+                        self.report.unchanged += 1;
+                    }
                 } else {
                     tracing::debug!(path, "edit folder: a file was deleted here");
                     self.report.deleted.push(file.path.clone());
@@ -677,9 +752,10 @@ impl Collecting<'_> {
         };
         // Also for one that is held, since a run can be cut off between the two.
         if let Err(error) = self.put_with(&photo, &asset) {
-            return self.failed(file, &error);
-        }
-        if known.is_some() {
+            self.not_stacked(file, asset, &error);
+            let before = self.record.files.get(&path).cloned();
+            self.not_stacked.push((path.clone(), before));
+        } else if known.is_some() {
             self.report.already_held += 1;
         } else {
             let stacked = self.are_one(&photo, &asset);
@@ -913,7 +989,8 @@ impl Collecting<'_> {
         imported.map(|_| asset_id)
     }
 
-    /// Stack `asset` with its photo, and hide it where the photo is hidden.
+    /// Stack `asset` with its photo, and hide it where the photo is hidden. What a person took apart
+    /// stays so.
     fn put_with(&mut self, photo: &Uuid, asset: &Uuid) -> Result<(), LifecycleError> {
         if photo == asset {
             return Ok(());
@@ -921,8 +998,19 @@ impl Collecting<'_> {
         if self.workspace.is_hidden(photo) && !self.workspace.is_hidden(asset) {
             self.workspace.set_hidden(asset, true)?;
         }
+        let stack = |id: &Uuid| {
+            let asset = self.workspace.asset(id);
+            asset.and_then(|asset| asset.sidecar.stack_membership.get().cloned())
+        };
+        if matches!(
+            (stack(photo), stack(asset)),
+            (_, Some(None)) | (Some(None), Some(Some(_)))
+        ) {
+            tracing::debug!(%photo, %asset, "edit folder: these two were taken apart, and stay so");
+            return Ok(());
+        }
         stack_with(self.workspace, *photo, *asset)
-            .map_err(|error| LifecycleError::Io(format!("stacking: {error}")))
+            .map_err(|error| LifecycleError::Io(error.to_string()))
     }
 }
 

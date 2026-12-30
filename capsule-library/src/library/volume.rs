@@ -30,6 +30,10 @@ pub(crate) enum Trouble {
 /// More than any record or index page, so that a volume with room for less counts as full.
 const TRIAL: usize = 1024 * 1024;
 
+/// More files than the import of one photo makes. What failed gave a few back, so that a volume that
+/// takes no new files would take one more.
+const TRIAL_FILES: usize = 16;
+
 /// Write, flush and remove a file in the library at `root`, and say what is wrong if that fails.
 /// Nothing is said of a failure that does not tell, such as a refused permission.
 pub(crate) fn trouble(root: &Path) -> Option<Trouble> {
@@ -46,19 +50,29 @@ pub(crate) fn trouble(root: &Path) -> Option<Trouble> {
 
 /// [`trouble`], of the volume that `folder` is on.
 fn trouble_in(folder: &Path) -> Option<Trouble> {
-    let path = folder.join(Uuid::now_v7().simple().to_string());
-    let tried = try_write(&path);
-    let _ = fs::remove_file(&path);
+    let paths: Vec<_> = (0..TRIAL_FILES)
+        .map(|_| folder.join(Uuid::now_v7().simple().to_string()))
+        .collect();
+    let tried = try_write(&paths);
+    for path in &paths {
+        let _ = fs::remove_file(path);
+    }
     let error = tried.err()?;
     let found = of(&error);
     tracing::error!(folder = %folder.display(), %error, ?found, "library: a volume takes no writes");
     found
 }
 
-fn try_write(path: &Path) -> io::Result<()> {
-    faults::check(path)?;
-    let mut file = File::create_new(path)?;
+fn try_write(paths: &[PathBuf]) -> io::Result<()> {
+    let Some((large, small)) = paths.split_first() else {
+        return Ok(());
+    };
+    faults::check(large)?;
+    let mut file = File::create_new(large)?;
     file.write_all(&vec![0; TRIAL])?;
+    for path in small {
+        File::create_new(path)?.write_all(&[0])?;
+    }
     file.sync_all()
 }
 
@@ -100,6 +114,23 @@ fn is_low(folder: &Path, next: u64) -> bool {
         .is_ok_and(|available| available < next.saturating_add(LEAST_ROOM))
 }
 
+/// Whether the volume of `folder`, which was found full, shows much more than the next `next` bytes
+/// need. Then it is not the space that ran out.
+pub(crate) fn shows_room(folder: &Path, next: u64) -> bool {
+    super::available_bytes(folder).is_ok() && !is_low(folder, next)
+}
+
+/// What to do about a volume that takes no more files and shows `available` bytes free.
+pub(crate) fn no_more_files(available: u64) -> String {
+    format!(
+        "takes no more files, although it shows {} free. It may have no entries left for new files \
+         (inodes: 'df -i' shows them), a Btrfs volume may have no room left for its own records \
+         ('btrfs filesystem usage' shows it), or your quota may be used up. Freeing a little space \
+         may not help: remove files or snapshots there that you do not need",
+        readable(available)
+    )
+}
+
 /// What to tell of a failure with `message` when the disk that is full is not the library's. It
 /// may be that where the catalog puts its temporary files, which is named if it is full. `None` where that is not what happened.
 pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<String> {
@@ -136,9 +167,15 @@ fn full_elsewhere(message: &str, folder: Option<&Path>) -> String {
 #[must_use]
 pub fn volume_failure(root: &Path, message: &str) -> Option<String> {
     let is_of_a_disk = says_full(message)
-        || ["(os error ", "disk I/O error", "readonly database"]
-            .iter()
-            .any(|part| message.contains(part));
+        || [
+            "(os error ",
+            "disk I/O error",
+            "readonly database",
+            // SQLite says no more when it cannot make the files beside the index.
+            "unable to open database file",
+        ]
+        .iter()
+        .any(|part| message.contains(part));
     // Without the folder there is no library to try.
     let is_absent =
         fs::metadata(root.join(".library")).is_err_and(|error| error.kind() == ErrorKind::NotFound);
@@ -149,6 +186,12 @@ pub fn volume_failure(root: &Path, message: &str) -> Option<String> {
     match trouble_of(root, message, 0) {
         Some(Trouble::Full) => {
             let available = super::available_bytes(root).unwrap_or(0);
+            if shows_room(root, 0) {
+                return Some(format!(
+                    "the disk of the library {root_shown} {}. Then run the same command again",
+                    no_more_files(available)
+                ));
+            }
             Some(format!(
                 "the disk of the library {root_shown} is full, with {} free. Free at least {} and run \
                  the same command again",

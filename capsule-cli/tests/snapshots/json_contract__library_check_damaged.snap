@@ -5,6 +5,7 @@ expression: "verb(\"check\", &[])"
 status: 6
 --- stdout ---
 {
+  "album_documents_written": [],
   "assets": 0,
   "cache_pruned": 0,
   "derivatives_to_make": {
@@ -42,6 +43,7 @@ status: 6
     "unread": []
   },
   "originals_hashed": 0,
+  "pairs_apart": [],
   "schema": 1,
   "strays": [],
   "unread": [],

@@ -27,7 +27,9 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use crate::import_report::folders::{Filed, FolderReport};
-use crate::import_report::{TextLeft, attributes_left, stand_in_dates};
+use crate::import_report::{
+    NotJoinedFile, TextLeft, attributes_left, not_joined_sentence, stand_in_dates,
+};
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
@@ -163,6 +165,8 @@ pub struct StreamImportReport {
     pub undated: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
+    /// Files that are in the library but not with the photo beside them, as without `--stream`.
+    pub not_joined: Vec<NotJoinedFile>,
     /// Files were to be read and each failed as those of a dead disk do.
     pub nothing_read: bool,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
@@ -261,6 +265,7 @@ impl StreamImportReport {
             dated_by_filesystem: dated_by(CaptureSource::Filesystem),
             undated: dated_by(CaptureSource::ImportClock),
             paused: run.halted.as_ref().map(StreamPause::from),
+            not_joined: run.not_joined.iter().map(Into::into).collect(),
             nothing_read: run.nothing_read,
             folder_albums: None,
             outcomes,
@@ -326,6 +331,9 @@ impl StreamImportReport {
                 "the sources the library already held were kept, because {error}"
             ));
         }
+        if let Some(sentence) = not_joined_sentence(self.not_joined.len()) {
+            return Some(sentence);
+        }
         let kept = self.retained + self.kept_earlier;
         if kept > 0 {
             return Some(format!(
@@ -355,6 +363,9 @@ pub fn summary_line(report: &StreamImportReport) -> String {
         );
     }
     for sentence in crate::import_report::set_aside(report.excluded, report.links_not_followed) {
+        let _ = write!(line, " {sentence}");
+    }
+    if let Some(sentence) = not_joined_sentence(report.not_joined.len()) {
         let _ = write!(line, " {sentence}");
     }
     let text = TextLeft {

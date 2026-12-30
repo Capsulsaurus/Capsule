@@ -30,6 +30,8 @@ pub(crate) enum Step {
     Index,
     /// Recording what became of the file.
     Settle,
+    /// Writing that an asset is in the stack of files that came in before it.
+    Join,
     /// Renaming the original back.
     PutBack,
     /// Removing the library's name of an original that has its old name again, where the two are links.

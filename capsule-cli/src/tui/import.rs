@@ -385,7 +385,7 @@ impl ImportScreen {
 /// [`FAILURES_SHOWN`] files that failed, and the way on to pushing.
 #[must_use]
 pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
-    let colour = if report.errors == 0 {
+    let colour = if report.errors == 0 && report.not_joined.is_empty() {
         Color::Green
     } else {
         Color::Yellow
@@ -406,6 +406,9 @@ pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
         lines.push(Line::from(format!(
             "…and {more} more; `capsule import --json` lists every one."
         )));
+    }
+    for file in report.not_joined.iter().take(FAILURES_SHOWN) {
+        lines.push(Line::from(format!("✗ {}", file.line()).fg(Color::Red)));
     }
     lines.push(Line::from(
         "Imported assets stay on this device until they are pushed: press p.",

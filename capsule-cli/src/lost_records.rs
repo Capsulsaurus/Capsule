@@ -43,8 +43,8 @@ pub(crate) fn render(lost: &LostRecords) -> String {
     for id in &lost.albums_without_document {
         let _ = writeln!(
             out,
-            "note {id}: this album has no document with its name and labels. One that was never \
-             finished has none either."
+            "note {id}: this album has no document with its name and labels. An import that was cut \
+             while it made the album leaves it so. Its photos and its name are not affected."
         );
     }
     if !lost.not_in_an_import_record.is_empty() {

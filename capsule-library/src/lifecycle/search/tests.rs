@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
+use crate::db::location::LocationRow;
 use crate::library::{GateKeeper, LocalAuthError, LocalAuthGate, open_library, rebuild_index};
 use crate::places::OfflineGeocoder;
 
@@ -455,4 +456,34 @@ fn a_photo_in_two_albums_is_one_result() {
     assert_eq!(ids(&search(&ws, "in:Family")), [entry]);
     assert_eq!(ids(&search(&ws, "in:Trip")).len(), 2);
     assert_eq!(ws.photo_albums(&entry), [trip, family]);
+}
+
+/// The rows of an edit are more than the one of the photo: its words, its place and its tags too.
+#[test]
+fn the_next_edit_writes_all_rows_that_were_refused() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let lib = TempDir::new().unwrap();
+    let (mut ws, _, photos) = workspace(&lib, 2);
+    let (one, two) = (photos[0], photos[1]);
+    refuse_rows(&ws);
+    ws.set_caption(&one, "harbour").expect_err("refused");
+    ws.tag_add(&one, "boats").expect_err("refused");
+    ws.set_location(&one, PARIS.0, PARIS.1, GpsDatum::Wgs84)
+        .expect_err("refused");
+    allow_rows(&ws);
+    assert!(search(&ws, "harbour").hits.is_empty());
+    let place_of = |ws: &Workspace| ws.db().location_rows().unwrap().remove(&one);
+    assert_eq!(place_of(&ws), None);
+
+    ws.set_rating(&two, 3).unwrap();
+    for text in ["harbour", "boats"] {
+        assert_eq!(ids(&search(&ws, text)), [one], "{text}");
+    }
+    let asset = &ws.assets[&one];
+    let place = LocationRow::project(&asset.sidecar, false).unwrap();
+    assert_eq!(place_of(&ws), Some(place.columns()));
+    let tags = ws.db().tags_for(&one.to_string()).unwrap();
+    assert_eq!(tags, ["boats"]);
+    assert!(!ws.lacks_rows());
 }
