@@ -176,3 +176,22 @@ fn a_pass_has_the_same_one_of_two_stacks_that_share_a_photo() {
         }
     }
 }
+
+/// A library has one stack for every few photos, so what each one costs must not grow with the
+/// library.
+#[test]
+fn more_stacks_take_no_more_looks_at_the_library() {
+    let scratch = Scratch::new();
+    let (mut ws, photos) = scratch.with_photos(12);
+    let visits = |ws: &Workspace, stacks: usize| {
+        let before = ws.asset_visits();
+        assert_eq!(Catalogue::read(ws).stacks().len(), stacks);
+        ws.asset_visits() - before
+    };
+    burst(&mut ws, &photos[..2]);
+    let with_one = visits(&ws, 1);
+    for pair in photos[2..].chunks(2) {
+        burst(&mut ws, pair);
+    }
+    assert_eq!(visits(&ws, 6), with_one);
+}

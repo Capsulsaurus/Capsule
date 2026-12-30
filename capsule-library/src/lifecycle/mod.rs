@@ -34,6 +34,7 @@
 
 mod admission;
 mod album;
+mod assets;
 mod attachments;
 mod authors;
 mod backup;
@@ -893,7 +894,7 @@ pub struct Workspace {
     /// What this build could not use of an album's persisted authority and signing seeds, by
     /// album, kept so that the next write of the keystore carries it.
     refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
-    assets: HashMap<Uuid, AssetState>,
+    assets: assets::Assets,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via
     /// [`create_album_group`](Self::create_album_group) / [`join_album_group`](Self::join_album_group);
@@ -1263,6 +1264,14 @@ impl Workspace {
     /// the rule from the chain.
     pub fn is_trashed(&self, asset_id: &Uuid) -> bool {
         self.assets.get(asset_id).is_some_and(asset_is_deleted)
+    }
+
+    /// How many assets were gone through one by one so far, for a test that something does not go
+    /// through the library again and again.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn asset_visits(&self) -> usize {
+        self.assets.visits()
     }
 
     /// A managed asset's current state.

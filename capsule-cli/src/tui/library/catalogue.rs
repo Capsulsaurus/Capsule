@@ -626,7 +626,7 @@ fn entry(ws: &Workspace, listed: &Entry, region: &str) -> Option<AssetEntry> {
     let place = Languages::new::<&str>([])
         .ok()
         .and_then(|english| ws.place_of(&asset_id, &english).ok().flatten());
-    let view = crate::show::collect(ws, &asset_id, place.map(Into::into))?;
+    let view = crate::show::collect_alone(ws, &asset_id, place.map(Into::into))?;
     let asset = ws.asset(&asset_id)?;
     let history = crate::show::history(asset);
     let mut regions: Vec<RegionEntry> = ws

@@ -13,7 +13,7 @@
 //! file at most. A run of an edit folder ([`edit_folder`]) does the same, and the
 //! two take turns.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -820,10 +820,11 @@ fn decide(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
     if let Some(id) = verdict.targets.iter().find(|id| ws.asset(id).is_none()) {
         return Err(LifecycleError::NotFound(format!("asset {id}")).into());
     }
+    let stacks: HashSet<Uuid> = verdict.stacks.iter().copied().collect();
     let is_whole = |id: &Uuid| {
         let asset = ws.asset(id);
         let stack = asset.and_then(|asset| asset.sidecar.stack_membership.get()?.as_ref());
-        stack.is_some_and(|stack| verdict.stacks.contains(&stack.stack_id))
+        stack.is_some_and(|stack| stacks.contains(&stack.stack_id))
     };
     // Those apart are flagged without the rest of a stack that is open.
     let (whole, apart): (Vec<Uuid>, Vec<Uuid>) =
