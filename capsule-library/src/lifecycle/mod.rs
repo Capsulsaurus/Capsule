@@ -859,8 +859,11 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
-    /// Whether the preview was left for later, as [`SignedImportOptions::previews`] asked.
+    /// Whether there is no preview yet: it was left for later, as [`SignedImportOptions::previews`]
+    /// asked, or it could not be written.
     pub preview_to_make: bool,
+    /// Why its thumbnail or preview is not on disk although it was made.
+    pub pictures_not_written: Option<String>,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,

@@ -2290,7 +2290,7 @@ impl Workspace {
         // After the asset's own files, and deliberately: a derivative is regenerable, so a
         // failure to write one must never fail an import whose signed original is already
         // durable. `persist_derivatives` logs and continues rather than returning.
-        self.persist_derivatives(&asset, &derivatives);
+        let unwritten = self.persist_derivatives(&asset, &derivatives);
         let bytes = enc.plaintext_size as usize;
         if relocated {
             // Its chain is on disk, so the file is in the library whatever becomes of its rows. To
@@ -2336,7 +2336,8 @@ impl Workspace {
             asset_id,
             derivatives: derivative_status,
             deferred_formats: deferred_formats as u32,
-            preview_to_make,
+            preview_to_make: preview_to_make || unwritten.as_ref().is_some_and(|it| it.preview),
+            pictures_not_written: unwritten.map(|it| it.reason),
             left_out,
             flushed,
             capture_source,

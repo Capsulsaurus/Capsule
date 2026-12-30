@@ -28,9 +28,11 @@ pub enum ImportOutcome {
         /// the frame. Orthogonal to `derivatives`: a `Decoded` asset can have a thumbnail and no
         /// preview.
         deferred_formats: u32,
-        /// Whether its preview was left for later: a photo larger than the preview has a thumbnail
-        /// and no preview yet.
+        /// Whether it has no preview yet, because that was left for later or could not be written.
         preview_to_make: bool,
+        /// Why its thumbnail or preview is not on disk although it was made. The photo is imported
+        /// whole all the same.
+        pictures_not_written: Option<String>,
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,
@@ -240,8 +242,25 @@ impl ImportExecutionSummary {
         self.outcomes.iter().filter(|(_, o)| from_it(o)).count()
     }
 
-    /// How many imported photos have a thumbnail and no preview yet, because an import leaves it to
-    /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
+    /// How many imported photos have a thumbnail or preview that could not be written.
+    pub fn pictures_not_written(&self) -> usize {
+        let is_unwritten = |o: &ImportOutcome| {
+            matches!(
+                o,
+                ImportOutcome::Imported {
+                    pictures_not_written: Some(_),
+                    ..
+                }
+            )
+        };
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| is_unwritten(o))
+            .count()
+    }
+
+    /// How many imported photos have no preview yet that
+    /// [`make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives) makes.
     pub fn previews_to_make(&self) -> usize {
         let to_make = |o: &ImportOutcome| {
             matches!(

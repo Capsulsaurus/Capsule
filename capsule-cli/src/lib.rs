@@ -400,9 +400,13 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::Imported {
             derivatives,
             capture_source,
+            pictures_not_written,
             ..
         } => {
             let previews = match derivatives {
+                _ if pictures_not_written.is_some() => {
+                    Some("original kept; its thumbnail or preview could not be written")
+                }
                 DerivativeStatus::DeferredNoCodec => {
                     Some("previews deferred: no codec in this build")
                 }
@@ -418,7 +422,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             } else {
                 format!("✓ {msg} ({})", notes.join("; "))
             };
-            if *derivatives == DerivativeStatus::DecodeFailed {
+            if *derivatives == DerivativeStatus::DecodeFailed || pictures_not_written.is_some() {
                 line.yellow()
             } else {
                 line.green()

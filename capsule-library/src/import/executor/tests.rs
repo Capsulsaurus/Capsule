@@ -2103,9 +2103,20 @@ fn a_photo_whose_pictures_cannot_be_written_is_imported() {
     let summary = import_with(&mut ws, src.path(), &ImportConfig::default(), noop_event);
     assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
     assert_eq!(summary.stopped, None);
-    let ImportOutcome::Imported { asset_id, .. } = &summary.outcomes[0].1 else {
-        panic!("it is imported");
+    assert_eq!(summary.pictures_not_written(), 1);
+    assert_eq!(summary.previews_to_make(), 1);
+    let ImportOutcome::Imported {
+        asset_id,
+        pictures_not_written: Some(reason),
+        ..
+    } = &summary.outcomes[0].1
+    else {
+        panic!("it is imported, and what is missing is said");
     };
+    assert!(
+        reason.contains(&*pictures_dir.to_string_lossy()),
+        "{reason}"
+    );
     assert_eq!(ws.verify(asset_id).unwrap(), VerifyOutcome::Accept);
 
     fs::remove_file(&pictures_dir).unwrap();

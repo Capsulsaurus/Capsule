@@ -187,6 +187,7 @@ fn a_failure_at_any_step_of_an_import_with_previews_loses_nothing() {
                     let summary = ended.unwrap();
                     let counts = (summary.imported_count(), summary.error_count());
                     assert_eq!(counts, (files.len(), 0), "{when}: {summary:?}");
+                    assert_eq!(summary.pictures_not_written(), 1, "{when}");
                 }
                 drop(ws);
                 let refused_rows = *at == Step::Index || cut != Cut::Fail;

@@ -32,10 +32,12 @@ status: 8
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/not-there",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "failed"
     }
   ],
+  "pictures_not_written": 0,
   "planned": 0,
   "planned_bytes": 0,
   "previews_to_make": 0,
