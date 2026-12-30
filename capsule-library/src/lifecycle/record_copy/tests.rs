@@ -54,6 +54,22 @@ fn an_open_tells_the_same_by_the_copy_as_by_the_files() {
     assert!(read < 8, "{read} were read again");
 }
 
+/// The index has no say in what the copy gives: a photo it has no row for is there, and gets one.
+#[test]
+fn a_photo_without_an_index_row_is_taken_from_the_copy() {
+    let (lib, ids, _) = copied(3);
+    let ws = a_minute_later(|| reopen(lib.path()));
+    let gone = ids[0].to_string();
+    ws.library.db.purge_asset(&gone).unwrap();
+    assert_eq!(ws.library.db.asset_ids().unwrap().len(), 2);
+    drop(ws);
+
+    let (ws, read) = reads(|| a_minute_later(|| reopen(lib.path())));
+    assert!(read.is_empty(), "{read:?}");
+    assert_eq!(ws.asset_ids().len(), 3);
+    assert!(ws.library.db.asset_ids().unwrap().contains(&gone));
+}
+
 #[test]
 fn an_import_and_an_edit_copy_what_they_wrote() {
     let lib = TempDir::new().unwrap();
