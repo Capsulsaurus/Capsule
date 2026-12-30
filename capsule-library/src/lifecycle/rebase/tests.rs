@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::domain::StackType;
 use capsule_core::metadata::crdt::Stamp;
-use capsule_core::sidecar::RegionShape;
 use capsule_core::sidecar::sidecar_v1::CullFlag;
+use capsule_core::sidecar::{RegionShape, StackMembership, StackRole};
 use uuid::Uuid;
 
 use super::super::sync_apply::tests::{
@@ -599,5 +600,54 @@ fn only_the_authors_own_unsent_records_are_signed_again() {
     for server in [server, Hash32([9; 32])] {
         assert_eq!(pair.b.sign_unsent_again(&asset, server).unwrap(), 0);
         assert_eq!(head(&pair.b, asset), before);
+    }
+}
+
+/// Another device puts a photo in a stack, moves it to a second one, and takes it out, while this
+/// one has edits of its own. Each stack shows the member that is left, without another open.
+#[test]
+fn a_stack_changed_by_another_device_shows_one_after_a_rebase() {
+    let (mut pair, _) = adopted_pair();
+    let photo = pair.asset;
+    let [first, second] = [Uuid::now_v7(), Uuid::now_v7()];
+    let place = |stack_id, role| StackMembership {
+        stack_id,
+        stack_type: StackType::Burst,
+        role,
+        member_index: None,
+        unknown: Default::default(),
+    };
+    // Another member of each, which this device alone holds.
+    let others = [first, second].map(|stack| {
+        let file = pair.staging.path().join(format!("{stack}.jpg"));
+        std::fs::write(
+            &file,
+            [b"\xFF\xD8\xFF", stack.as_bytes().as_slice()].concat(),
+        )
+        .unwrap();
+        let other = pair.b.import_asset(pair.album, &file).unwrap();
+        let member = place(stack, StackRole::Member);
+        pair.b.set_stack_membership(&other, Some(member)).unwrap();
+        other
+    });
+    for (turn, stack) in [Some(first), Some(second), None].into_iter().enumerate() {
+        let shared = head(&pair.b, photo);
+        let primary = stack.map(|stack| place(stack, StackRole::Primary));
+        pair.a.set_stack_membership(&photo, primary).unwrap();
+        pair.b.set_caption(&photo, &format!("mine {turn}")).unwrap();
+        let wire = head_wire(&pair.a, photo);
+        assert_eq!(pull(&mut pair, &wire, shared), Some(Adoption::Rebased));
+
+        let is_shown = |id: &Uuid| {
+            let row = pair.b.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+            let place = pair.b.stack_place(id);
+            let is_primary = place.is_none_or(|place| place.role == StackRole::Primary);
+            assert_eq!(is_primary, !row.is_stack_hidden, "turn {turn}");
+            is_primary
+        };
+        assert!(is_shown(&photo), "turn {turn}");
+        let expected = [first, second].map(|of| stack != Some(of));
+        assert_eq!(others.each_ref().map(is_shown), expected, "turn {turn}");
+        a_takes_bs_records(&mut pair);
     }
 }

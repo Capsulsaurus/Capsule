@@ -21,6 +21,8 @@ pub(super) struct HeldAssets {
     held: HashMap<Uuid, Box<AssetState>>,
     /// The members of each stack, by their registers.
     stacks: HashMap<Uuid, BTreeSet<Uuid>>,
+    /// The stacks that a member left since [`take_left`](Self::take_left).
+    left: BTreeSet<Uuid>,
     #[cfg(any(test, feature = "test-support"))]
     visits: std::sync::atomic::AtomicUsize,
 }
@@ -32,26 +34,52 @@ impl HeldAssets {
         let kept = Box::new(asset.clone());
         drop(asset);
         let (stack, before) = (stack_of(&kept), self.held.insert(id, kept));
-        let left = before.as_deref().and_then(stack_of);
-        if left != stack {
-            self.leave(left, &id);
-            if let Some(stack) = stack {
-                self.stacks.entry(stack).or_default().insert(id);
-            }
-        }
+        self.moved(&id, before.as_deref().and_then(stack_of), stack);
         before.map(|before| *before)
+    }
+
+    /// Change the asset held under `id` in place, and give back what `change` does.
+    pub(super) fn change<T>(
+        &mut self,
+        id: &Uuid,
+        change: impl FnOnce(&mut AssetState) -> T,
+    ) -> Option<T> {
+        let asset = self.held.get_mut(id)?;
+        let before = stack_of(asset);
+        let changed = change(asset);
+        let stack = stack_of(asset);
+        self.moved(id, before, stack);
+        Some(changed)
+    }
+
+    /// Note that `id` went from the stack `before` to the stack `now`.
+    fn moved(&mut self, id: &Uuid, before: Option<Uuid>, now: Option<Uuid>) {
+        if before == now {
+            return;
+        }
+        self.leave(before, id);
+        if let Some(stack) = now {
+            self.stacks.entry(stack).or_default().insert(*id);
+        }
     }
 
     fn leave(&mut self, stack: Option<Uuid>, id: &Uuid) {
         let Some(stack) = stack else {
             return;
         };
+        self.left.insert(stack);
         if let Some(members) = self.stacks.get_mut(&stack) {
             members.remove(id);
             if members.is_empty() {
                 self.stacks.remove(&stack);
             }
         }
+    }
+
+    /// The stacks that a member left since this was last asked. The one that left may have been the
+    /// one that is shown.
+    pub(super) fn take_left(&mut self) -> BTreeSet<Uuid> {
+        std::mem::take(&mut self.left)
     }
 
     /// The stacks, in no order.
@@ -83,7 +111,9 @@ impl HeldAssets {
         self.held.get(id).map(Box::as_ref)
     }
 
-    /// Not for a change of its stack, which [`insert`](Self::insert) makes known.
+    /// For a test that puts a held asset in a state no write makes. Everything else goes through
+    /// [`change`](Self::change), which knows of a change of its stack.
+    #[cfg(test)]
     pub(super) fn get_mut(&mut self, id: &Uuid) -> Option<&mut AssetState> {
         self.held.get_mut(id).map(Box::as_mut)
     }
@@ -139,6 +169,7 @@ impl HeldAssets {
     pub(super) fn clear(&mut self) {
         self.held.clear();
         self.stacks.clear();
+        self.left.clear();
     }
 }
 

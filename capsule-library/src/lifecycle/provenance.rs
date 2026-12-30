@@ -1,7 +1,6 @@
 //! The append-only provenance chain: signing a lifecycle manifest, appending it under the
 //! sealing order (re-signing + re-sealing the sidecar), and the `verify_asset` self-check.
 
-use std::collections::BTreeSet;
 use std::fs;
 
 use capsule_core::crypto::encryption::{
@@ -19,7 +18,6 @@ use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
-use super::held_assets::stack_of;
 use super::{
     AlbumKeys, AssetState, LifecycleError, Result, SealedMetadata, Workspace, now_rfc3339,
     original_error,
@@ -223,14 +221,10 @@ impl Workspace {
     pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
         let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
-        // A member that leaves may have been the one that is shown.
-        let mut left = BTreeSet::new();
         for asset in next {
-            let stack = stack_of(&asset);
-            let before = self.assets.insert_written(asset);
-            let before = before.as_ref().and_then(stack_of);
-            left.extend(before.filter(|before| Some(*before) != stack));
+            self.assets.insert_written(asset);
         }
+        let left = self.assets.take_left();
         let written = self.library.db.with_transaction(|| {
             ids.iter()
                 .try_for_each(|id| self.write_asset_row(&self.assets[id]))?;
