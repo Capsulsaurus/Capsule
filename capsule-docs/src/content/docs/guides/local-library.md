@@ -30,7 +30,8 @@ The alpha cannot do this yet:
 
 ## Before you start
 
-- **A local disk for the library**, not a network share. It needs room for a copy of all you import and a tenth more.
+- **A local disk for the library**, not a network share. It needs room for a copy of all you import and a tenth more, and
+  about 0.6 MB for the previews of each photo.
   The photos can come from a share.
 - **Memory and patience.** Every command opens the whole library first. Measured on a fast disk:
 
@@ -163,7 +164,8 @@ capsule library previews --library ./photos
 rsync -a ./photos/ /mnt/other-disk/photos/
 ```
 
-The second command makes the thumbnails and previews that are missing, if any. You can stop it and run it again.
+The import makes a thumbnail and a preview of each photo, unless you add `--no-previews`. The second command makes those
+that are missing, if any. You can stop it and run it again.
 
 Copy while no Capsule program runs. This is in the library's folder:
 
@@ -220,6 +222,9 @@ capsule trash restore --asset <id> --library ./photos
 capsule cull --library ./photos --neutral <id>
 ```
 
+Send a RAW and its JPEG to the trash together: `capsule stack trash --asset <id> --library ./photos` takes both. If only the
+JPEG goes, the RAW stays in the library, but some lists leave it out until you restore the JPEG.
+
 The trash frees no space and never empties itself. `capsule trash empty --library ./photos` deletes what is in it for
 good. A snapshot keeps the space in use until you delete that too.
 
@@ -261,6 +266,7 @@ beside them. Without `--preset archive` it is for somebody else: files named by 
 - **You want to know where a file went.** `capsule imports find /mnt/photos/Norway/IMG_0001.jpg --library ./photos` prints
   the id of the photo it became.
 - **You want to start again.** Delete the library's folder, but never after an import with `--relocate`: it has your photos
-  then. `sudo zfs rollback tank/photos@before-capsule` puts them back, and undoes everything else since the snapshot.
+  then. `sudo zfs rollback tank/photos@before-capsule` puts them back, and undoes everything else since the snapshot. ZFS
+  refuses that when there is a newer snapshot, such as an automatic one. The `-r` that it names destroys the newer ones.
 
 More is in [](/guides/user-guide/) and [](/guides/troubleshooting/). To report a problem, see [](/support/).
