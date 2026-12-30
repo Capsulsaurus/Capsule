@@ -70,7 +70,7 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, and [`LifecycleError::MetadataChanged`]
-    /// when its file cannot be read or is not the same any more. The failure of [`settle`] when that
+    /// when its file cannot be read or is not the same any more. The failure of `settle` when that
     /// may be the doing of a write that failed and cannot be undone yet.
     pub fn sealed_metadata(&self, asset_id: &Uuid) -> Result<Vec<u8>> {
         let asset = self

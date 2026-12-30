@@ -1920,7 +1920,7 @@ async fn a_delete_refused_for_a_file_that_does_not_read_may_be_tried_again() {
     let blob = original.with_file_name(format!("{}.metadata.bin", other.simple()));
     std::fs::remove_file(blob).expect("removes");
     let request = request(TrashAction::Delete, other);
-    let now = jiff::Timestamp::now();
+    let now = "2026-10-01T00:00:00Z".parse().expect("a timestamp");
     let refused = prepare_trash_op(&mut ws, &other, &request, None, now).expect_err("refused");
     assert_eq!(refused.kind, "library");
     assert!(!refused.permanent, "{refused:?}");
