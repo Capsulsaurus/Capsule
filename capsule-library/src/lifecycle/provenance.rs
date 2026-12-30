@@ -200,7 +200,13 @@ impl Workspace {
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         let next = self.with_attached(next)?;
         let next = self.with_heirs(next)?;
-        self.write_states(next)
+        let photos: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
+        self.write_states(next)?;
+        // What was asked for is written. The next write tries these again.
+        if let Err(error) = self.copy_left_behind(&photos) {
+            tracing::warn!(%error, "a file that a photo left behind could not be copied to it");
+        }
+        Ok(())
     }
 
     /// [`Self::commit_states`] of what another device signed. That device signed for the attached

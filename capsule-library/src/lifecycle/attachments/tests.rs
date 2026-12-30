@@ -932,3 +932,204 @@ fn a_device_that_hears_of_a_delete_signs_none_for_the_files() {
         }
     }
 }
+
+/// A library whose photo came back from the trash without its file, which cannot be written.
+fn with_a_file_in_the_trash() -> (Fixture, Uuid, Uuid, Lost) {
+    let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+    let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    let lost = Lost::take(&lib.ws, &file);
+    lib.ws.restore_judged(&photo).unwrap();
+    assert_eq!(left(&lib.ws, &photo), [(file, true)]);
+    (lib, photo, file, lost)
+}
+
+/// What the retention sweeps would purge long after every window has closed: the one by a date, and the
+/// one after a sync whose server has every delete.
+fn expired(ws: &Workspace) -> BTreeSet<Uuid> {
+    let later = Timestamp::UNIX_EPOCH + SignedDuration::from_hours(24 * 365 * 200);
+    let ids = |expired: Vec<crate::lifecycle::organize::TrashEntry>| -> BTreeSet<Uuid> {
+        expired.iter().map(|entry| entry.asset_id).collect()
+    };
+    let trash = ws.trash().into_iter();
+    let drain = crate::lifecycle::organize::FeedDrain {
+        latest_changed_at: Some(later),
+        server_heads: trash
+            .clone()
+            .map(|entry| {
+                let head = ws.asset(&entry.asset_id).unwrap().chain.head();
+                (entry.asset_id, head)
+            })
+            .collect(),
+        deadlines: trash
+            .filter_map(|entry| Some((entry.asset_id, entry.retention_until?)))
+            .collect(),
+    };
+    let by_date = ids(ws.expired_trash(later));
+    assert_eq!(ids(ws.expired_trash_after_drain(Some(&drain))), by_date);
+    by_date
+}
+
+/// A photo that is put into another album has there the file that it left in the trash, also when that
+/// still cannot be written, and also when it is moved on or back.
+#[test]
+fn a_file_left_in_the_trash_goes_into_another_album() {
+    for (moves, writable) in [(true, true), (true, false), (false, true), (false, false)] {
+        let what = format!("moves: {moves}, writable: {writable}");
+        let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+        let home = lib.ws.asset(&photo).unwrap().album_id;
+        let other = lib.ws.create_album("Other").unwrap();
+        let mut lost = Some(lost);
+        if writable {
+            lost.take().unwrap().put_back();
+        }
+        let entry = if moves {
+            lib.ws.move_to_album(&photo, other).unwrap().asset_id
+        } else {
+            lib.ws.add_to_album(&photo, other).unwrap().asset_id
+        };
+        let files = |ws: &Workspace, photo: &Uuid| -> Vec<Uuid> {
+            let files = ws.attached_files(photo).into_iter();
+            files.map(|file| file.asset_id).collect()
+        };
+        let [copy] = files(&lib.ws, &entry)[..] else {
+            panic!("{what}: {:?}", files(&lib.ws, &entry));
+        };
+        assert_eq!(left(&lib.ws, &entry), [], "{what}");
+        assert_eq!(lib.ws.verify(&copy).unwrap(), VerifyOutcome::Accept);
+        let kept = lib.ws.original_path(&copy).unwrap();
+        assert_eq!(fs::read(kept).unwrap(), b"a.dop", "{what}");
+        if moves {
+            assert_eq!(left(&lib.ws, &photo), [], "{what}");
+            assert!(expired(&lib.ws).contains(&file), "the copy has its bytes");
+            let back = lib.ws.move_to_album(&entry, home).unwrap().asset_id;
+            assert_eq!(files(&lib.ws, &back).len(), 1, "{what}");
+            assert_eq!(left(&lib.ws, &back), [], "{what}");
+        } else if writable {
+            assert_eq!(files(&lib.ws, &photo), [file], "{what}");
+        } else {
+            assert_eq!(left(&lib.ws, &photo), [(file, true)], "{what}");
+            assert_eq!(expired(&lib.ws), BTreeSet::new(), "{what}");
+        }
+        if let Some(lost) = lost {
+            lost.put_back();
+        }
+        assert_eq!(lib.ws.check(true).findings, [], "{what}");
+    }
+}
+
+/// A file in the trash that cannot even be copied does not keep its photo from moving. It is named for
+/// the photo where that is now, does not expire, and is there once it can be read. A photo that would go
+/// to the trash without telling of the file is refused instead.
+#[test]
+fn a_file_that_cannot_be_copied_is_named_where_its_photo_went() {
+    let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+    let other = lib.ws.create_album("Other").unwrap();
+    let album = lib.ws.asset(&photo).unwrap().album_id;
+    let twin = lib.src.path().join("a.arw");
+    let twin = lib.ws.import_asset(album, &twin).unwrap();
+    let original = lib.ws.original_path(&file).unwrap();
+    let away = original.with_extension("away");
+    fs::rename(&original, &away).unwrap();
+
+    assert!(lib.ws.merge_duplicates(&twin, &[photo], 30).is_err());
+    assert!(!lib.ws.is_trashed(&photo));
+    assert_eq!(left(&lib.ws, &photo), [(file, true)]);
+
+    let entry = lib.ws.move_to_album(&photo, other).unwrap().asset_id;
+    assert_eq!(left(&lib.ws, &entry), [(file, true)]);
+    let gone = expired(&lib.ws);
+    assert!(!gone.contains(&file) && !gone.contains(&photo), "{gone:?}");
+
+    fs::rename(&away, &original).unwrap();
+    lib.ws.set_caption(&entry, "an edit").unwrap();
+    assert_eq!(left(&lib.ws, &entry), []);
+    assert_eq!(lib.ws.attached_files(&entry).len(), 1);
+    lost.put_back();
+}
+
+/// Another device moves the photo and cannot know that its file was left in the trash. The file is
+/// named for the photo where it is now, does not expire, and comes along with the next write there.
+#[test]
+fn a_file_left_in_the_trash_is_missed_where_another_device_moved_the_photo() {
+    type Again = fn(&mut Workspace, &Uuid);
+    let again: [Again; 2] = [
+        |ws, entry| ws.restore(entry).unwrap(),
+        |ws, entry| ws.set_caption(entry, "an edit").unwrap(),
+    ];
+    for again in again {
+        let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+        let (other, third) = (
+            lib.ws.create_album("Other").unwrap(),
+            lib.ws.create_album("Third").unwrap(),
+        );
+        // As the records of the other device leave it, twice over.
+        let mut entry = photo;
+        for album in [other, third] {
+            let next = lib.ws.new_entry_on(&entry, album, None).unwrap();
+            let departed = lib.ws.departed(&entry, &next).unwrap();
+            lib.ws.commit_adopted(vec![departed]).unwrap();
+            entry = next;
+        }
+        assert_eq!(left(&lib.ws, &entry), [(file, true)]);
+        assert_eq!(left(&lib.ws, &photo), []);
+        let gone = expired(&lib.ws);
+        assert!(!gone.contains(&file) && !gone.contains(&photo), "{gone:?}");
+
+        again(&mut lib.ws, &entry);
+        assert_eq!(left(&lib.ws, &entry), []);
+        let files = lib.ws.attached_files(&entry);
+        assert_eq!(files.len(), 1);
+        let album = lib.ws.asset(&files[0].asset_id).unwrap().album_id;
+        assert_eq!(album, third);
+        assert!(expired(&lib.ws).contains(&file));
+
+        // One that the user deletes there is not brought again.
+        lib.ws.soft_delete(&files[0].asset_id, 30).unwrap();
+        lib.ws.set_caption(&entry, "another").unwrap();
+        assert_eq!(lib.ws.attached_files(&entry).len(), 0);
+        lost.put_back();
+    }
+}
+
+/// A file whose time in the trash is over cannot come back itself, so the photo gets a copy of it. Until
+/// that can be made the file does not expire while the photo lives.
+#[test]
+fn a_file_whose_time_is_over_waits_for_its_photo() {
+    for copied_at_once in [true, false] {
+        let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+        let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+        lib.ws.soft_delete(&photo, 0).unwrap();
+        let lost = Lost::take(&lib.ws, &file);
+        let original = lib.ws.original_path(&file).unwrap();
+        let away = original.with_extension("away");
+        if !copied_at_once {
+            fs::rename(&original, &away).unwrap();
+        }
+        lib.ws.restore_judged(&photo).unwrap();
+        if !copied_at_once {
+            assert_eq!(left(&lib.ws, &photo), [(file, true)]);
+            assert_eq!(expired(&lib.ws), BTreeSet::new());
+            fs::rename(&away, &original).unwrap();
+            lib.ws.set_caption(&photo, "an edit").unwrap();
+        }
+        assert_eq!(left(&lib.ws, &photo), [], "{copied_at_once}");
+        assert_eq!(lib.files_of("a.arw"), current(&["a.dop"]));
+        assert_eq!(expired(&lib.ws), BTreeSet::from([file]));
+        lost.put_back();
+    }
+}
+
+/// The photo that is kept of two gets the file that the other left in the trash.
+#[test]
+fn a_file_left_in_the_trash_goes_to_the_photo_that_is_kept() {
+    let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+    let album = lib.ws.asset(&photo).unwrap().album_id;
+    let again = lib.src.path().join("a.arw");
+    let kept = lib.ws.import_asset(album, &again).unwrap();
+    lib.ws.merge_duplicates(&kept, &[photo], 30).unwrap();
+    let files = lib.ws.attached_files(&kept);
+    assert_eq!(files.len(), 1);
+    assert_ne!(files[0].asset_id, file);
+    lost.put_back();
+}

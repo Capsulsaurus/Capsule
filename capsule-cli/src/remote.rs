@@ -4529,6 +4529,7 @@ async fn trash_with(
                     None
                 };
                 let delivered = match &chains {
+                    Ok(_) if prepared.is_level => Delivered::Level,
                     Ok(chains) => {
                         deliver_chain(remote, &session, workspace, &asset_id, chains).await
                     }
@@ -4787,6 +4788,8 @@ async fn redact_upload(upload: &UploadClient, asset_id: Uuid) -> TrashRedaction 
 struct PreparedTrashOp {
     /// The signed retention floor of the delete the asset is in the trash under, when it is.
     retention_until: Option<String>,
+    /// Only files of it were brought, and its own chain is a create, which is no op.
+    is_level: bool,
 }
 
 /// Sign `request.action` for `asset_id` in the library, unless its chain head already is such
@@ -4882,6 +4885,7 @@ fn prepare_trash_op(
     })?;
     Ok(PreparedTrashOp {
         retention_until: trashed_until(asset),
+        is_level: brought && head == Some(Action::Create),
     })
 }
 

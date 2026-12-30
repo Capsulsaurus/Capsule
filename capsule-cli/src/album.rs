@@ -77,7 +77,7 @@ pub struct Report {
     pub failed: usize,
     /// Every photo, in the order it was named.
     pub assets: Vec<Placed>,
-    /// The files that did not leave with a photo that was moved.
+    /// The files that are not where their photo is.
     pub left_behind: Vec<LeftFile>,
 }
 
@@ -97,10 +97,29 @@ impl output::Report for Report {
 
 /// Put each of `assets` in `album`. One that cannot be does not stop the others.
 pub fn add(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
-    each(album, assets, |asset| {
+    let mut report = each(album, assets, |asset| {
         let added = ws.add_to_album(asset, album)?;
         Ok(Outcome::placed(added.asset_id, added.created))
-    })
+    });
+    report.left_behind = left_after(ws, &report);
+    report
+}
+
+/// The files that the photos of `report` left behind, where they were and where they are.
+fn left_after(ws: &Workspace, report: &Report) -> Vec<LeftFile> {
+    let mut photos: Vec<Uuid> = Vec::new();
+    for placed in &report.assets {
+        photos.push(placed.asset_id);
+        match placed.outcome {
+            Outcome::Added { entry }
+            | Outcome::AlreadyThere { entry }
+            | Outcome::Trashed { entry, .. } => photos.push(entry),
+            Outcome::Failed { .. } => {}
+        }
+    }
+    photos.sort_unstable();
+    photos.dedup();
+    left_behind::of(ws, &photos)
 }
 
 /// Move each of `assets` to `album`. One that cannot be does not stop the others.
@@ -115,7 +134,7 @@ pub fn relocate(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
             None => Outcome::placed(moved.asset_id, moved.created),
         })
     });
-    report.left_behind = left_behind::of(ws, assets);
+    report.left_behind = left_after(ws, &report);
     report
 }
 

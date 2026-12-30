@@ -167,7 +167,8 @@ impl Workspace {
     /// Put the photo of `asset_id` in `album_id` as well: a new entry there, over the same stored
     /// original, whose file key is wrapped for that album. It starts with what the user wrote on
     /// `asset_id`, but for its stack, and from then on the two are edited apart. The files attached to
-    /// `asset_id` get entries beside it.
+    /// `asset_id` get entries beside it, and so do those that it left in the trash
+    /// ([`left_behind`](Self::left_behind)).
     ///
     /// An album that has the photo already answers its entry and nothing is written, so a caller
     /// that was cut off asks again.
@@ -181,11 +182,17 @@ impl Workspace {
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, album_id = %album_id))]
     pub fn add_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<AddedEntry> {
         self.ensure_editable(asset_id)?;
+        self.album(&album_id)?.write_tier_signer()?;
+        if !self.is_trashed(asset_id) {
+            // What stays in the trash all the same gets a copy in the album.
+            if let Err(error) = self.bring_left_behind(asset_id) {
+                tracing::warn!(%asset_id, %error, "a file that a photo left behind could not be brought before it goes into an album");
+            }
+        }
         let source = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        self.album(&album_id)?.write_tier_signer()?;
         if let Some(held) = self
             .photo_entries(asset_id)
             .into_iter()

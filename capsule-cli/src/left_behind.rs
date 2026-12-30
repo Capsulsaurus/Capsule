@@ -60,9 +60,9 @@ pub(crate) fn line(file: &LeftFile) -> String {
     let name = file.name.as_deref().unwrap_or("a file without a name");
     if file.in_trash {
         format!(
-            "{asset_id}: {name} is still in the trash and will be deleted for good when its time is \
-             over, while its photo {photo} is back: {reason}. Run `capsule trash restore --asset \
-             {photo}` again to bring it back"
+            "{asset_id}: {name} is still in the trash, while its photo {photo} is not: {reason}. Run \
+             `capsule trash restore --asset {photo}` again to bring it back, and do not empty the \
+             trash before"
         )
     } else {
         format!(

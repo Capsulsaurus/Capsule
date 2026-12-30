@@ -19,7 +19,7 @@ use capsule_core::sidecar::{Attachment, link};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::organize::TrashEntry;
+use super::entries::went_to;
 use super::provenance::Deletion;
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
@@ -44,10 +44,29 @@ pub struct LeftBehind {
     pub photo: Uuid,
     /// The name it was imported under.
     pub name: Option<String>,
-    /// Whether it is the file that is in the trash, and the photo that is not.
+    /// Whether it is the file that is in the trash, and the photo that is not. It does not expire then.
     pub in_trash: bool,
     /// Why it cannot follow.
     pub reason: String,
+}
+
+/// What brings a file that was left behind to its photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// It goes to the trash, or comes back from it, itself.
+    Follow,
+    /// A copy, since its time in the trash is over.
+    CopyExpired,
+    /// A copy, since the photo is in another album now.
+    CopyMoved,
+}
+
+/// A file that was left behind.
+struct Behind {
+    /// The photo as it is now, not the entry of it that the file is attached to when it was moved.
+    photo: Uuid,
+    file: Uuid,
+    way: Way,
 }
 
 /// One stay of an asset in the trash.
@@ -359,7 +378,7 @@ impl Workspace {
                 let entry = self.trash_entry(&id);
                 if !turn.now && !entry.is_some_and(|entry| entry.is_restorable_at(Timestamp::now()))
                 {
-                    tracing::warn!(%photo, file = %id, "a file's time in the trash is over; it stays");
+                    tracing::debug!(%photo, file = %id, "a file's time in the trash is over; the photo gets a copy");
                     continue;
                 }
                 self.next_state(&id, Action::TrashRestore, None, |_, _| {})?
@@ -386,31 +405,142 @@ impl Workspace {
     }
 
     /// The files of `photos` that did not go where their photo went, to the trash or back, when this
-    /// device moved it. Asked after each such change: the change itself does not fail for them.
+    /// device moved it, and those that a living photo left in the trash of an album it was in before.
+    /// Asked after each such change: the change itself does not fail for them.
     ///
-    /// A file in the trash is purged once its time is over. The next write of the photo takes it along,
-    /// and so does [`bring_left_behind`](Self::bring_left_behind).
+    /// The next write of the photo takes such a file along, and so does
+    /// [`bring_left_behind`](Self::bring_left_behind). One that is in the trash does not expire
+    /// meanwhile ([`expired_trash`](Self::expired_trash)).
     #[must_use]
     pub fn left_behind(&self, photos: &[Uuid]) -> Vec<LeftBehind> {
-        let left = self.astray(&self.turns_as_they_are(photos)).into_iter();
-        left.map(|(photo, asset_id)| {
-            let entry = self.trash_entry(&asset_id);
-            let is_over = |entry: &TrashEntry| !entry.is_restorable_at(Timestamp::now());
-            LeftBehind {
-                asset_id,
-                photo,
-                name: self.assets[&asset_id].sidecar.original_filename.clone(),
-                in_trash: entry.is_some(),
-                reason: if let Err(error) = self.ensure_writable(&asset_id) {
-                    error.to_string()
-                } else if entry.as_ref().is_some_and(is_over) {
-                    "its time in the trash is over".to_owned()
-                } else {
-                    "it could not be written at that time, and can be now".to_owned()
+        let left = self.behind(photos).into_iter();
+        left.map(|Behind { photo, file, way }| LeftBehind {
+            asset_id: file,
+            photo,
+            name: self.assets[&file].sidecar.original_filename.clone(),
+            in_trash: self.is_trashed(&file),
+            reason: match way {
+                Way::CopyMoved => "the photo went to another album without it".to_owned(),
+                Way::CopyExpired => "its time in the trash is over".to_owned(),
+                Way::Follow => match self.ensure_writable(&file) {
+                    Err(error) => error.to_string(),
+                    Ok(()) => "it could not be written at that time, and can be now".to_owned(),
                 },
-            }
+            },
         })
         .collect()
+    }
+
+    /// What of `photos` was left behind, and what brings it back.
+    fn behind(&self, photos: &[Uuid]) -> Vec<Behind> {
+        let now = Timestamp::now();
+        let is_over = |file: &Uuid| {
+            let entry = self.trash_entry(file);
+            entry.is_some_and(|entry| !entry.is_restorable_at(now))
+        };
+        let mut behind: Vec<Behind> = self
+            .astray(&self.turns_as_they_are(photos))
+            .into_iter()
+            .map(|(photo, file)| Behind {
+                photo,
+                file,
+                way: if is_over(&file) {
+                    Way::CopyExpired
+                } else {
+                    Way::Follow
+                },
+            })
+            .collect();
+
+        // What the photo left in the trash of an album before it was moved from there, by this device
+        // or by one that could not know of it.
+        let device = self.account.device.device_id;
+        let (mut turns, mut now_in) = (BTreeMap::new(), BTreeMap::new());
+        for photo in photos.iter().filter(|id| !self.is_trashed(id)) {
+            for source in self.departed_into(photo) {
+                let mut stays = stays(&self.assets[&source], &device);
+                // The last is the departure.
+                stays.pop();
+                if !stays.is_empty() {
+                    let (trashed, now) = (false, false);
+                    turns.insert(
+                        source,
+                        Turn {
+                            trashed,
+                            now,
+                            stays,
+                        },
+                    );
+                    now_in.insert(source, *photo);
+                }
+            }
+        }
+        behind.extend(
+            self.astray(&turns)
+                .into_iter()
+                .map(|(source, file)| Behind {
+                    photo: now_in[&source],
+                    file,
+                    way: Way::CopyMoved,
+                }),
+        );
+
+        // One that the photo has a copy of, in the trash or not, is not missed any more.
+        if behind.iter().any(|file| file.way != Way::Follow) {
+            let photos = behind.iter().map(|file| file.photo).collect();
+            let has = self.attached_by_photo(&photos);
+            behind.retain(|Behind { photo, file, way }| {
+                let hash = self.assets[file].sidecar.hash;
+                let is_copy = |id: &Uuid| id != file && self.assets[id].sidecar.hash == hash;
+                *way == Way::Follow || !has.get(photo).is_some_and(|has| has.iter().any(is_copy))
+            });
+        }
+        behind
+    }
+
+    /// The assets in the trash that moves ended and that became the living `entry`, over any number of
+    /// albums.
+    fn departed_into(&self, entry: &Uuid) -> Vec<Uuid> {
+        let mut found: Vec<Uuid> = Vec::new();
+        let mut queue = vec![*entry];
+        while let Some(id) = queue.pop() {
+            let from = self.assets.get(&id).map(|asset| &asset.sidecar.copied_from);
+            let Some(Some(from)) = from else {
+                continue;
+            };
+            for other in self.photo_entries(&id) {
+                let source = other.asset_id;
+                if went_to(&self.assets[&source]) == Some(from.link) && !found.contains(&source) {
+                    found.push(source);
+                    queue.push(source);
+                }
+            }
+        }
+        found
+    }
+
+    /// Those of the `expired` trash entries that a living photo was to have and has not got, with the
+    /// departed photos they are attached to. They wait in the trash, because the file would be lost
+    /// with them.
+    pub(super) fn still_missed(&self, expired: &[Uuid]) -> BTreeSet<Uuid> {
+        let mut living = BTreeSet::new();
+        for id in expired {
+            let mut at = Some(self.photo_of(id).unwrap_or(*id));
+            let mut seen = BTreeSet::new();
+            while let Some(photo) = at.filter(|photo| seen.insert(*photo)) {
+                if !self.is_trashed(&photo) {
+                    living.insert(photo);
+                    break;
+                }
+                at = self.heir(&self.assets[&photo]);
+            }
+        }
+        let living: Vec<Uuid> = living.into_iter().collect();
+        let missed = self.behind(&living).into_iter().map(|file| file.file);
+        missed
+            .flat_map(|file| [Some(file), self.photo_of(&file)])
+            .flatten()
+            .collect()
     }
 
     fn turns_as_they_are(&self, photos: &[Uuid]) -> BTreeMap<Uuid, Turn> {
@@ -425,21 +555,70 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// Those of a write, which changes nothing then.
+    /// Those of a write. What was not brought by then stays left behind.
     #[tracing::instrument(skip(self), fields(photo = %photo))]
     pub fn bring_left_behind(&mut self, photo: &Uuid) -> Result<bool> {
-        let turns = self.turns_as_they_are(&[*photo]);
-        if self.astray(&turns).is_empty() {
+        let behind = self.behind(&[*photo]);
+        if behind.is_empty() {
             return Ok(false);
         }
-        let next = self.followers(&turns, &BTreeSet::new())?;
-        if !next.is_empty() {
-            let files = next.len();
-            let next = self.with_heirs(next)?;
-            self.write_states(next)?;
-            tracing::info!(files, "files that were left behind are with their photo");
+        if behind.iter().any(|file| file.way == Way::Follow) {
+            let turns = self.turns_as_they_are(&[*photo]);
+            let next = self.followers(&turns, &BTreeSet::new())?;
+            if !next.is_empty() {
+                let files = next.len();
+                let next = self.with_heirs(next)?;
+                self.write_states(next)?;
+                tracing::info!(files, "files that were left behind are with their photo");
+            }
         }
+        self.copy_left_behind(&[*photo])?;
         Ok(true)
+    }
+
+    /// Give each of `photos` its own copy of the files that it left behind and that cannot come back
+    /// themselves: their time in the trash is over, or they are in the trash of another album.
+    pub(super) fn copy_left_behind(&mut self, photos: &[Uuid]) -> Result<()> {
+        for Behind { photo, file, way } in self.behind(photos) {
+            if way != Way::Follow {
+                self.copy_to(&file, &photo)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Make a copy of the attached `file` for `photo`, in its album.
+    fn copy_to(&mut self, file: &Uuid, photo: &Uuid) -> Result<()> {
+        let album_id = self.assets[photo].album_id;
+        let copy = self.new_entry_on(file, album_id, Some(*photo))?;
+        tracing::info!(%photo, %file, %copy, "a file that was left in the trash has a copy with its photo");
+        Ok(())
+    }
+
+    /// Give `to`, a living photo, a copy of each file that `from` left in the trash and that `to` has
+    /// not got.
+    ///
+    /// # Errors
+    ///
+    /// A copy could not be made, and `to` is not the entry `from` goes to. Nothing would tell of the file
+    /// once `from` is in the trash. The entry it goes to has the file named for it instead.
+    fn copy_missed(&mut self, from: &Uuid, to: &Uuid) -> Result<()> {
+        let is_told_of = self.assets[to].sidecar.is_copy_of(from);
+        for Behind { file, .. } in self.behind(&[*from]) {
+            let has = self.attached_by_photo(&BTreeSet::from([*to]));
+            let hash = self.assets[&file].sidecar.hash;
+            let is_there = |id: &Uuid| self.assets[id].sidecar.hash == hash;
+            if !self.is_trashed(&file) || has.values().flatten().any(is_there) {
+                continue;
+            }
+            match self.copy_to(&file, to) {
+                Err(error) if is_told_of => {
+                    tracing::warn!(%file, photo = %to, %error, "a file that was left in the trash could not be copied; it waits there");
+                }
+                done => done?,
+            }
+        }
+        Ok(())
     }
 
     /// Give `entry`, the entry of a photo in another album, a copy of each file attached to
@@ -462,7 +641,7 @@ impl Workspace {
                 self.new_entry_on(&file.asset_id, album_id, Some(*entry))?;
             }
         }
-        Ok(())
+        self.copy_missed(asset_id, entry)
     }
 
     /// Give `to` the files attached to `from`, in the same album, that it has not got.
@@ -479,7 +658,7 @@ impl Workspace {
                 self.set_attachment(&file, Some(*to))?;
             }
         }
-        Ok(())
+        self.copy_missed(from, to)
     }
 }
 

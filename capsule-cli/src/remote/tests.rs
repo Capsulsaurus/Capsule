@@ -1977,6 +1977,23 @@ fn a_trash_run_names_a_file_that_stays_and_takes_it_along_later() {
     }
 }
 
+/// Restoring a photo whose file was left in the trash brings the file. The photo itself was never in the
+/// trash where it is now, so it has no record to send, which is no failure.
+#[test]
+fn a_restore_that_only_brings_a_file_sends_nothing_of_the_photo() {
+    let (mut held, entry, _) = crate::left_behind::tests::moved_without_its_file();
+    let restore = request(TrashAction::TrashRestore, entry);
+    let now = jiff::Timestamp::UNIX_EPOCH;
+    let prepared = prepare_trash_op(&mut held.ws, &entry, &restore, None, now).expect("prepared");
+    assert!(prepared.is_level);
+    assert_eq!(held.ws.attached_files(&entry).len(), 1);
+    let refused = prepare_trash_op(&mut held.ws, &entry, &restore, None, now);
+    assert_eq!(
+        refused.expect_err("nothing to restore").kind,
+        "not_in_trash"
+    );
+}
+
 /// A library of two albums against the escrow mock, which refuses one album's escrow as
 /// full: one asset in each album, and a resumed session against the mock.
 struct EscrowRun {
