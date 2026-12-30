@@ -30,6 +30,7 @@ fn a_collect_that_took_everything_is_a_success_and_says_what_it_took() {
             brought("c.jpg", Kind::Picture, false),
         ],
         unchanged: 2,
+        deleted: vec!["d.jpg".to_owned()],
         ..collected()
     };
     assert!(report.shortfall().is_none());
@@ -39,6 +40,7 @@ fn a_collect_that_took_everything_is_a_success_and_says_what_it_took() {
         "Took: \"b.jpg\", a changed copy, beside the original, of \"a.nef\" (0).",
         "Took: \"a.nef.dop\", a file attached to \"a.nef\" (0).",
         "Took: \"c.jpg\", a picture, not stacked because it is in another stack, of \"a.nef\" (0).",
+        "Deleted here, not collected again: \"d.jpg\".",
         "Took 4 files. 2 unchanged, 0 in the library before.",
     ] {
         assert!(lines.contains(line), "{line}\n{lines}");

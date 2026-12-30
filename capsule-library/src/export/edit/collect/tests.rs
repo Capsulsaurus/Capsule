@@ -267,6 +267,71 @@ fn a_picture_that_was_thrown_away_does_not_come_back() {
 }
 
 #[test]
+fn what_was_deleted_for_good_does_not_come_back() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1")), ("a.png.dop", b"one")])[0];
+    desk.send(&[photo]);
+    desk.put("a_1.png", &picture("edited"));
+    let asset = desk.collect().collected[0].asset.unwrap();
+    let delete = |desk: &mut Desk, asset: &Uuid| {
+        desk.ws.soft_delete(asset, 0).unwrap();
+        desk.ws.purge(asset).unwrap();
+        assert!(desk.ws.purge_record(asset).is_some());
+    };
+    delete(&mut desk, &asset);
+    for _ in 0..2 {
+        let report = desk.collect();
+        assert_eq!(report.deleted, ["a_1.png"]);
+        assert!(
+            report.is_complete() && report.collected.is_empty(),
+            "{report:#?}"
+        );
+    }
+    // Also where the file has to be read to see that it is the same.
+    desk.put("a_1.png", &picture("edited"));
+    let report = desk.collect();
+    assert_eq!(
+        (report.deleted, report.collected),
+        (vec!["a_1.png".to_owned()], vec![])
+    );
+    // Another picture under the name is a new one.
+    desk.put("a_1.png", &picture("made again"));
+    let again = desk.collect().collected[0].asset.unwrap();
+    assert_eq!(desk.original(&again), picture("made again"));
+
+    // With its photo a sidecar goes too, and what was made of the photo stays.
+    delete(&mut desk, &photo);
+    let assets = desk.ws.asset_ids();
+    for _ in 0..2 {
+        let report = desk.collect();
+        assert_eq!(report.deleted, ["a.png", "a.png.dop", "a.xmp"]);
+        assert!(
+            report.is_complete() && report.collected.is_empty(),
+            "{report:#?}"
+        );
+        assert_eq!(report.unchanged, 1);
+    }
+    assert_eq!(desk.ws.asset_ids(), assets);
+}
+
+#[test]
+fn a_result_of_a_pair_that_is_not_in_this_library_has_no_photo_here() {
+    let mut desk = Desk::new();
+    let backup = desk.root.path().join("old");
+    copy(&desk.root.path().join("library"), &backup);
+    let pair = desk.import(&[("a.NEF", &picture("1")), ("a.jpg", &picture("2"))]);
+    desk.send(&pair);
+    desk.put("a_1.png", &picture("edited"));
+    desk.ws = crate::lifecycle::reopen_fast(&backup);
+    let report = desk.collect();
+    let gone = Unmatched {
+        path: "a_1.png".to_owned(),
+        reason: UnmatchedReason::PhotoGone,
+    };
+    assert!(report.unmatched.contains(&gone), "{report:#?}");
+}
+
+#[test]
 fn the_edit_of_a_hidden_photo_is_hidden() {
     let mut desk = Desk::new();
     let photo = desk.import(&[("a.png", &picture("1"))])[0];

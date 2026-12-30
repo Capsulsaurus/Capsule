@@ -113,6 +113,9 @@ pub struct Collected {
     pub unchanged: usize,
     /// How many files the library had already, although the folder did not say so.
     pub already_held: usize,
+    /// The files that are as they were sent or collected, and that the user has deleted here for good
+    /// since. They are not collected again.
+    pub deleted: Vec<String>,
     /// The files that are still written. The next collect takes them.
     pub unfinished: Vec<String>,
     /// The files that belong to no photo.
@@ -273,6 +276,7 @@ impl Workspace {
             collected = report.collected.len(),
             unchanged = report.unchanged,
             already_held = report.already_held,
+            deleted = report.deleted.len(),
             unfinished = report.unfinished.len(),
             unmatched = report.unmatched.len(),
             failed = report.failed.len(),
@@ -336,18 +340,28 @@ impl Collecting<'_> {
             });
         }
         // Once every name is known.
-        let mut unchanged = 0;
+        let (mut unchanged, mut deleted) = (0, Vec::new());
         found.retain(|file| {
             // A small file is always read, so that no change of a sidecar is missed.
-            let looks_the_same = self.filed(&file.path).is_some_and(|(_, filed)| {
-                matches!(filed.what, What::Photo | What::Result)
-                    && filed.seen == Some(file.seen)
-                    && self.has(&filed)
+            let filed = self.filed(&file.path).map(|(_, filed)| filed);
+            let the_same = filed.filter(|filed| {
+                matches!(filed.what, What::Photo | What::Result) && filed.seen == Some(file.seen)
             });
-            unchanged += usize::from(looks_the_same);
-            !looks_the_same
+            let Some(filed) = the_same else {
+                return true;
+            };
+            if self.has(&filed) {
+                unchanged += 1;
+                return false;
+            }
+            let was_deleted = self.was_deleted(&filed);
+            if was_deleted {
+                deleted.push(file.path.clone());
+            }
+            !was_deleted
         });
         self.report.unchanged = unchanged;
+        self.report.deleted = deleted;
         Ok(found)
     }
 
@@ -366,6 +380,15 @@ impl Collecting<'_> {
             // One that came back with other bytes is an asset beside the photo.
             What::Photo => is_it || matches!(self.held(&filed.sha256, &filed.asset), Ok(Some(_))),
         }
+    }
+
+    /// Whether what the record says of a file was here and was deleted for good, itself or the photo
+    /// it was attached to. A library restored from before it had the file does not know that.
+    fn was_deleted(&self, filed: &Filed) -> bool {
+        let is_purged = |id: &Uuid| self.workspace.purge_record(id).is_some();
+        let asset = self.workspace.asset(&filed.asset);
+        let photo = asset.and_then(|asset| asset.sidecar.photo());
+        is_purged(&filed.asset) || photo.as_ref().is_some_and(is_purged)
     }
 
     /// What the record says of the file at `path`, and how it spells it. A computer can give a
@@ -417,7 +440,8 @@ impl Collecting<'_> {
         }
         // A picture that was sent is most often as it was, so it is copied only once it is not.
         let filed = self.filed(&file.path);
-        let known = filed.as_ref().filter(|(_, filed)| self.has(filed));
+        let known = filed.as_ref();
+        let known = known.filter(|(_, filed)| self.has(filed) || self.was_deleted(filed));
         // A program can begin with an empty file, and give it its name before it is whole.
         let is_begun = file.seen.size == 0 || has_temporary_name(file.name());
         if known.is_none() && is_begun {
@@ -427,8 +451,13 @@ impl Collecting<'_> {
         let mut read = staging.read(&file.full, known.is_none() && !self.report.dry_run);
         if let (Some((path, filed)), Ok(source)) = (known, &read) {
             if source.hash.to_hex() == filed.sha256 {
-                self.report.unchanged += 1;
                 let (path, filed) = (path.clone(), filed.clone());
+                if self.has(&filed) {
+                    self.report.unchanged += 1;
+                } else {
+                    tracing::debug!(path, "edit folder: a file was deleted here");
+                    self.report.deleted.push(file.path.clone());
+                }
                 self.file(path, file, filed.asset, filed.what, source.hash);
                 return;
             }
@@ -485,7 +514,10 @@ impl Collecting<'_> {
         let sent = filed.filter(|(_, filed)| filed.what == What::Photo);
         let photo = match &sent {
             Some((_, filed)) => filed.asset,
-            None => match photo_of(file.name(), &self.photos(), |a, b| self.are_one(a, b)) {
+            None => match photo_of(file.name(), &self.photos(), |a, b| {
+                // Where the library has neither, which of the two it was says nothing more.
+                self.are_one(a, b) || (self.live(a).is_none() && self.live(b).is_none())
+            }) {
                 Ok(photo) => photo,
                 Err(reason) => return self.unmatched(file, reason),
             },

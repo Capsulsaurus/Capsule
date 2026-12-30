@@ -138,6 +138,9 @@ fn render_collected(collected: &Collected, name: &dyn Fn(&Uuid) -> String) -> St
             name(&file.photo)
         );
     }
+    for path in &collected.deleted {
+        let _ = writeln!(out, "Deleted here, not collected again: {path:?}.");
+    }
     for path in &collected.unfinished {
         let _ = writeln!(out, "Still written: {path:?}. The next collect takes it.");
     }
