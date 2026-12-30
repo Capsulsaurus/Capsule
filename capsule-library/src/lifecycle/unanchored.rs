@@ -76,11 +76,12 @@ fn sidecar_files(root: &Path) -> Vec<(PathBuf, Uuid)> {
     let mut out: Vec<(PathBuf, Uuid)> = WalkDir::new(&media)
         .into_iter()
         .filter_map(std::result::Result::ok)
-        .filter(|e| e.path().is_file())
         .filter_map(|e| {
             let asset_id = asset_of_record(e.path(), Record::Sidecar)?;
             Some((e.into_path(), asset_id))
         })
+        // Last, because the name is known and this has to be read from the disk.
+        .filter(|(path, _)| path.is_file())
         .collect();
     // Deterministic order regardless of directory-walk order.
     out.sort();

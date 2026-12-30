@@ -11,6 +11,7 @@ use uuid::Uuid;
 use walkdir::{DirEntry, WalkDir};
 
 use super::SealedMetadata;
+use crate::at_once::at_once;
 use crate::bounded::read_open;
 use crate::library::media_name::{MediaName, Record, classify_path};
 
@@ -127,10 +128,19 @@ pub(super) struct Listed {
     pub(super) is_whole: bool,
 }
 
+/// How many files are asked for at a time. A disk that seeks is given several to choose from, so that
+/// it goes over them in one sweep and joins those side by side. More than about this many a file
+/// system does not hand on.
+const READERS: usize = 16;
+
+/// How many files are looked at before it is told.
+const LOOKED_AT_ONCE: usize = 4096;
+
 /// List the record files below `media`. Only they are looked at, and in the order of their inodes: a
 /// disk that has to seek finds many of them side by side, where the order of a listing can be random.
+/// `watch` is told how many were looked at, and of how many.
 #[tracing::instrument(skip_all, fields(media = %media.display()))]
-pub(super) fn list(media: &Path) -> Listed {
+pub(super) fn list(media: &Path, mut watch: impl FnMut(usize, usize)) -> Listed {
     let mut listed = Listed {
         is_whole: true,
         ..Listed::default()
@@ -168,19 +178,26 @@ pub(super) fn list(media: &Path) -> Listed {
     files.sort_unstable_by_key(|(inode, ..)| *inode);
 
     let mut found: Vec<(Uuid, usize, Record, Seen, u64)> = Vec::with_capacity(files.len());
-    for (inode, folder, asset_id, record) in files {
+    watch(0, files.len());
+    for some in files.chunks(LOOKED_AT_ONCE) {
         // Through a link, as the file is read.
-        match fs::metadata(record.path_in(&listed.folders[folder], &asset_id)) {
-            Ok(meta) if meta.is_file() => {
-                let seen = Seen::There(Identity::of(&meta));
-                found.push((asset_id, folder, record, seen, inode));
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::debug!(%asset_id, ?record, %error, "records: a listed file is not to be seen");
-                listed.is_whole = false;
+        let looked = at_once(some, READERS, |(_, folder, asset_id, record)| {
+            fs::metadata(record.path_in(&listed.folders[*folder], asset_id))
+        });
+        for ((inode, folder, asset_id, record), meta) in some.iter().zip(looked) {
+            match meta {
+                Ok(meta) if meta.is_file() => {
+                    let seen = Seen::There(Identity::of(&meta));
+                    found.push((*asset_id, *folder, *record, seen, *inode));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(%asset_id, ?record, %error, "records: a listed file is not to be seen");
+                    listed.is_whole = false;
+                }
             }
         }
+        watch(found.len(), files.len());
     }
     found.sort_unstable_by_key(|(asset_id, folder, .., inode)| (*asset_id, *folder, *inode));
     for (asset_id, folder, record, seen, inode) in found {
@@ -229,7 +246,20 @@ pub(super) struct Records {
 impl Records {
     /// Read the files of `asset_id` in `dir`.
     pub(super) fn read(dir: &Path, asset_id: &Uuid) -> Self {
+        #[cfg(test)]
+        counting::count(dir, asset_id);
         Self::read_known(dir, asset_id).0
+    }
+
+    /// [`read_known`](Self::read_known) of each of `sets`, several at a time.
+    pub(super) fn read_all(sets: &[(&Path, Uuid)]) -> Vec<(Self, Option<Identities>)> {
+        #[cfg(test)]
+        for (dir, asset_id) in sets {
+            counting::count(dir, asset_id);
+        }
+        at_once(sets, READERS, |(dir, asset_id)| {
+            Self::read_known(dir, asset_id)
+        })
     }
 
     /// [`read`](Self::read), with the state each file was in while it was read. `None` when that is
@@ -261,8 +291,6 @@ impl Records {
 /// was read until after the last: `Some(None)` for a file that is not there, and `None` where it is not
 /// known.
 fn read_file(path: &Path, limit: usize) -> (io::Result<Vec<u8>>, Option<Option<Identity>>) {
-    #[cfg(test)]
-    counting::count(path);
     let read = || -> io::Result<(Vec<u8>, Option<Identity>)> {
         let file = File::open(path)?;
         let before = Identity::of(&file.metadata()?);

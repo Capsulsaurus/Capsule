@@ -148,8 +148,8 @@ pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::lost_records::{DerivativesToMake, LostRecords};
 pub use self::metadata::MAX_RATING;
-pub use self::open::HardwareDekBinding;
 pub(crate) use self::open::is_lost_original;
+pub use self::open::{HardwareDekBinding, OpenProgress};
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection,
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,

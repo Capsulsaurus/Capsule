@@ -27,7 +27,7 @@ fn the_records_of_an_asset_are_one_set_for_each_folder() {
     fs::write(first.join(format!("{}.jpg", a.simple())), "photo").unwrap();
     fs::create_dir(Record::Chain.path_in(&first, &b)).unwrap();
 
-    let listed = list(media.path());
+    let listed = list(media.path(), |_, _| ());
 
     let found: Vec<_> = (listed.sets.iter())
         .map(|set| {
@@ -58,7 +58,7 @@ fn a_folder_that_cannot_be_listed_is_told() {
     write(&dir, Record::Chain, &Uuid::from_u128(1), b"a");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
     let is_root = fs::read_dir(&dir).is_ok();
-    let listed = list(media.path());
+    let listed = list(media.path(), |_, _| ());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(is_root || !listed.is_whole);
 }
@@ -74,7 +74,7 @@ fn what_was_read_is_known_with_its_state_and_what_is_not_there_as_that() {
     assert_eq!(records.sidecar.unwrap_err().kind(), ErrorKind::NotFound);
     let states = states.unwrap();
     assert!(states.chain.is_some() && states.sidecar.is_none() && states.sealed.is_none());
-    assert!(list(dir.path()).sets[0].is_still(&states));
+    assert!(list(dir.path(), |_, _| ()).sets[0].is_still(&states));
 
     // A folder under the name of a sidecar opens and does not read.
     fs::create_dir(Record::Sidecar.path_in(dir.path(), &id)).unwrap();

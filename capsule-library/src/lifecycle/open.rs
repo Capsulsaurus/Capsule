@@ -380,6 +380,28 @@ fn file_of_an_asset(root: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
+/// How far an open is, by what takes time where the library is large.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenProgress {
+    /// It looks at the files that hold the records of the photos.
+    Listing {
+        /// How many it has looked at.
+        done: usize,
+        /// Of how many.
+        of: usize,
+    },
+    /// It reads the records.
+    Reading {
+        /// Of how many photos it has them.
+        done: usize,
+        /// Of how many.
+        of: usize,
+    },
+}
+
+/// Of how many assets the files are read before the assets are restored.
+const READ_AT_ONCE: usize = 256;
+
 /// What an open has gone through so far of the record files under `media/`.
 struct Restoring {
     listed: Listed,
@@ -923,7 +945,21 @@ impl Workspace {
         passphrase: &[u8],
         params: capsule_core::crypto::primitives::Argon2Params,
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, None, None)
+        Self::open_watched(root, passphrase, params, &mut |_| ())
+    }
+
+    /// As [`open`](Self::open), telling `watch` how far it is. The first open of a large library on a
+    /// disk that seeks can take most of an hour, and so can one after all its files were copied.
+    ///
+    /// A process that is stopped meanwhile loses nothing: what was read is copied as it goes, and the
+    /// next open goes on from there.
+    pub fn open_watched(
+        root: &Path,
+        passphrase: &[u8],
+        params: capsule_core::crypto::primitives::Argon2Params,
+        watch: &mut dyn FnMut(OpenProgress),
+    ) -> Result<Self> {
+        Self::open_inner(root, passphrase, params, None, None, watch)
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -941,7 +977,7 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareDekBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, Some(binding), None)
+        Self::open_inner(root, passphrase, params, Some(binding), None, &mut |_| ())
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -968,7 +1004,7 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareSignerBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, None, Some(binding))
+        Self::open_inner(root, passphrase, params, None, Some(binding), &mut |_| ())
     }
 
     fn open_inner(
@@ -977,8 +1013,9 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
+        watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
-        Self::open_there(root, passphrase, params, dek_binding, signer_binding)
+        Self::open_there(root, passphrase, params, dek_binding, signer_binding, watch)
             .map_err(|error| error.or_of_the_volume(root))
     }
 
@@ -988,6 +1025,7 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
+        watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
         // Before anything that writes, so that a library whose account file comes back is as it was.
         Self::has_account(root)?;
@@ -1088,7 +1126,7 @@ impl Workspace {
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
-        ws.restore_durable_state()?;
+        ws.restore_durable_state(watch)?;
         // After the restore, which is what knows every bundle on disk: index the ones an
         // interrupted import left without a catalog row.
         ws.restore_superseded();
@@ -1157,7 +1195,7 @@ impl Workspace {
     /// A library without `albums.cbor` that gets here never had an album
     /// ([`has_account`](Self::has_account)): its first open was cut short before it wrote one.
     #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
-    fn restore_durable_state(&mut self) -> Result<()> {
+    fn restore_durable_state(&mut self, watch: &mut dyn FnMut(OpenProgress)) -> Result<()> {
         // A read failure here — wrong master key, tampered file, unsupported version — is fatal
         // rather than a warn: with zero albums, a subsequent `create_album` would write over it.
         if let Some(store) = AlbumStore::load(&self.root, &self.account)? {
@@ -1166,7 +1204,7 @@ impl Workspace {
             tracing::info!("no album keystore yet; an empty one is written before any album");
             AlbumStore::new().save(&self.root, &self.account)?;
         }
-        self.restore_assets();
+        self.restore_assets(watch);
         self.remove_unnamed_fetches();
         Ok(())
     }
@@ -1184,7 +1222,7 @@ impl Workspace {
     /// index can be rebuilt from the signed artifacts, but an artifact the index has forgotten is
     /// gone. A missing or undecodable piece for one asset is a `warn` and a skip — never a failed
     /// open, which would take the whole library down for one bad file.
-    fn restore_assets(&mut self) {
+    fn restore_assets(&mut self, watch: &mut dyn FnMut(OpenProgress)) {
         let device_id = self.account.device.device_id;
         let media = self.root.join("media");
         if !media.exists() {
@@ -1194,7 +1232,9 @@ impl Workspace {
             return;
         }
         let mut pass = Restoring {
-            listed: record_files::list(&media),
+            listed: record_files::list(&media, |done, of| {
+                watch(OpenProgress::Listing { done, of });
+            }),
             names: OriginalNames::default(),
             purging: purges_begun(&self.root),
             issued: IssuedCounters::of(device_id),
@@ -1217,7 +1257,7 @@ impl Workspace {
         }
 
         let mut copy = RecordCopy::open(&self.root, &device_id);
-        let mut left = self.restore_copied(&mut pass, &mut copy, &media);
+        let mut left = self.restore_copied(&mut pass, &mut copy, &media, watch);
         let from_copy = pass.listed.sets.len() - left.len();
         // The sidecars no chain anchors. A signed sidecar without one is a write interrupted before its
         // chain landed; anything else is torn, foreign, or a retired unsigned record. None is
@@ -1225,31 +1265,42 @@ impl Workspace {
         // named, never silently dropped.
         let mut unanchored = Vec::new();
         left.sort_unstable_by_key(|at| pass.listed.sets[*at].inode);
-        for at in left {
-            let set = &pass.listed.sets[at];
-            let asset_id = set.asset_id;
-            let has_chain = set.seen.chain.is_there();
-            if !has_chain && !set.seen.sidecar.is_there() {
-                continue;
-            }
-            let dir = pass.listed.folders[set.folder].clone();
-            let (records, states) = Records::read_known(&dir, &asset_id);
-            if has_chain {
-                if self.restore_set(&mut pass, at, &records) {
-                    copy.add(&dir, asset_id, states, &records);
+        let of = pass.listed.sets.len();
+        let mut done = from_copy;
+        watch(OpenProgress::Reading { done, of });
+        left.retain(|at| {
+            let seen = &pass.listed.sets[*at].seen;
+            seen.chain.is_there() || seen.sidecar.is_there()
+        });
+        for some in left.chunks(READ_AT_ONCE) {
+            let files: Vec<(&Path, Uuid)> = (some.iter())
+                .map(|at| &pass.listed.sets[*at])
+                .map(|set| (pass.listed.folders[set.folder].as_path(), set.asset_id))
+                .collect();
+            for (at, (records, states)) in some.iter().zip(Records::read_all(&files)) {
+                let set = &pass.listed.sets[*at];
+                let asset_id = set.asset_id;
+                let dir = pass.listed.folders[set.folder].clone();
+                if set.seen.chain.is_there() {
+                    if self.restore_set(&mut pass, *at, &records) {
+                        copy.add(&dir, asset_id, states, &records);
+                    }
+                    continue;
                 }
-                continue;
+                pass.issued.count_read(&dir, &asset_id, &records.sidecar);
+                if !Record::Chain.path_in(&dir, &asset_id).exists() {
+                    let path = Record::Sidecar.path_in(&dir, &asset_id);
+                    unanchored.push(UnanchoredSidecar::of(path, asset_id, &records.sidecar));
+                }
             }
-            pass.issued.count_read(&dir, &asset_id, &records.sidecar);
-            if !Record::Chain.path_in(&dir, &asset_id).exists() {
-                let path = Record::Sidecar.path_in(&dir, &asset_id);
-                unanchored.push(UnanchoredSidecar::of(path, asset_id, &records.sidecar));
-            }
+            // A process that is stopped now keeps them for the next open.
+            copy.write_out();
+            done += some.len();
+            watch(OpenProgress::Reading { done, of });
         }
         // In one order, whatever order they were listed in.
         unanchored.sort_by(|a, b| a.path.cmp(&b.path));
         self.unanchored = unanchored;
-        copy.write_out();
         if pass.listed.is_whole {
             copy.compact();
         }
@@ -1315,6 +1366,7 @@ impl Workspace {
         pass: &mut Restoring,
         copy: &mut RecordCopy,
         media: &Path,
+        watch: &mut dyn FnMut(OpenProgress),
     ) -> Vec<usize> {
         let folders: HashMap<String, usize> = (pass.listed.folders.iter().enumerate())
             .filter_map(|(at, dir)| {
@@ -1323,6 +1375,7 @@ impl Workspace {
             })
             .collect();
         let mut is_done = vec![false; pass.listed.sets.len()];
+        let mut done = 0;
         copy.read(pass.listed.is_whole, |entry| {
             let sets = &pass.listed.sets;
             let at = (folders.get(&entry.folder)).and_then(|folder| {
@@ -1336,6 +1389,13 @@ impl Workspace {
                 return Verdict::Stale;
             };
             is_done[at] = true;
+            done += 1;
+            if done % READ_AT_ONCE == 0 {
+                watch(OpenProgress::Reading {
+                    done,
+                    of: is_done.len(),
+                });
+            }
             if self.restore_set(pass, at, &entry.into_records()) {
                 Verdict::Taken
             } else {

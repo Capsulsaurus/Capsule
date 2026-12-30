@@ -7,10 +7,10 @@ use tempfile::TempDir;
 use super::clock::a_minute_later;
 use super::*;
 use crate::library::media_name::Record;
-use crate::lifecycle::Workspace;
 use crate::lifecycle::integrity::Damage;
 use crate::lifecycle::original_names::tests::{copy_tree, damaged_library, library, reopen, told};
 use crate::lifecycle::record_files::counting::reads;
+use crate::lifecycle::{FAST_PARAMS, OpenProgress, Workspace};
 
 fn copy_of(root: &Path) -> PathBuf {
     root.join("index").join(COPY_FILE)
@@ -349,4 +349,32 @@ fn only_a_file_system_that_tells_states_has_a_copy() {
     assert!(!tells_states(&Filesystem::Network("nfs4".to_owned())));
     // As a btrfs subvolume is.
     assert!(tells_states(&Filesystem::Unidentified));
+}
+
+/// The copy as it is when the process is stopped in the middle of the first open.
+#[test]
+fn an_open_that_was_stopped_is_gone_on_with() {
+    let (lib, ids, _) = copied(300);
+    let (copy, stopped) = (copy_of(lib.path()), lib.path().join("stopped"));
+    fs::remove_file(&copy).unwrap();
+    let mut told = Vec::new();
+    let ws = a_minute_later(|| {
+        Workspace::open_watched(lib.path(), b"passphrase", FAST_PARAMS, &mut |progress| {
+            told.push(progress);
+            if progress == (OpenProgress::Reading { done: 256, of: 300 }) {
+                fs::copy(&copy, &stopped).unwrap();
+            }
+        })
+        .unwrap()
+    });
+    assert_eq!(ws.asset_ids().len(), ids.len());
+    drop(ws);
+    let done = |done| OpenProgress::Reading { done, of: 300 };
+    assert_eq!(told[told.len() - 3..], [done(0), done(256), done(300)]);
+    let listed = OpenProgress::Listing { done: 900, of: 900 };
+    assert!(told.contains(&listed), "{told:?}");
+
+    fs::rename(&stopped, &copy).unwrap();
+    assert_eq!(opened(lib.path()).1, 44 * 3);
+    assert_eq!(opened(lib.path()).1, 0);
 }
