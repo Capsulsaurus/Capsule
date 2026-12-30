@@ -7,19 +7,15 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
-use eyre::{Context, Result, bail, ensure};
+use eyre::{Context, ContextCompat as _, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
 use super::source::SourceFile;
 
-/// The endings of what the library writes about an asset, each after `{id}.`. These four constants and
-/// [`media`] are all the tool knows of the names in a library.
-const RECORD: &str = "cbor";
+/// The endings of what the library writes about an asset, each after `{id}.`. These, [`media`],
+/// [`asset_of_original`] and [`ending`] are all the tool knows of the names in a library.
+const RECORD: &str = "sidecar.cbor";
 const CHAIN: &str = "provenance.cbor";
-/// The last part of every ending of the library's own files, which no original has.
-const OWN: [&str; 3] = ["cbor", "bin", "tmp"];
-/// The folder of the thumbnails and previews.
-const DERIVATIVES: &str = "derivatives";
 
 /// The folder of the originals and of what is written about them.
 pub(super) fn media(library: &Path) -> PathBuf {
@@ -106,19 +102,31 @@ pub(super) fn originals(library: &Path) -> Result<BTreeMap<String, String>> {
     Ok(originals)
 }
 
-/// The asset whose original the file at `path` is: `{id}.{ending}`, and none of the files the
-/// library writes about it.
+/// The asset whose original the file at `path` is: `{id}.{ending}`, with one dot. What the library
+/// writes about it has more.
 fn asset_of_original(path: &str) -> Option<String> {
-    let (folder, name) = path.rsplit_once('/')?;
-    if folder.ends_with(DERIVATIVES) {
-        return None;
-    }
+    let (_, name) = path.rsplit_once('/')?;
     let (id, ending) = name.split_once('.')?;
-    if OWN.iter().any(|own| ending.ends_with(own)) {
+    if ending.contains('.') {
         return None;
     }
     let id: uuid::Uuid = id.parse().ok()?;
     Some(id.to_string())
+}
+
+/// The ending the original of a file called `name` has to have in the library: the last part of the
+/// name in lowercase if that is 1 to 16 letters and digits, and `bin` otherwise.
+fn ending(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ending))
+            if !stem.is_empty()
+                && (1..=16).contains(&ending.len())
+                && ending.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
+        {
+            ending.to_ascii_lowercase()
+        }
+        _ => "bin".to_owned(),
+    }
 }
 
 /// The originals of a library that have no chain beside them, by the id of the asset: what an import
@@ -183,9 +191,19 @@ pub(super) fn said(done: usize, gained: usize) -> Result<()> {
     Ok(())
 }
 
-/// The photo that each asset of a library is a sidecar of, or `None`, from the records beside the
-/// originals.
-pub(super) fn attached(library: &Path) -> Result<BTreeMap<String, Option<String>>> {
+/// What is said of an original beside it, and by its own name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Record {
+    /// The photo it is a sidecar of.
+    pub photo: Option<String>,
+    /// The name it had, from its signed record.
+    pub name: Option<String>,
+    /// How its file in the library ends.
+    pub ending: String,
+}
+
+/// The records beside the originals of a library, by the id of the asset.
+pub(super) fn records(library: &Path) -> Result<BTreeMap<String, Record>> {
     let media = media(library);
     let mut paths = Vec::new();
     files_below(&media, &mut paths)?;
@@ -198,9 +216,44 @@ pub(super) fn attached(library: &Path) -> Result<BTreeMap<String, Option<String>
         let bytes = fs::read(&record).with_context(|| format!("reading {}", record.display()))?;
         let record = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1)
             .map_err(|error| eyre::eyre!("{}: {error}", record.display()))?;
-        found.insert(asset, record.photo().map(|photo| photo.to_string()));
+        let ending = path.extension().unwrap_or_default();
+        let record = Record {
+            photo: record.photo().map(|photo| photo.to_string()),
+            name: record.original_filename.clone(),
+            ending: ending.to_string_lossy().into_owned(),
+        };
+        found.insert(asset, record);
     }
     Ok(found)
+}
+
+/// That the record of each original has the name of the file it was, and its file in the library the
+/// ending of that name. One that was in two places has either name.
+pub(super) fn named(
+    files: &[SourceFile],
+    originals: &BTreeMap<String, String>,
+    records: &BTreeMap<String, Record>,
+) -> Result<()> {
+    let mut names: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for file in files {
+        let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+        names.entry(&file.sha256).or_default().insert(name);
+    }
+    for (asset, hash) in originals {
+        let names = names
+            .get(hash.as_str())
+            .with_context(|| format!("asset {asset} is no file of the source"))?;
+        let record = records
+            .get(asset)
+            .with_context(|| format!("asset {asset}, which was {names:?}, has no record"))?;
+        let name = record.name.as_deref().unwrap_or_default();
+        ensure!(
+            names.contains(name) && record.ending == ending(name),
+            "asset {asset} was {names:?}, and is called {name:?} and ends in {:?}",
+            record.ending
+        );
+    }
+    Ok(())
 }
 
 /// That each file the rehearsal made is whole in the library or, with `at_source`, still where it

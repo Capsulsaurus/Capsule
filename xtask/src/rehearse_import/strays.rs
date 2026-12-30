@@ -1,5 +1,5 @@
 //! Files in the source that no import may take: what an operating system or an editor wrote beside
-//! the photos, names that the library keeps for its own files, and another library. An import that
+//! the photos, and another library. An import that
 //! moves its files has to name each, because whoever deletes the source afterwards reads there what
 //! is still in it.
 
@@ -14,23 +14,18 @@ use super::check;
 
 /// The reason a report gives for a file that is never imported, whatever the mode.
 pub(super) const NEVER: &str = "never_imported";
-/// The reason for a name that the library takes for one of its own.
-const RESERVED: &str = "reserved_name";
 /// The reason for a file of another library.
 pub(super) const OTHER_LIBRARY: &str = "other_library";
 
-/// The files beside the photos, and the reason for each.
-const BESIDE: &[(&str, &str)] = &[
-    (".DS_Store", NEVER),
-    ("._IMG_0000.jpg", NEVER),
-    ("Old disk/Thumbs.db", NEVER),
-    ("Old disk/desktop.ini", NEVER),
-    ("Old disk/._IMG_0001.jpg", NEVER),
-    ("Old disk/Edit.dra/.dra/project.db", NEVER),
-    ("Old disk/Edit.dra/.dra/deep/still.jpg", NEVER),
-    ("unfinished.tmp", RESERVED),
-    ("Old disk/IMG_9999.jpg.tmp", RESERVED),
-    ("Old disk/record.cbor", RESERVED),
+/// The files beside the photos.
+const BESIDE: &[&str] = &[
+    ".DS_Store",
+    "._IMG_0000.jpg",
+    "Old disk/Thumbs.db",
+    "Old disk/desktop.ini",
+    "Old disk/._IMG_0001.jpg",
+    "Old disk/Edit.dra/.dra/project.db",
+    "Old disk/Edit.dra/.dra/deep/still.jpg",
 ];
 
 /// One file that stays.
@@ -44,18 +39,23 @@ pub(super) struct Stray {
 /// The files that stay, by their path in the source.
 pub(super) type Strays = BTreeMap<String, Stray>;
 
-/// Write the files beside the photos below `root`. Without `all`, only those that a copying import
-/// leaves out too.
-pub(super) fn plant(root: &Path, all: bool) -> Result<Strays> {
+/// Write the files beside the photos below `root`.
+pub(super) fn plant(root: &Path) -> Result<Strays> {
     let mut strays = Strays::new();
-    for &(path, because) in BESIDE.iter().filter(|(_, why)| all || *why == NEVER) {
+    for &path in BESIDE {
         let at = root.join(path);
         let folder = at.parent().context("a stray is in a folder")?;
         fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
         let content = format!("a stray called {path}");
         fs::write(&at, content).with_context(|| format!("writing {}", at.display()))?;
         let sha256 = check::hash(&at)?;
-        strays.insert(path.to_owned(), Stray { sha256, because });
+        strays.insert(
+            path.to_owned(),
+            Stray {
+                sha256,
+                because: NEVER,
+            },
+        );
     }
     Ok(strays)
 }

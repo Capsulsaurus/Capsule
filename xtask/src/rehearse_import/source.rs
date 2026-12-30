@@ -47,6 +47,9 @@ pub(super) enum Kind {
     Heic,
     /// A video.
     Video,
+    /// Not a photo, with a name that the library could take for one of its own or cannot keep the
+    /// ending of.
+    Odd,
     /// The bytes of another file again, in another folder and with an earlier modification time.
     Copy,
 }
@@ -115,6 +118,40 @@ pub(super) fn generate(root: &Path, files: usize) -> Result<Vec<SourceFile>> {
     .concat();
     written.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(written)
+}
+
+/// The names of the odd files: endings and whole names like those of the library's records, endings
+/// that no original keeps, and characters that a shell or a log could trip over.
+const ODD: [&str; 11] = [
+    "readings.cbor",
+    "notes.tmp",
+    "README",
+    "draft.new",
+    "SCAN.CBOR",
+    "a.sidecar.cbor",
+    "b.provenance.cbor",
+    "c.jpg.tmp",
+    "Señor №7 {q} 'r' \"s\" & $HOME; *?.j#g",
+    "Note 3. A long sentence that someone typed as the name of the file and never cut short, which \
+     has no ending at all but a dot in its middle",
+    ".profile",
+];
+
+/// Write the odd files beside the `files` others below `root`. By their time they come after about
+/// three quarters of these in an import, the first of them first.
+pub(super) fn odd(root: &Path, files: usize) -> Result<Vec<SourceFile>> {
+    let newest = date(2024, 2, 1).at(8, 0, 0, 0) + (groups_for(files) as i64 / 4 * 37).seconds();
+    ODD.iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut bytes = format!("the odd file {index}\n").into_bytes();
+            bytes.resize(4096, 0);
+            Noise(u64::MAX - index as u64).fill(&mut bytes[64..]);
+            let modified = newest - (index as i64).seconds();
+            let path = format!("Odd names/{name}");
+            write(root, path, Kind::Odd, &bytes, None, modified)
+        })
+        .collect()
 }
 
 /// The files of the group numbered `index`.
