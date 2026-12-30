@@ -171,7 +171,7 @@ pub(crate) fn provisional_dir(root: &Path) -> PathBuf {
 /// [`Done`](crate::import::ImportStage::Done) events.
 #[must_use]
 pub fn provisional_thumbnail_path(root: &Path, asset_id: &uuid::Uuid) -> PathBuf {
-    provisional_dir(root).join(format!("{}.avif", asset_id.simple()))
+    provisional_dir(root).join(format!("{}.jpg", asset_id.simple()))
 }
 
 /// Where the before and after of each batch of time corrections is, so it can be undone.

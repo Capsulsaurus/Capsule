@@ -217,7 +217,7 @@ pub(super) fn provisional_of(
     let encoded = derived
         .and_then(|derived| derived.pixels.as_ref().ok())
         .and_then(|pixels| pixels.encoded.as_ref().ok())
-        .and_then(|still| still.bytes(DerivativeTier::Thumbnail, DerivativeFormat::Avif));
+        .and_then(|still| still.bytes(DerivativeTier::Thumbnail, DerivativeFormat::STILL_MADE));
     encoded.map_or_else(
         || provisional_thumbnail(decoded),
         |bytes| Ok(bytes.to_vec()),

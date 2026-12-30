@@ -288,7 +288,7 @@ with the library.
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
-`capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
+`capsule-core/src/media/tests.rs::measures_a_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an

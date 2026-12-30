@@ -240,6 +240,7 @@ async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
         .expect("in the library");
     let derivatives = root.join("derivatives").join(month);
     std::fs::remove_dir_all(&derivatives).expect("it has none");
+    std::fs::remove_file(original.with_extension("derivatives.cbor")).expect("and no record");
     // A push makes what a photo lacks before its first upload. A file in the place of the folder
     // lets it make none.
     std::fs::write(&derivatives, b"").expect("none can be made");

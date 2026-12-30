@@ -235,10 +235,18 @@ fn from_guest(ws: &mut Workspace, name: &str, bytes: &[u8]) -> Uuid {
 /// The user's own AVIF and a guest's PNG are shown.
 #[test]
 fn a_guests_avif_is_not_shown_by_the_platforms_decoder() {
-    let avif = |width, height| {
-        let picture = png(width, height);
-        let decoded = media::decode_guarded(&RawshiftDecoder, &picture, "png").expect("decodes");
-        media::provisional_thumbnail(&decoded).expect("every build makes AVIF")
+    use gamut_avif::AvifEncoder;
+    use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
+
+    let avif = |width: u32, height: u32| {
+        let pixels = vec![90; width as usize * height as usize * 3];
+        let size = Dimensions::new(width, height).expect("a size");
+        let image = ImageRef::<Rgb8>::new(&pixels, size).expect("its pixels");
+        let mut file = Vec::new();
+        AvifEncoder::lossy(90)
+            .encode_image(image, &mut file)
+            .expect("an AVIF");
+        file
     };
     let scratch = Scratch::new();
     let mut ws = scratch.create();

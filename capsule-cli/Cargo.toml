@@ -132,6 +132,10 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # Tests count how often the library is gone through.
 capsule-library = { path = "../capsule-library", features = ["test-support"] }
+# AVIF fixtures, for the test that no platform decoder reads a guest's. At the commit
+# `[patch.crates-io]` in the root manifest names.
+gamut-avif = "3.0.0"
+gamut-core = "4.0.0"
 # `tests/oidc_dex.rs` plays the person at the browser against dex: it follows the
 # authorization URL, submits dex's password form, and follows the redirect to the CLI's loopback
 # listener. The workspace pin, already in the graph through capsule-sdk.

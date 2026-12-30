@@ -547,48 +547,17 @@ impl Workspace {
         lost
     }
 
-    /// The tiers of `anew` that lose a sound picture if they are replaced, because the encoder made
-    /// none in that format this time (`refused`).
-    fn tiers_that_stay(
-        &self,
-        asset: &AssetState,
-        manifests: &[DerivativeManifest],
-        anew: &[DerivativeRole],
-        refused: &[StillVariant],
-    ) -> Vec<DerivativeTier> {
-        if anew.is_empty() || refused.is_empty() {
-            return Vec::new();
-        }
-        let whole = self.whole_ones(asset, manifests);
-        let is_lost = |(tier, format): &&StillVariant| {
-            anew.contains(&tier.role())
-                && whole
-                    .iter()
-                    .any(|m| m.core.role == tier.role() && m.core.format == format.mime())
-        };
-        let stay = refused.iter().filter(is_lost);
-        stay.map(|(tier, _)| *tier).collect()
-    }
-
     /// Seal, sign and store `encoded` after the manifests of `record`, which are all `asset` has, and in the place
     /// of those of the tiers `anew`. Returns what was kept, and what the encoder refused.
-    ///
-    /// A tier of `anew` with a sound picture in a format that the encoder refused stays as it is.
     fn keep_encoded(
         &self,
         asset: &AssetState,
         mut record: DerivativeRecord,
         anew: &[DerivativeRole],
-        mut encoded: EncodedStill,
+        encoded: EncodedStill,
     ) -> Result<Kept> {
         let asset_id = asset.asset_id;
         let manifests = record.manifests();
-        let stay = self.tiers_that_stay(asset, &manifests, anew, encoded.deferred());
-        for tier in &stay {
-            tracing::warn!(%asset_id, %tier, "derivatives: a sound one could not be made again; its tier stays");
-            encoded.leave_out(*tier);
-        }
-        let goes = |role| anew.contains(&role) && !stay.iter().any(|tier| tier.role() == role);
         let album = self.album(&asset.album_id)?;
         let epoch = album.current_epoch;
         let amk = Amk::from_bytes(album.amks[&epoch]);
@@ -613,7 +582,7 @@ impl Workspace {
         let dir = self.pictures_dir(&home);
         // No key of a manifest that goes is drawn again either.
         let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
-        record.remove(goes);
+        record.remove(|role| anew.contains(&role));
         let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&record.manifests());
         let existing = ExistingDerivatives { heads, sealed };
         let made = self

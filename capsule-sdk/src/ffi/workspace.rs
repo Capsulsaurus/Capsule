@@ -1187,7 +1187,7 @@ impl FfiWorkspace {
 
     /// The thumbnail to show for `asset_id` while its import is still sealing the original, or
     /// `None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed
-    /// derivative takes over. Never waits for a running import. The file is an AVIF that nobody
+    /// derivative takes over. Never waits for a running import. The file is a JPEG that nobody
     /// signed; it must not leave the device.
     pub fn provisional_thumbnail_path(&self, asset_id: String) -> Result<Option<String>, FfiError> {
         let asset_id = parse_uuid("asset_id", &asset_id)?;

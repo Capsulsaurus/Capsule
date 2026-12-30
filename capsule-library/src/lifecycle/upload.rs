@@ -1160,10 +1160,8 @@ pub(super) fn derivative_role_name(role: DerivativeRole) -> &'static str {
 /// The persisted bytes of one derivative, addressed by **(role, format)** rather than by role
 /// alone.
 ///
-/// Role alone was ambiguous the moment a tier could carry more than one format: with a JXL and
-/// an AVIF thumbnail side by side, a prefix match would take whichever sorted first and then
-/// content-address it against the *other* manifest, so both would be skipped as mismatched.
-/// `#437` lands exactly that pair, so this is a latent break rather than a hypothetical one.
+/// A later version may give a tier a second format. A match by role alone would then take whichever
+/// file sorts first, and check it against the other manifest.
 ///
 /// Returns `None` for any `format` outside the closed set — including the embedding-role
 /// grammar, which has no still extension. The caller has already skipped both cases, so reaching

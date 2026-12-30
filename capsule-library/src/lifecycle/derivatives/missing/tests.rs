@@ -7,7 +7,7 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::DerivativeFormat;
 
-use super::super::super::drops::tests::{adopt_avif, import_avif};
+use super::super::super::drops::tests::{adopt_avif, avif, import_avif};
 use super::super::super::reseal::tests::record_receipt;
 use super::super::super::{Previews, SignedImportOptions, UploadBundle};
 use super::super::ahead::tests::{Asked, Recorded};
@@ -397,8 +397,8 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
-    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
-    assert!(avif.is_encodable() && !webp.is_encodable());
+    let (made, webp) = (DerivativeFormat::STILL_MADE, DerivativeFormat::WebP);
+    assert!(made.is_encodable() && !webp.is_encodable());
     let settle = |wanted: Vec<StillVariant>| {
         let lacks = Lacks {
             withheld: false,
@@ -415,7 +415,7 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
 
     // The preview is refused whole, so only the thumbnail is counted.
     let report = settle(vec![
-        (DerivativeTier::Thumbnail, avif),
+        (DerivativeTier::Thumbnail, made),
         (DerivativeTier::Preview, webp),
     ]);
     let expected = MissingDerivatives {
@@ -425,12 +425,12 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
         ..MissingDerivatives::default()
     };
     assert_eq!(report, expected);
-    let thumbnail = (DerivativeRole::Thumbnail, avif.mime().to_owned());
+    let thumbnail = (DerivativeRole::Thumbnail, made.mime().to_owned());
     assert_eq!(held(&ws, id), std::slice::from_ref(&thumbnail));
 
     // The preview is made in one format of two, so it is counted, and the other is still said.
     let report = settle(vec![
-        (DerivativeTier::Preview, avif),
+        (DerivativeTier::Preview, made),
         (DerivativeTier::Preview, webp),
     ]);
     let expected = MissingDerivatives {
@@ -440,7 +440,7 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
         ..MissingDerivatives::default()
     };
     assert_eq!(report, expected);
-    let preview = (DerivativeRole::Preview, avif.mime().to_owned());
+    let preview = (DerivativeRole::Preview, made.mime().to_owned());
     assert_eq!(held(&ws, id), [thumbnail, preview]);
 }
 
@@ -458,15 +458,15 @@ fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
     fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
 }
 
-/// Give the thumbnail of `id` a WebP beside its AVIF and nothing else, as whole as the AVIF is. Its
-/// bytes are the AVIF's, which only a decoder would notice.
+/// Give the thumbnail of `id` a WebP beside its JPEG and nothing else, as whole as the JPEG is. Its
+/// bytes are the JPEG's, which only a decoder would notice.
 fn with_a_sound_webp(ws: &Workspace, id: Uuid) -> DerivativeManifest {
-    let of_avif = |m: &DerivativeManifest| m.core.format == DerivativeFormat::Avif.mime();
-    let avif = stored(ws, id).into_iter().find(of_avif).unwrap();
-    let mut webp = avif.clone();
+    let is_made = |m: &DerivativeManifest| m.core.format == DerivativeFormat::STILL_MADE.mime();
+    let jpeg = stored(ws, id).into_iter().find(is_made).unwrap();
+    let mut webp = jpeg.clone();
     webp.core.format = DerivativeFormat::WebP.mime().to_owned();
-    fs::copy(thumbnail_of(ws, id, "avif"), thumbnail_of(ws, id, "webp")).unwrap();
-    let record = cbor::to_canonical_vec(&vec![avif, webp.clone()]).unwrap();
+    fs::copy(thumbnail_of(ws, id, "jpg"), thumbnail_of(ws, id, "webp")).unwrap();
+    let record = cbor::to_canonical_vec(&vec![jpeg, webp.clone()]).unwrap();
     fs::write(record_of(ws, &id), record).unwrap();
     webp
 }
@@ -541,12 +541,11 @@ fn a_tier_made_again_before_an_upload_starts_anew() {
     let stored = || stored(&ws, id);
     record_receipt(&ws, id);
     let before = stored();
-    fs::write(at.join(format!("{}.thumbnail.jxl", id.simple())), b"").unwrap();
-    if run(&ws).made == 1 {
-        let after = stored();
-        assert_eq!(after[..before.len()], before);
-        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
-    }
+    fs::write(at.join(format!("{}.thumbnail.jpg", id.simple())), b"").unwrap();
+    assert_eq!(run(&ws).made, 1);
+    let after = stored();
+    assert_eq!(after[..before.len()], before);
+    assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
 }
 
 /// A tier with a format of a newer build is continued and not made anew, though a picture of it is
@@ -579,14 +578,14 @@ fn a_tier_with_an_unknown_format_is_not_made_anew() {
 }
 
 /// A tier with a format this build knows and has no encoder for is not made anew either: a sound
-/// picture would be dropped for a torn one. WebP stands for a JXL in a build without its encoder.
+/// picture would be dropped for a torn one. WebP stands for a format that a later version makes.
 #[test]
 fn a_tier_with_a_format_that_cannot_be_encoded_is_not_made_anew() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     let webp = with_a_sound_webp(&ws, id);
-    tear_thumbnail(&ws, id, "avif");
+    tear_thumbnail(&ws, id, "jpg");
 
     let lacks = ws.lacks(&ws.assets[&id], &DerivativeRecord::of(&stored(&ws, id)));
     assert_eq!(lacks.anew, []);
@@ -596,48 +595,6 @@ fn a_tier_with_a_format_that_cannot_be_encoded_is_not_made_anew() {
     assert!(stored(&ws, id).contains(&webp));
 }
 
-/// An encoder that refuses a format it made before costs no sound picture: the tier keeps its
-/// manifests and its files, and the photo is reported.
-#[test]
-fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut ws, album) = workspace(&dir.path().join("library"));
-    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
-    for is_sound in [true, false] {
-        let name = format!("{is_sound}.jpg");
-        let photo = jpeg(3200, 41 + u32::from(is_sound), None);
-        let id = import(&mut ws, album, dir.path(), &name, &photo);
-        with_a_sound_webp(&ws, id);
-        tear_thumbnail(&ws, id, "avif");
-        if !is_sound {
-            tear_thumbnail(&ws, id, "webp");
-        }
-        let (before, files_before) = (stored(&ws, id), files(&ws, id));
-
-        let tier = DerivativeTier::Thumbnail;
-        let lacks = Lacks {
-            withheld: false,
-            wanted: vec![(tier, avif), (tier, webp)],
-            anew: vec![tier.role()],
-        };
-        let job = ws.job(&ws.assets[&id], lacks);
-        let mut report = MissingDerivatives::default();
-        ws.settle(&job, job.work(&()), &mut report).unwrap();
-
-        assert_eq!(report.failed.len(), 1, "it is said either way");
-        assert_eq!(report.made, usize::from(!is_sound));
-        if is_sound {
-            assert_eq!(stored(&ws, id), before);
-            assert_eq!(files(&ws, id), files_before);
-        } else {
-            // Nothing sound was at stake, so what can be made is.
-            let made = (tier.role(), avif.mime().to_owned());
-            assert_eq!(held(&ws, id), [made]);
-            assert!(is_linked(&ws, album, id, &stored(&ws, id)));
-        }
-    }
-}
-
 /// The manifests of an upload reach the server before the original, and a receipt is stored after the
 /// whole batch. A thumbnail lost in between is not made anew, by the next upload or a run, because a
 /// receiver refuses two chains of one tier.
@@ -645,33 +602,27 @@ fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
 fn an_upload_cut_before_its_receipt_begins_no_second_chain() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
-    for ext in ["avif", "jxl"] {
-        if ext == "jxl" && !DerivativeFormat::Jxl.is_encodable() {
-            continue;
-        }
-        let photo = jpeg(3200, 40 + u32::try_from(ext.len()).unwrap(), None);
-        let id = import(&mut ws, album, dir.path(), &format!("{ext}.jpg"), &photo);
-        // The server took the manifests of this one, and then the upload was cut.
-        let cut = ws.upload_bundle(&id).unwrap();
-        assert_eq!(cut.derivative_manifests.len(), both_tiers().len());
-        assert!(!ws.create_is_receipted(&id));
-        let before = stored(&ws, id);
-        tear_thumbnail(&ws, id, ext);
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    // The server took the manifests of this one, and then the upload was cut.
+    let cut = ws.upload_bundle(&id).unwrap();
+    assert_eq!(cut.derivative_manifests.len(), both_tiers().len());
+    assert!(!ws.create_is_receipted(&id));
+    let before = stored(&ws, id);
+    tear_thumbnail(&ws, id, "jpg");
 
-        let again = ws.upload_bundle(&id).unwrap();
-        let is_the_same = |m: &Vec<u8>| cut.derivative_manifests.contains(m);
-        assert!(again.derivative_manifests.iter().all(is_the_same), "{ext}");
-        assert_eq!(stored(&ws, id), before, "{ext}");
+    let again = ws.upload_bundle(&id).unwrap();
+    let is_the_same = |m: &Vec<u8>| cut.derivative_manifests.contains(m);
+    assert!(again.derivative_manifests.iter().all(is_the_same));
+    assert_eq!(stored(&ws, id), before);
 
-        run(&ws);
-        let after = stored(&ws, id);
-        assert_eq!(after[..before.len()], before, "{ext}: the chain goes on");
-        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
+    run(&ws);
+    let after = stored(&ws, id);
+    assert_eq!(after[..before.len()], before, "the chain goes on");
+    assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
 
-        // The record of derivatives is lost too: the upload begins no chain either.
-        fs::remove_file(record_of(&ws, &id)).unwrap();
-        assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
-    }
+    // The record of derivatives is lost too: the upload begins no chain either.
+    fs::remove_file(record_of(&ws, &id)).unwrap();
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
 }
 
 /// A photo that may be sent and lost its record of derivatives gets no new chain, which could be a
@@ -781,7 +732,7 @@ fn a_photo_known_to_be_sent_begins_no_second_chain() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    tear_thumbnail(&ws, id, "avif");
+    tear_thumbnail(&ws, id, "jpg");
     let anew = |ws: &Workspace| {
         ws.lacks(
             &ws.assets[&id],
@@ -959,10 +910,7 @@ fn a_guests_avif_reaches_no_platform_decoder() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    let avif = files(&ws, id)
-        .into_iter()
-        .find_map(|(name, bytes)| name.contains(".thumbnail.avif").then_some(bytes))
-        .expect("every build makes AVIF");
+    let avif = avif(64);
     let work = |bytes: &[u8], ext: &str, from_guest| {
         let original = dir.path().join(format!("original.{ext}"));
         fs::write(&original, bytes).unwrap();
