@@ -40,7 +40,8 @@ fn a_file_read_ahead_is_given_up_when_the_run_is_over() {
     fs::write(&src, vec![5; len]).unwrap();
     let ws = fast_workspace(&dir.path().join("library"));
     let config = ImportConfig::default();
-    let reader = Reader::new(&ws, &config);
+    let rejoined = Rejoined::default();
+    let reader = Reader::new(&ws, &config, None, &rejoined);
     let read = |left| {
         let run = EndsAfter {
             left: Cell::new(left),

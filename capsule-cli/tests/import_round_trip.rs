@@ -1845,6 +1845,220 @@ fn until_a_file_is_imported(log: &Path) {
     }
 }
 
+/// The arguments of an import that relocates `photos`.
+#[cfg(unix)]
+fn relocating<'a>(fx: &'a Fixture, photos: &'a Path) -> Vec<&'a str> {
+    let mut args = vec!["import", path(photos), "--library", path(&fx.library)];
+    args.extend(["--passphrase-stdin", "--json", "--relocate"]);
+    args
+}
+
+/// `capsule library check --content` finds nothing wrong and hashes `originals` originals.
+#[cfg(unix)]
+fn assert_content_is_clean(fx: &Fixture, originals: u64) {
+    let args = [
+        "library",
+        "check",
+        "--content",
+        "--json",
+        "--passphrase-stdin",
+    ];
+    let args = [&args[..], &["--library", path(&fx.library)]].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    assert_eq!(count(&report, "originals_hashed"), originals, "{report}");
+}
+
+/// The originals become the library's own files by a rename, and what cannot be renamed stays and is
+/// told of with its reason, by the dry run before and by the import alike.
+#[cfg(unix)]
+#[test]
+fn a_relocating_import_moves_what_it_can_and_names_the_rest() {
+    use std::os::unix::fs::MetadataExt as _;
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let files: [(&str, &[u8]); 9] = [
+        ("trip/a.jpg", &fx.image),
+        ("trip/._a.jpg", b"written by a Mac"),
+        ("edit/.dra/project.db", b"a project"),
+        ("trip/pair.arw", b"a raw"),
+        ("trip/pair.jpg", b"its jpeg"),
+        ("trip/pair.arw.xmp", b"<x/>"),
+        ("copy.jpg", &fx.image),
+        ("linked.jpg", b"two names"),
+        ("old.dat", b"of no known kind"),
+    ];
+    write_files(&photos, &files);
+    std::fs::hard_link(photos.join("linked.jpg"), fx.home.join("other.jpg")).expect("link");
+    std::os::unix::fs::symlink(fx.home.join("other.jpg"), photos.join("soft.jpg")).expect("link");
+    let inode = |path: &Path| std::fs::metadata(path).expect("a file").ino();
+    let moved = inode(&photos.join("trip/pair.arw"));
+
+    let run = |more: &[&str]| {
+        let out = spawn(&fx.home, &[&relocating(&fx, &photos), more].concat(), true);
+        assert_eq!(out.status.code(), Some(8), "files stay, so it is partial");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
+    };
+    let before = files_of(&photos);
+    let dry = spawn(
+        &fx.home,
+        &[&relocating(&fx, &photos)[..], &["--dry-run"]].concat(),
+        true,
+    );
+    let dry: serde_json::Value = serde_json::from_slice(&dry.stdout).expect("one JSON document");
+    assert_eq!(files_of(&photos), before, "a dry run moves nothing");
+    let done = run(&[]);
+    assert_eq!(count(&done, "imported"), 5, "{done}");
+    assert_eq!(count(&done, "relocated"), 5);
+    assert_eq!(count(&dry, "would_import"), 5, "{dry}");
+    for name in [
+        "duplicates",
+        "errors",
+        "left_in_place",
+        "planned",
+        "planned_bytes",
+    ] {
+        assert_eq!(count(&dry, name), count(&done, name), "{name}");
+    }
+    assert_eq!(count(&done, "left_in_place"), 4);
+    for report in [&dry, &done] {
+        let left = |name: &str| {
+            let at = photos.join(name).display().to_string();
+            let outcomes = report["outcomes"].as_array().expect("outcomes");
+            let line = outcomes.iter().find(|line| line["path"] == at.as_str());
+            line.expect("its line")["left_because"].clone()
+        };
+        assert_eq!(left("linked.jpg"), "hard_linked");
+        assert_eq!(left("soft.jpg"), "symbolic_link");
+        assert_eq!(left("trip/._a.jpg"), "never_imported");
+        assert_eq!(left("edit/.dra/project.db"), "never_imported");
+    }
+    assert_eq!(
+        files_of(&photos).len(),
+        5,
+        "the copy, the linked file, the link, and what is never imported"
+    );
+
+    let kept = files_of(&fx.library.join("media"));
+    assert!(kept.iter().any(|at| inode(at) == moved), "the same file");
+    assert_content_is_clean(&fx, 5);
+
+    let args = [
+        "imports",
+        "list",
+        "--json",
+        "--passphrase-stdin",
+        "--library",
+    ];
+    let runs = fx.run(&[&args[..], &[path(&fx.library)]].concat(), true);
+    let runs: serde_json::Value = serde_json::from_str(&runs).expect("one JSON document");
+    assert_eq!(runs["runs"][0]["mode"], "relocate");
+    assert_eq!(runs["runs"][0]["counts"]["imported"], 5);
+    assert_eq!(runs["runs"][0]["counts"]["left_in_place"], 4);
+}
+
+/// Killed while it moves files, an import leaves each of them whole at one of its two places, and
+/// the same command ends it.
+#[cfg(unix)]
+#[test]
+fn a_relocating_import_that_is_killed_is_finished_by_the_next() {
+    const FILES: u64 = 150;
+    let fx = fixture();
+    let photos = numbered_photos(&fx, FILES);
+    let args = relocating(&fx, &photos);
+    let log = fx.home.join("stages.jsonl");
+    let mut child = start(
+        &fx.home,
+        &[&args[..], &["--stage-log", path(&log)]].concat(),
+        true,
+    );
+    until_a_file_is_imported(&log);
+    child.kill().expect("kill the import");
+    child.wait().expect("the import ends");
+
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    for folder in [&photos, &fx.library.join("media")] {
+        let files = files_of(folder).into_iter();
+        found.extend(files.map(|at| std::fs::read(at).expect("a file")));
+    }
+    for at in 0..FILES {
+        let bytes = format!("photo {at}").into_bytes();
+        assert!(found.contains(&bytes), "photo {at} is lost");
+    }
+
+    let done: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    let imported = count(&done, "imported");
+    assert!(
+        imported > 0 && imported < FILES,
+        "cut before {imported} files"
+    );
+    assert_eq!(files_of(&photos).len(), 0);
+    assert_content_is_clean(&fx, FILES);
+}
+
+/// An original that a cut import left in the library, and that cannot go back because its folder is
+/// gone, is in the report of the next import, which is partial until it is back.
+#[cfg(unix)]
+#[test]
+fn an_import_names_an_original_that_an_earlier_one_stranded() {
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    write_files(&photos, &[("trip/a.jpg", &fx.image)]);
+    let args = relocating(&fx, &photos);
+    fx.run(&args, true);
+    // As a kill right before the chain leaves the library.
+    let ends_in = |folder: &str, ending: &str| {
+        let mut files = files_of(&fx.library.join(folder)).into_iter();
+        files.find(|at| at.display().to_string().ends_with(ending))
+    };
+    std::fs::remove_file(ends_in("media", ".provenance.cbor").expect("a chain")).expect("remove");
+    let record = ends_in(".library/imports", ".jsonl").expect("a record");
+    let lines = std::fs::read_to_string(&record).expect("a record");
+    let cut: String = lines
+        .split_inclusive('\n')
+        .filter(|line| line.contains("\"run\"") || line.contains("\"importing\""))
+        .collect();
+    std::fs::write(&record, cut).expect("write");
+    let kept = ends_in("media", ".jpg").expect("the original");
+    std::fs::remove_dir(photos.join("trip")).expect("remove");
+
+    let out = spawn(&fx.home, &args, true);
+    assert_eq!(out.status.code(), Some(8), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(count(&report, "errors"), 0);
+    let [stranded] = &report["stranded"].as_array().expect("a list")[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(stranded["path"], path(&photos.join("trip/a.jpg")));
+    assert_eq!(stranded["library"], path(&kept));
+    let error = stranded["error"].as_str().expect("why");
+    assert!(error.contains("Create the folder"), "{error}");
+    assert_eq!(std::fs::read(&kept).expect("whole"), fx.image);
+
+    std::fs::create_dir(photos.join("trip")).expect("create");
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");
+    assert_eq!(count(&report, "imported"), 1, "{report}");
+    assert_eq!(report["stranded"], serde_json::json!([]));
+    assert_content_is_clean(&fx, 1);
+}
+
+/// What cannot be relocated at all is refused before the passphrase is asked for.
+#[cfg(unix)]
+#[test]
+fn a_source_that_holds_the_library_is_not_relocated() {
+    let fx = fixture();
+    let holds = fx.library.parent().expect("a folder");
+    for more in [&[][..], &["--dry-run"]] {
+        let args = [&relocating(&fx, holds)[..], more].concat();
+        let out = spawn(&fx.home, &args, false);
+        assert_eq!(out.status.code(), Some(2));
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("are apart"), "{error}");
+    }
+}
+
 /// A folder with `count` files, each with bytes of its own.
 #[cfg(unix)]
 fn numbered_photos(fx: &Fixture, count: u64) -> PathBuf {

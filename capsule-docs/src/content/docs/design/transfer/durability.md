@@ -73,7 +73,7 @@ V9. A custody check the server could not answer is asked again with backoff, as 
 
 :::rules[Where the gate applies]{complete}
 
-W1. Deleting a Move-mode import source. The local commit never deletes it: source and library copy must both read back as the signed original, then the gate must pass. With no server to ask, every source is kept.
+W1. Deleting a Move-mode import source. The local commit never deletes it: source and library copy must both read back as the signed original, then the gate must pass. With no server to ask, every source is kept. An import that relocates does not pass the gate, because it deletes nothing (:rule[design/import/pipeline#M1]). The original it renamed is a local original like any other, and the gate applies to it from then on.
 
 W2. Each release of a streaming import's window, and of what an earlier window had to keep ([](/design/import/pipeline/#import-upload-streaming-mode)). The command line streams; no app does.
 

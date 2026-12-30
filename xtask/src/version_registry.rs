@@ -496,8 +496,13 @@ const STORAGE: &[Row] = &[
     },
     Row {
         scheme: "Import record",
-        declared: "{FORMAT}, on the first line of each run's file",
-        constants: &[("FORMAT", "capsule-library/src/import/record.rs")],
+        declared: "{FORMAT}, on the first line of each run's file, and {RELOCATING_FORMAT} for a run \
+                   that relocates; the latest a build reads is {NEWEST_FORMAT}",
+        constants: &[
+            ("FORMAT", "capsule-library/src/import/record.rs"),
+            ("RELOCATING_FORMAT", "capsule-library/src/import/record.rs"),
+            ("NEWEST_FORMAT", "capsule-library/src/import/record.rs"),
+        ],
         bump: "Line format change",
         class: "R",
     },

@@ -29,6 +29,7 @@ status: 0
   "files": 2,
   "flag": "neutral",
   "folder_albums": null,
+  "left_in_place": 0,
   "links_not_followed": 0,
   "outcomes": [
     {
@@ -37,6 +38,7 @@ status: 0
       "capture_source": null,
       "derivatives_deferred": null,
       "error": null,
+      "left_because": null,
       "path": "[SCRATCH]/source/clip.MOV",
       "status": "excluded"
     },
@@ -46,6 +48,7 @@ status: 0
       "capture_source": null,
       "derivatives_deferred": null,
       "error": null,
+      "left_because": null,
       "path": "[SCRATCH]/source/photo-0.jpg",
       "status": "duplicate"
     },
@@ -55,6 +58,7 @@ status: 0
       "capture_source": "filesystem",
       "derivatives_deferred": false,
       "error": null,
+      "left_because": null,
       "path": "[SCRATCH]/source/scan.pdf",
       "status": "would_import"
     }

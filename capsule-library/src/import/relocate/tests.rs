@@ -1,0 +1,1352 @@
+//! An original that is relocated may be the only one there is, so what these tests ask after every
+//! cut is one thing first: is each file whole, at its source path or in the library. Only a Unix
+//! system relocates.
+
+#![cfg(unix)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, SystemTime};
+
+use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::domain::ImportMode;
+use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+use tempfile::TempDir;
+
+use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
+use super::*;
+use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
+use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
+use crate::import::steady::faults;
+use crate::import::{
+    CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome, RunState,
+    execute, plan, scan_paths,
+};
+use crate::library::space::room;
+use crate::lifecycle::Workspace;
+
+const FAST: Argon2Params = Argon2Params {
+    mem_kib: 64,
+    t_cost: 1,
+    p_cost: 1,
+};
+
+fn library(dir: &Path) -> Workspace {
+    let mut ws = Workspace::create_with_params(dir, b"passphrase", FAST).unwrap();
+    let default = ws.default_album_id();
+    ws.create_album_with_id(default, "Imports").unwrap();
+    ws
+}
+
+fn reopen(dir: &Path) -> Workspace {
+    Workspace::open(dir, b"passphrase", FAST).unwrap()
+}
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+fn import(
+    ws: &mut Workspace,
+    source: &Path,
+    mode: ImportMode,
+) -> Result<ImportExecutionSummary, Failure> {
+    let config = ImportConfig {
+        import_mode: mode,
+        ..ImportConfig::default()
+    };
+    let scan = scan_paths(&[source.to_path_buf()])?;
+    let plan = plan(&scan, ws.db(), &config)?;
+    execute(&plan, ws, &config, |_| {}, &CancellationToken::new())
+}
+
+fn relocate(ws: &mut Workspace, source: &Path) -> ImportExecutionSummary {
+    import(ws, source, ImportMode::Relocate).unwrap()
+}
+
+/// A source and a library on one file system.
+struct Fixture {
+    dir: TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("source")).unwrap();
+        Self { dir }
+    }
+
+    fn with(files: &[(&str, Vec<u8>)]) -> Self {
+        let fixture = Self::new();
+        for (at, (name, bytes)) in files.iter().enumerate() {
+            fixture.write(name, bytes, at as u64);
+        }
+        fixture
+    }
+
+    /// Write a file that was last changed `age` hours after a day in 2020, so that the order of the
+    /// plan is the same in every run.
+    fn write(&self, name: &str, bytes: &[u8], age: u64) -> PathBuf {
+        let path = self.source().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 + age * 3600);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        path
+    }
+
+    fn source(&self) -> PathBuf {
+        self.dir.path().join("source")
+    }
+
+    fn library(&self) -> PathBuf {
+        self.dir.path().join("library")
+    }
+}
+
+/// A pair with the edits of both, a Live Photo, and a photo alone.
+fn photos() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("trip/pair.arw", b"the raw file".to_vec()),
+        ("trip/pair.jpg", b"the jpeg beside it".to_vec()),
+        ("trip/pair.arw.xmp", b"<xmp>raw</xmp>".to_vec()),
+        ("trip/pair.jpg.dop", b"the edit of the jpeg".to_vec()),
+        ("live/IMG_1.heic", iphone_heic("ONE")),
+        ("live/IMG_1.mov", iphone_mov("ONE")),
+        ("alone.png", b"a photo alone".to_vec()),
+    ]
+}
+
+/// Every plain file below `dir`.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .map(Result::unwrap)
+        .filter(|entry| entry.file_type().is_file())
+        .map(walkdir::DirEntry::into_path)
+        .collect()
+}
+
+/// Assert that each of `files` is whole, at its source path or under `media/`, and return those that
+/// are in the library.
+fn assert_all_whole(fixture: &Fixture, files: &[(&str, Vec<u8>)], when: &str) -> BTreeSet<String> {
+    let held: Vec<Vec<u8>> = files_below(&fixture.library().join("media"))
+        .into_iter()
+        .map(|path| fs::read(path).unwrap())
+        .collect();
+    let mut moved = BTreeSet::new();
+    for (name, bytes) in files {
+        let at_source = fs::read(fixture.source().join(name)).ok();
+        let in_library = held.contains(bytes);
+        if let Some(found) = &at_source {
+            assert_eq!(found, bytes, "{when}: {name} is not what it was");
+        }
+        assert!(at_source.is_some() || in_library, "{when}: {name} is LOST");
+        if in_library {
+            moved.insert((*name).to_owned());
+        }
+    }
+    moved
+}
+
+/// What a library says of each file: the names it is stacked with and its role, and the name of the
+/// photo it is attached to.
+type Said = BTreeMap<String, (Vec<String>, Option<String>, Option<String>)>;
+
+fn said(ws: &Workspace) -> Said {
+    let name = |id: &Uuid| {
+        ws.asset(id)
+            .unwrap()
+            .sidecar
+            .original_filename
+            .clone()
+            .unwrap()
+    };
+    let mut stacks: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+    for id in ws.asset_ids() {
+        let sidecar = &ws.asset(&id).unwrap().sidecar;
+        if let Some(Some(stack)) = sidecar.stack_membership.get() {
+            stacks.entry(stack.stack_id).or_default().push(name(&id));
+        }
+    }
+    for names in stacks.values_mut() {
+        names.sort();
+    }
+    let of = |id: Uuid| {
+        let sidecar = &ws.asset(&id).unwrap().sidecar;
+        let stack = sidecar.stack_membership.get().and_then(Option::as_ref);
+        (
+            name(&id),
+            (
+                stack.map_or_else(Vec::new, |stack| stacks[&stack.stack_id].clone()),
+                stack.map(|stack| format!("{:?}", stack.role)),
+                sidecar.photo().map(|photo| name(&photo)),
+            ),
+        )
+    };
+    ws.asset_ids().into_iter().map(of).collect()
+}
+
+/// The stack rows of the index: how many photos show, and how many files are in each stack.
+fn shown(ws: &Workspace) -> (usize, Vec<usize>) {
+    let timeline = ws.db().query_timeline(0, 100).unwrap().len();
+    let ids: BTreeSet<Uuid> = ws
+        .asset_ids()
+        .iter()
+        .filter_map(|id| {
+            let stack = ws.asset(id)?.sidecar.stack_membership.get()?.as_ref()?;
+            Some(stack.stack_id)
+        })
+        .collect();
+    let mut sizes: Vec<usize> = ids
+        .iter()
+        .map(|id| ws.db().list_stack_members(&id.to_string()).unwrap().len())
+        .collect();
+    sizes.sort_unstable();
+    (timeline, sizes)
+}
+
+fn uncut(files: &[(&str, Vec<u8>)], mode: ImportMode) -> (Said, (usize, Vec<usize>)) {
+    let fixture = Fixture::with(files);
+    let mut ws = library(&fixture.library());
+    let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+    assert_eq!(summary.imported_count(), files.len(), "{summary:?}");
+    (said(&ws), shown(&ws))
+}
+
+/// Open the library after a cut, run the import again, and assert that it ends as one that was never
+/// cut.
+fn assert_goes_on(
+    fixture: &Fixture,
+    files: &[(&str, Vec<u8>)],
+    expected: &(Said, (usize, Vec<usize>)),
+    when: &str,
+) {
+    let mut ws = reopen(&fixture.library());
+    let moved = assert_all_whole(fixture, files, when);
+    assert!(ws.stranded_originals().is_empty(), "{when}");
+    assert!(ws.unanchored_sidecars().is_empty(), "{when}");
+    assert_eq!(moved.len(), ws.asset_ids().len(), "{when}: {moved:?}");
+    for name in &moved {
+        assert!(
+            !fixture.source().join(name).exists(),
+            "{when}: {name} twice"
+        );
+    }
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.error_count(), 0, "{when}: {summary:?}");
+    assert_eq!(
+        summary.outcomes.len(),
+        files.len() - moved.len(),
+        "{when}: only what is left is told of"
+    );
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
+    let ws = {
+        drop(ws);
+        reopen(&fixture.library())
+    };
+    assert_eq!(&(said(&ws), shown(&ws)), expected, "{when}");
+    assert_clean(&ws, files);
+}
+
+/// `library check --content`, and the count, the size and the hashes of the originals.
+fn assert_clean(ws: &Workspace, files: &[(&str, Vec<u8>)]) {
+    let report = ws.check(true);
+    assert_eq!(report.findings.len(), 0, "{report:?}");
+    assert_eq!(report.originals_hashed, files.len());
+    let mut held: Vec<_> = ws.originals().collect();
+    let mut were: Vec<_> = files
+        .iter()
+        .map(|(_, bytes)| (hash_bytes(bytes), bytes.len() as u64))
+        .collect();
+    held.sort_by_key(|(hash, _)| hash.to_hex());
+    were.sort_by_key(|(hash, _)| hash.to_hex());
+    assert_eq!(held, were);
+}
+
+#[test]
+fn every_original_is_renamed_in_and_makes_the_library_a_copy_would() {
+    let files = photos();
+    let fixture = Fixture::with(&files);
+    let inodes = |dir: &Path| -> BTreeSet<u64> {
+        use std::os::unix::fs::MetadataExt as _;
+        let files = files_below(dir).into_iter();
+        files
+            .map(|path| fs::metadata(path).unwrap().ino())
+            .collect()
+    };
+    let before = inodes(&fixture.source());
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+
+    assert_eq!(summary.imported_count(), files.len(), "{summary:?}");
+    assert!(files_below(&fixture.source()).is_empty());
+    assert!(
+        fixture.source().join("trip").is_dir(),
+        "an empty folder stays"
+    );
+    assert!(inodes(&fixture.library().join("media")).is_superset(&before));
+    assert_eq!((said(&ws), shown(&ws)), uncut(&files, ImportMode::Copy));
+    assert_clean(&ws, &files);
+    assert_eq!(
+        fs::read_dir(fixture.library().join(".library/staging"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    let records = ImportRecords::of(ws.root());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(
+        (run.mode, run.state),
+        (ImportMode::Relocate, RunState::Completed)
+    );
+    let first = fs::read_to_string(
+        fixture
+            .library()
+            .join(".library/imports")
+            .join(format!("{}.jsonl", run.run_id)),
+    )
+    .unwrap();
+    // A build that knows only format 1 leaves the record alone.
+    assert!(
+        first.starts_with("{\"event\":\"run\",\"format\":2,"),
+        "{first}"
+    );
+}
+
+/// A file is read twice from its first byte to its last, once for its hash and once to be sealed,
+/// and never copied.
+#[test]
+fn a_file_is_read_and_not_copied() {
+    let bytes = vec![7; 300_000];
+    let fixture = Fixture::with(&[("a.bin", bytes.clone())]);
+    let mut ws = library(&fixture.library());
+    // Less than the file and its copy would need.
+    room::say(&fixture.library(), RELOCATION_FLOOR + RELOCATION_PER_FILE);
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    // The seal reads the file that is held open, and is not counted. On top of the read for the hash
+    // comes the start of the file, for what kind of file it is.
+    let read = faults::bytes_read(&fixture.source().join("a.bin"));
+    assert!(read < bytes.len() as u64 + (64 << 10), "{read}");
+    assert!(read >= bytes.len() as u64, "{read}");
+}
+
+// ── Kills ───────────────────────────────────────────────────────────────────
+
+const CHILD: &str = "CAPSULE_TEST_RELOCATE_CHILD";
+
+/// The half of the kill tests that is killed: run only by them, in a process of its own.
+#[test]
+fn a_child_that_is_killed_at_a_step() {
+    let Ok(told) = std::env::var(CHILD) else {
+        return;
+    };
+    let told: Vec<&str> = told.split('\n').collect();
+    let [source, dir, step, phase, rename] = told[..] else {
+        panic!("{told:?}");
+    };
+    let (source, dir) = (Path::new(source), Path::new(dir));
+    let step = step.parse().unwrap();
+    let run = || match phase {
+        "import" => {
+            let mut ws = reopen(dir);
+            cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
+        }
+        "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
+        other => panic!("{other}"),
+    };
+    let reached = if rename == "without" {
+        without_rename_to_free(run)
+    } else {
+        run()
+    };
+    println!("REACHED {}", reached.len());
+}
+
+/// Run `phase` in a process that kills itself with `SIGKILL` at its step number `step`. Returns the
+/// step it was killed at, or `None` when it has fewer.
+fn killed(fixture: &Fixture, step: usize, phase: &str, rename: &str) -> Option<String> {
+    let told = [
+        &*fixture.source().to_string_lossy(),
+        &*fixture.library().to_string_lossy(),
+        &step.to_string(),
+        phase,
+        rename,
+    ]
+    .join("\n");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "import::relocate::tests::a_child_that_is_killed_at_a_step",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, told)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let at = stdout.lines().find_map(|line| {
+        let (_, at) = line.split_once("CUT-AT ")?;
+        Some(at.to_owned())
+    });
+    if at.is_some() {
+        assert!(was_killed(output.status), "{:?}", output.status);
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+    }
+    at
+}
+
+fn was_killed(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt as _;
+    status.signal() == Some(9)
+}
+
+/// Run `each` with every number from 0 on several threads, until one returns `false`. Returns how
+/// many returned `true`.
+fn for_every_step(each: impl Fn(usize) -> bool + Sync) -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (next, end) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                loop {
+                    let step = next.fetch_add(1, Ordering::SeqCst);
+                    if step >= end.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if !each(step) {
+                        end.fetch_min(step, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+    });
+    end.into_inner()
+}
+
+/// The one that matters: the process is killed at every step of a relocating run, and then no file is
+/// lost, the next open leaves each at one of its two places, and the next run ends with the library
+/// that an uncut one makes.
+#[test]
+fn a_kill_at_any_step_loses_no_file_and_the_next_run_goes_on() {
+    let files = photos();
+    let expected = uncut(&files, ImportMode::Relocate);
+    let steps = for_every_step(|step| {
+        let fixture = Fixture::with(&files);
+        drop(library(&fixture.library()));
+        let Some(at) = killed(&fixture, step, "import", "with") else {
+            return false;
+        };
+        let when = format!("killed at step {step}, {at}");
+        assert_all_whole(&fixture, &files, &when);
+        assert_goes_on(&fixture, &files, &expected, &when);
+        true
+    });
+    // A line, a flush, three files staged, two renamed, the original, the chain, and the flushes
+    // between them, of each of the files.
+    assert!(steps > 12 * files.len(), "only {steps} steps");
+}
+
+/// Where in an uncut run over `files` the first `step` is.
+fn step_of(files: &[(&str, Vec<u8>)], step: Step) -> usize {
+    let fixture = Fixture::with(files);
+    let mut ws = library(&fixture.library());
+    let import = || relocate(&mut ws, &fixture.source());
+    let (_, reached) = cut_at(usize::MAX, Cut::Fail, import);
+    reached.iter().position(|at| *at == step).unwrap()
+}
+
+/// A library with an original of `files` in it and no chain, as a kill right before the chain leaves
+/// it.
+fn cut_before_the_chain(files: &[(&str, Vec<u8>)]) -> Fixture {
+    let fixture = Fixture::with(files);
+    drop(library(&fixture.library()));
+    let step = step_of(files, Step::Chain);
+    assert_eq!(
+        killed(&fixture, step, "import", "with").as_deref(),
+        Some("Chain")
+    );
+    fixture
+}
+
+/// The open that puts a file back is killed at every step of that, with a rename that refuses to
+/// replace and, where the file system has none, with a link in its place.
+#[test]
+fn a_kill_while_a_file_is_put_back_loses_nothing() {
+    let files = vec![
+        ("pair.jpg", b"the jpeg".to_vec()),
+        ("pair.arw", b"the raw".to_vec()),
+    ];
+    let expected = uncut(&files, ImportMode::Relocate);
+    for rename in ["with", "without"] {
+        let mut reached = BTreeSet::new();
+        for step in 0.. {
+            let fixture = cut_before_the_chain(&files);
+            assert_eq!(assert_all_whole(&fixture, &files, "before").len(), 1);
+            let Some(at) = killed(&fixture, step, "open", rename) else {
+                break;
+            };
+            let when = format!("put back {rename}, killed at step {step}, {at}");
+            assert_all_whole(&fixture, &files, &when);
+            assert_goes_on(&fixture, &files, &expected, &when);
+            reached.insert(at);
+        }
+        let mut all = vec!["PutBack", "FlushBack", "RemoveRecords"];
+        if rename == "without" {
+            all.push("Linked");
+        }
+        for step in all {
+            assert!(reached.contains(step), "{rename}: {step} in {reached:?}");
+        }
+    }
+}
+
+// ── Failures ────────────────────────────────────────────────────────────────
+
+/// Every write, flush and rename fails once, and once for good from there on. Whatever the run
+/// says, no file is lost, and once the disk works again the next run ends as an uncut one.
+#[test]
+fn a_failure_at_any_step_loses_no_file() {
+    let files = photos()[..3].to_vec();
+    let expected = uncut(&files, ImportMode::Relocate);
+    for cut in [Cut::Fail, Cut::FailFromHere] {
+        for without in [false, true] {
+            let steps = for_every_step(|step| {
+                let fixture = Fixture::with(&files);
+                let mut ws = library(&fixture.library());
+                let mut run = || {
+                    cut_at(step, cut, || {
+                        import(&mut ws, &fixture.source(), ImportMode::Relocate)
+                    })
+                };
+                let (ended, reached) = if without {
+                    without_rename_to_free(run)
+                } else {
+                    run()
+                };
+                let Some(at) = reached.get(step) else {
+                    return false;
+                };
+                let when = format!("{cut:?} at step {step}, {at:?}");
+                assert_all_whole(&fixture, &files, &when);
+                if let Ok(summary) = ended {
+                    assert_told_truly(&fixture, &files, &summary, &when);
+                }
+                drop(ws);
+                assert_goes_on(&fixture, &files, &expected, &when);
+                true
+            });
+            assert!(steps > 12 * files.len(), "only {steps} steps");
+        }
+    }
+}
+
+/// Every file has one outcome, and it says where the file is.
+fn assert_told_truly(
+    fixture: &Fixture,
+    files: &[(&str, Vec<u8>)],
+    summary: &ImportExecutionSummary,
+    when: &str,
+) {
+    assert_eq!(summary.outcomes.len(), files.len(), "{when}: {summary:?}");
+    for (path, outcome) in &summary.outcomes {
+        assert!(path.starts_with(fixture.source()));
+        match outcome {
+            ImportOutcome::Imported { .. } => assert!(!path.exists(), "{when}: {}", path.display()),
+            ImportOutcome::NotPutBack(stranded) => {
+                assert!(!path.exists(), "{when}: {}", path.display());
+                assert!(stranded.library.is_file(), "{when}: {stranded:?}");
+            }
+            _ => assert!(path.is_file(), "{when}: {} {outcome:?}", path.display()),
+        }
+    }
+}
+
+/// An open whose put-back fails at any step leaves the file whole and the next one ends it.
+#[test]
+fn a_failure_while_a_file_is_put_back_is_made_good_by_the_next_open() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    for step in 0.. {
+        let fixture = cut_before_the_chain(&files);
+        let (ws, reached) = cut_at(step, Cut::FailFromHere, || reopen(&fixture.library()));
+        assert_all_whole(&fixture, &files, "while the disk fails");
+        if reached.get(step).is_none() {
+            break;
+        }
+        if reached[step] == Step::PutBack {
+            let [stranded] = ws.stranded_originals() else {
+                panic!("{:?}", ws.stranded_originals());
+            };
+            assert_eq!(stranded.source, fixture.source().join("a.jpg"));
+            assert_eq!(fs::read(&stranded.library).unwrap(), b"the photo");
+        }
+        drop(ws);
+        assert_goes_on(&fixture, &files, &expected, &format!("{:?}", reached[step]));
+    }
+}
+
+/// The rename of the original is done and reported as failed: the file goes back, and nothing says
+/// that it is where it is not.
+#[test]
+fn a_rename_that_is_done_and_reported_as_failed_is_undone() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let summary = with_fault(Fault::RenameReports, 1, || {
+        relocate(&mut ws, &fixture.source())
+    });
+    let path = fixture.source().join("a.jpg");
+    let ImportOutcome::CorruptUnreadable(why) = outcome_of(&summary, &path) else {
+        panic!("{summary:?}");
+    };
+    assert!(why.contains("RenameReports"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), b"the photo");
+    assert!(files_below(&fixture.library().join("media")).is_empty());
+    drop(ws);
+    assert_goes_on(&fixture, &files, &expected, "after a rename that lied");
+}
+
+/// The rename fails, and so does the look at whether it was done. The file is where it was, so
+/// nobody is told that it is in the library and that its old place can be freed.
+#[test]
+fn a_file_that_did_not_move_is_never_said_to_be_in_the_library() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let step = step_of(&files, Step::Original);
+    let (summary, _) = with_fault(Fault::Look, usize::MAX, || {
+        cut_at(step, Cut::Fail, || relocate(&mut ws, &fixture.source()))
+    });
+    let path = fixture.source().join("a.jpg");
+    let ImportOutcome::CorruptUnreadable(why) = outcome_of(&summary, &path) else {
+        panic!("{summary:?}");
+    };
+    assert!(why.contains("injected at Original"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), b"the photo");
+    assert!(files_below(&fixture.library().join("media")).is_empty());
+    drop(ws);
+    assert_goes_on(&fixture, &files, &expected, "after a look that failed");
+}
+
+/// The rename is done, a later step fails, and the library cannot be looked at. What is said is that
+/// it is not known where the file is, and the next open puts it back.
+#[test]
+fn an_original_that_cannot_be_looked_at_is_put_back_by_a_later_open() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let step = step_of(&files, Step::FlushLibrary);
+    let (summary, _) = with_fault(Fault::Look, usize::MAX, || {
+        cut_at(step, Cut::Fail, || relocate(&mut ws, &fixture.source()))
+    });
+    drop(ws);
+    let ImportOutcome::CorruptUnreadable(why) =
+        outcome_of(&summary, &fixture.source().join("a.jpg"))
+    else {
+        panic!("{summary:?}");
+    };
+    assert!(why.contains("could not be looked at"), "{why}");
+    assert_eq!(assert_all_whole(&fixture, &files, "unseen").len(), 1);
+
+    let ws = with_fault(Fault::Look, usize::MAX, || reopen(&fixture.library()));
+    assert!(ws.stranded_originals().is_empty(), "it was not seen");
+    drop(ws);
+    assert_eq!(assert_all_whole(&fixture, &files, "still").len(), 1);
+    assert_goes_on(&fixture, &files, &expected, "once it can be looked at");
+}
+
+/// An open that cannot list the records puts nothing back, and closes no record either: that is what
+/// the next one knows the file by.
+#[test]
+fn records_that_could_not_be_listed_are_not_settled() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    let fixture = cut_before_the_chain(&files);
+    drop(with_fault(Fault::Listing, 1, || reopen(&fixture.library())));
+    assert_eq!(assert_all_whole(&fixture, &files, "unlisted").len(), 1);
+    assert_goes_on(&fixture, &files, &expected, "once they can be listed");
+}
+
+/// The index is another file than the chain, so after a power cut it can hold the row of a file whose
+/// chain is lost. The file went back, and by that row it would be called a duplicate.
+#[test]
+fn a_file_that_went_back_is_no_duplicate_of_itself() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let expected = uncut(&files, ImportMode::Relocate);
+    let fixture = Fixture::with(&files);
+    drop(library(&fixture.library()));
+    relocate(&mut reopen(&fixture.library()), &fixture.source());
+    let ending = |dir: &str, ending: &str| {
+        let mut files = files_below(&fixture.library().join(dir)).into_iter();
+        let found = files.find(|path| path.to_string_lossy().ends_with(ending));
+        found.unwrap()
+    };
+    fs::remove_file(ending("media", ".provenance.cbor")).unwrap();
+    // What the record holds until the file is settled.
+    let record = ending(".library/imports", ".jsonl");
+    let lines = fs::read_to_string(&record).unwrap();
+    let begun = lines.split_inclusive('\n').take(2).collect::<String>();
+    assert!(begun.contains("importing"), "{begun}");
+    fs::write(&record, begun).unwrap();
+    assert_goes_on(&fixture, &files, &expected, "after the chain was lost");
+}
+
+/// The way back was cut between the rename and its flush. The next open flushes it before it removes
+/// what says where the file was.
+#[test]
+fn a_file_that_is_back_is_flushed_before_its_records_go() {
+    let files = vec![("a.jpg", b"the photo".to_vec())];
+    let fixture = cut_before_the_chain(&files);
+    let (_, reached) = cut_at(usize::MAX, Cut::Fail, || {
+        reopen(&cut_before_the_chain(&files).library())
+    });
+    let flush = reached.iter().position(|at| *at == Step::FlushBack);
+    assert_eq!(
+        killed(&fixture, flush.unwrap(), "open", "with").as_deref(),
+        Some("FlushBack")
+    );
+    assert!(fixture.source().join("a.jpg").exists(), "it is back");
+    let (_, reached) = cut_at(usize::MAX, Cut::Fail, || reopen(&fixture.library()));
+    assert_eq!(reached[..2], [Step::FlushBack, Step::RemoveRecords]);
+}
+
+/// The chain is what puts a file in the library, so a file whose index rows could not be written is
+/// imported, and the next open writes them.
+#[test]
+fn a_file_with_a_chain_is_in_the_library_without_its_index_rows() {
+    let fixture = Fixture::with(&[("a.jpg", b"the photo".to_vec())]);
+    let mut ws = library(&fixture.library());
+    let step = step_of(&[("a.jpg", b"the photo".to_vec())], Step::Index);
+    let (summary, _) = cut_at(step, Cut::Fail, || relocate(&mut ws, &fixture.source()));
+    assert_eq!(summary.imported_count(), 1);
+    assert!(ws.db().query_timeline(0, 10).unwrap().is_empty());
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 1);
+}
+
+// ── What stays ──────────────────────────────────────────────────────────────
+
+fn outcome_of(summary: &ImportExecutionSummary, path: &Path) -> ImportOutcome {
+    let found = summary.outcomes.iter().find(|(at, _)| at == path);
+    found.unwrap_or_else(|| panic!("{summary:?}")).1.clone()
+}
+
+fn assert_left(summary: &ImportExecutionSummary, path: &Path, reason: LeftInPlace) {
+    match outcome_of(summary, path) {
+        ImportOutcome::LeftInPlace(why) => assert_eq!(why, reason, "{}", path.display()),
+        other => panic!("{}: {other:?}", path.display()),
+    }
+}
+
+#[test]
+fn links_hard_links_and_reserved_names_stay_and_the_rest_goes() {
+    let fixture = Fixture::with(&[
+        ("a.jpg", b"plain".to_vec()),
+        ("b.jpg", b"two names".to_vec()),
+        ("c.cbor", b"another program's".to_vec()),
+        ("pair.jpg", b"linked pair".to_vec()),
+        ("pair.arw", b"its raw file".to_vec()),
+    ]);
+    let source = fixture.source();
+    let outside = fixture.dir.path().join("elsewhere.jpg");
+    fs::write(&outside, b"behind the link").unwrap();
+    symlink(&outside, source.join("link.jpg")).unwrap();
+    fs::hard_link(source.join("b.jpg"), fixture.dir.path().join("other-name")).unwrap();
+    fs::hard_link(source.join("pair.jpg"), fixture.dir.path().join("third")).unwrap();
+
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &source);
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    assert_eq!(summary.left_in_place_count(), 5);
+    assert_eq!(summary.error_count(), 0);
+    assert_left(&summary, &source.join("link.jpg"), LeftInPlace::Link);
+    assert_left(&summary, &source.join("b.jpg"), LeftInPlace::HardLinked);
+    assert_left(&summary, &source.join("c.cbor"), LeftInPlace::ReservedName);
+    assert_left(&summary, &source.join("pair.jpg"), LeftInPlace::HardLinked);
+    assert_left(&summary, &source.join("pair.arw"), LeftInPlace::WithPrimary);
+    assert_eq!(files_below(&source).len(), 4, "and the link");
+    assert_eq!(fs::read(&outside).unwrap(), b"behind the link");
+
+    let records = ImportRecords::of(ws.root());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.counts()[&RecordedOutcome::LeftInPlace], 5);
+
+    // Once the reason is gone, the next run takes the pair as one.
+    fs::remove_file(fixture.dir.path().join("third")).unwrap();
+    assert_eq!(relocate(&mut ws, &source).imported_count(), 2);
+    assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
+}
+
+/// The library's name of an original is its id and its ending, so the ending can be too long.
+#[test]
+fn a_file_with_too_long_an_ending_stays() {
+    let longest = format!("a.{}", "x".repeat(222));
+    let too_long = format!("a.{}", "x".repeat(223));
+    let far_too_long = format!("a.{}", "x".repeat(240));
+    let bytes = |name: &str| name.len().to_string().into_bytes();
+    let files = [&longest, &too_long, &far_too_long].map(|name| (name.as_str(), bytes(name)));
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(
+        (summary.imported_count(), summary.error_count()),
+        (1, 0),
+        "{summary:?}"
+    );
+    for name in [&too_long, &far_too_long] {
+        let path = fixture.source().join(name);
+        assert_left(&summary, &path, LeftInPlace::NameTooLong);
+        assert_eq!(fs::read(&path).unwrap(), bytes(name));
+    }
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert!(ws.stranded_originals().is_empty());
+    assert_clean(&ws, &files[..1]);
+}
+
+/// Another library in the source keeps every one of its files, and is as good as before.
+#[test]
+fn another_library_in_the_source_is_left_whole() {
+    let fixture = Fixture::with(&[("a.jpg", b"plain".to_vec())]);
+    let outside = fixture.dir.path().join("b.jpg");
+    fs::write(&outside, b"in the other library").unwrap();
+    let other = fixture.source().join("old/rehearsal");
+    fs::create_dir(fixture.source().join("old")).unwrap();
+    let mut held = library(&other);
+    import(&mut held, &outside, ImportMode::Copy).unwrap();
+    drop(held);
+    let before = files_below(&other);
+
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    assert_eq!(summary.left_in_place_count(), before.len());
+    for path in &before {
+        assert_left(&summary, path, LeftInPlace::OtherLibrary);
+    }
+    // A folder of it that is named as the source is no less in it.
+    let summary = relocate(&mut ws, &other.join("media"));
+    assert_eq!(summary.imported_count(), 0, "{summary:?}");
+    assert_eq!(files_below(&other), before);
+    let report = reopen(&other).check(true);
+    assert_eq!((report.findings.len(), report.originals_hashed), (0, 1));
+}
+
+/// Whoever deletes the source after the run reads in its report of every file that is still there,
+/// those that no import takes included.
+#[test]
+fn every_file_that_stays_is_told_of() {
+    let fixture = Fixture::with(&[
+        ("a.jpg", b"plain".to_vec()),
+        ("._a.jpg", b"written by a Mac".to_vec()),
+        (".DS_Store", b"1".to_vec()),
+        ("trip/Thumbs.db", b"2".to_vec()),
+        ("trip/desktop.ini", b"3".to_vec()),
+        ("edit/.dra/project.db", b"a project".to_vec()),
+        ("edit/.dra/deep/still.jpg", b"a still".to_vec()),
+        ("code/.git/HEAD", b"ref".to_vec()),
+    ]);
+    let source = fixture.source();
+    let made = Command::new("mkfifo").arg(source.join("pipe")).status();
+    assert!(made.unwrap().success());
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &source);
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    let mut left = files_below(&source);
+    left.push(source.join("pipe"));
+    assert_eq!(left.len(), 8);
+    for path in &left {
+        assert_left(&summary, path, LeftInPlace::NeverImported);
+    }
+    assert_eq!(summary.left_in_place_count(), left.len());
+    let records = ImportRecords::of(ws.root());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.counts()[&RecordedOutcome::LeftInPlace], left.len());
+
+    // An import that copies leaves the source to its user, and says nothing of them.
+    let copied = import(&mut ws, &source, ImportMode::Copy).unwrap();
+    assert!(copied.outcomes.is_empty(), "{copied:?}");
+}
+
+/// A second file of a group that cannot go is joined to the first by a later run that takes it.
+#[test]
+fn a_file_that_stayed_joins_its_group_later() {
+    let fixture = Fixture::with(&[
+        ("pair.jpg", b"the jpeg".to_vec()),
+        ("pair.arw", b"the raw".to_vec()),
+        ("pair.arw.xmp", b"<edit/>".to_vec()),
+    ]);
+    let other = fixture.dir.path().join("other-name");
+    fs::hard_link(fixture.source().join("pair.arw"), &other).unwrap();
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_left(
+        &summary,
+        &fixture.source().join("pair.arw"),
+        LeftInPlace::HardLinked,
+    );
+    assert_eq!(summary.imported_count(), 2);
+    fs::remove_file(other).unwrap();
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!((summary.imported_count(), summary.outcomes.len()), (1, 1));
+    assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
+    assert_eq!(shown(&ws), (1, vec![2]));
+}
+
+#[test]
+fn a_read_only_file_goes_and_one_in_a_read_only_folder_stays() {
+    let fixture = Fixture::with(&[
+        ("a.jpg", b"write protected".to_vec()),
+        ("closed/b.jpg", b"in a closed folder".to_vec()),
+    ]);
+    let (a, closed) = (
+        fixture.source().join("a.jpg"),
+        fixture.source().join("closed"),
+    );
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root may write anywhere, so nothing is closed to it.
+    let is_closed = fs::write(closed.join("probe"), b"").is_err();
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_closed {
+        return;
+    }
+    assert_eq!(summary.imported_count(), 1);
+    assert_left(
+        &summary,
+        &closed.join("b.jpg"),
+        LeftInPlace::FolderNotWritable,
+    );
+    assert!(!a.exists());
+}
+
+/// What needs another user or a mount to be made is asked of the facts alone.
+#[test]
+fn a_file_of_another_user_mount_or_kind_stays() {
+    let on = Mounted {
+        dev: 1,
+        mount: Some(7),
+    };
+    let plain = Facts {
+        is_link: false,
+        is_file: true,
+        links: 1,
+        owner: 1000,
+        on,
+        folder_writable: true,
+    };
+    assert_eq!(left_for(plain, 1000, on), None);
+    let owned = Facts { owner: 0, ..plain };
+    assert_eq!(left_for(owned, 1000, on), Some(LeftInPlace::OtherOwner));
+    let pipe = Facts {
+        is_file: false,
+        ..plain
+    };
+    assert_eq!(left_for(pipe, 1000, on), Some(LeftInPlace::NotAFile));
+    for elsewhere in [
+        Mounted { dev: 2, ..on },
+        // The same file system, bound to a second place.
+        Mounted {
+            mount: Some(8),
+            ..on
+        },
+    ] {
+        let facts = Facts {
+            on: elsewhere,
+            ..plain
+        };
+        assert_eq!(
+            left_for(facts, 1000, on),
+            Some(LeftInPlace::OtherFilesystem)
+        );
+    }
+}
+
+/// The bytes of a duplicate are in the library, and the file stays: a run deletes nothing.
+#[test]
+fn a_duplicate_stays_where_it_is() {
+    let fixture = Fixture::with(&[
+        ("a.jpg", b"the photo".to_vec()),
+        ("copy/a.jpg", b"the photo".to_vec()),
+        ("b.jpg", b"held before".to_vec()),
+    ]);
+    let mut ws = library(&fixture.library());
+    let held = fixture.dir.path().join("b.jpg");
+    fs::write(&held, b"held before").unwrap();
+    import(&mut ws, &held, ImportMode::Copy).unwrap();
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(
+        (summary.imported_count(), summary.duplicate_count()),
+        (1, 2)
+    );
+    assert_eq!(files_below(&fixture.source()).len(), 2);
+}
+
+// ── Changes ─────────────────────────────────────────────────────────────────
+
+/// Saving a file while the run reads it, or between its two reads, leaves the new file where it is.
+#[test]
+fn a_file_that_changes_is_left_as_it_is_now() {
+    let fixture = Fixture::with(&[("a.jpg", b"before".to_vec())]);
+    let path = fixture.source().join("a.jpg");
+    let mut ws = library(&fixture.library());
+    faults::edit_during_read(&path, b"saved while it was read");
+    let summary = relocate(&mut ws, &fixture.source());
+    assert!(matches!(
+        outcome_of(&summary, &path),
+        ImportOutcome::ChangedSincePlan
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"saved while it was read");
+    assert!(ws.asset_ids().is_empty());
+
+    // After the first read: what was looked at is not what is there now.
+    let volume = Volume::of(ws.root()).unwrap();
+    let looked_at = volume.inspect(&path).unwrap();
+    fs::write(&path, b"saved after it was read").unwrap();
+    assert!(looked_at.open().unwrap().is_none());
+    // Of the same size and time, with nothing but the time of the change to tell.
+    let looked_at = volume.inspect(&path).unwrap();
+    let times = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, b"saved after it was red!").unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(times).unwrap();
+    assert!(looked_at.open().unwrap().is_none());
+    // While it is held open, by a write to it and by another file in its place.
+    let held = volume.inspect(&path).unwrap().open().unwrap().unwrap();
+    assert!(held.is_unchanged().unwrap());
+    fs::write(&path, b"written again").unwrap();
+    assert!(!held.is_unchanged().unwrap());
+    let held = volume.inspect(&path).unwrap().open().unwrap().unwrap();
+    let new = path.with_extension("new");
+    fs::write(&new, b"written again").unwrap();
+    fs::rename(&new, &path).unwrap();
+    assert!(!held.is_unchanged().unwrap());
+}
+
+/// Something is saved under the old name before the file is put back: neither is replaced, the
+/// original stays in the library, both paths are told, and it goes back once the place is free.
+#[test]
+fn an_original_whose_place_is_taken_stays_in_the_library() {
+    for rename in [true, false] {
+        let files = vec![("a.jpg", b"the original".to_vec())];
+        let expected = uncut(&files, ImportMode::Relocate);
+        let fixture = cut_before_the_chain(&files);
+        let path = fixture.source().join("a.jpg");
+        fs::write(&path, b"another file").unwrap();
+        for _ in 0..2 {
+            let open = || reopen(&fixture.library());
+            let ws = if rename {
+                open()
+            } else {
+                without_rename_to_free(open)
+            };
+            let [stranded] = ws.stranded_originals() else {
+                panic!("{:?}", ws.stranded_originals());
+            };
+            assert_eq!(stranded.source, path);
+            assert_eq!(fs::read(&stranded.library).unwrap(), b"the original");
+            assert_eq!(fs::read(&path).unwrap(), b"another file");
+        }
+        // Nor is the scrub of leftovers let near it, or a run that copies.
+        let mut ws = reopen(&fixture.library());
+        import(&mut ws, &path, ImportMode::Copy).unwrap();
+        assert_eq!(ws.stranded_originals().len(), 1);
+        drop(ws);
+        fs::remove_file(&path).unwrap();
+        // Its folder is gone too.
+        fs::remove_dir(fixture.source()).unwrap();
+        assert_eq!(reopen(&fixture.library()).stranded_originals().len(), 1);
+        fs::create_dir(fixture.source()).unwrap();
+        let ws = reopen(&fixture.library());
+        assert!(ws.stranded_originals().is_empty());
+        assert_eq!(fs::read(&path).unwrap(), b"the original");
+        assert_eq!(ws.asset_ids().len(), 1, "the other file, copied");
+        drop(ws);
+        let _ = expected;
+    }
+}
+
+/// A version before this mode deletes an old `{id}.tmp` below `media/` as a leftover of its own. So a
+/// source with that ending never goes there, where it would be the only copy.
+#[test]
+fn an_old_file_named_tmp_outlives_the_scrub() {
+    let files = [
+        ("x.tmp", b"named like scratch".to_vec()),
+        ("Y.TMP", b"the same in capitals".to_vec()),
+    ];
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 0, "{summary:?}");
+    for (name, bytes) in &files {
+        let path = fixture.source().join(name);
+        assert_left(&summary, &path, LeftInPlace::ReservedName);
+        assert_eq!(&fs::read(&path).unwrap(), bytes);
+    }
+    assert!(files_below(&fixture.library().join("media")).is_empty());
+}
+
+// ── Refusals ────────────────────────────────────────────────────────────────
+
+fn refused(ws: &mut Workspace, source: &Path) -> CannotRelocate {
+    let error = import(ws, source, ImportMode::Relocate).unwrap_err();
+    *error.downcast::<CannotRelocate>().unwrap()
+}
+
+#[test]
+fn a_source_that_holds_the_library_or_lies_in_it_is_refused() {
+    let fixture = Fixture::with(&[("a.jpg", b"a".to_vec())]);
+    let inside = fixture.source().join("library");
+    let mut ws = library(&inside);
+    import(&mut ws, &fixture.source().join("a.jpg"), ImportMode::Copy).unwrap();
+    let before = files_below(&inside);
+    assert!(matches!(
+        check_relocation(&[fixture.source()], &inside),
+        Err(CannotRelocate::Library(_))
+    ));
+    assert!(matches!(
+        refused(&mut ws, &fixture.source()),
+        CannotRelocate::Library(_)
+    ));
+    // Through a link that hides it, and from within.
+    let link = fixture.dir.path().join("link");
+    symlink(inside.join("media"), &link).unwrap();
+    assert!(matches!(
+        check_relocation(std::slice::from_ref(&link), &inside),
+        Err(CannotRelocate::Library(_))
+    ));
+    assert!(matches!(
+        refused(&mut ws, &link),
+        CannotRelocate::Library(_)
+    ));
+    assert_eq!(files_below(&inside), before);
+    // A file beside the library is not the folder that holds it.
+    let file = fixture.source().join("a.jpg");
+    check_relocation(std::slice::from_ref(&file), &inside).unwrap();
+    assert_eq!(relocate(&mut ws, &file).duplicate_count(), 1);
+}
+
+/// The folder for media of the library can be a link to elsewhere, which is then the library too.
+#[test]
+fn a_source_that_holds_the_media_of_the_library_is_refused() {
+    let fixture = Fixture::with(&[("a.jpg", b"a".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    drop(ws);
+    let (media, moved) = (
+        fixture.library().join("media"),
+        fixture.source().join("kept/media"),
+    );
+    fs::create_dir(fixture.source().join("kept")).unwrap();
+    fs::rename(&media, &moved).unwrap();
+    symlink(&moved, &media).unwrap();
+    let before = files_below(&fixture.source());
+
+    let mut ws = reopen(&fixture.library());
+    for source in [fixture.source(), moved.clone(), media] {
+        assert!(matches!(
+            check_relocation(std::slice::from_ref(&source), &fixture.library()),
+            Err(CannotRelocate::Library(_))
+        ));
+        assert!(matches!(
+            refused(&mut ws, &source),
+            CannotRelocate::Library(_)
+        ));
+    }
+    assert_eq!(files_below(&fixture.source()), before);
+}
+
+/// A folder on another file system than the tests' own, where the machine has one.
+fn elsewhere(from: &Path) -> Option<TempDir> {
+    use std::os::unix::fs::MetadataExt as _;
+    let dev = fs::metadata(from).unwrap().dev();
+    let there = fs::metadata("/dev/shm").ok()?;
+    (there.dev() != dev).then(|| TempDir::new_in("/dev/shm").ok())?
+}
+
+#[test]
+fn another_file_system_is_refused_and_nothing_is_copied() {
+    let fixture = Fixture::new();
+    let mut ws = library(&fixture.library());
+    let Some(other) = elsewhere(&fixture.library()) else {
+        eprintln!("not run: every folder is on one file system");
+        return;
+    };
+    let photo = other.path().join("a.jpg");
+    fs::write(&photo, b"far away").unwrap();
+    assert!(matches!(
+        check_relocation(&[other.path().to_path_buf()], &fixture.library()),
+        Err(CannotRelocate::OtherFilesystem { .. })
+    ));
+    assert!(matches!(
+        refused(&mut ws, other.path()),
+        CannotRelocate::OtherFilesystem { .. }
+    ));
+    // The rename itself refuses too, whatever was looked at before it.
+    let error = rename_in(&photo, &fixture.library().join("a.jpg")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::CrossesDevices);
+    assert_eq!(fs::read(&photo).unwrap(), b"far away");
+    assert_left_by_inspection(&ws, &photo);
+}
+
+/// A file of another file system deeper in the source is left there.
+fn assert_left_by_inspection(ws: &Workspace, photo: &Path) {
+    let volume = Volume::of(ws.root()).unwrap();
+    assert!(matches!(
+        volume.inspect(photo),
+        Err(ReadError::Left(LeftInPlace::OtherFilesystem))
+    ));
+}
+
+const MOUNTS: &str = "CAPSULE_TEST_RELOCATE_MOUNTS";
+
+/// The half of the test of mounts that runs where it may mount: run only by that one.
+#[test]
+fn a_child_with_mounts_in_its_source() {
+    let Some(dir) = std::env::var_os(MOUNTS).map(PathBuf::from) else {
+        return;
+    };
+    let source = dir.join("source");
+    // The one mount is an empty file system, and the other shows a folder of the library's own.
+    fs::write(source.join("other/b.jpg"), b"another file system").unwrap();
+    let mut ws = reopen(&dir.join("library"));
+    let summary = relocate(&mut ws, &source);
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    for name in ["other/b.jpg", "bound/c.jpg"] {
+        assert_left(&summary, &source.join(name), LeftInPlace::OtherFilesystem);
+    }
+    assert!(!source.join("a.jpg").exists());
+    assert_eq!(
+        fs::read(source.join("other/b.jpg")).unwrap(),
+        b"another file system"
+    );
+    println!("MOUNTS-TESTED");
+}
+
+/// Another file system deeper in the source, and the library's own bound to a second place there,
+/// are both out of the reach of a rename: their files stay.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_on_a_mount_below_the_source_stay() {
+    let fixture = Fixture::with(&[("a.jpg", b"plain".to_vec())]);
+    let dir = fixture.dir.path();
+    for folder in ["source/other", "source/bound", "behind"] {
+        fs::create_dir(dir.join(folder)).unwrap();
+    }
+    fs::write(dir.join("behind/c.jpg"), b"bound here").unwrap();
+    drop(library(&fixture.library()));
+    let script = "mount -t tmpfs none \"$1/source/other\" && \
+        mount --bind \"$1/behind\" \"$1/source/bound\" || exit 77; shift; exec \"$@\"";
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script, "sh"])
+        .arg(dir)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "import::relocate::tests::a_child_with_mounts_in_its_source",
+            "--nocapture",
+        ])
+        .env(MOUNTS, dir)
+        .output();
+    let Ok(output) = ran else {
+        eprintln!("not run: there is no unshare");
+        return;
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // A system can forbid a user a namespace of their own.
+    if !stdout.contains("running 1 test") {
+        eprintln!("not run: no mount could be made: {stderr}");
+        return;
+    }
+    assert!(stdout.contains("MOUNTS-TESTED"), "{stdout}\n{stderr}");
+    assert_eq!(fs::read(dir.join("behind/c.jpg")).unwrap(), b"bound here");
+}
+
+#[test]
+fn an_archive_is_refused() {
+    let fixture = Fixture::new();
+    let mut ws = library(&fixture.library());
+    let archive = fixture.source().join("photos.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    zip.start_file("a.jpg", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"a photo").unwrap();
+    zip.finish().unwrap();
+    let scan = scan_paths(&[fixture.source()]).unwrap();
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        ..ImportConfig::default()
+    };
+    let mut plan = plan(&scan, ws.db(), &config).unwrap();
+    for (candidate, _) in &mut plan.actions {
+        // As the adapter that reads the archive names its files.
+        let entry = archive.join("a.jpg");
+        candidate.source_paths = vec![entry.clone()];
+        candidate.members[0].0 = entry;
+    }
+    let error = execute(&plan, &mut ws, &config, |_| {}, &CancellationToken::new()).unwrap_err();
+    assert!(matches!(
+        *error.downcast::<CannotRelocate>().unwrap(),
+        CannotRelocate::Archive(_)
+    ));
+    assert!(archive.is_file());
+}
+
+// ── Space ───────────────────────────────────────────────────────────────────
+
+/// The originals need no room, what is made beside them does, and a run that has none left stops
+/// before the next group.
+#[test]
+fn the_room_asked_for_is_that_of_the_records() {
+    let files = vec![
+        ("pair.jpg", vec![1; 400_000]),
+        ("pair.arw", vec![2; 400_000]),
+        ("z.jpg", vec![3; 400_000]),
+    ];
+    let fixture = Fixture::with(&files);
+    let mut ws = library(&fixture.library());
+    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE;
+    room::say(&fixture.library(), needed - 1);
+    let error = import(&mut ws, &fixture.source(), ImportMode::Relocate).unwrap_err();
+    let space = *error.downcast::<NotEnoughSpace>().unwrap();
+    assert_eq!((space.needed, space.available), (needed, needed - 1));
+    assert_eq!(files_below(&fixture.source()).len(), 3);
+
+    room::say(&fixture.library(), needed);
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        ..ImportConfig::default()
+    };
+    let planned = plan(&scan_paths(&[fixture.source()]).unwrap(), ws.db(), &config).unwrap();
+    let fill = |event| {
+        if matches!(
+            event,
+            crate::import::ImportProgressEvent::CandidateCompleted { .. }
+        ) {
+            room::say(&fixture.library(), RELOCATION_FLOOR - 1);
+        }
+    };
+    let summary = execute(&planned, &mut ws, &config, fill, &CancellationToken::new()).unwrap();
+    assert!(matches!(summary.stopped, Some(ImportStop::NoSpace(_))));
+    let left = files_below(&fixture.source()).len();
+    assert_eq!(summary.not_reached, left);
+    assert!(left == 1 || left == 2, "the pair is whole: {left}");
+    room::say(&fixture.library(), needed);
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), left);
+    assert_clean(&ws, &files);
+}

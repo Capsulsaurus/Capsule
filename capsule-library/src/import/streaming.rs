@@ -36,6 +36,8 @@ use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
 use crate::import::progress::{ImportOutcome, ImportStop};
 use crate::import::record::{RunRecorder, RunState};
+use crate::import::rejoin::Rejoined;
+use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
@@ -116,6 +118,10 @@ pub enum StreamingError {
     /// planner's confirmation-time rejection.
     #[error(transparent)]
     StagedPolicyConflict(#[from] capsule_core::import::upload::StagedStreamingConflict),
+
+    /// The run was to relocate its sources. Surfaced *before* any file is imported.
+    #[error(transparent)]
+    Relocates(CannotRelocate),
 
     /// A signed-path import failed hard enough to abort the run (not a per-file skip).
     #[error("streamed import: {0}")]
@@ -334,6 +340,10 @@ where
     // so a staged policy cannot reach `execute_streaming` even if a caller skips
     // confirmation. Surfaces before any file is imported (staged uploads).
     crate::import::ensure_streaming_compatible(config.upload_policy, true)?;
+    // The window gives up local originals, and a relocated one is the only copy on this disk.
+    if config.import_mode == ImportMode::Relocate {
+        return Err(StreamingError::Relocates(CannotRelocate::Streaming));
+    }
 
     // Same single resolution the executor runs: bind the owner's albums the library
     // knows (rules 2 and 3), then apply the order (SSoT: organization § The Default Album).
@@ -391,7 +401,8 @@ where
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
-    let reader = Reader::new(workspace, config);
+    let rejoined = Rejoined::default();
+    let reader = Reader::new(workspace, config, None, &rejoined);
     let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
         let reason = StreamHalt::from(stop);
         on_event(StreamingEvent::Halted {
@@ -590,7 +601,7 @@ where
         };
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let asset_id = Uuid::now_v7();
-        if let Err(e) = record.importing(path, decided.seen(path), asset_id) {
+        if let Err(e) = record.importing(path, decided.seen(path), asset_id, None) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
             outcomes.push(StreamedOutcome {
                 asset_id: None,

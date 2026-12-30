@@ -89,6 +89,27 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   uploads it, and deletes the library's local copy once the server confirms it holds the file. You
   must be signed in first. If the connection drops, the run stops; run the same command again.
   Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
+- `capsule import /mnt/photos --library /mnt/library --relocate` moves your files into the library instead
+  of copying them, so it needs almost no free space. It is for a collection too large to be on the disk
+  twice. **Have another copy of the files first.** Afterwards the library holds the only copy on that
+  disk, and emptying its trash deletes it for good.
+  - The files and the library must be on the same file system. The library must not be inside the folder
+    you import, nor the folder inside the library.
+  - Close every program that has the files open, and stop sync tools that write to the folder.
+  - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
+    second hard link, files of another user, and files of another Capsule library. They stay where they
+    are, and so do duplicates and files ending in `.tmp` or `.cbor`.
+  - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
+    10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
+  - Before you delete what is left of the folder, read the report. Every file in it that is not
+    `imported` is still in the folder or, for `not_put_back`, whole in the library. That includes files
+    Capsule never imports, such as `.DS_Store` and what a `.git` or `.dra` folder holds.
+  - If the import is cut off, by a crash or a power cut, run the same command again. A file that was
+    half way goes back to its folder when the library is next opened. If something new has its old name,
+    both files are kept, and Capsule says where each is.
+  - `capsule library check --content` afterwards reads every file and reports any that is damaged.
+  - The import has not been tested on ZFS, with a real power cut, or on a disk that
+    really runs full.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only

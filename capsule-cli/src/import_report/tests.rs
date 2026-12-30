@@ -38,6 +38,30 @@ fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
     }
 }
 
+/// What lets a stranded original go back is said of what is there now: its place is taken, or the
+/// folder it was in is gone. The run is no success until it is back.
+#[test]
+fn the_report_names_an_original_that_an_earlier_run_stranded() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let stranded = |source: PathBuf| StrandedOriginal {
+        source,
+        library: PathBuf::from("/library/media/a.jpg"),
+        why: "no".to_owned(),
+    };
+    let taken = stranded(dir.path().join("a.jpg"));
+    let gone = stranded(dir.path().join("trip/b.jpg"));
+    let report = ImportReport::new(0, 0, &ran(Vec::new())).with_stranded(&[taken, gone]);
+    let [taken, gone] = &report.stranded[..] else {
+        panic!("{:?}", report.stranded);
+    };
+    assert!(taken.error.contains("Free its old place"), "{taken:?}");
+    assert!(gone.error.contains("Create the folder"), "{gone:?}");
+    assert!(!gone.error.contains("Free its old place"), "{gone:?}");
+    let undone = report.left_undone().expect("it is not done");
+    assert!(undone.contains("2 original(s)"), "{undone}");
+    assert!(summary_line(&report).contains("2 original(s)"));
+}
+
 /// A preview that was left for later is counted, named by file, and said with the command for it.
 #[test]
 fn the_report_names_the_photos_without_a_preview_yet() {

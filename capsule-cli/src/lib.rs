@@ -16,14 +16,15 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome, ImportProgressEvent,
-    ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter, SourceMetadataIndex,
-    TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_with_records,
+    CannotRelocate, DefaultAlbumContext, Exclusions, ImportConfig, ImportOutcome,
+    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
+    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
+    scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, Places, Workspace,
+    DerivativeStatus, LifecycleError, LocationQuery, Places, StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
@@ -409,6 +410,12 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::CopySkipped { of } => {
             format!("= {msg} ({})", import_report::copy_of(of)).yellow()
         }
+        ImportOutcome::LeftInPlace(reason) => {
+            format!("? {msg} (stays where it is: {reason})").yellow()
+        }
+        ImportOutcome::NotPutBack(stranded) => {
+            format!("✗ {msg} ({})", import_report::not_put_back(stranded)).red()
+        }
         ImportOutcome::ChangedSincePlan => {
             format!("✗ {msg} ({})", import_report::CHANGED_SINCE_PLAN).red()
         }
@@ -712,6 +719,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             folders_as_albums,
             flag,
             r#move,
+            relocate,
             force,
             skip_unchanged,
             passphrase_stdin,
@@ -736,11 +744,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                     folders_as_albums,
                     flag: flag.into(),
                     r#move,
+                    relocate,
                     force,
                     skip_unchanged,
                     passphrase_stdin,
                     json,
                 });
+            }
+            if relocate {
+                // Before the scan, which takes long for the sources this is for.
+                check_relocation(&paths, &library)?;
             }
             if human {
                 println!(
@@ -784,11 +797,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             let config = ImportConfig {
                 folders,
                 cull: flag.into(),
-                import_mode: if r#move {
-                    ImportMode::Move
-                } else {
-                    ImportMode::Copy
-                },
+                import_mode: import_mode(r#move, relocate),
                 force_reimport_duplicates: force,
                 known: if skip_unchanged {
                     ImportRecords::of(ws.root())
@@ -814,9 +823,11 @@ async fn dispatch(command: Commands) -> Result<()> {
                     .await;
             }
             // Asked here, not by the planner, which stays free of anything but its inputs.
-            if plan_result
-                .attach_streaming_recommendation(ws.root(), import_stream::HEADROOM_MARGIN)
-                .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?
+            // Relocating needs no room for the originals, so there is nothing to offer for it.
+            if !relocate
+                && plan_result
+                    .attach_streaming_recommendation(ws.root(), import_stream::HEADROOM_MARGIN)
+                    .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?
                 && plan_result.counts.total_size > 0
             {
                 // On stderr, so it never disturbs the `--json` document.
@@ -865,7 +876,11 @@ async fn dispatch(command: Commands) -> Result<()> {
             // Whoever stopped the import does not want what comes after it either.
             let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
-            let mut report = import_report::ImportReport::new(candidates, files, &summary);
+            let mut report = import_report::ImportReport::new(candidates, files, &summary)
+                .with_stranded(ws.stranded_originals());
+            if relocate {
+                report = report.relocating();
+            }
             report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
             // A Move of files the library holds may still release them, below.
             let nothing = report.planned == 0 && report.stopped.is_none() && !r#move;
@@ -2710,6 +2725,7 @@ async fn auth_rotate_keys(
         "Library passphrase".to_owned(),
     )?);
     let mut workspace = open_workspace_with(library, &passphrase)?;
+    warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
         "Recovery secret".to_owned(),
@@ -3275,6 +3291,38 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
 fn warn_unanchored(ws: &Workspace) {
     if let Some(notice) = unanchored_notice(ws.unanchored_sidecars().len()) {
         eprintln!("{}", notice.yellow());
+    }
+    for stranded in ws.stranded_originals() {
+        eprintln!("{}", stranded_notice(stranded).yellow());
+    }
+}
+
+/// What a person reads of an original that a cut `--relocate` left in the library.
+fn stranded_notice(stranded: &StrandedOriginal) -> String {
+    format!(
+        "An import with --relocate was cut while it moved {}. The file is whole at {} and could not \
+         be moved back: {}. Nothing was deleted. {}",
+        stranded.source.display(),
+        stranded.library.display(),
+        stranded.why,
+        import_report::way_back(stranded)
+    )
+}
+
+/// Refuse `--relocate` for `paths` that could not be moved into `library` in place.
+fn check_relocation(paths: &[PathBuf], library: &Path) -> Result<()> {
+    capsule_library::import::check_relocation(paths, library).map_err(|error| match error {
+        CannotRelocate::Io { .. } => eyre!("Looking at the source and the library failed: {error}"),
+        refused => usage(format!("--relocate: {refused}.")),
+    })
+}
+
+/// How an import with these flags, which exclude each other, takes its files.
+fn import_mode(moves: bool, relocates: bool) -> ImportMode {
+    match (relocates, moves) {
+        (true, _) => ImportMode::Relocate,
+        (false, true) => ImportMode::Move,
+        (false, false) => ImportMode::Copy,
     }
 }
 

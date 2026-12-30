@@ -72,7 +72,8 @@ pub(crate) fn import_scanned(
         &CancellationToken::new(),
     )
     .map_err(|e| eyre!("The import failed: {e}"))?;
-    let report = ImportReport::new(candidates, files, &summary);
+    let report = ImportReport::new(candidates, files, &summary)
+        .with_stranded(workspace.stranded_originals());
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,

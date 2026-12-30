@@ -12,7 +12,7 @@ use std::path::Path;
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
-use capsule_library::lifecycle::DerivativeStatus;
+use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
 use crate::human_bytes;
@@ -39,6 +39,11 @@ pub enum FileImportStatus {
     Excluded,
     /// A symbolic link to a folder. Nothing behind it was looked at.
     LinkNotFollowed,
+    /// `--relocate` could not move it, and it stays where it is, untouched; `error` says why.
+    LeftInPlace,
+    /// `--relocate` moved it, its import failed, and it could not be moved back. It is whole at the
+    /// place in the library that `error` names, and is no photo of the library.
+    NotPutBack,
     /// Left out for a reason that is neither a duplicate nor an error.
     Skipped,
 }
@@ -87,6 +92,10 @@ pub struct FileImportOutcome {
     /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
     /// `rating` or `xmp`, once for each. The original keeps it.
     pub not_taken: Vec<&'static str>,
+    /// For a file that `--relocate` left where it is, why, in one word: `symbolic_link`,
+    /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
+    /// `reserved_name`, `name_too_long`, `other_library`, `never_imported` or `with_primary`.
+    pub left_because: Option<&'static str>,
     /// For an imported file, what its capture time was taken from: `embedded`, `exporter`,
     /// `container`, `filesystem` or `import_clock`. Absent for a file attached to a photo.
     pub capture_source: Option<CaptureSource>,
@@ -129,6 +138,18 @@ impl From<&ImportStop> for StoppedEarly {
     }
 }
 
+/// An original that an earlier `--relocate` moved into the library, and that is no photo of it because
+/// that run was cut. It could not be moved back when this run opened the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StrandedFile {
+    /// Where it was.
+    pub path: String,
+    /// Where it is, whole.
+    pub library: String,
+    /// Why it was not moved back, and what lets the next command do it.
+    pub error: String,
+}
+
 /// The outcome of a `capsule import` run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
@@ -143,6 +164,10 @@ pub struct ImportReport {
     pub planned_bytes: u64,
     /// Files imported this run.
     pub imported: usize,
+    /// Of those, the ones `--relocate` moved into the library. Their sources are gone.
+    pub relocated: usize,
+    /// Files `--relocate` could not move, which are where they were and not in the library.
+    pub left_in_place: usize,
     /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
     /// Files that could not be read or committed.
@@ -178,6 +203,8 @@ pub struct ImportReport {
     pub stopped: Option<StoppedEarly>,
     /// Files a run that stopped did not come to. They are not in `outcomes`.
     pub not_reached: usize,
+    /// The originals of earlier imports that are in the library without being photos of it.
+    pub stranded: Vec<StrandedFile>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -202,6 +229,8 @@ impl ImportReport {
             planned: summary.decided.to_import,
             planned_bytes: summary.decided.total_size,
             imported: summary.imported_count(),
+            relocated: 0,
+            left_in_place: summary.left_in_place_count(),
             duplicates: summary.duplicate_count(),
             errors: summary.error_count(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
@@ -218,8 +247,29 @@ impl ImportReport {
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
+            stranded: Vec::new(),
             outcomes,
         }
+    }
+
+    /// The same report for a run that relocated its files.
+    #[must_use]
+    pub fn relocating(mut self) -> Self {
+        self.relocated = self.imported;
+        self
+    }
+
+    /// The same report, naming what the open of the library could not move back
+    /// ([`Workspace::stranded_originals`](capsule_library::lifecycle::Workspace::stranded_originals)).
+    #[must_use]
+    pub fn with_stranded(mut self, stranded: &[StrandedOriginal]) -> Self {
+        let line = |file: &StrandedOriginal| StrandedFile {
+            path: file.source.display().to_string(),
+            library: file.library.display().to_string(),
+            error: format!("{}. {}", file.why, way_back(file)),
+        };
+        self.stranded = stranded.iter().map(line).collect();
+        self
     }
 
     /// What the run left undone, as a sentence. `None` when every file was imported or held.
@@ -229,6 +279,13 @@ impl ImportReport {
         if self.errors > 0 {
             parts.push(format!("{} file(s) could not be imported.", self.errors));
         }
+        if self.left_in_place > 0 {
+            parts.push(format!(
+                "{} file(s) could not be moved in place and are where they were.",
+                self.left_in_place
+            ));
+        }
+        parts.extend(stranded_sentence(self.stranded.len()));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -284,6 +341,40 @@ pub(crate) const LINK_NOT_FOLLOWED: &str =
 pub(crate) const CHANGED_SINCE_PLAN: &str =
     "it changed while the import read it; import it again once nothing writes to it";
 
+/// Where a file is that could be moved neither in nor back.
+pub(crate) fn not_put_back(stranded: &StrandedOriginal) -> String {
+    format!(
+        "it was moved to {} and could not be moved back; it is whole there, and the next command \
+         that opens the library tries again: {}",
+        stranded.library.display(),
+        stranded.why
+    )
+}
+
+/// What lets the next open of the library move an original back.
+pub(crate) fn way_back(stranded: &StrandedOriginal) -> String {
+    match stranded.source.parent() {
+        Some(folder) if !stranded.has_its_folder() => format!(
+            "Create the folder {} again, and the next command that opens the library moves the file \
+             back.",
+            folder.display()
+        ),
+        _ => "Free its old place and make sure that its folder can be written to, and the next \
+              command that opens the library moves the file back."
+            .to_owned(),
+    }
+}
+
+/// How many originals of earlier imports are neither photos of the library nor where they were.
+fn stranded_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} original(s) that an earlier --relocate moved into the library are not photos of \
+             it yet and could not be moved back."
+        )
+    })
+}
+
 /// What was set aside on purpose, as the sentences a person reads.
 pub(crate) fn set_aside(excluded: usize, links: usize) -> impl Iterator<Item = String> {
     let excluded = (excluded > 0).then(|| format!("{excluded} left out by --exclude."));
@@ -305,6 +396,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
+        left_because: None,
         capture_source: None,
         error: None,
     };
@@ -336,6 +428,15 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::CorruptUnreadable(reason) | ImportOutcome::PermissionDenied(reason) => {
             line.status = FileImportStatus::Failed;
             line.error = Some(reason.clone());
+        }
+        ImportOutcome::LeftInPlace(reason) => {
+            line.status = FileImportStatus::LeftInPlace;
+            line.left_because = Some(reason.code());
+            line.error = Some(reason.to_string());
+        }
+        ImportOutcome::NotPutBack(stranded) => {
+            line.status = FileImportStatus::NotPutBack;
+            line.error = Some(not_put_back(stranded));
         }
         ImportOutcome::ChangedSincePlan => {
             line.status = FileImportStatus::Failed;
@@ -369,6 +470,19 @@ pub fn summary_line(report: &ImportReport) -> String {
         "Done: {} imported, {} duplicate(s), {} error(s).",
         report.imported, report.duplicates, report.errors
     )];
+    if report.relocated > 0 {
+        parts.push(format!(
+            "{} moved into the library, which now has their only copy on this disk.",
+            report.relocated
+        ));
+    }
+    if report.left_in_place > 0 {
+        parts.push(format!(
+            "{} could not be moved in place and are where they were.",
+            report.left_in_place
+        ));
+    }
+    parts.extend(stranded_sentence(report.stranded.len()));
     match &report.stopped {
         None => {}
         Some(StoppedEarly::Cancelled) => {
