@@ -13,6 +13,8 @@ use fst::{IntoStreamer as _, Set, Streamer as _};
 use levenshtein_automata::{Distance, LevenshteinAutomatonBuilder};
 use sha2::{Digest as _, Sha256};
 
+use crate::utils::paths::tmp_path;
+
 /// How many names may be newer than the map before it is built again.
 pub(super) const REBUILD_AFTER: usize = 4096;
 /// The most candidates one lookup keeps.
@@ -80,14 +82,15 @@ impl NameMap {
     pub(super) fn write(path: &Path, keys: &[String], through: i64) -> io::Result<Self> {
         let keys = Set::from_iter(keys).map_err(io::Error::other)?;
         let body = keys.as_fst().as_bytes();
-        let directory = path.parent().unwrap_or(Path::new("."));
-        let mut file = tempfile_in(directory)?;
-        file.1.write_all(MAGIC)?;
-        file.1.write_all(&through.to_le_bytes())?;
-        file.1.write_all(&digest(through, body))?;
-        file.1.write_all(body)?;
-        file.1.sync_all()?;
-        std::fs::rename(&file.0, path)?;
+        // The library's lock means nobody else writes one.
+        let unfinished = tmp_path(path);
+        let mut file = std::fs::File::create(&unfinished)?;
+        file.write_all(MAGIC)?;
+        file.write_all(&through.to_le_bytes())?;
+        file.write_all(&digest(through, body))?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        std::fs::rename(&unfinished, path)?;
         tracing::debug!(
             keys = keys.len(),
             bytes = body.len(),
@@ -153,13 +156,6 @@ fn ordered(found: BTreeMap<String, u8>) -> Vec<(String, u8)> {
     let mut found: Vec<_> = found.into_iter().collect();
     found.sort_by_key(|(_, edits)| *edits);
     found
-}
-
-/// A new file beside the map. The library's lock means nobody else writes one.
-fn tempfile_in(directory: &Path) -> io::Result<(PathBuf, std::fs::File)> {
-    let path = directory.join("search-names.fst.new");
-    let file = std::fs::File::create(&path)?;
-    Ok((path, file))
 }
 
 #[cfg(test)]

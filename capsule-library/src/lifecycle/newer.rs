@@ -25,6 +25,7 @@ use capsule_core::sidecar::shape::newer_schema;
 use uuid::Uuid;
 
 use super::{FeedRecords, LifecycleError, Result, Workspace};
+use crate::library::media_name::Record;
 
 /// The first of `records` signed under a protocol date this build does not implement.
 pub(super) fn newer_record(records: &[ProvenanceRecord]) -> Option<NewerVersion> {
@@ -36,10 +37,9 @@ pub(super) fn newer_record(records: &[ProvenanceRecord]) -> Option<NewerVersion>
     })
 }
 
-/// What in the signed files of one asset, `{stem}.provenance.cbor` and `{stem}.cbor` in `dir`, a
-/// newer version wrote. `None` when nothing says so, which leaves files that do not read as damage.
-pub(super) fn newer_files(dir: &Path, stem: &str) -> Option<NewerVersion> {
-    let chain = fs::read(dir.join(format!("{stem}.provenance.cbor"))).ok();
+/// What in the chain and the sidecar of `asset_id` in `dir` a newer version wrote. `None` when nothing says so, which leaves files that do not read as damage.
+pub(super) fn newer_files(dir: &Path, asset_id: &Uuid) -> Option<NewerVersion> {
+    let chain = fs::read(Record::Chain.path_in(dir, asset_id)).ok();
     let records: Vec<ciborium::Value> = chain
         .and_then(|bytes| cbor::from_slice(&bytes).ok())
         .unwrap_or_default();
@@ -51,14 +51,14 @@ pub(super) fn newer_files(dir: &Path, stem: &str) -> Option<NewerVersion> {
         }
     });
     in_chain.or_else(|| {
-        let sidecar = fs::read(dir.join(format!("{stem}.cbor"))).ok()?;
+        let sidecar = fs::read(Record::Sidecar.path_in(dir, asset_id)).ok()?;
         newer_schema(&sidecar, SIDECAR_SCHEMA_V1).map(NewerVersion::Sidecar)
     })
 }
 
-/// The album the chain `{stem}.provenance.cbor` in `dir` states, read from the bytes because its
+/// The album the chain of `asset_id` in `dir` states, read from the bytes because its
 /// records do not decode here. `None` when it is not where this build looks for it.
-pub(super) fn album_of_unread(dir: &Path, stem: &str) -> Option<Uuid> {
+pub(super) fn album_of_unread(dir: &Path, asset_id: &Uuid) -> Option<Uuid> {
     let field = |value: &ciborium::Value, name: &str| {
         let entries = value.as_map()?;
         let (_, found) = entries
@@ -66,7 +66,7 @@ pub(super) fn album_of_unread(dir: &Path, stem: &str) -> Option<Uuid> {
             .find(|(key, _)| key.as_text() == Some(name))?;
         Some(found.clone())
     };
-    let bytes = fs::read(dir.join(format!("{stem}.provenance.cbor"))).ok()?;
+    let bytes = fs::read(Record::Chain.path_in(dir, asset_id)).ok()?;
     let records: Vec<ciborium::Value> = cbor::from_slice(&bytes).ok()?;
     let core = field(&field(records.first()?, "manifest")?, "core")?;
     Uuid::from_slice(field(&core, "album_id")?.as_bytes()?).ok()

@@ -5463,9 +5463,6 @@ fn open_library_or_err(path: &Path) -> Result<Library> {
             pid,
             hostname
         ),
-        LibraryError::VersionMismatch { found, expected } => {
-            eyre!("Library version mismatch: found {found}, expected {expected}. Upgrade required.")
-        }
         other => eyre!("Failed to open library at {}: {other}", path.display()),
     })
 }

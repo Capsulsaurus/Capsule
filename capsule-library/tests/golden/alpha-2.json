@@ -1,13 +1,13 @@
 {
   "albums": {
-    "01a2c4c2-a7d5-7223-bfb8-0f04e53c89a2": "Trip",
-    "bcd8b6d9-82ff-88a6-a389-a4222f242aa5": "Imports"
+    "01a2c506-fbdb-766a-ba95-e12609f8624b": "Trip",
+    "3ea8fb80-b439-824c-96f5-3a6924b6e32a": "Imports"
   },
   "assets": {
-    "01a2c4c2-9aff-720e-9e86-6ceb096e9acf": {
+    "01a2c506-f230-7795-b9e4-c49779325d38": {
       "file_name": "clip.mov",
       "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 1,
       "folder": "2019/2019-08",
@@ -20,7 +20,7 @@
         "content_type": "video/quicktime",
         "dimensions": null,
         "source_times": {
-          "created": "2026-12-30T02:23:37.325196717Z",
+          "created": "2026-12-30T03:38:16.358382631Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": {
@@ -43,10 +43,10 @@
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-9cf4-77b7-9bb0-a02c306f5a4f": {
+    "01a2c506-f2f1-77e3-ae43-046353714372": {
       "file_name": "trashed.jpg",
       "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 2,
       "folder": "2022/2022-02",
@@ -62,7 +62,7 @@
           "width": 80
         },
         "source_times": {
-          "created": "2026-12-30T02:23:37.326196716Z",
+          "created": "2026-12-30T03:38:16.359382629Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -78,10 +78,10 @@
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-9da7-7726-bd9f-ff38bab4ea28": {
+    "01a2c506-f378-741a-a5cb-0bc5d06f7493": {
       "file_name": "undated.png",
       "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 2,
       "folder": "2019/2019-08",
@@ -97,7 +97,7 @@
           "width": 300
         },
         "source_times": {
-          "created": "2026-12-30T02:23:37.324196719Z",
+          "created": "2026-12-30T03:38:16.358382631Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -113,10 +113,10 @@
       "attached_to": null,
       "thumbnail": "c46a6a2780f362d97fb2907bacb08cb05046a9e452aadf53b10111cccf444022"
     },
-    "01a2c4c2-9e46-74c7-aa15-7072758ab5b1": {
+    "01a2c506-f3ff-735f-b2d7-e61ffc4b9d3b": {
       "file_name": "lake.jpg",
       "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 3,
       "folder": "2021/2021-06",
@@ -132,7 +132,7 @@
           "width": 320
         },
         "source_times": {
-          "created": "2026-12-30T02:23:37.212196898Z",
+          "created": "2026-12-30T03:38:16.251382814Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -144,14 +144,14 @@
       "cull": "reject",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-9e46-74c7-aa15-7071b0ad3b35",
+      "stack": "01a2c506-f3fe-740d-b632-f551219790a5",
       "attached_to": null,
       "thumbnail": "fb120ae801434c4467e056ff7898fde46b042479f2aa8d13ce071131175e1e32"
     },
-    "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453": {
+    "01a2c506-f4a5-77c3-9981-1299f76724bd": {
       "file_name": "lake.cr3",
       "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 2,
       "folder": "2021/2021-06",
@@ -178,7 +178,7 @@
           "width": 1920
         },
         "source_times": {
-          "created": "2026-12-30T02:23:37.188196936Z",
+          "created": "2026-12-30T03:38:16.231382848Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -193,14 +193,14 @@
       "cull": "reject",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-9e46-74c7-aa15-7071b0ad3b35",
+      "stack": "01a2c506-f3fe-740d-b632-f551219790a5",
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-9f51-7232-af1e-a8e15889a968": {
+    "01a2c506-f4ff-7003-96a4-e875f4ddda3e": {
       "file_name": "lake.cr3.dop",
       "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 1,
       "folder": "2019/2019-08",
@@ -213,7 +213,7 @@
         "content_type": "application/octet-stream",
         "dimensions": null,
         "source_times": {
-          "created": "2026-12-30T02:23:37.212196898Z",
+          "created": "2026-12-30T03:38:16.251382814Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -226,13 +226,13 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
-      "attached_to": "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453",
+      "attached_to": "01a2c506-f4a5-77c3-9981-1299f76724bd",
       "thumbnail": null
     },
-    "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad": {
+    "01a2c506-f53d-70d1-801a-4a59cdb5eae7": {
       "file_name": "harbour.jpg",
       "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 10,
       "folder": "2022/2022-02",
@@ -248,7 +248,7 @@
           "width": 400
         },
         "source_times": {
-          "created": "2026-12-30T02:23:37.243196848Z",
+          "created": "2026-12-30T03:38:16.281897258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -269,10 +269,10 @@
       "attached_to": null,
       "thumbnail": "4a0ad524131b5ecc73737489673be760188cb0bef74ab1083c7ae93df7866af2"
     },
-    "01a2c4c2-a0b0-718b-bc4a-4fb61a11d984": {
+    "01a2c506-f620-731d-876b-6e284638cfc9": {
       "file_name": "cliff.jpg",
       "sha256": "3deb90412cf1a78d53ce1c6fa10ce437f5b1bf277aa971e76808e177917fe6da",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 1,
       "folder": "2020/2020-05",
@@ -288,7 +288,7 @@
           "width": 200
         },
         "source_times": {
-          "created": "2026-12-30T02:23:39.160193785Z",
+          "created": "2026-12-30T03:38:17.481380711Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -300,14 +300,14 @@
       "cull": "neutral",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-a0b0-718b-bc4a-4fb52bb7655a",
+      "stack": "01a2c506-f620-731d-876b-6e2722365135",
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-a17d-703c-bea6-3676faea20f1": {
+    "01a2c506-f6ac-7141-8b1f-bfd70298ef62": {
       "file_name": "cliff.cr3",
       "sha256": "f7ac18adfb29863a27d825ccfed297265d5663c3de3b99ac969a73a89fa47ea1",
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "epoch": 1,
       "records": 1,
       "folder": "2020/2020-05",
@@ -334,7 +334,7 @@
           "width": 1920
         },
         "source_times": {
-          "created": "2026-12-30T02:23:39.154193794Z",
+          "created": "2026-12-30T03:38:17.47638072Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -349,14 +349,14 @@
       "cull": "neutral",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-a0b0-718b-bc4a-4fb52bb7655a",
+      "stack": "01a2c506-f620-731d-876b-6e2722365135",
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-a85b-7423-9ce5-46b1d93bf97f": {
+    "01a2c506-fc32-7057-842b-466c51ee884d": {
       "file_name": "first epoch.png",
       "sha256": "e9509348026ddc37189f14b59ff40e06e10c00d0f571275230b22908105c4e51",
-      "album": "01a2c4c2-a7d5-7223-bfb8-0f04e53c89a2",
+      "album": "01a2c506-fbdb-766a-ba95-e12609f8624b",
       "epoch": 1,
       "records": 1,
       "folder": "2019/2019-08",
@@ -372,7 +372,7 @@
           "width": 50
         },
         "source_times": {
-          "created": "2026-12-30T02:23:41.144190614Z",
+          "created": "2026-12-30T03:38:19.055378021Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -388,10 +388,10 @@
       "attached_to": null,
       "thumbnail": null
     },
-    "01a2c4c2-a97d-76d2-bd27-c5c3cc0b16f7": {
+    "01a2c506-fd05-7698-9955-4548e93907a6": {
       "file_name": "second epoch.png",
       "sha256": "93677f441490913524e70e682e04e6db45fdb478d885a5a6815d7cbdf0f9ed30",
-      "album": "01a2c4c2-a7d5-7223-bfb8-0f04e53c89a2",
+      "album": "01a2c506-fbdb-766a-ba95-e12609f8624b",
       "epoch": 2,
       "records": 1,
       "folder": "2019/2019-08",
@@ -407,7 +407,7 @@
           "width": 40
         },
         "source_times": {
-          "created": "2026-12-30T02:23:41.146190611Z",
+          "created": "2026-12-30T03:38:19.057378017Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -425,10 +425,10 @@
     }
   },
   "index": {
-    "01a2c4c2-9aff-720e-9e86-6ceb096e9acf": {
+    "01a2c506-f230-7795-b9e4-c49779325d38": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -442,10 +442,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-9cf4-77b7-9bb0-a02c306f5a4f": {
+    "01a2c506-f2f1-77e3-ae43-046353714372": {
       "captured_local": 1643947506,
       "captured_utc": null,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 80,
       "height": 60,
       "duration_ms": null,
@@ -459,10 +459,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-9da7-7726-bd9f-ff38bab4ea28": {
+    "01a2c506-f378-741a-a5cb-0bc5d06f7493": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 300,
       "height": 280,
       "duration_ms": null,
@@ -476,10 +476,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-9e46-74c7-aa15-7072758ab5b1": {
+    "01a2c506-f3ff-735f-b2d7-e61ffc4b9d3b": {
       "captured_local": 1622552400,
       "captured_utc": null,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 320,
       "height": 240,
       "duration_ms": null,
@@ -489,14 +489,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-9e46-74c7-aa15-7071b0ad3b35",
+      "stack": "01a2c506-f3fe-740d-b632-f551219790a5",
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453": {
+    "01a2c506-f4a5-77c3-9981-1299f76724bd": {
       "captured_local": 1622548800,
       "captured_utc": 1622541600,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 1920,
       "height": 1280,
       "duration_ms": null,
@@ -509,14 +509,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-9e46-74c7-aa15-7071b0ad3b35",
+      "stack": "01a2c506-f3fe-740d-b632-f551219790a5",
       "hidden_by_stack": true,
       "attached_to": null
     },
-    "01a2c4c2-9f51-7232-af1e-a8e15889a968": {
+    "01a2c506-f4ff-7003-96a4-e875f4ddda3e": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -528,12 +528,12 @@
       "trashed": false,
       "stack": null,
       "hidden_by_stack": false,
-      "attached_to": "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453"
+      "attached_to": "01a2c506-f4a5-77c3-9981-1299f76724bd"
     },
-    "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad": {
+    "01a2c506-f53d-70d1-801a-4a59cdb5eae7": {
       "captured_local": 1643864706,
       "captured_utc": null,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 400,
       "height": 300,
       "duration_ms": null,
@@ -552,10 +552,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-a0b0-718b-bc4a-4fb61a11d984": {
+    "01a2c506-f620-731d-876b-6e284638cfc9": {
       "captured_local": 1588582800,
       "captured_utc": null,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 200,
       "height": 100,
       "duration_ms": null,
@@ -565,14 +565,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-a0b0-718b-bc4a-4fb52bb7655a",
+      "stack": "01a2c506-f620-731d-876b-6e2722365135",
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-a17d-703c-bea6-3676faea20f1": {
+    "01a2c506-f6ac-7141-8b1f-bfd70298ef62": {
       "captured_local": 1588582800,
       "captured_utc": 1588575600,
-      "album": "bcd8b6d9-82ff-88a6-a389-a4222f242aa5",
+      "album": "3ea8fb80-b439-824c-96f5-3a6924b6e32a",
       "width": 1920,
       "height": 1280,
       "duration_ms": null,
@@ -585,14 +585,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c4c2-a0b0-718b-bc4a-4fb52bb7655a",
+      "stack": "01a2c506-f620-731d-876b-6e2722365135",
       "hidden_by_stack": true,
       "attached_to": null
     },
-    "01a2c4c2-a85b-7423-9ce5-46b1d93bf97f": {
+    "01a2c506-fc32-7057-842b-466c51ee884d": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "01a2c4c2-a7d5-7223-bfb8-0f04e53c89a2",
+      "album": "01a2c506-fbdb-766a-ba95-e12609f8624b",
       "width": 50,
       "height": 40,
       "duration_ms": null,
@@ -606,10 +606,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c4c2-a97d-76d2-bd27-c5c3cc0b16f7": {
+    "01a2c506-fd05-7698-9955-4548e93907a6": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "01a2c4c2-a7d5-7223-bfb8-0f04e53c89a2",
+      "album": "01a2c506-fbdb-766a-ba95-e12609f8624b",
       "width": 40,
       "height": 50,
       "duration_ms": null,
@@ -625,124 +625,124 @@
     }
   },
   "purged": [
-    "01a2c4c2-9ba3-7324-a598-4a2b208eee16"
+    "01a2c506-f274-7574-b3a8-98885d0038b8"
   ],
   "stack_labels": {
-    "01a2c4c2-9e46-74c7-aa15-7071b0ad3b35": [
+    "01a2c506-f3fe-740d-b632-f551219790a5": [
       "panorama"
     ],
-    "01a2c4c2-a0b0-718b-bc4a-4fb52bb7655a": []
+    "01a2c506-f620-731d-876b-6e2722365135": []
   },
   "time_batches": {
-    "01a2c4c2-a651-76db-ab8e-021d48ef9055": [
-      "01a2c4c2-9e46-74c7-aa15-7072758ab5b1",
-      "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad"
+    "01a2c506-faf8-70c9-936b-13ff110da802": [
+      "01a2c506-f3ff-735f-b2d7-e61ffc4b9d3b",
+      "01a2c506-f53d-70d1-801a-4a59cdb5eae7"
     ]
   },
   "imports": {
-    "01a2c4c2-9aef-713f-a45c-6eae9f9bc260": {
+    "01a2c506-f22d-73b9-8567-35c972b25a3d": {
       "clip.mov": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9aff-720e-9e86-6ceb096e9acf",
+        "asset": "01a2c506-f230-7795-b9e4-c49779325d38",
         "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f"
       },
       "harbour.jpg": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad",
+        "asset": "01a2c506-f53d-70d1-801a-4a59cdb5eae7",
         "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
       },
       "lake.cr3": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453",
+        "asset": "01a2c506-f4a5-77c3-9981-1299f76724bd",
         "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f"
       },
       "lake.cr3.dop": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9f51-7232-af1e-a8e15889a968",
+        "asset": "01a2c506-f4ff-7003-96a4-e875f4ddda3e",
         "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588"
       },
       "lake.jpg": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9e46-74c7-aa15-7072758ab5b1",
+        "asset": "01a2c506-f3ff-735f-b2d7-e61ffc4b9d3b",
         "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb"
       },
       "purged.jpg": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9ba3-7324-a598-4a2b208eee16",
+        "asset": "01a2c506-f274-7574-b3a8-98885d0038b8",
         "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57"
       },
       "second copy of harbour.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad",
+        "asset": "01a2c506-f53d-70d1-801a-4a59cdb5eae7",
         "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
       },
       "trashed.jpg": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9cf4-77b7-9bb0-a02c306f5a4f",
+        "asset": "01a2c506-f2f1-77e3-ae43-046353714372",
         "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743"
       },
       "undated.png": {
         "outcome": "imported",
-        "asset": "01a2c4c2-9da7-7726-bd9f-ff38bab4ea28",
+        "asset": "01a2c506-f378-741a-a5cb-0bc5d06f7493",
         "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef"
       }
     },
-    "01a2c4c2-a08d-759b-a402-b7965b06b44f": {
+    "01a2c506-f601-7345-90da-1723343f2780": {
       "clip.mov": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9aff-720e-9e86-6ceb096e9acf",
+        "asset": "01a2c506-f230-7795-b9e4-c49779325d38",
         "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f"
       },
       "harbour.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad",
+        "asset": "01a2c506-f53d-70d1-801a-4a59cdb5eae7",
         "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
       },
       "lake.cr3": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9ee7-74f6-b187-d7d8fe3e4453",
+        "asset": "01a2c506-f4a5-77c3-9981-1299f76724bd",
         "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f"
       },
       "lake.cr3.dop": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9f51-7232-af1e-a8e15889a968",
+        "asset": "01a2c506-f4ff-7003-96a4-e875f4ddda3e",
         "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588"
       },
       "lake.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9e46-74c7-aa15-7072758ab5b1",
+        "asset": "01a2c506-f3ff-735f-b2d7-e61ffc4b9d3b",
         "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb"
       },
       "purged.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9ba3-7324-a598-4a2b208eee16",
+        "asset": "01a2c506-f274-7574-b3a8-98885d0038b8",
         "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57"
       },
       "second copy of harbour.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9fbc-77f7-a10e-6ff642abd0ad",
+        "asset": "01a2c506-f53d-70d1-801a-4a59cdb5eae7",
         "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
       },
       "trashed.jpg": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9cf4-77b7-9bb0-a02c306f5a4f",
+        "asset": "01a2c506-f2f1-77e3-ae43-046353714372",
         "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743"
       },
       "undated.png": {
         "outcome": "duplicate",
-        "asset": "01a2c4c2-9da7-7726-bd9f-ff38bab4ea28",
+        "asset": "01a2c506-f378-741a-a5cb-0bc5d06f7493",
         "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef"
       }
     },
-    "01a2c4c2-a09a-7110-8e8f-39e490a90686": {
+    "01a2c506-f60b-77ef-ab4c-14431d00c375": {
       "cliff.cr3": {
         "outcome": "imported",
-        "asset": "01a2c4c2-a17d-703c-bea6-3676faea20f1",
+        "asset": "01a2c506-f6ac-7141-8b1f-bfd70298ef62",
         "sha256": "f7ac18adfb29863a27d825ccfed297265d5663c3de3b99ac969a73a89fa47ea1"
       },
       "cliff.jpg": {
         "outcome": "imported",
-        "asset": "01a2c4c2-a0b0-718b-bc4a-4fb61a11d984",
+        "asset": "01a2c506-f620-731d-876b-6e284638cfc9",
         "sha256": "3deb90412cf1a78d53ce1c6fa10ce437f5b1bf277aa971e76808e177917fe6da"
       }
     }

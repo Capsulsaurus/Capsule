@@ -53,7 +53,7 @@ fn test_sidecar_path() {
     let root = Path::new("/lib");
     let uuid = test_uuid();
     let path = sidecar_path(root, &uuid, "jpg", Some(1_721_001_600));
-    assert_eq!(path.extension(), Some(OsStr::new("cbor")));
+    assert!(path.to_str().unwrap().ends_with(".sidecar.cbor"));
     assert!(path.to_str().unwrap().contains("media/2024/2024-07"));
 }
 
@@ -73,22 +73,6 @@ fn test_attestations_path_sits_beside_the_receipts() {
             .unwrap()
             .ends_with(&format!("{}.attestations.cbor", uuid.simple()))
     );
-}
-
-#[test]
-fn only_the_bare_cbor_file_is_a_sidecar() {
-    let id = test_uuid().simple().to_string();
-    assert!(is_sidecar_file_name(&format!("{id}.cbor")));
-    for sibling in ["provenance", "receipts", "attestations", "derivatives"] {
-        assert!(
-            !is_sidecar_file_name(&format!("{id}.{sibling}.cbor")),
-            "{sibling} is a sibling file, not a sidecar"
-        );
-    }
-    assert!(!is_sidecar_file_name(&format!(
-        "{id}.attestations.cbor.tmp"
-    )));
-    assert!(!is_sidecar_file_name(&format!("{id}.jpg")));
 }
 
 #[test]

@@ -10,7 +10,7 @@ import Foundation
 /// ```
 /// <root>/
 ///   media/{YYYY}/{YYYY-MM}/{uuid}.{ext}   — imported media files
-///   media/{YYYY}/{YYYY-MM}/{uuid}.cbor    — the paired sidecar
+///   media/{YYYY}/{YYYY-MM}/{uuid}.sidecar.cbor    — the paired sidecar
 ///   index/library.sqlite                  — the catalog (migrated in place)
 ///   index/thumbnails/                     — the thumbnail cache
 ///   .library/trash/                       — soft-deleted files
@@ -86,16 +86,17 @@ public struct ManagedLibraryLayout: Sendable, Equatable {
             .appendingPathExtension(fileExtension)
     }
 
-    /// The sidecar file paired with an asset: `…/{uuid}.cbor`.
+    /// The sidecar file paired with an asset: `…/{uuid}.sidecar.cbor`. A name
+    /// with one dot is always an original's.
     public func sidecarFile(uuid: String, captureDate: Date) -> URL {
         mediaDirectory(forCaptureDate: captureDate)
             .appending(path: uuid)
-            .appendingPathExtension("cbor")
+            .appendingPathExtension("sidecar").appendingPathExtension("cbor")
     }
 
     /// The sidecar paired with a given media file — its sibling, same stem.
     public func sidecarFile(forMediaFile mediaFile: URL) -> URL {
-        mediaFile.deletingPathExtension().appendingPathExtension("cbor")
+        mediaFile.deletingPathExtension().appendingPathExtension("sidecar").appendingPathExtension("cbor")
     }
 
     // MARK: - Date partitioning

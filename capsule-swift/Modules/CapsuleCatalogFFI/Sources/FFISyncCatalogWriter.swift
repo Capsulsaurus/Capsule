@@ -241,7 +241,6 @@ public actor FFISyncCatalogWriter: FFISyncCatalogWriting {
         if fileManager.fileExists(atPath: directory.path) {
             let held = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first {
                 Self.fileStem($0.deletingPathExtension().lastPathComponent) == stem
-                    && $0.pathExtension.lowercased() != "cbor"
             }
             if let held {
                 writerLog.debug("store already holds \(held.lastPathComponent, privacy: .public); keeping it")

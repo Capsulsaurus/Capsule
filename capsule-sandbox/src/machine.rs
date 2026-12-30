@@ -153,7 +153,7 @@ impl Machine {
         let path = self.state.claim(self.run.path.join("run.json"))?;
         let text = serde_json::to_vec_pretty(&self.record).doing("encoding the run")?;
         // Whole or not at all: `hold` reads it while verbs write it.
-        let new = self.state.claim(self.run.path.join("run.json.new"))?;
+        let new = self.state.claim(self.run.path.join("run.json.tmp"))?;
         fs::write(&new, text).doing("writing the run")?;
         fs::rename(new, path).doing("writing the run")
     }
@@ -187,7 +187,7 @@ impl Machine {
             last.drop_disks()?;
         }
         machine.save()?;
-        let new = state.claim(state.path("runs/current.new"))?;
+        let new = state.claim(state.path("runs/current.tmp"))?;
         fs::write(&new, &id).doing("naming the run")?;
         fs::rename(new, state.claim(state.current())?).doing("naming the run")?;
         machine.make_keys()?;

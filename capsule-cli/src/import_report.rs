@@ -94,7 +94,7 @@ pub struct FileImportOutcome {
     pub not_taken: Vec<&'static str>,
     /// For a file that `--relocate` left where it is, why, in one word: `symbolic_link`,
     /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
-    /// `reserved_name`, `name_too_long`, `other_library`, `never_imported` or `with_primary`.
+    /// `other_library`, `never_imported` or `with_primary`.
     pub left_because: Option<&'static str>,
     /// For an imported file, what its capture time was taken from: `embedded`, `exporter`,
     /// `container`, `filesystem` or `import_clock`. Absent for a file attached to a photo.

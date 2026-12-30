@@ -23,6 +23,7 @@ use capsule_cli::remote::{self, LoginStep, RemoteConfig, RemoteError};
 use capsule_cli::session::{SessionStore, library_accounts_dir};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_i18n::error_codes as codes;
+use capsule_library::library::tmp_path;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::AuthError;
 use capsule_sdk::directory::DirectoryError;
@@ -503,7 +504,7 @@ impl Linker {
 
 /// Write the file whole or not at all.
 fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let new = path.with_extension("new");
+    let new = tmp_path(path);
     fs::write(&new, bytes)?;
     fs::File::open(&new)?.sync_all()?;
     fs::rename(&new, path)

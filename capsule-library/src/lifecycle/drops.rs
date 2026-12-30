@@ -38,6 +38,7 @@ use super::derivatives::{PreparedStill, StillSource, decode_guests};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
+use crate::library::media_name::{NO_ENDING, original_ending};
 
 /// One upload link this session knows, issued here or read back from the server
 /// ([`Workspace::restore_upload_link`]). The Drop Key's private half is in it **sealed** under the
@@ -98,26 +99,13 @@ struct OpenedDrop {
     original: StagedOriginal,
 }
 
-/// The longest file extension an adopted drop's media path may carry.
-const MAX_ADOPTED_EXT_LEN: usize = 10;
-
-/// The on-disk extension of an adopted drop, from the guest's file name.
-///
-/// The name is guest-supplied and unverified, and the extension becomes part of a library
-/// path, so it is admitted only as a short run of ASCII alphanumerics (lowercased); anything
-/// else — no name, no extension, a separator, a dot-only or overlong suffix — is `bin`, the
-/// same fallback an extensionless import gets. The extension is a filing hint only: the
-/// sidecar's `content_type` and the signed hash are what describe the bytes.
+/// The on-disk extension of an adopted drop, from the guest's file name, which is not verified. The
+/// rule for every original holds: the sidecar's `content_type` and the signed hash describe the bytes.
 fn adopted_extension(filename: Option<&str>) -> String {
-    filename
-        .and_then(|name| name.rsplit_once('.'))
-        .map(|(_, ext)| ext)
-        .filter(|ext| {
-            !ext.is_empty()
-                && ext.len() <= MAX_ADOPTED_EXT_LEN
-                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-        })
-        .map_or_else(|| "bin".to_string(), str::to_ascii_lowercase)
+    filename.map_or_else(
+        || NO_ENDING.to_owned(),
+        |name| original_ending(Path::new(name)),
+    )
 }
 
 /// Why a drop that decrypts is still refused.

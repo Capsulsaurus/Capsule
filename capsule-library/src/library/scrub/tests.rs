@@ -1,6 +1,7 @@
 use std::fs;
 
 use tempfile::TempDir;
+use uuid::Uuid;
 
 use super::*;
 
@@ -12,25 +13,37 @@ fn test_scrub_removes_old_tmp() {
     let tmp = TempDir::new().unwrap();
     let media = tmp.path().join("media/2024/2024-07");
     fs::create_dir_all(&media).unwrap();
-    fs::write(media.join("abc.jpg.tmp"), b"stale").unwrap();
-    fs::write(media.join("abc.cbor.tmp"), b"stale").unwrap();
+    fs::write(
+        media.join("0190000000007000800000000000000a.jpg.tmp"),
+        b"stale",
+    )
+    .unwrap();
+    fs::write(
+        media.join("0190000000007000800000000000000a.sidecar.cbor.tmp"),
+        b"stale",
+    )
+    .unwrap();
     // Write a non-.tmp file that must be kept
-    fs::write(media.join("abc.jpg"), b"real").unwrap();
+    fs::write(media.join("0190000000007000800000000000000a.jpg"), b"real").unwrap();
 
     // A cutoff that makes every file just created look old.
     let future = SystemTime::UNIX_EPOCH + Duration::from_secs(FAR_FUTURE.unsigned_abs());
-    scrub_tmp_files_before(tmp.path().join("media").as_path(), future).unwrap();
+    scrub_unfinished_before(tmp.path().join("media").as_path(), future).unwrap();
 
     assert!(
-        !media.join("abc.jpg.tmp").exists(),
+        !media
+            .join("0190000000007000800000000000000a.jpg.tmp")
+            .exists(),
         "old .tmp should be removed"
     );
     assert!(
-        !media.join("abc.cbor.tmp").exists(),
-        "old .cbor.tmp should be removed"
+        !media
+            .join("0190000000007000800000000000000a.sidecar.cbor.tmp")
+            .exists(),
+        "old .sidecar.cbor.tmp should be removed"
     );
     assert!(
-        media.join("abc.jpg").exists(),
+        media.join("0190000000007000800000000000000a.jpg").exists(),
         "non-.tmp file should be kept"
     );
 }
@@ -40,13 +53,19 @@ fn test_scrub_keeps_files_newer_than_cutoff() {
     let tmp = TempDir::new().unwrap();
     let media = tmp.path().join("media");
     fs::create_dir_all(&media).unwrap();
-    fs::write(media.join("fresh.jpg.tmp"), b"fresh").unwrap();
+    fs::write(
+        media.join("0190000000007000800000000000000a.jpg.tmp"),
+        b"fresh",
+    )
+    .unwrap();
 
     // Use UNIX_EPOCH as cutoff → nothing is older than epoch → nothing deleted
-    scrub_tmp_files_before(&media, SystemTime::UNIX_EPOCH).unwrap();
+    scrub_unfinished_before(&media, SystemTime::UNIX_EPOCH).unwrap();
 
     assert!(
-        media.join("fresh.jpg.tmp").exists(),
+        media
+            .join("0190000000007000800000000000000a.jpg.tmp")
+            .exists(),
         "file newer than cutoff should be kept"
     );
 }
@@ -56,7 +75,7 @@ fn test_startup_scrub_skipped_if_recent() {
     let tmp = TempDir::new().unwrap();
     let media = tmp.path().join("media");
     fs::create_dir_all(&media).unwrap();
-    fs::write(media.join("stale.jpg.tmp"), b"x").unwrap();
+    fs::write(media.join("0190000000007000800000000000000a.jpg.tmp"), b"x").unwrap();
 
     let now = FAR_FUTURE;
     let mut config = capsule_core::sidecar::LibraryConfigCbor {
@@ -68,7 +87,11 @@ fn test_startup_scrub_skipped_if_recent() {
 
     startup_scrub(tmp.path(), &mut config, now).unwrap();
     // Scrub was skipped, so the file should still be there
-    assert!(media.join("stale.jpg.tmp").exists());
+    assert!(
+        media
+            .join("0190000000007000800000000000000a.jpg.tmp")
+            .exists()
+    );
 }
 
 #[test]
@@ -76,7 +99,7 @@ fn test_startup_scrub_runs_if_never_scrubbed() {
     let tmp = TempDir::new().unwrap();
     let media = tmp.path().join("media");
     fs::create_dir_all(&media).unwrap();
-    fs::write(media.join("stale.jpg.tmp"), b"x").unwrap();
+    fs::write(media.join("0190000000007000800000000000000a.jpg.tmp"), b"x").unwrap();
     let now = FAR_FUTURE;
     let mut config = capsule_core::sidecar::LibraryConfigCbor {
         schema_version: 1,
@@ -87,7 +110,12 @@ fn test_startup_scrub_runs_if_never_scrubbed() {
 
     startup_scrub(tmp.path(), &mut config, now).unwrap();
     assert_eq!(config.last_scrubbed_at, Some(now));
-    assert!(!media.join("stale.jpg.tmp").exists(), "the scrub ran");
+    assert!(
+        !media
+            .join("0190000000007000800000000000000a.jpg.tmp")
+            .exists(),
+        "the scrub ran"
+    );
 }
 
 #[test]
@@ -139,12 +167,14 @@ fn an_original_whose_ending_is_tmp_is_no_debris() {
     let original = tmp.path().join(format!("{id}.tmp"));
     let left = tmp.path().join(format!("{id}.jpg.tmp"));
     let left_of_it = tmp.path().join(format!("{id}.tmp.tmp"));
-    for path in [&original, &left, &left_of_it] {
+    let foreign = tmp.path().join("notes.tmp");
+    for path in [&original, &left, &left_of_it, &foreign] {
         fs::write(path, b"bytes").unwrap();
     }
     let future = SystemTime::UNIX_EPOCH + Duration::from_secs(FAR_FUTURE.unsigned_abs());
-    scrub_tmp_files_before(tmp.path(), future).unwrap();
+    scrub_unfinished_before(tmp.path(), future).unwrap();
     assert!(original.exists());
+    assert!(foreign.exists(), "Capsule did not write it");
     assert!(!left.exists());
     assert!(!left_of_it.exists());
 }

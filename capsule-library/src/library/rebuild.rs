@@ -73,6 +73,7 @@ use crate::db::LocationRow;
 use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
+use crate::library::media_name::{Record, asset_of_record};
 
 /// A signed sidecar together with what its provenance chain, the sibling file, says of it.
 struct SignedOnDisk {
@@ -95,7 +96,7 @@ struct ChainFacts {
 
 /// Rebuild the SQLite index from the sidecars on disk.
 ///
-/// Every `{uuid}.cbor` under `media/` is decoded as the signed [`SidecarV1`] shape and upserted
+/// Every `{uuid}.sidecar.cbor` under `media/` is decoded as the signed [`SidecarV1`] shape and upserted
 /// as an `assets` row together with its user tags (one transaction per asset); stacks are then
 /// reconstructed from the `stack_membership` registers.
 ///
@@ -121,12 +122,7 @@ pub fn rebuild_index(library: &Library) -> Result<(), LibraryError> {
         if !path.is_file() {
             continue;
         }
-        // The sidecar is exactly `{uuid}.cbor`. The sibling `{uuid}.provenance.cbor`,
-        // `{uuid}.receipts.cbor` and `{uuid}.attestations.cbor` logs are read through their own
-        // readers (or not at all) and must never be parsed as sidecars — the same filter
-        // `Workspace::open` applies.
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !crate::library::paths::is_sidecar_file_name(&name) {
+        if asset_of_record(path, Record::Sidecar).is_none() {
             continue;
         }
 
@@ -198,7 +194,7 @@ pub(crate) fn reindex_sidecars(
     Ok(signed.iter().map(|found| found.sidecar.uuid).collect())
 }
 
-/// Read and decode one `{uuid}.cbor` as the signed shape, warning (and returning `None`) when
+/// Read and decode one `{uuid}.sidecar.cbor` as the signed shape, warning (and returning `None`) when
 /// it is unreadable or any other shape.
 fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
     let bytes = match read_whole(path) {
@@ -281,7 +277,7 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
 /// module docs.
 fn chain_facts(dir: &Path, sidecar: &SidecarV1) -> Option<ChainFacts> {
     let asset_id = &sidecar.uuid;
-    let path = dir.join(format!("{}.provenance.cbor", asset_id.simple()));
+    let path = Record::Chain.path_in(dir, asset_id);
     let bytes = match fs::read(&path) {
         Ok(b) => b,
         Err(e) => {

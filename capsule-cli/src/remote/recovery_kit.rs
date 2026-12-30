@@ -13,6 +13,7 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::notify::RecoveryFacts;
+use capsule_library::library::tmp_path;
 use capsule_library::lifecycle::{LifecycleError, SeenEscrow, Workspace};
 use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::recovery::{
@@ -151,7 +152,7 @@ fn save(library: &Workspace, checks: &Checks) -> Result<(), RemoteError> {
     let bytes =
         serde_json::to_vec_pretty(checks).map_err(|error| LifecycleError::Io(error.to_string()))?;
     let path = check_path(library);
-    let staged = path.with_extension("json.new");
+    let staged = tmp_path(&path);
     fs::write(&staged, bytes)
         .and_then(|()| fs::rename(&staged, &path))
         .map_err(|error| LifecycleError::Io(error.to_string()).into())
