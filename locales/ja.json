@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "撮影日時がなく、ファイルの日付を使うもの: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "読み込み済みだが画像を読み取れないもの: {count}",
     "origin": "machine",
@@ -3333,6 +3338,11 @@
     "message": "読み取りまたは読み込みができなかったもの: {count}",
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.import_time": {
+    "message": "日付がなく、読み込み日時を付けたもの: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
   },
   "app.import_folders.count.imported": {
     "message": "読み込み済み: {count}",

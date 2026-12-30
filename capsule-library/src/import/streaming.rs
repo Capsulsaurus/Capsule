@@ -457,7 +457,7 @@ where
     crate::import::steady::begin();
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
-    let mut decider = Decider::new(config, opts.source);
+    let mut decider = Decider::new(config, opts.source).holding(workspace.settle_index());
     let rejoined = Rejoined::default();
     let reader = Reader::new(workspace, config, None, plan, &rejoined);
     let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
@@ -723,6 +723,12 @@ where
                     record.leave_open();
                 } else {
                     record.failed(asset_id, e.to_string());
+                }
+                if workspace.asset(&asset_id).is_some() {
+                    // Its files are in the library, so what follows takes it for imported.
+                    decider.made(asset_id);
+                    copies.imported(decision, path, asset_id);
+                    held.imported(path, asset_id);
                 }
                 let next = seen_size(&decided, path);
                 if let Some(found) = trouble_behind(&e, workspace.root(), next) {

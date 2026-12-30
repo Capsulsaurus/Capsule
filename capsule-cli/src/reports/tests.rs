@@ -32,6 +32,7 @@ fn a_run_that_left_something_out_is_partial() {
         local: 0,
         failed: 1,
         outcomes: Vec::new(),
+        left_behind: Vec::new(),
     };
     assert_eq!(status(&trash), 8);
     let fetched = cache::FetchReport {
@@ -102,6 +103,14 @@ fn a_repair_that_could_not_read_an_original_is_partial() {
     assert_eq!(status(&summary), 0);
     let unread = (uuid::Uuid::nil(), "permission denied".to_owned());
     summary.detection.unreadable.push(unread);
+    assert_eq!(status(&summary), 8);
+}
+
+#[test]
+fn a_time_repair_that_was_refused_a_photo_is_partial() {
+    let mut summary = repair::RepairSummary::default();
+    let refused = (uuid::Uuid::nil(), "its sealed metadata changed".to_owned());
+    summary.refused.push(refused);
     assert_eq!(status(&summary), 8);
 }
 

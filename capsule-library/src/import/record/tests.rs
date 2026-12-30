@@ -616,13 +616,13 @@ fn a_purge_leaves_the_record_as_it_was() {
 
 /// Refuse every row of an asset from here on, as a catalog that cannot be written to does. Undone by
 /// [`allow_rows`].
-pub(in crate::import) fn refuse_rows(ws: &Workspace) {
+pub(crate) fn refuse_rows(ws: &Workspace) {
     let trigger = "CREATE TRIGGER refuse_assets BEFORE INSERT ON assets
                    BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
     ws.db().connection().execute_batch(trigger).unwrap();
 }
 
-pub(in crate::import) fn allow_rows(ws: &Workspace) {
+pub(crate) fn allow_rows(ws: &Workspace) {
     let undo = "DROP TRIGGER refuse_assets";
     ws.db().connection().execute_batch(undo).unwrap();
 }
@@ -636,7 +636,7 @@ fn a_file_that_fails_after_it_was_written_is_settled_by_the_next_open() {
     let mut ws = create(lib.path());
     refuse_rows(&ws);
     import(&mut ws, src.path());
-    assert!(ws.asset_ids().is_empty());
+    assert_eq!(ws.asset_ids().len(), 1, "its files are in the library");
     allow_rows(&ws);
 
     let run = runs(lib.path()).remove(0);
@@ -650,6 +650,69 @@ fn a_file_that_fails_after_it_was_written_is_settled_by_the_next_open() {
     let (outcome, asset_id) = outcome_of(&run, "a.jpg");
     assert_eq!(outcome, RecordedOutcome::Imported);
     assert_eq!(ws.asset_ids(), [asset_id.unwrap()]);
+}
+
+/// Import `src` in `mode`, and count what was imported, was a duplicate and failed.
+fn import_counting(ws: &mut Workspace, src: &Path, mode: ImportMode) -> [usize; 3] {
+    let config = ImportConfig {
+        import_mode: mode,
+        ..ImportConfig::default()
+    };
+    let scan = crate::import::scan_paths(&[src.to_path_buf()]).unwrap();
+    let plan = plan(&scan, &ws.index_reader().unwrap(), &config).unwrap();
+    let done = execute(&plan, ws, &config, |_| {}, &CancellationToken::new()).unwrap();
+    [
+        done.imported_count(),
+        done.duplicate_count(),
+        done.error_count(),
+    ]
+}
+
+/// Its signed files are in the library when its row is refused, so neither a copy of it in the same
+/// run nor another import before the next open stores it again, whether the index takes the row by
+/// then or not.
+#[test]
+fn a_photo_whose_row_is_refused_is_not_stored_twice() {
+    for mode in [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate] {
+        for is_mended in [true, false] {
+            let case = format!("{mode:?}, mended: {is_mended}");
+            // On one volume, as a relocation needs it.
+            let dir = TempDir::new().unwrap();
+            let [src, again, lib] = ["src", "again", "lib"].map(|name| dir.path().join(name));
+            for from in [&src, &again] {
+                fs::create_dir(from).unwrap();
+                fs::write(from.join("a.arw"), b"photo").unwrap();
+                fs::write(from.join("a.xmp"), b"its edits").unwrap();
+            }
+            fs::write(src.join("b.arw"), b"photo").unwrap();
+            let mut ws = create(&lib);
+            refuse_rows(&ws);
+            let first = import_counting(&mut ws, &src, mode);
+            let is_told = mode == ImportMode::Relocate;
+            let expected = if is_told { [2, 1, 0] } else { [0, 1, 2] };
+            assert_eq!(first, expected, "{case}");
+            let held = ws.asset_ids();
+            assert_eq!(held.len(), 2, "{case}");
+
+            if is_mended {
+                allow_rows(&ws);
+            }
+            let second = import_counting(&mut ws, &again, mode);
+            assert_eq!(second, [0, 2, 0], "{case}");
+            assert_eq!(ws.asset_ids(), held, "{case}");
+            let rows = ws.db().asset_ids().unwrap().len();
+            assert_eq!(rows, if is_mended { 2 } else { 0 }, "{case}");
+            if !is_mended {
+                allow_rows(&ws);
+            }
+
+            drop(ws);
+            let ws = reopen(&lib);
+            assert_eq!(ws.asset_ids(), held, "{case}");
+            assert_eq!(ws.db().asset_ids().unwrap().len(), 2, "{case}");
+            assert_agrees(&ws);
+        }
+    }
 }
 
 /// Blocks the import for good when the second file reaches the stage named.

@@ -268,7 +268,11 @@ impl Catalogue {
                 labels: labels(ws.album_labels(&album_id)),
             })
             .collect();
-        let stacks = stacks(&entries, |id| labels(ws.stack_labels(id)));
+        let mut stacks = stacks(&entries);
+        let ids: Vec<Uuid> = stacks.iter().map(|stack| stack.stack_id).collect();
+        for (stack, read) in stacks.iter_mut().zip(ws.labels_of_stacks(&ids)) {
+            stack.labels = labels(read);
+        }
         let mut index = Index::new(
             entries.iter().map(Placed::from),
             albums.iter().map(|album| album.album_id),
@@ -417,11 +421,8 @@ fn entry(ws: &Workspace, asset_id: &Uuid) -> Option<Entry> {
 }
 
 /// The stacks of `entries`, in the order their first member appears there, each with its primary
-/// moved to the front.
-fn stacks(
-    entries: &[Entry],
-    labels: impl Fn(Uuid) -> Result<Vec<String>, String>,
-) -> Vec<StackEntry> {
+/// moved to the front. Their labels are read later.
+fn stacks(entries: &[Entry]) -> Vec<StackEntry> {
     let mut stacks: Vec<StackEntry> = Vec::new();
     let mut stack_at: HashMap<Uuid, usize> = HashMap::new();
     for entry in entries {
@@ -437,7 +438,7 @@ fn stacks(
                 stacks.push(StackEntry {
                     stack_id,
                     members: vec![member],
-                    labels: labels(stack_id),
+                    labels: Ok(Vec::new()),
                 });
             }
         }

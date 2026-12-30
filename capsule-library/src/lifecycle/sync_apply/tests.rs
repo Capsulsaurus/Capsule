@@ -1049,7 +1049,7 @@ pub(in crate::lifecycle) fn head_wire(ws: &Workspace, asset: Uuid) -> Wire {
     let state = ws.asset(&asset).unwrap();
     let head = state.chain.records().last().unwrap();
     let metadata_blob = if head.manifest.core.action.binds_metadata_blob() {
-        state.metadata_blob.clone()
+        ws.sealed_metadata(&asset).unwrap()
     } else {
         Vec::new()
     };
@@ -1118,7 +1118,10 @@ fn an_adopted_remote_create_takes_the_trash_verbs_and_its_records_chain_onto_the
         create.manifest_cbor,
         "the held record is the one the chokepoint accepted, byte for byte"
     );
-    assert_eq!(held.metadata_blob, create.metadata_blob);
+    assert_eq!(
+        pair.b.sealed_metadata(&asset).unwrap(),
+        create.metadata_blob
+    );
     assert_eq!(pair.b.read_plaintext(&asset).unwrap(), pair.original);
     assert_eq!(
         pair.b.db().tags_for(&asset.to_string()).unwrap(),
@@ -1201,10 +1204,7 @@ fn a_remote_record_onto_the_held_head_advances_the_adopted_asset() {
         pair.b.db().tags_for(&asset.to_string()).unwrap(),
         vec!["dusk".to_string(), "harbour".to_string()]
     );
-    assert_eq!(
-        pair.b.asset(&asset).unwrap().metadata_blob,
-        edit.metadata_blob
-    );
+    assert_eq!(pair.b.sealed_metadata(&asset).unwrap(), edit.metadata_blob);
     let kept = pair.b.create_metadata_blob_path(&asset).unwrap();
     assert_eq!(std::fs::read(kept).unwrap(), create.metadata_blob);
     pair.b
@@ -1232,6 +1232,64 @@ fn a_remote_record_onto_the_held_head_advances_the_adopted_asset() {
     );
     pair.b.purge(&asset).unwrap();
     assert!(pair.b.tombstones().contains(&asset));
+}
+
+/// What another device wrote on a photo whose sealed metadata is not the one this library knows is
+/// refused with nothing written, whether it follows the held chain or not, and is taken once the
+/// file is back.
+#[test]
+fn a_remote_record_for_a_photo_with_changed_sealed_metadata_waits() {
+    for what in ["an edit", "a delete", "a fork"] {
+        for removed in [false, true] {
+            let (mut pair, _) = adopted_pair();
+            let (album, asset) = (pair.album, pair.asset);
+            if what == "a fork" {
+                pair.b.tag_add(&asset, "here").unwrap();
+            }
+            let head = pair.a.asset(&asset).unwrap().chain.head();
+            if what == "a delete" {
+                pair.a.soft_delete(&asset, 30).unwrap();
+            } else {
+                pair.a.tag_add(&asset, "there").unwrap();
+            }
+            let wire = head_wire(&pair.a, asset);
+            let blob = pair.b.metadata_blob_path(&pair.b.assets[&asset]);
+            let sound = std::fs::read(&blob).unwrap();
+            if removed {
+                std::fs::remove_file(&blob).unwrap();
+            } else {
+                std::fs::write(&blob, b"another").unwrap();
+            }
+            let chain = pair.b.provenance_path(&pair.b.assets[&asset]);
+            let before = (std::fs::read(&chain).unwrap(), std::fs::read(&blob).ok());
+            let held = pair.b.asset(&asset).unwrap().chain.head();
+
+            let refused = pair
+                .b
+                .adopt_remote_head(entry(album, &wire, head).head())
+                .unwrap_err();
+            assert!(
+                matches!(refused, LifecycleError::MetadataChanged { .. }),
+                "{what}: {refused}"
+            );
+            let after = (std::fs::read(&chain).unwrap(), std::fs::read(&blob).ok());
+            assert_eq!(after, before, "{what}");
+            assert_eq!(pair.b.asset(&asset).unwrap().chain.head(), held, "{what}");
+
+            std::fs::write(&blob, sound).unwrap();
+            let (_, adoption) = pair
+                .b
+                .adopt_remote_head(entry(album, &wire, head).head())
+                .unwrap();
+            let expected = if what == "a fork" {
+                Adoption::Rebased
+            } else {
+                Adoption::Advanced
+            };
+            assert_eq!(adoption, Some(expected), "{what}");
+            assert_eq!(pair.b.check(true).findings, [], "{what}");
+        }
+    }
 }
 
 /// What another device wrote on a photo whose folder was renamed here is refused with nothing written,
@@ -1332,7 +1390,7 @@ fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
     core.chunk_root = sealed.chunk_root;
     Wire {
         manifest_cbor: cbor::to_canonical_vec(&signed_record(&pair.b, album, core)).unwrap(),
-        metadata_blob: next.metadata_blob,
+        metadata_blob: next.metadata_blob.unwritten().unwrap().to_vec(),
         ciphertext,
     }
 }
@@ -1669,7 +1727,7 @@ pub(in crate::lifecycle) fn live_wire(ws: &Workspace, asset: Uuid) -> Wire {
     let state = ws.asset(&asset).unwrap();
     Wire {
         manifest_cbor: cbor::to_canonical_vec(state.chain.records().last().unwrap()).unwrap(),
-        metadata_blob: state.metadata_blob.clone(),
+        metadata_blob: ws.sealed_metadata(&asset).unwrap(),
         ciphertext: ws.upload_bundle(&asset).unwrap().original.to_vec().unwrap(),
     }
 }
@@ -1722,7 +1780,7 @@ fn an_asset_first_seen_at_a_delete_is_adopted_from_its_history_and_restored() {
             "byte for byte"
         );
     }
-    assert_eq!(held.metadata_blob, wire.metadata_blob);
+    assert_eq!(pair.b.sealed_metadata(&asset).unwrap(), wire.metadata_blob);
     assert_eq!(pair.b.read_plaintext(&asset).unwrap(), pair.original);
     assert!(pair.b.is_trashed(&asset));
     assert_eq!(
@@ -1864,7 +1922,7 @@ fn a_history_that_does_not_verify_from_its_create_adopts_nothing() {
     std::fs::write(&other, b"\xFF\xD8\xFF another photo").unwrap();
     let stranger = pair.a.import_asset(album, &other).unwrap();
     let wrong = Wire {
-        metadata_blob: pair.a.asset(&stranger).unwrap().metadata_blob.clone(),
+        metadata_blob: pair.a.sealed_metadata(&stranger).unwrap(),
         ..live_wire(&pair.a, asset)
     };
     let (outcome, adoption) = pair

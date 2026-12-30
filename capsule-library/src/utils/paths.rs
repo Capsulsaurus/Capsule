@@ -7,6 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+use super::power_cut::{Step, note};
+
 /// Make a directory entry durable: `fsync` the directory so a `rename`, `mkdir`, or newly
 /// created file inside it survives a crash that happens after the call returned. The partner
 /// of [`tmp_path`]'s write-then-rename.
@@ -15,7 +18,10 @@ use std::path::{Path, PathBuf};
 /// directory cannot be opened as a file there), mirroring `capsule-server`'s blob store.
 #[cfg(unix)]
 pub(crate) fn sync_dir(path: &Path) -> std::io::Result<()> {
-    std::fs::File::open(path)?.sync_all()
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(test)]
+    note(Step::FlushFolder(path.to_owned()));
+    Ok(())
 }
 
 /// No-op: fsyncing a directory is a Unix primitive. See the Unix variant.
@@ -34,7 +40,10 @@ pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
         .open(path)?
         .sync_all()?;
     #[cfg(test)]
-    FLUSHED.with_borrow_mut(|flushed| flushed.push(path.to_owned()));
+    {
+        FLUSHED.with_borrow_mut(|flushed| flushed.push(path.to_owned()));
+        note(Step::Flush(path.to_owned()));
+    }
     Ok(())
 }
 
@@ -82,6 +91,12 @@ pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()?;
     drop(file);
     std::fs::rename(&tmp, path)?;
+    #[cfg(test)]
+    {
+        note(Step::Write(tmp.clone(), bytes.to_owned()));
+        note(Step::Flush(tmp.clone()));
+        note(Step::Rename(tmp, path.to_owned()));
+    }
     path.parent().map_or(Ok(()), sync_dir)
 }
 

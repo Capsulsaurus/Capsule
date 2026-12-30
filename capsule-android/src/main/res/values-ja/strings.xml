@@ -656,10 +656,12 @@
     <string name="app_import_folders_check_running">ファイルを確認中…</string>
     <string name="app_import_folders_check_stale">この確認の後に選択が変更されました。何が読み込まれるかを見るには、もう一度確認してください。</string>
     <string name="app_import_folders_check_stop">確認を停止</string>
+    <string name="app_import_folders_count_by_file">撮影日時がなく、ファイルの日付を使うもの: %s</string>
     <string name="app_import_folders_count_damaged">読み込み済みだが画像を読み取れないもの: %s</string>
     <string name="app_import_folders_count_duplicates">ライブラリに既にあるか、フォルダ内で重複: %s</string>
     <string name="app_import_folders_count_excluded">指定どおり除外: %s</string>
     <string name="app_import_folders_count_failed">読み取りまたは読み込みができなかったもの: %s</string>
+    <string name="app_import_folders_count_import_time">日付がなく、読み込み日時を付けたもの: %s</string>
     <string name="app_import_folders_count_imported">読み込み済み: %s</string>
     <string name="app_import_folders_count_links">フォルダへのリンク（対象外）: %s</string>
     <string name="app_import_folders_count_no_preview">Capsuleがまだ表示できない形式: %s</string>

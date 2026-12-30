@@ -170,9 +170,52 @@ with the files in memory already.
 | 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
 
 Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
-once and at a higher load. An open runs on one core, and its peak memory did not change: 1.6 GiB at 49,996. From the last
-two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
-spinning disk or over a network it takes longer, and that is not measured.
+once and at a higher load. An open runs on one core. These times hold
+only while the files are in memory. A library of 249,993 photos opened in 175, 277 and 384 s, with 69 to 99 s of processor
+time, so most of it was waiting, probably for the disk. A spinning disk or a network may take longer, and that is not
+measured.
+
+### Opening a library from a slow disk
+
+An open that keeps a copy of the records (:rule[design/filesystem/client#L23]), against the build before it, which read
+the files of each photo at every open. 49,996 generated photos, most with one record in their chain, opened with
+`capsule album default` in release builds. The machine is virtual, with 4 processors and 3 GB of memory, and ZFS on one
+disk that is held to 150 requests a second, reads and writes together.
+
+| Open                                    | Time           | Reads               | Runs |
+| --------------------------------------- | -------------- | ------------------- | ---- |
+| Before, nothing in memory               | 1,257 s        | 166,028             | 1    |
+| Before, again at once                   | 422 s          | 60,369              | 1    |
+| Now, no copy yet, nothing in memory     | 872 and 889 s  | 120,245 and 120,531 | 2    |
+| Now, with the copy, nothing in memory   | 54.1 to 55.1 s | 7,371 to 7,518      | 3    |
+| Now, with the copy, the files in memory | 5.9 to 9.2 s   | 0                   | 14   |
+
+For the opens with nothing in memory the pool was exported and imported again. The limit counts requests and knows no
+seeks, so it stands in for a hard disk and is not one. A real one was not measured. Other work ran on the host. Its
+load was about 90 on 24 threads for twelve of the last fourteen runs, which took 7.4 s and more, and was not recorded for
+the others. The runs of now are of two builds, before and after other changes were merged, which took as long as each other. The copy takes 11.9 kB for each photo, 597 MB here, and more where photos were edited. The peak
+of the memory was the same within 4 MiB before and now, with the copy and without, in one or two runs of each on a disk
+without the limit.
+
+### Memory of an open library
+
+An open library holds the records of all its photos. The first build kept the spare room that reading a list or a text
+leaves in it. The second keeps what is needed, and the third also leaves the sealed metadata in its files
+([](/design/filesystem/client/#desktop-library-layout)). The libraries and the machine are those above, at a load of 6 to 43, with three
+opens of each or more, taking turns. The passphrase takes 256 MiB for a moment, which hides most of what 9,985 photos
+take.
+
+| Peak memory            | With spare room | Without   | Sealed metadata left in its files |
+| ---------------------- | --------------- | --------- | --------------------------------- |
+| Open 9,985 photos      | 352 MiB         | 276 MiB   | 276 MiB                           |
+| Open 49,996 photos     | 1,619 MiB       | 1,166 MiB | 976 MiB                           |
+| For each of the 49,996 | 34 kB           | 24 kB     | 20 kB                             |
+
+An open took no more processor time with either. At the last row, an open of 300,000 photos would take 5.7 GiB, where it
+was 9.5 GiB. That is an estimate and not a run.
+
+An import of 12,000 generated files held 22.2 kB more for each photo between the 4,000th and the 10,000th with the first
+build, 18.6 kB with the second and 14.6 kB with the third. The second and the third, importing 2,000 files at the same time as each other, took the same time in three rounds.
 
 ### The start of an import
 
@@ -235,8 +278,8 @@ An import of 2,000 generated files of 4 KB flushed 18,049 times when it moved th
 times when it copied them, which is 6. That is 2.7 million flushes for 300,000 files that are moved. If a spinning disk
 takes 8 to 15 ms for each, they alone take 6 to 11 hours, which is an estimate and not a run.
 
-How the memory of an import grows with its files is not measured. At 3,000 files or fewer the 0.27 GiB in the table is
-the same for every command that opens the library, so it hides what the files take.
+At 3,000 files or fewer the 0.27 GiB in the table is the same for every command that opens the library, so it hides what
+the files take. That is under [](#memory-of-an-open-library).
 
 **The numbers for 300,000 files are not taken yet**, and those above do not stand for them: an open and its memory grow
 with the library.
@@ -251,7 +294,8 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
 open and a check list a folder, and
 `capsule-library/src/import/sources/tests.rs::files_of_one_size_are_not_compared_with_each_other` how many files an import
-looks at to find its order.
+looks at to find its order. `capsule-library/src/lifecycle/held_assets/tests.rs::a_photo_takes_little_memory` bounds the
+memory that each photo adds to an import and to an open library.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it

@@ -266,6 +266,30 @@ fn a_video_that_is_not_in_its_folder_holds_up_no_other() {
     }
 }
 
+/// A video whose sealed metadata went missing under the open library is refused by name, and the
+/// others are recorded.
+#[test]
+fn a_video_without_its_sealed_metadata_holds_up_no_other() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.workspace();
+    let ids: Vec<Uuid> = (0..2)
+        .map(|n| import_as_before(&scratch, &mut ws, &format!("{n}.mov"), &clip(n)))
+        .collect();
+    let original = ws.original_path(&ids[0]).expect("an original");
+    let blob = original.with_file_name(format!("{}.metadata.bin", ids[0].simple()));
+    std::fs::remove_file(&blob).expect("remove");
+
+    let request = RepairRequest {
+        apply: true,
+        limit: None,
+    };
+    let summary = run(&mut ws, request).expect("apply");
+    assert_eq!(summary.corrected, ids[1..]);
+    assert_eq!(summary.refused.len(), 1);
+    assert_eq!(summary.refused[0].0, ids[0]);
+    assert!(!blob.exists(), "nothing is written in its place");
+}
+
 /// A write that fails for any other reason stops the run there, and what was written stays.
 #[test]
 fn a_write_that_fails_stops_the_run_and_keeps_what_was_recorded() {

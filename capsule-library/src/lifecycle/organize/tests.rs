@@ -551,3 +551,62 @@ fn a_tampered_persisted_stack_record_is_refused() {
         Err(LifecycleError::Document(_))
     ));
 }
+
+/// Labels read for many stacks are those read for each, whatever became of its record, and take one
+/// look at each asset and not one for each stack.
+#[test]
+fn the_labels_of_many_stacks_are_read_in_one_pass() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Burst").unwrap();
+    let alone = |ws: &mut Workspace| {
+        let stack = Uuid::now_v7();
+        let photo = src.path().join(format!("{stack}.jpg"));
+        let bytes = [b"\xFF\xD8\xFF", stack.as_bytes().as_slice()].concat();
+        fs::write(&photo, bytes).expect("a photo");
+        let member = ws.import_asset(album, &photo).expect("an import");
+        ws.set_stack_membership(&member, burst(stack))
+            .expect("a member");
+        (stack, member)
+    };
+    let (labelled, _) = alone(&mut ws);
+    ws.add_stack_label(labelled, "hdr").unwrap();
+    let (without_record, _) = alone(&mut ws);
+    let (in_trash, member) = alone(&mut ws);
+    ws.soft_delete(&member, None).unwrap();
+    let (labelled_in_trash, member) = alone(&mut ws);
+    ws.add_stack_label(labelled_in_trash, "best").unwrap();
+    ws.soft_delete(&member, None).unwrap();
+    let (unreadable, _) = alone(&mut ws);
+    fs::write(stack_doc_path(lib.path(), &unreadable), b"not a record").unwrap();
+    let (misfiled, _) = alone(&mut ws);
+    fs::copy(
+        stack_doc_path(lib.path(), &labelled),
+        stack_doc_path(lib.path(), &misfiled),
+    )
+    .unwrap();
+    let stacks = [
+        labelled,
+        without_record,
+        in_trash,
+        labelled_in_trash,
+        unreadable,
+        misfiled,
+        Uuid::now_v7(),
+    ];
+
+    let said = |read: Result<BTreeSet<String>>| read.map_err(|error| error.to_string());
+    let each: Vec<_> = stacks.iter().map(|id| said(ws.stack_labels(*id))).collect();
+    let before = ws.asset_visits();
+    let read = ws.labels_of_stacks(&stacks);
+    assert_eq!(ws.asset_visits() - before, ws.asset_ids().len());
+    let read: Vec<_> = read.into_iter().map(said).collect();
+    assert_eq!(read, each);
+    let is_ok: Vec<bool> = read.iter().map(std::result::Result::is_ok).collect();
+    assert_eq!(is_ok, [true, true, false, true, false, false, false]);
+
+    let before = ws.asset_visits();
+    assert!(ws.labels_of_stacks(&[]).is_empty());
+    assert_eq!(ws.asset_visits(), before, "no stack, nothing to look for");
+}

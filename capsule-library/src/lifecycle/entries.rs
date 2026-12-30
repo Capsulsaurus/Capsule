@@ -43,7 +43,8 @@ use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode
 use super::duplicates::{TextField, left_behind};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
-    AssetState, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339, original_error,
+    AssetState, LifecycleError, Result, SealedMetadata, Workspace, asset_is_deleted, now_rfc3339,
+    original_error,
 };
 use crate::exif::ExifExtract;
 
@@ -166,7 +167,8 @@ impl Workspace {
     /// Put the photo of `asset_id` in `album_id` as well: a new entry there, over the same stored
     /// original, whose file key is wrapped for that album. It starts with what the user wrote on
     /// `asset_id`, but for its stack, and from then on the two are edited apart. The files attached to
-    /// `asset_id` get entries beside it.
+    /// `asset_id` get entries beside it, and so do those that it left in the trash
+    /// ([`left_behind`](Self::left_behind)).
     ///
     /// An album that has the photo already answers its entry and nothing is written, so a caller
     /// that was cut off asks again.
@@ -180,11 +182,17 @@ impl Workspace {
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, album_id = %album_id))]
     pub fn add_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<AddedEntry> {
         self.ensure_editable(asset_id)?;
+        self.album(&album_id)?.write_tier_signer()?;
+        if !self.is_trashed(asset_id) {
+            // What stays in the trash all the same gets a copy in the album.
+            if let Err(error) = self.bring_left_behind(asset_id) {
+                tracing::warn!(%asset_id, %error, "a file that a photo left behind could not be brought before it goes into an album");
+            }
+        }
         let source = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        self.album(&album_id)?.write_tier_signer()?;
         if let Some(held) = self
             .photo_entries(asset_id)
             .into_iter()
@@ -269,7 +277,7 @@ impl Workspace {
             tracing::debug!(entry = %entry_id, "index: no row for this original; nothing names the folder of its photo");
             self.index_asset_row(&entry)?;
         }
-        self.assets.insert(entry_id, entry);
+        self.assets.insert_written(entry);
         tracing::info!(
             entry = %entry_id,
             from_album = %source.album_id,
@@ -519,7 +527,7 @@ impl Workspace {
             capture_utc,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             stack,
         };
         Ok((asset, derivatives))

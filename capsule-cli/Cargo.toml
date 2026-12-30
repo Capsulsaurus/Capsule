@@ -130,6 +130,8 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 # `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
 # shipping build refuses one, and a dev-dependency keeps the feature out of it.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
+# Tests count how often the library is gone through.
+capsule-library = { path = "../capsule-library", features = ["test-support"] }
 # `tests/oidc_dex.rs` plays the person at the browser against dex: it follows the
 # authorization URL, submits dex's password form, and follows the redirect to the CLI's loopback
 # listener. The workspace pin, already in the graph through capsule-sdk.
