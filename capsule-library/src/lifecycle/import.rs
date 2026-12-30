@@ -26,7 +26,9 @@ use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
 use capsule_core::media::video::{self, VideoFacts, read_video};
-use capsule_core::media::{Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded};
+use capsule_core::media::{
+    Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded, jpeg_picture_end,
+};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
@@ -53,7 +55,8 @@ use super::{
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{
-    ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, resolve_timezone,
+    ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, is_held_for_exif,
+    resolve_timezone,
 };
 use crate::export::place::move_to_free_name;
 use crate::import::archive::{FileTimes, SourceFile};
@@ -269,6 +272,22 @@ const SNIFF_LEN: u64 = 64;
 /// (its pixels would exceed [`MAX_DECODE_PIXELS`]), so a file over this that names itself a
 /// still by its header is streamed like any other original and gets no derivatives.
 pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
+
+/// How much of a JPEG is held after the end of its picture: more than what belongs to a picture and
+/// lies behind it, such as a gain map or a larger preview, and less than a video.
+const HELD_AFTER_PICTURE: u64 = 16 << 20;
+
+/// How much of the still `file`, of `size` bytes and starting with `head`, is held for the decoder:
+/// all of it, but of a JPEG no more than [`HELD_AFTER_PICTURE`] behind the picture. The picture of a
+/// larger one is read through for that. Leaves `file` at its start.
+fn held_bytes(file: &mut fs::File, size: u64, head: &[u8]) -> io::Result<u64> {
+    if size <= HELD_AFTER_PICTURE || !head.starts_with(&[0xFF, 0xD8]) {
+        return Ok(size);
+    }
+    let end = jpeg_picture_end(&mut io::BufReader::with_capacity(1 << 16, &mut *file))?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(end.map_or(size, |end| size.min(end + HELD_AFTER_PICTURE)))
+}
 
 /// The EXIF of the `size`-byte file at `src`, or nothing for a file over
 /// [`MAX_HELD_STILL_BYTES`].
@@ -873,27 +892,34 @@ impl ReadSource {
         // **Bounded memory, whatever the file's size.** The original is never read whole for
         // its own sake: it was hashed and copied in one streamed pass, and the commit encrypts the
         // copy in another. A still this build can decode is the exception: the decoder takes it as
-        // a buffer of at most `MAX_HELD_STILL_BYTES`, let go once it is decoded. Whether a file is
-        // such a still is settled from its head alone, exactly as the decoder's own gate settles
-        // it. The facts of another file are read within `facts_bytes`: a still by `scan_exif`, and
-        // a video by its index.
+        // a buffer of at most `MAX_HELD_STILL_BYTES`, let go once it is decoded, and nothing else
+        // holds a copy meanwhile. Whether a file is such a still is settled from its head alone,
+        // exactly as the decoder's own gate settles it. The facts of another file are read within
+        // `facts_bytes`: a still by `scan_exif`, and a video by its index.
         let mut file = fs::File::open(copy.path())?;
         let size = stat.len;
         let head = read_head(&mut file)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
         let allowance = ahead.map(|(allowance, _)| allowance);
         let mut taken = 0;
+        let mut scanned = None;
         let held = if decodable && size <= MAX_HELD_STILL_BYTES {
-            if !allowance.is_none_or(|allowance| allowance.take(size)) {
+            taken = held_bytes(&mut file, size, &head)?;
+            if !allowance.is_none_or(|allowance| allowance.take(taken)) {
                 return Ok(None);
             }
-            taken = size;
-            let mut whole = Vec::new();
-            file.read_to_end(&mut whole)?;
-            Some(whole)
+            if is_held_for_exif(&head) {
+                // The EXIF reader holds a copy of its own, which is gone before the decoder's.
+                scanned = Some(scan_exif(copy.path(), size)?);
+            }
+            let mut held = Vec::with_capacity(usize::try_from(taken).unwrap_or(0));
+            Read::by_ref(&mut file).take(taken).read_to_end(&mut held)?;
+            Some(held)
         } else {
             None
         };
+        // What the decoder is given is all it needs, also where the file goes on.
+        let decoded_size = if held.is_some() { taken } else { size };
         tracing::debug!(
             decodable,
             size,
@@ -920,7 +946,10 @@ impl ReadSource {
         // `folded_capture` has next; the rest → absent). All from the copy: the source may be far
         // away.
         let (exif, video) = match &held {
-            Some(bytes) => (extract_exif_from_bytes(bytes), VideoFacts::default()),
+            Some(bytes) => (
+                scanned.unwrap_or_else(|| extract_exif_from_bytes(bytes)),
+                VideoFacts::default(),
+            ),
             None => scan_facts(copy.path(), size, file, is_video)?,
         };
         if let Some(allowance) = allowance.filter(|_| facts > 0) {
@@ -930,10 +959,10 @@ impl ReadSource {
         // The one pass over the pixels: it serves the thumbnail to show meanwhile and the signed
         // derivatives.
         let decoded = decode_still(&StillSource {
-            // The whole file for a held still; for anything else its head, which is all
+            // The whole picture for a held still; for anything else the file's head, which is all
             // the decoder's gate reads before it refuses.
             plaintext: held.as_deref().unwrap_or(&head),
-            size,
+            size: decoded_size,
             ext: &ext,
             src,
             exif: &exif,

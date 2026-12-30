@@ -1611,6 +1611,33 @@ fn a_relocation_ends_when_the_disk_dies_after_its_files_moved() {
     assert_eq!((counts, summary.not_reached), ((8, 1), 39));
 }
 
+/// Pipeline S11 and M4: a TIFF is read once more for its EXIF, where it is if the run relocates. A
+/// source that goes away then stops the run like one that goes away before, and the file stays.
+#[cfg(unix)]
+#[test]
+fn a_source_that_goes_away_before_the_exif_of_a_tiff_stops_the_run() {
+    let dir = TempDir::new().unwrap();
+    let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+    let mut ws = signed_workspace(&lib);
+    fs::create_dir_all(&src).unwrap();
+    let mut tiff = b"II\x2A\0\x08\0\0\0".to_vec();
+    tiff.resize(1000, 0);
+    let path = src.join("a.tiff");
+    // The newest is taken first.
+    dated_file(&path, &tiff, 2000);
+    dated_file(&src.join("b.jpg"), b"later", 1000);
+    let config = in_mode(ImportMode::Relocate);
+    let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+    faults::lose(&src, &path, faults::Op::Open, 1);
+    let token = CancellationToken::new();
+    let summary = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+    assert_eq!(faults::bytes_read(&path), 1000, "it was read whole before");
+    let gone = SourceGone(src, Some(path.clone()));
+    assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
+    assert_eq!((summary.error_count(), summary.not_reached), (1, 1));
+    assert_eq!(fs::read(&path).unwrap(), tiff);
+}
+
 /// Pipeline S11: the disk of the source dies while the system still lists it from memory. The run
 /// stops at the first file and does not wait for each of the others.
 #[test]
