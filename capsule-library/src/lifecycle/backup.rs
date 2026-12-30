@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use super::admission::judge_under;
 use super::album::{read_doc_file, stack_doc_path};
-use super::import::{OriginalOwner, StagedOriginal, hash_file};
+use super::import::{OriginalOwner, OriginalToWrite, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
@@ -1089,6 +1089,7 @@ impl Workspace {
             Some(_) => original.map(StagedOriginal::replacing),
             None => original,
         };
+        let original = original.map_or(OriginalToWrite::Held, OriginalToWrite::Staged);
         let fetched = self.original_is_fetched(&asset.asset_id);
         self.write_staged_asset(&asset, original)
             .inspect_err(|_| self.restore_superseded())?;

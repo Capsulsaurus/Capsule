@@ -25,7 +25,7 @@ use super::job::{FinishedPart, Job, Written};
 use super::names::{MANIFEST, SUMS, local_time};
 use super::options::Container;
 use super::place::{begin, digest, discard, move_to_free_name, starts_with, step};
-use super::plan::{Entry, Part, Plan, Refusal, RefusalReason, Role};
+use super::plan::{Entry, Part, Plan, Refusal, RefusalReason, Renamed, Role};
 use crate::lifecycle::{AssetState, LifecycleError, Workspace};
 
 /// How often at most a caller hears of bytes.
@@ -161,6 +161,8 @@ pub struct ExportReport {
     /// What the reader of the search that chose the photos has to know: a part of it that matched
     /// nothing or was read as something else, and a scan that stopped early.
     pub search_remarks: Vec<String>,
+    /// The originals that have another name than the one they were imported with.
+    pub renamed: Vec<Renamed>,
     /// How many originals hold the place their camera wrote into them.
     pub with_embedded_location: usize,
     /// How many videos may hold one too, which nothing looked for.
@@ -419,6 +421,7 @@ impl Workspace {
             parts: Vec::new(),
             stripped: BTreeMap::new(),
             search_remarks: plan.search_remarks.clone(),
+            renamed: plan.renamed.clone(),
             with_embedded_location: plan.with_embedded_location,
             videos_unexamined: plan.videos_unexamined,
             refused: plan.refused.clone(),

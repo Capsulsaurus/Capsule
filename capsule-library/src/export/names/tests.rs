@@ -53,14 +53,63 @@ proptest! {
 #[test]
 fn names_that_differ_in_case_alone_are_the_same_name() {
     let mut taken = Taken::default();
-    assert_eq!(taken.stem("", "IMG_1"), "IMG_1");
-    assert_eq!(taken.stem("", "img_1"), "img_1 (2)");
-    assert_eq!(taken.stem("", "IMG_1 (3)"), "IMG_1 (3)");
-    assert_eq!(taken.stem("", "IMG_1"), "IMG_1 (4)");
-    assert_eq!(taken.stem("other/", "IMG_1"), "IMG_1");
+    assert_eq!(taken.counter("IMG_1"), "");
+    assert_eq!(taken.counter("img_1"), " (2)");
+    assert_eq!(taken.counter("other/IMG_1"), "");
+    assert!(taken.file("IMG_1.jpg") && !taken.file("img_1.JPG"));
+    assert!(taken.stem("Caf\u{E9}") && !taken.stem("CAFE\u{301}"));
+    taken.release("img_1.jpg");
+    assert!(taken.file("IMG_1.jpg"));
     assert_eq!(taken.folder(&["Trip".to_owned()]), "Trip/");
     let spelled = ["TRIP".to_owned(), "Day".to_owned()];
     assert_eq!(taken.folder(&spelled), "Trip/Day/");
     // No folder where the checksums go.
     assert_eq!(taken.folder(&[SUMS.to_owned()]), "SHA256SUMS_/");
+}
+
+/// Every name a Unix filesystem has room for is kept there. Anywhere else a name is kept that every
+/// system takes, and only the part that is not is changed.
+#[test]
+fn an_imported_name_is_kept_where_the_target_holds_it() {
+    let long = format!("a.{}", "0".repeat(250));
+    let cut = format!("a.{}", "0".repeat(LONGEST - 2));
+    for (name, portable, unix) in [
+        ("holiday.jpg", "holiday.jpg", "holiday.jpg"),
+        ("UPPER.Final.PNG", "UPPER.Final.PNG", "UPPER.Final.PNG"),
+        ("README", "README", "README"),
+        (".hidden", ".hidden", ".hidden"),
+        ("Cafe\u{301}.jpg", "Cafe\u{301}.jpg", "Cafe\u{301}.jpg"),
+        ("trailing.", "trailing", "trailing."),
+        ("a:b.JPG", "a_b.JPG", "a:b.JPG"),
+        ("a.jpg:1 ?*", "a.jpg_1 __", "a.jpg:1 ?*"),
+        ("nul.txt", "nul_.txt", "nul.txt"),
+        ("../../x.jpg", "_._.._x.jpg", "_._.._x.jpg"),
+        ("..\\x.jpg", "_._x.jpg", "_._x.jpg"),
+        ("..", "", ""),
+        ("two\nlines.jpg", "two_lines.jpg", "two_lines.jpg"),
+        ("gpj.\u{202E}exe", "gpj._exe", "gpj._exe"),
+        (&long, &cut, &cut),
+    ] {
+        for (target, expected) in [(Target::Portable, portable), (Target::Unix, unix)] {
+            let kept = imported(name, target).map(|(stem, ending)| stem + &ending);
+            assert_eq!(kept.unwrap_or_default(), expected, "{name:?} {target:?}");
+            assert_eq!(target.holds(name), name == expected, "{name:?} {target:?}");
+        }
+    }
+}
+
+#[test]
+fn an_archive_and_a_windows_filesystem_take_portable_names() {
+    let other = |name: &str| Target::on(&Filesystem::Other(name.to_owned()));
+    for name in ["exfat", "vfat", "msdos", "ntfs3", "fuseblk", "fuse.ntfs-3g"] {
+        assert_eq!(other(name), Target::Portable, "{name}");
+    }
+    for name in ["ext4", "xfs", "btrfs", "apfs", "tmpfs", "fuse.mergerfs"] {
+        assert_eq!(other(name), Target::Unix, "{name}");
+    }
+    let share = Filesystem::Network("cifs".to_owned());
+    assert_eq!(Target::on(&share), Target::Portable);
+    assert_eq!(Target::on(&Filesystem::Unidentified), Target::Unix);
+    let zip = Target::of(Container::Zip, Path::new("/nowhere"));
+    assert_eq!(zip, Target::Portable);
 }

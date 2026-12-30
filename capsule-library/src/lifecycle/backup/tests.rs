@@ -1782,6 +1782,44 @@ fn a_restore_replaces_a_damaged_original_and_leaves_a_sound_one() {
     assert_eq!(fs::read(&media).unwrap(), sound);
 }
 
+/// A restore that fails takes back what it wrote and nothing else: an original that was there
+/// before it, with no chain that names it, may be the only copy.
+#[test]
+fn a_failed_restore_leaves_an_original_that_was_in_place() {
+    use crate::lifecycle::import::{WriteFault, with_write_fault};
+
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    let id = *restored.keys().next().unwrap();
+    let held = b.assets.remove(&id).unwrap();
+    let media = b.media_path(&held);
+    let sound = fs::read(&media).unwrap();
+    let (sidecar, blob) = (b.sidecar_path(&held), b.metadata_blob_path(&held));
+    for signed in [&b.provenance_path(&held), &sidecar, &blob] {
+        fs::remove_file(signed).unwrap();
+    }
+
+    let mut fail = |b: &mut Workspace| {
+        with_write_fault(WriteFault::ChainRename, 0, || {
+            b.apply_peer_restored(&restored[&id], &mut artifact, &a.directory)
+        })
+        .expect_err("the chain does not land");
+        assert!(!sidecar.exists() && !blob.exists());
+    };
+    fail(&mut b);
+    assert_eq!(fs::read(&media).unwrap(), sound);
+
+    // One that the restore brought itself goes again.
+    fs::remove_file(&media).unwrap();
+    fail(&mut b);
+    assert!(!media.exists());
+}
+
 /// The exporter's key comes from the restoring account's directory and from nowhere else.
 #[test]
 fn an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported() {

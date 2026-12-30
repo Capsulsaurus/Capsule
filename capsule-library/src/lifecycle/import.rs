@@ -384,6 +384,16 @@ pub(super) fn hash_file(path: &Path) -> io::Result<Hash32> {
     Ok(hasher.finalize())
 }
 
+/// The original of an asset whose files are written.
+pub(super) enum OriginalToWrite {
+    /// It waits under its staged name.
+    Staged(StagedOriginal),
+    /// The caller put it at the media path for this asset, so it goes again if the write fails.
+    Placed,
+    /// It was at the media path before, so it stays whatever happens.
+    Held,
+}
+
 /// An import's library copy of its original, written to `{media}.tmp` while it is encrypted
 /// and renamed into place only once the asset has self-verified. Dropped uncommitted — the
 /// import failed after the copy began — it removes the `.tmp`, so a failed import leaves no
@@ -1075,26 +1085,36 @@ impl Workspace {
 
     /// Write the signed artifacts of `asset` and rename its staged original into place among them:
     /// after the sidecar and before the chain, so that a crash at any point leaves no original
-    /// without a sidecar that names it. One fsync of the directory makes all of it durable. `None`
-    /// is an original already there.
+    /// without a sidecar that names it. One fsync of the directory makes all of it durable.
     ///
     /// When the write fails before the chain is on disk, nothing anchors the other files, so those
-    /// that were not there before are removed again: a failed import, restore or adoption leaves
-    /// nothing behind.
+    /// that this run made are removed again: a failed import, restore or adoption leaves nothing
+    /// behind. What was there before stays, an original above all.
     pub(super) fn write_staged_asset(
         &self,
         asset: &AssetState,
-        original: Option<StagedOriginal>,
+        original: OriginalToWrite,
     ) -> Result<()> {
+        // A path that cannot be looked at may hold a file.
+        let is_absent = |path: &Path| matches!(path.try_exists(), Ok(false));
         let chain = self.provenance_path(asset);
         let signed = [self.sidecar_path(asset), self.metadata_blob_path(asset)];
         let staged = signed.iter().chain([&chain]).map(|path| tmp_path(path));
         let mut added: Vec<PathBuf> = staged.collect();
-        added.extend(signed.into_iter().filter(|path| !path.exists()));
+        added.extend(signed.into_iter().filter(|path| is_absent(path)));
         let media = self.media_path(asset);
-        if original.is_none() || !media.exists() {
+        let is_ours = match &original {
+            OriginalToWrite::Staged(_) => is_absent(&media),
+            OriginalToWrite::Placed => true,
+            OriginalToWrite::Held => false,
+        };
+        if is_ours {
             added.push(media);
         }
+        let original = match original {
+            OriginalToWrite::Staged(staged) => Some(staged),
+            OriginalToWrite::Placed | OriginalToWrite::Held => None,
+        };
         self.commit_with_original(&[asset], original)
             .inspect_err(|error| {
                 #[cfg(test)]
@@ -2119,7 +2139,7 @@ impl Workspace {
         match original {
             SealedFrom::Copy(staged, file) => {
                 drop(file);
-                self.write_staged_asset(&asset, Some(staged))?;
+                self.write_staged_asset(&asset, OriginalToWrite::Staged(staged))?;
             }
             SealedFrom::InPlace(held) => flushed = self.write_relocated_asset(&asset, &held)?,
         }

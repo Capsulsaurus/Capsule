@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use capsule_library::export::{
     Event, ExportReport, JobSummary, NoOriginal, Original, Originals, OriginalsHere, Plan, Refusal,
+    Renamed,
 };
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::fetch::BlobSource;
@@ -96,6 +97,7 @@ pub struct DryRun<'a> {
     bytes: u64,
     parts: Vec<PlannedPart<'a>>,
     pub(crate) refused: &'a [Refusal],
+    renamed: &'a [Renamed],
     warnings: &'a [String],
 }
 
@@ -118,6 +120,7 @@ impl<'a> DryRun<'a> {
                 .sum(),
             parts: plan.parts.iter().map(part).collect(),
             refused: &plan.refused,
+            renamed: &plan.renamed,
             warnings,
         }
     }
@@ -137,6 +140,7 @@ impl<'a> DryRun<'a> {
         for refusal in self.refused {
             let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
         }
+        tell_renamed(&mut out, self.renamed);
         let _ = writeln!(
             out,
             "{} files, about {}, to {}. Nothing was written.",
@@ -145,6 +149,14 @@ impl<'a> DryRun<'a> {
             self.destination.display()
         );
         out
+    }
+}
+
+/// A line for each original that has another name than it came with.
+fn tell_renamed(out: &mut String, renamed: &[Renamed]) {
+    for file in renamed {
+        let (imported, path, reason) = (&file.imported, &file.path, file.reason);
+        let _ = writeln!(out, "Renamed: {imported:?} is {path:?}: {reason}.");
     }
 }
 
@@ -168,6 +180,12 @@ pub fn warnings(plan: &Plan, free: Option<u64>) -> Vec<String> {
     }
     for remark in &plan.search_remarks {
         said.push(format!("About the search: {remark}."));
+    }
+    if !plan.renamed.is_empty() {
+        said.push(format!(
+            "{} originals get another name than they were imported with.",
+            plan.renamed.len()
+        ));
     }
     let (assets, bytes) = plan.remote();
     if !assets.is_empty() {
@@ -275,6 +293,7 @@ pub fn render(report: &ExportReport) -> String {
     for refusal in &report.refused {
         let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
     }
+    tell_renamed(&mut out, &report.renamed);
     for failure in &report.failed {
         let _ = writeln!(out, "Failed: {}: {}.", failure.asset, failure.reason);
     }

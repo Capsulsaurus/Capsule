@@ -711,7 +711,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             stack: None,
         };
         let register = |ws: &Self| -> super::Result<()> {
-            ws.write_staged_asset(&asset, Some(original))?;
+            ws.write_staged_asset(&asset, super::import::OriginalToWrite::Staged(original))?;
             // After the asset's own files, as on import: a derivative is regenerable, so a
             // failure to write one is logged and never fails the adoption.
             ws.persist_derivatives(&asset, &derivatives);
