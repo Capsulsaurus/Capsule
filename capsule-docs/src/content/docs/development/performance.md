@@ -142,6 +142,20 @@ has a display without a graphics card, so what a real screen adds is not measure
 memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
 alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
 
+Large stills, in release builds on the same machine with 31 GB of memory, on btrfs. The peak is the kernel's, the higher
+of two runs. An import held such a file two or three times, and now holds it once, and of a JPEG no more than 16 MiB after
+its picture. Opening the library takes 278 MiB before that. A run that copies is counted from after it, and one that
+relocates with it.
+
+| Imported                                   | Copy, before | Copy, now | Relocate, before | Relocate, now |
+| ------------------------------------------ | ------------ | --------- | ---------------- | ------------- |
+| JPEG of 12 megapixels with 944 MB after it | 1,846 MiB    | 169 MiB   | 1,846 MiB        | 277 MiB       |
+| Four of them in one run                    | 5,482 MiB    | 526 MiB   | 5,468 MiB        | 568 MiB       |
+| TIFF of 34 megapixels, 16 bits, 203 MB     | 610 MiB      | 546 MiB   | 610 MiB          | 545 MiB       |
+| JPEG of 125 megapixels, 66 MB              | 1,284 MiB    | 1,284 MiB | 1,285 MiB        | 1,285 MiB     |
+
+What is left of the TIFF and of the last JPEG is mostly pixels being decoded.
+
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy
