@@ -1931,7 +1931,12 @@ fn a_library_on_a_full_or_dead_disk_says_so_when_it_is_opened() {
 
     let lib = TempDir::new().unwrap();
     drop(crate::library::init::init_library(lib.path(), "Photos").unwrap());
-    for (code, says) in [(FULL, "is full"), (BROKEN, "cannot be read or written")] {
+    for (code, free, says) in [
+        (FULL, 8 << 10, "is full"),
+        (FULL, 8 << 30, "takes no more files"),
+        (BROKEN, 8 << 30, "cannot be read or written"),
+    ] {
+        crate::library::space::room::say(lib.path(), free);
         fail(lib.path(), code, 0);
         let refused = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS)
             .map(drop)
