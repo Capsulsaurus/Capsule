@@ -157,9 +157,13 @@ originals were compared with the generated files again, in their bytes, their re
 the library. The import that moves its files left the 24 that it must not take whole and where they were, and named each
 with its reason.
 
-**Every kill is one of the process**, which keeps what the system has cached. They say nothing about a power cut or a
-drive that is pulled out. The sandbox has faults for power and disks
-([#1556](https://github.com/Capsulsaurus/Capsule/issues/1556)), and no rehearsal has run with them.
+**Every kill is one of the process**, which keeps what the system has cached, so the rehearsal says nothing about a power
+cut or a drive that is pulled out. Power cuts were tried apart from it, in a virtual machine with the library on ext4. No
+original was lost in 526 cuts of an import that moves its files, 453 second cuts while the next open recovered, 40 cuts
+of a copying import and 168 while a library was made. Most were replayed from the recorded log of the disk, and in a part
+of them the import was run on to its end. ZFS, a disk that says a flush is done when it is not, and a large library are
+not covered: [#2045](https://github.com/Capsulsaurus/Capsule/issues/2045). A thumbnail can still be cut short:
+[#2042](https://github.com/Capsulsaurus/Capsule/issues/2042).
 
 | Step                                               | Copy    | Relocate | Peak memory, the higher |
 | -------------------------------------------------- | ------- | -------- | ----------------------- |
@@ -220,6 +224,8 @@ enforces :rule[M8] today.
 ## Gaps
 
 - An import of 300,000 files is not measured: [#2023](https://github.com/Capsulsaurus/Capsule/issues/2023).
+- Power cuts on ZFS, on a disk that lies about flushes and in a large library are not tried:
+  [#2045](https://github.com/Capsulsaurus/Capsule/issues/2045).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:
