@@ -209,6 +209,7 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
     let space = NotEnoughSpace {
         needed: 4711,
         available: 42,
+        no_more_files: false,
     };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);

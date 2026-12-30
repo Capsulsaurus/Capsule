@@ -12,7 +12,8 @@ use std::path::Path;
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotJoined, way_past,
+    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace, NotJoined,
+    way_past,
 };
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -126,8 +127,10 @@ pub enum StoppedEarly {
     NoSpace {
         /// The size of that file and those beside it.
         needed: u64,
-        /// What was free.
+        /// What was free, as the volume tells it.
         available: u64,
+        /// The volume refuses new files although it shows room for them.
+        no_more_files: bool,
     },
     /// The library could no longer be read or written: its disk was pulled or has failed.
     LibraryGone {
@@ -142,6 +145,7 @@ impl From<&ImportStop> for StoppedEarly {
             ImportStop::NoSpace(space) => Self::NoSpace {
                 needed: space.needed,
                 available: space.available,
+                no_more_files: space.no_more_files,
             },
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::LibraryGone(gone) => Self::LibraryGone {
@@ -388,14 +392,28 @@ impl ImportReport {
                 "The library {path} can no longer be read or written, so the import stopped with \
                  {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
-            Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
+            Some(StoppedEarly::NoSpace {
+                needed,
+                available,
+                no_more_files,
+            }) => parts.push(
+                NotEnoughSpace {
+                    needed: *needed,
+                    available: *available,
+                    no_more_files: *no_more_files,
+                }
+                .refusal()
+                .map_or_else(|| format!(
                 "The import needs {} and the library's volume has {} free, so it stopped with \
                  {to_go} file(s) to go. Free at least {} more and run the same command again to go \
                  on.",
                 human_bytes(*needed),
                 human_bytes(*available),
                 human_bytes(needed.saturating_sub(*available))
-            )),
+            ), |refusal| format!(
+                "The import stopped with {to_go} file(s) to go, because {refusal}. Then run the same \
+                 command again to go on."
+            ))),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -597,6 +615,13 @@ pub fn summary_line(report: &ImportReport) -> String {
         )),
         Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
             "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::NoSpace {
+            no_more_files: true,
+            ..
+        }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because the library's volume takes no more files.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(

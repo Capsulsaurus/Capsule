@@ -52,7 +52,9 @@ use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
-use crate::library::volume::{Trouble, elsewhere_full, readable, trouble_of};
+use crate::library::volume::{
+    Trouble, elsewhere_full, no_more_files, readable, shows_room, trouble_of,
+};
 use crate::library::{LibraryGone, available_bytes};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
@@ -462,19 +464,39 @@ fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
 /// The library's volume does not have room for the files an import would bring in: for all of them,
 /// and then nothing was written, or for the next one of a run that stopped there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the import needs {} and the library's volume has {} free; free at least {} more, or import a \
-     part of the source",
-    readable(*.needed),
-    readable(*.available),
-    readable(.needed.saturating_sub(*.available))
-)]
+#[error("{}", self.told())]
 pub struct NotEnoughSpace {
     /// The size of the files to import. Their thumbnails and records come on top. For files that are
     /// moved in place it is the room for those alone.
     pub needed: u64,
-    /// What this user can still write to the volume.
+    /// What this user can still write to the volume, as the volume tells it.
     pub available: u64,
+    /// The volume refuses new files although it shows room for them, as one without inodes does. To
+    /// free the difference does not help then.
+    pub no_more_files: bool,
+}
+
+impl NotEnoughSpace {
+    /// What is wrong with the library's volume that shows room, and what to do.
+    #[must_use]
+    pub fn refusal(&self) -> Option<String> {
+        self.no_more_files.then(|| {
+            let what = no_more_files(self.available);
+            format!("the library's volume {what}")
+        })
+    }
+
+    fn told(&self) -> String {
+        self.refusal().unwrap_or_else(|| {
+            format!(
+                "the import needs {} and the library's volume has {} free; free at least {} more, or \
+                 import a part of the source",
+                readable(self.needed),
+                readable(self.available),
+                readable(self.needed.saturating_sub(self.available))
+            )
+        })
+    }
 }
 
 /// Why an import cannot go on writing to its library.
@@ -513,8 +535,18 @@ pub(crate) fn shortfall(root: &Path, next: u64) -> NotEnoughSpace {
         let least = RELOCATION_FLOOR.max(available.saturating_add(RELOCATION_PER_FILE));
         next.saturating_add(least)
     };
-    tracing::error!(needed, available, "import: the library's volume is full");
-    NotEnoughSpace { needed, available }
+    let no_more_files = shows_room(root, next);
+    tracing::error!(
+        needed,
+        available,
+        no_more_files,
+        "import: the library's volume is full"
+    );
+    NotEnoughSpace {
+        needed,
+        available,
+        no_more_files,
+    }
 }
 
 /// [`volume_trouble`], for a file that was not imported because of `error`. Not for one that says
@@ -555,7 +587,12 @@ fn ensure_space(
     tracing::debug!(needed, available, "import: free space looked at");
     if needed > available {
         tracing::error!(needed, available, "import: refused, the files do not fit");
-        return Err(NotEnoughSpace { needed, available }.into());
+        return Err(NotEnoughSpace {
+            needed,
+            available,
+            no_more_files: false,
+        }
+        .into());
     }
     Ok(available)
 }
@@ -1230,6 +1267,7 @@ fn below_the_floor(workspace: &Workspace) -> Option<NotEnoughSpace> {
         NotEnoughSpace {
             needed: RELOCATION_FLOOR,
             available,
+            no_more_files: false,
         }
     })
 }

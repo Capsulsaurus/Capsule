@@ -1759,8 +1759,13 @@ fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
                 assert_eq!(done, 8, "{case}");
                 match summary.stopped.expect(&case) {
                     ImportStop::NoSpace(space) if code == FULL => {
-                        assert!(space.needed > space.available, "{case}");
-                        assert!(space.to_string().contains("free at least"));
+                        // The disk of this test has room, and refuses all the same.
+                        assert!(space.no_more_files, "{case}");
+                        let said = space.to_string();
+                        assert!(
+                            said.contains("inodes") && !said.contains("at least"),
+                            "{said}"
+                        );
                     }
                     ImportStop::LibraryGone(gone) if code == BROKEN => {
                         assert_eq!(gone, LibraryGone(lib.clone()), "{case}");
@@ -1935,6 +1940,7 @@ fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
     let space = NotEnoughSpace {
         needed: 100,
         available: 99,
+        no_more_files: false,
     };
     assert_eq!(summary.stopped, Some(ImportStop::NoSpace(space)));
     assert_eq!(

@@ -770,6 +770,7 @@ fn a_streamed_run_pauses_at_the_file_that_has_no_room() {
     let space = NotEnoughSpace {
         needed,
         available: 99,
+        no_more_files: false,
     };
     assert_eq!(report.halted, Some(StreamHalt::NoSpace(space)));
     assert_eq!(report.outcomes.len(), 1, "{:?}", report.outcomes);

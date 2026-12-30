@@ -85,6 +85,7 @@ fn what_is_wrong_with_a_librarys_disk_is_said_plainly() {
     let dir = library();
     let failed = format!("CBOR error: {}", io::Error::from_raw_os_error(FULL));
     fail(dir.path(), FULL, 0);
+    crate::library::space::room::say(dir.path(), 8 << 10);
     let told = volume_failure(dir.path(), &failed).unwrap();
     assert!(
         told.contains("is full") && told.contains("Free at least 256 MiB"),
@@ -96,4 +97,22 @@ fn what_is_wrong_with_a_librarys_disk_is_said_plainly() {
     assert_eq!(volume_failure(dir.path(), "wrong passphrase"), None);
     let nothing = tempfile::tempdir().unwrap();
     assert_eq!(volume_failure(nothing.path(), &failed), None);
+}
+
+/// The message of SQLite says nothing of a full disk, and the free bytes nothing of the inodes.
+#[test]
+fn a_disk_that_takes_no_new_files_is_not_told_to_be_short_of_space() {
+    let dir = library();
+    let message = "database error: unable to open database file";
+    assert_eq!(volume_failure(dir.path(), message), None);
+    fail(dir.path(), FULL, 0);
+    let told = volume_failure(dir.path(), message).unwrap();
+    assert!(
+        told.contains("takes no more files") && told.contains("inodes"),
+        "{told}"
+    );
+    assert!(!told.contains("Free at least"), "{told}");
+    crate::library::space::room::say(dir.path(), 8 << 10);
+    let told = volume_failure(dir.path(), message).unwrap();
+    assert!(told.contains("is full, with 8 KiB free"), "{told}");
 }

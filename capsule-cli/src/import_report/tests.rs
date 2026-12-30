@@ -382,8 +382,19 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
     let full = ImportStop::NoSpace(NotEnoughSpace {
         needed: 3 << 20,
         available: 1 << 20,
+        no_more_files: false,
+    });
+    let refused = ImportStop::NoSpace(NotEnoughSpace {
+        needed: 6 << 30,
+        available: 5 << 30,
+        no_more_files: true,
     });
     for (stop, kind, said) in [
+        (
+            refused,
+            "no_space",
+            "takes no more files, although it shows 5 GiB",
+        ),
         (full, "no_space", "needs 3 MiB and the library's volume has"),
         (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
         (gone, "source_gone", "/mnt is no longer there"),
