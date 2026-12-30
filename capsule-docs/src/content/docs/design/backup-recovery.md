@@ -233,7 +233,7 @@ B6. An earlier record of an epoch whose key is not held stands once its signatur
 
 B7. A dry run makes every check the restore makes and writes nothing. Its report gives each asset one outcome, the same one the restore then gives it.
 
-B8. A restore never overwrites newer local state. An identical head is a no-op, any other held head is left alone, and only an absent asset is applied, with its chain. A restore of an asset that fails removes only the files it wrote, so an original that was already in place stays.
+B8. A restore never overwrites newer local state. An identical head is a no-op, any other held head is left alone, and only an absent asset is applied, with its chain. A restore of an asset that fails removes only the files it wrote, so an original that was already in place stays. A file that has the name of the original and is another or a damaged one goes to quarantine (:rule[design/filesystem/client#L17]), and the restore goes on.
 
 B9. An asset the library knows with another head is set aside and named, never left out silently. The report says whether the copy in the file is older, newer or divergent, or whether the library purged the asset.
 
@@ -362,7 +362,7 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Commands: `capsule-cli/tests/with_server/backup.rs::a_backup_is_written_checked_and_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_export_takes_only_the_recovery_secret_in_force`, `capsule-library/src/lifecycle/backup/tests.rs::a_check_counts_what_a_restore_would_add_and_adds_nothing`.
 - :rule[B6]: `capsule-library/src/lifecycle/backup/tests.rs::a_backup_with_a_late_record_restores_and_the_record_still_waits`.
-- :rule[B8]: `capsule-library/src/lifecycle/backup/tests.rs::a_failed_restore_leaves_an_original_that_was_in_place`.
+- :rule[B8]: `capsule-library/src/lifecycle/backup/tests.rs::a_failed_restore_leaves_an_original_that_was_in_place`, `capsule-library/src/lifecycle/backup/tests.rs::a_restore_sets_a_damaged_original_without_a_chain_aside_and_goes_on`.
 - :rule[B7]: `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`.
 - :rule[B9]: `capsule-library/src/lifecycle/backup/tests.rs::a_photo_set_aside_is_named_with_how_its_history_differs`, `capsule-library/src/lifecycle/backup/tests.rs::a_checkpoint_past_the_other_head_is_later_and_no_conflict`.
 - :rule[B11]: `capsule-library/src/lifecycle/backup/tests.rs::a_restored_photo_keeps_its_metadata_and_its_folder`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_a_newer_version_wrote_is_refused`, `capsule-cli/tests/with_server/backup.rs::a_photo_restored_without_its_metadata_is_named_and_is_a_failure`.

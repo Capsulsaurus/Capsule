@@ -230,7 +230,7 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
     let whole = files(&ws, id);
     let at = ws.derivatives_dir(&ws.assets[&id]);
     for (name, bytes) in &whole {
-        let is_bundle = name.ends_with(".cbor");
+        let is_bundle = name.contains(".derivatives.");
         for left in [
             Some(Vec::new()),
             Some(bytes[..bytes.len() / 2].to_vec()),
@@ -250,8 +250,7 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
             assert_eq!(run(&ws).complete, 1, "{name}");
         }
     }
-    let unfinished = |name: &String| name.ends_with(".tmp");
-    assert!(!files(&ws, id).keys().any(unfinished));
+    assert!(!files(&ws, id).keys().any(|name| name.contains(".tmp")));
 }
 
 /// A bundle that is there and cannot be read may be a newer build's. Neither a run nor a first upload

@@ -1820,6 +1820,65 @@ fn a_failed_restore_leaves_an_original_that_was_in_place() {
     assert!(!media.exists());
 }
 
+/// A damaged original whose chain is lost does not stop a restore: it goes to quarantine, with or
+/// without a sidecar beside it, and every photo comes back. A sound one is kept under its own name.
+#[test]
+fn a_restore_sets_a_damaged_original_without_a_chain_aside_and_goes_on() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let archive = src.path().join("backup.tar");
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let originals: BTreeMap<Uuid, Vec<u8>> = (0..5_u8)
+        .map(|n| {
+            // A restore names a JPEG `.jpeg`, so the first is in the way of its own and the others
+            // are beside it.
+            let ending = if n == 0 { "jpeg" } else { "jpg" };
+            let photo = src.path().join(format!("{n}.{ending}"));
+            let bytes = [b"\xFF\xD8\xFF photo ".as_slice(), &[n]].concat();
+            fs::write(&photo, &bytes).unwrap();
+            (ws.import_asset(album, &photo).unwrap(), bytes)
+        })
+        .collect();
+    ws.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    let ids: Vec<Uuid> = originals.keys().copied().collect();
+    let path = |id: &Uuid| ws.media_path(ws.asset(id).unwrap());
+    let (with_sidecar, alone, sound) = (path(&ids[0]), path(&ids[1]), path(&ids[2]));
+    for id in &ids[..4] {
+        fs::remove_file(ws.provenance_path(ws.asset(id).unwrap())).unwrap();
+    }
+    fs::remove_file(ws.sidecar_path(ws.asset(&ids[1]).unwrap())).unwrap();
+    fs::remove_file(path(&ids[3])).unwrap();
+    fs::write(&with_sidecar, b"damaged 0").unwrap();
+    fs::write(&alone, b"damaged 1").unwrap();
+    drop(ws);
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.asset_ids(), [ids[4]]);
+    let import = ws.import_backup(&archive, b"pw").unwrap();
+    assert_eq!((import.added, import.refused.len()), (4, 0));
+    let check = |ws: &Workspace| {
+        for (id, bytes) in &originals {
+            assert_eq!(&ws.read_plaintext(id).unwrap(), bytes);
+        }
+        let mut aside: Vec<_> = ws.quarantined();
+        aside.sort_by_key(|held| held.asset_id);
+        let held: Vec<_> = aside
+            .iter()
+            .map(|held| (held.asset_id, fs::read(&held.file).unwrap()))
+            .collect();
+        let damaged = [
+            (ids[0], b"damaged 0".to_vec()),
+            (ids[1], b"damaged 1".to_vec()),
+        ];
+        assert_eq!(held, damaged);
+        assert_eq!(ws.original_path(&ids[2]).unwrap(), sound);
+    };
+    check(&ws);
+    drop(ws);
+    check(&Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap());
+}
+
 /// The exporter's key comes from the restoring account's directory and from nowhere else.
 #[test]
 fn an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported() {
