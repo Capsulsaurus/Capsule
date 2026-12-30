@@ -76,6 +76,54 @@ fn a_finished_picture_is_stacked_with_the_photo_it_was_made_of() {
     desk.is_settled();
 }
 
+/// A collect has an import record, so the check takes no collected file for one whose record is lost.
+/// One that takes nothing has none.
+#[test]
+fn what_is_collected_is_in_an_import_record() {
+    use crate::import::ImportRecords;
+    use crate::import::record::{RecordedOutcome, RunState};
+
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    let records = ImportRecords::of(desk.ws.root());
+    let before = records.run_ids().unwrap();
+    let unnamed = desk.ws.lost_records().not_in_an_import_record;
+    desk.put("a_1.png", &picture("edited"));
+    desk.put("a_1.png.dop", b"its edit");
+    let folder = desk.folder();
+    desk.ws.collect_edits(&folder, true, &|| {}).unwrap();
+    assert_eq!(records.run_ids().unwrap(), before, "a dry run writes none");
+
+    let report = desk.collect();
+    assert_eq!(report.collected.len(), 2);
+    let runs = records.run_ids().unwrap();
+    let new: Vec<_> = runs.iter().filter(|id| !before.contains(id)).collect();
+    let [run] = new.as_slice() else {
+        panic!("one record: {new:?}");
+    };
+    let run = records.run(**run).unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    for (file, brought) in run.files.iter().zip(&report.collected) {
+        assert_eq!(file.outcome, RecordedOutcome::Imported);
+        assert_eq!(file.asset_id, brought.asset);
+        assert!(file.path.ends_with(&brought.path), "{:?}", file.path);
+    }
+    assert_eq!(run.files.len(), 2);
+    assert_eq!(desk.ws.lost_records().not_in_an_import_record, unnamed);
+    desk.is_settled();
+    assert_eq!(records.run_ids().unwrap(), runs, "nothing was taken");
+
+    // One that is really gone is still told.
+    let gone = desk
+        .ws
+        .root()
+        .join(format!(".library/imports/{}.jsonl", run.run_id));
+    std::fs::remove_file(gone).unwrap();
+    let lost = desk.ws.lost_records().not_in_an_import_record;
+    assert_eq!(lost.len(), unnamed.len() + 2);
+}
+
 #[test]
 fn an_edited_photo_has_the_time_of_its_photo() {
     let mut desk = Desk::new();
