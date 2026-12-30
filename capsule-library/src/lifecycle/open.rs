@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use capsule_core::cbor;
 use capsule_core::content_type::{extension_for, is_extension_of};
@@ -807,6 +807,7 @@ impl Workspace {
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
+            sent: Mutex::default(),
             library,
             argon2_params: params,
             share_links: HashMap::new(),
@@ -966,6 +967,17 @@ impl Workspace {
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
     ) -> Result<Self> {
+        Self::open_there(root, passphrase, params, dek_binding, signer_binding)
+            .map_err(|error| error.or_of_the_volume(root))
+    }
+
+    fn open_there(
+        root: &Path,
+        passphrase: &[u8],
+        params: capsule_core::crypto::primitives::Argon2Params,
+        dek_binding: Option<HardwareDekBinding>,
+        signer_binding: Option<HardwareSignerBinding>,
+    ) -> Result<Self> {
         // Before anything that writes, so that a library whose account file comes back is as it was.
         Self::has_account(root)?;
         let library = crate::library::open_library(root)?;
@@ -1055,6 +1067,7 @@ impl Workspace {
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
+            sent: Mutex::default(),
             library,
             argon2_params: params,
             share_links: HashMap::new(),
@@ -1597,7 +1610,7 @@ impl Workspace {
     }
 
     /// Whether the directory file at `root` already holds exactly `directory`.
-    fn persisted_directory_is(root: &Path, directory: &DeviceDirectory) -> bool {
+    pub(super) fn persisted_directory_is(root: &Path, directory: &DeviceDirectory) -> bool {
         let Ok(on_disk) = fs::read(Self::directory_path(root)) else {
             return false;
         };

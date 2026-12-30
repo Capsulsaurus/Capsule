@@ -562,13 +562,18 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
                 (SUMS, sums.as_bytes()),
             ]);
             let source = dir.path().to_path_buf();
-            lose(&source, &source.join(name), Op::Open, passes);
+            let file = source.join(name);
+            lose(&source, &file, Op::Open, passes);
             let scanned = scan_with_records(std::slice::from_ref(&source), &Exclusions::default());
             if passes == reads {
                 assert!(scanned.is_ok(), "{name} is read {reads} times");
             } else {
                 let error = scanned.unwrap_err();
-                assert_eq!(error.downcast_ref(), Some(&SourceGone(source)), "{name}");
+                assert_eq!(
+                    error.downcast_ref(),
+                    Some(&SourceGone(source, Some(file))),
+                    "{name}"
+                );
             }
         }
     }

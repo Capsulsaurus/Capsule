@@ -8,22 +8,120 @@
 //! Every read of a source goes through here: [`retried`] for one call, and [`SteadyFile`] for the
 //! bytes of a file.
 
+use std::collections::VecDeque;
 use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long to wait before each further attempt. A read is tried once more than there are waits,
 /// so for 7 seconds at the most, beside the time the system itself takes to fail.
-const WAITS: [Duration; 3] = if cfg!(test) {
-    [Duration::ZERO; 3]
-} else {
-    [
-        Duration::from_secs(1),
-        Duration::from_secs(2),
-        Duration::from_secs(4),
-    ]
-};
+const WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// How long where the connection is not what fails: another file of the same disk reads, or
+/// [`SEVERAL`] files in a row were given up after the full wait.
+const SHORT_WAITS: [Duration; 3] = [Duration::from_millis(20); 3];
+const SEVERAL: u32 = 5;
+
+/// How many files were given up since one was read.
+static GIVEN_UP: AtomicU32 = AtomicU32::new(0);
+
+/// The last files that were read, of any source, newest first, with the file system each is on.
+static READ_WELL: Mutex<VecDeque<(PathBuf, Option<u64>)>> = Mutex::new(VecDeque::new());
+const REMEMBERED: usize = 32;
+
+/// Forget what the reads before a run say of the connection, which may be another one now.
+pub(crate) fn begin() {
+    GIVEN_UP.store(0, Ordering::Relaxed);
+}
+
+fn read_well() -> MutexGuard<'static, VecDeque<(PathBuf, Option<u64>)>> {
+    READ_WELL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Up to `most` files in the folder `source` or below it that were read in this process, newest
+/// first, each once. One that is not there any more, as after it was moved into the library, is left
+/// out.
+pub(crate) fn read_well_below(source: &Path, most: usize) -> Vec<PathBuf> {
+    let below: Vec<PathBuf> = read_well()
+        .iter()
+        .filter(|(path, _)| path.starts_with(source))
+        .map(|(path, _)| path.clone())
+        .collect();
+    let is_there = |path: &PathBuf| {
+        !std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    };
+    below.into_iter().filter(is_there).take(most).collect()
+}
+
+/// Read the start of the file at `path` from its disk, once, past what the system has in memory.
+/// Returns how much there was.
+pub(crate) fn read_from_disk(path: &Path) -> io::Result<usize> {
+    faults::check(path, faults::Op::Open, 0)?;
+    let mut file = File::open(path)?;
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{Advice, fadvise};
+        // Only advice: where it is not taken, a file that was not read yet still tells.
+        let _ = fadvise(&file, 0, None, Advice::DontNeed);
+    }
+    faults::check(path, faults::Op::Read, 0)?;
+    file.read(&mut [0; 4096])
+}
+
+/// The file system `path` is on, by its nearest folder that can be looked at.
+fn device_of(path: &Path) -> Option<u64> {
+    path.ancestors()
+        .find_map(|at| std::fs::metadata(at).ok())
+        .and_then(|metadata| device(&metadata))
+}
+
+/// Whether a file that was read before, on the disk of `path`, reads now. Then what fails is `path`.
+fn another_reads(path: &Path) -> bool {
+    let device = device_of(path);
+    let others: Vec<PathBuf> = read_well()
+        .iter()
+        .filter(|(other, on)| *on == device && other != path)
+        .map(|(other, _)| other.clone())
+        .collect();
+    for other in others {
+        match read_from_disk(&other) {
+            Ok(_) => return true,
+            Err(error) if may_pass(&error) => return false,
+            // Moved, or deleted.
+            Err(_) => {}
+        }
+    }
+    false
+}
+
+fn waits_for(path: &Path) -> [Duration; 3] {
+    if GIVEN_UP.load(Ordering::Relaxed) >= SEVERAL || another_reads(path) {
+        SHORT_WAITS
+    } else {
+        WAITS
+    }
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "not every platform names the file system"
+)]
+pub(crate) fn device(metadata: &Metadata) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    Some(metadata.dev())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn device(_: &Metadata) -> Option<u64> {
+    None
+}
 
 /// The system's codes for a failed device or connection that have no [`ErrorKind`] of their own.
 #[cfg(windows)]
@@ -86,7 +184,7 @@ fn retried_after<T>(
         Err(error) if may_pass(&error) => error,
         settled => return settled,
     };
-    for (attempt, wait) in (2..).zip(WAITS) {
+    for (attempt, wait) in (2..).zip(waits_for(path)) {
         tracing::warn!(
             path = %path.display(),
             error = %last,
@@ -94,12 +192,13 @@ fn retried_after<T>(
             wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
             "import: a read of the source failed; trying it again"
         );
-        std::thread::sleep(wait);
+        faults::pause(path, wait);
         match read() {
             Err(error) if may_pass(&error) => last = error,
             settled => return settled,
         }
     }
+    GIVEN_UP.fetch_add(1, Ordering::Relaxed);
     tracing::error!(path = %path.display(), error = %last, "import: a read of the source was given up");
     Err(last)
 }
@@ -170,6 +269,15 @@ impl Read for SteadyFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.steadily(|file| file.read(buf))?;
         faults::count(&self.path, read);
+        if read > 0 {
+            GIVEN_UP.store(0, Ordering::Relaxed);
+            if self.position == 0 {
+                let mut well = read_well();
+                well.retain(|(path, _)| *path != self.path);
+                well.truncate(REMEMBERED - 1);
+                well.push_front((self.path.clone(), device(&self.metadata)));
+            }
+        }
         self.position += read as u64;
         Ok(read)
     }
@@ -203,6 +311,10 @@ pub(crate) mod faults {
 
     #[inline]
     pub(crate) fn count(_: &Path, _: usize) {}
+
+    pub(crate) fn pause(_: &Path, wait: std::time::Duration) {
+        std::thread::sleep(wait);
+    }
 }
 
 /// Failures of the source, for the tests to inject. They are found by path, because an import reads

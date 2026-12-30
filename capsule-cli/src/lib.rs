@@ -86,6 +86,7 @@ mod imports;
 pub mod info;
 pub mod integrity;
 mod library;
+mod lost_records;
 pub mod metadata_time;
 pub mod moderation;
 pub mod network;
@@ -104,6 +105,7 @@ mod reports;
 mod reset;
 pub mod restore;
 pub mod search;
+mod sent;
 mod server_keys;
 mod server_wait;
 pub mod session;
@@ -645,6 +647,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
             LibraryCommands::Info { path, json } => library::info(&path, json)?,
             LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
+            LibraryCommands::RepairConfig { path, name, json } => {
+                library::repair_config(&path, name, json)?;
+            }
             LibraryCommands::Check {
                 library,
                 content,
@@ -680,7 +685,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                previews::make(&ws, &library, json)?;
+                let unread = sent::note(&ws).await;
+                previews::make(&ws, &library, unread, json)?;
             }
             LibraryCommands::Quarantine {
                 library,
@@ -835,7 +841,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             };
 
             let mut plan_result = plan(&scan_result, ws.db(), &config)
-                .map_err(|e| eyre!("Planning the import failed: {e}"))?;
+                .map_err(|e| import_run::failed("Planning the import failed", ws.root(), &e))?;
 
             if stream {
                 return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
@@ -891,7 +897,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             });
             stopper.end();
-            let summary = executed.map_err(|e| eyre!("The import failed: {e}"))?;
+            let summary =
+                executed.map_err(|e| import_run::failed("The import failed", ws.root(), &e))?;
             // Whoever stopped the import does not want what comes after it either.
             let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
@@ -3785,6 +3792,7 @@ fn describe_open_error(error: &LifecycleError) -> String {
              library's media folder.",
             path.display()
         ),
+        LifecycleError::Library(cause) => library::describe_error(cause),
         other => other.to_string(),
     }
 }
@@ -3941,7 +3949,7 @@ fn base_cache_budget() -> Result<cache::BaseBudget> {
 
 /// A byte count for a human: `2 GiB`.
 fn human_bytes(bytes: u64) -> String {
-    humansize::format_size(bytes, humansize::BINARY)
+    capsule_library::library::readable(bytes)
 }
 
 /// The plan lines `capsule cache budget` and `capsule cache sweep` print.
@@ -4115,6 +4123,7 @@ async fn push_workspace(
     // An asset handed to another device and still inside its deadline is that device's to
     // upload; a re-queued one is pushed from here.
     let delegated = peer::delegated_for_push(workspace.device_id());
+    workspace.note_sent(sent::known_for_push(workspace.device_id()).await);
     let run = || remote::PushRun {
         assets: only.clone(),
         delegated: delegated.clone(),
@@ -4383,6 +4392,8 @@ async fn check_workspace(
 ) -> Result<()> {
     let repair = options.repair;
     let library = workspace.root().to_path_buf();
+    // So that the check counts what `library previews` would make. What cannot be read is logged.
+    let _ = sent::note(workspace).await;
     let mut report = integrity::check(workspace, options)
         .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
     if repair && !report.originals_wanted().is_empty() {
@@ -5474,20 +5485,17 @@ fn open_library_or_err(path: &Path) -> Result<Library> {
 
 fn describe_library_error(path: &Path, error: LibraryError) -> eyre::Report {
     match error {
-        LibraryError::CorruptVersion(msg) => {
-            eyre!(
-                "Library at {} has a corrupt version file: {}",
-                path.display(),
-                msg
-            )
-        }
         LibraryError::Locked { pid, hostname, .. } => eyre!(
             "Library at {} is locked by PID {} on {}. Is another Capsule instance running?",
             path.display(),
             pid,
             hostname
         ),
-        other => eyre!("Failed to open library at {}: {other}", path.display()),
+        other => eyre!(
+            "Failed to open library at {}: {}",
+            path.display(),
+            library::describe_error(&other)
+        ),
     }
 }
 

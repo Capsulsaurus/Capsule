@@ -5,6 +5,7 @@ expression: "redact_asset_ids(&run(&scratch,\n&[\"import\", path(&source), \"--l
 status: 0
 --- stdout ---
 {
+  "attributes_not_taken": 0,
   "candidates": 4,
   "dated_by_filesystem": 4,
   "derivatives_decode_failed": 0,
@@ -19,9 +20,11 @@ status: 0
   "left_in_place": 0,
   "links_not_followed": 0,
   "not_reached": 0,
+  "nothing_read": false,
   "outcomes": [
     {
       "asset_id": "[ASSET_ID]",
+      "attributes_not_taken": [],
       "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
@@ -34,6 +37,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "attributes_not_taken": [],
       "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",
@@ -46,6 +50,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "attributes_not_taken": [],
       "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "deferred",
@@ -58,6 +63,7 @@ status: 0
     },
     {
       "asset_id": "[ASSET_ID]",
+      "attributes_not_taken": [],
       "capture_source": "filesystem",
       "deferred_formats": 0,
       "derivatives": "not_applicable",

@@ -653,6 +653,77 @@ fn derivative_tiers(library: &Path) -> (usize, usize, usize) {
     )
 }
 
+/// With the CLI's database and the hand-off ledger unreadable, a library that is on no server gets
+/// all its pictures. One that may be on a server gains what its record allows, begins no chain again,
+/// and says what could not be read.
+#[test]
+fn previews_are_made_when_what_was_sent_cannot_be_read() {
+    let fx = fixture();
+    let pixels = (0..3200 * 48).flat_map(|n: u32| [(n % 251) as u8, (n / 3200 * 5) as u8, 90]);
+    let photo: Vec<u8> = b"P6\n3200 48\n255\n"
+        .iter()
+        .copied()
+        .chain(pixels)
+        .collect();
+    std::fs::remove_file(fx.source.join("photo.jpg")).expect("clear the source");
+    std::fs::write(fx.source.join("photo.ppm"), photo).expect("write the photo");
+    fx.run(
+        &[
+            "import",
+            path(&fx.source),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    );
+    let make = || -> serde_json::Value {
+        let args = [
+            "library",
+            "previews",
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+    let made = |report: &serde_json::Value| {
+        let unread = report["sent_unread"].as_array().expect("a list").len();
+        (
+            count(report, "thumbnails"),
+            count(report, "previews"),
+            count(report, "maybe_sent"),
+            unread,
+        )
+    };
+
+    // Beside the database is where the ledgers are. Neither reads from here on.
+    let data = fx.home.join("data").join("capsulecli");
+    std::fs::create_dir_all(&data).expect("the CLI's data directory");
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(data.join(format!("capsule.sqlite{suffix}")));
+    }
+    std::fs::write(data.join("capsule.sqlite"), [b'x'; 8192]).expect("damage the database");
+    let ledgers = data.join("peer");
+    let _ = std::fs::remove_dir_all(&ledgers);
+    std::fs::write(&ledgers, b"no directory").expect("damage the ledgers");
+
+    let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.note_published_directory(&ws.device_directory().clone())
+        .expect("the library joins an account");
+    drop(ws);
+    assert_eq!(made(&make()), (0, 1, 0, 2), "the record names a thumbnail");
+
+    let derivatives = sole_asset_on_disk(&fx.library).0.join("derivatives");
+    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    assert_eq!(made(&make()), (0, 0, 1, 2), "no chain is begun again");
+
+    std::fs::remove_file(fx.library.join(".library/directory.seen.cbor")).expect("no account");
+    assert_eq!(made(&make()), (1, 1, 0, 0), "nothing was ever sent");
+}
+
 /// An import makes the thumbnail and says that the preview is still to make; the command makes it.
 /// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
 /// do changes no file.
@@ -2120,6 +2191,99 @@ fn awkward_names_come_through_a_moving_import() {
 #[test]
 fn awkward_names_come_through_a_relocating_import() {
     awkward_names_come_through(&["--relocate"]);
+}
+
+/// The tags a file manager keeps in the file system are named by an import that copies. One that
+/// relocates keeps them, since the file is the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn tags_of_the_file_system_are_named_by_a_copy_and_kept_by_a_relocation() {
+    const TAGS: &str = "user.xdg.tags";
+    for relocates in [false, true] {
+        let fx = fixture();
+        let photos = fx.home.join("photos");
+        write_files(
+            &photos,
+            &[("tagged.jpg", b"tagged"), ("plain.jpg", b"plain")],
+        );
+        let tagged = photos.join("tagged.jpg");
+        rustix::fs::setxattr(&tagged, TAGS, b"beach", rustix::fs::XattrFlags::empty())
+            .expect("the scratch file system keeps extended attributes");
+        let mut import = vec!["import", path(&photos), "--json"];
+        import.extend(["--library", path(&fx.library), "--passphrase-stdin"]);
+        import.extend(relocates.then_some("--relocate"));
+        let report: serde_json::Value =
+            serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+        assert_eq!(count(&report, "imported"), 2, "{report}");
+
+        let lines = report["outcomes"].as_array().expect("outcomes");
+        let line = lines.iter().find(|line| line["path"] == path(&tagged));
+        let named = &line.expect("its line")["attributes_not_taken"];
+        let original = reopened(&fx)
+            .original_path(&asset_of(&report, &tagged))
+            .expect("its original");
+        let mut held = [0; 16];
+        let held = rustix::fs::getxattr(&original, TAGS, &mut held[..]);
+        if relocates {
+            assert_eq!(count(&report, "attributes_not_taken"), 0, "{report}");
+            assert_eq!(named, &serde_json::json!([]));
+            assert_eq!(held, Ok(b"beach".len()));
+        } else {
+            assert_eq!(count(&report, "attributes_not_taken"), 1, "{report}");
+            assert_eq!(named, &serde_json::json!([TAGS]));
+            assert!(held.is_err(), "the copy has them: the report is wrong");
+        }
+    }
+}
+
+/// A power cut can empty the thumbnails of a recent import and leave the metadata of a photo that
+/// never came in. A check says both, does not fail, and names the command that makes the thumbnails.
+#[test]
+fn a_check_after_a_power_cut_names_the_command_for_torn_thumbnails() {
+    let fx = fixture();
+    // Large enough to have a thumbnail of its own.
+    let photo = capsule_e2e::fixtures::large_synthetic_jpeg();
+    std::fs::write(fx.source.join("photo.jpg"), photo).expect("write a large photo");
+    fx.import();
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+    let previews = [&["library", "previews"], &library[..]].concat();
+    fx.run(&previews, true);
+    let is_thumbnail = |file: &PathBuf| path(file).contains(".thumbnail.");
+    let thumbnails: Vec<PathBuf> = files_of(&fx.library.join("media"))
+        .into_iter()
+        .filter(is_thumbnail)
+        .collect();
+    assert!(!thumbnails.is_empty(), "the fixture has a thumbnail");
+    for thumbnail in &thumbnails {
+        std::fs::write(thumbnail, b"").expect("empty it");
+    }
+    let id = reopened(&fx).asset_ids()[0];
+    let kept = reopened(&fx)
+        .create_metadata_blob_path(&id)
+        .expect("its place");
+    let leftover = kept.with_file_name(format!("{}.create-metadata.bin", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(leftover.parent().expect("a folder")).expect("create it");
+    std::fs::write(&leftover, b"sealed").expect("leave it");
+
+    // `run` asserts the exit status, which is that of a whole library.
+    let check = [&["library", "check"], &library[..]].concat();
+    let said = fx.run(&check, true);
+    let command = format!("capsule library previews --library {}", path(&fx.library));
+    assert!(said.contains(&command), "{said}");
+    assert!(said.contains(path(&leftover)), "{said}");
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&fx.run(&[args, &["--json"]].concat(), true)).expect("JSON")
+    };
+    let report = json(&check);
+    assert_eq!(report["derivatives_to_make"]["thumbnails_torn"], 1);
+    assert_eq!(
+        report["harmless_leftovers"],
+        serde_json::json!([path(&leftover)])
+    );
+
+    fx.run(&previews, true);
+    assert_eq!(json(&check)["derivatives_to_make"]["photos"], 0);
+    assert!(leftover.is_file(), "a check only names it");
 }
 
 /// A photo is known by its bytes, so one with an odd ending is still a photo with a thumbnail.

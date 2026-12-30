@@ -1683,15 +1683,15 @@ impl FfiWorkspace {
     /// Every blob comes back whole, the original included. To push without holding the
     /// original in memory, use [`FfiSession::push_asset`](crate::ffi::FfiSession::push_asset).
     ///
-    /// Building the bundle records the original's upload source guard; once every blob is
-    /// materialised nothing re-derives the original from this bundle again, so the guard is
-    /// released before the blobs are returned. A later call re-verifies the plaintext against
-    /// the signed content address and records it afresh.
+    /// Building the bundle records the original's upload source guard, which stays: it is the
+    /// library's lasting mark that the asset may have been sent, and this call does not learn what
+    /// becomes of the blobs. [`FfiSession::push_asset`](crate::ffi::FfiSession::push_asset)
+    /// releases it once the server's receipts are kept, and a purge forgets it.
     pub fn upload_blobs(&self, asset_id: String) -> Result<Vec<FfiUploadBlob>, FfiError> {
         let asset_id = parse_uuid("asset_id", &asset_id)?;
         self.with(|ws| {
             let bundle = ws.upload_bundle(&asset_id)?;
-            let blobs = crate::push::bundle_blobs(&bundle)
+            crate::push::bundle_blobs(&bundle)
                 .into_iter()
                 .map(|(blob, hash)| {
                     // The FFI hands each blob across as one buffer, so the original is
@@ -1706,21 +1706,7 @@ impl FfiWorkspace {
                         hash,
                     })
                 })
-                .collect::<Result<Vec<_>, FfiError>>()?;
-            // Released under the same lock, so no bundle built in between loses its guard.
-            match ws.release_upload_guard(&asset_id) {
-                Ok(released) => tracing::debug!(
-                    %asset_id,
-                    released,
-                    "ffi: every blob materialised; the original's upload guard released"
-                ),
-                Err(error) => tracing::warn!(
-                    %asset_id,
-                    %error,
-                    "ffi: the original's upload guard could not be released"
-                ),
-            }
-            Ok(blobs)
+                .collect()
         })
     }
 

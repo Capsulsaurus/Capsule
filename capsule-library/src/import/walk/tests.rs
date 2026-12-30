@@ -106,5 +106,8 @@ fn a_walk_ends_when_its_source_is_gone() {
         }
     };
     let gone = walk(dir.path(), |_| true, met).unwrap_err();
-    assert_eq!(gone, SourceGone(dir.path().to_path_buf()));
+    assert_eq!(
+        gone,
+        SourceGone(dir.path().to_path_buf(), Some(dir.path().join("a")))
+    );
 }

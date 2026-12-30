@@ -106,6 +106,24 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
         LifecycleError::Library(LibraryError::Locked { .. }) => {
             Ok(("another process has it open", None))
         }
+        LifecycleError::Library(LibraryError::ConfigUnreadable { .. }) => Ok((
+            "its config, .library/config.cbor, is missing or damaged; no photo is in it, and \
+             `capsule library repair-config` writes it again",
+            None,
+        )),
+        LifecycleError::Library(LibraryError::ConfigTooNew { .. }) => {
+            Ok(("a newer version of Capsule wrote its config", None))
+        }
+        LifecycleError::Library(LibraryError::Unfinished(_)) => Ok((
+            "its creation was cut off, and nothing was imported into it; remove the folder and run \
+             `capsule library init` again",
+            None,
+        )),
+        LifecycleError::Library(LibraryError::VersionMissing(_)) => Ok((
+            "its version file, .library/version.cbor, is missing; delete nothing in it, and put \
+             that file back from a copy",
+            None,
+        )),
         LifecycleError::AccountFileMissing(_) => Ok((
             "its account file, .library/account.cbor, is missing; put it back from a backup",
             None,

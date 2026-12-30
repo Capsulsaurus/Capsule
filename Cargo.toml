@@ -355,6 +355,25 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+# The signatures and their hashes. Every write to a library signs and verifies, so unoptimized they
+# are most of the time of each test that writes many photos: the cull of 203 of them took 48 s, and
+# takes 25 s so, with 15 s of processor time instead of 41 s.
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.module-lattice]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.shake]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
 
 # The same settings for the test profile, spelled out rather than inherited.
 #

@@ -799,7 +799,7 @@ fn a_source_that_is_not_there_is_told_and_does_not_stop_the_session() {
         let Event::ImportFinished { outcome, cancelled } = desk.next() else {
             panic!("no end of the import");
         };
-        let gone = ImportFailure::SourceGone(SourceGone(missing));
+        let gone = ImportFailure::SourceGone(SourceGone(missing, None));
         assert_eq!(outcome.unwrap_err(), gone);
         assert!(!cancelled);
     }
@@ -901,7 +901,8 @@ fn an_import_that_skips_unchanged_files_goes_by_their_size_and_time() {
 #[test]
 fn why_an_import_ended_is_told_by_kind() {
     type Cause = Box<dyn std::error::Error + Send + Sync>;
-    let gone = SourceGone("/mnt/nas".into());
+    let gone = SourceGone("/mnt/nas".into(), None);
+    let library = capsule_library::library::LibraryGone("/mnt/usb".into());
     let space = NotEnoughSpace {
         needed: 2,
         available: 1,
@@ -909,8 +910,16 @@ fn why_an_import_ended_is_told_by_kind() {
     for (cause, failure) in [
         (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),
         (Cause::from(space), ImportFailure::NoSpace(space)),
+        (
+            Cause::from(library.clone()),
+            ImportFailure::LibraryGone(library),
+        ),
         ("else".into(), ImportFailure::Other("else".to_owned())),
     ] {
-        assert_eq!(ImportFailure::from(cause), failure);
+        let failure_of = ImportFailure::from(cause);
+        assert_eq!(failure_of, failure);
+        // Once the disk it names is back or has room, the same import goes on.
+        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_));
+        assert_eq!(failure_of.can_go_on(), is_of_a_disk);
     }
 }

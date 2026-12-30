@@ -13,7 +13,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -33,6 +33,7 @@ use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_e
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
 use crate::library::media_name::Record;
+use crate::utils::paths::{sync_dir, sync_file};
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
 /// protocol version (server-side validation, invariant 5). Every other blob — and every
@@ -610,6 +611,9 @@ impl Workspace {
     /// asset edited since its import carries the copy its first edit kept, not its current blob.
     ///
     /// A preview the import left for later is made first, unless a server has the asset already.
+    /// The derivatives the bundle carries, and the record of them, are flushed before it is
+    /// returned: a server may have their manifests long before a receipt says so, and what a power
+    /// cut tore afterwards could only be replaced by a second chain, which receivers refuse.
     ///
     /// # Errors
     ///
@@ -617,7 +621,7 @@ impl Workspace {
     /// library no longer holds: an edit made before the library kept that blob replaced it.
     /// [`LifecycleError::CiphertextMismatch`] when the plaintext on disk no longer re-derives to
     /// the signed ciphertext. [`LifecycleError::Db`] when the original's source guard cannot be
-    /// persisted.
+    /// persisted, and [`LifecycleError::Io`] when the derivatives cannot be flushed.
     ///
     /// The hashing pass that verifies the original records its source guards (identity and
     /// every STREAM chunk's tag), and the bundle persists them in the catalog until
@@ -630,7 +634,7 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         // The receipts of an upload are kept beside the chain.
         self.ensure_in_place(asset_id)?;
-        self.make_preview_before_upload(asset);
+        self.make_missing_before_upload(asset);
         let album = self.album(&asset.album_id)?;
         let create_record = asset
             .chain
@@ -649,13 +653,18 @@ impl Workspace {
 
         let epoch = create.amk_version.0;
         let original = self.verified_original(asset, album, create)?;
-        self.record_upload_guard(&asset.asset_id, &original)?;
         let ciphertext_hash = create.ciphertext_hash;
 
+        let set = self.derivative_blobs(asset, album, epoch);
+        self.flush_derivatives(asset, &set)?;
         let DerivativeSet {
             blobs: derivatives,
             manifests: derivative_manifests,
-        } = self.derivative_blobs(asset, album, epoch);
+        } = set;
+        // Last: from here on the derivatives count as sent.
+        self.record_upload_guard(&asset.asset_id, &original)?;
+        let tiers = derivatives.iter().map(|derivative| derivative.role);
+        self.note_carried(asset.asset_id, tiers);
         tracing::debug!(
             album_id = %asset.album_id,
             amk_version = epoch,
@@ -823,8 +832,64 @@ impl Workspace {
             .map_err(|e| {
                 LifecycleError::Db(format!("releasing the upload guard of {asset_id}: {e}"))
             })?;
+        // The guard was what said that a bundle was built.
+        self.note_sent([*asset_id]);
         tracing::debug!(%asset_id, released, "upload guard released");
         Ok(released)
+    }
+
+    /// Take note that a server has `asset_ids`, or that they were handed to another device, for as
+    /// long as this workspace is open. Others may then hold the chains of their derivatives, so
+    /// none is begun again. Whoever knows it from a feed or a hand-off ledger says so before it
+    /// builds a bundle or makes what is missing; the library itself knows of its receipts and of
+    /// the bundles it built.
+    pub fn note_sent(&self, asset_ids: impl IntoIterator<Item = Uuid>) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        for asset_id in asset_ids {
+            sent.entry(asset_id).or_default();
+        }
+    }
+
+    /// [`note_sent`](Self::note_sent), where the server's feed was read: it lists derivative
+    /// manifests of these `tiers` of `asset_id`, and of no other.
+    pub fn note_listed(&self, asset_id: Uuid, tiers: impl IntoIterator<Item = DerivativeRole>) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        sent.insert(asset_id, Some(tiers.into_iter().collect()));
+    }
+
+    /// A bundle carries these `tiers` of `asset_id`, so what the feed listed before is out of date.
+    fn note_carried(&self, asset_id: Uuid, tiers: impl IntoIterator<Item = DerivativeRole>) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Some(listed)) = sent.get_mut(&asset_id) {
+            listed.extend(tiers);
+        }
+    }
+
+    /// Whether the feed was read and lists `asset_id` without a manifest of `tier`.
+    pub(super) fn is_listed_without(&self, asset_id: &Uuid, tier: DerivativeRole) -> bool {
+        let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let listed = sent.get(asset_id).and_then(Option::as_ref);
+        listed.is_some_and(|tiers| !tiers.contains(&tier))
+    }
+
+    /// Whether a server is known to have `asset`, or another device was given it: by a receipt on
+    /// file or by [`note_sent`](Self::note_sent). Receipts that cannot be read count as one.
+    pub(super) fn is_known_sent(&self, asset: &AssetState) -> bool {
+        let noted = |id| {
+            let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+            sent.contains_key(id)
+        };
+        noted(&asset.asset_id)
+            || self
+                .receipts_of(asset)
+                .map_or(true, |receipts| !receipts.is_empty())
+    }
+
+    /// Whether a server or another device may have `asset`: it is known to
+    /// ([`is_known_sent`](Self::is_known_sent)), or a bundle of it was built, whose manifests go up
+    /// long before the receipts are stored. A catalog that cannot be read counts as a bundle.
+    pub(super) fn may_be_sent(&self, asset: &AssetState) -> bool {
+        self.is_known_sent(asset) || self.has_upload_guard(&asset.asset_id).unwrap_or(true)
     }
 
     /// Whether the server proved that it holds this asset as it was created: a custody receipt of
@@ -1019,6 +1084,32 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Flush the pictures of `set`, which an import does not, and the record that names them.
+    fn flush_derivatives(&self, asset: &AssetState, set: &DerivativeSet) -> Result<()> {
+        if set.manifests.is_empty() {
+            return Ok(());
+        }
+        let month = self.dir_of(asset);
+        let dir = month.join("derivatives");
+        let stem = asset.asset_id.simple().to_string();
+        let pictures = set.blobs.iter().filter_map(|blob| {
+            derivative_path(&dir, &stem, derivative_role_name(blob.role), &blob.format)
+        });
+        let record = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
+        let flush = |path: &Path, sync: fn(&Path) -> io::Result<()>| {
+            sync(path).map_err(|e| LifecycleError::Io(format!("flush {}: {e}", path.display())))
+        };
+        for path in pictures.chain([record]) {
+            flush(&path, sync_file)?;
+        }
+        flush(&dir, sync_dir)?;
+        flush(&month, sync_dir)?;
+        tracing::trace!(asset_id = %asset.asset_id, "upload bundle: derivatives flushed");
+        Ok(())
+    }
+}
+
 /// What [`Workspace::derivative_blobs`] reads back: the derivative ciphertexts and the signed
 /// manifests that open them, as the two [`UploadBundle`] fields they become.
 #[derive(Debug, Default)]
@@ -1081,8 +1172,14 @@ pub(super) fn read_derivative_bytes(
     role_name: &str,
     format: &str,
 ) -> Option<Vec<u8>> {
+    fs::read(derivative_path(dir, stem, role_name, format)?).ok()
+}
+
+/// Where the bytes of one derivative are, by **(role, format)**. `None` for a `format` that has no
+/// file.
+fn derivative_path(dir: &Path, stem: &str, role_name: &str, format: &str) -> Option<PathBuf> {
     let extension = DerivativeFormat::parse(format)?.extension()?;
-    fs::read(dir.join(format!("{stem}.{role_name}.{extension}"))).ok()
+    Some(dir.join(format!("{stem}.{role_name}.{extension}")))
 }
 
 #[cfg(test)]

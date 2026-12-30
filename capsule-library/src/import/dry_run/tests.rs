@@ -152,7 +152,7 @@ fn a_forecast_ends_when_its_source_is_gone() {
 
     lose(src.path(), &photo, Op::Open, 0);
     let gone = foresee(&plan, &source).unwrap_err();
-    assert_eq!(gone, SourceGone(src.path().to_path_buf()));
+    assert_eq!(gone, SourceGone(src.path().to_path_buf(), Some(photo)));
 }
 
 /// Each file of the export `src` that would be imported, by name, and what would date it.

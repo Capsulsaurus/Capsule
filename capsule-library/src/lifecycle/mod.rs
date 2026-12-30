@@ -51,6 +51,7 @@ mod integrity;
 mod key_rotation;
 mod late;
 mod locate;
+mod lost_records;
 mod metadata;
 mod mls_group;
 mod newer;
@@ -77,10 +78,10 @@ pub mod time_batch;
 mod unanchored;
 mod upload;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
@@ -92,7 +93,7 @@ use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::provenance::{ProvenanceChain, trashed_by};
+use capsule_core::crypto::provenance::{DerivativeRole, ProvenanceChain, trashed_by};
 use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
@@ -139,6 +140,7 @@ pub use self::integrity::{
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
+pub use self::lost_records::{DerivativesToMake, LostRecords};
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub(crate) use self::open::is_lost_original;
@@ -178,6 +180,9 @@ pub enum LifecycleError {
     /// Filesystem error.
     #[error("io: {0}")]
     Io(String),
+    /// The library's disk is full, gone or broken, as this says in plain words.
+    #[error("{0}")]
+    Volume(String),
     /// The source of an import was written to while it was read. It was not imported.
     #[error(
         "{} changed while it was read, so it was not imported; run the import again once nothing \
@@ -562,6 +567,21 @@ pub enum LifecycleError {
     },
 }
 
+impl LifecycleError {
+    /// This error, of work on the library at `root`, or what is wrong with the disk of the library if
+    /// that is why.
+    #[must_use]
+    pub fn or_of_the_volume(self, root: &Path) -> Self {
+        match crate::library::volume_failure(root, &self.to_string()) {
+            Some(told) => {
+                tracing::error!(root = %root.display(), error = %self, "lifecycle: the library's disk is at fault");
+                Self::Volume(told)
+            }
+            None => self,
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, LifecycleError>;
 
 /// One album's key material across one or more epochs.
@@ -943,6 +963,12 @@ pub struct Workspace {
     displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
+    /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
+    /// with the tiers the feed lists of each, where that is known.
+    ///
+    /// **Session-scoped**: whoever opens the workspace reads them again from the feed and the
+    /// hand-off ledger. The library's own receipts and upload guards say the same of most.
+    sent: Mutex<HashMap<Uuid, Option<HashSet<DerivativeRole>>>>,
 }
 
 fn now_rfc3339() -> String {

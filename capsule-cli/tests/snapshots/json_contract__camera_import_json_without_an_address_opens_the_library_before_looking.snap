@@ -6,4 +6,4 @@ status: 1
 --- stdout ---
 
 --- stderr ---
-{"error":{"code":null,"exit_status":1,"kind":"failed","message":"Failed to open signed workspace: open library: corrupt or missing version file: No such file or directory (os error 2)"},"schema":1}
+{"error":{"code":null,"exit_status":1,"kind":"failed","message":"Failed to open signed workspace: there is no Capsule library at lib"},"schema":1}

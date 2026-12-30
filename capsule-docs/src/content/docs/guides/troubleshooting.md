@@ -191,12 +191,18 @@ deleting can remove the context you need to recover.
    `capsule trash restore --library <path> --asset <id>` brings one back, with or without a server
    ([](/guides/user-guide/#delete-safely)).
 3. If a command says that `.library/account.cbor` or `.library/albums.cbor` is missing, put that file back
-   from a backup of the library. Nothing was changed, and Capsule makes no new one, because new keys
+   from a copy of the library ([](/guides/user-guide/#what-to-copy-elsewhere)). Nothing was changed, and Capsule makes no new one, because new keys
    can't open what is there. The photos in `media/` are ordinary files and stay readable without it.
-   Without a backup, and with a server account, recover the account into a new library as step 5 says.
+   Without a backup, and with a server account, recover the account into a new library as step 7 says.
 4. A photo that was renamed, moved or damaged in the library's folder can often be put back without a server:
    [](/guides/user-guide/#something-is-missing-or-renamed).
-5. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
+5. If a command says that `.library/config.cbor` is missing or damaged, run
+   `capsule library repair-config <path> --name "Photos"`. That file holds only the library's name and two dates.
+6. If a command says that the creation of the library was cut off, remove the folder it names and run
+   `capsule library init` again. Nothing had been imported into it.
+   If a command says that `.library/version.cbor` is missing, delete nothing: put that file back from a copy of the
+   library. The photos in `media/` are ordinary files and stay readable without it.
+7. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 
 If data is lost or corrupted, report it as a bug with the output of each step. Losing or
 corrupting data is a defect, whatever its cause.

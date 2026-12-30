@@ -214,6 +214,7 @@ pub(super) fn stage(target: &Path, bytes: &[u8]) -> Result<Staged> {
 /// Write `bytes` to `path` and fsync the file before returning.
 fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    crate::library::volume::faults::check(path)?;
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()

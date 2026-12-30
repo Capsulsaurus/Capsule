@@ -270,7 +270,7 @@ fn a_check_of_a_folder_that_is_gone_says_which() {
     let Err(failure) = heard.end() else {
         panic!("a check of nothing");
     };
-    assert!(matches!(failure, ImportFailure::SourceGone(SourceGone(path)) if path == gone));
+    assert!(matches!(failure, ImportFailure::SourceGone(SourceGone(path, None)) if path == gone));
 }
 
 // ── How far an import is ─────────────────────────────────────────────────────
@@ -332,6 +332,7 @@ fn what_failed_is_counted_apart_from_what_was_imported() {
         preview_to_make: false,
         left_out: Vec::new(),
         capture_source: None,
+        attributes: Vec::new(),
     };
     for outcome in [
         imported,

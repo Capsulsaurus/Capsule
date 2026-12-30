@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use capsule_library::lifecycle::{Damage, Finding, LifecycleError, Quarantined, Stray, Workspace};
+use capsule_library::lifecycle::{
+    Damage, DerivativesToMake, Finding, LifecycleError, LostRecords, Quarantined, Stray, Workspace,
+};
 use capsule_sdk::fetch::BlobSource;
 use capsule_sdk::sync::FeedEntry;
 use serde::Serialize;
@@ -68,6 +70,12 @@ pub struct CheckReport {
     /// Folders under `media/` that could not be read, and files there that may be a lost original and
     /// could not. What is in them is not known, so the run fails.
     pub unread: Vec<PathBuf>,
+    /// Records the library should hold and does not. No repair brings one back.
+    pub lost_records: LostRecords,
+    /// Thumbnails and previews that `capsule library previews` makes. No damage.
+    pub derivatives_to_make: DerivativesToMake,
+    /// Files that nothing needs and that harm nothing.
+    pub harmless_leftovers: Vec<PathBuf>,
 }
 
 /// What a check does besides looking.
@@ -196,6 +204,9 @@ pub fn check(
     let mut report = CheckReport {
         assets: found.assets,
         originals_hashed: found.originals_hashed,
+        lost_records: workspace.lost_records(),
+        derivatives_to_make: workspace.derivatives_to_make(content),
+        harmless_leftovers: found.take_harmless_leftovers(),
         strays: found.strays,
         unread: found.unread,
         ..CheckReport::default()
@@ -321,6 +332,17 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
     }
 }
 
+/// `path` as an argument of a command to be copied into a shell.
+pub(crate) fn quoted(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+=:@%,".contains(c);
+    if path.chars().all(is_plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
 /// The command that checks this library again with `more` arguments, to be copied.
 struct Commands<'a> {
     library: &'a Path,
@@ -329,13 +351,7 @@ struct Commands<'a> {
 
 impl Commands<'_> {
     fn with(&self, more: &str) -> String {
-        let path = self.library.display().to_string();
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+=:@%,".contains(c);
-        let path = if path.chars().all(is_plain) {
-            path
-        } else {
-            format!("'{}'", path.replace('\'', r"'\''"))
-        };
+        let path = quoted(self.library);
         let content = if self.content { " --content" } else { "" };
         format!("capsule library check --library {path}{content} {more}")
     }
@@ -433,6 +449,14 @@ pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
             commands.repair_from()
         );
     }
+    out.push_str(&crate::lost_records::render(&report.lost_records));
+    out.push_str(&crate::lost_records::render_leftovers(
+        &report.harmless_leftovers,
+    ));
+    out.push_str(&crate::lost_records::render_to_make(
+        report.derivatives_to_make,
+        library,
+    ));
     out
 }
 
@@ -742,16 +766,24 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
 }
 
-/// Why the run fails, when damage is left.
+/// Why the run fails, when damage is left or a record is lost.
 #[must_use]
 pub fn failed_run_reason(report: &CheckReport) -> Option<String> {
-    let (left, unread) = (report.unrepaired().count(), report.unread.len());
-    match (left, unread) {
-        (0, 0) => None,
-        (left, 0) => Some(format!("{left} problem(s) left")),
-        (0, unread) => Some(format!("{unread} folder(s) or file(s) could not be read")),
-        (left, unread) => Some(format!(
-            "{left} problem(s) left, and {unread} folder(s) or file(s) could not be read"
+    let problems = report.unrepaired().count();
+    let lost = report.lost_records.certain();
+    let unread = report.unread.len();
+    let left = [(problems, "problem(s)"), (lost, "lost record(s)")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    match (left.is_empty(), unread) {
+        (true, 0) => None,
+        (false, 0) => Some(format!("{left} left")),
+        (true, unread) => Some(format!("{unread} folder(s) or file(s) could not be read")),
+        (false, unread) => Some(format!(
+            "{left} left, and {unread} folder(s) or file(s) could not be read"
         )),
     }
 }

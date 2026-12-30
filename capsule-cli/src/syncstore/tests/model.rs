@@ -210,7 +210,7 @@ impl Chain {
 }
 
 async fn walk(chain: &Chain, events: Vec<Event>) {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let mut world = World {
         updated: false,
         has_key: false,
@@ -300,7 +300,6 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
     if !unprovable {
         assert_eq!(chain.head(&db).await, furthest, "{events:?}");
     }
-    let _ = std::fs::remove_file(path);
 }
 
 /// No order of events drops an entry that could still verify, takes the head back or lowers a mark,
