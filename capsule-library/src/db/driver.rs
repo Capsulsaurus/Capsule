@@ -436,6 +436,20 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// Show `shown_uuid` of the members of a stack, and hide the others behind it. Writes nothing where
+    /// that is so already.
+    pub(crate) fn show_of_stack(
+        &self,
+        stack_id: &str,
+        shown_uuid: &str,
+    ) -> Result<usize, rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE assets SET is_stack_hidden = (uuid <> ?1)
+             WHERE stack_id = ?2 AND is_stack_hidden <> (uuid <> ?1)",
+            params![shown_uuid, stack_id],
+        )
+    }
+
     /// Let `primary_uuid` stand for the stack, and no other member.
     pub fn update_stack_primary(
         &self,

@@ -2026,10 +2026,10 @@ fn an_open_writes_a_row_that_is_older_than_the_files_of_its_photo() {
         let ws = open_again(lib.path());
         let row = stored_row(&ws, &one);
         assert_ne!(row, before, "{what}");
-        assert_eq!(row, asset_row_from_state(&ws.assets[&one]), "{what}");
+        assert_eq!(row, ws.asset_row(&ws.assets[&one]), "{what}");
         assert_eq!(
             stored_row(&ws, &two),
-            asset_row_from_state(&ws.assets[&two]),
+            ws.asset_row(&ws.assets[&two]),
             "{what}"
         );
         let writes = ws.db().connection().total_changes();
@@ -2080,7 +2080,7 @@ fn the_next_edit_writes_the_rows_that_were_refused() {
     allow_rows(&ws);
     ws.set_caption(&two, "harbour").unwrap();
     for id in [one, two] {
-        assert_eq!(stored_row(&ws, &id), asset_row_from_state(&ws.assets[&id]));
+        assert_eq!(stored_row(&ws, &id), ws.asset_row(&ws.assets[&id]));
     }
     assert!(!ws.lacks_rows());
 }
@@ -2124,7 +2124,7 @@ fn measures_the_comparison_of_the_rows() {
         for n in 0..count {
             let mut asset = kinds[usize::from(n % 100 < edited)].clone();
             asset.asset_id = Uuid::from_u64_pair(0x0190_0000_0000_7000 + (n << 16), (2 << 62) | n);
-            ws.db().upsert_asset(&asset_row_from_state(&asset)).unwrap();
+            ws.db().upsert_asset(&ws.asset_row(&asset)).unwrap();
             ws.assets.insert(asset.asset_id, asset);
         }
         ws.db().commit_batch().unwrap();

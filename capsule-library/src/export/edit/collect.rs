@@ -9,6 +9,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::domain::ImportMode;
 use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar, photo_of_sidecar};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization as _;
@@ -18,6 +19,7 @@ use super::whole::is_whole;
 use super::{EditError, Filed, RECORD, Record, Seen, What, is_not_the_users, key};
 use crate::exif::ResolvedCapture;
 use crate::import::executor::stack_with;
+use crate::import::record::{RunRecorder, RunState, SeenSource};
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::lifecycle::{
     LifecycleError, SidecarEnrichment, SignedImportOptions, Workspace, watched_from_now,
@@ -318,6 +320,7 @@ impl Workspace {
                 ..Collected::default()
             },
             workspace: self,
+            imports: None,
             paths: BTreeMap::new(),
             not_stacked: Vec::new(),
         };
@@ -352,9 +355,17 @@ impl Workspace {
         let Collecting {
             mut record,
             report,
+            imports,
             not_stacked,
             ..
         } = run;
+        if let Some(imports) = imports {
+            imports.end(if report.finished {
+                RunState::Completed
+            } else {
+                RunState::Stopped
+            });
+        }
         // Collected is what is with its photo too, so the next collect takes these again.
         for (path, filed) in not_stacked.into_iter().rev() {
             match filed {
@@ -384,6 +395,8 @@ struct Collecting<'a> {
     workspace: &'a mut Workspace,
     record: Record,
     report: Collected,
+    /// The import record of this collect, once it has a file to import.
+    imports: Option<RunRecorder>,
     /// The files that are in the folder, by their names as names are compared.
     paths: BTreeMap<String, BTreeSet<String>>,
     /// The files whose stack could not be written, and what the record said of each before. This run
@@ -946,18 +959,34 @@ impl Collecting<'_> {
             hidden: attached.is_none() && self.workspace.is_hidden(photo),
             ..SignedImportOptions::default()
         };
+        // Recorded first, under the id the asset gets, as every import is.
+        let seen = SeenSource {
+            stat: Some(source.stat),
+            hash: Some(source.hash),
+        };
+        let asset_id = Uuid::now_v7();
+        let unrecorded = |error| LifecycleError::Io(format!("the import record: {error}"));
+        let mut imports = match self.imports.take() {
+            Some(imports) => imports,
+            None => {
+                RunRecorder::start(self.workspace.root(), ImportMode::Copy).map_err(unrecorded)?
+            }
+        };
+        let begun = imports.importing(&file.full, seen, asset_id, None);
+        let imports = self.imports.insert(imports);
+        begun.map_err(unrecorded)?;
         let read = self
             .workspace
             .read_staged(source, &file.full, watched_from_now(None));
-        let imported = self.workspace.import_read_asset(
-            Uuid::now_v7(),
-            album,
-            &file.full,
-            &options,
-            read,
-            false,
-        )?;
-        Ok(imported.asset_id)
+        let imported = self
+            .workspace
+            .import_read_asset(asset_id, album, &file.full, &options, read, false);
+        match &imported {
+            Ok(_) => imports.imported(asset_id, seen.hash),
+            Err(_) if self.workspace.may_be_kept(&asset_id) => imports.leave_open(),
+            Err(error) => imports.failed(asset_id, error.to_string()),
+        }
+        imported.map(|_| asset_id)
     }
 
     /// Stack `asset` with its photo, and hide it where the photo is hidden. What a person took apart

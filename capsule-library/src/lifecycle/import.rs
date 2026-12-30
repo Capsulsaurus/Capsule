@@ -47,6 +47,7 @@ use super::derivatives::{
     DecodedStill, DerivedStill, PreparedStill, StillSource, decode_still, existing_derivatives,
     provisional_of,
 };
+use super::held_assets::stack_of;
 use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
@@ -677,7 +678,7 @@ fn rfc3339_to_secs(s: &str) -> i64 {
 /// Map a managed asset's in-memory state to its queryable `assets` index row. Deletion state is
 /// derived from the provenance chain's lifecycle actions; media-derived fields (dimensions,
 /// duration, chromahash) stay NULL — they are out of scope in this offline core.
-pub(super) fn asset_row_from_state(asset: &AssetState) -> AssetRow {
+fn asset_row_from_state(asset: &AssetState) -> AssetRow {
     let deleted_at = trashed_by(asset.chain.records())
         .map(|delete| rfc3339_to_secs(&delete.manifest.core.timestamp));
     let is_deleted = deleted_at.is_some();
@@ -686,7 +687,8 @@ pub(super) fn asset_row_from_state(asset: &AssetState) -> AssetRow {
     // rebuild agree on what the views show. A *written* register is authoritative in both arms:
     // `Some(m)` is a placement, a stamped `None` is an explicit departure from a stack. Only a
     // never-written register falls back to `AssetState::stack`, the index-only placement a
-    // import from before the register existed left behind.
+    // import from before the register existed left behind. Which member is shown depends on the
+    // others too, so [`Workspace::asset_row`] asks them.
     let (stack_id, is_stack_hidden) = match asset.sidecar.stack_membership.get() {
         Some(membership) => membership.as_ref().map_or((None, false), |m| {
             (Some(m.stack_id.to_string()), m.role != StackRole::Primary)
@@ -1456,11 +1458,27 @@ impl Workspace {
         Ok(())
     }
 
+    /// The row of `asset`, hidden behind its stack when another member of that stands for it.
+    pub(super) fn asset_row(&self, asset: &AssetState) -> AssetRow {
+        let mut row = asset_row_from_state(asset);
+        if let Some(stack) = stack_of(asset) {
+            let shown = self.assets.stands_for(&stack, Some(asset));
+            row.is_stack_hidden = shown != Some(asset.asset_id);
+        }
+        row
+    }
+
     /// The row, tag, location and search writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
     /// caller can fold them into a larger scope.
     pub(super) fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
-        db.upsert_asset(&asset_row_from_state(asset))?;
+        db.upsert_asset(&self.asset_row(asset))?;
+        // What it is now may give another member its place, or take it.
+        if let Some(stack) = stack_of(asset)
+            && let Some(shown) = self.assets.stands_for(&stack, Some(asset))
+        {
+            db.show_of_stack(&stack.to_string(), &shown.to_string())?;
+        }
         db.set_file_name(
             &asset.asset_id.to_string(),
             asset.sidecar.original_filename.as_deref(),

@@ -191,6 +191,57 @@ impl Workspace {
         }
     }
 
+    /// Where `asset_id` is in its stack. Its role is primary when it is the member that is shown, which
+    /// is the one the register names unless that is in the trash or gone
+    /// ([Organization — Asset Stacking]). `None` in no stack.
+    ///
+    /// [Organization — Asset Stacking]: https://docs/design/organization/#asset-stacking
+    #[must_use]
+    pub fn stack_place(&self, asset_id: &Uuid) -> Option<StackMembership> {
+        let asset = self.assets.get(asset_id)?;
+        let mut place = asset.sidecar.stack_membership.get()?.clone()?;
+        if self.assets.stands_for(&place.stack_id, None) == Some(*asset_id) {
+            place.role = StackRole::Primary;
+        } else if place.role == StackRole::Primary {
+            place.role = StackRole::Member;
+        }
+        Some(place)
+    }
+
+    /// Show the member of `stack` that stands for it in the index, and tell how many rows that
+    /// changed.
+    pub(super) fn show_one_of(&self, stack: &Uuid) -> rusqlite::Result<usize> {
+        let Some(shown) = self.assets.stands_for(stack, None) else {
+            return Ok(0);
+        };
+        let db = &self.library.db;
+        db.show_of_stack(&stack.to_string(), &shown.to_string())
+    }
+
+    /// [`show_one_of`](Self::show_one_of) for every stack: an index that an earlier build wrote, or
+    /// that was made again from a part of the files, may show another member, none or two. A failure
+    /// is a warning, and the next open tries again. Returns whether the index is in line now.
+    pub(super) fn reconcile_stacks(&self) -> bool {
+        let shown: rusqlite::Result<usize> = self.library.db.with_transaction(|| {
+            let mut rows = 0;
+            for stack in self.assets.stacks() {
+                rows += self.show_one_of(stack)?;
+            }
+            Ok(rows)
+        });
+        match shown {
+            Ok(0) => tracing::debug!("reconcile: the index shows one member of each stack"),
+            Ok(rows) => {
+                tracing::info!(rows, "reconcile: other members of stacks are shown now");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "reconcile: the index may show another member of a stack");
+                return false;
+            }
+        }
+        true
+    }
+
     /// The non-trashed members of `stack_id` (assets whose current sidecar stack membership
     /// points at it), sorted.
     fn stack_members(&self, stack_id: Uuid) -> Vec<Uuid> {

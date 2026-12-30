@@ -21,7 +21,7 @@ fn noop_event(_: ImportProgressEvent) {}
 
 /// A workspace with fast Argon2 params + its default album created, so imports have a signed
 /// destination (the executor resolves an unbound context to the derived de facto album).
-fn signed_workspace(dir: &Path) -> Workspace {
+pub(crate) fn signed_workspace(dir: &Path) -> Workspace {
     let mut ws = Workspace::create_with_params(
         dir,
         b"passphrase",
@@ -843,7 +843,7 @@ fn a_failed_stack_write_keeps_its_members_indexed() {
 }
 
 /// Import everything under `src` into `ws`.
-fn import_all(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
+pub(crate) fn import_all(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
     let config = ImportConfig::default();
     let plan_result = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
     execute(
@@ -964,7 +964,7 @@ fn a_new_file_never_stacks_behind_a_trashed_one() {
 }
 
 /// Write `files` under `dir`, making their folders.
-fn write_files(dir: &Path, files: &[(&str, &[u8])]) {
+pub(crate) fn write_files(dir: &Path, files: &[(&str, &[u8])]) {
     for (name, bytes) in files {
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
