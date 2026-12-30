@@ -85,8 +85,8 @@ rsync -a --include='*/' --include='*.cbor' --include='*.bin' --exclude='*' ./lib
 ```
 
 If the disk is lost, copy both folders to `./library` on a new one. Then `capsule library rebuild ./library` and the repair
-below bring the photos back from the old copy. Results that you collected in step 5 are not in the old copy, so copy them
-elsewhere.
+below bring the photos back from the old copy. The old copy lacks the photos you import later and the results you collect
+in step 5, so copy those files elsewhere too. Run the two `rsync` lines again after each change.
 
 **If it stops**, read the last line and run the same command again. It goes on where it was, after Ctrl-C or a power cut
 too. If the check finds a problem, `capsule library check --content --repair --from /mnt/backup/photos --library ./library`
