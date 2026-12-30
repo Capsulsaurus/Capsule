@@ -1294,7 +1294,7 @@ fn a_part_there_twice_gives_each_photo_once() {
             };
             let index = SourceMetadataIndex::from_extracted(&extracted);
             let scan = extracted.to_scan_result();
-            let foretold = plan_by_reading(&scan, ws.db(), &config, &index, None).unwrap();
+            let foretold = plan_by_reading(&scan, ws.db(), &config, &index).unwrap();
             let planned = plan(&scan, ws.db(), &config).unwrap();
             let cancel = CancellationToken::new();
             let done =
@@ -1398,7 +1398,7 @@ fn a_copy_that_differs_in_one_late_byte_stays_a_photo_of_its_own() {
             ..Default::default()
         };
         let scan = extracted.to_scan_result();
-        let counts = crate::import::plan_by_reading(&scan, &db, &config, &index, None)
+        let counts = crate::import::plan_by_reading(&scan, &db, &config, &index)
             .unwrap()
             .counts;
         let each = (counts.to_import, counts.duplicates);

@@ -1280,26 +1280,44 @@ pub(crate) enum RepairCommands {
     /// Re-read each original's EXIF capture time and report every asset whose signed capture
     /// timestamp disagrees with it; with --apply, correct each one as a signed metadata update
     CaptureTime {
-        /// Path to the Capsule library
-        #[arg(long, value_name = "PATH")]
-        library: PathBuf,
-        /// Read the library passphrase from stdin instead of prompting, so the command
-        /// works in scripts and CI where there is no terminal.
-        #[arg(long)]
-        passphrase_stdin: bool,
-        /// Write the corrections. Without this flag the pass only reports what it would
-        /// change; each correction is an irreversible signed record on the asset's chain.
-        #[arg(long)]
-        apply: bool,
-        /// Correct at most this many affected assets in one --apply run (the report still
-        /// covers the whole library); only meaningful with --apply
-        #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u64).range(1..))]
-        limit: Option<u64>,
+        #[command(flatten)]
+        args: RepairArgs,
         /// Print the run as one JSON document on stdout: each `affected` asset with the recorded and
         /// the recovered time, those `corrected`, `unreadable` or `in_trash`, and the other counts
         #[arg(long)]
         json: bool,
     },
+    /// Read the codec, frame rate and duration of each video that an earlier version imported without
+    /// them; with --apply, record them as a signed metadata update that changes nothing else
+    VideoInfo {
+        #[command(flatten)]
+        args: RepairArgs,
+        /// Print the run as one JSON document on stdout: each `affected` video with what its original
+        /// says, those `corrected`, `refused`, `unreadable`, `not_on_device`, `from_guest` or
+        /// `in_trash`, and the other counts
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// What every `capsule repair` pass takes.
+#[derive(Args, Debug)]
+pub(crate) struct RepairArgs {
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub library: PathBuf,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub passphrase_stdin: bool,
+    /// Write the corrections. Without this flag the pass only reports what it would
+    /// change; each correction is an irreversible signed record on the asset's chain.
+    #[arg(long)]
+    pub apply: bool,
+    /// Correct at most this many affected assets in one --apply run (the report still
+    /// covers the whole library); only meaningful with --apply
+    #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u64).range(1..))]
+    pub limit: Option<u64>,
 }
 
 /// What the path costs, as `--path-cost` spells it.

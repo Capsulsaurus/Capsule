@@ -1,5 +1,5 @@
 //! `capsule import --dry-run`: the source read and the plan of an import, and what executing it
-//! would do to each file, with nothing imported.
+//! would do to each file, with nothing imported. The Linux app shows the same report.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    DefaultAlbumContext, Exclusions, FileForecast, ImportConfig, ImportExecutionSummary,
-    ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee, plan_by_reading,
+    DefaultAlbumContext, Exclusions, FileForecast, ForesightError, ImportConfig,
+    ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee,
+    foresee_relocation, plan_by_reading, plan_relocation,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -28,7 +29,7 @@ use crate::output::finish;
 /// What one file would become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum DryRunStatus {
+pub enum DryRunStatus {
     /// It would be imported.
     WouldImport,
     /// It would not, for the reason an import reports by the same name.
@@ -38,7 +39,7 @@ pub(crate) enum DryRunStatus {
 
 /// One source file's line of the report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct DryRunFile {
+pub struct DryRunFile {
     /// The source path.
     pub path: String,
     /// What it would become.
@@ -59,7 +60,7 @@ pub(crate) struct DryRunFile {
 
 /// How many files would be imported of one extension or folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct Tally {
+pub struct Tally {
     /// The extension in lower case, empty for files without one, or the folder.
     pub name: String,
     /// The files that would be imported.
@@ -72,7 +73,7 @@ pub(crate) struct Tally {
 /// same name and is the same number, except that a file can turn out not to decode only when it is
 /// decoded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct DryRunReport {
+pub struct DryRunReport {
     /// Always true, so that this document is not taken for an import's.
     pub dry_run: bool,
     /// Always true: to say this, the dry run read the source, and the import reads it again.
@@ -119,7 +120,8 @@ pub(crate) struct DryRunReport {
 impl DryRunReport {
     /// The report of `forecast`, for a plan of `counts` over `candidates` candidates of `files`
     /// files.
-    fn new(
+    #[must_use]
+    pub fn new(
         candidates: usize,
         files: usize,
         counts: &PlanCounts,
@@ -396,7 +398,8 @@ impl Opened {
 }
 
 /// What would become of `file`, as far as its album goes.
-fn filed(file: &FileForecast) -> Option<Filed> {
+#[must_use]
+pub fn filed(file: &FileForecast) -> Option<Filed> {
     match file {
         FileForecast::Import { .. } => Some(Filed::Imported),
         FileForecast::Skip(ImportOutcome::DuplicateSkipped { existing_uuid }) => {
@@ -448,16 +451,22 @@ pub(crate) fn run(request: Request) -> Result<()> {
         ..ImportConfig::default()
     };
     let relocates_into = request.relocate.then_some(&*request.library);
-    let mut plan = plan_by_reading(&scan, library.db(), &config, &source, relocates_into)
-        .map_err(|e| eyre!("Planning the import failed: {e}"))?;
+    let mut plan = match relocates_into {
+        Some(root) => plan_relocation(&scan, library.db(), &config, &source, root),
+        None => plan_by_reading(&scan, library.db(), &config, &source),
+    }
+    .map_err(|e| eyre!("Planning the import failed: {e}"))?;
     let tight = plan
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
     if tight && !request.relocate && plan.counts.to_import > 0 {
         eprintln!("{}", crate::stream_offer_line().yellow());
     }
-    let forecast = foresee(&plan, &source, relocates_into)
-        .map_err(|e| eyre!("Looking at the files failed: {e}"))?;
+    let forecast = match relocates_into {
+        Some(root) => foresee_relocation(&plan, &source, root),
+        None => foresee(&plan, &source).map_err(ForesightError::from),
+    }
+    .map_err(|e| eyre!("Looking at the files failed: {e}"))?;
     let folder_albums = config.folders.as_ref().map(|folders| {
         let id = match &library {
             Opened::Used(_) => plan.album.as_ref().map(|album| album.album_id),

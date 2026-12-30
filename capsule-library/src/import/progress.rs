@@ -96,6 +96,9 @@ pub enum ImportProgressEvent {
     ImportStarted {
         total_candidates: u64,
         total_files: u64,
+        /// The size of those files, duplicates included, as the plan saw it. Every one of them is
+        /// read, so this is what the time of a run goes by.
+        total_bytes: u64,
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
     /// nothing or that could not be parsed, the manifest of an export that could not be read, a
@@ -111,6 +114,8 @@ pub enum ImportProgressEvent {
     },
     CandidateCompleted {
         index: u64,
+        /// The size of its files as `total_bytes` counts them, whatever became of them.
+        bytes: u64,
         outcomes: Vec<(PathBuf, ImportOutcome)>,
     },
     ImportCompleted {

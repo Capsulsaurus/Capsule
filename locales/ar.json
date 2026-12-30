@@ -2974,6 +2974,286 @@
     "origin": "machine",
     "source": "df0fe9e00d354b01"
   },
+  "app.import_folders.album.held": {
+    "message": "الألبوم: {name}",
+    "origin": "machine",
+    "source": "be3b3d6a0480e1ab"
+  },
+  "app.import_folders.album.new": {
+    "message": "ألبوم جديد: {name}",
+    "origin": "machine",
+    "source": "ac08fff6613e8164"
+  },
+  "app.import_folders.albums.description": {
+    "message": "كل مجلد يقع مباشرة داخل مجلد مختار يضع صوره في ألبوم باسمه. وتذهب الصور الأخرى إلى ألبومك المعتاد.",
+    "origin": "machine",
+    "source": "72295d50850dbebc"
+  },
+  "app.import_folders.albums.title": {
+    "message": "تحويل المجلدات إلى ألبومات",
+    "origin": "machine",
+    "source": "fd6c340a5b1daa4e"
+  },
+  "app.import_folders.by_album": {
+    "message": "حسب الألبوم",
+    "origin": "machine",
+    "source": "5697c832603c36c2"
+  },
+  "app.import_folders.by_folder": {
+    "message": "حسب المجلد",
+    "origin": "machine",
+    "source": "0d6659258c3e9990"
+  },
+  "app.import_folders.by_type": {
+    "message": "حسب النوع",
+    "origin": "machine",
+    "source": "26901eeda3b27dae"
+  },
+  "app.import_folders.changed": {
+    "message": "تغيّر أثناء قراءته. استورده مجددًا عندما لا يكتب فيه أي شيء.",
+    "origin": "machine",
+    "source": "6de93b9766e88243"
+  },
+  "app.import_folders.check.action": {
+    "message": "التحقق أولًا",
+    "origin": "machine",
+    "source": "2fad034636766b18"
+  },
+  "app.import_folders.check.description": {
+    "message": "يعرض التحقق ما سيُستورد ولا يغيّر شيئًا. وهو يقرأ كل ملف، وقد يستغرق ذلك وقتًا مماثلًا لنسخها.",
+    "origin": "machine",
+    "source": "b6d5cf9fc4759ba6"
+  },
+  "app.import_folders.check.result": {
+    "message": "للاستيراد: {files}",
+    "origin": "machine",
+    "source": "f5fa55e83b40e5d4"
+  },
+  "app.import_folders.check.running": {
+    "message": "جارٍ التحقق من الملفات…",
+    "origin": "machine",
+    "source": "2504021803bdc3b4"
+  },
+  "app.import_folders.check.stale": {
+    "message": "غيّرت الاختيار بعد هذا التحقق. تحقق مجددًا لمعرفة ما سيُستورد.",
+    "origin": "machine",
+    "source": "4e30910d56e645c8"
+  },
+  "app.import_folders.check.stop": {
+    "message": "إيقاف التحقق",
+    "origin": "machine",
+    "source": "8e8e3b145b381188"
+  },
+  "app.import_folders.count.damaged": {
+    "message": "استُوردت لكن تعذّرت قراءة الصورة: {count}",
+    "origin": "machine",
+    "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "موجودة في المكتبة أو مكررة في المجلدات: {count}",
+    "origin": "machine",
+    "source": "1e78f15a36f6f3d9"
+  },
+  "app.import_folders.count.excluded": {
+    "message": "مستبعدة بناءً على طلبك: {count}",
+    "origin": "machine",
+    "source": "6ddae29efc3c9a83"
+  },
+  "app.import_folders.count.failed": {
+    "message": "تعذّرت قراءتها أو استيرادها: {count}",
+    "origin": "machine",
+    "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.imported": {
+    "message": "المستوردة: {count}",
+    "origin": "machine",
+    "source": "bc8da4f707489ba4"
+  },
+  "app.import_folders.count.links": {
+    "message": "روابط إلى مجلدات لم تُتبع: {count}",
+    "origin": "machine",
+    "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",
+    "origin": "machine",
+    "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "لم يصل إليها قبل التوقف: {count}",
+    "origin": "machine",
+    "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.undated": {
+    "message": "بلا تاريخ، لذا ستأخذ وقت الاستيراد: {count}",
+    "origin": "machine",
+    "source": "395c8ff756d12728"
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "ملفات بيانات وصفية بلا صورتها: {count}",
+    "origin": "machine",
+    "source": "6530aa5b95927368"
+  },
+  "app.import_folders.description": {
+    "message": "ينسخ Capsule صورك إلى المكتبة. لا يتغيّر ولا يُحذف أي شيء في المجلدات التي تختارها.",
+    "origin": "machine",
+    "source": "8f166184d3922a21"
+  },
+  "app.import_folders.exclude.action": {
+    "message": "استبعاد",
+    "origin": "machine",
+    "source": "e60d6ae911d8a543"
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "لا يمكن استخدام هذا النمط: {detail}",
+    "origin": "machine",
+    "source": "7efd01445a69e80d"
+  },
+  "app.import_folders.exclude.field": {
+    "message": "استبعاد، مثل ‎*.mov أو Thumbnails",
+    "origin": "machine",
+    "source": "70e70f758bbf603e"
+  },
+  "app.import_folders.exclude.name": {
+    "message": "استبعاد {name}",
+    "origin": "machine",
+    "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.failed.folder": {
+    "message": "لا يمكن تحويل أحد المجلدات إلى ألبوم. أعد تسميته أو استبعده. {detail}",
+    "origin": "machine",
+    "source": "26dd936ba60edf29"
+  },
+  "app.import_folders.failed.other": {
+    "message": "تعذّر استيراد الملفات: {detail}",
+    "origin": "machine",
+    "source": "ced051bf8b187b49"
+  },
+  "app.import_folders.flag": {
+    "message": "علامة الصور الجديدة",
+    "origin": "machine",
+    "source": "63ad32c7faad9277"
+  },
+  "app.import_folders.folders.add": {
+    "message": "إضافة مجلدات…",
+    "origin": "machine",
+    "source": "c130be3ef3f9e630"
+  },
+  "app.import_folders.folders.choose": {
+    "message": "اختيار مجلدات للاستيراد",
+    "origin": "machine",
+    "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, zero {يتبقى نحو # يوم} one {يتبقى نحو # يوم} two {يتبقى نحو # يوم} few {يتبقى نحو # أيام} many {يتبقى نحو # يومًا} other {يتبقى نحو # يوم}}",
+    "origin": "machine",
+    "source": "e6cc0c4006818ec2"
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, zero {يتبقى نحو # ساعة} one {يتبقى نحو # ساعة} two {يتبقى نحو # ساعة} few {يتبقى نحو # ساعات} many {يتبقى نحو # ساعة} other {يتبقى نحو # ساعة}}",
+    "origin": "machine",
+    "source": "bc8aae3ddacd229c"
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, zero {يتبقى نحو # دقيقة} one {يتبقى نحو # دقيقة} two {يتبقى نحو # دقيقة} few {يتبقى نحو # دقائق} many {يتبقى نحو # دقيقة} other {يتبقى نحو # دقيقة}}",
+    "origin": "machine",
+    "source": "c15798b0ce506564"
+  },
+  "app.import_folders.loose": {
+    "message": "ملفات خارج أي مجلد",
+    "origin": "machine",
+    "source": "7457bfb5d4e3bf8b"
+  },
+  "app.import_folders.more": {
+    "message": "غير معروضة هنا: {count}",
+    "origin": "machine",
+    "source": "67a24cde1d49f152"
+  },
+  "app.import_folders.no_extension": {
+    "message": "بلا امتداد",
+    "origin": "machine",
+    "source": "9923b3eb1fa12e6f"
+  },
+  "app.import_folders.not_imported": {
+    "message": "لم تُستورد",
+    "origin": "machine",
+    "source": "dbec198778529401"
+  },
+  "app.import_folders.open": {
+    "message": "استيراد…",
+    "origin": "machine",
+    "source": "ea94509e38cf6d64"
+  },
+  "app.import_folders.planning": {
+    "message": "جارٍ استعراض المجلدات…",
+    "origin": "machine",
+    "source": "71f5d7641606e75a"
+  },
+  "app.import_folders.progress": {
+    "message": "{done} من {total} ملف",
+    "origin": "machine",
+    "source": "305d3a3d0c791bc8"
+  },
+  "app.import_folders.rate": {
+    "message": "{size} في الثانية",
+    "origin": "machine",
+    "source": "2961e25de0a8ae7c"
+  },
+  "app.import_folders.remove": {
+    "message": "إزالة {name}",
+    "origin": "machine",
+    "source": "e6a3c4a1250a6ad3"
+  },
+  "app.import_folders.running.hint": {
+    "message": "يمكنك في هذه الأثناء متابعة تصفّح صورك ووضع العلامات عليها.",
+    "origin": "machine",
+    "source": "85d7ddea00ff8b35"
+  },
+  "app.import_folders.show_new": {
+    "message": "عرض الصور الجديدة",
+    "origin": "machine",
+    "source": "02a6becf52d781af"
+  },
+  "app.import_folders.start": {
+    "message": "استيراد",
+    "origin": "machine",
+    "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "قرص المكتبة ممتلئ. يلزم {needed} والمتاح {available}. وفّر مساحة ثم تابع.",
+    "origin": "machine",
+    "source": "164f70bd89b7f00b"
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "لم يعد {path} موجودًا، لذا لا يمكن متابعة الاستيراد. أعد توصيله ثم تابع.",
+    "origin": "machine",
+    "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopping": {
+    "message": "سيتوقف بعد الملف الحالي…",
+    "origin": "machine",
+    "source": "44e1ae3e7bc68d17"
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, zero {# ملف، {size}} one {# ملف، {size}} two {# ملف، {size}} few {# ملفات، {size}} many {# ملفًا، {size}} other {# ملف، {size}}}",
+    "origin": "machine",
+    "source": "b2898102b1b64dbb"
+  },
+  "app.import_folders.title": {
+    "message": "استيراد الصور",
+    "origin": "machine",
+    "source": "d430e24a6cdf8153"
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "أسرع. يعتمد على حجم الملف وتاريخه ولا يقرؤه مجددًا، لذا يفوته أي تغيير أبقى عليهما.",
+    "origin": "machine",
+    "source": "a5203b3692da40f7"
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "تخطي الملفات المستوردة سابقًا",
+    "origin": "machine",
+    "source": "a0f8fcd4d60a2b7a"
+  },
   "app.imports.empty.description": {
     "message": "تظهر هنا الصور المستوردة إلى Capsule.",
     "origin": "machine",

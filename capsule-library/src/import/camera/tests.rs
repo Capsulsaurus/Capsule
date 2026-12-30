@@ -888,7 +888,7 @@ fn reimporting_a_camera_is_deduplicated_by_content() {
     let db = DatabaseDriver::open_in_memory().unwrap();
     let plan = |db: &DatabaseDriver| {
         let source = SourceMetadataIndex::empty();
-        plan_by_reading(&scan, db, &ImportConfig::default(), &source, None).unwrap()
+        plan_by_reading(&scan, db, &ImportConfig::default(), &source).unwrap()
     };
     let first = plan(&db);
     assert_eq!(first.counts.to_import, 1);

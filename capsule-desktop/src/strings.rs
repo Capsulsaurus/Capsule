@@ -1,9 +1,14 @@
 //! What the app says, from the catalogs under `locales/`, in the user's language.
 
+use std::time::Duration;
+
 use capsule_app::pass::{Give, StepFlag, Verb};
+use capsule_app::session::ImportFailure;
+use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
+use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace, SourceGone};
 
 use crate::browse::{Filter, Kind, Photo};
 use crate::library::Refusal;
@@ -354,6 +359,129 @@ impl Strings {
     #[must_use]
     pub fn swept(&self, count: usize) -> String {
         self.counted("app.culling.sweep.done", count)
+    }
+}
+
+/// Writes a number of bytes as the user's region does.
+pub type Size = fn(u64) -> String;
+
+impl Strings {
+    /// How many files, and their size.
+    #[must_use]
+    pub fn tally(&self, files: usize, size: &str) -> String {
+        let count = i64::try_from(files).unwrap_or(i64::MAX);
+        let args = [("count", Value::Int(count)), ("size", Value::Str(size))];
+        self.with("app.import_folders.tally", &args)
+    }
+
+    /// A sentence for each of `counts` that is not zero, by its key.
+    fn counts(&self, counts: &[(&str, usize)]) -> Vec<String> {
+        let counts = counts.iter().filter(|(_, count)| *count > 0);
+        counts
+            .map(|(key, count)| self.counted(&format!("app.import_folders.count.{key}"), *count))
+            .collect()
+    }
+
+    /// What an import would do, a sentence for each thing there is to say.
+    #[must_use]
+    pub fn dry_run(&self, report: &DryRunReport, size: Size) -> Vec<String> {
+        let files = self.tally(report.would_import, &size(report.planned_bytes));
+        let files = [("files", Value::Str(&files))];
+        let mut said = vec![self.with("app.import_folders.check.result", &files)];
+        said.extend(self.counts(&[
+            ("duplicates", report.duplicates),
+            ("failed", report.errors),
+            ("excluded", report.excluded),
+            ("links", report.links_not_followed),
+            ("unpaired", report.sidecars_without_pair),
+            ("undated", report.undated),
+            ("no_preview", report.derivatives_deferred),
+        ]));
+        said
+    }
+
+    /// What an import did, a sentence for each thing there is to say. Why it stopped comes first.
+    #[must_use]
+    pub fn import_done(&self, summary: &ImportExecutionSummary, size: Size) -> Vec<String> {
+        let mut said = Vec::new();
+        match &summary.stopped {
+            // The title says that it was stopped.
+            None | Some(ImportStop::Cancelled) => {}
+            Some(ImportStop::SourceGone(gone)) => said.push(self.source_gone(gone)),
+            Some(ImportStop::NoSpace(space)) => said.push(self.no_space(*space, size)),
+        }
+        said.push(self.counted(
+            "app.import_folders.count.imported",
+            summary.imported_count(),
+        ));
+        said.extend(self.counts(&[
+            ("not_reached", summary.not_reached),
+            ("duplicates", summary.duplicate_count()),
+            ("failed", summary.error_count()),
+            ("excluded", summary.excluded_count()),
+            ("links", summary.link_not_followed_count()),
+            ("unpaired", summary.sidecar_without_pair_count()),
+            ("no_preview", summary.deferred_derivative_count()),
+            ("damaged", summary.decode_failed_count()),
+        ]));
+        said
+    }
+
+    /// Why nothing was imported, and what to do about it.
+    #[must_use]
+    pub fn import_failure(&self, failure: &ImportFailure, size: Size) -> String {
+        match failure {
+            ImportFailure::SourceGone(gone) => self.source_gone(gone),
+            ImportFailure::NoSpace(space) => self.no_space(*space, size),
+            ImportFailure::Folder(error) => {
+                let detail = error.to_string();
+                let detail = [("detail", Value::Str(&detail))];
+                self.with("app.import_folders.failed.folder", &detail)
+            }
+            ImportFailure::Other(detail) => {
+                let detail = [("detail", Value::Str(detail))];
+                self.with("app.import_folders.failed.other", &detail)
+            }
+        }
+    }
+
+    fn source_gone(&self, SourceGone(path): &SourceGone) -> String {
+        let path = path.display().to_string();
+        let path = [("path", Value::Str(&path))];
+        self.with("app.import_folders.stopped.source_gone", &path)
+    }
+
+    fn no_space(&self, space: NotEnoughSpace, size: Size) -> String {
+        let (needed, available) = (size(space.needed), size(space.available));
+        let both = [
+            ("needed", Value::Str(&needed)),
+            ("available", Value::Str(&available)),
+        ];
+        self.with("app.import_folders.stopped.no_space", &both)
+    }
+
+    /// How many of the files are done.
+    #[must_use]
+    pub fn files_done(&self, done: u64, total: u64) -> String {
+        let (done, total) = (done.to_string(), total.to_string());
+        let both = [("done", Value::Str(&done)), ("total", Value::Str(&total))];
+        self.with("app.import_folders.progress", &both)
+    }
+
+    /// About how long there is to wait. It is a guess, so it is told roughly and never as too short.
+    #[must_use]
+    pub fn time_left(&self, left: Duration) -> String {
+        let minutes = left.as_secs().div_ceil(60);
+        let count = |key: &str, count: u64| {
+            let count = i64::try_from(count).unwrap_or(i64::MAX);
+            let key = format!("app.import_folders.left.{key}");
+            self.with(&key, &[("count", Value::Int(count))])
+        };
+        match minutes {
+            0..=90 => count("minutes", minutes.max(1)),
+            91..=2880 => count("hours", minutes.div_ceil(60)),
+            _ => count("days", minutes.div_ceil(1440)),
+        }
     }
 }
 

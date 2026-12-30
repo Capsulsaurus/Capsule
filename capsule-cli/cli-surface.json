@@ -6722,6 +6722,63 @@
             }
           ],
           "name": "capture-time"
+        },
+        {
+          "about": "Read the codec, frame rate and duration of each video that an earlier version imported without them; with --apply, record them as a signed metadata update that changes nothing else",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Write the corrections. Without this flag the pass only reports what it would change; each correction is an irreversible signed record on the asset's chain",
+              "id": "apply",
+              "long": "apply",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Correct at most this many affected assets in one --apply run (the report still covers the whole library); only meaningful with --apply",
+              "id": "limit",
+              "long": "limit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COUNT"
+              ]
+            },
+            {
+              "help": "Print the run as one JSON document on stdout: each `affected` video with what its original says, those `corrected`, `refused`, `unreadable`, `not_on_device`, `from_guest` or `in_trash`, and the other counts",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "video-info"
         }
       ]
     },

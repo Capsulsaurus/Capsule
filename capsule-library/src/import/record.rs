@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::import::archive::SourceStat;
+use crate::import::planner::ImportActionPlan;
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
 use crate::import::relocate::steps::{Step, reach};
@@ -800,6 +801,29 @@ fn parted_groups_of(path: &Path) -> Result<Vec<PartedGroup>, RecordError> {
 pub struct KnownSources(Arc<HashMap<PathBuf, (u64, Timestamp, Hash32)>>);
 
 impl KnownSources {
+    /// The files that `plan` read whole, by [`plan_by_reading`](crate::import::plan_by_reading).
+    /// With them a dry run that is made again, with other exclusions, reads only what it has not
+    /// read before. They are not for an import.
+    #[must_use]
+    pub fn read_by(plan: &ImportActionPlan) -> Self {
+        let read = plan.seen.iter().filter_map(|(path, seen)| {
+            let (stat, hash) = (seen.stat?, seen.hash?);
+            Some((absolute(path), (stat.len, modified(stat)?, hash)))
+        });
+        Self(Arc::new(read.collect()))
+    }
+
+    /// These files and those of `newer`, which is believed where both have a path.
+    #[must_use]
+    pub fn with(self, newer: &Self) -> Self {
+        if newer.0.is_empty() {
+            return self;
+        }
+        let mut known = Arc::unwrap_or_clone(self.0);
+        known.extend(newer.0.iter().map(|(path, file)| (path.clone(), *file)));
+        Self(Arc::new(known))
+    }
+
     /// The hash of the file at `path`, if a run read it when it had this size and modification
     /// time. Bytes that changed while both stayed the same are not noticed.
     pub(crate) fn hash_of(&self, path: &Path, stat: Option<SourceStat>) -> Option<Hash32> {

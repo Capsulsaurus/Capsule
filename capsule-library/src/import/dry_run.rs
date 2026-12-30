@@ -32,7 +32,7 @@ pub enum FileForecast {
     Skip(ImportOutcome),
 }
 
-/// Why it could not be foretold what an import would do.
+/// Why it could not be foretold what a relocating import would do.
 #[derive(Debug, thiserror::Error)]
 pub enum ForesightError {
     /// The source is no longer there.
@@ -57,23 +57,38 @@ fn stays(volume: &Volume, candidate: &ImportCandidate, path: &Path) -> Option<Le
 /// changes and none fails to be written. It writes nothing. Each
 /// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
 ///
-/// With `relocates_into`, the root of the library, it says of each file that a relocating import would
-/// leave where it is that it stays, and why.
-///
 /// # Errors
 ///
-/// [`ForesightError::Gone`], when a file could not be read and its source is no longer there, and
-/// [`ForesightError::Relocation`], when no file of the plan could be relocated.
-#[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
+/// [`SourceGone`], when a file could not be read and its source is no longer there.
 pub fn foresee(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
-    relocates_into: Option<&Path>,
+) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
+    forecast(plan, source, None)
+}
+
+/// [`foresee`] for an import that relocates into the library at `root`, over a plan that
+/// [`plan_relocation`](crate::import::plan_relocation) made. It says of each file that the import
+/// would leave where it is that it stays, and why.
+///
+/// # Errors
+///
+/// [`ForesightError`].
+pub fn foresee_relocation(
+    plan: &ImportActionPlan,
+    source: &SourceMetadataIndex,
+    root: &Path,
 ) -> Result<Vec<(PathBuf, FileForecast)>, ForesightError> {
-    let volume = match relocates_into {
-        Some(root) => Some(volume_for(plan, source, root)?),
-        None => None,
-    };
+    let volume = volume_for(plan, source, root)?;
+    Ok(forecast(plan, source, Some(&volume))?)
+}
+
+#[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
+fn forecast(
+    plan: &ImportActionPlan,
+    source: &SourceMetadataIndex,
+    volume: Option<&Volume>,
+) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
     let mut decisions = plan.actions.iter().map(|(_, decision)| decision);
     debug_assert!(
         decisions.all(|d| !matches!(d, ImportDecision::Undecided)),
@@ -98,7 +113,7 @@ pub fn foresee(
         let settled = decision.settled_outcomes(candidate).into_iter();
         files.extend(settled.map(|(path, outcome)| {
             let unread = matches!(outcome, ImportOutcome::CorruptUnreadable(_));
-            let left = volume.as_ref().filter(|_| unread);
+            let left = volume.filter(|_| unread);
             let left = left.and_then(|volume| stays(volume, candidate, &path));
             let outcome = left.map_or(outcome, ImportOutcome::LeftInPlace);
             (path, FileForecast::Skip(outcome))
@@ -118,7 +133,7 @@ pub fn foresee(
             && copies.embedded_unread()
             && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
-            if let Some(reason) = volume.as_ref().and_then(|v| stays(v, candidate, path)) {
+            if let Some(reason) = volume.and_then(|v| stays(v, candidate, path)) {
                 let outcome = ImportOutcome::LeftInPlace(reason);
                 files.push((path.clone(), FileForecast::Skip(outcome)));
                 continue;

@@ -537,7 +537,7 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
     let decide = |ws: &Workspace, known: bool| {
         let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
         let source = SourceMetadataIndex::empty();
-        let plan = plan_by_reading(&scan, ws.db(), &configured(ws, known), &source, None);
+        let plan = plan_by_reading(&scan, ws.db(), &configured(ws, known), &source);
         plan.unwrap().counts
     };
     // Other bytes behind the same size and time: only a run that reads them can tell. This is

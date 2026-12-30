@@ -30,7 +30,7 @@ pub use camera::{
     PtpCamera, ReceivedObject, StorageFailure, safe_file_name,
 };
 pub use capsule_core::import::*;
-pub use dry_run::{FileForecast, ForesightError, foresee};
+pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions};
 pub use executor::{
@@ -45,7 +45,8 @@ pub use importers::{
 };
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
-    PlanCounts, plan, plan_by_reading,
+    PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,
+    plan_relocation,
 };
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop};
 pub use record::{

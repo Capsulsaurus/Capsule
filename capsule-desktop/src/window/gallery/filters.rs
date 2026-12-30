@@ -35,19 +35,7 @@ pub(super) struct Filters {
 
 impl Filters {
     pub(super) fn new(strings: &Strings) -> Self {
-        let row = |title: &str, choices: &[String]| {
-            let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
-            let title = strings.get(title);
-            let row = adw::ComboRow::builder()
-                .title(&title)
-                // A screen reader says the subtitle beside the title, and not the choice elsewhere on
-                // the row. It is filled only by a model that is set after this.
-                .use_subtitle(true)
-                .model(&gtk4::StringList::new(&choices))
-                .build();
-            name_lists(row.upcast_ref(), &title);
-            row
-        };
+        let row = |title: &str, choices: &[String]| choice(&strings.get(title), choices);
         let any = || strings.get("app.culling.filter.any");
         let flags = FLAGS.map(|flag| flag.map_or_else(any, |flag| strings.flag(flag)));
         let stars = STARS.map(|stars| match stars {
@@ -109,13 +97,28 @@ impl Filters {
     }
 }
 
-/// Name the lists in `widget`: the choices of a row, which libadwaita leaves without a name.
-fn name_lists(widget: &gtk4::Widget, label: &str) {
+/// A row to choose one of `choices` in.
+pub(in crate::window) fn choice(title: &str, choices: &[String]) -> adw::ComboRow {
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let row = adw::ComboRow::builder()
+        .title(title)
+        // A screen reader says the subtitle beside the title, and not the choice elsewhere on the
+        // row. It is filled only by a model that is set after this.
+        .use_subtitle(true)
+        .model(&gtk4::StringList::new(&choices))
+        .build();
+    name_parts::<gtk4::ListView>(row.upcast_ref(), title);
+    row
+}
+
+/// Name each `T` in `widget`, a row: libadwaita leaves the list of its choices and its switch without a
+/// name.
+pub(in crate::window) fn name_parts<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget, label: &str) {
     for part in std::iter::successors(widget.first_child(), WidgetExt::next_sibling) {
-        if part.is::<gtk4::ListView>() {
+        if part.is::<T>() {
             name(&part, label);
         } else {
-            name_lists(&part, label);
+            name_parts::<T>(&part, label);
         }
     }
 }

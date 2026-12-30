@@ -68,8 +68,8 @@ fn the_forecast_is_what_the_import_then_does() {
     let plan = plan(&scan, ws.db(), &config).unwrap();
     let source = SourceMetadataIndex::empty();
 
-    let decided = plan_by_reading(&scan, ws.db(), &config, &source, None).unwrap();
-    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&decided, &source, None)
+    let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let mut foreseen: Vec<(PathBuf, &str)> = foresee(&decided, &source)
         .unwrap()
         .into_iter()
         .map(|(path, file)| match file {
@@ -114,10 +114,10 @@ fn a_forecast_ends_when_its_source_is_gone() {
     let ws = library(lib.path());
     let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
     let source = SourceMetadataIndex::empty();
-    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source, None).unwrap();
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
 
     fail(&photo, Op::Open, 4);
-    let foreseen = foresee(&plan, &source, None).unwrap();
+    let foreseen = foresee(&plan, &source).unwrap();
     let unreadable = ImportOutcome::CorruptUnreadable(String::new());
     assert!(
         matches!(&foreseen[..], [(path, FileForecast::Skip(outcome))]
@@ -126,8 +126,8 @@ fn a_forecast_ends_when_its_source_is_gone() {
     );
 
     lose(src.path(), &photo, Op::Open, 0);
-    let gone = foresee(&plan, &source, None).unwrap_err();
-    assert!(matches!(gone, ForesightError::Gone(SourceGone(path)) if path == src.path()));
+    let gone = foresee(&plan, &source).unwrap_err();
+    assert_eq!(gone, SourceGone(src.path().to_path_buf()));
 }
 
 /// Each file of the export `src` that would be imported, by name, and whether it is dated.
@@ -137,8 +137,8 @@ fn dated_files(src: &std::path::Path) -> Vec<(String, bool)> {
     let extracted = TakeoutAdapter::new().extract(&[src.to_path_buf()]).unwrap();
     let source = SourceMetadataIndex::from_extracted(&extracted);
     let scan = extracted.to_scan_result();
-    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source, None).unwrap();
-    foresee(&plan, &source, None)
+    let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
+    foresee(&plan, &source)
         .unwrap()
         .into_iter()
         .filter_map(|(path, file)| match file {

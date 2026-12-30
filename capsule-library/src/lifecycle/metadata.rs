@@ -10,7 +10,7 @@ use capsule_core::crypto::provenance::Action;
 use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
 use capsule_core::ml::{AiTagSink, AssetSource, ModelId, Registry};
-use capsule_core::sidecar::{AiTag, Gps, GpsSource, MAX_CAPTION_BYTES, normalize_label};
+use capsule_core::sidecar::{AiTag, Gps, GpsSource, MAX_CAPTION_BYTES, VideoInfo, normalize_label};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -191,6 +191,28 @@ impl Workspace {
             corrected = %time,
             chain_head = ?self.assets[asset_id].chain.head(),
             "as-imported capture timestamp re-derived as a signed metadata-update"
+        );
+        Ok(())
+    }
+
+    /// Record what the container of the asset's video says, **as imported**: one signed
+    /// `metadata-update` that changes only the sidecar's `video` (I2.1).
+    ///
+    /// Reserved for the `capsule repair video-info` pass, for videos imported before import read
+    /// their container. There is no user edit of it. The keys inside a replaced `video` that this
+    /// build does not know are kept.
+    #[tracing::instrument(skip_all, fields(asset_id = %asset_id))]
+    pub fn record_imported_video(&mut self, asset_id: &Uuid, video: VideoInfo) -> Result<()> {
+        tracing::debug!(?video, "video facts to record");
+        let mut video = Some(video);
+        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
+            video.carry(&s.video);
+            s.video = video;
+        })?;
+        tracing::info!(
+            asset_id = %asset_id,
+            chain_head = ?self.assets[asset_id].chain.head(),
+            "as-imported video facts recorded as a signed metadata-update"
         );
         Ok(())
     }

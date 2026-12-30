@@ -588,6 +588,58 @@
     <string name="app_import_state_offline_description">Capsule이 서버에 연결할 수 없습니다. 스캔은 계속 가능하지만, 가져오기를 계획하려면 연결이 필요합니다.</string>
     <string name="app_import_state_offline_title">연결 없음</string>
     <string name="app_import_state_retry">다시 시도</string>
+    <string name="app_import_folders_album_held">앨범: %s</string>
+    <string name="app_import_folders_album_new">새 앨범: %s</string>
+    <string name="app_import_folders_albums_description">선택한 폴더 바로 안에 있는 각 폴더의 사진은 그 이름의 앨범에 들어갑니다. 다른 사진은 평소 앨범에 들어갑니다.</string>
+    <string name="app_import_folders_albums_title">폴더를 앨범으로 만들기</string>
+    <string name="app_import_folders_by_album">앨범별</string>
+    <string name="app_import_folders_by_folder">폴더별</string>
+    <string name="app_import_folders_by_type">유형별</string>
+    <string name="app_import_folders_changed">읽는 동안 변경되었습니다. 쓰기가 끝난 후 다시 가져오세요.</string>
+    <string name="app_import_folders_check_action">먼저 확인</string>
+    <string name="app_import_folders_check_description">확인은 무엇을 가져올지 보여 주며 아무것도 변경하지 않습니다. 모든 파일을 읽으므로 복사만큼 오래 걸릴 수 있습니다.</string>
+    <string name="app_import_folders_check_result">가져올 항목: %s</string>
+    <string name="app_import_folders_check_running">파일 확인 중…</string>
+    <string name="app_import_folders_check_stale">이 확인 후에 선택을 변경했습니다. 무엇을 가져올지 보려면 다시 확인하세요.</string>
+    <string name="app_import_folders_check_stop">확인 중단</string>
+    <string name="app_import_folders_count_damaged">가져왔지만 이미지를 읽을 수 없음: %s</string>
+    <string name="app_import_folders_count_duplicates">이미 보관함에 있거나 폴더에 중복됨: %s</string>
+    <string name="app_import_folders_count_excluded">요청에 따라 제외됨: %s</string>
+    <string name="app_import_folders_count_failed">읽거나 가져올 수 없음: %s</string>
+    <string name="app_import_folders_count_imported">가져옴: %s</string>
+    <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
+    <string name="app_import_folders_count_no_preview">Capsule이 아직 표시할 수 없는 형식: %s</string>
+    <string name="app_import_folders_count_not_reached">중단 전에 처리하지 못함: %s</string>
+    <string name="app_import_folders_count_undated">날짜가 없어 가져온 시간이 지정될 항목: %s</string>
+    <string name="app_import_folders_count_unpaired">사진이 없는 메타데이터 파일: %s</string>
+    <string name="app_import_folders_description">Capsule은 사진을 보관함에 복사합니다. 선택한 폴더의 내용은 변경되거나 삭제되지 않습니다.</string>
+    <string name="app_import_folders_exclude_action">제외</string>
+    <string name="app_import_folders_exclude_bad">이 패턴은 사용할 수 없습니다: %s</string>
+    <string name="app_import_folders_exclude_field">제외할 항목(예: *.mov 또는 Thumbnails)</string>
+    <string name="app_import_folders_exclude_name">%s 제외</string>
+    <string name="app_import_folders_failed_folder">앨범으로 만들 수 없는 폴더가 있습니다. 이름을 바꾸거나 제외하세요. %s</string>
+    <string name="app_import_folders_failed_other">파일을 가져올 수 없습니다: %s</string>
+    <string name="app_import_folders_flag">새 사진의 깃발</string>
+    <string name="app_import_folders_folders_add">폴더 추가…</string>
+    <string name="app_import_folders_folders_choose">가져올 폴더 선택</string>
+    <string name="app_import_folders_loose">폴더에 없는 파일</string>
+    <string name="app_import_folders_more">여기에 표시되지 않음: %s</string>
+    <string name="app_import_folders_no_extension">확장자 없음</string>
+    <string name="app_import_folders_not_imported">가져오지 못한 항목</string>
+    <string name="app_import_folders_open">가져오기…</string>
+    <string name="app_import_folders_planning">폴더를 살펴보는 중…</string>
+    <string name="app_import_folders_progress">파일 %2$s개 중 %1$s개</string>
+    <string name="app_import_folders_rate">초당 %s</string>
+    <string name="app_import_folders_remove">%s 제거</string>
+    <string name="app_import_folders_running_hint">그동안 사진을 계속 살펴보고 깃발을 지정할 수 있습니다.</string>
+    <string name="app_import_folders_show_new">새 사진 보기</string>
+    <string name="app_import_folders_start">가져오기</string>
+    <string name="app_import_folders_stopped_no_space">보관함의 디스크가 가득 찼습니다. %1$s이(가) 필요하고 %2$s이(가) 남아 있습니다. 공간을 확보한 후 계속하세요.</string>
+    <string name="app_import_folders_stopped_source_gone">%s이(가) 더 이상 없어 가져오기를 계속할 수 없습니다. 다시 연결한 후 계속하세요.</string>
+    <string name="app_import_folders_stopping">현재 파일 이후에 중단합니다…</string>
+    <string name="app_import_folders_title">사진 가져오기</string>
+    <string name="app_import_folders_unchanged_description">더 빠릅니다. 파일의 크기와 날짜로 판단하고 다시 읽지 않으므로, 둘 다 그대로인 변경은 놓칩니다.</string>
+    <string name="app_import_folders_unchanged_title">이미 가져온 파일 건너뛰기</string>
     <string name="app_imports_empty_description">Capsule로 가져온 사진이 여기에 표시됩니다.</string>
     <string name="app_imports_empty_title">가져온 항목 없음</string>
     <string name="app_imports_title">가져온 항목</string>
@@ -2427,6 +2479,18 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">제외한 사진 %d장을 휴지통으로 이동하시겠습니까?</item>
+    </plurals>
+    <plurals name="app_import_folders_left_days">
+        <item quantity="other">약 %d일 남음</item>
+    </plurals>
+    <plurals name="app_import_folders_left_hours">
+        <item quantity="other">약 %d시간 남음</item>
+    </plurals>
+    <plurals name="app_import_folders_left_minutes">
+        <item quantity="other">약 %d분 남음</item>
+    </plurals>
+    <plurals name="app_import_folders_tally">
+        <item quantity="other">파일 %1$d개, %2$s</item>
     </plurals>
     <plurals name="app_link_library_left_days">
         <item quantity="other">%d일 이내에 완료하지 않으면 서버가 계정을 삭제합니다.</item>

@@ -788,18 +788,19 @@ fn an_export_is_imported_with_its_captions_labels_and_ratings() {
     assert_eq!(written(&new.open()), expected);
 }
 
+/// It is told as a source that is gone, so that the import can go on once it is back.
 #[test]
-fn a_file_that_is_not_there_is_told_and_does_not_stop_the_session() {
+fn a_source_that_is_not_there_is_told_and_does_not_stop_the_session() {
     let scratch = Scratch::new();
     let desk = Desk::new(scratch.create());
     for _ in 0..2 {
-        let missing = import_of(&scratch.path("nowhere"));
-        desk.session.import(missing).unwrap();
+        let missing = scratch.path("nowhere");
+        desk.session.import(import_of(&missing)).unwrap();
         let Event::ImportFinished { outcome, cancelled } = desk.next() else {
             panic!("no end of the import");
         };
-        let summary = outcome.unwrap();
-        assert_eq!((summary.outcomes.len(), summary.imported_count()), (1, 0));
+        let gone = ImportFailure::SourceGone(SourceGone(missing));
+        assert_eq!(outcome.unwrap_err(), gone);
         assert!(!cancelled);
     }
 }
@@ -822,4 +823,94 @@ fn an_import_whose_planning_crashes_is_over_and_the_next_may_start() {
         panic!("no end of the import");
     };
     assert_eq!(outcome.unwrap().imported_count(), 1);
+}
+
+/// The outcome of `import`, waited for.
+fn imported(desk: &Desk, import: Import) -> Result<ImportExecutionSummary, ImportFailure> {
+    desk.session.import(import).unwrap();
+    let Event::ImportFinished { outcome, .. } = desk.next() else {
+        panic!("no end of the import");
+    };
+    outcome
+}
+
+/// The options of `capsule import`, in a session.
+#[test]
+fn an_import_leaves_out_makes_albums_and_flags_as_it_is_told() {
+    let scratch = Scratch::new();
+    for name in ["new/loose.jpg", "new/Trip/a.jpg", "new/Trip/clip.mov"] {
+        scratch.photo(name);
+    }
+    let desk = Desk::new(scratch.create());
+    let import = || Import {
+        exclusions: Exclusions::new(&["*.mov"]).unwrap(),
+        folders_as_albums: true,
+        config: ImportConfig {
+            cull: Pick,
+            ..ImportConfig::default()
+        },
+        ..import_of(&scratch.path("new"))
+    };
+    let summary = imported(&desk, import()).unwrap();
+    assert_eq!((summary.imported_count(), summary.excluded_count()), (2, 1));
+    let albums = desk.ask(|ws| {
+        let mut albums = Vec::new();
+        for id in ws.asset_ids() {
+            assert_eq!(ws.cull_flag(&id), Pick);
+            for album in ws.photo_albums(&id) {
+                albums.push(ws.album_name(&album).unwrap().to_owned());
+            }
+        }
+        albums.sort();
+        albums
+    });
+    assert_eq!(albums, ["Imports", "Trip"]);
+
+    // Two albums of the folder's name: nothing says which is meant.
+    desk.ask(|ws| ws.create_album("Trip").map(|_| ())).unwrap();
+    let refused = imported(&desk, import()).unwrap_err();
+    assert!(matches!(refused, ImportFailure::Folder(_)), "{refused}");
+}
+
+/// Going on after a stop does not read again what the library holds already.
+#[test]
+fn an_import_that_skips_unchanged_files_goes_by_their_size_and_time() {
+    let scratch = Scratch::new();
+    let new = folder(&scratch, 2);
+    let desk = Desk::new(scratch.create());
+    assert_eq!(
+        imported(&desk, import_of(&new)).unwrap().imported_count(),
+        2
+    );
+    // Other bytes of the same size and time, which only reading them shows.
+    let file = std::fs::File::options().write(true).open(new.join("0.jpg"));
+    let mut file = file.unwrap();
+    let time = file.metadata().unwrap().modified().unwrap();
+    std::io::Write::write_all(&mut file, b"\xFF\xD8\xFF NEW").unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    for (skip_unchanged, found) in [(true, 0), (false, 1)] {
+        let import = Import {
+            skip_unchanged,
+            ..import_of(&new)
+        };
+        assert_eq!(imported(&desk, import).unwrap().imported_count(), found);
+    }
+}
+
+#[test]
+fn why_an_import_ended_is_told_by_kind() {
+    type Cause = Box<dyn std::error::Error + Send + Sync>;
+    let gone = SourceGone("/mnt/nas".into());
+    let space = NotEnoughSpace {
+        needed: 2,
+        available: 1,
+    };
+    for (cause, failure) in [
+        (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),
+        (Cause::from(space), ImportFailure::NoSpace(space)),
+        ("else".into(), ImportFailure::Other("else".to_owned())),
+    ] {
+        assert_eq!(ImportFailure::from(cause), failure);
+    }
 }

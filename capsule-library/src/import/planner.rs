@@ -22,7 +22,7 @@ use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
-use crate::import::relocate::volume_for;
+use crate::import::relocate::{Volume, volume_for};
 use crate::import::roots::gone;
 use crate::library::{LibraryError, available_bytes};
 
@@ -370,30 +370,95 @@ pub fn plan(
 
 /// [`plan`], with every decision made now: it reads and hashes every file, which for a large source
 /// takes as long as copying it. This is for a dry run. An import decides again, from the bytes it
-/// copies. `source` is what the adapter that read the source says of its files. With
-/// `relocates_into`, the root of the library, a file that a relocating import would leave where it is
-/// is not read and counts as one that is not imported.
+/// copies. `source` is what the adapter that read the source says of its files.
 pub fn plan_by_reading(
     scan: &ScanResult,
     db: &DatabaseDriver,
     config: &ImportConfig,
     source: &SourceMetadataIndex,
-    relocates_into: Option<&Path>,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
-    let mut plan = in_order(scan, config)?;
-    let volume = match relocates_into {
-        Some(root) => Some(volume_for(&plan, source, root)?),
-        None => None,
-    };
+    plan_by_reading_while(scan, db, config, source, |_| true)
+}
+
+/// [`plan_by_reading`] for an import that relocates into the library at `root`. A file that it would
+/// leave where it is is not read and counts as one that is not imported.
+///
+/// # Errors
+///
+/// Those of [`plan_by_reading`], and [`CannotRelocate`](crate::import::CannotRelocate).
+pub fn plan_relocation(
+    scan: &ScanResult,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    root: &Path,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    let plan = in_order(scan, config)?;
+    let volume = volume_for(&plan, source, root)?;
+    read_plan(plan, db, config, source, Some(&volume), |_| true)
+}
+
+/// The caller of [`plan_by_reading_while`] ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the reading of the sources was stopped")]
+pub struct ReadingStopped;
+
+/// How far [`plan_by_reading_while`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReadSoFar {
+    /// The files that were read, or could not be.
+    pub files: u64,
+    /// All there are to read.
+    pub total_files: u64,
+    /// The size of those that were read.
+    pub bytes: u64,
+    /// The size of all.
+    pub total_bytes: u64,
+}
+
+/// [`plan_by_reading`] for someone who waits for it. `go_on` is told how far it is before each
+/// candidate and at the end, and ends it by answering false: the error is [`ReadingStopped`] then.
+pub fn plan_by_reading_while(
+    scan: &ScanResult,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    go_on: impl FnMut(ReadSoFar) -> bool,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    read_plan(in_order(scan, config)?, db, config, source, None, go_on)
+}
+
+/// Make every decision of `plan`, which has none yet, for an import that relocates on `volume` if
+/// that is given.
+fn read_plan(
+    mut plan: ImportActionPlan,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    volume: Option<&Volume>,
+    mut go_on: impl FnMut(ReadSoFar) -> bool,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    let size = |stat: Option<SourceStat>| stat.map_or(0, |stat| stat.len);
+    let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
+    let mut far = ReadSoFar::default();
+    for (path, _) in members {
+        far.total_files += 1;
+        far.total_bytes += size(plan.seen(path).stat);
+    }
     let mut decider = Decider::new(config, source);
     let mut decisions = Vec::with_capacity(plan.actions.len());
     for (candidate, _) in &plan.actions {
+        if !go_on(far) {
+            return Err(Box::new(ReadingStopped));
+        }
         let mut hashes = Vec::new();
         for (path, _) in &candidate.members {
+            far.files += 1;
+            far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
             // Before the bytes are read, so that a change after it shows.
             let stat = SourceStat::of(path).ok();
             // As in the import, one that stays is not read, so that no other is a copy of it.
-            if let Some(reason) = volume.as_ref().and_then(|volume| volume.leaves(path)) {
+            if let Some(reason) = volume.and_then(|volume| volume.leaves(path)) {
                 plan.seen
                     .insert(path.clone(), SeenSource { stat, hash: None });
                 hashes.push(Err(reason.to_string()));
@@ -423,6 +488,9 @@ pub fn plan_by_reading(
     }
     for ((_, undecided), decision) in plan.actions.iter_mut().zip(decisions) {
         *undecided = decision;
+    }
+    if !go_on(far) {
+        return Err(Box::new(ReadingStopped));
     }
     Ok(plan)
 }

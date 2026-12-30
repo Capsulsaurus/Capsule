@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::human_bytes;
 
-pub(crate) mod dry_run;
+pub mod dry_run;
 pub mod folders;
 
 use self::folders::{Filed, FolderReport};
