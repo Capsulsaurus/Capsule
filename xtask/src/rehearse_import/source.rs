@@ -35,7 +35,7 @@ const FOLDER: usize = 60;
 pub(super) enum Kind {
     /// A JPEG with a capture date.
     Photo,
-    /// The RAW beside a [`Kind::Photo`] of the same name.
+    /// A RAW, beside a [`Kind::Photo`] of the same name or by itself.
     Raw,
     /// An editor's file beside a photo.
     Sidecar,
@@ -136,6 +136,7 @@ fn write_group(root: &Path, index: usize) -> Result<Vec<SourceFile>> {
 
     let photo = |bytes| (".jpg", Kind::Photo, bytes, Some(taken));
     let parts = match index % CYCLE {
+        9 => vec![(".ARW", Kind::Raw, raw(seed, taken), Some(taken))],
         10 => vec![
             photo(dated(seed)?),
             (".ARW", Kind::Raw, raw(seed, taken), Some(taken)),

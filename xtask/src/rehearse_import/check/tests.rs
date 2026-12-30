@@ -135,3 +135,42 @@ fn a_rename_keeps_the_inode_and_a_copy_does_not() {
     assert_eq!(before.len(), 2);
     assert_eq!(before.intersection(&after).count(), 1);
 }
+
+#[test]
+fn an_original_without_a_chain_is_found_and_has_to_go_back() {
+    let library = tempfile::tempdir().unwrap();
+    let month = library.path().join("media/2024/2024-02");
+    fs::create_dir_all(&month).unwrap();
+    let id = ID.replace('-', "");
+    let original = month.join(format!("{id}.jpg"));
+    fs::write(&original, "abc").unwrap();
+    let found = unchained(library.path()).unwrap();
+    let cut = file("a", &hash(&original).unwrap());
+    assert_eq!(found, map(&[(ID, &cut.sha256)]));
+    let still_there = map(&[("a", &cut.sha256)]);
+
+    assert!(is_between(&cut, &map(&[]), &found));
+    assert!(!is_between(&cut, &still_there, &found), "before the rename");
+    assert!(!is_between(&cut, &map(&[]), &map(&[])), "after the chain");
+    assert!(
+        !is_between(&file("b", "2"), &map(&[]), &found),
+        "another file"
+    );
+
+    put_back(&cut, &still_there, &map(&[])).unwrap();
+    assert!(put_back(&cut, &map(&[]), &map(&[])).is_err());
+    assert!(put_back(&cut, &map(&[("a", "2")]), &map(&[])).is_err());
+    assert!(put_back(&cut, &still_there, &found).is_err());
+
+    // Its chain is no original, and with it the asset is whole.
+    fs::write(month.join(format!("{id}.provenance.cbor")), "chain").unwrap();
+    assert!(unchained(library.path()).unwrap().is_empty());
+}
+
+#[test]
+fn all_but_the_last_file_of_a_killed_run_are_said_to_be_done() {
+    said(0, 0).unwrap();
+    said(4, 5).unwrap();
+    assert!(said(0, 2).is_err());
+    assert!(said(3, 5).is_err());
+}

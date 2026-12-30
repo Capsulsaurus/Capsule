@@ -98,6 +98,14 @@ pub(super) const RELOCATING: KillPoint = KillPoint {
     each_file: true,
 };
 
+/// Between the rename of an original into the library and that of its chain. The next open has to put
+/// the file back, so each kill here is at one chosen file.
+pub(super) const MOVED: KillPoint = KillPoint {
+    name: "an original was in the library, and its chain was not",
+    line: "import: the original is in the library, and its chain is not",
+    each_file: true,
+};
+
 impl fmt::Display for KillPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name)
@@ -186,8 +194,9 @@ impl Capsule {
         })
     }
 
-    /// Run the import `args` and kill it when it logs `point` for the `nth` time. `stages` is a file
-    /// for its `--stage-log`, which is removed after.
+    /// Run the import `args` and kill it when it logs `point` for the `nth` time, counting only the
+    /// lines about the source file `of`, if one is given. `stages` is a file for its `--stage-log`,
+    /// which is removed after and has to be there.
     ///
     /// Returns the assets it had said were done by then: what may not be lost any more. A run that
     /// ends before it comes to the point is an error, because nothing was tested.
@@ -197,7 +206,13 @@ impl Capsule {
         stages: &Path,
         point: &KillPoint,
         nth: usize,
+        of: Option<&Path>,
     ) -> Result<BTreeSet<String>> {
+        // The log puts a comma after the path, which may begin that of a file beside it.
+        let of = of.map(|path| format!("{}, ", path.display()));
+        let is_it = |line: &str| {
+            line.contains(point.line) && of.as_ref().is_none_or(|path| line.contains(path))
+        };
         let more = ["--stage-log".into(), arg(stages), "--json".into()];
         let mut child = self.start(&[args, &more].concat(), "warn,capsule_library=debug")?;
         let mut stdout = child.stdout.take().context("the child has a stdout")?;
@@ -209,7 +224,7 @@ impl Capsule {
         for line in BufReader::new(stderr).split(b'\n') {
             let line = line.context("reading the log of the import")?;
             let line = String::from_utf8_lossy(&line);
-            if met < nth && line.contains(point.line) {
+            if met < nth && is_it(&line) {
                 met += 1;
                 if met == nth {
                     child.kill().context("killing the import")?;
@@ -226,14 +241,8 @@ impl Capsule {
                  came {met} of {nth} time(s), and its last line is {last}"
             );
         }
-        let log = match fs::read_to_string(stages) {
-            Ok(log) => log,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error).context("reading the log of the stages"),
-        };
-        if stages.exists() {
-            fs::remove_file(stages).context("removing the log of the stages")?;
-        }
+        let log = fs::read_to_string(stages).context("reading the log of the stages")?;
+        fs::remove_file(stages).context("removing the log of the stages")?;
         Ok(done_assets(&log))
     }
 }

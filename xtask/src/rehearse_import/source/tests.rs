@@ -14,8 +14,8 @@ fn a_round_has_every_kind_and_the_files_it_says() {
     assert_eq!(
         kinds,
         BTreeMap::from([
-            (Kind::Photo, 14),
-            (Kind::Raw, 1),
+            (Kind::Photo, 13),
+            (Kind::Raw, 2),
             (Kind::Sidecar, 2),
             (Kind::Undated, 2),
             (Kind::Damaged, 1),

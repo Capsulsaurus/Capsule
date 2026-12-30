@@ -118,3 +118,21 @@ fn a_missed_target_is_kept_and_a_met_one_is_not() {
     rehearsal.target("peak memory", false, "9 GiB");
     assert_eq!(rehearsal.misses, ["target of peak memory: 9 GiB"]);
 }
+
+#[test]
+fn a_cut_is_made_at_each_sort_of_file_that_is_still_at_the_source() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = source::generate(folder.path(), 100).unwrap();
+    let mut at_source = check::hashes(folder.path()).unwrap();
+    for (what, kind, beside) in CUT {
+        let first = to_cut(&files, &at_source, kind, beside).expect(what);
+        assert_eq!(first.kind, kind, "{what}");
+        at_source.remove(&first.path);
+        let second = to_cut(&files, &at_source, kind, beside).expect(what);
+        assert_ne!(first, second, "{what}");
+        // A second of the same bytes would hide that the first is gone.
+        let same = files.iter().filter(|file| file.sha256 == second.sha256);
+        assert_eq!(same.count(), 1, "{what}");
+    }
+    assert!(to_cut(&files, &BTreeMap::new(), Kind::Video, None).is_none());
+}

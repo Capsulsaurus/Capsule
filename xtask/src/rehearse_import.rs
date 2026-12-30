@@ -15,6 +15,7 @@
 
 mod capsule;
 mod check;
+mod listed;
 mod source;
 mod strays;
 
@@ -30,7 +31,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use serde_json::Value;
 
-use self::capsule::{Capsule, Finished, KILL_POINTS, KillPoint, PARTIAL, RELOCATING, arg};
+use self::capsule::{Capsule, Finished, KILL_POINTS, KillPoint, MOVED, PARTIAL, RELOCATING, arg};
 use self::source::{Kind, SourceFile};
 use self::strays::Strays;
 
@@ -261,6 +262,47 @@ impl Case {
     }
 }
 
+/// The files whose move is cut, by what they are and what stands beside them. The files of a group
+/// are moved one after the other, so some of these leave a group in two parts.
+const CUT: [(&str, Kind, Option<Kind>); 8] = [
+    ("a photo", Kind::Photo, None),
+    ("a photo with a RAW", Kind::Photo, Some(Kind::Raw)),
+    ("a RAW with a photo", Kind::Raw, Some(Kind::Photo)),
+    ("a RAW", Kind::Raw, None),
+    ("a photo with a sidecar", Kind::Photo, Some(Kind::Sidecar)),
+    ("a sidecar", Kind::Sidecar, Some(Kind::Photo)),
+    ("a file without a date", Kind::Undated, None),
+    ("a video", Kind::Video, None),
+];
+
+/// The newest file of `kind` with `beside` in its group that is still at the source and nowhere else
+/// in it. An import takes the newest first, so the kill at it leaves work for the next.
+fn to_cut<'a>(
+    files: &'a [SourceFile],
+    at_source: &BTreeMap<String, String>,
+    kind: Kind,
+    beside: Option<Kind>,
+) -> Option<&'a SourceFile> {
+    let mut groups: BTreeMap<&str, Vec<Kind>> = BTreeMap::new();
+    let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+    for file in files {
+        groups.entry(file.group()).or_default().push(file.kind);
+        *held.entry(&file.sha256).or_default() += 1;
+    }
+    let fits = |file: &&SourceFile| {
+        let others: Vec<Kind> = groups[file.group()]
+            .iter()
+            .copied()
+            .filter(|other| *other != kind)
+            .collect();
+        file.kind == kind
+            && others == Vec::from_iter(beside)
+            && held[file.sha256.as_str()] == 1
+            && at_source.contains_key(&file.path)
+    };
+    files.iter().filter(fits).max_by_key(|file| file.modified)
+}
+
 fn import_args(source: &Path, library: &Path) -> Vec<String> {
     let mut args = vec!["import".into(), arg(source)];
     args.extend(of(library));
@@ -375,9 +417,13 @@ impl Rehearsal {
         self.groups(&case, &library)?;
         self.content(&case, "check of the content")?;
         let picked = self.cull(&case, &library)?;
+        self.imported(&case).context("after the picks and stars")?;
         self.rebuild(&case)?;
+        self.imported(&case).context("after the rebuild")?;
         self.content(&case, "check of the content after the rebuild")?;
         self.export(&case, &picked)?;
+        self.imported(&case).context("after the export")?;
+        println!("originals: each is whole after the picks, the rebuild and the export");
         // The next mode needs the room.
         for folder in [&case.source, &case.library] {
             fs::remove_dir_all(folder).with_context(|| format!("removing {}", folder.display()))?;
@@ -447,43 +493,32 @@ impl Rehearsal {
         let mut done = BTreeSet::new();
         for point in &points {
             let nth = if point.each_file { share } else { 1 };
-            let stages = self.work.join("stages.jsonl");
-            let said = self.capsule.kill_at(&case.import(), &stages, point, nth)?;
-            let now_done = said.len();
-            done.extend(said);
-
-            check::nothing_lost(
-                &case.files,
-                &case.at_source()?,
-                &check::originals(&case.library)?,
-            )
-            .with_context(|| format!("right after a kill when {point}"))?;
-
-            // The next open puts right what the kill left, and the check finds nothing wrong.
-            let findings = self.capsule.run(&check_args(&case.library))?.document;
-            expect_none(&findings, "findings")
-                .with_context(|| format!("after a kill when {point}"))?;
-            let originals = check::originals(&case.library)?;
-            let lost = done
-                .iter()
-                .filter(|id| !originals.contains_key(*id))
-                .count();
-            ensure!(
-                lost == 0,
-                "a kill when {point} lost {lost} file(s) that were said to be done"
-            );
-            let at_source = case.at_source()?;
-            match case.mode {
-                Mode::Copy => check::source_untouched(&case.files, &at_source)
-                    .and_then(|()| check::nothing_lost(&case.files, &at_source, &originals)),
-                Mode::Relocate => check::in_one_place(&case.files, &at_source, &originals),
+            self.kill(case, &mut done, point, nth, None)?;
+        }
+        if case.mode == Mode::Relocate {
+            let mut seen = 0;
+            for (what, kind, beside) in CUT {
+                let at_source = case.at_source()?;
+                let file = to_cut(&case.files, &at_source, kind, beside)
+                    .with_context(|| format!("there is not {what} left; ask for more --files"))?;
+                println!("next, {what}: {}", file.path);
+                seen += usize::from(self.kill(case, &mut done, &MOVED, 1, Some(file))?);
             }
-            .with_context(|| format!("after a kill when {point}"))?;
+            ensure!(
+                seen > 0,
+                "no kill found an original in the library without its chain, so the way back is \
+                 untested"
+            );
             println!(
-                "killed when {point}: {now_done} files done in this run, {} in the library",
-                originals.len()
+                "{seen} of {} kills found an original in the library without its chain, and it \
+                 went back",
+                CUT.len()
             );
         }
+        ensure!(
+            !done.is_empty(),
+            "no killed run had said that a file is done"
+        );
 
         let before = check::originals(&case.library)?.len();
         let left = case.left();
@@ -511,6 +546,65 @@ impl Rehearsal {
         self.imported(case).context("after the same import again")
     }
 
+    /// Kill one run of the import and look at what it left, before and after the next open. `done` is
+    /// what all of them said was done. Returns whether the kill fell while `at` was in the library and
+    /// had no chain.
+    fn kill(
+        &self,
+        case: &Case,
+        done: &mut BTreeSet<String>,
+        point: &KillPoint,
+        nth: usize,
+        at: Option<&SourceFile>,
+    ) -> Result<bool> {
+        let stages = self.work.join("stages.jsonl");
+        let before = check::originals(&case.library)?.len();
+        let path = at.map(|file| case.source.join(&file.path));
+        let args = case.import();
+        let said = self
+            .capsule
+            .kill_at(&args, &stages, point, nth, path.as_deref())?;
+        let now_done = said.len();
+        done.extend(said);
+
+        let (at_source, originals) = (case.at_source()?, check::originals(&case.library)?);
+        let unchained = check::unchained(&case.library)?;
+        check::nothing_lost(&case.files, &at_source, &originals)
+            .with_context(|| format!("right after a kill when {point}"))?;
+        check::said(now_done, originals.len() - unchained.len() - before)
+            .with_context(|| format!("right after a kill when {point}"))?;
+        let between = at.is_some_and(|file| check::is_between(file, &at_source, &unchained));
+
+        // The next open puts right what the kill left, and the check finds nothing wrong.
+        let findings = self.capsule.run(&check_args(&case.library))?.document;
+        expect_none(&findings, "findings").with_context(|| format!("after a kill when {point}"))?;
+        let originals = check::originals(&case.library)?;
+        let lost = done
+            .iter()
+            .filter(|id| !originals.contains_key(*id))
+            .count();
+        ensure!(
+            lost == 0,
+            "a kill when {point} lost {lost} file(s) that were said to be done"
+        );
+        let at_source = case.at_source()?;
+        match case.mode {
+            Mode::Copy => check::source_untouched(&case.files, &at_source)
+                .and_then(|()| check::nothing_lost(&case.files, &at_source, &originals)),
+            Mode::Relocate => check::in_one_place(&case.files, &at_source, &originals),
+        }
+        .with_context(|| format!("after a kill when {point}"))?;
+        if between && let Some(file) = at {
+            check::put_back(file, &at_source, &check::unchained(&case.library)?)
+                .with_context(|| format!("after a kill when {point}"))?;
+        }
+        println!(
+            "killed when {point}: {now_done} files done in this run, {} in the library",
+            originals.len()
+        );
+        Ok(between)
+    }
+
     /// That the library holds each file once, and the source what the mode leaves there.
     fn imported(&self, case: &Case) -> Result<()> {
         let originals = check::originals(&case.library)?;
@@ -521,7 +615,7 @@ impl Rehearsal {
             Mode::Relocate => {
                 check::in_one_place(&case.files, &at_source, &originals)?;
                 // Renamed, and not copied and removed: that would need the room twice.
-                let kept = check::inodes(&case.library.join("media"))?;
+                let kept = check::inodes(&check::media(&case.library))?;
                 let copied = case.inodes.difference(&kept).count();
                 let copies = count(&case.files, Kind::Copy);
                 ensure!(
@@ -555,9 +649,9 @@ impl Rehearsal {
         // What is dated otherwise is a miss and no broken promise, so all of it is told of.
         let mut wrong: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut looked_at = 0;
-        // Neither is listed by itself: the RAW is in a stack, and the sidecar on its photo. A copy is
-        // the asset of the file it repeats.
-        let own = |file: &&SourceFile| !matches!(file.kind, Kind::Raw | Kind::Sidecar | Kind::Copy);
+        // A search does not list a sidecar, which has no date, and a copy is the asset of the file it
+        // repeats.
+        let own = |file: &&SourceFile| !matches!(file.kind, Kind::Sidecar | Kind::Copy);
         for file in case.files.iter().filter(own) {
             let found = assets
                 .get(file.sha256.as_str())
@@ -570,6 +664,7 @@ impl Rehearsal {
             }
             let what = match (file.kind, file.taken) {
                 (Kind::Video, Some(_)) => "videos that say when they were made",
+                (Kind::Raw, _) => "RAWs with a capture date",
                 (_, Some(_)) => "photos with a capture date",
                 _ => "files without a date of their own",
             };
@@ -602,47 +697,14 @@ impl Rehearsal {
             .concat();
             Ok(self.capsule.run(&args)?.document)
         };
-        let mut stack_of = BTreeMap::new();
-        for stack in list(&view("stacks")?, "stacks")? {
-            for member in list(stack, "members")? {
-                stack_of.insert(text(member, "asset_id")?, text(stack, "stack_id")?);
-            }
-        }
-        // What stands beside a photo is not on the timeline by itself.
-        let timeline = view("timeline")?;
-        let shown: BTreeSet<&str> = list(&timeline, "assets")?
-            .iter()
-            .filter_map(|asset| asset["asset_id"].as_str())
-            .collect();
-
-        let assets = library.assets_by_hash();
-        let photos: BTreeMap<&str, &str> = case
-            .files
-            .iter()
-            .filter(|file| file.kind == Kind::Photo)
-            .filter_map(|file| Some((file.group(), *assets.get(file.sha256.as_str())?)))
-            .collect();
-        let beside = |file: &&SourceFile| matches!(file.kind, Kind::Raw | Kind::Sidecar);
-        for file in case.files.iter().filter(beside) {
-            let asset = *assets
-                .get(file.sha256.as_str())
-                .with_context(|| format!("{} has no asset", file.path))?;
-            ensure!(
-                !shown.contains(asset),
-                "{} is on the timeline and not with its photo",
-                file.path
-            );
-            if file.kind == Kind::Raw {
-                let stack = stack_of.get(asset);
-                let photo = photos.get(file.group()).and_then(|at| stack_of.get(*at));
-                ensure!(
-                    stack.is_some() && stack == photo,
-                    "{} is not in the stack of its photo",
-                    file.path
-                );
-            }
-        }
-        println!("groups: each RAW and each sidecar is with its photo");
+        listed::grouped(
+            &case.files,
+            &library.assets_by_hash(),
+            &listed::stacks(&view("stacks")?)?,
+            &listed::ids(&view("timeline")?)?,
+            &check::attached(&case.library)?,
+        )?;
+        println!("groups: each RAW is in a stack with its photo, and each sidecar on its photo");
         Ok(())
     }
 
@@ -698,7 +760,9 @@ impl Rehearsal {
             args.extend(["--asset".into(), asset_of(file)?]);
         }
         self.step("pick single photos", &args)?;
+        let mut starred: BTreeMap<u8, BTreeSet<String>> = BTreeMap::new();
         for (file, stars) in single.iter().take(STARRED).zip([5, 4, 3, 5, 4]) {
+            starred.entry(stars).or_default().insert(asset_of(file)?);
             let args = [
                 words(&["edit", "rating", &stars.to_string(), "--asset"]),
                 vec![asset_of(file)?],
@@ -707,13 +771,6 @@ impl Rehearsal {
             .concat();
             self.step("give stars", &args)?;
         }
-        let starred = self
-            .capsule
-            .run(&query("rating:>=4", &case.library))?
-            .document;
-        expect(&starred, "total", single.len().min(STARRED) - 1)
-            .context("photos with four stars or more")?;
-
         let groups: BTreeSet<&str> = single.iter().map(|file| file.group()).collect();
         // A file that is in two folders went into the album of one of them.
         let copied: BTreeSet<&str> = case
@@ -722,19 +779,31 @@ impl Rehearsal {
             .filter(|file| file.kind == Kind::Copy)
             .map(|file| file.sha256.as_str())
             .collect();
-        let in_picks = |file: &SourceFile| {
-            let album = &library.albums[picks].assets;
+        let went_to = |folder: &str, file: &SourceFile| {
             let asset = assets.get(file.sha256.as_str());
-            asset.is_some_and(|asset| album.contains(*asset))
+            let is_in = asset.is_some_and(|asset| library.albums[folder].assets.contains(*asset));
+            file.folder() == Some(folder) && (!copied.contains(file.sha256.as_str()) || is_in)
         };
-        let went_to_picks = |file: &SourceFile| {
-            file.folder() == Some(picks)
-                && (!copied.contains(file.sha256.as_str()) || in_picks(file))
-        };
+
+        // A search does not list a sidecar.
+        let mut rejected = BTreeSet::new();
+        for file in &case.files {
+            if file.kind != Kind::Sidecar && went_to(rejects, file) {
+                rejected.insert(asset_of(file)?);
+            }
+        }
+        let stars = starred
+            .into_iter()
+            .map(|(stars, ids)| (format!("rating:{stars}"), ids));
+        for (search, wanted) in stars.chain([("is:reject".to_owned(), rejected)]) {
+            let found = self.capsule.run(&query(&search, &case.library))?.document;
+            listed::chosen(&format!("`{search}`"), &wanted, &listed::ids(&found)?)?;
+        }
+        println!("flags and stars: on the files that were chosen and no others");
         Ok(case
             .files
             .iter()
-            .filter(|file| went_to_picks(file) || groups.contains(file.group()))
+            .filter(|file| went_to(picks, file) || groups.contains(file.group()))
             .map(|file| file.sha256.clone())
             .collect())
     }
@@ -744,7 +813,7 @@ impl Rehearsal {
     fn rebuild(&mut self, case: &Case) -> Result<()> {
         let before = (
             views(&self.capsule, &case.library)?,
-            check::hashes(&case.library.join("media"))?,
+            check::hashes(&check::media(&case.library))?,
         );
         let index = case.library.join("index");
         for file in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm"] {
@@ -760,7 +829,7 @@ impl Rehearsal {
         check::same(
             "the files of the library",
             &before.1,
-            &check::hashes(&case.library.join("media"))?,
+            &check::hashes(&check::media(&case.library))?,
         )
         .context("after the index was rebuilt")?;
         println!("rebuilt: the same dates, albums, stacks, flags and stars");
@@ -820,6 +889,12 @@ impl Rehearsal {
             expect(&finished.document, "imported", files)?;
             took.push(finished.took);
         }
+        let generated = check::hashes(&source)?.into_values().map(|hash| (hash, 1));
+        let mut held = BTreeMap::new();
+        for hash in check::originals(&library)?.into_values() {
+            *held.entry(hash).or_insert(0) += 1;
+        }
+        check::same("the large files", &generated.collect(), &held)?;
         let estimate = estimate(
             took[0].div_f64(options.stills as f64),
             took[1].div_f64(video_bytes as f64 / 1e9),
@@ -960,7 +1035,8 @@ fn albums(case: &Case, library: &Library) -> Result<()> {
             }
         }
     }
-    for file in case.files.iter().filter(|file| file.kind == Kind::Photo) {
+    let shown = |file: &&SourceFile| matches!(file.kind, Kind::Photo | Kind::Raw);
+    for file in case.files.iter().filter(shown) {
         let asset = assets
             .get(file.sha256.as_str())
             .with_context(|| format!("{} has no asset", file.path))?;
@@ -972,7 +1048,7 @@ fn albums(case: &Case, library: &Library) -> Result<()> {
             file.path
         );
     }
-    println!("albums: each photo is in that of its folder");
+    println!("albums: each photo and each RAW is in that of its folder");
     Ok(())
 }
 

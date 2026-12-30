@@ -6,10 +6,25 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use eyre::{Context, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
 use super::source::SourceFile;
+
+/// The endings of what the library writes about an asset, each after `{id}.`. These four constants and
+/// [`media`] are all the tool knows of the names in a library.
+const RECORD: &str = "cbor";
+const CHAIN: &str = "provenance.cbor";
+/// The last part of every ending of the library's own files, which no original has.
+const OWN: [&str; 3] = ["cbor", "bin", "tmp"];
+/// The folder of the thumbnails and previews.
+const DERIVATIVES: &str = "derivatives";
+
+/// The folder of the originals and of what is written about them.
+pub(super) fn media(library: &Path) -> PathBuf {
+    library.join("media")
+}
 
 /// The SHA-256 of each file below `root`, by its path there. A `root` that is not there is empty.
 pub(super) fn hashes(root: &Path) -> Result<BTreeMap<String, String>> {
@@ -78,7 +93,7 @@ pub(super) fn hash(path: &Path) -> Result<String> {
 
 /// The originals below a library's `media` folder: the hash of each, by the id of its asset.
 pub(super) fn originals(library: &Path) -> Result<BTreeMap<String, String>> {
-    let found = hashes(&library.join("media"))?;
+    let found = hashes(&media(library))?;
     let mut originals = BTreeMap::new();
     for (path, sha256) in found {
         let Some(asset) = asset_of_original(&path) else {
@@ -95,18 +110,97 @@ pub(super) fn originals(library: &Path) -> Result<BTreeMap<String, String>> {
 /// library writes about it.
 fn asset_of_original(path: &str) -> Option<String> {
     let (folder, name) = path.rsplit_once('/')?;
-    if folder.ends_with("derivatives") {
+    if folder.ends_with(DERIVATIVES) {
         return None;
     }
     let (id, ending) = name.split_once('.')?;
-    if ["cbor", "bin", "tmp"]
-        .iter()
-        .any(|own| ending.ends_with(own))
-    {
+    if OWN.iter().any(|own| ending.ends_with(own)) {
         return None;
     }
     let id: uuid::Uuid = id.parse().ok()?;
     Some(id.to_string())
+}
+
+/// The originals of a library that have no chain beside them, by the id of the asset: what an import
+/// that was cut had not finished. Each with its hash.
+pub(super) fn unchained(library: &Path) -> Result<BTreeMap<String, String>> {
+    let media = media(library);
+    let mut paths = Vec::new();
+    files_below(&media, &mut paths)?;
+    let mut found = BTreeMap::new();
+    for path in paths {
+        let Some(asset) = asset_of_original(&relative(&media, &path)) else {
+            continue;
+        };
+        if !path.with_file_name(own_file(&asset, CHAIN)).exists() {
+            found.insert(asset, hash(&path)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The name of the file with `ending` that the library writes about `asset`.
+fn own_file(asset: &str, ending: &str) -> String {
+    format!("{}.{ending}", asset.replace('-', ""))
+}
+
+/// Whether `file` was between its two places when the import was killed: gone from the source, and in
+/// the library without a chain.
+pub(super) fn is_between(
+    file: &SourceFile,
+    at_source: &BTreeMap<String, String>,
+    unchained: &BTreeMap<String, String>,
+) -> bool {
+    !at_source.contains_key(&file.path) && unchained.values().any(|hash| *hash == file.sha256)
+}
+
+/// That the open after a kill put `file` back, and left no original without a chain.
+pub(super) fn put_back(
+    file: &SourceFile,
+    at_source: &BTreeMap<String, String>,
+    unchained: &BTreeMap<String, String>,
+) -> Result<()> {
+    ensure!(
+        at_source.get(&file.path) == Some(&file.sha256),
+        "{} is not back at the source",
+        file.path
+    );
+    ensure!(
+        unchained.is_empty(),
+        "{} original(s) are in the library without a chain",
+        unchained.len()
+    );
+    Ok(())
+}
+
+/// That a killed run had said of every file it finished that it was done. `gained` is how many
+/// originals with a chain the library has more than before it; the last of them may be unsaid.
+pub(super) fn said(done: usize, gained: usize) -> Result<()> {
+    ensure!(
+        gained <= done + 1,
+        "the library has {gained} more files, and the log of the stages says that {done} are done"
+    );
+    Ok(())
+}
+
+/// The photo that each asset of a library is a sidecar of, or `None`, from the records beside the
+/// originals.
+pub(super) fn attached(library: &Path) -> Result<BTreeMap<String, Option<String>>> {
+    let media = media(library);
+    let mut paths = Vec::new();
+    files_below(&media, &mut paths)?;
+    let mut found = BTreeMap::new();
+    for path in paths {
+        let Some(asset) = asset_of_original(&relative(&media, &path)) else {
+            continue;
+        };
+        let record = path.with_file_name(own_file(&asset, RECORD));
+        let bytes = fs::read(&record).with_context(|| format!("reading {}", record.display()))?;
+        let record = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1)
+            .map_err(|error| eyre::eyre!("{}: {error}", record.display()))?;
+        found.insert(asset, record.photo().map(|photo| photo.to_string()));
+    }
+    Ok(found)
 }
 
 /// That each file the rehearsal made is whole in the library or, with `at_source`, still where it

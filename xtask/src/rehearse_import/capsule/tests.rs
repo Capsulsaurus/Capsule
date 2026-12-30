@@ -49,7 +49,7 @@ fn a_run_is_killed_at_the_point_and_tells_what_was_done() {
     );
     let stages = folder.path().join("stages");
     let done = capsule
-        .kill_at(&["import".into()], &stages, &POINT, 2)
+        .kill_at(&["import".into()], &stages, &POINT, 2, None)
         .unwrap();
     assert_eq!(done, BTreeSet::from(["a".to_owned()]));
     assert!(!stages.exists());
@@ -61,7 +61,13 @@ fn a_run_that_ends_before_the_point_is_no_kill() {
     let folder = tempfile::tempdir().unwrap();
     let capsule = script(folder.path(), "echo met >&2");
     let error = capsule
-        .kill_at(&["import".into()], &folder.path().join("stages"), &POINT, 2)
+        .kill_at(
+            &["import".into()],
+            &folder.path().join("stages"),
+            &POINT,
+            2,
+            None,
+        )
         .unwrap_err();
     assert!(error.to_string().contains("1 of 2 time(s)"), "{error}");
 }
@@ -77,4 +83,36 @@ fn a_failed_run_is_an_error_that_has_what_it_said() {
     let capsule = script(folder.path(), "echo '{\"imported\":1}'");
     let finished = capsule.run(&["import".into()]).unwrap();
     assert_eq!(finished.document["imported"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kill_can_wait_for_one_file_and_needs_the_log_of_the_stages() {
+    let folder = tempfile::tempdir().unwrap();
+    let capsule = script(
+        folder.path(),
+        "echo '{\"asset_id\":\"a\",\"stage\":\"done\"}' > \"$3\"\n\
+         echo met source=/a.jpg.xmp, library=1 >&2; echo met source=/b.jpg, library=1 >&2\n\
+         exec sleep 600",
+    );
+    let stages = folder.path().join("stages");
+    let kill =
+        |of: &str| capsule.kill_at(&["import".into()], &stages, &POINT, 1, Some(Path::new(of)));
+    assert_eq!(kill("/b.jpg").unwrap().len(), 1);
+
+    let silent = tempfile::tempdir().unwrap();
+    let capsule = script(silent.path(), "echo met >&2\nexec sleep 600");
+    let error = capsule
+        .kill_at(
+            &["import".into()],
+            &silent.path().join("stages"),
+            &POINT,
+            1,
+            None,
+        )
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("the log of the stages"),
+        "{error:#}"
+    );
 }
