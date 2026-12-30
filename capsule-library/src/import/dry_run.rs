@@ -1,12 +1,15 @@
 //! What executing a plan would do to each file, without doing it (SSoT: import/pipeline § Plan &
 //! Confirm).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use capsule_core::import::scan::ImportCandidate;
 
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::RunCopies;
 use crate::import::planner::{Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::ImportOutcome;
+use crate::import::relocate::{CannotRelocate, LeftInPlace, Volume, volume_for};
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::lifecycle::outlook;
 
@@ -29,19 +32,48 @@ pub enum FileForecast {
     Skip(ImportOutcome),
 }
 
+/// Why it could not be foretold what an import would do.
+#[derive(Debug, thiserror::Error)]
+pub enum ForesightError {
+    /// The source is no longer there.
+    #[error(transparent)]
+    Gone(#[from] SourceGone),
+    /// The import would be refused, because it is to relocate and cannot.
+    #[error(transparent)]
+    Relocation(#[from] CannotRelocate),
+}
+
+/// Why the file at `path` of `candidate` would not be relocated, if so. One that cannot be looked at
+/// is told of as unreadable elsewhere.
+fn stays(volume: &Volume, candidate: &ImportCandidate, path: &Path) -> Option<LeftInPlace> {
+    let with_primary = || volume.leaves(candidate.primary_path());
+    volume
+        .leaves(path)
+        .or_else(|| with_primary().map(|_| LeftInPlace::WithPrimary))
+}
+
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
 /// each file of `plan`, which [`plan_by_reading`](crate::import::plan_by_reading) made, if no file
 /// changes and none fails to be written. It writes nothing. Each
 /// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
 ///
+/// With `relocates_into`, the root of the library, it says of each file that a relocating import would
+/// leave where it is that it stays, and why.
+///
 /// # Errors
 ///
-/// [`SourceGone`], when a file could not be read and its source is no longer there.
+/// [`ForesightError::Gone`], when a file could not be read and its source is no longer there, and
+/// [`ForesightError::Relocation`], when no file of the plan could be relocated.
 #[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
 pub fn foresee(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
-) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
+    relocates_into: Option<&Path>,
+) -> Result<Vec<(PathBuf, FileForecast)>, ForesightError> {
+    let volume = match relocates_into {
+        Some(root) => Some(volume_for(plan, source, root)?),
+        None => None,
+    };
     let mut decisions = plan.actions.iter().map(|(_, decision)| decision);
     debug_assert!(
         decisions.all(|d| !matches!(d, ImportDecision::Undecided)),
@@ -64,7 +96,13 @@ pub fn foresee(
         .collect();
     for (candidate, decision) in &plan.actions {
         let settled = decision.settled_outcomes(candidate).into_iter();
-        files.extend(settled.map(|(path, outcome)| (path, FileForecast::Skip(outcome))));
+        files.extend(settled.map(|(path, outcome)| {
+            let unread = matches!(outcome, ImportOutcome::CorruptUnreadable(_));
+            let left = volume.as_ref().filter(|_| unread);
+            let left = left.and_then(|volume| stays(volume, candidate, &path));
+            let outcome = left.map_or(outcome, ImportOutcome::LeftInPlace);
+            (path, FileForecast::Skip(outcome))
+        }));
         for held in decision.held() {
             if let Holder::EarlierFile { path: of, .. } = &held.by {
                 let outcome = ImportOutcome::CopySkipped { of: of.clone() };
@@ -80,6 +118,11 @@ pub fn foresee(
             && copies.embedded_unread()
             && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
+            if let Some(reason) = volume.as_ref().and_then(|v| stays(v, candidate, path)) {
+                let outcome = ImportOutcome::LeftInPlace(reason);
+                files.push((path.clone(), FileForecast::Skip(outcome)));
+                continue;
+            }
             let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
                 Ok(_) if plan.seen(path).hash.is_none() => FileForecast::Skip(

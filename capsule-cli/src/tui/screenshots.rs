@@ -544,6 +544,7 @@ fn import_report() -> ImportReport {
         preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
+        left_because: None,
         error: error.map(str::to_owned),
     };
     let mut outcomes = Vec::new();

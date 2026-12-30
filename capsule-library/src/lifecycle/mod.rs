@@ -62,6 +62,7 @@ mod places;
 mod provenance;
 mod rebase;
 mod recovery_copy;
+mod relocate;
 mod reseal;
 mod root_escrow;
 mod rotation;
@@ -140,6 +141,7 @@ pub use self::organize::{
     Uneditable, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
+pub use self::relocate::StrandedOriginal;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
@@ -174,6 +176,33 @@ pub enum LifecycleError {
          writes to it", .0.display()
     )]
     SourceChanged(PathBuf),
+    /// A relocating import could not take this file. It is untouched.
+    #[error("{} stays where it is: {reason}", .source_path.display())]
+    LeftInPlace {
+        /// The file.
+        source_path: PathBuf,
+        /// Why it stays.
+        reason: crate::import::LeftInPlace,
+    },
+    /// The import of a file failed after it was renamed into the library, and it could not be
+    /// renamed back. It is whole in the library, and the next open tries again.
+    #[error(
+        "{} was not imported and could not be put back; it is whole at {}, and the next open of the \
+         library tries again: {}", .0.source.display(), .0.library.display(), .0.why
+    )]
+    NotPutBack(Box<StrandedOriginal>),
+    /// The import of a file failed and the file is where it was, but this was not all flushed or
+    /// tidied up. The next open does the rest.
+    #[error(
+        "{} was not imported and is where it was; the next open of the library tidies up: {why}",
+        .source_path.display()
+    )]
+    PutBackUnfinished {
+        /// The file.
+        source_path: PathBuf,
+        /// What failed.
+        why: String,
+    },
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
@@ -726,6 +755,9 @@ pub struct SignedImport {
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,
+    /// Whether everything is known to be on disk. `false` only for a relocated original whose last
+    /// flush failed: the record of the run must then stay open for the next open to settle.
+    pub(crate) flushed: bool,
 }
 
 /// A streamed import: everything the [streaming window](crate::import::execute_streaming) needs
@@ -841,6 +873,8 @@ pub struct Workspace {
     /// Those of [`newer_files`](Self::newer_files) whose chain this build could not take in, each
     /// with the album it states. Their creates are missing where this library's are counted.
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
+    /// The originals a cut import left in the library that could not be put back.
+    stranded: Vec<StrandedOriginal>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
 }

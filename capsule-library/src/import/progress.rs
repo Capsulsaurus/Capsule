@@ -6,8 +6,9 @@ use uuid::Uuid;
 
 use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
+use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
-use crate::lifecycle::DerivativeStatus;
+use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
 /// Outcome for a single imported file.
 #[derive(Debug, Clone)]
@@ -45,6 +46,11 @@ pub enum ImportOutcome {
     /// as it is then.
     ChangedSincePlan,
     PermissionDenied(String),
+    /// A relocating run could not take the file, which stays where it is, untouched.
+    LeftInPlace(LeftInPlace),
+    /// The import of the file failed after it was renamed into the library, and it could not be
+    /// renamed back. It is whole, in the library, without being a photo of it.
+    NotPutBack(Box<StrandedOriginal>),
     PartialStackImported {
         imported: Vec<String>,
         skipped: Vec<String>,
@@ -289,8 +295,17 @@ impl ImportExecutionSummary {
                     ImportOutcome::CorruptUnreadable(_)
                         | ImportOutcome::ChangedSincePlan
                         | ImportOutcome::PermissionDenied(_)
+                        | ImportOutcome::NotPutBack(_)
                 )
             })
+            .count()
+    }
+
+    /// How many files a relocating run could not take and left where they are.
+    pub fn left_in_place_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::LeftInPlace(_)))
             .count()
     }
 }

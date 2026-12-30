@@ -12,20 +12,23 @@
 //! A purge of an asset leaves its lines (SSoT: organization/deletion, rule P8): they say what the run
 //! did, and a lookup adds that the asset is gone.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::domain::ImportMode;
+use capsule_core::domain::{ImportMode, MemberRole, StackType};
+use capsule_core::import::scan::ImportCandidate;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::import::archive::SourceStat;
 use crate::import::progress::ImportOutcome;
+use crate::import::relocate::LeftInPlace;
+use crate::import::relocate::steps::{Step, reach};
 use crate::utils::paths::{sync_dir, write_durable};
 
 /// The directory of the records, relative to the library root.
@@ -33,8 +36,17 @@ pub(crate) const RECORDS_DIR: &str = ".library/imports";
 
 const EXTENSION: &str = "jsonl";
 
-/// The version of the line format. A file of a later one is listed as unread and never written to.
+/// The version of the line format of a run that copies.
 const FORMAT: u32 = 1;
+
+/// That of a run that relocates. Until it is settled its record is all that says where an original in
+/// the library came from, and a version of Capsule that knows only [`FORMAT`] would settle it without
+/// putting the file back. It leaves a record of this format alone.
+const RELOCATING_FORMAT: u32 = 2;
+
+/// The latest version this build reads. A file of a later one is listed as unread and never written
+/// to.
+const NEWEST_FORMAT: u32 = RELOCATING_FORMAT;
 
 /// More than the longest `ended` line, which holds a timestamp and a word.
 const TAIL: u64 = 256;
@@ -55,6 +67,8 @@ pub enum RecordedOutcome {
     Excluded,
     /// It is a symbolic link to a folder, and nothing behind it was looked at.
     LinkNotFollowed,
+    /// A relocating run could not take it, and it stays where it is.
+    LeftInPlace,
     /// The run was stopped during its import, and the library does not have it.
     Interrupted,
     /// Its import has begun and not ended.
@@ -75,6 +89,7 @@ impl RecordedOutcome {
             Self::SidecarWithoutPair => "sidecar_without_pair",
             Self::Excluded => "excluded",
             Self::LinkNotFollowed => "link_not_followed",
+            Self::LeftInPlace => "left_in_place",
             Self::Interrupted => "interrupted",
             Self::Pending => "pending",
             Self::Unknown => "unknown",
@@ -179,6 +194,46 @@ impl SourceText {
     }
 }
 
+/// The files that are imported as one photo, as a line holds them. A relocating run has renamed the
+/// first of them away when it is cut before the last, so the next scan does not find them together.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GroupText {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack_type: Option<StackType>,
+    members: Vec<MemberText>,
+}
+
+/// One file of a [`GroupText`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MemberText {
+    #[serde(flatten)]
+    source: SourceText,
+    role: MemberRole,
+    /// The asset it became in an earlier run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset_id: Option<Uuid>,
+}
+
+impl GroupText {
+    /// The files of `candidate`, if it has several, with what was `seen` of each and the asset an
+    /// earlier run made of it.
+    pub(crate) fn of(
+        candidate: &ImportCandidate,
+        seen: impl Fn(&Path) -> SeenSource,
+        asset: impl Fn(&Path) -> Option<Uuid>,
+    ) -> Option<Self> {
+        let members = candidate.members.iter().map(|(path, role)| MemberText {
+            source: SourceText::of(path, seen(path).stat),
+            role: *role,
+            asset_id: asset(path),
+        });
+        (candidate.members.len() > 1).then(|| Self {
+            stack_type: candidate.stack_type,
+            members: members.collect(),
+        })
+    }
+}
+
 /// One line of a record.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -210,6 +265,9 @@ enum Line {
         #[serde(flatten)]
         source: SourceText,
         asset_id: Uuid,
+        /// The files it is imported with, in a run that relocates.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupText>,
     },
     /// What became of the file last `importing` under this id.
     Settled {
@@ -249,8 +307,9 @@ pub(crate) struct RunRecorder {
     run_id: Uuid,
     /// The last write failed and may have left half a line.
     torn: bool,
-    /// What became of a file could not be written.
+    /// What became of a file could not be written, or is not known to be on disk.
     unsettled: bool,
+    relocates: bool,
 }
 
 impl RunRecorder {
@@ -268,8 +327,9 @@ impl RunRecorder {
         }
         let run_id = Uuid::now_v7();
         let path = record_path(root, run_id);
+        let relocates = mode == ImportMode::Relocate;
         let first = Line::Run {
-            format: FORMAT,
+            format: if relocates { RELOCATING_FORMAT } else { FORMAT },
             run_id,
             started_at: Timestamp::now(),
             mode,
@@ -282,6 +342,7 @@ impl RunRecorder {
             run_id,
             torn: false,
             unsettled: false,
+            relocates,
         })
     }
 
@@ -296,11 +357,13 @@ impl RunRecorder {
         path: &Path,
         seen: SeenSource,
         asset_id: Uuid,
+        group: Option<GroupText>,
     ) -> io::Result<()> {
         let source = SourceText::of(path, seen.stat);
         let line = Line::Importing {
             source: source.clone(),
             asset_id,
+            group,
         };
         if let Err(error) = self.append(&line) {
             self.note(&Line::File {
@@ -313,8 +376,13 @@ impl RunRecorder {
             });
             return Err(error);
         }
-        self.file
-            .sync_data()
+        let flushed = if self.relocates {
+            reach(Step::Record)
+        } else {
+            Ok(())
+        };
+        flushed
+            .and_then(|()| self.file.sync_data())
             .inspect_err(|error| self.failed(asset_id, error.to_string()))
     }
 
@@ -338,6 +406,22 @@ impl RunRecorder {
         });
     }
 
+    /// Say that the file last begun as `asset_id` cannot be relocated and is where it was.
+    pub(crate) fn left(&mut self, asset_id: Uuid, reason: LeftInPlace) {
+        self.note(&Line::Settled {
+            asset_id,
+            outcome: RecordedOutcome::LeftInPlace,
+            sha256: None,
+            reason: Some(reason.to_string()),
+        });
+    }
+
+    /// Say nothing of the file last begun, because where it is is not settled: the record stays open,
+    /// and the next open finds out.
+    pub(crate) fn leave_open(&mut self) {
+        self.unsettled = true;
+    }
+
     /// Record a file that was not imported, and why.
     pub(crate) fn skipped(&mut self, path: &Path, seen: SeenSource, outcome: &ImportOutcome) {
         let mut asset_id = None;
@@ -357,6 +441,14 @@ impl RunRecorder {
             ImportOutcome::LinkNotFollowed => RecordedOutcome::LinkNotFollowed,
             ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => {
                 reason = Some(why.clone());
+                RecordedOutcome::Failed
+            }
+            ImportOutcome::LeftInPlace(why) => {
+                reason = Some(why.to_string());
+                RecordedOutcome::LeftInPlace
+            }
+            ImportOutcome::NotPutBack(stranded) => {
+                reason = Some(stranded.why.clone());
                 RecordedOutcome::Failed
             }
             ImportOutcome::ChangedSincePlan
@@ -406,6 +498,10 @@ impl RunRecorder {
     }
 
     fn append(&mut self, line: &Line) -> io::Result<()> {
+        if self.relocates {
+            let is_first = matches!(line, Line::Importing { .. });
+            reach(if is_first { Step::Record } else { Step::Settle })?;
+        }
         let mut bytes = encode(line)?;
         if self.torn {
             bytes.insert(0, b'\n');
@@ -583,6 +679,122 @@ impl ImportRecords {
     }
 }
 
+/// A group of files that a relocating run took only a part of.
+#[derive(Debug, Clone)]
+pub(crate) struct PartedGroup {
+    pub(crate) stack_type: Option<StackType>,
+    pub(crate) members: Vec<PartedMember>,
+}
+
+/// One file of a [`PartedGroup`].
+#[derive(Debug, Clone)]
+pub(crate) struct PartedMember {
+    /// Where it is, or was before it was relocated.
+    pub(crate) path: PathBuf,
+    pub(crate) role: MemberRole,
+    size: Option<u64>,
+    modified: Option<Timestamp>,
+    /// The asset it is now.
+    pub(crate) asset_id: Option<Uuid>,
+}
+
+impl PartedMember {
+    fn of(member: &MemberText) -> Self {
+        Self {
+            path: member.source.path.to_path(),
+            role: member.role,
+            size: member.source.size,
+            modified: member.source.modified,
+            asset_id: member.asset_id,
+        }
+    }
+
+    /// Whether the file at its path, of which `stat` is known, is still the one the run looked at. A
+    /// sidecar goes by its name alone, because an editor may have written to it since.
+    pub(crate) fn is_still(&self, stat: Option<SourceStat>) -> bool {
+        self.role == MemberRole::Sidecar
+            || stat
+                .is_some_and(|stat| Some(stat.len) == self.size && modified(stat) == self.modified)
+    }
+}
+
+/// `path` as the records hold it.
+pub(crate) fn recorded_path(path: &Path) -> PathBuf {
+    absolute(path)
+}
+
+impl ImportRecords {
+    /// The groups of which relocating runs took one file and not another, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// The directory cannot be read. A record that cannot be read is logged and adds nothing.
+    pub(crate) fn parted_groups(&self) -> io::Result<Vec<PartedGroup>> {
+        let mut groups = Vec::new();
+        for run_id in self.run_ids()? {
+            match parted_groups_of(&record_path(&self.root, run_id)) {
+                Ok(found) => groups.extend(found),
+                Err(error) => {
+                    tracing::warn!(%run_id, %error, "import record: a run was not read; what it took of a group is not joined");
+                }
+            }
+        }
+        Ok(groups)
+    }
+}
+
+fn parted_groups_of(path: &Path) -> Result<Vec<PartedGroup>, RecordError> {
+    let mut lines = BufReader::new(File::open(path)?).split(b'\n');
+    if read_header(&lines.next().transpose()?.unwrap_or_default())?.mode != ImportMode::Relocate {
+        return Ok(Vec::new());
+    }
+    let mut groups: Vec<PartedGroup> = Vec::new();
+    // The groups by their first file, and each file last begun by its asset.
+    let mut known: HashMap<PathBuf, usize> = HashMap::new();
+    let mut begun: HashMap<Uuid, (usize, PathBuf)> = HashMap::new();
+    for raw in lines {
+        match serde_json::from_slice(&raw?) {
+            Ok(Line::Importing {
+                source,
+                asset_id,
+                group: Some(group),
+            }) => {
+                let members: Vec<PartedMember> =
+                    group.members.iter().map(PartedMember::of).collect();
+                let Some(first) = members.first().map(|member| member.path.clone()) else {
+                    continue;
+                };
+                let at = *known.entry(first).or_insert_with(|| {
+                    groups.push(PartedGroup {
+                        stack_type: group.stack_type,
+                        members,
+                    });
+                    groups.len() - 1
+                });
+                begun.insert(asset_id, (at, source.path.to_path()));
+            }
+            Ok(Line::Settled {
+                asset_id,
+                outcome: RecordedOutcome::Imported,
+                ..
+            }) => {
+                if let Some((at, path)) = begun.remove(&asset_id) {
+                    let members = groups[at].members.iter_mut();
+                    for member in members.filter(|member| member.path == path) {
+                        member.asset_id = Some(asset_id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    groups.retain(|group| {
+        let taken = |member: &PartedMember| member.asset_id.is_some();
+        group.members.iter().any(taken) && !group.members.iter().all(taken)
+    });
+    Ok(groups)
+}
+
 /// Source files earlier runs read, by path, with the hash of the bytes they had.
 #[derive(Debug, Clone, Default)]
 pub struct KnownSources(Arc<HashMap<PathBuf, (u64, Timestamp, Hash32)>>);
@@ -631,7 +843,9 @@ fn read_run(path: &Path) -> Result<RecordedRun, RecordError> {
                 run.files
                     .push(recorded(&source, outcome, asset_id, sha256, reason));
             }
-            Ok(Line::Importing { source, asset_id }) => {
+            Ok(Line::Importing {
+                source, asset_id, ..
+            }) => {
                 open.insert(asset_id, run.files.len());
                 run.files.push(recorded(
                     &source,
@@ -705,7 +919,7 @@ fn read_header(raw: &[u8]) -> Result<RecordedRun, RecordError> {
         format: u32,
     }
     let version: Version = serde_json::from_slice(raw).map_err(|_| RecordError::Damaged)?;
-    if version.format > FORMAT {
+    if version.format > NEWEST_FORMAT {
         return Err(RecordError::Newer(version.format));
     }
     match serde_json::from_slice(raw) {
@@ -733,11 +947,18 @@ fn read_header(raw: &[u8]) -> Result<RecordedRun, RecordError> {
 /// had begun is recorded as imported if `held` gives the hash of the asset it was to become, and as
 /// interrupted if not.
 ///
+/// The runs in `unfinished` are left open: a file of theirs is neither in the library nor back at its
+/// source path yet.
+///
 /// The caller holds the library's lock, so no run is in progress. A record that ended is known by
 /// its last line and not read further. One that cannot be settled is logged and left for the next
 /// open.
 #[tracing::instrument(skip_all, fields(root = %root.display()))]
-pub(crate) fn settle(root: &Path, held: impl Fn(&Uuid) -> Option<Hash32>) {
+pub(crate) fn settle(
+    root: &Path,
+    unfinished: &HashSet<Uuid>,
+    held: impl Fn(&Uuid) -> Option<Hash32>,
+) {
     let records = ImportRecords::of(root);
     let run_ids = match records.run_ids() {
         Ok(run_ids) => run_ids,
@@ -746,7 +967,7 @@ pub(crate) fn settle(root: &Path, held: impl Fn(&Uuid) -> Option<Hash32>) {
             return;
         }
     };
-    for run_id in run_ids {
+    for run_id in run_ids.into_iter().filter(|id| !unfinished.contains(id)) {
         match settle_run(&record_path(root, run_id), &held) {
             Ok(None) => {}
             Ok(Some((imported, interrupted))) => tracing::info!(
@@ -777,7 +998,7 @@ fn settle_run(
     let mut lines = BufReader::new(&file).split(b'\n');
     read_header(&lines.next().transpose()?.unwrap_or_default())?;
     let mut begun = Vec::new();
-    let mut settled = std::collections::HashSet::new();
+    let mut settled = HashSet::new();
     for raw in lines {
         match serde_json::from_slice(&raw?) {
             Ok(Line::Importing { asset_id, .. }) => begun.push(asset_id),
@@ -817,6 +1038,72 @@ fn settle_run(
     file.write_all(&out)?;
     file.sync_all()?;
     Ok(Some((imported, interrupted)))
+}
+
+/// A file whose relocation began and was not settled.
+#[derive(Debug, Clone)]
+pub(crate) struct UnfinishedRelocation {
+    pub(crate) run_id: Uuid,
+    /// The asset it was to become.
+    pub(crate) asset_id: Uuid,
+    /// Where it was.
+    pub(crate) source: PathBuf,
+}
+
+/// Every file of a relocating run in the library at `root` whose import began and of which no line
+/// says how it ended, and the relocating runs that could not be read to their end.
+///
+/// The caller holds the library's lock, so no run is in progress.
+pub(crate) fn unfinished_relocations(root: &Path) -> (Vec<UnfinishedRelocation>, Vec<Uuid>) {
+    let records = ImportRecords::of(root);
+    let (mut files, mut unread) = (Vec::new(), Vec::new());
+    let run_ids = records.run_ids().unwrap_or_else(|error| {
+        tracing::error!(%error, "import record: the runs could not be listed; no original is put back");
+        Vec::new()
+    });
+    for run_id in run_ids {
+        match unfinished_of(&record_path(root, run_id), run_id) {
+            Ok(found) => files.extend(found),
+            // As `settle` leaves it alone too.
+            Err(RecordError::Newer(_) | RecordError::Damaged) => {}
+            Err(RecordError::Io(error)) => {
+                tracing::error!(%run_id, %error, "import record: a run was not read; its originals are looked at at the next open");
+                unread.push(run_id);
+            }
+        }
+    }
+    (files, unread)
+}
+
+fn unfinished_of(path: &Path, run_id: Uuid) -> Result<Vec<UnfinishedRelocation>, RecordError> {
+    let mut file = File::open(path)?;
+    if let (Some(Line::Ended { .. }), _) = last_line(&mut file)? {
+        return Ok(Vec::new());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut lines = BufReader::new(file).split(b'\n');
+    if read_header(&lines.next().transpose()?.unwrap_or_default())?.mode != ImportMode::Relocate {
+        return Ok(Vec::new());
+    }
+    let mut begun = Vec::new();
+    let mut settled = HashSet::new();
+    for raw in lines {
+        match serde_json::from_slice(&raw?) {
+            Ok(Line::Importing {
+                source, asset_id, ..
+            }) => begun.push(UnfinishedRelocation {
+                run_id,
+                asset_id,
+                source: source.path.to_path(),
+            }),
+            Ok(Line::Settled { asset_id, .. }) => {
+                settled.insert(asset_id);
+            }
+            _ => {}
+        }
+    }
+    begun.retain(|file| !settled.contains(&file.asset_id));
+    Ok(begun)
 }
 
 /// The last line of `file`, if it reads and is short, and whether the file ends with a whole line.

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::ImportMode;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
@@ -52,6 +51,8 @@ pub(crate) struct DryRunFile {
     pub dated: Option<bool>,
     /// For a file that would be imported, whether its previews wait for a codec.
     pub derivatives_deferred: Option<bool>,
+    /// For a file that `--relocate` would leave where it is, why, in the word the import says.
+    pub left_because: Option<&'static str>,
     /// For one that would not, why.
     pub error: Option<String>,
 }
@@ -90,6 +91,8 @@ pub(crate) struct DryRunReport {
     pub duplicates: usize,
     /// Files that could not be read.
     pub errors: usize,
+    /// Files `--relocate` could not move, which would stay where they are and not be imported.
+    pub left_in_place: usize,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -159,6 +162,7 @@ impl DryRunReport {
                         bytes: Some(bytes),
                         dated: Some(dated),
                         derivatives_deferred: Some(previews_deferred),
+                        left_because: None,
                         error: None,
                     }
                 }
@@ -172,6 +176,7 @@ impl DryRunReport {
                         bytes: None,
                         dated: None,
                         derivatives_deferred: None,
+                        left_because: line.left_because,
                         error: line.error,
                     }
                 }
@@ -180,6 +185,7 @@ impl DryRunReport {
         report.outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         report.duplicates = skipped.duplicate_count();
         report.errors = skipped.error_count();
+        report.left_in_place = skipped.left_in_place_count();
         report.sidecars_without_pair = skipped.sidecar_without_pair_count();
         report.excluded = skipped.excluded_count();
         report.links_not_followed = skipped.link_not_followed_count();
@@ -197,6 +203,7 @@ impl DryRunReport {
                 DryRunStatus::Not(FileImportStatus::Duplicate) => "duplicate",
                 DryRunStatus::Not(FileImportStatus::Excluded) => "left out by --exclude",
                 DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
+                DryRunStatus::Not(FileImportStatus::LeftInPlace) => "would stay where it is",
                 DryRunStatus::Not(_) => "not imported",
             };
             let _ = write!(out, "- {} ({why}", file.path);
@@ -237,6 +244,10 @@ impl DryRunReport {
             let _ = write!(out, " {sentence}");
         }
         for (count, sentence) in [
+            (
+                self.left_in_place,
+                "could not be moved in place and would stay where they are.",
+            ),
             (
                 self.sidecars_without_pair,
                 "metadata sidecar(s) with no file to pair.",
@@ -294,6 +305,7 @@ pub(crate) struct Request {
     pub(crate) folders_as_albums: bool,
     pub(crate) flag: CullFlag,
     pub(crate) r#move: bool,
+    pub(crate) relocate: bool,
     pub(crate) force: bool,
     pub(crate) skip_unchanged: bool,
     pub(crate) passphrase_stdin: bool,
@@ -405,6 +417,9 @@ fn filed(file: &FileForecast) -> Option<Filed> {
 /// or the sources cannot be read or planned.
 #[tracing::instrument(skip_all, fields(sources = request.paths.len(), provider = ?request.provider))]
 pub(crate) fn run(request: Request) -> Result<()> {
+    if request.relocate {
+        crate::check_relocation(&request.paths, &request.library)?;
+    }
     let library = Opened::open(&request.library, request.passphrase_stdin)?;
     if let Some(album) = request.album.filter(|album| !library.takes(album)) {
         return Err(usage(format!("This library has no album {album}.")));
@@ -421,11 +436,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         folders,
         cull: request.flag,
         album: library.destination(request.album),
-        import_mode: if request.r#move {
-            ImportMode::Move
-        } else {
-            ImportMode::Copy
-        },
+        import_mode: crate::import_mode(request.r#move, request.relocate),
         force_reimport_duplicates: request.force,
         known: if request.skip_unchanged {
             ImportRecords::of(&request.library)
@@ -436,16 +447,17 @@ pub(crate) fn run(request: Request) -> Result<()> {
         },
         ..ImportConfig::default()
     };
-    let mut plan = plan_by_reading(&scan, library.db(), &config, &source)
+    let relocates_into = request.relocate.then_some(&*request.library);
+    let mut plan = plan_by_reading(&scan, library.db(), &config, &source, relocates_into)
         .map_err(|e| eyre!("Planning the import failed: {e}"))?;
     let tight = plan
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
-    if tight && plan.counts.to_import > 0 {
+    if tight && !request.relocate && plan.counts.to_import > 0 {
         eprintln!("{}", crate::stream_offer_line().yellow());
     }
-    let forecast =
-        foresee(&plan, &source).map_err(|e| eyre!("Looking at the files failed: {e}"))?;
+    let forecast = foresee(&plan, &source, relocates_into)
+        .map_err(|e| eyre!("Looking at the files failed: {e}"))?;
     let folder_albums = config.folders.as_ref().map(|folders| {
         let id = match &library {
             Opened::Used(_) => plan.album.as_ref().map(|album| album.album_id),

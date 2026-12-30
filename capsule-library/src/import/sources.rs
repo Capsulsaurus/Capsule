@@ -14,8 +14,10 @@ use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{NotEnoughSpace, RunCopies};
 use crate::import::planner::{ImportActionPlan, ImportConfig};
 use crate::import::record::{KnownSources, SeenSource};
+use crate::import::rejoin::Rejoined;
+use crate::import::relocate::Volume;
 use crate::import::stages::StageObserver;
-use crate::import::staging::{ReadError, StagedSource, Staging};
+use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Results};
 use crate::lifecycle::{
@@ -49,8 +51,8 @@ impl Taken {
     fn staged_len(&self) -> u64 {
         let has_copy = match self {
             Self::Hashed(_) => false,
-            Self::Staged(staged, _) => staged.copy.is_ok(),
-            Self::Read(..) => true,
+            Self::Staged(staged, _) => matches!(staged.copy, Ok(Kept::Copy(_))),
+            Self::Read(_, source) => source.has_copy(),
         };
         let stat = self.seen().stat.filter(|_| has_copy);
         stat.map_or(0, |stat| stat.len)
@@ -67,6 +69,10 @@ pub(crate) enum NotRead {
 /// Reads the files of a run, on any thread.
 pub(crate) struct Reader<'a> {
     staging: Staging,
+    /// Where the files are renamed into, of a run that relocates.
+    volume: Option<&'a Volume>,
+    /// The files that an earlier run relocated. They are not there to be read.
+    rejoined: &'a Rejoined,
     /// `None` where every file is imported, whatever its hash.
     known: Option<&'a KnownSources>,
     /// The hashes the library held before the run.
@@ -77,10 +83,19 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn new(workspace: &Workspace, config: &'a ImportConfig) -> Self {
+    /// A reader for the files of a run. With a `volume` nothing is copied: each file is read where
+    /// it is, to be renamed.
+    pub(crate) fn new(
+        workspace: &Workspace,
+        config: &'a ImportConfig,
+        volume: Option<&'a Volume>,
+        rejoined: &'a Rejoined,
+    ) -> Self {
         let compares = !config.force_reimport_duplicates;
         Self {
             staging: Staging::of(workspace.root()),
+            volume,
+            rejoined,
             known: compares.then_some(&config.known),
             held: workspace.originals().map(|(hash, _)| hash).collect(),
             met: Mutex::default(),
@@ -91,6 +106,9 @@ impl<'a> Reader<'a> {
     /// The file at `path`, from the record of an earlier run. Only one whose bytes the library
     /// holds: any other has to be read to be imported.
     fn recorded(&self, path: &Path) -> Option<Taken> {
+        if let Some(seen) = self.rejoined.seen(path) {
+            return Some(Taken::Hashed(seen));
+        }
         let stat = SourceStat::of(path).ok();
         let hash = self.known?.hash_of(path, stat)?;
         self.held.contains(&hash).then(|| {
@@ -102,13 +120,27 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// Read the file at `path` whole, to import it: with a copy, or where it is.
+    fn read_whole(
+        &self,
+        path: &Path,
+        keep: bool,
+        over: &dyn Fn() -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
+        match self.volume {
+            Some(volume) => self.staging.read_in_place(path, volume, over),
+            None => self.staging.read_until(path, keep, over),
+        }
+    }
+
     /// Read the file at `path`, with a copy if `keep`.
     fn read(&self, path: &Path, keep: bool) -> Result<Taken, ReadError> {
         if let Some(recorded) = self.recorded(path) {
             return Ok(recorded);
         }
         let watched = watched_from_now(self.observer.as_deref());
-        let staged = self.staging.read(path, keep)?;
+        let staged = self.read_whole(path, keep, &|| false)?;
+        let staged = staged.expect("a read that nothing ends is whole");
         Ok(Taken::Staged(staged, watched))
     }
 
@@ -121,8 +153,14 @@ impl<'a> Reader<'a> {
         previews: Previews,
         allowance: &dyn Allowance,
     ) -> Option<Result<Taken, ReadError>> {
+        if let Some(rejoined) = self.rejoined.seen(path) {
+            return Some(Ok(Taken::Hashed(rejoined)));
+        }
         // What is there now, before a byte is copied. One that cannot be looked at fails below.
-        let len = SourceStat::of(path).map_or(0, |stat| stat.len);
+        let len = match self.volume {
+            Some(_) => 0,
+            None => SourceStat::of(path).map_or(0, |stat| stat.len),
+        };
         if !allowance.take_staging(len) {
             return None;
         }
@@ -131,8 +169,7 @@ impl<'a> Reader<'a> {
         }
         let watched = watched_from_now(self.observer.as_deref());
         let read = self
-            .staging
-            .read_until(path, true, &|| allowance.is_over())
+            .read_whole(path, true, &|| allowance.is_over())
             .transpose()?;
         let staged = match read {
             Ok(staged) => staged,
@@ -180,9 +217,9 @@ impl<'a> Reader<'a> {
                 tracing::info!(path = %path.display(), "import: a file that has no staged copy is read again");
                 let watched = watched_from_now(self.observer.as_deref());
                 let staged = self
-                    .staging
-                    .read(path, true)
-                    .map_err(|error| NotRead::Failed(read_failed(path, error)))?;
+                    .read_whole(path, true, &|| false)
+                    .map_err(|error| NotRead::Failed(read_failed(path, error)))?
+                    .expect("a read that nothing ends is whole");
                 if Some(staged.hash) != seen.hash {
                     let changed = read_failed(path, ReadError::Changed);
                     return Err(NotRead::Failed(changed));

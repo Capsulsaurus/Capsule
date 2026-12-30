@@ -13,6 +13,7 @@ use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use uuid::Uuid;
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
+use crate::import::relocate::{InPlace, LeftInPlace, Volume};
 use crate::library::available_bytes;
 
 /// How much is read at a time.
@@ -27,6 +28,9 @@ pub(crate) enum ReadError {
     /// parts of two versions.
     #[error("the file changed while it was read")]
     Changed,
+    /// It was to be moved in place and cannot be, so it was not read.
+    #[error("the file stays where it is: {0}")]
+    Left(LeftInPlace),
 }
 
 /// A source file that was read once, from its first byte to its last.
@@ -36,8 +40,26 @@ pub(crate) struct StagedSource {
     /// The file as it was when it was opened.
     pub(crate) stat: SourceStat,
     pub(crate) times: FileTimes,
-    /// The copy, or why there is none. The hash is good either way.
-    pub(crate) copy: io::Result<StagedCopy>,
+    /// The bytes to import, or why there are none. The hash is good either way.
+    pub(crate) copy: io::Result<Kept>,
+}
+
+/// Where the bytes of a file that was read are, for the import to take them from.
+#[derive(Debug)]
+pub(crate) enum Kept {
+    /// In a copy, which goes when this is dropped.
+    Copy(StagedCopy),
+    /// In the source file itself, which is to be renamed. Dropping this leaves it alone.
+    InPlace(InPlace),
+}
+
+impl Kept {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::Copy(copy) => copy.path(),
+            Self::InPlace(file) => file.path(),
+        }
+    }
 }
 
 /// A whole copy of a source file in staging, removed when this is dropped.
@@ -144,7 +166,30 @@ impl Staging {
             hash: hasher.finalize(),
             stat,
             times,
-            copy: copy.map(|(copy, _)| copy),
+            copy: copy.map(|(copy, _)| Kept::Copy(copy)),
+        }))
+    }
+
+    /// [`read_until`](Self::read_until) `src` to relocate it: nothing is copied, and what is kept is
+    /// the file itself, if `volume` lets it be renamed.
+    pub(crate) fn read_in_place(
+        &self,
+        src: &Path,
+        volume: &Volume,
+        over: &dyn Fn() -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
+        let file = volume.inspect(src)?;
+        let Some(read) = self.read_until(src, false, over)? else {
+            return Ok(None);
+        };
+        // It is the file that was looked at whose bytes were read.
+        if !file.is_unchanged()? {
+            tracing::warn!(path = %src.display(), "import: the file changed while it was read; refusing");
+            return Err(ReadError::Changed);
+        }
+        Ok(Some(StagedSource {
+            copy: Ok(Kept::InPlace(file)),
+            ..read
         }))
     }
 
@@ -164,7 +209,7 @@ impl Staging {
                 modified: None,
             },
             times: FileTimes::default(),
-            copy: Ok(copy),
+            copy: Ok(Kept::Copy(copy)),
         })
     }
 

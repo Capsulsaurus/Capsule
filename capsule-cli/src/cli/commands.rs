@@ -160,6 +160,14 @@ pub(crate) enum Commands {
         /// Without it every source is kept.
         #[arg(long)]
         r#move: bool,
+        /// Move each file into the library in place, by renaming it, so that an import needs no room
+        /// for a second copy. No server is needed. The source and the library must be on one file
+        /// system. The library then holds the ONLY COPY on this disk, and emptying its trash deletes
+        /// it: have another copy of the files first. A duplicate stays where it is, and so does a
+        /// file that cannot be moved this way, which is listed with the reason. Close every program
+        /// that has the files open. Not for archives, exports of other services, or cameras
+        #[arg(long, conflicts_with_all = ["move", "stream", "provider"])]
+        relocate: bool,
         /// Re-import files even if they already exist (duplicate override)
         #[arg(long)]
         force: bool,

@@ -3,6 +3,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use capsule_core::sidecar::LibraryConfigCbor;
+use uuid::Uuid;
 
 use crate::library::error::LibraryError;
 use crate::library::paths::provisional_dir;
@@ -64,7 +65,14 @@ pub(crate) fn startup_scrub(
     Ok(())
 }
 
-/// Removes `.tmp` files whose mtime is before `stale_cutoff`.
+/// Whether `name` is that of an original whose own ending is `.tmp`: `{id}.tmp`. What a write leaves is
+/// named after the file it was to become, so it has another ending before that one.
+fn is_original_named_tmp(name: &str) -> bool {
+    name.strip_suffix(".tmp")
+        .is_some_and(|stem| Uuid::parse_str(stem).is_ok())
+}
+
+/// Removes `.tmp` files whose mtime is before `stale_cutoff`, and no original.
 pub(crate) fn scrub_tmp_files_before(
     dir: &Path,
     stale_cutoff: SystemTime,
@@ -77,12 +85,12 @@ pub(crate) fn scrub_tmp_files_before(
         if !path.is_file() {
             continue;
         }
-        if !path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .ends_with(".tmp")
-        {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !name.ends_with(".tmp") {
+            continue;
+        }
+        if is_original_named_tmp(&name) {
+            tracing::debug!(path = %path.display(), "scrub: an original has this ending; it stays");
             continue;
         }
         match path.metadata().and_then(|m| m.modified()) {

@@ -56,7 +56,9 @@ use crate::exif::{
     ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, resolve_timezone,
 };
 use crate::import::archive::{FileTimes, SourceFile};
-use crate::import::staging::{ReadError, StagedCopy, StagedSource, Staging};
+use crate::import::relocate::HeldOpen;
+use crate::import::relocate::steps::{Step, reach};
+use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::paths::provisional_dir;
 use crate::library::{
@@ -145,7 +147,7 @@ pub(super) struct Staged {
 impl Staged {
     /// Rename the staged file into place: atomic on one filesystem, so `target` holds either
     /// its previous bytes or the new ones, never a torn mix.
-    fn commit(self) -> Result<()> {
+    pub(super) fn commit(self) -> Result<()> {
         fs::rename(&self.tmp, &self.target)
             .map_err(|e| LifecycleError::Io(format!("rename into {}: {e}", self.target.display())))
     }
@@ -153,7 +155,7 @@ impl Staged {
 
 /// Write `bytes` to `{target}.tmp` and fsync it, without touching `target`. The data is on disk
 /// before the rename can publish it, so a crash after the rename never exposes an empty file.
-fn stage(target: &Path, bytes: &[u8]) -> Result<Staged> {
+pub(super) fn stage(target: &Path, bytes: &[u8]) -> Result<Staged> {
     let tmp = tmp_path(target);
     write_synced(&tmp, bytes)
         .map_err(|e| LifecycleError::Io(format!("stage {}: {e}", tmp.display())))?;
@@ -500,7 +502,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
 }
 
 /// The lowercase extension an import files `src` under.
-fn source_extension(src: &Path) -> String {
+pub(super) fn source_extension(src: &Path) -> String {
     src.extension()
         .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase())
 }
@@ -598,6 +600,10 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 pub(crate) fn read_failed(src: &Path, error: ReadError) -> LifecycleError {
     match error {
         ReadError::Changed => LifecycleError::SourceChanged(src.to_path_buf()),
+        ReadError::Left(reason) => LifecycleError::LeftInPlace {
+            source_path: src.to_path_buf(),
+            reason,
+        },
         ReadError::Io(error) => LifecycleError::Io(format!("read {}: {error}", src.display())),
     }
 }
@@ -651,7 +657,7 @@ fn facts_bytes(size: u64, is_video: bool) -> u64 {
 /// does this for many files at once, ahead of the one it commits.
 pub(crate) struct ReadSource {
     /// The file's bytes, which the import signs and keeps.
-    copy: StagedCopy,
+    copy: Kept,
     hash: Hash32,
     /// What the file is dated, from before its bytes were read.
     times: FileTimes,
@@ -700,6 +706,11 @@ impl ReadSource {
         allowance: &dyn Allowance,
     ) -> Option<io::Result<Self>> {
         Self::read(staged, src, watched, Some((allowance, previews))).transpose()
+    }
+
+    /// Whether it has a copy in staging, and is not read from where it is.
+    pub(crate) fn has_copy(&self) -> bool {
+        matches!(self.copy, Kept::Copy(_))
     }
 
     /// What the camera wrote in the file.
@@ -827,6 +838,64 @@ impl ReadSource {
             provisional,
             began: watched,
         }))
+    }
+}
+
+/// The plaintext of an import while it is sealed, and how it becomes the library's original.
+enum SealedFrom {
+    /// A copy in staging, which is renamed into place, or removed where the import fails.
+    Copy(StagedOriginal, fs::File),
+    /// The source file itself, held open from here until it is in the library. Where the import
+    /// fails it is only closed.
+    InPlace(HeldOpen),
+}
+
+impl SealedFrom {
+    /// Open `kept` for the asset whose original is to be at `media_path`.
+    fn open(kept: Kept, media_path: &Path) -> Result<Self> {
+        let kept_path = kept.path().to_path_buf();
+        let failed =
+            |e: io::Error| LifecycleError::Io(format!("open {}: {e}", kept_path.display()));
+        match kept {
+            Kept::Copy(copy) => {
+                let tmp = copy.into_path();
+                let staged = StagedOriginal(Some(Staged {
+                    tmp: tmp.clone(),
+                    target: media_path.to_path_buf(),
+                }));
+                // Writable, because Windows flushes no other handle.
+                let file = fs::File::options().read(true).write(true).open(&tmp);
+                Ok(Self::Copy(staged, file.map_err(failed)?))
+            }
+            // Read only, because the file may be marked so, and nothing here writes to it.
+            Kept::InPlace(file) => match file.open().map_err(failed)? {
+                Some(held) => Ok(Self::InPlace(held)),
+                None => Err(LifecycleError::SourceChanged(kept_path)),
+            },
+        }
+    }
+
+    fn file(&self) -> &fs::File {
+        match self {
+            Self::Copy(_, file) => file,
+            Self::InPlace(held) => &held.file,
+        }
+    }
+
+    /// Put the bytes on disk.
+    fn flush(&self) -> io::Result<()> {
+        if matches!(self, Self::InPlace(_)) {
+            reach(Step::Flush)?;
+        }
+        self.file().sync_all()
+    }
+
+    /// Why nothing is signed when the bytes that were sealed are not those that were read.
+    fn mismatch(&self, asset_id: Uuid) -> LifecycleError {
+        match self {
+            Self::Copy(..) => LifecycleError::OriginalMismatch(asset_id),
+            Self::InPlace(held) => LifecycleError::SourceChanged(held.path().to_path_buf()),
+        }
     }
 }
 
@@ -1660,23 +1729,11 @@ impl Workspace {
         let media_path = media_file_path(&self.root, bucket, asset_id, &ext);
         // The staged copy becomes the original: it is encrypted from there, and renamed.
         create_dir_durable(&media_dir(&self.root, bucket))?;
-        let staged_path = copy.into_path();
-        let staged = StagedOriginal(Some(Staged {
-            tmp: staged_path.clone(),
-            target: media_path.clone(),
-        }));
-        let staged_err = |what: &str, e: io::Error| {
-            LifecycleError::Io(format!("{what} {}: {e}", staged_path.display()))
-        };
-        // Writable, because Windows flushes no other handle.
-        let original = fs::File::options()
-            .read(true)
-            .write(true)
-            .open(&staged_path)
-            .map_err(|e| staged_err("open", e))?;
+        // A file that is relocated is encrypted from where it is, and renamed the same way.
+        let original = SealedFrom::open(copy, &media_path)?;
         self.stage(asset_id, ImportStage::Encrypting);
         let mut tee = Tee {
-            inner: &original,
+            inner: original.file(),
             hasher: Sha256Hasher::new(),
             copy: None,
         };
@@ -1708,18 +1765,19 @@ impl Workspace {
         }
         // The duplicate check and the pixels were of the bytes read from the source.
         if plaintext_hash != read_hash {
-            tracing::error!(%asset_id, "import: the staged copy is not what was read; refusing");
-            return Err(LifecycleError::OriginalMismatch(asset_id));
+            tracing::error!(%asset_id, "import: the file to be kept is not what was read; refusing");
+            return Err(original.mismatch(asset_id));
         }
         let enc = sealed.encryption;
         // Fsynced before the rename can publish it: the library copy is what a Move source is
         // checked against before it is deleted, so it must be on disk rather than in the page cache.
-        original.sync_all().map_err(|e| staged_err("fsync", e))?;
-        drop(original);
+        original
+            .flush()
+            .map_err(|e| LifecycleError::Io(format!("fsync the original of {asset_id}: {e}")))?;
         tracing::debug!(
             asset_id = %asset_id,
             plaintext_size = enc.plaintext_size,
-            "import: original encrypted from its staged copy"
+            "import: original encrypted"
         );
         self.stage(asset_id, ImportStage::Signing);
 
@@ -1903,12 +1961,34 @@ impl Workspace {
             }
             tracing::info!(%album_id, "import: an album made for a folder");
         }
-        self.write_staged_asset(&asset, Some(staged))?;
+        let mut flushed = true;
+        let relocated = matches!(original, SealedFrom::InPlace(_));
+        match original {
+            SealedFrom::Copy(staged, file) => {
+                drop(file);
+                self.write_staged_asset(&asset, Some(staged))?;
+            }
+            SealedFrom::InPlace(held) => flushed = self.write_relocated_asset(&asset, &held)?,
+        }
         // After the asset's own files, and deliberately: a derivative is regenerable, so a
         // failure to write one must never fail an import whose signed original is already
         // durable. `persist_derivatives` logs and continues rather than returning.
         self.persist_derivatives(&asset, &derivatives);
-        self.index_asset_with_original(&asset, enc.plaintext_size as usize, OriginalOwner::Device)?;
+        let bytes = enc.plaintext_size as usize;
+        if relocated {
+            // Its chain is on disk, so the file is in the library whatever becomes of its rows. To
+            // call it failed would tell the user that it is still where it was.
+            let indexed = reach(Step::Index)
+                .map_err(|e| LifecycleError::Io(e.to_string()))
+                .and_then(|()| {
+                    self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
+                });
+            if let Err(error) = indexed {
+                tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next open writes it");
+            }
+        } else {
+            self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)?;
+        }
 
         // Move mode: release the source only after the durable, self-verified commit — unless
         // the caller defers release to its server-side verify-before-destroy gate,
@@ -1936,6 +2016,7 @@ impl Workspace {
             deferred_formats: deferred_formats as u32,
             preview_to_make,
             left_out,
+            flushed,
         })
     }
 

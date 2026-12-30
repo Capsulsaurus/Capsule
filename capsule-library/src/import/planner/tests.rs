@@ -14,7 +14,7 @@ fn plan(
     db: &DatabaseDriver,
     config: &ImportConfig,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
-    plan_by_reading(scan, db, config, &SourceMetadataIndex::empty())
+    plan_by_reading(scan, db, config, &SourceMetadataIndex::empty(), None)
 }
 
 /// The plan of an import opens no file, so that the first is imported before the last is hashed. It

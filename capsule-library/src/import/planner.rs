@@ -21,6 +21,8 @@ use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
+use crate::import::rejoin::Rejoined;
+use crate::import::relocate::volume_for;
 use crate::import::roots::gone;
 use crate::library::{LibraryError, available_bytes};
 
@@ -222,7 +224,7 @@ pub struct PlanCounts {
 }
 
 /// Output of Phase 2 (plan).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ImportActionPlan {
     pub actions: Vec<(ImportCandidate, ImportDecision)>,
     pub counts: PlanCounts,
@@ -368,14 +370,21 @@ pub fn plan(
 
 /// [`plan`], with every decision made now: it reads and hashes every file, which for a large source
 /// takes as long as copying it. This is for a dry run. An import decides again, from the bytes it
-/// copies. `source` is what the adapter that read the source says of its files.
+/// copies. `source` is what the adapter that read the source says of its files. With
+/// `relocates_into`, the root of the library, a file that a relocating import would leave where it is
+/// is not read and counts as one that is not imported.
 pub fn plan_by_reading(
     scan: &ScanResult,
     db: &DatabaseDriver,
     config: &ImportConfig,
     source: &SourceMetadataIndex,
+    relocates_into: Option<&Path>,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
     let mut plan = in_order(scan, config)?;
+    let volume = match relocates_into {
+        Some(root) => Some(volume_for(&plan, source, root)?),
+        None => None,
+    };
     let mut decider = Decider::new(config, source);
     let mut decisions = Vec::with_capacity(plan.actions.len());
     for (candidate, _) in &plan.actions {
@@ -383,6 +392,13 @@ pub fn plan_by_reading(
         for (path, _) in &candidate.members {
             // Before the bytes are read, so that a change after it shows.
             let stat = SourceStat::of(path).ok();
+            // As in the import, one that stays is not read, so that no other is a copy of it.
+            if let Some(reason) = volume.as_ref().and_then(|volume| volume.leaves(path)) {
+                plan.seen
+                    .insert(path.clone(), SeenSource { stat, hash: None });
+                hashes.push(Err(reason.to_string()));
+                continue;
+            }
             let hash = match config.known.hash_of(path, stat) {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
@@ -582,6 +598,8 @@ pub(crate) struct Decider<'a> {
     made: HashSet<String>,
     /// The first of the files that are one file of an export, by which one and by their bytes.
     twins: HashMap<(PathBuf, Hash32), PathBuf>,
+    /// The files an earlier run relocated, whose assets are known whatever their bytes say.
+    rejoined: Option<&'a Rejoined>,
 }
 
 impl<'a> Decider<'a> {
@@ -593,7 +611,42 @@ impl<'a> Decider<'a> {
             claimed: HashMap::new(),
             made: HashSet::new(),
             twins: HashMap::new(),
+            rejoined: None,
         }
+    }
+
+    /// Take the files of `rejoined` as held by the assets they are.
+    pub(crate) fn knowing(mut self, rejoined: &'a Rejoined) -> Self {
+        self.rejoined = Some(rejoined);
+        self
+    }
+
+    /// Whether an earlier run relocated the file that was at `path`.
+    pub(crate) fn is_rejoined(&self, path: &Path) -> bool {
+        self.rejoined
+            .is_some_and(|files| files.asset(path).is_some())
+    }
+
+    /// `decision` over `candidate`, with the files an earlier run relocated held by their assets.
+    fn with_rejoined(
+        &self,
+        candidate: &ImportCandidate,
+        decision: ImportDecision,
+    ) -> ImportDecision {
+        let assets = candidate.members.iter().filter_map(|(path, _)| {
+            let asset = self.rejoined?.asset(path)?;
+            Some(HeldMember {
+                path: path.clone(),
+                by: Holder::Asset(asset.to_string()),
+            })
+        });
+        let mut held: Vec<HeldMember> = assets.collect();
+        if held.is_empty() || matches!(decision, ImportDecision::SkipError(_)) {
+            return decision;
+        }
+        let others = decision.held().iter();
+        held.extend(others.filter(|h| !self.is_rejoined(&h.path)).cloned());
+        decision_of(candidate, held)
     }
 
     /// Note that the run made `asset`.
@@ -665,10 +718,12 @@ impl<'a> Decider<'a> {
                 }
             }
         }
-        if self.force {
-            return Ok(self.there_twice(candidate, &hashed));
-        }
-        self.compare(candidate, &hashed, db)
+        let decision = if self.force {
+            self.there_twice(candidate, &hashed)
+        } else {
+            self.compare(candidate, &hashed, db)?
+        };
+        Ok(self.with_rejoined(candidate, decision))
     }
 
     fn compare(
