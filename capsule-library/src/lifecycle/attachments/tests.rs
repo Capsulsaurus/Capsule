@@ -100,6 +100,20 @@ fn import(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
 }
 
 fn import_with(ws: &mut Workspace, src: &Path, config: &ImportConfig) -> ImportExecutionSummary {
+    let summary = import_with_failures(ws, src, config);
+    let failed = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::CorruptUnreadable(_));
+    assert!(
+        !summary.outcomes.iter().any(|(_, outcome)| failed(outcome)),
+        "{summary:?}"
+    );
+    summary
+}
+
+fn import_with_failures(
+    ws: &mut Workspace,
+    src: &Path,
+    config: &ImportConfig,
+) -> ImportExecutionSummary {
     let sources = [src.to_path_buf()];
     let (found, _) = scan_with_records(
         &sources,
@@ -108,13 +122,7 @@ fn import_with(ws: &mut Workspace, src: &Path, config: &ImportConfig) -> ImportE
     )
     .unwrap();
     let planned = plan(&found, ws.db(), config).unwrap();
-    let summary = execute(&planned, ws, config, |_| {}, &CancellationToken::new()).unwrap();
-    let failed = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::CorruptUnreadable(_));
-    assert!(
-        !summary.outcomes.iter().any(|(_, outcome)| failed(outcome)),
-        "{summary:?}"
-    );
-    summary
+    execute(&planned, ws, config, |_| {}, &CancellationToken::new()).unwrap()
 }
 
 fn current(names: &[&str]) -> Vec<(String, bool)> {
@@ -976,6 +984,25 @@ fn a_file_that_cannot_be_attached_is_named_and_attached_by_the_next_import() {
     lib.ws.set_attachment(&file, None).unwrap();
     assert_eq!(lib.import().not_joined, []);
     assert_eq!(lib.ws.photo_of(&file), None, "it was taken off on purpose");
+}
+
+/// The index may refuse the row of a file that is signed to be of its photo. It is attached then, so the
+/// run does not name it as one that stays by itself, and the next open shows it so.
+#[test]
+fn a_file_whose_row_is_refused_is_attached_all_the_same() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let mut lib = Fixture::with(&["a.dop"]);
+    lib.write("a.arw", "a.arw");
+    refuse_rows(&lib.ws);
+    let config = ImportConfig::default();
+    let summary = import_with_failures(&mut lib.ws, lib.src.path(), &config);
+    allow_rows(&lib.ws);
+    assert_eq!(summary.not_joined, []);
+    let (file, photo) = (lib.holding("a.dop"), lib.holding("a.arw"));
+    assert_eq!(lib.ws.photo_of(&file), Some(photo));
+    assert_eq!(lib.import().not_joined, []);
+    assert_eq!(lib.shown(), ["a.arw"]);
 }
 
 /// A sidecar and its photo in two albums are not of each other, which is no failure of the import.

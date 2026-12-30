@@ -3,6 +3,7 @@ use capsule_core::sidecar::StackRole;
 
 use super::super::tests::{Desk, picture};
 use super::*;
+use crate::import::ImportRecords;
 use crate::lifecycle::Unwritable;
 
 impl Desk {
@@ -76,6 +77,64 @@ fn a_finished_picture_is_stacked_with_the_photo_it_was_made_of() {
     assert_eq!(desk.original(&asset), picture("edited"));
     assert_eq!(desk.original(&third), picture("edited better"));
     desk.is_settled();
+}
+
+/// A collect has an import record, so the check takes no collected file for one whose record is lost.
+/// One that takes nothing has none.
+#[test]
+fn what_is_collected_is_in_an_import_record() {
+    use crate::import::record::{RecordedOutcome, RunState};
+
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    let records = ImportRecords::of(desk.ws.root());
+    let before = records.run_ids().unwrap();
+    let unnamed = desk
+        .ws
+        .lost_records(&ImportRecords::of(desk.ws.root()).read())
+        .not_in_an_import_record;
+    desk.put("a_1.png", &picture("edited"));
+    desk.put("a_1.png.dop", b"its edit");
+    let folder = desk.folder();
+    desk.ws.collect_edits(&folder, true, &|| {}).unwrap();
+    assert_eq!(records.run_ids().unwrap(), before, "a dry run writes none");
+
+    let report = desk.collect();
+    assert_eq!(report.collected.len(), 2);
+    let runs = records.run_ids().unwrap();
+    let new: Vec<_> = runs.iter().filter(|id| !before.contains(id)).collect();
+    let [run] = new.as_slice() else {
+        panic!("one record: {new:?}");
+    };
+    let run = records.run(**run).unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    for (file, brought) in run.files.iter().zip(&report.collected) {
+        assert_eq!(file.outcome, RecordedOutcome::Imported);
+        assert_eq!(file.asset_id, brought.asset);
+        assert!(file.path.ends_with(&brought.path), "{:?}", file.path);
+    }
+    assert_eq!(run.files.len(), 2);
+    assert_eq!(
+        desk.ws
+            .lost_records(&ImportRecords::of(desk.ws.root()).read())
+            .not_in_an_import_record,
+        unnamed
+    );
+    desk.is_settled();
+    assert_eq!(records.run_ids().unwrap(), runs, "nothing was taken");
+
+    // One that is really gone is still told.
+    let gone = desk
+        .ws
+        .root()
+        .join(format!(".library/imports/{}.jsonl", run.run_id));
+    std::fs::remove_file(gone).unwrap();
+    let lost = desk
+        .ws
+        .lost_records(&ImportRecords::of(desk.ws.root()).read())
+        .not_in_an_import_record;
+    assert_eq!(lost.len(), unnamed.len() + 2);
 }
 
 #[test]
@@ -541,6 +600,17 @@ fn an_edit_that_could_not_be_stacked_is_told_of_and_stacked_by_the_next_collect(
         assert_eq!(desk.stack(&photo), Some((stack, StackRole::Primary)));
         assert_eq!(desk.ws.asset_ids(), assets, "nothing is stored twice");
         desk.is_settled();
+        // One import record names it, so the check has no note on it.
+        let records = crate::import::ImportRecords::of(desk.ws.root());
+        let runs = records.run_ids().unwrap().into_iter();
+        let files = runs.flat_map(|run| records.run(run).unwrap().files);
+        let named = files.filter(|file| file.asset_id == Some(edit)).count();
+        let lost = desk
+            .ws
+            .lost_records(&ImportRecords::of(desk.ws.root()).read())
+            .not_in_an_import_record;
+        let is_lost = lost.contains(&edit);
+        assert_eq!((named, is_lost), (1, false), "{name}, held: {held}");
     }
 }
 

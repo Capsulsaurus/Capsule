@@ -224,9 +224,12 @@ impl Workspace {
         for asset in next {
             self.assets.insert_written(asset);
         }
+        let left = self.assets.take_left();
         let written = self.library.db.with_transaction(|| {
             ids.iter()
-                .try_for_each(|id| self.write_asset_row(&self.assets[id]))
+                .try_for_each(|id| self.write_asset_row(&self.assets[id]))?;
+            left.iter()
+                .try_for_each(|stack| self.show_one_of(stack).map(|_| ()))
         });
         if let Err(error) = written {
             tracing::error!(%error, assets = ids.len(), "the edit is written, but not its index rows; the next edit, import or open writes them");

@@ -34,5 +34,8 @@
         "micromatch": "^4.0.8",
         "vitest": "^5.1.1",
         "wrangler": "^4.167.0"
+    },
+    "overrides": {
+        "ws": "8.23.4"
     }
 }

@@ -74,7 +74,7 @@ impl From<GroupCullState> for FfiStackCullState {
     }
 }
 
-/// Where one live asset sits in its stack, read from its signed `stack_membership` register.
+/// Where one live asset sits in its stack.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStackMember {
     /// The asset (UUID string).
@@ -142,8 +142,8 @@ impl FfiWorkspace {
                 .iter()
                 .filter(|id| !ws.is_trashed(id))
                 .filter_map(|id| {
-                    let membership = ws.asset(id)?.sidecar.stack_membership.get()?.as_ref()?;
-                    Some(FfiStackMember::new(id.to_string(), membership))
+                    let place = ws.stack_place(id)?;
+                    Some(FfiStackMember::new(id.to_string(), &place))
                 })
                 .collect();
             tracing::debug!(members = members.len(), "ffi: stack memberships listed");

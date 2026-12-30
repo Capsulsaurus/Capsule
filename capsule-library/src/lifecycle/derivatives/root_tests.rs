@@ -11,6 +11,8 @@ use super::super::reseal::tests::record_receipt;
 use super::tests::{jpeg, pictures_of, record_of, workspace};
 use super::*;
 use crate::import::CancellationToken;
+use crate::library::media_name::Record;
+use crate::lifecycle::IntegrityReport;
 use crate::utils::power_cut::{Disk, Kept, steps_of};
 
 /// Every file below `dir`, with its bytes.
@@ -192,6 +194,197 @@ fn a_purge_that_cannot_see_the_pictures_removes_nothing() {
     let ws = open(&library);
     assert!(ws.asset(&id).is_none() && !original.exists());
     assert_eq!(tree(&root), BTreeMap::new());
+}
+
+/// A purge goes on without the tree and says that it found no pictures. Once the tree is back, a check
+/// names them and a repair removes them, wherever in the tree they are, and nothing else.
+#[test]
+fn pictures_a_purge_did_not_find_go_with_a_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (mut ws, album) = workspace(&library);
+    let ids: Vec<Uuid> = (0..4)
+        .map(|n| import(&mut ws, album, dir.path(), n))
+        .collect();
+    run(&ws);
+    let root = ws.derivatives.path().to_owned();
+    for id in &ids[..3] {
+        ws.soft_delete(id, 30).unwrap();
+    }
+    assert!(!ws.purge(&ids[0]).unwrap().pictures_not_found);
+    let aside = library.join("aside");
+    fs::rename(&root, &aside).unwrap();
+    assert!(ws.purge(&ids[1]).unwrap().pictures_not_found);
+    // The empty folder a disk is mounted on.
+    fs::create_dir(&root).unwrap();
+    assert!(ws.purge(&ids[2]).unwrap().pictures_not_found);
+    fs::remove_dir(&root).unwrap();
+    fs::rename(&aside, &root).unwrap();
+
+    let of = |id: &Uuid| {
+        let simple = id.simple().to_string();
+        let mut files = tree(&root);
+        files.retain(|path, _| path.to_string_lossy().contains(&simple));
+        files.into_keys().collect::<Vec<_>>()
+    };
+    // As after the folder of a month was moved by hand.
+    let elsewhere = root.join("1999");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let moved = of(&ids[2]).remove(0);
+    fs::rename(&moved, elsewhere.join(moved.file_name().unwrap())).unwrap();
+    let of_the_user = of(&ids[1])[0].with_file_name("holiday.jpg");
+    fs::write(&of_the_user, b"mine").unwrap();
+    let held = of(&ids[3]);
+    assert_eq!(held.len(), 2);
+
+    drop(ws);
+    let ws = open(&library);
+    let report = ws.check(false);
+    let mut expected = [of(&ids[1]), of(&ids[2])].concat();
+    expected.sort();
+    assert_eq!(expected.len(), 4);
+    let named = report.purged_pictures.iter().map(|p| p.path.clone());
+    assert_eq!(named.collect::<Vec<_>>(), expected);
+    assert_eq!(report.strays.len(), 1);
+    assert_eq!(report.findings, []);
+
+    assert_eq!(ws.remove_purged_pictures(&report), expected);
+    let left: Vec<_> = tree(&root).into_keys().collect();
+    let mut kept = [held, vec![of_the_user]].concat();
+    kept.sort();
+    assert_eq!(left, kept);
+    assert_eq!(ws.check(false).purged_pictures, []);
+}
+
+/// A picture stays while its photo is held, while anything but the chain of a purge says that it may
+/// be, and while a part of the library cannot be read.
+#[test]
+fn a_picture_goes_only_when_its_photo_is_known_to_be_purged() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (mut ws, album) = workspace(&library);
+    let id = import(&mut ws, album, dir.path(), 0);
+    let held = import(&mut ws, album, dir.path(), 1);
+    run(&ws);
+    let root = ws.derivatives.path().to_owned();
+    let month = ws.dir_of(ws.asset(&id).unwrap());
+    let sidecar = Record::Sidecar.path_in(&month, &id);
+    let kept_sidecar = fs::read(&sidecar).unwrap();
+    // The held photo has its pictures in another month, where they are strays.
+    let elsewhere = root.join("1999");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let simple = held.simple().to_string();
+    for path in tree(&root).into_keys() {
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with(&simple) {
+            fs::rename(&path, elsewhere.join(name)).unwrap();
+        }
+    }
+    ws.soft_delete(&id, 30).unwrap();
+    let aside = library.join("aside");
+    fs::rename(&root, &aside).unwrap();
+    ws.purge(&id).unwrap();
+    fs::rename(&aside, &root).unwrap();
+    drop(ws);
+    let purged_pictures = || {
+        let report = open(&library).check(false);
+        report.purged_pictures.len()
+    };
+    // Those of the held photo are never among them.
+    assert_eq!(purged_pictures(), 2);
+
+    let in_another_month = library.join("media/1999/1999-01");
+    fs::create_dir_all(&in_another_month).unwrap();
+    for (what, path, bytes) in [
+        (
+            "a sidecar that cannot be read",
+            Record::Sidecar.path_in(&in_another_month, &id),
+            &b"rot"[..],
+        ),
+        (
+            "a whole sidecar",
+            Record::Sidecar.path_in(&in_another_month, &id),
+            &kept_sidecar,
+        ),
+        (
+            "sealed metadata, which a purge removes",
+            Record::SealedMetadata.path_in(&month, &id),
+            b"rot",
+        ),
+        (
+            "an original",
+            in_another_month.join(format!("{}.jpg", id.simple())),
+            b"photo",
+        ),
+        (
+            "a second chain",
+            Record::Chain.path_in(&in_another_month, &id),
+            b"rot",
+        ),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(purged_pictures(), 0, "{what}");
+        fs::remove_file(&path).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let set_mode = |mode| {
+            fs::set_permissions(&in_another_month, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o000);
+        // The superuser reads everything.
+        if fs::read_dir(&in_another_month).is_err() {
+            assert_eq!(purged_pictures(), 0, "a folder that cannot be read");
+        }
+        set_mode(0o755);
+    }
+    // Without a readable chain nothing says that the photo was purged.
+    let chain = Record::Chain.path_in(&month, &id);
+    let whole = fs::read(&chain).unwrap();
+    fs::write(&chain, b"rot").unwrap();
+    assert_eq!(purged_pictures(), 0);
+    fs::write(&chain, whole).unwrap();
+
+    let ws = open(&library);
+    let report = ws.check(false);
+    let mut of_held = report.clone();
+    of_held.purged_pictures = report.strays.clone();
+    assert_eq!(of_held.purged_pictures.len(), 2);
+    assert_eq!(ws.remove_purged_pictures(&of_held), [] as [PathBuf; 0]);
+    assert_eq!(ws.remove_purged_pictures(&report).len(), 2);
+}
+
+/// A photo in the trash that lost every file but its chain was not purged, and its picture may be all
+/// that is left of it.
+#[test]
+fn the_last_picture_of_a_photo_in_the_trash_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (mut ws, album) = workspace(&library);
+    let id = import(&mut ws, album, dir.path(), 0);
+    run(&ws);
+    ws.soft_delete(&id, 30).unwrap();
+    let month = ws.dir_of(ws.asset(&id).unwrap());
+    let pictures = tree(ws.derivatives.path());
+    drop(ws);
+    let chain = Record::Chain.path_in(&month, &id);
+    for path in tree(&library.join("media")).into_keys() {
+        if path != chain {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    let ws = open(&library);
+    let report = ws.check(false);
+    assert_eq!(report.purged_pictures, []);
+    assert_eq!(report.strays.len(), pictures.len());
+    let forced = IntegrityReport {
+        purged_pictures: report.strays,
+        ..IntegrityReport::default()
+    };
+    assert_eq!(ws.remove_purged_pictures(&forced), [] as [PathBuf; 0]);
+    assert_eq!(tree(ws.derivatives.path()), pictures);
 }
 
 /// The clean-up of each tree removes what a write left in it, and no other file of either.
@@ -415,4 +608,34 @@ fn a_tier_that_a_newer_version_went_on_with_is_left_to_it() {
             .into_values()
             .all(|bytes| bytes == b"torn")
     );
+}
+
+/// When another tier of the photo is made, the entries this version knows of a tier that a newer
+/// version went on with stay, although their picture is torn: nothing here can put another in place.
+#[test]
+fn making_one_tier_keeps_the_entries_of_another_that_is_newer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), 0);
+    run(&ws);
+    let path = record_of(&ws, &id);
+    let record = DerivativeRecord::read(path.parent().unwrap(), id).unwrap();
+    let mut manifests = record.manifests();
+    manifests.retain(|manifest| manifest.core.role == DerivativeRole::Thumbnail);
+    let known = DerivativeRecord::of(&manifests).encode().unwrap();
+    let schema = b"derivative-manifest/v1";
+    let at = known.windows(schema.len()).position(|b| b == schema);
+    let mut later = known.clone();
+    later[at.unwrap() + schema.len() - 1] = b'2';
+    let entries = [&known[1..], &later[1..]].concat();
+    assert_eq!(known[0], 0x81);
+    fs::write(&path, [&[0x82], &entries[..]].concat()).unwrap();
+    for picture in tree(ws.derivatives.path()).into_keys() {
+        fs::write(picture, b"torn").unwrap();
+    }
+
+    run(&ws);
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[0], 0x83, "a preview was added");
+    assert!(bytes[1..].starts_with(&entries));
 }

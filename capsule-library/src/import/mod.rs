@@ -55,8 +55,8 @@ pub use progress::{
     ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop, JoinKind, NotJoined,
 };
 pub use record::{
-    ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
-    SeenSource,
+    ImportRecords, KnownSources, ReadRecords, RecordError, RecordedFile, RecordedOutcome,
+    RecordedRun, RunState, SeenSource,
 };
 pub use rejoin::{ApartGroup, ApartMember};
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};

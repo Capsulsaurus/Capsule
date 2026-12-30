@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::album::{album_doc_path, docs_dir};
 use super::{AssetState, CREATE_METADATA_DIR, IntegrityReport, LifecycleError, Workspace};
-use crate::import::ImportRecords;
+use crate::import::ReadRecords;
 use crate::library::media_name::{Record, asset_of_record};
 
 /// What [`Workspace::lost_records`] found, each list in the order of its ids.
@@ -139,7 +139,7 @@ impl Workspace {
     /// Look for records that this library should hold and does not. Reads no original.
     #[must_use]
     #[tracing::instrument(skip_all)]
-    pub fn lost_records(&self) -> LostRecords {
+    pub fn lost_records(&self, records: &ReadRecords) -> LostRecords {
         let mut lost = LostRecords::default();
         for (kind, found) in [
             ("albums", &mut lost.album_documents),
@@ -173,7 +173,7 @@ impl Workspace {
             .filter(|id| !album_doc_path(&self.root, id).exists())
             .collect();
 
-        match recorded_assets(&self.root) {
+        match &records.assets {
             Ok(recorded) => {
                 lost.not_in_an_import_record = own()
                     .filter(|asset| is_imported(asset) && !recorded.contains(&asset.asset_id))
@@ -181,7 +181,7 @@ impl Workspace {
                     .collect();
                 lost.not_in_an_import_record.sort_unstable();
             }
-            Err(why) => lost.unread.push(why),
+            Err(why) => lost.unread.push(why.clone()),
         }
         tracing::info!(
             create_metadata = lost.create_metadata.len(),
@@ -252,29 +252,6 @@ fn documents_outlived_by_their_versions(dir: &Path) -> io::Result<Vec<Uuid>> {
     }
     lost.sort_unstable();
     Ok(lost)
-}
-
-/// Every asset that an import record names, or why that cannot be told: a record, or a line of one,
-/// could not be read.
-fn recorded_assets(root: &Path) -> Result<HashSet<Uuid>, String> {
-    let records = ImportRecords::of(root);
-    let runs = records
-        .run_ids()
-        .map_err(|error| format!("the import records: {error}"))?;
-    let mut named = HashSet::new();
-    for run_id in runs {
-        let run = records
-            .run(run_id)
-            .map_err(|error| format!("import record {run_id}: {error}"))?;
-        if run.damaged_lines > 0 {
-            return Err(format!(
-                "import record {run_id}: {} line(s) are damaged",
-                run.damaged_lines
-            ));
-        }
-        named.extend(run.files.into_iter().filter_map(|file| file.asset_id));
-    }
-    Ok(named)
 }
 
 #[cfg(test)]
