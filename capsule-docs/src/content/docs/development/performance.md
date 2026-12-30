@@ -170,9 +170,10 @@ with the files in memory already.
 | 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
 
 Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
-once and at a higher load. An open runs on one core. From the last
-two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
-spinning disk or over a network it takes longer, and that is not measured.
+once and at a higher load. An open runs on one core. These times hold
+only while the files are in memory. A library of 249,993 photos opened in 175, 277 and 384 s, with 69 to 99 s of processor
+time, so most of it was waiting, probably for the disk. A spinning disk or a network may take longer, and that is not
+measured.
 
 ### Memory of an open library
 

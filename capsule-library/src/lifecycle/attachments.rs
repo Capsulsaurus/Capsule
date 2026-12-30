@@ -220,7 +220,7 @@ impl Workspace {
                 if !follows {
                     continue;
                 }
-                if let Err(error) = self.ensure_editable(id) {
+                if let Err(error) = self.ensure_writable(id) {
                     tracing::warn!(%photo, file = %id, %error, "a file cannot follow its photo here; it stays");
                     continue;
                 }

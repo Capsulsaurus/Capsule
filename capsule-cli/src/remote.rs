@@ -4679,12 +4679,12 @@ pub(crate) async fn deliver_chain(
     asset_id: &Uuid,
     chains: &held::ServerChains,
 ) -> Delivered {
-    let library_failure = |message: String| {
+    let library_failure = |message: String, permanent| {
         Delivered::Failed(OpFailure {
             kind: "library",
             code: None,
             message,
-            permanent: true,
+            permanent,
         })
     };
     let level = |workspace: &Workspace| {
@@ -4696,12 +4696,7 @@ pub(crate) async fn deliver_chain(
         && let Err(error) = workspace.sign_unsent_again(asset_id, head)
     {
         tracing::warn!(%asset_id, %error, "held records: records of a closed epoch could not be signed again; nothing sent");
-        return Delivered::Failed(OpFailure {
-            kind: "library",
-            code: None,
-            message: error.to_string(),
-            permanent: false,
-        });
+        return library_failure(error.to_string(), false);
     }
     let workspace: &Workspace = workspace;
     // A chain that was level before is sent its head again, for the answer that was lost. One that
@@ -4717,12 +4712,7 @@ pub(crate) async fn deliver_chain(
     // keeps it rather than dropping a delete the server never received.
     let Some(chain) = held::local_chain(workspace, asset_id) else {
         tracing::warn!(%asset_id, "held records: the library holds neither the asset nor its tombstone; nothing sent");
-        return Delivered::Failed(OpFailure {
-            kind: "library",
-            code: None,
-            message: format!("the library holds no asset {asset_id}"),
-            permanent: false,
-        });
+        return library_failure(format!("the library holds no asset {asset_id}"), false);
     };
     let records = chain.records;
     let stretch = match held::plan(records, chains.head(asset_id)) {
@@ -4742,7 +4732,12 @@ pub(crate) async fn deliver_chain(
     for record in stretch {
         let op = match encode_op(workspace, asset_id, record) {
             Ok(op) => op,
-            Err(error) => return library_failure(error.to_string()),
+            // Such as a read of the disk that failed. The server never saw the record, so whoever keeps
+            // it for a later run has to go on keeping it.
+            Err(error) => {
+                tracing::warn!(%asset_id, %error, "held records: a record could not be made into an op; it and those after it are not sent");
+                return library_failure(error.to_string(), false);
+            }
         };
         match send_op(remote, session.clone(), &op).await {
             Ok(applied) => {
@@ -4756,7 +4751,7 @@ pub(crate) async fn deliver_chain(
         }
     }
     last.map_or_else(
-        || library_failure(format!("asset {asset_id} has no provenance")),
+        || library_failure(format!("asset {asset_id} has no provenance"), true),
         Delivered::Applied,
     )
 }
@@ -4862,7 +4857,11 @@ fn prepare_trash_op(
                 workspace.restore_judged(asset_id)
             }
         };
-        signed.map_err(|error| local("library", error.to_string()))?;
+        signed.map_err(|error| TrashFailure {
+            // The file may be back, or read, the next time.
+            permanent: !matches!(error, LifecycleError::MetadataChanged { .. }),
+            ..local("library", error.to_string())
+        })?;
         tracing::info!(%asset_id, action = ?wanted, "trash: signed the record in the library");
     }
     let asset = workspace.asset(asset_id).ok_or_else(|| {

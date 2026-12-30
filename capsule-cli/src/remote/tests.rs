@@ -1906,6 +1906,26 @@ async fn an_op_is_not_made_without_the_metadata_blob_its_record_binds() {
     assert_eq!(head_op(&ws, &other), op);
 }
 
+/// A delete that the library refuses because the photo's sealed metadata does not read is not told as
+/// one that is never tried again.
+#[tokio::test]
+async fn a_delete_refused_for_a_file_that_does_not_read_may_be_tried_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    let original = ws.original_path(&other).expect("a path");
+    let blob = original.with_file_name(format!("{}.metadata.bin", other.simple()));
+    std::fs::remove_file(blob).expect("removes");
+    let request = request(TrashAction::Delete, other);
+    let now = jiff::Timestamp::now();
+    let refused = prepare_trash_op(&mut ws, &other, &request, None, now).expect_err("refused");
+    assert_eq!(refused.kind, "library");
+    assert!(!refused.permanent, "{refused:?}");
+}
+
 /// A library of two albums against the escrow mock, which refuses one album's escrow as
 /// full: one asset in each album, and a resumed session against the mock.
 struct EscrowRun {

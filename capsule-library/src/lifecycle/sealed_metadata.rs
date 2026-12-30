@@ -10,6 +10,7 @@ use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::hash::Hash32;
 use uuid::Uuid;
 
+use super::commit::settle;
 use super::{AssetState, LifecycleError, Result, Workspace};
 use crate::bounded::read_whole;
 
@@ -69,7 +70,8 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, and [`LifecycleError::MetadataChanged`]
-    /// when its file cannot be read or is not the same any more.
+    /// when its file cannot be read or is not the same any more. The failure of [`settle`] when that
+    /// may be the doing of a write that failed and cannot be undone yet.
     pub fn sealed_metadata(&self, asset_id: &Uuid) -> Result<Vec<u8>> {
         let asset = self
             .assets
@@ -87,10 +89,20 @@ impl Workspace {
             return Ok(Cow::Borrowed(bytes));
         }
         let path = self.metadata_blob_path(asset);
-        let why = match read_whole(&path) {
-            Ok(bytes) if blob_ciphertext_hash(&bytes) == blob.hash => return Ok(bytes.into()),
-            Ok(_) => "it is not what it was when the library was opened".to_owned(),
-            Err(error) => error.to_string(),
+        let read = || match read_whole(&path) {
+            Ok(bytes) if blob_ciphertext_hash(&bytes) == blob.hash => Ok(bytes.into()),
+            Ok(_) => Err("it is not what it was when the library was opened".to_owned()),
+            Err(error) => Err(error.to_string()),
+        };
+        let mut found = read();
+        // A write that failed and could not be undone leaves a file of its own here, and a record of
+        // what was there.
+        if found.is_err() && settle(&self.root)? > 0 {
+            found = read();
+        }
+        let why = match found {
+            Ok(bytes) => return Ok(bytes),
+            Err(why) => why,
         };
         tracing::error!(asset_id = %asset.asset_id, path = %path.display(), why, "the sealed metadata of an asset changed under an open library; what needs it is refused");
         Err(LifecycleError::MetadataChanged {

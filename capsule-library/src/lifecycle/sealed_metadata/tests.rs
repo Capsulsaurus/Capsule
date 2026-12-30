@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -145,6 +145,35 @@ fn a_changed_or_missing_file_is_refused_and_not_written_over() {
         assert!(ws.assets[&id].sidecar.tags_user.value().contains("beach"));
         assert_eq!(ws.check(true).findings, [], "{case}");
     }
+}
+
+/// Flagging and sweeping many names the photo whose sealed metadata went missing, and leaves it out.
+/// A file that is attached to a photo and cannot follow it into the trash stays.
+#[test]
+fn one_photo_that_cannot_be_written_holds_up_no_other() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, ids) = library(lib.path(), 3);
+    let (lost, photo, file) = (ids[0], ids[1], ids[2]);
+    ws.set_attachment(&file, Some(photo)).unwrap();
+    for id in [&lost, &file] {
+        fs::remove_file(blob_of(&ws, id)).unwrap();
+    }
+
+    let (editable, left) = ws.split_editable([lost, photo]);
+    assert_eq!(editable, [photo]);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].asset_id, lost);
+    assert!(left[0].reason.contains("sealed metadata"), "{left:?}");
+    let plan = ws
+        .plan_cull(&[lost, photo], &BTreeSet::new(), CullFlag::Pick, true)
+        .unwrap();
+    assert_eq!(plan.uneditable, left);
+    let changes: Vec<Uuid> = plan.changes.iter().map(|change| change.asset_id).collect();
+    assert_eq!(changes, [photo]);
+
+    ws.soft_delete(&photo, 30).unwrap();
+    assert!(ws.is_trashed(&photo));
+    assert!(!ws.is_trashed(&file));
 }
 
 /// A photo whose sealed metadata was already another one or gone at the open is edited, deleted and

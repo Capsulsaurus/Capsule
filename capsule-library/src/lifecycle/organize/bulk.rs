@@ -337,7 +337,7 @@ impl Workspace {
                 plan.already += 1;
             } else if from != CullFlag::Neutral && !overwrite {
                 plan.kept += 1;
-            } else if let Err(error) = self.ensure_editable(&asset_id) {
+            } else if let Err(error) = self.ensure_writable(&asset_id) {
                 plan.uneditable.push(Uneditable {
                     asset_id,
                     reason: error.to_string(),
@@ -366,14 +366,14 @@ impl Workspace {
         Ok(plan)
     }
 
-    /// `ids` without those this build may not edit, and those.
+    /// `ids` without those that cannot be written here, and those.
     pub fn split_editable(
         &self,
         ids: impl IntoIterator<Item = Uuid>,
     ) -> (Vec<Uuid>, Vec<Uneditable>) {
         let (mut editable, mut uneditable) = (Vec::new(), Vec::new());
         for asset_id in ids {
-            match self.ensure_editable(&asset_id) {
+            match self.ensure_writable(&asset_id) {
                 Ok(()) => editable.push(asset_id),
                 Err(error) => uneditable.push(Uneditable {
                     asset_id,
