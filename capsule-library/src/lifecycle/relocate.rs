@@ -409,6 +409,13 @@ fn place(
             source.to_path_buf(),
         )));
     }
+    // The large-import rehearsal in xtask kills the process at this line.
+    tracing::debug!(
+        asset_id = %asset.asset_id,
+        source = %source.display(),
+        library = %files.original.display(),
+        "import: the original is in the library, and its chain is not"
+    );
     reach(Step::FlushLibrary)
         .and_then(|()| sync_dir(&files.dir))
         .map_err(failed("fsync", &files.dir))

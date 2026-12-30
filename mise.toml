@@ -939,6 +939,17 @@ run = "bunx markdownlint-cli2"
 description = "Conventional Commits check over a range (default origin/master..HEAD)"
 run = "convco check --first-parent --ignore-reverts {{arg(name='base', default='origin/master')}}..HEAD"
 
+# A whole import of generated files with the real, optimised CLI: killed on the way, resumed,
+# checked, culled, its index rebuilt and the picks exported, every byte compared. Takes minutes; add
+# `-- --full` for 300,000 files, on a machine that does nothing else. Run by hand and by no gate. See
+# xtask/src/rehearse_import.rs.
+[tasks.rehearse-import]
+description = "Rehearse a large import with generated files (add `-- --full` for 300,000)"
+run = [
+  "cargo build --locked --release -p capsule-cli --bin capsule",
+  "cargo run --locked --release -q -p xtask -- rehearse-import --capsule target/release/capsule",
+]
+
 # Write one repo-wide version into every package's source of truth (Rust workspace,
 # web/docs package.json, Android gradle.properties, iOS Project.swift)
 # and bump the Android versionCode. See xtask/src/main.rs for the per-format editors.
