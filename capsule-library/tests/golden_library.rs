@@ -546,6 +546,26 @@ fn every_file_of_a_golden_library_is_in_the_layout_table() {
     }
 }
 
+/// SQLite's own files beside the catalog can hold committed rows after a kill, so the page names
+/// them and does not leave them to the row of what may be deleted.
+#[test]
+fn the_files_of_an_open_catalog_have_a_row_of_their_own() {
+    let page = layout_page();
+    let paths = paths_on(&page);
+    let golden = golden_libraries().remove(0);
+    let mut ws = golden.open();
+    ws.set_rating(&golden.asset("harbour.jpg"), 1).unwrap();
+
+    let files = files_below(&golden.root());
+    assert!(files.contains("index/library.sqlite-wal"), "{files:?}");
+    for file in files.iter().filter(|file| file.starts_with("index/")) {
+        let named = paths
+            .iter()
+            .any(|path| *path != "index/" && names(path, file));
+        assert!(named, "{file} has no row of its own");
+    }
+}
+
 /// A new library version comes with a golden library of its own.
 #[test]
 fn the_newest_golden_library_has_the_library_version_of_this_build() {
