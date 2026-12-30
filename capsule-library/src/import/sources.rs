@@ -10,7 +10,6 @@ use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::import::scan::ImportCandidate;
 
 use crate::import::archive::{SourceFile, SourceStat};
-use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{NotEnoughSpace, RunCopies};
 use crate::import::planner::{ImportActionPlan, ImportConfig};
 use crate::import::record::{KnownSources, SeenSource};
@@ -205,7 +204,8 @@ impl<'a> Reader<'a> {
 }
 
 /// The order the files of a plan are read in: that of the plan, except that a file which may be a
-/// copy of one is read right after its candidate, because its exporter's record belongs to both.
+/// copy of one is read right after its candidate, because its exporter's record and its date count for
+/// both.
 pub(crate) struct Order<'p> {
     pub(crate) jobs: Vec<&'p Path>,
     /// Where the jobs that candidate `n` has to have been read end.
@@ -356,10 +356,10 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
     }
 }
 
-/// Whether the exporter's records are shared among copies, for which they must all be known before
-/// the first is imported.
-pub(crate) fn shares_records(source: &SourceMetadataIndex, config: &ImportConfig) -> bool {
-    !source.is_empty() && !config.force_reimport_duplicates
+/// Whether one asset stands for all copies of a file. They share their exporter's records and their
+/// dates then, so they must all be known before the first is imported.
+pub(crate) const fn shares_copies(config: &ImportConfig) -> bool {
+    !config.force_reimport_duplicates
 }
 
 #[cfg(test)]

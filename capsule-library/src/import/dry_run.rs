@@ -101,7 +101,7 @@ pub fn foresee(
                             CaptureSource::Embedded
                         } else if let Some(source) = folded() {
                             source
-                        } else if file.file_dated && !copies.are_staged() {
+                        } else if copies.dates(path, file.times) {
                             CaptureSource::Filesystem
                         } else {
                             CaptureSource::ImportClock

@@ -92,8 +92,11 @@ fn the_copy_kept_is_in_every_album_with_all_that_was_written() {
 fn a_stand_in_date_is_never_written_as_a_correction() {
     use capsule_core::sidecar::CaptureSource;
 
-    let known = CaptureSource::Exporter;
-    let (file, clock) = (CaptureSource::Filesystem, CaptureSource::ImportClock);
+    let known = Some(CaptureSource::Exporter);
+    let (file, clock) = (
+        Some(CaptureSource::Filesystem),
+        Some(CaptureSource::ImportClock),
+    );
     let (early, late) = ("2001-02-03T04:05:06Z", "2010-01-01T00:00:00Z");
     for (own, other, kept) in [
         ((known, late), (file, early), late),
@@ -101,6 +104,9 @@ fn a_stand_in_date_is_never_written_as_a_correction() {
         ((file, early), (known, late), late),
         ((clock, late), (known, early), early),
         ((known, late), (known, early), early),
+        // As a restore writes one that comes without its metadata.
+        ((file, early), (None, late), early),
+        ((file, late), (None, early), early),
     ] {
         let Fixture {
             _lib,
@@ -111,7 +117,7 @@ fn a_stand_in_date_is_never_written_as_a_correction() {
         for (id, (source, time)) in [(keep, own), (second, other), (third, other)] {
             ws.append_lifecycle(&id, Action::MetadataUpdate, None, |sidecar, _| {
                 sidecar.capture_timestamp = time.to_owned();
-                sidecar.capture_source = Some(source);
+                sidecar.capture_source = source;
             })
             .unwrap();
         }

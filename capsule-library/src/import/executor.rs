@@ -24,10 +24,13 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -40,7 +43,7 @@ use crate::import::progress::{
 };
 use crate::import::record::{RunRecorder, RunState, SeenSource};
 use crate::import::roots::{SourceGone, gone};
-use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_records};
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::ReadError;
 use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
@@ -234,7 +237,7 @@ pub(crate) fn execute_batched(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
-    let shares = shares_records(source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
     let mut decider = Decider::new(config, source);
     let mut enriched_candidates = 0u64;
@@ -485,7 +488,8 @@ pub(crate) fn member_enrichment(
     })
 }
 
-/// What identical files of a run share: the asset one of them became, and the exporter's records.
+/// What identical files of a run share: the asset one of them became, the exporter's records, and the
+/// earliest date.
 ///
 /// An export holds a photo once for each album it is in, and only the copy in an album's folder
 /// says so. One copy is imported, so it takes what the records of the others add. The bytes of a
@@ -494,7 +498,7 @@ pub(crate) struct RunCopies<'a> {
     /// The asset each file became, or the copy imported in its place did.
     assets: HashMap<PathBuf, Uuid>,
     source: &'a SourceMetadataIndex,
-    /// The files whose record is shared, with their places in the plan.
+    /// The files that share with their copies, with their places in the plan.
     places: HashMap<&'a Path, usize>,
     hashes: HashMap<&'a Path, Hash32>,
     /// The files with each hash.
@@ -502,7 +506,8 @@ pub(crate) struct RunCopies<'a> {
 }
 
 impl<'a> RunCopies<'a> {
-    /// The files of `plan`, none of them read. With `shares`, copies share their records.
+    /// The files of `plan`, none of them read. With `shares`, copies share their records and
+    /// dates.
     pub(crate) fn new(
         plan: &'a ImportActionPlan,
         source: &'a SourceMetadataIndex,
@@ -576,6 +581,56 @@ impl<'a> RunCopies<'a> {
             own.fill_from(record);
         }
         folded
+    }
+
+    /// The dates of the file at `path`, whose own are `own`, or those of the copy of it that is dated
+    /// earliest. A copy made without its dates only has later ones. A copy whose dates do not read
+    /// does not count.
+    pub(crate) fn earliest_times(&self, path: &Path, own: FileTimes) -> FileTimes {
+        let now = Timestamp::now();
+        let dated = |times: FileTimes| {
+            let kept = SourceTimes::new(times.modified, times.created, now)?;
+            Some(kept.earliest()?.order())
+        };
+        let mut best = (dated(own), own);
+        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
+        for copy in copies.into_iter().flatten().filter(|copy| **copy != path) {
+            let times = match SourceFile::open(copy) {
+                Ok(file) => file.times(),
+                Err(error) => {
+                    tracing::warn!(copy = %copy.display(), %error, "import: the dates of a copy do not read");
+                    continue;
+                }
+            };
+            let order = dated(times);
+            if order.is_some() && (best.0.is_none() || order < best.0) {
+                tracing::debug!(path = %path.display(), copy = %copy.display(), ?times, "import: a copy is dated earlier");
+                best = (order, times);
+            }
+        }
+        best.1
+    }
+
+    /// Whether the file at `path`, whose own dates are `own`, or a copy of it has a date to fall back
+    /// on.
+    pub(crate) fn dates(&self, path: &Path, own: FileTimes) -> bool {
+        let times = self.earliest_times(path, own);
+        !self.are_staged()
+            && SourceTimes::new(times.modified, times.created, Timestamp::now()).is_some()
+    }
+
+    /// Give `source`, the file at `path`, the dates of its earliest copy, where the date of the file
+    /// is all there is to date it by.
+    pub(crate) fn date(
+        &self,
+        path: &Path,
+        source: &mut ReadSource,
+        enrichment: Option<&SidecarEnrichment>,
+    ) {
+        let recorded = enrichment.is_some_and(|e| e.capture_time.is_some());
+        if !recorded && !self.are_staged() && !source.says_when_taken() {
+            source.times = self.earliest_times(path, source.times);
+        }
     }
 }
 
@@ -793,7 +848,10 @@ fn execute_candidate(
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
         // A Move source is never deleted on the local commit: until the server holds the asset
         // it may be the only other copy (invariant 7). The caller releases it through
@@ -1369,4 +1427,4 @@ fn now_secs() -> i64 {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

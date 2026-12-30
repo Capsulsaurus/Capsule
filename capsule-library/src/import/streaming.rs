@@ -37,7 +37,7 @@ use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{RunRecorder, RunState};
 use crate::import::roots::SourceGone;
-use crate::import::sources::{NotRead, Order, Reader, Sources, shares_records};
+use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
@@ -378,7 +378,7 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
-    let shares = shares_records(opts.source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
     let reader = Reader::new(workspace, config);
@@ -559,7 +559,10 @@ where
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
         let (album_id, new_album) = match photo {
             Some((_, album_id)) => (album_id, None),
