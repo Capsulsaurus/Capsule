@@ -277,7 +277,7 @@ fn adopted_extension_admits_only_a_short_alphanumeric_suffix() {
     assert_eq!(adopted_extension(Some("trailing.")), "bin");
     assert_eq!(adopted_extension(Some("evil.jpg/../x")), "bin");
     assert_eq!(adopted_extension(Some("a.j-g")), "bin");
-    assert_eq!(adopted_extension(Some("a.abcdefghijk")), "bin");
+    assert_eq!(adopted_extension(Some("a.abcdefghijklmnopq")), "bin");
     assert_eq!(adopted_extension(Some("a.ünï")), "bin");
 }
 

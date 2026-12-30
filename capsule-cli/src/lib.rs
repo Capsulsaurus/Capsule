@@ -4384,6 +4384,7 @@ async fn check_workspace(
     json: bool,
 ) -> Result<()> {
     let repair = options.repair;
+    let library = workspace.root().to_path_buf();
     let mut report = integrity::check(workspace, options)
         .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
     if repair && !report.originals_wanted().is_empty() {
@@ -4393,7 +4394,7 @@ async fn check_workspace(
         }
     }
     finish(json, &report, |report| {
-        print!("{}", integrity::render(report, repair));
+        print!("{}", integrity::render(report, repair, &library));
     })
 }
 
@@ -5492,9 +5493,6 @@ fn describe_library_error(path: &Path, error: LibraryError) -> eyre::Report {
             pid,
             hostname
         ),
-        LibraryError::VersionMismatch { found, expected } => {
-            eyre!("Library version mismatch: found {found}, expected {expected}. Upgrade required.")
-        }
         other => eyre!("Failed to open library at {}: {other}", path.display()),
     }
 }

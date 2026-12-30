@@ -58,6 +58,7 @@ use super::entries::WrappedCreate;
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
 use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
+use crate::library::media_name::Record;
 
 /// Why [`Workspace::reseal_create`] refused an asset. Each is a state in which writing a new
 /// genesis record would be wrong or impossible; none of them writes anything.
@@ -366,7 +367,7 @@ impl Workspace {
         // removed fails the re-seal before anything else moves. The new derivatives then land
         // (a failure there is logged and costs only a regenerable thumbnail), and the signed
         // artifacts last, the chain renamed after the blob, as every signed write orders them.
-        let old_bundle = derivative_dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
+        let old_bundle = Record::DerivativeManifests.path_in(derivative_dir, &asset_id);
         match fs::remove_file(&old_bundle) {
             Ok(()) => tracing::debug!("reseal: old-epoch derivative bundle removed"),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

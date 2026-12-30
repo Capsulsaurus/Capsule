@@ -34,11 +34,12 @@ use uuid::Uuid;
 
 use super::admission::judge_under;
 use super::album::{read_doc_file, stack_doc_path};
-use super::import::{OriginalOwner, StagedOriginal, hash_file};
+use super::import::{OriginalOwner, OriginalToWrite, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
+use crate::library::media_name::Record;
 
 /// Display name given to an album that arrives only as escrowed keys in a backup artifact. An
 /// artifact that carries the album's label record replaces it with the album's own name once
@@ -405,9 +406,9 @@ impl Workspace {
             // the client has persisted them beside the chain. A log that exists and cannot be
             // read fails the export: an artifact silently missing its evidence is the loss the
             // artifact exists to prevent.
-            let (dir, stem) = (self.dir_of(asset), asset.asset_id.simple());
-            let receipts = read_evidence_log(&dir.join(format!("{stem}.receipts.cbor")))?;
-            let attestations = read_evidence_log(&dir.join(format!("{stem}.attestations.cbor")))?;
+            let (dir, id) = (self.dir_of(asset), &asset.asset_id);
+            let receipts = read_evidence_log(&Record::Receipts.path_in(&dir, id))?;
+            let attestations = read_evidence_log(&Record::Attestations.path_in(&dir, id))?;
             let create_metadata_blob = self.superseded_create_metadata_blob(asset)?;
             assets.push(BackupAsset {
                 album_id: asset.album_id,
@@ -1039,7 +1040,7 @@ impl Workspace {
             Some(membership) => membership.as_ref().map(StackPlacement::from_membership),
             None => held_stack,
         };
-        let asset = AssetState {
+        let mut asset = AssetState {
             asset_id: restored.asset_id,
             album_id: restored.album_id,
             ext,
@@ -1050,6 +1051,12 @@ impl Workspace {
             metadata_blob: restored.metadata_blob.clone(),
             stack,
         };
+        // An original that lost its records can be here under the name it was imported with.
+        if held.is_none()
+            && let Some((ending, _)) = self.original_in_place(&asset)
+        {
+            asset.ext = ending;
+        }
         let original = self.stage_restored_original(&asset, restored, artifact)?;
         // The evidence logs the artifact carried go back beside the chain, byte for byte —
         // and **before** it: the chain on disk is what marks the asset present, and a later
@@ -1077,6 +1084,16 @@ impl Workspace {
             Some(held) => self.hold_superseded(held)?,
             None => None,
         };
+        // With no record of it here, a file in the way may be all that is left of an original. It
+        // goes to quarantine, once the signed one is staged whole.
+        if held.is_none() && original.is_some() {
+            self.set_aside_other_originals(&asset)?;
+        }
+        let original = match held {
+            Some(_) => original.map(StagedOriginal::replacing),
+            None => original,
+        };
+        let original = original.map_or(OriginalToWrite::Held, OriginalToWrite::Staged);
         let fetched = self.original_is_fetched(&asset.asset_id);
         self.write_staged_asset(&asset, original)
             .inspect_err(|_| self.restore_superseded())?;

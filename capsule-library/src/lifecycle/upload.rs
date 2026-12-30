@@ -32,6 +32,7 @@ use uuid::Uuid;
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
+use crate::library::media_name::Record;
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
 /// protocol version (server-side validation, invariant 5). Every other blob — and every
@@ -920,7 +921,7 @@ impl Workspace {
     fn derivative_blobs(&self, asset: &AssetState, album: &AlbumKeys, epoch: u32) -> DerivativeSet {
         let dir = self.dir_of(asset).join("derivatives");
         let stem = asset.asset_id.simple().to_string();
-        let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
+        let bundle_path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
         let Ok(bytes) = fs::read(&bundle_path) else {
             return DerivativeSet::default();
         };

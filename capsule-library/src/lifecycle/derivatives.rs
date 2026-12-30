@@ -50,6 +50,8 @@ use super::{
     AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Previews, Result, Workspace, media_dir,
 };
 use crate::exif::ExifExtract;
+use crate::library::media_name::Record;
+use crate::utils::paths::write_replaceable;
 
 pub(crate) mod ahead;
 mod missing;
@@ -474,12 +476,18 @@ fn stored_manifests(
     dir: &Path,
     asset_id: Uuid,
 ) -> std::result::Result<Vec<DerivativeManifest>, String> {
-    let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
+    let path = Record::DerivativeManifests.path_in(dir, &asset_id);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
     };
+    // A power cut can leave the size of a file without its bytes, which then read as zeros. A bundle
+    // ends in a signature.
+    if bytes.ends_with(&[0; 16]) {
+        tracing::warn!(path = %path.display(), "derivatives: the bundle was cut short; it counts as none");
+        return Ok(Vec::new());
+    }
     match ciborium::de::from_reader(bytes.as_slice()) {
         Ok(manifests) => Ok(manifests),
         Err(ciborium::de::Error::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
@@ -852,6 +860,9 @@ impl Workspace {
     /// Called **after** the asset's own files are durable: a derivative is regenerable and must
     /// never be able to fail an import that has already committed. A write error is therefore
     /// logged and swallowed rather than propagated.
+    ///
+    /// Nothing is flushed: that would take three seeks for each photo of an import, and what a power
+    /// cut leaves unfinished counts as missing and is made again.
     pub(super) fn persist_derivatives(
         &self,
         asset: &AssetState,
@@ -887,7 +898,7 @@ impl Workspace {
                     "{stem}.{}.{format_ext}",
                     derivative.tier.role_name()
                 ));
-                if let Err(error) = fs::write(&path, &derivative.bytes) {
+                if let Err(error) = write_replaceable(&path, &derivative.bytes) {
                     tracing::warn!(
                         asset_id = %asset.asset_id,
                         path = %path.display(),
@@ -910,8 +921,8 @@ impl Workspace {
         }
         match cbor::to_canonical_vec(&manifests) {
             Ok(bundle) => {
-                let path = dir.join(format!("{stem}.derivatives.cbor"));
-                if let Err(error) = fs::write(&path, bundle) {
+                let path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
+                if let Err(error) = write_replaceable(&path, &bundle) {
                     tracing::warn!(
                         asset_id = %asset.asset_id,
                         path = %path.display(),
@@ -971,7 +982,7 @@ impl Workspace {
         let album = self.album(&asset.album_id)?;
         let dir = self.dir_of(asset).join("derivatives");
         let stem = asset_id.simple().to_string();
-        let bundle = match fs::read(dir.join(format!("{stem}.derivatives.cbor"))) {
+        let bundle = match fs::read(Record::DerivativeManifests.path_in(&dir, asset_id)) {
             Ok(bundle) => bundle,
             Err(error) => {
                 tracing::debug!(%error, "derivatives: no bundle to read one from");

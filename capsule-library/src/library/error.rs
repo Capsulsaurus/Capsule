@@ -33,7 +33,9 @@ pub enum LibraryError {
         locked_at: i64,
     },
 
-    #[error("version mismatch: found {found}, expected {expected}")]
+    /// Another version of Capsule laid the library out. It is left as it is, because its files
+    /// would be misread: no layout is migrated yet.
+    #[error("{}", other_version(*found, *expected))]
     VersionMismatch { found: u8, expected: u8 },
 
     /// The catalog (`index/library.sqlite`) was stamped by a newer build than this one.
@@ -67,6 +69,21 @@ pub enum LibraryError {
     Cbor(String),
 }
 
+/// Which of the two versions is behind, and what the user can do about it.
+fn other_version(found: u8, expected: u8) -> String {
+    if found > expected {
+        return format!(
+            "the library has layout version {found}, and this Capsule reads version {expected}: a \
+             newer Capsule wrote it. Nothing was changed. Update Capsule to open it"
+        );
+    }
+    format!(
+        "the library has layout version {found}, and this Capsule reads version {expected}: an \
+         earlier test version of Capsule wrote it, and nothing converts it. Nothing was changed. \
+         Export its photos with the Capsule that wrote it, then import them into a new library"
+    )
+}
+
 impl LibraryError {
     /// Whether this is [`Locked`](Self::Locked) by the process that asks, so by another part of
     /// the same program. The number alone does not say: another computer has the same ones.
@@ -79,3 +96,6 @@ impl LibraryError {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -25,14 +25,14 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 pub use self::originals::{CopiedOriginals, Located, Stray, overlaps_library};
-use self::originals::{METADATA_ENDING, Unclaimed, named_id, signed_size};
+use self::originals::{Unclaimed, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
-use super::open::{original_extension, read_chain};
+use super::open::{original_extension, read_chain, signed_original_extension};
 use super::placement::{is_month_folder, month_folder_of};
 use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
-use crate::library::paths::is_sidecar_file_name;
+use crate::library::media_name::{MediaName, Record, asset_named, classify_path, original_name};
 use crate::utils::paths::write_durable;
 
 /// The one version of a quarantine note this build writes and reads.
@@ -213,13 +213,13 @@ impl Files {
 
     fn names(&self, id: &Uuid) -> Vec<String> {
         [
-            (self.sidecar, "cbor"),
-            (self.chain, "provenance.cbor"),
-            (self.metadata, METADATA_ENDING),
+            (self.sidecar, Record::Sidecar),
+            (self.chain, Record::Chain),
+            (self.metadata, Record::SealedMetadata),
         ]
         .into_iter()
         .filter(|(is_there, _)| *is_there)
-        .map(|(_, ending)| format!("{}.{ending}", id.simple()))
+        .map(|(_, record)| record.file_name(id))
         .collect()
     }
 }
@@ -322,17 +322,15 @@ impl Workspace {
             if !may_be_record || originals::is_in_side_folder(entry.path()) {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy();
-            let Some((stem, rest)) = name.split_once('.') else {
-                continue;
-            };
-            let (Some(id), Some(dir)) = (named_id(stem), entry.path().parent()) else {
+            let (Some((id, name)), Some(dir)) =
+                (classify_path(entry.path()), entry.path().parent())
+            else {
                 continue;
             };
             let files = found.entry((id, dir.to_path_buf())).or_default();
-            files.sidecar |= is_sidecar_file_name(&name);
-            files.chain |= rest == "provenance.cbor";
-            files.metadata |= rest == METADATA_ENDING;
+            files.sidecar |= name == MediaName::Record(Record::Sidecar);
+            files.chain |= name == MediaName::Record(Record::Chain);
+            files.metadata |= name == MediaName::Record(Record::SealedMetadata);
         }
         // Assets whose files are not where they are looked for: of these nothing else is judged.
         let mut displaced = HashSet::new();
@@ -444,11 +442,18 @@ impl Workspace {
 
     /// The folder of `recorded` whose chain of the asset `id` is longer than that of any other.
     fn longest_chain(&self, id: &Uuid, recorded: &[(&PathBuf, &Files)]) -> Option<PathBuf> {
-        let name = format!("{}.provenance.cbor", id.simple());
         let mut lengths: Vec<(usize, &PathBuf)> = recorded
             .iter()
             .filter(|(_, files)| files.chain)
-            .filter_map(|(dir, _)| Some((read_chain(&dir.join(&name)).ok()?.records().len(), *dir)))
+            .filter_map(|(dir, _)| {
+                Some((
+                    read_chain(&Record::Chain.path_in(dir, id))
+                        .ok()?
+                        .records()
+                        .len(),
+                    *dir,
+                ))
+            })
             .collect();
         lengths.sort_unstable_by(|a, b| b.cmp(a));
         match lengths.as_slice() {
@@ -462,7 +467,7 @@ impl Workspace {
         // What a newer version wrote reads as nothing here, and is no damage. Read from the
         // files, not from what `open` found: they may have been damaged since.
         if !self.assets.contains_key(&id)
-            && let Some(newer) = newer_files(dir, &id.simple().to_string())
+            && let Some(newer) = newer_files(dir, &id)
         {
             tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
             return;
@@ -472,7 +477,7 @@ impl Workspace {
             .get(&id)
             .filter(|asset| self.dir_of(asset) == *dir);
         // An asset whose sealed metadata cannot be read does not open, whatever its other files are.
-        let metadata = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+        let metadata = Record::SealedMetadata.path_in(dir, &id);
         if held.is_none()
             && files.metadata
             && files.names_asset()
@@ -502,7 +507,7 @@ impl Workspace {
     fn folder_by_sidecar(&self, id: &Uuid, recorded: &[(&PathBuf, &Files)]) -> PathBuf {
         recorded
             .iter()
-            .find_map(|(dir, _)| self.read_sidecar(&dir.join(format!("{}.cbor", id.simple()))))
+            .find_map(|(dir, _)| self.read_sidecar(&Record::Sidecar.path_in(dir, id)))
             .and_then(|sidecar| month_folder_of(&self.root, &sidecar))
             .unwrap_or_else(|| self.root.join("media"))
     }
@@ -577,7 +582,7 @@ impl Workspace {
 
     /// The name asset `id` was imported with, by its sidecar in `dir`.
     fn imported_name(&self, dir: &Path, id: &Uuid) -> Option<String> {
-        self.read_sidecar(&dir.join(format!("{}.cbor", id.simple())))?
+        self.read_sidecar(&Record::Sidecar.path_in(dir, id))?
             .original_filename
     }
 
@@ -643,7 +648,7 @@ impl Workspace {
         let Some(sealing) = held.and_then(|asset| sealing_manifest(asset.chain.records())) else {
             return false;
         };
-        let path = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+        let path = Record::SealedMetadata.path_in(dir, id);
         !read_whole(&path)
             .is_ok_and(|blob| Some(hash::hash_bytes(&blob)) == sealing.metadata_blob_hash)
     }
@@ -683,10 +688,9 @@ impl Workspace {
 
     /// What is wrong with files whose asset this workspace could not open, and which file.
     fn unheld_damage(&self, dir: &Path, id: &Uuid, files: &Files) -> Option<(Damage, PathBuf)> {
-        let simple = id.simple();
-        let path = dir.join(format!("{simple}.cbor"));
+        let path = Record::Sidecar.path_in(dir, id);
         if files.chain {
-            let chain_path = dir.join(format!("{simple}.provenance.cbor"));
+            let chain_path = Record::Chain.path_in(dir, id);
             if read_chain(&chain_path).is_err() {
                 let damage = unless_unread(&chain_path, Damage::ChainUnreadable);
                 return Some((damage, chain_path));
@@ -698,7 +702,7 @@ impl Workspace {
             return Some((damage, path));
         }
         if files.sidecar {
-            return Some((Damage::ChainMissing, path));
+            return Some((Damage::ChainMissing, Record::Chain.path_in(dir, id)));
         }
         // Another month's directory may hold the asset's files: those are its record.
         if self.assets.contains_key(id) {
@@ -707,7 +711,7 @@ impl Workspace {
         let ext = original_extension(dir, id)?;
         Some((
             Damage::OriginalWithoutRecord,
-            dir.join(format!("{simple}.{ext}")),
+            dir.join(original_name(id, &ext)),
         ))
     }
 
@@ -757,10 +761,9 @@ impl Workspace {
         match finding.damage {
             Damage::OriginalWithoutRecord => {
                 let dir = finding.path.parent().unwrap_or(&self.root);
-                let recorded = ["cbor", "provenance.cbor"].iter().any(|ext| {
-                    dir.join(format!("{}.{ext}", finding.asset_id.simple()))
-                        .exists()
-                });
+                let recorded = [Record::Sidecar, Record::Chain]
+                    .iter()
+                    .any(|record| record.path_in(dir, &finding.asset_id).exists());
                 if recorded || self.assets.contains_key(&finding.asset_id) {
                     return Ok(false);
                 }
@@ -778,8 +781,8 @@ impl Workspace {
         let Some(dir) = finding.path.parent() else {
             return Ok(false);
         };
-        let chain_path = dir.join(format!("{}.provenance.cbor", id.simple()));
-        let blob_path = dir.join(format!("{}.metadata.bin", id.simple()));
+        let chain_path = Record::Chain.path_in(dir, &id);
+        let blob_path = Record::SealedMetadata.path_in(dir, &id);
         let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), read_whole(&blob_path)) else {
             tracing::error!("integrity: no sealed metadata here to rebuild the sidecar from");
             return Ok(false);
@@ -809,7 +812,7 @@ impl Workspace {
         }
         write_durable(&finding.path, &sidecar.to_canonical_vec())
             .map_err(|e| io("write", &finding.path, &e))?;
-        let asset = self.restore_one_asset(&chain_path, &id.simple().to_string())?;
+        let asset = self.restore_one_asset(&chain_path, id)?;
         self.index_asset_row(&asset)?;
         self.hold_restored(asset, dir);
         self.unanchored
@@ -926,6 +929,32 @@ impl Workspace {
         Ok(true)
     }
 
+    /// The original of `asset`, which this library does not hold yet, when a file here already is it:
+    /// its ending, which can be another than the asset's, and its length. A file that cannot be read
+    /// is not known to be it.
+    pub(super) fn original_in_place(&self, asset: &AssetState) -> Option<(String, u64)> {
+        let dir = self.dir_of(asset);
+        let ending = signed_original_extension(&dir, &asset.sidecar)?;
+        let path = dir.join(original_name(&asset.asset_id, &ending));
+        let is_signed = hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash);
+        let length = fs::metadata(&path).ok()?.len();
+        is_signed.then_some((ending, length))
+    }
+
+    /// Set aside every file that has the name of the original of `asset` and is not it, so that the
+    /// signed one can be placed. None is deleted: one may be all that is left of another photo.
+    pub(super) fn set_aside_other_originals(&self, asset: &AssetState) -> Result<()> {
+        let dir = self.dir_of(asset);
+        while let Some(ending) = signed_original_extension(&dir, &asset.sidecar) {
+            let path = dir.join(original_name(&asset.asset_id, &ending));
+            if hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash) {
+                break;
+            }
+            self.quarantine(&path, asset.asset_id, Damage::OriginalCorrupt)?;
+        }
+        Ok(())
+    }
+
     /// Move `path` into quarantine with the reason, durably, the reason first.
     fn quarantine(&self, path: &Path, asset_id: Uuid, damage: Damage) -> Result<PathBuf> {
         let entry = quarantine_dir(&self.root).join(Uuid::now_v7().simple().to_string());
@@ -1018,8 +1047,7 @@ impl Workspace {
         for entry in WalkDir::new(self.root.join("media")) {
             // A tree that cannot be listed whole says nothing about what is absent from it.
             let entry = entry.map_err(|e| LifecycleError::Io(e.to_string()))?;
-            let name = entry.file_name().to_string_lossy();
-            on_disk.extend(name.split('.').next().and_then(|s| Uuid::parse_str(s).ok()));
+            on_disk.extend(asset_named(entry.path()));
         }
         let mut pruned = 0;
         let cache = self.root.join("index");

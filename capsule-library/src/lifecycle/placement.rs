@@ -1,5 +1,5 @@
 //! Which folder the files of an asset belong in, and the assets whose files are not there
-//! (design/filesystem/client, L16).
+//! (design/filesystem/client, L19).
 //!
 //! The month folder of an asset is fixed when its files are first written, and a later correction of
 //! its capture date moves nothing. Every write goes to that folder. Where somebody moved the files, a
@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::open::month_dir_timestamp;
 use super::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir};
 use crate::bounded::read_whole;
+use crate::library::media_name::Record;
 use crate::library::paths::recorded_path_within;
 use crate::library::receipts::read_receipts;
 
@@ -63,8 +64,7 @@ impl Workspace {
         &self,
         asset: &AssetState,
     ) -> std::result::Result<Vec<CustodyReceipt>, CanonicalError> {
-        let name = format!("{}.receipts.cbor", asset.asset_id.simple());
-        read_receipts(&self.dir_of(asset).join(name))
+        read_receipts(&Record::Receipts.path_in(&self.dir_of(asset), &asset.asset_id))
     }
 
     /// The folder the files of `asset` belong in.
@@ -234,19 +234,21 @@ impl Workspace {
         asset: &AssetState,
     ) -> Option<PathBuf> {
         let create = asset.chain.records().get(..1)?;
-        let name = format!("{}.bin", asset.asset_id.simple());
-        near.filter_map(|dir| read_whole(&dir.join(CREATE_METADATA_DIR).join(&name)).ok())
-            .find_map(|blob| {
-                self.open_sealed_sidecar(
-                    asset.asset_id,
-                    create[0].manifest.core.album_id,
-                    create,
-                    &blob,
-                    &self.directory,
-                )
-                .ok()
-            })
-            .and_then(|sidecar| month_folder_of(&self.root, &sidecar))
+        near.filter_map(|dir| {
+            let dir = dir.join(CREATE_METADATA_DIR);
+            read_whole(&Record::CreateMetadata.path_in(&dir, &asset.asset_id)).ok()
+        })
+        .find_map(|blob| {
+            self.open_sealed_sidecar(
+                asset.asset_id,
+                create[0].manifest.core.album_id,
+                create,
+                &blob,
+                &self.directory,
+            )
+            .ok()
+        })
+        .and_then(|sidecar| month_folder_of(&self.root, &sidecar))
     }
 }
 

@@ -2,6 +2,8 @@ use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
+use crate::library::media_name::{Record, original_name};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThumbnailSize {
     Xs,
@@ -61,13 +63,13 @@ pub fn media_dir(root: &Path, year: u32, month: u8) -> PathBuf {
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}` where date comes from capture_utc
 pub fn media_path(root: &Path, uuid: &Uuid, ext: &str, capture_utc: Option<i64>) -> PathBuf {
     let (year, month) = date_parts(capture_utc);
-    media_dir(root, year, month).join(format!("{}.{}", uuid.simple(), ext))
+    media_dir(root, year, month).join(original_name(uuid, ext))
 }
 
-/// `media/{YYYY}/{YYYY-MM}/{uuid}.cbor`
+/// `media/{YYYY}/{YYYY-MM}/{uuid}.sidecar.cbor`
 pub fn sidecar_path(root: &Path, uuid: &Uuid, _ext: &str, capture_utc: Option<i64>) -> PathBuf {
     let (year, month) = date_parts(capture_utc);
-    media_dir(root, year, month).join(format!("{}.cbor", uuid.simple()))
+    Record::Sidecar.path_in(&media_dir(root, year, month), uuid)
 }
 
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.receipts.cbor` — the client's custody-receipt log for the
@@ -75,7 +77,7 @@ pub fn sidecar_path(root: &Path, uuid: &Uuid, _ext: &str, capture_utc: Option<i6
 /// Evidentiary, not a cache: it is included verbatim in the backup artifact.
 pub fn receipts_path(root: &Path, uuid: &Uuid, capture_utc: Option<i64>) -> PathBuf {
     let (year, month) = date_parts(capture_utc);
-    media_dir(root, year, month).join(format!("{}.receipts.cbor", uuid.simple()))
+    Record::Receipts.path_in(&media_dir(root, year, month), uuid)
 }
 
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.attestations.cbor` — the client's signed storage-attestation
@@ -83,7 +85,7 @@ pub fn receipts_path(root: &Path, uuid: &Uuid, capture_utc: Option<i64>) -> Path
 /// Storage Attestation). Evidence, not a cache: it is included verbatim in the backup artifact.
 pub fn attestations_path(root: &Path, uuid: &Uuid, capture_utc: Option<i64>) -> PathBuf {
     let (year, month) = date_parts(capture_utc);
-    media_dir(root, year, month).join(format!("{}.attestations.cbor", uuid.simple()))
+    Record::Attestations.path_in(&media_dir(root, year, month), uuid)
 }
 
 /// Where a path recorded in the index lies in the library at `root` today, or `None` when it
@@ -103,29 +105,6 @@ pub(crate) fn recorded_path_within(root: &Path, recorded: &Path) -> Option<PathB
             .iter()
             .all(|part| matches!(part, Component::Normal(_))))
     .then(|| root.join(within.iter().collect::<PathBuf>()))
-}
-
-/// The `.cbor` files the library keeps under `media/` that are not an asset's sidecar: the
-/// provenance, receipt and attestation logs beside it, and the derivative bundle the lifecycle
-/// writes as `derivatives/{uuid}.derivatives.cbor`. They share the sidecar's suffix, so every
-/// walk that reads `{uuid}.cbor` sidecars must skip them by name.
-pub(crate) const SIBLING_LOG_SUFFIXES: [&str; 4] = [
-    ".provenance.cbor",
-    ".receipts.cbor",
-    ".attestations.cbor",
-    ".derivatives.cbor",
-];
-
-/// Whether a file name under `media/` names an asset's sidecar: exactly `{uuid}.cbor`, never one
-/// of the [sibling logs](SIBLING_LOG_SUFFIXES). The one filter `rebuild_index`, `Workspace::open`
-/// and the unanchored-sidecar scan (`lifecycle/unanchored.rs`) share, so a new sibling cannot be
-/// added to one walk and parsed as a sidecar by another.
-pub(crate) fn is_sidecar_file_name(name: &str) -> bool {
-    // Exact-case on purpose: the library writes every one of these names itself, lowercase.
-    Path::new(name).extension().is_some_and(|ext| ext == "cbor")
-        && !SIBLING_LOG_SUFFIXES
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
 }
 
 /// `index/thumbnails/{size}/{s1}/{s2}/{uuid}.{format}` where format is "jxl" or "webp"

@@ -18,7 +18,7 @@ use super::{
     Damage, Finding, Found, IntegrityReport, Look, OriginalState, hash_file, io as io_error, look,
 };
 use crate::import::relocate::{Identity, rename_in};
-use crate::library::paths::{SIBLING_LOG_SUFFIXES, is_sidecar_file_name};
+use crate::library::media_name::{MediaName, classify_path, unfinished_original};
 use crate::lifecycle::import::{create_dir_durable, sync_dir_entries};
 use crate::lifecycle::open::is_foreign;
 use crate::lifecycle::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace};
@@ -113,24 +113,6 @@ pub(super) fn signed_size(asset: &AssetState) -> Option<u64> {
     Some(head.manifest.core.plaintext_size)
 }
 
-/// The id `stem` spells the way the library names its files, and no other spelling.
-pub(super) fn named_id(stem: &str) -> Option<Uuid> {
-    let id = Uuid::parse_str(stem).ok()?;
-    (id.simple().to_string() == stem).then_some(id)
-}
-
-/// The sealed metadata's ending, after the id.
-pub(super) const METADATA_ENDING: &str = "metadata.bin";
-
-/// Whether `name` is that of a record the library writes beside an original.
-fn is_record(name: &str) -> bool {
-    is_sidecar_file_name(name)
-        || SIBLING_LOG_SUFFIXES
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
-        || name.ends_with(&format!(".{METADATA_ENDING}"))
-}
-
 /// Whether `path` is in one of the folders the library makes in a month's folder for more files of its
 /// assets.
 pub(super) fn is_in_side_folder(path: &Path) -> bool {
@@ -158,29 +140,29 @@ struct Named {
 impl Unclaimed {
     /// Look at one file, and keep it unless it plainly belongs to an asset of `workspace`.
     pub(super) fn look_at(&mut self, workspace: &Workspace, entry: &walkdir::DirEntry) {
-        let name = entry.file_name().to_string_lossy();
         let stray = Stray {
             path: entry.path().to_path_buf(),
             bytes: 0,
         };
-        let named = name
-            .split_once('.')
-            .and_then(|(stem, rest)| Some((named_id(stem)?, rest)));
-        let Some((id, rest)) = named else {
+        let Some((id, name)) = classify_path(entry.path()) else {
             self.strays.push(sized(stray, entry));
             return;
         };
         // What a write left, which a later open removes, unless it may be the lost original under
-        // another name; `{id}.tmp` is an original.
-        let is_leftover = Path::new(rest).extension().is_some_and(|ext| ext == "tmp")
-            && !workspace.may_be_original_of(&id, entry);
+        // another name.
+        let is_leftover = name == MediaName::Unfinished
+            && !(unfinished_original(entry.path()).is_some()
+                && workspace.may_be_original_of(&id, entry));
         if is_leftover || workspace.purged.contains_key(&id) || workspace.keeps_newer_files(&id) {
             return;
         }
         // Another program may write `{id}.xmp` beside a photo, and that is the photo's.
         let is_about = is_in_side_folder(entry.path())
-            || is_record(name.strip_suffix(".tmp").unwrap_or(&name))
-            || is_foreign(rest.strip_suffix(".tmp").unwrap_or(rest));
+            || match name {
+                MediaName::Record(_) | MediaName::Derivative => true,
+                MediaName::Original(_) | MediaName::Unknown => is_foreign(entry.path()),
+                MediaName::Unfinished => false,
+            };
         if let Some(asset) = workspace.assets.get(&id)
             && (is_about || entry.path() == workspace.media_path(asset))
         {

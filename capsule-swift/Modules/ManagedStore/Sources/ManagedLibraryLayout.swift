@@ -10,7 +10,7 @@ import Foundation
 /// ```
 /// <root>/
 ///   media/{YYYY}/{YYYY-MM}/{uuid}.{ext}   — imported media files
-///   media/{YYYY}/{YYYY-MM}/{uuid}.cbor    — the paired sidecar
+///   media/{YYYY}/{YYYY-MM}/{uuid}.sidecar.cbor    — the paired sidecar
 ///   index/library.sqlite                  — the catalog (migrated in place)
 ///   index/thumbnails/                     — the thumbnail cache
 ///   .library/trash/                       — soft-deleted files
@@ -79,6 +79,19 @@ public struct ManagedLibraryLayout: Sendable, Equatable {
             .appending(path: parts.month, directoryHint: .isDirectory)
     }
 
+    /// The ending the original of a file called `name` has in the library: its
+    /// own in lowercase if that is 1 to 16 ASCII letters and digits, else `bin`.
+    /// It is the rule of `original_ending` in `capsule-library`.
+    public static func originalEnding(ofFileNamed name: String) -> String {
+        let ending = (name as NSString).pathExtension
+        let isPlain = ending.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(byte)
+                || (UInt8(ascii: "A") ... UInt8(ascii: "Z")).contains(byte)
+                || (UInt8(ascii: "a") ... UInt8(ascii: "z")).contains(byte)
+        }
+        return (1 ... 16).contains(ending.utf8.count) && isPlain ? ending.lowercased() : "bin"
+    }
+
     /// The media file path for an asset: `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`.
     public func mediaFile(uuid: String, fileExtension: String, captureDate: Date) -> URL {
         mediaDirectory(forCaptureDate: captureDate)
@@ -86,16 +99,17 @@ public struct ManagedLibraryLayout: Sendable, Equatable {
             .appendingPathExtension(fileExtension)
     }
 
-    /// The sidecar file paired with an asset: `…/{uuid}.cbor`.
+    /// The sidecar file paired with an asset: `…/{uuid}.sidecar.cbor`. A name
+    /// with one dot is always an original's.
     public func sidecarFile(uuid: String, captureDate: Date) -> URL {
         mediaDirectory(forCaptureDate: captureDate)
             .appending(path: uuid)
-            .appendingPathExtension("cbor")
+            .appendingPathExtension("sidecar").appendingPathExtension("cbor")
     }
 
     /// The sidecar paired with a given media file — its sibling, same stem.
     public func sidecarFile(forMediaFile mediaFile: URL) -> URL {
-        mediaFile.deletingPathExtension().appendingPathExtension("cbor")
+        mediaFile.deletingPathExtension().appendingPathExtension("sidecar").appendingPathExtension("cbor")
     }
 
     // MARK: - Date partitioning

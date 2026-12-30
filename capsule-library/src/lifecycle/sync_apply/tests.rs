@@ -1473,7 +1473,7 @@ fn adoption_refuses_what_would_break_the_held_chain() {
 }
 
 /// An original an app placed under the asset's name before the workspace adopted synced assets
-/// is kept when it is the signed original, under its own extension, and replaced when it is not.
+/// is kept when it is the signed original, under its own extension, and set aside when it is not.
 /// The handed-over plaintext is left in place either way, for its owner to remove.
 #[test]
 fn an_original_already_under_the_assets_name_is_kept_only_when_it_is_the_signed_one() {
@@ -1483,7 +1483,7 @@ fn an_original_already_under_the_assets_name_is_kept_only_when_it_is_the_signed_
         let wire = head_wire(&pair.a, asset);
         let plaintext = pair.open_on_b(&wire, None);
         let capture = pair.a.asset(&asset).unwrap().capture_utc;
-        let stray = media_file_path(pair.b.root(), capture, asset, "jpg");
+        let stray = crate::lifecycle::media_file_path(pair.b.root(), capture, asset, "jpg");
         std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
         let bytes: &[u8] = if signed {
             &pair.original
@@ -1500,6 +1500,12 @@ fn an_original_already_under_the_assets_name_is_kept_only_when_it_is_the_signed_
         let placed = pair.b.original_path(&asset).unwrap();
         assert_eq!(placed == stray, signed, "{}", placed.display());
         assert_eq!(stray.exists(), signed);
+        let aside: Vec<_> = pair.b.quarantined().into_iter().collect();
+        let aside: Vec<_> = aside
+            .iter()
+            .map(|held| std::fs::read(&held.file).unwrap())
+            .collect();
+        assert_eq!(aside, if signed { vec![] } else { vec![bytes.to_vec()] });
         assert_eq!(pair.b.read_plaintext(&asset).unwrap(), pair.original);
         assert!(plaintext.exists());
     }

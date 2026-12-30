@@ -177,7 +177,7 @@ pub fn check(
         for finding in &found.findings {
             let outcome = match finding.damage {
                 Damage::OriginalWithoutRecord if !found.unread.is_empty() => Err(
-                    "a folder could not be read, and the records of this photo may be in it"
+                    "a folder could not be read, and the information about this photo may be in it"
                         .to_owned(),
                 ),
                 Damage::OriginalWithoutRecord => settle(workspace, finding),
@@ -240,7 +240,9 @@ fn checked(
 fn settle(workspace: &mut Workspace, finding: &Finding) -> Result<(), String> {
     match workspace.repair(finding) {
         Ok(true) => Ok(()),
-        Ok(false) => Err("nothing in this library can repair it; it was left".to_owned()),
+        Ok(false) => {
+            Err("nothing in this library can repair it, and it was left as it is".to_owned())
+        }
         Err(error) => Err(error.to_string()),
     }
 }
@@ -294,35 +296,88 @@ pub async fn fetch_originals<B: BlobSource + Sync>(
 
 pub(crate) fn describe(damage: Damage) -> &'static str {
     match damage {
-        Damage::OriginalWithoutRecord => "an original with no record",
-        Damage::SidecarUnreadable => "the sidecar cannot be read",
-        Damage::SidecarRefused => "the sidecar does not verify",
-        Damage::ChainMissing => "the provenance chain is missing",
-        Damage::ChainUnreadable => "the provenance chain cannot be read",
-        Damage::ChainRefused => "the provenance chain does not verify",
-        Damage::MetadataLost => "the sealed metadata is missing or damaged",
-        Damage::OriginalCorrupt => "the original's bytes have changed",
-        Damage::OriginalMissing => "the original is missing",
-        Damage::OriginalUnreadable => "the original cannot be read",
-        Damage::RecordUnreadable => "a record cannot be read",
+        Damage::OriginalWithoutRecord => "a photo that Capsule has no information about",
+        Damage::SidecarUnreadable => {
+            "the file with its date, caption and tags is missing or damaged"
+        }
+        Damage::SidecarRefused => {
+            "the file with its date, caption and tags is not the one Capsule wrote last"
+        }
+        Damage::ChainMissing => "the file with its history is missing",
+        Damage::ChainUnreadable => "the file with its history is damaged",
+        Damage::ChainRefused => "the file with its history does not pass its check",
+        Damage::MetadataLost => "the encrypted copy of its information is missing or damaged",
+        Damage::OriginalCorrupt => "the photo itself is damaged: its content has changed",
+        Damage::OriginalMissing => "the photo itself is missing from its place",
+        Damage::OriginalUnreadable => "the photo itself cannot be read",
+        Damage::RecordUnreadable => "one of the files with its information cannot be read",
         Damage::Misplaced => "its files are in another folder",
-        Damage::FilesTwice => "it has files in several folders",
-        Damage::FilesMissing => "the index knows it, and none of its files is here",
+        Damage::FilesTwice => "its files are in several folders",
+        Damage::FilesMissing => "Capsule knows this photo, and none of its files is here",
     }
 }
 
-/// The report as people read it: a summary line, then a line per damaged file.
+/// The command that checks this library again with `more` arguments, to be copied.
+struct Commands<'a> {
+    library: &'a Path,
+    content: bool,
+}
+
+impl Commands<'_> {
+    fn with(&self, more: &str) -> String {
+        let path = self.library.display().to_string();
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+=:@%,".contains(c);
+        let path = if path.chars().all(is_plain) {
+            path
+        } else {
+            format!("'{}'", path.replace('\'', r"'\''"))
+        };
+        let content = if self.content { " --content" } else { "" };
+        format!("capsule library check --library {path}{content} {more}")
+    }
+
+    fn repair(&self) -> String {
+        self.with("--repair")
+    }
+
+    fn repair_from(&self) -> String {
+        self.with("--repair --from <FOLDER>")
+    }
+}
+
+/// Whether `--repair` may mend `damage` without anything else. It only sets a photo with no record
+/// aside, which nobody needs to be sent to do.
+const fn is_repairable(damage: Damage) -> bool {
+    damage.is_original() || matches!(damage, Damage::SidecarUnreadable | Damage::SidecarRefused)
+}
+
+/// The report on the library at `library` as people read it: a summary line, then what is wrong with
+/// each photo and what to do about it.
+///
+/// It is read by somebody who may just have lost photos. So it says first that nothing was deleted,
+/// says of each photo what happened to it in everyday words, and gives whole commands.
 #[must_use]
-pub fn render(report: &CheckReport, repair: bool) -> String {
+pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
+    let commands = Commands {
+        library,
+        content: report.originals_hashed > 0,
+    };
     let mut out = format!(
-        "{} assets checked, {} originals hashed, {} damaged files\n",
+        "{} photo(s) checked, {} of them read in full, {} problem(s) found\n",
         report.assets,
         report.originals_hashed,
         report.findings.len()
     );
+    if report.unrepaired().next().is_some() {
+        out.push_str(if repair {
+            "This check deleted nothing. A damaged file that it replaced is kept in quarantine.\n"
+        } else {
+            "This check changed nothing.\n"
+        });
+    }
     for found in &report.findings {
         if !matches!(found.damage, Damage::Misplaced | Damage::FilesTwice) {
-            render_finding(&mut out, found);
+            render_finding(&mut out, found, repair, &commands);
         }
     }
     render_misplaced(&mut out, &report.findings);
@@ -337,31 +392,41 @@ pub fn render(report: &CheckReport, repair: bool) -> String {
     if !hidden.is_empty() {
         let _ = writeln!(
             out,
-            "{} photo(s) stay hidden, marked HIDDEN above. Their files are untouched.",
+            "{} photo(s) are not shown in Capsule until this is fixed. They are marked HIDDEN above. \
+             What is left of their files is untouched.",
             hidden.len()
         );
     }
     for path in &report.unread {
         let _ = writeln!(
             out,
-            "COULD NOT BE READ: {}. What is in it was not checked.",
+            "COULD NOT BE READ: {}. What is in it was not checked, so photos in it are not known to \
+             be lost. Check the disk and the permissions, then check again.",
             path.display()
         );
     }
     if report.unread_in_folder > 0 {
         let _ = writeln!(
             out,
-            "{} file(s) or folder(s) of the folder given with --from could not be read.",
+            "{} file(s) or folder(s) of the folder given with --from could not be read, so a lost \
+             photo may still be in there.",
             report.unread_in_folder
         );
     }
-    if !repair && !report.findings.is_empty() {
-        out.push_str("Run again with --repair to put back what can be.\n");
+    if !repair && (report.findings.iter()).any(|found| is_repairable(found.damage)) {
+        let _ = writeln!(
+            out,
+            "To put back what can be found in this library or on your server, run:\n    {}",
+            commands.repair()
+        );
     }
     if !report.originals_wanted().is_empty() && report.findings.iter().any(is_nowhere) {
-        out.push_str(
-            "If you may have a lost photo in another folder or on another disk, run again with \
-             --repair --from <FOLDER>. It is found there whatever it is called.\n",
+        let _ = writeln!(
+            out,
+            "If you may have a lost photo in another folder or on another disk, put that folder in \
+             place of <FOLDER> and run the line below. The photo is found there whatever it is \
+             called, and copied. That folder is only read.\n    {}",
+            commands.repair_from()
         );
     }
     out
@@ -372,11 +437,13 @@ fn is_nowhere(found: &CheckedFinding) -> bool {
     found.damage.is_original() && !found.repaired && found.found_at.is_none()
 }
 
-fn render_finding(out: &mut String, found: &CheckedFinding) {
+fn render_finding(out: &mut String, found: &CheckedFinding, repair: bool, commands: &Commands<'_>) {
     let state = if found.repaired {
         "repaired"
     } else if found.hidden {
         "DAMAGED, HIDDEN"
+    } else if found.damage == Damage::OriginalWithoutRecord {
+        "UNKNOWN PHOTO"
     } else {
         "DAMAGED"
     };
@@ -392,11 +459,11 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
     }
     if let Some(at) = &found.found_at {
         let what = if found.repaired {
-            "found"
+            "It was found at"
         } else {
-            "the original is"
+            "It is not lost: it was found at"
         };
-        let _ = writeln!(out, "  {what} at {}", at.display());
+        let _ = writeln!(out, "  {what} {}", at.display());
     }
     if let Some(reason) = &found.reason {
         let _ = writeln!(out, "  not repaired: {reason}");
@@ -406,54 +473,81 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
     }
     if is_nowhere(found) && !found.server_copy {
         out.push_str(
-            "  THIS MAY HAVE BEEN THE ONLY COPY: no server receipt is held for it. Look for \
-             it in a backup or on another device.\n",
+            "  THIS MAY HAVE BEEN THE ONLY COPY that Capsule knows of: no server has confirmed that \
+             it holds one. Look for the photo in a backup, on another device or on the camera's card.\n",
         );
     }
-    match found.damage {
-        Damage::ChainMissing => out.push_str(
-            "  Its history is lost: which album it was in, who changed it, and whether it was in \
-             the trash. So it is not shown. Put this file back from a backup of the library:\n",
+    render_way_back(out, found, repair, commands);
+}
+
+/// What a person can do about `found`, which is not repaired.
+fn render_way_back(
+    out: &mut String,
+    found: &CheckedFinding,
+    repair: bool,
+    commands: &Commands<'_>,
+) {
+    let path = found.path.display();
+    let _ = match found.damage {
+        Damage::OriginalWithoutRecord if repair => writeln!(
+            out,
+            "  The photo was left where it is. Copy it to a folder outside the library, and import \
+             it from there to have it in Capsule."
         ),
-        Damage::OriginalUnreadable => {
-            out.push_str(
-                "  Nothing was put in its place, because it may be sound. Check the disk and the \
-                 file's permissions first. If the disk cannot read it any more, or it is a link that \
-                 leads nowhere, move it out of the library's folder and run this again with --repair \
-                 --from <FOLDER>, where <FOLDER> has another copy of the photo.\n",
-            );
-            return;
-        }
-        Damage::RecordUnreadable => {
-            out.push_str(
-                "  It was left as it is, because it may be sound. Check the disk and the file's \
-                 permissions first. If the disk cannot read it any more, or it is a link that leads \
-                 nowhere, move it out of the library's folder and put this one file back from a \
-                 backup of the library.\n",
-            );
-            return;
-        }
-        Damage::FilesMissing => {
-            out.push_str(
-                "  They may be there under another name: look at the files that belong to nothing, \
-                 below. Otherwise put them back from a backup of the library.\n",
-            );
-            return;
-        }
-        Damage::MetadataLost => out.push_str(
-            "  It cannot be made again, and without it the photo cannot be backed up or sent to a \
-             server. If somebody renamed it, it is among the files that belong to nothing, below. \
-             Otherwise put this file back from a backup of the library:\n",
+        Damage::OriginalWithoutRecord => writeln!(
+            out,
+            "  The photo is there and is not deleted. --repair moves it to the library's quarantine \
+             folder and keeps it there. To have it in Capsule, copy it to a folder outside the \
+             library first, and import it from there."
         ),
-        _ => return,
-    }
-    let lost = match found.damage {
-        Damage::ChainMissing => found
-            .path
-            .with_file_name(format!("{}.provenance.cbor", found.asset_id.simple())),
-        _ => found.path.clone(),
+        Damage::SidecarUnreadable | Damage::SidecarRefused if !repair => writeln!(
+            out,
+            "  --repair can usually make this file again. The photo itself is not touched."
+        ),
+        Damage::SidecarUnreadable | Damage::SidecarRefused => writeln!(
+            out,
+            "  Put this one file back from a backup of the library:\n    {path}"
+        ),
+        Damage::ChainMissing | Damage::ChainUnreadable | Damage::ChainRefused => writeln!(
+            out,
+            "  That file says which album the photo is in, what was changed, and whether it was in the trash. \
+             Capsule cannot make it again. Put this one file back from a backup of the library, and \
+             keep the one that is there, if any, outside the library's folder:\n    {path}"
+        ),
+        Damage::MetadataLost => writeln!(
+            out,
+            "  The photo is still there and can be seen. But this file cannot be made again, and \
+             without it the photo cannot be backed up or sent to a server. If somebody renamed it, it \
+             is among the files that belong to no photo, below. Otherwise put this one file back from \
+             a backup of the library:\n    {path}"
+        ),
+        Damage::OriginalUnreadable => writeln!(
+            out,
+            "  It may be undamaged, so it was left as it is. Do these in order:\n    \
+             1. Check that the disk is connected and that you may read the file. Then check again.\n    \
+             2. If it still cannot be read, or it is a link that leads nowhere, move it out of the \
+             library's folder. Do not delete it.\n    \
+             3. Put a folder with another copy of the photo in place of <FOLDER>, and run:\n       {}",
+            commands.repair_from()
+        ),
+        Damage::RecordUnreadable => writeln!(
+            out,
+            "  It may be undamaged, so it was left as it is. Do these in order:\n    \
+             1. Check that the disk is connected and that you may read the file. Then check again.\n    \
+             2. If it still cannot be read, or it is a link that leads nowhere, move it out of the \
+             library's folder. Do not delete it.\n    \
+             3. Put this one file back from a backup of the library."
+        ),
+        Damage::FilesMissing => writeln!(
+            out,
+            "  They may be there under other names: look at the files that belong to no photo, below. \
+             Otherwise put them back from a backup of the library."
+        ),
+        Damage::OriginalCorrupt
+        | Damage::OriginalMissing
+        | Damage::Misplaced
+        | Damage::FilesTwice => Ok(()),
     };
-    let _ = writeln!(out, "    {}", lost.display());
 }
 
 /// How many records make a whole set: the sidecar, the chain and the sealed metadata.
@@ -474,10 +568,12 @@ fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
         if !whole.is_empty() {
             let _ = writeln!(
                 out,
-                "MISPLACED: the files of {} photo(s) are in {} and belong in {}. They were left as \
-                 they are, and their originals were not checked. These photos can be seen and \
-                 exported, and not changed or deleted. Move or rename the folder back, with all that \
-                 is in it.",
+                "MISPLACED: the files of {} photo(s) are in the wrong folder. Nothing was \
+                 moved.\n    they are in    {}\n    they belong in {}\n  Move or rename \
+                 the folder back, with all that is in it, and check again. If the right folder is \
+                 there already, move the files into it, and replace none that is there. Until then \
+                 you can see and export these photos, and Capsule does not change or delete them. \
+                 The photos themselves were not checked.",
                 whole.len(),
                 at.display(),
                 belongs.display()
@@ -489,10 +585,10 @@ fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
         for photo in parts {
             let _ = writeln!(
                 out,
-                "MISPLACED: a part of the files of photo {} is in {} and belongs in {}. Its original \
-                 was not checked. Move these back:",
+                "MISPLACED: some of the files of photo {} are in the wrong folder. Nothing was \
+                 moved. Move these into {} and check again. The photo itself \
+                 was not checked:",
                 photo.asset_id,
-                at.display(),
                 belongs.display()
             );
             for record in &photo.records {
@@ -516,9 +612,8 @@ fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
     for ((at, belongs, longer), photos) in folders {
         let _ = writeln!(
             out,
-            "TWO SETS: {} photo(s) have files in {} and also in another folder; they belong in {}. \
-             They can be seen and exported, and not changed or deleted, and their originals were not \
-             checked.",
+            "TWO SETS: {} photo(s) are in this library twice, in different folders. Nothing was \
+             changed.\n    one set is in  {}\n    they belong in {}",
             photos.len(),
             at.display(),
             belongs.display()
@@ -529,17 +624,19 @@ fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
         let _ = match longer {
             Some(longer) => writeln!(
                 out,
-                "  The history in {} is the longer one, so that set is the newer.",
+                "  The set in {} has the longer history, so it is most likely the newer one. \
+                 Before you move the other away, look that the photo itself is in this one too.",
                 longer.display()
             ),
             None => writeln!(
                 out,
-                "  Neither history is longer, so nothing here says which set is newer."
+                "  Neither set has a longer history, so nothing here says which one is newer."
             ),
         };
         out.push_str(
-            "  Do not move one set onto the other: that replaces its files. Move the set you do not \
-             want out of the library's folder, keep it, and run this again.\n",
+            "  Do not move one set onto the other: that replaces its files for good. Move the set you \
+             do not want out of the library's folder, do not delete it yet, and check again. Until \
+             then you can see and export these photos, and Capsule does not change or delete them.\n",
         );
     }
 }
@@ -553,7 +650,8 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
     let _ = writeln!(
         out,
-        "{} file(s) in the library's media folder belong to nothing. They stay where they are:",
+        "{} file(s) in the library's media folder belong to no photo in Capsule. They stay where they \
+         are. One may be a photo or a part of one under another name, so look before you delete any:",
         strays.len()
     );
     for stray in strays.iter().take(STRAYS_SHOWN) {
@@ -570,10 +668,10 @@ pub fn failed_run_reason(report: &CheckReport) -> Option<String> {
     let (left, unread) = (report.unrepaired().count(), report.unread.len());
     match (left, unread) {
         (0, 0) => None,
-        (left, 0) => Some(format!("{left} damaged file(s) left")),
+        (left, 0) => Some(format!("{left} problem(s) left")),
         (0, unread) => Some(format!("{unread} folder(s) or file(s) could not be read")),
         (left, unread) => Some(format!(
-            "{left} damaged file(s) left, and {unread} folder(s) or file(s) could not be read"
+            "{left} problem(s) left, and {unread} folder(s) or file(s) could not be read"
         )),
     }
 }
@@ -598,3 +696,6 @@ pub fn render_quarantine(held: &[Quarantined]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

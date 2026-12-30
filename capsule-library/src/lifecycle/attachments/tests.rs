@@ -355,6 +355,7 @@ fn an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back()
         ..ExportOptions::archive(Selection::Library)
     };
     let planned = lib.ws.plan_export(options, to.clone(), places).unwrap();
+    assert_eq!(planned.renamed, [], "each has the name it came with");
     let written = lib.ws.export(&planned, &mut OriginalsHere, &mut |_| {
         std::ops::ControlFlow::Continue(())
     });
@@ -373,8 +374,7 @@ fn an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back()
 
     let mut back = Fixture::new();
     import(&mut back.ws, &to);
-    // An export names a JPEG `.jpeg`, and its files after that.
-    assert_eq!(back.files_of("a.jpg"), current(&["a.jpeg.dop"]));
+    assert_eq!(back.files_of("a.jpg"), current(&["a.jpg.dop"]));
     assert_eq!(back.files_of("a.arw"), current(&["a.arw.dop", "a.xmp"]));
     assert_eq!(back.shown(), ["a.jpg", "b.jpg"]);
 
@@ -382,6 +382,36 @@ fn an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back()
     let alone = ExportOptions::archive(Selection::Assets(vec![lib.holding("edited")]));
     let planned = lib.ws.plan_export(alone, to, places).unwrap();
     assert!(planned.entries().all(|e| e.asset == lib.holding("edited")));
+}
+
+/// A photo whose name is taken takes its files along to the name it gets. The user's own XMP goes
+/// before the one Capsule writes, and a file whose name says no photo is named after its own.
+#[test]
+fn an_exported_file_is_named_after_its_photo() {
+    use crate::export::RenameReason;
+
+    let mut lib = Fixture::with(&["a.jpg", "a.jpg.dop", "a.xmp"]);
+    lib.write("later/A.JPG", "another");
+    lib.write("later/A.JPG.dop", "edited");
+    lib.import();
+    let options = ExportOptions::archive(Selection::Library);
+    let planned = plan_of(&lib.ws, options, Path::new("/nowhere"));
+    let of = |text: &str| {
+        let id = lib.holding(text);
+        let entry = planned
+            .entries()
+            .find(|entry| entry.asset == id && entry.role == crate::export::Role::Original);
+        let path = &entry.unwrap().path;
+        path.rsplit_once('/').unwrap().1.to_owned()
+    };
+    assert_eq!(of("a.jpg"), "a.jpg");
+    assert_eq!(of("a.jpg.dop"), "a.jpg.dop");
+    assert_eq!(of("a.xmp"), "a.xmp");
+    assert_eq!(of("another"), "A (2).JPG");
+    assert_eq!(of("edited"), "A (2).JPG.dop");
+    let mut reasons: Vec<_> = planned.renamed.iter().map(|r| r.reason).collect();
+    reasons.sort();
+    assert_eq!(reasons, [RenameReason::Clash, RenameReason::FollowsPhoto]);
 }
 
 /// A photo that goes to another album takes its files along, and one put in a second album has them

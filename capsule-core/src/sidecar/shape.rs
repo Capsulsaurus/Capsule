@@ -9,7 +9,7 @@
 
 use ciborium::value::Value;
 
-/// Which on-disk sidecar shape a `{uuid}.cbor` file has.
+/// Which on-disk sidecar shape a `{uuid}.sidecar.cbor` file has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidecarShape {
     /// A signed `SidecarV1`-family record: integer key `0` is present and carries `schema`.

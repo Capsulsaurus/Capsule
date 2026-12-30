@@ -29,4 +29,4 @@ status: 6
   "unread_in_folder": 0
 }
 --- stderr ---
-{"error":{"code":null,"exit_status":6,"kind":"integrity","message":"library check: 1 damaged file(s) left"},"schema":1}
+{"error":{"code":null,"exit_status":6,"kind":"integrity","message":"library check: 1 problem(s) left"},"schema":1}

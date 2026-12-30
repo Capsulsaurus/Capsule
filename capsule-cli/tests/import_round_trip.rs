@@ -320,7 +320,7 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
     let simple = asset_id.simple().to_string();
     for name in [
         format!("{simple}.jpg"),             // the original
-        format!("{simple}.cbor"),            // the signed sidecar
+        format!("{simple}.sidecar.cbor"),    // the signed sidecar
         format!("{simple}.provenance.cbor"), // the append-only chain
         format!("{simple}.metadata.bin"),    // the sealed metadata blob
     ] {
@@ -361,7 +361,8 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
     );
 
     // ── The signed sidecar, decoded from disk. ──
-    let bytes = std::fs::read(bucket.join(format!("{simple}.cbor"))).expect("read the sidecar");
+    let bytes =
+        std::fs::read(bucket.join(format!("{simple}.sidecar.cbor"))).expect("read the sidecar");
     let sidecar =
         SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decode the sidecar");
     assert_eq!(sidecar.uuid, asset_id);
@@ -1387,7 +1388,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
     old.run(&args, true);
     let exported = files_of(&out);
     assert_eq!(exported.len(), 6 * 3 + 2, "{exported:?}");
-    let gone = exported.iter().find(|file| file.ends_with("gone.jpeg"));
+    let gone = exported.iter().find(|file| file.ends_with("gone.jpg"));
     let gone = gone.unwrap_or_else(|| panic!("the photo is not in {exported:?}"));
     std::fs::remove_file(gone).expect("lose a photo");
 
@@ -1409,7 +1410,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
         .into_iter()
         .filter(|(_, status)| status != "imported")
         .collect();
-    let mut left = [gone.with_extension("jpeg.json"), gone.with_extension("xmp")]
+    let mut left = [gone.with_extension("jpg.json"), gone.with_extension("xmp")]
         .map(|file| path(&file).to_owned());
     left.sort();
     assert_eq!(told.keys().cloned().collect::<Vec<_>>(), left, "{done}");
@@ -1955,6 +1956,201 @@ fn a_relocating_import_moves_what_it_can_and_names_the_rest() {
     assert_eq!(runs["runs"][0]["mode"], "relocate");
     assert_eq!(runs["runs"][0]["counts"]["imported"], 5);
     assert_eq!(runs["runs"][0]["counts"]["left_in_place"], 4);
+}
+
+/// Names whose ending is that of a file Capsule keeps or writes, and names with many dots or none.
+const AWKWARD_NAMES: [&str; 17] = [
+    "x.cbor",
+    "x.CBOR",
+    "x.tmp",
+    "x.new",
+    "x.bin",
+    "x.provenance.cbor",
+    "x.metadata.bin",
+    "x.sidecar.cbor",
+    "holiday.old.jpg",
+    "archive.tar.gz",
+    "UPPER.Final.PNG",
+    "README",
+    ".hidden",
+    "trailing.",
+    "a.jpg:1 ?*",
+    "Note 3. A long sentence",
+    LONG_NAME,
+];
+
+/// An ending of 250 characters.
+const LONG_NAME: &str = concat!(
+    "a.",
+    "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+    "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+    "01234567890123456789012345678901234567890123456789",
+);
+
+/// Import files of every awkward name with `mode`, then check, rebuild, edit and export the library,
+/// each in its own process. Every original keeps its bytes and its name in the signed record.
+fn awkward_names_come_through(mode: &[&str]) {
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let bytes = |name: &str| format!("the bytes of {name}").into_bytes();
+    let sources: Vec<(&str, Vec<u8>)> = AWKWARD_NAMES.map(|name| (name, bytes(name))).to_vec();
+    let borrowed: Vec<(&str, &[u8])> = sources.iter().map(|(n, b)| (*n, &b[..])).collect();
+    write_files(&photos, &borrowed);
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+
+    let import = [&["import", path(&photos), "--json"], &library[..], mode].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+    let all = sources.len() as u64;
+    assert_eq!(count(&report, "imported"), all, "{report}");
+
+    // Every original is under a name of one dot, and no other file is.
+    let media = fx.library.join("media");
+    let originals = |media: &Path| -> BTreeMap<PathBuf, Vec<u8>> {
+        let has_one_dot = |path: &PathBuf| {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            let (id, ending) = name.split_once('.').expect("an ending");
+            let is_kept = (1..=16).contains(&ending.len())
+                && ending
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+            assert!(
+                id.len() == 32 && (is_kept || ending.contains('.')),
+                "{name}"
+            );
+            is_kept
+        };
+        let files = files_of(media).into_iter().filter(has_one_dot);
+        files
+            .map(|path| (path.clone(), std::fs::read(path).expect("read")))
+            .collect()
+    };
+    let imported = originals(&media);
+    let expected: BTreeSet<Vec<u8>> = sources.iter().map(|(_, bytes)| bytes.clone()).collect();
+    assert_eq!(imported.len(), sources.len());
+    assert_eq!(
+        imported.values().cloned().collect::<BTreeSet<_>>(),
+        expected
+    );
+    let check = ["library", "check", "--content", "--json"];
+    let assert_clean = || {
+        let report = fx.run(&[&check[..], &library].concat(), true);
+        let report: serde_json::Value = serde_json::from_str(&report).expect("JSON");
+        assert_eq!(count(&report, "originals_hashed"), all, "{report}");
+    };
+    assert_clean();
+
+    destroy_index(&fx.library);
+    fx.run(&["library", "rebuild", path(&fx.library)], false);
+    let ids: Vec<(String, String)> = {
+        let ws = reopened(&fx);
+        let named = |id: Uuid| {
+            let sidecar = &ws.asset(&id).expect("the asset").sidecar;
+            let name = sidecar.original_filename.clone().expect("its name");
+            let held = std::fs::read(ws.original_path(&id).expect("its original"));
+            assert_eq!(held.expect("read"), bytes(&name));
+            (id.to_string(), name)
+        };
+        ws.asset_ids().into_iter().map(named).collect()
+    };
+    let names: BTreeSet<&str> = ids.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(names, BTreeSet::from(AWKWARD_NAMES));
+
+    for (id, name) in &ids {
+        let edit = ["edit", "caption", name.as_str(), "--asset", id.as_str()];
+        fx.run(&[&edit[..], &library].concat(), true);
+    }
+    assert_eq!(originals(&media), imported, "an edit leaves the originals");
+    assert_clean();
+
+    let out = fx.home.join("exported");
+    let export = [
+        "export",
+        "run",
+        "--preset",
+        "archive",
+        "--container",
+        "folder",
+    ];
+    let export = [&export[..], &["--out", path(&out)], &library].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&[&export[..], &["--json"]].concat(), true)).expect("JSON");
+    let renamed: BTreeMap<&str, &str> = report["renamed"]
+        .as_array()
+        .expect("the renamed files")
+        .iter()
+        .map(|file| (file["imported"].as_str(), file["reason"].as_str()))
+        .map(|(name, reason)| (name.expect("a name"), reason.expect("a reason")))
+        .collect();
+    let exported: BTreeMap<Vec<u8>, String> = files_of(&out)
+        .into_iter()
+        .map(|at| {
+            let name = at.file_name().expect("a name").to_string_lossy();
+            (std::fs::read(&at).expect("read a file"), name.into_owned())
+        })
+        .collect();
+    let mut others = BTreeMap::new();
+    for (name, bytes) in &sources {
+        let written = exported
+            .get(bytes)
+            .unwrap_or_else(|| panic!("{name} is not there"));
+        if let Some(reason) = renamed.get(name) {
+            others.insert(*reason, *name);
+        } else {
+            assert_eq!(written, name);
+        }
+    }
+    // Two names differ in case alone, and one leaves no room for its sidecars'.
+    assert_eq!(renamed.len(), 2, "{renamed:?}");
+    assert!(others["clash"].eq_ignore_ascii_case("x.cbor"));
+    assert_eq!(others["not_held"], LONG_NAME);
+}
+
+#[test]
+fn awkward_names_come_through_a_copying_import() {
+    awkward_names_come_through(&[]);
+}
+
+#[test]
+fn awkward_names_come_through_a_moving_import() {
+    awkward_names_come_through(&["--move"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn awkward_names_come_through_a_relocating_import() {
+    awkward_names_come_through(&["--relocate"]);
+}
+
+/// A photo is known by its bytes, so one with an odd ending is still a photo with a thumbnail.
+#[test]
+fn a_photo_with_an_odd_ending_is_still_shown() {
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let named: [&str; 2] = ["a.jpg:1 ?*", "scan.0123456789abcdefg"];
+    // A byte after the picture keeps the second from being a duplicate.
+    let other = [&fx.image[..], b"\n"].concat();
+    write_files(&photos, &[(named[0], &fx.image), (named[1], &other)]);
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+    let import = [&["import", path(&photos), "--json"], &library[..]].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+    assert_eq!(count(&report, "imported"), 2, "{report}");
+    for name in named {
+        let at = path(&photos.join(name)).to_owned();
+        let lines = report["outcomes"].as_array().expect("outcomes");
+        let line = lines.iter().find(|line| line["path"] == at.as_str());
+        assert_eq!(line.expect("its line")["derivatives"], "generated");
+    }
+    let ws = reopened(&fx);
+    for id in ws.asset_ids() {
+        let original = ws.original_path(&id).expect("its original");
+        assert_eq!(original.extension().expect("an ending"), "bin");
+        assert_eq!(
+            ws.asset(&id).expect("it").sidecar.content_type,
+            "image/jpeg"
+        );
+    }
 }
 
 /// Killed while it moves files, an import leaves each of them whole at one of its two places, and

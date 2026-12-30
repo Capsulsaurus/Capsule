@@ -151,10 +151,10 @@ fn a_renamed_original_is_named_and_then_renamed_back() {
     let (ok, shown) = fx.check(&[]);
     assert!(!ok);
     assert!(shown.contains("imported as photo-0.jpg"), "{shown}");
-    let place = format!("the original is at {}", renamed.display());
+    let place = format!("It is not lost: it was found at {}", renamed.display());
     assert!(shown.contains(&place), "{shown}");
     assert!(!shown.contains("ONLY COPY"), "{shown}");
-    assert!(!shown.contains("belong to nothing"), "{shown}");
+    assert!(!shown.contains("belong to no photo"), "{shown}");
     assert!(renamed.exists(), "only --repair changes something");
 
     let (ok, shown) = fx.check(&["--repair"]);
@@ -215,7 +215,10 @@ fn a_lost_metadata_file_is_reported() {
     std::fs::remove_file(&lost).expect("delete");
     let (ok, shown) = fx.check(&["--repair"]);
     assert!(!ok);
-    assert!(shown.contains("the sealed metadata is missing"), "{shown}");
+    assert!(
+        shown.contains("the encrypted copy of its information is missing"),
+        "{shown}"
+    );
     assert!(shown.contains(lost.to_str().expect("UTF-8")), "{shown}");
     assert!(
         !shown.contains("HIDDEN"),
@@ -238,7 +241,7 @@ fn a_photo_without_its_history_is_named_as_hidden() {
         "DAMAGED, HIDDEN",
         "imported as photo-0.jpg",
         "whether it was in the trash",
-        "1 photo(s) stay hidden",
+        "1 photo(s) are not shown in Capsule",
         lost.to_str().expect("UTF-8"),
     ] {
         assert!(shown.contains(part), "{part} is not in: {shown}");
@@ -254,7 +257,7 @@ fn a_photo_without_its_history_is_named_as_hidden() {
 #[test]
 fn a_lost_sidecar_and_a_renamed_original_are_repaired_in_one_run() {
     let fx = Fixture::new();
-    std::fs::remove_file(fx.record("cbor")).expect("delete");
+    std::fs::remove_file(fx.record("sidecar.cbor")).expect("delete");
     std::fs::rename(&fx.places[0], fx.places[0].with_file_name("holiday.png")).expect("rename");
     let (ok, report) = fx.check_json(&["--repair"]);
     assert!(ok, "{report:#}");
@@ -344,7 +347,7 @@ fn a_renamed_month_folder_is_named_once_and_left() {
     assert!(shown.contains("2 photo(s)"), "{shown}");
     assert!(shown.contains(renamed.to_str().expect("UTF-8")), "{shown}");
     assert!(shown.contains(month.to_str().expect("UTF-8")), "{shown}");
-    assert!(!shown.contains("ONLY COPY") && !shown.contains("belong to nothing"));
+    assert!(!shown.contains("ONLY COPY") && !shown.contains("belong to no photo"));
     assert_eq!(files(&fx.library()), before);
     std::fs::rename(&renamed, &month).expect("rename back");
     fx.assert_sound();
@@ -395,7 +398,7 @@ fn a_folder_that_cannot_be_read_fails_the_run() {
         return; // The superuser reads everything.
     }
     assert!(!ok);
-    assert!(shown.contains("2 assets checked"), "{shown}");
+    assert!(shown.contains("2 photo(s) checked"), "{shown}");
     let line = format!("COULD NOT BE READ: {}", closed.display());
     assert!(shown.contains(&line), "{shown}");
     std::fs::remove_file(&lone).expect("it was left");
@@ -476,7 +479,7 @@ fn two_sets_of_a_photo_are_never_sent_onto_each_other() {
     let (ok, shown) = fx.check(&["--repair"]);
     assert!(!ok);
     assert_eq!(shown.matches("TWO SETS").count(), 1, "{shown}");
-    assert!(shown.contains("2 photo(s)") && shown.contains("Neither history is longer"));
+    assert!(shown.contains("2 photo(s)") && shown.contains("Neither set has a longer history"));
     assert!(
         shown.contains("Do not move one set onto the other"),
         "{shown}"
@@ -499,7 +502,7 @@ fn a_moved_metadata_file_is_named_and_not_called_lost() {
     let (ok, shown) = fx.check(&[]);
     assert!(!ok);
     assert!(shown.contains(moved.to_str().expect("UTF-8")), "{shown}");
-    assert!(!shown.contains("cannot be made again"), "{shown}");
+    assert!(!shown.contains("made again"), "{shown}");
     let (_, json) = fx.check_json(&[]);
     assert_eq!(json["findings"][0]["damage"], "misplaced");
     assert_eq!(

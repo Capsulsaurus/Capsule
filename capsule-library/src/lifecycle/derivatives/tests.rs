@@ -108,7 +108,7 @@ fn import(
 /// Read back the signed sidecar an import wrote, from the library directory alone.
 fn sidecar_of(root: &Path, asset_id: Uuid) -> SidecarV1 {
     let mut stack = vec![root.join("media")];
-    let name = format!("{}.cbor", asset_id.simple());
+    let name = format!("{}.sidecar.cbor", asset_id.simple());
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
@@ -127,7 +127,7 @@ fn sidecar_of(root: &Path, asset_id: Uuid) -> SidecarV1 {
 /// The derivatives directory for the bucket holding `asset_id`'s files.
 fn derivatives_dir(root: &Path, asset_id: Uuid) -> std::path::PathBuf {
     let mut stack = vec![root.join("media")];
-    let name = format!("{}.cbor", asset_id.simple());
+    let name = format!("{}.sidecar.cbor", asset_id.simple());
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();

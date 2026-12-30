@@ -14,6 +14,7 @@ use super::document::Stripped;
 use super::plan::{Plan, Role};
 use super::run::Failure;
 use crate::lifecycle::{LifecycleError, Workspace};
+use crate::utils::paths::write_durable;
 
 const PLAN: &str = "plan.json";
 const JOURNAL: &str = "journal.jsonl";
@@ -152,11 +153,7 @@ impl Job {
         fs::create_dir_all(&directory)?;
         let kept = directory.join(PLAN);
         if !kept.is_file() {
-            let new = directory.join("plan.json.new");
-            let mut file = File::create(&new)?;
-            file.write_all(&serde_json::to_vec(plan)?)?;
-            file.sync_all()?;
-            fs::rename(new, kept)?;
+            write_durable(&kept, &serde_json::to_vec(plan)?)?;
         }
         let path = directory.join(JOURNAL);
         let Finished {

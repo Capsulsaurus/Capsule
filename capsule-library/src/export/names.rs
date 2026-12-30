@@ -1,7 +1,8 @@
 //! File and folder names (rules N1 to N6). A name comes from metadata, which another device or
-//! another person may have written, so it is generated and never used as it is.
+//! another person may have written, so none is used before it is known to be one plain name.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::SidecarV1;
@@ -9,7 +10,8 @@ use jiff::civil::DateTime;
 use jiff::tz::Offset;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::options::{Folders, NameScheme};
+use super::options::{Container, Folders, NameScheme};
+use crate::library::filesystem::Filesystem;
 
 /// The longest stem or folder name, in bytes. What it leaves of the 255 a file system takes holds
 /// a counter and the extensions.
@@ -18,16 +20,103 @@ const LONGEST: usize = 220;
 pub(crate) const SUMS: &str = "SHA256SUMS";
 pub(crate) const MANIFEST: &str = "capsule-export.json";
 
+/// The filesystems that take only the names Windows does, as Linux and Apple platforms name them.
+const WINDOWS_TYPES: [&str; 8] = [
+    "exfat", "fuseblk", "msdos", "ntfs", "ntfs3", "ntfs-3g", "umsdos", "vfat",
+];
+
+/// Characters that turn text around, so that a name would show one ending and have another.
+fn turns_text(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The names the place of an export takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+    /// Those every common system takes: an archive is unpacked anywhere.
+    Portable,
+    /// Every name of a Unix filesystem.
+    Unix,
+}
+
+impl Target {
+    /// What `container` in `destination` takes.
+    pub(super) fn of(container: Container, destination: &Path) -> Self {
+        if container == Container::Folder && cfg!(unix) {
+            Self::on(&Filesystem::of(destination))
+        } else {
+            Self::Portable
+        }
+    }
+
+    /// One that is not identified is a Unix one, since those of Windows are.
+    fn on(filesystem: &Filesystem) -> Self {
+        match filesystem {
+            Filesystem::Network(_) => Self::Portable,
+            Filesystem::Other(name) => {
+                let bare = name.strip_prefix("fuse.").unwrap_or(name);
+                if WINDOWS_TYPES.contains(&bare) {
+                    Self::Portable
+                } else {
+                    Self::Unix
+                }
+            }
+            Filesystem::Unidentified => Self::Unix,
+        }
+    }
+
+    /// Whether `name` can be a file's here as it is, with room for a counter and the endings of
+    /// its sidecars.
+    pub(super) fn holds(self, name: &str) -> bool {
+        let is_one = !name.is_empty() && name.len() <= LONGEST && name != "." && name != "..";
+        let is_plain = |c: char| !c.is_control() && !turns_text(c) && c != '/' && c != '\\';
+        is_one
+            && name.chars().all(is_plain)
+            && match self {
+                Self::Unix => true,
+                Self::Portable => {
+                    let composed: String = name.nfc().collect();
+                    // A first dot is no trouble anywhere.
+                    let visible = composed.strip_prefix('.').unwrap_or(&composed);
+                    component(visible).as_deref() == Some(visible)
+                }
+            }
+    }
+}
+
+/// `name` before its ending, and the ending with its dot. A first dot begins none.
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+/// The imported `name` as `target` can hold it, before its ending and the ending: `name` itself
+/// where it can.
+pub(super) fn imported(name: &str, target: Target) -> Option<(String, String)> {
+    let owned = |(stem, ending): (&str, &str)| (stem.to_owned(), ending.to_owned());
+    if target.holds(name) {
+        return Some(owned(split(name)));
+    }
+    let (stem, ending) = split(name);
+    let is_kept = (2..=17).contains(&ending.len())
+        && ending.bytes().skip(1).all(|b| b.is_ascii_alphanumeric());
+    if is_kept {
+        Some((component(stem)?, ending.to_owned()))
+    } else {
+        Some(owned(split(&component(name)?)))
+    }
+}
+
 /// `text` as a name every common file system takes, or `None` when nothing of it is left.
 pub(super) fn component(text: &str) -> Option<String> {
     let mut name: String = text
         .trim()
         .nfc()
         .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-            // Turning text around would show one extension and have another.
-            | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '_',
-            c if c.is_control() => '_',
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() || turns_text(c) => '_',
             c => c,
         })
         .collect();
@@ -99,10 +188,11 @@ pub(super) fn stem(
     scheme: &NameScheme,
     counter: usize,
     width: usize,
+    target: Target,
 ) -> String {
     let imported = || {
         let name = sidecar.original_filename.as_deref()?;
-        component(name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+        imported(name, target).map(|(stem, _)| stem)
     };
     let named = match scheme {
         NameScheme::Original => imported(),
@@ -157,7 +247,7 @@ pub(super) struct Taken {
     stems: HashSet<String>,
     /// Folders by their caseless name, with the spelling the first one had.
     folders: HashMap<String, String>,
-    /// The next counter to try for a stem, so that ten thousand photos of one name take ten
+    /// The next counter to try for a name, so that ten thousand photos of one name take ten
     /// thousand steps.
     next: HashMap<String, usize>,
 }
@@ -190,27 +280,37 @@ impl Taken {
         free
     }
 
-    /// A stem no other photo in `folder` has, whatever its files are, so that two files of one
-    /// stem are always one photo. The first of a name keeps it, the next is `name (2)`.
-    pub(super) fn stem(&mut self, folder: &str, wanted: &str) -> String {
-        let path = key(&format!("{folder}{wanted}"));
-        let counter = self.next.entry(path).or_insert(1);
-        loop {
-            let stem = if *counter == 1 {
-                wanted.to_owned()
-            } else {
-                format!("{wanted} ({counter})")
-            };
-            *counter += 1;
-            if self.stems.insert(key(&format!("{folder}{stem}"))) {
-                return stem;
-            }
+    /// What to add to `wanted` before its ending: nothing the first time, then ` (2)`.
+    pub(super) fn counter(&mut self, wanted: &str) -> String {
+        let counter = self.next.entry(key(wanted)).or_insert(0);
+        *counter += 1;
+        if *counter == 1 {
+            String::new()
+        } else {
+            format!(" ({counter})")
         }
+    }
+
+    /// Take `stem`, and say whether it was free.
+    pub(super) fn stem(&mut self, stem: &str) -> bool {
+        self.stems.insert(key(stem))
+    }
+
+    /// Take `path`, unless it is taken.
+    pub(super) fn file(&mut self, path: &str) -> bool {
+        self.files([path].into_iter())
+    }
+
+    /// Give back `path`, which was kept for a file that has another name.
+    pub(super) fn release(&mut self, path: &str) {
+        self.files.remove(&key(path));
     }
 }
 
-fn key(path: &str) -> String {
-    path.to_lowercase()
+/// What two names have in common that some file system takes for one: neither case nor the way an
+/// accent is written tells names apart.
+pub(super) fn key(path: &str) -> String {
+    path.nfc().collect::<String>().to_lowercase()
 }
 
 #[cfg(test)]

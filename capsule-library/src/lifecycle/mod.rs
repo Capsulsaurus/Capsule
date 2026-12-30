@@ -130,8 +130,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, source_extension,
-    watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
 };
 pub use self::integrity::{
     CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,
@@ -170,6 +169,7 @@ use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
 use crate::import::{ExtractedRegion, StageObserver};
+use crate::library::media_name::{Record, original_name};
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -314,8 +314,9 @@ pub enum LifecycleError {
     /// The files of this asset are not in the folder they belong in, so it is shown and not changed.
     /// Nothing was written.
     #[error(
-        "the files of photo {asset_id} are in {} and belong in {}. It can be seen and exported, and \
-         not changed or deleted, until that folder is moved back with all that is in it",
+        "the files of photo {asset_id} are in {} and belong in {}. Nothing was changed. \
+         Move that folder back with all that is in it, and try again. Until then the photo can be \
+         seen and exported, but not changed or deleted. `capsule library check` lists such photos",
         .at.display(),
         .belongs.display()
     )]
@@ -330,9 +331,9 @@ pub enum LifecycleError {
     /// Files of this asset are in several folders, so it is shown and not changed. Nothing was
     /// written.
     #[error(
-        "photo {asset_id} has several sets of files, in {folders}. It can be seen and exported, and \
-         not changed or deleted, until one is left. `capsule library check` says which has the \
-         longer history"
+        "photo {asset_id} is in this library more than once, in {folders}. Nothing was changed. \
+         `capsule library check` compares them and says what to do. Until then the \
+         photo can be seen and exported, but not changed or deleted"
     )]
     FilesTwice {
         /// The asset.
@@ -913,7 +914,7 @@ pub struct Workspace {
     /// **Deliberately session-scoped**: the server's staging store is the authority and
     /// a client refills this from it, so there is nothing here to lose.
     inbox: HashMap<DropId, InboxEntry>,
-    /// The `{uuid}.cbor` files under `media/` that no provenance chain anchors, found at
+    /// The `{uuid}.sidecar.cbor` files under `media/` that no provenance chain anchors, found at
     /// [`open`](Self::open): the debris of an interrupted write, a torn or foreign file, or a
     /// retired unsigned record. Empty for a library with no debris.
     unanchored: Vec<UnanchoredSidecar>,
@@ -960,7 +961,7 @@ fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}` — an asset's original, nameable before its
 /// [`AssetState`] exists (an import stages the original there while it encrypts it).
 fn media_file_path(root: &Path, capture_utc: i64, asset_id: Uuid, ext: &str) -> PathBuf {
-    media_dir(root, capture_utc).join(format!("{}.{ext}", asset_id.simple()))
+    media_dir(root, capture_utc).join(original_name(&asset_id, ext))
 }
 
 /// Whether an asset is currently in trash — derived from its provenance chain's lifecycle actions
@@ -1091,16 +1092,14 @@ impl Workspace {
     }
 
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
-        self.dir_of(asset)
-            .join(format!("{}.provenance.cbor", asset.asset_id.simple()))
+        Record::Chain.path_in(&self.dir_of(asset), &asset.asset_id)
     }
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
-        self.dir_of(asset)
-            .join(format!("{}.cbor", asset.asset_id.simple()))
+        Record::Sidecar.path_in(&self.dir_of(asset), &asset.asset_id)
     }
     fn media_path(&self, asset: &AssetState) -> PathBuf {
         self.dir_of(asset)
-            .join(format!("{}.{}", asset.asset_id.simple(), asset.ext))
+            .join(original_name(&asset.asset_id, &asset.ext))
     }
     /// `media/{YYYY}/{YYYY-MM}/{uuid}.metadata.bin` — the **exact** sealed metadata-blob wire
     /// bytes the asset's metadata-bearing manifest commits to via `metadata_blob_hash`
@@ -1114,10 +1113,10 @@ impl Workspace {
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
     fn metadata_blob_path(&self, asset: &AssetState) -> PathBuf {
-        self.dir_of(asset)
-            .join(format!("{}.metadata.bin", asset.asset_id.simple()))
+        Record::SealedMetadata.path_in(&self.dir_of(asset), &asset.asset_id)
     }
-    /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.bin` — the **exact** sealed metadata blob
+    /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.create-metadata.bin` — the
+    /// **exact** sealed metadata blob
     /// the asset's `create` record binds, kept once a later edit has replaced
     /// [`AssetState::metadata_blob`] (written by `append_lifecycle`, read by
     /// [`upload_bundle`](Self::upload_bundle)).
@@ -1128,13 +1127,10 @@ impl Workspace {
     /// taken the create: only a purge removes them. (A re-seal never meets one: it replaces only
     /// a chain that is its create alone, and the file appears with the first record after it.)
     ///
-    /// A subdirectory of the shard rather than a `{uuid}.*` sibling, so a client that predates it
-    /// cannot take it for the original (its `original_extension` reads only `{uuid}.*` names);
-    /// a library without the file reads exactly as before.
+    /// In a subdirectory of the shard. A library without the file reads the same.
     fn create_metadata_blob_path_of(&self, asset: &AssetState) -> PathBuf {
-        self.dir_of(asset)
-            .join(CREATE_METADATA_DIR)
-            .join(format!("{}.bin", asset.asset_id.simple()))
+        let dir = self.dir_of(asset).join(CREATE_METADATA_DIR);
+        Record::CreateMetadata.path_in(&dir, &asset.asset_id)
     }
 
     /// The on-disk path of the metadata blob kept for a managed asset's `create` record, or

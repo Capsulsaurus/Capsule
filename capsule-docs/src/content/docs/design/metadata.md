@@ -91,8 +91,10 @@ N1. Where it comes from:
 
 N2. It is a base name, never a path.
 
-N3. It is NFC-normalized, has control characters and both `/` and `\` removed, and is truncated on a character boundary
-to 255 bytes, keeping the extension. An empty result is absent.
+N3. It is NFC-normalized, has control characters and both `/` and `\` removed, spaces around it trimmed and each
+byte that is not UTF-8 replaced by U+FFFD, and is truncated on a character boundary to 255 bytes, keeping the extension.
+An empty result is absent. This is by design: the name is shown and written on other systems, where such characters can
+hide an ending or leave a folder. The import record keeps the exact path (:rule[design/import/pipeline#J1]).
 
 N4. It is as imported and never edited. A user names an asset with its caption.
 

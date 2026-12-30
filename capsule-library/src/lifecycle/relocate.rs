@@ -18,12 +18,13 @@ use std::path::{Path, PathBuf};
 use capsule_core::cbor;
 use uuid::Uuid;
 
-use super::import::{create_dir_durable, source_extension, stage};
+use super::import::{create_dir_durable, stage};
 use super::{AssetState, LifecycleError, Result, Workspace};
 use crate::import::LeftInPlace;
 use crate::import::record::{UnfinishedRelocation, unfinished_relocations};
 use crate::import::relocate::steps::{Fault, Step, fails, reach};
 use crate::import::relocate::{HeldOpen, Identity, rename_back, rename_in};
+use crate::library::media_name::{Record, original_ending, original_name};
 use crate::utils::paths::{sync_dir, tmp_path};
 
 /// An original that an import renamed into the library and that could not be put back: no chain
@@ -97,13 +98,12 @@ fn sync_folder_of(path: &Path) -> io::Result<()> {
 
 impl Files {
     fn of(dir: &Path, asset_id: Uuid, ext: &str) -> Self {
-        let named = |rest: &str| dir.join(format!("{}.{rest}", asset_id.simple()));
         Self {
             dir: dir.to_path_buf(),
-            original: named(ext),
-            sidecar: named("cbor"),
-            blob: named("metadata.bin"),
-            chain: named("provenance.cbor"),
+            original: dir.join(original_name(&asset_id, ext)),
+            sidecar: Record::Sidecar.path_in(dir, &asset_id),
+            blob: Record::SealedMetadata.path_in(dir, &asset_id),
+            chain: Record::Chain.path_in(dir, &asset_id),
         }
     }
 
@@ -482,7 +482,7 @@ pub(super) fn put_back_unfinished(root: &Path) -> Unfinished {
     let (mut stranded, mut chainless) = (Vec::new(), Vec::new());
     for file in cut {
         let mut has_no_chain = true;
-        let ext = source_extension(&file.source);
+        let ext = original_ending(&file.source);
         for dir in &months {
             let files = Files::of(dir, file.asset_id, &ext);
             has_no_chain &= settle_one(&file, &files, &mut stranded, &mut runs);

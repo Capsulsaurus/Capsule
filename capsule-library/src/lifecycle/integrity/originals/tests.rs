@@ -205,7 +205,7 @@ fn only_files_that_belong_to_nothing_are_reported() {
     fs::create_dir_all(dir.join("derivatives")).unwrap();
     for own in [
         format!("{simple}.xmp"),
-        format!("{simple}.cbor.tmp"),
+        format!("{simple}.sidecar.cbor.tmp"),
         format!("derivatives/{simple}.thumbnail.avif"),
     ] {
         fs::write(dir.join(own), b"own").unwrap();
@@ -358,7 +358,7 @@ fn a_moved_month_folder_is_named_and_left_whole() {
 /// and the original beside the rest is not set aside.
 #[test]
 fn a_set_that_is_apart_is_named_and_left() {
-    for apart in ["provenance.cbor", "cbor"] {
+    for apart in ["provenance.cbor", "sidecar.cbor"] {
         let lib = TempDir::new().unwrap();
         let (ws, one, two) = library(&lib);
         let month = original(&ws, &one).parent().unwrap().to_path_buf();
@@ -593,7 +593,7 @@ fn a_folder_of_the_library_is_no_other_folder() {
 #[cfg(unix)]
 #[test]
 fn a_record_that_cannot_be_read_is_left() {
-    for ending in ["cbor", "provenance.cbor", "metadata.bin"] {
+    for ending in ["sidecar.cbor", "provenance.cbor", "metadata.bin"] {
         let lib = TempDir::new().unwrap();
         let (ws, one, two) = library(&lib);
         let record = original(&ws, &one).with_file_name(format!("{}.{ending}", one.simple()));
@@ -618,7 +618,7 @@ fn a_record_that_cannot_be_read_is_left() {
                 damage: Damage::SidecarUnreadable,
                 ..finding.clone()
             };
-            if ending == "cbor" {
+            if ending == "sidecar.cbor" {
                 assert!(!ws.repair(&as_damaged).unwrap(), "an old report");
             }
         }
@@ -649,4 +649,42 @@ fn an_original_with_the_name_of_an_unfinished_write_is_found() {
     assert_eq!(report.findings[0].found_at.as_ref(), Some(&renamed));
     assert!(repair(&ws).1[&one].is_ok());
     assert_sound(&ws, &one, &two);
+}
+
+/// An original that is lost is put back under the name its import gave it, whatever its ending is, one
+/// that is also the ending of a record or of an unfinished write among them.
+#[test]
+fn a_lost_original_comes_back_under_the_name_of_its_import() {
+    for name in [
+        "a.JPG",
+        "b.tmp",
+        "c.cbor",
+        "d.xmp",
+        "e",
+        "f.not kept",
+        "g.xyz",
+    ] {
+        let lib = TempDir::new().unwrap();
+        let src = TempDir::new().unwrap();
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Trip").unwrap();
+        let file = src.path().join(name);
+        let bytes: &[u8] = if name == "a.JPG" {
+            ONE
+        } else {
+            b"no known type"
+        };
+        fs::write(&file, bytes).unwrap();
+        let id = ws.import_asset(album, &file).unwrap();
+        let place = original(&ws, &id);
+        drop(ws);
+        fs::remove_file(&place).unwrap();
+        let ws = reopen(&lib);
+        assert_eq!(original(&ws, &id), place, "{name}");
+        assert!(ws.put_back_original(&id, &file).unwrap());
+        drop(ws);
+        let ws = reopen(&lib);
+        assert_eq!(fs::read(&place).unwrap(), bytes, "{name}");
+        assert_eq!(ws.check(true).findings, [], "{name}");
+    }
 }

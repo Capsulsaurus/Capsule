@@ -140,10 +140,7 @@ fn canon_and_fuji_raw_files_land_in_the_month_they_were_taken() {
         );
         let sidecar = files
             .iter()
-            .find(|file| {
-                file.extension().is_some_and(|ext| ext == "cbor")
-                    && !path(file).ends_with(".provenance.cbor")
-            })
+            .find(|file| path(file).ends_with(".sidecar.cbor"))
             .expect("a sidecar beside the original");
         let bytes = std::fs::read(sidecar).expect("read the sidecar");
         let sidecar =

@@ -98,7 +98,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates and files ending in `.tmp` or `.cbor`.
+    are, and so do duplicates.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not
@@ -272,7 +272,8 @@ walk are in the library; once they are gone, so is that context.
 ## Something is missing or renamed
 
 If a file in the library's folder was renamed, moved, damaged or deleted, Capsule can often put it back. None
-of this needs a server or an account.
+of this needs a server or an account. Do not delete or move anything in the library's folder before you have
+done step 1: a file that looks like rubbish may be a photo.
 
 1. See what is wrong. This changes nothing. It reads every photo, which is slow for a big library. Without
    `--content` it is much faster and finds what is missing or has another size, but not every damaged file.
@@ -283,7 +284,7 @@ of this needs a server or an account.
 
    A photo that was only renamed, or moved inside `media/`, is found by its content, and the check says
    where it is.
-2. Put back what the library still holds. Renamed and swapped photos get their own names again.
+2. Put back what the library, or your server if you use one, still holds. Renamed and swapped photos get their own names again.
 
    ```sh
    capsule library check --library ./photos --content --repair
@@ -307,7 +308,8 @@ of this needs a server or an account.
 - If a file or a folder cannot be read, the check says so and leaves it. Look at the disk and the permissions
   first. If the disk cannot read a photo any more, or the file is a link that leads nowhere, move that file
   out of the library's folder yourself. It then counts as lost, and step 3 brings it back from another copy.
-- Files in `media/` that belong to nothing are listed and stay where they are.
+- Files in `media/` that belong to no photo are listed and stay where they are.
+- A photo marked `HIDDEN` is not shown in Capsule until its files are back. What is left of them is untouched.
 - If the check says that the `index/` folder is missing, run `capsule library rebuild ./photos`.
 - A photo whose `.provenance.cbor` file is lost stays hidden, and Capsule cannot make that file again. The
   check names it. Put it back from a backup of the library's folder. The same goes for a lost `.metadata.bin`

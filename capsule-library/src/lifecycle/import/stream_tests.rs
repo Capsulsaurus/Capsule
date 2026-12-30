@@ -67,6 +67,7 @@ fn a_staged_original_is_removed_unless_committed() {
     drop(StagedOriginal(Some(Staged {
         tmp: tmp.clone(),
         target: target.clone(),
+        over: Over::Nothing,
     })));
     assert!(
         !tmp.exists(),
@@ -78,11 +79,42 @@ fn a_staged_original_is_removed_unless_committed() {
     StagedOriginal(Some(Staged {
         tmp: tmp.clone(),
         target: target.clone(),
+        over: Over::Nothing,
     }))
     .commit()
     .unwrap();
     assert!(!tmp.exists());
     assert_eq!(fs::read(&target).unwrap(), b"plaintext");
+}
+
+/// An original takes no name that another file has. One with the same bytes is what an earlier write
+/// left there before it was cut.
+#[test]
+fn a_staged_original_replaces_no_other_file() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("asset.cbor");
+    let tmp = tmp_path(&target);
+    let staged = |over| {
+        fs::write(&tmp, b"plaintext").unwrap();
+        StagedOriginal(Some(Staged {
+            tmp: tmp.clone(),
+            target: target.clone(),
+            over,
+        }))
+    };
+
+    fs::write(&target, b"another file").unwrap();
+    let refused = staged(Over::Nothing).commit().unwrap_err();
+    assert!(refused.to_string().contains("not replaced"), "{refused}");
+    assert_eq!(fs::read(&target).unwrap(), b"another file");
+    assert!(!tmp.exists());
+
+    // Unless the caller holds what is there.
+    staged(Over::Nothing).replacing().commit().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"plaintext");
+    staged(Over::Nothing).commit().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"plaintext");
+    assert!(!tmp.exists());
 }
 
 /// A JPEG holding only an EXIF APP1 segment whose IFD0 carries `Make = "Cap"`, inline.

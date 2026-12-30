@@ -219,6 +219,40 @@ fn a_stopped_run_goes_on_where_it_ended() {
     }
 }
 
+/// An import flushes no picture, so a power cut can leave one empty, short or gone, or the bundle
+/// without its bytes. Each counts as missing: a run makes it again, and the next has nothing to do.
+#[test]
+fn what_a_power_cut_left_of_a_derivative_is_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    run(&ws);
+    let whole = files(&ws, id);
+    let at = ws.derivatives_dir(&ws.assets[&id]);
+    for (name, bytes) in &whole {
+        let is_bundle = name.contains(".derivatives.");
+        for left in [
+            Some(Vec::new()),
+            Some(bytes[..bytes.len() / 2].to_vec()),
+            Some(vec![0; bytes.len()]),
+            None,
+        ] {
+            match &left {
+                Some(left) => fs::write(at.join(name), left).unwrap(),
+                None => fs::remove_file(at.join(name)).unwrap(),
+            }
+            let report = run(&ws);
+            assert_eq!((report.made, report.failed.len()), (1, 0), "{name}");
+            for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+                assert!(ws.stored_derivative(&id, role).unwrap().is_some(), "{name}");
+            }
+            assert!(is_bundle || files(&ws, id).len() == whole.len());
+            assert_eq!(run(&ws).complete, 1, "{name}");
+        }
+    }
+    assert!(!files(&ws, id).keys().any(|name| name.contains(".tmp")));
+}
+
 /// A bundle that is there and cannot be read may be a newer build's. Neither a run nor a first upload
 /// writes over it or the pictures it names, and the run says so. The other photos get theirs.
 #[test]

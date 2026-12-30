@@ -7,7 +7,10 @@ use capsule_core::sidecar::LibraryConfigCbor;
 use uuid::Uuid;
 
 use crate::library::error::LibraryError;
-use crate::library::paths::{is_sidecar_file_name, provisional_dir};
+use crate::library::media_name::{
+    MediaName, Record, asset_of_record, classify_path, unfinished_original,
+};
+use crate::library::paths::provisional_dir;
 use crate::lifecycle::is_lost_original;
 
 const SCRUB_INTERVAL_SECS: i64 = 7 * 86400;
@@ -37,7 +40,7 @@ pub(crate) fn scrub_import_staging(root: &Path) {
 }
 
 /// Run a startup scrub if more than 7 days have passed since the last one.
-/// Removes `.tmp` files older than 5 minutes from `media/` and updates
+/// Removes the unfinished writes older than 5 minutes from `media/` and updates
 /// `config.last_scrubbed_at`. `now` is in Unix seconds.
 pub(crate) fn startup_scrub(
     root: &Path,
@@ -60,40 +63,27 @@ pub(crate) fn startup_scrub(
             .and_then(|now| now.checked_sub(TMP_AGE_SECS))
             .and_then(|cutoff| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(cutoff)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        scrub_tmp_files_before(&media_dir, stale_cutoff)?;
+        scrub_unfinished_before(&media_dir, stale_cutoff)?;
     }
 
     config.last_scrubbed_at = Some(now);
     Ok(())
 }
 
-/// Whether `name` is that of an original whose own ending is `.tmp`: `{id}.tmp`. What a write leaves is
-/// named after the file it was to become, so it has another ending before that one.
-fn is_original_named_tmp(name: &str) -> bool {
-    name.strip_suffix(".tmp")
-        .is_some_and(|stem| Uuid::parse_str(stem).is_ok())
-}
-
-/// Which files with the ending `.tmp` are the lost original of a photo, by the folder that has the
-/// photo's sidecar. The rest of `media/` is listed only when one lies without its sidecar, and once.
+/// Which files with the name of an unfinished write are the lost original of a photo, by the folder
+/// that has the photo's sidecar. The rest of `media/` is listed only when one lies without its sidecar,
+/// and once.
 #[derive(Default)]
 struct LostOriginals(Option<HashMap<Uuid, PathBuf>>);
 
 impl LostOriginals {
-    fn has(&mut self, media: &Path, path: &Path, name: &str) -> bool {
-        let written = name
-            .strip_suffix(".tmp")
-            .and_then(|name| name.split_once('.'));
-        let Some((Ok(asset_id), rest)) = written.map(|(id, rest)| (Uuid::parse_str(id), rest))
-        else {
+    fn has(&mut self, media: &Path, path: &Path) -> bool {
+        let Some(asset_id) = unfinished_original(path) else {
             return false;
         };
-        // More than one ending is that of a record or a thumbnail, whose writes these are.
-        if rest.contains('.') || rest == "cbor" {
-            return false;
-        }
-        let sidecar = format!("{}.cbor", asset_id.simple());
-        let beside = path.parent().filter(|dir| dir.join(sidecar).exists());
+        let beside = path
+            .parent()
+            .filter(|dir| Record::Sidecar.path_in(dir, &asset_id).exists());
         let dir = beside.or_else(|| {
             let all = self.0.get_or_insert_with(|| sidecar_folders(media));
             all.get(&asset_id).map(PathBuf::as_path)
@@ -107,16 +97,16 @@ fn sidecar_folders(media: &Path) -> HashMap<Uuid, PathBuf> {
     walkdir::WalkDir::new(media)
         .into_iter()
         .filter_map(Result::ok)
-        .filter(|entry| is_sidecar_file_name(&entry.file_name().to_string_lossy()))
         .filter_map(|entry| {
-            let id = Uuid::parse_str(entry.path().file_stem()?.to_str()?).ok()?;
+            let id = asset_of_record(entry.path(), Record::Sidecar)?;
             Some((id, entry.path().parent()?.to_path_buf()))
         })
         .collect()
 }
 
-/// Removes `.tmp` files whose mtime is before `stale_cutoff`, and no original.
-pub(crate) fn scrub_tmp_files_before(
+/// Removes the unfinished writes whose mtime is before `stale_cutoff`. An original from `x.tmp`, a
+/// `.tmp` file that Capsule did not write, and a lost original that was renamed, are none.
+pub(crate) fn scrub_unfinished_before(
     dir: &Path,
     stale_cutoff: SystemTime,
 ) -> Result<(), LibraryError> {
@@ -129,17 +119,12 @@ pub(crate) fn scrub_tmp_files_before(
         if !path.is_file() {
             continue;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !name.ends_with(".tmp") {
-            continue;
-        }
-        if is_original_named_tmp(&name) {
-            tracing::debug!(path = %path.display(), "scrub: an original has this ending; it stays");
+        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) {
             continue;
         }
         match path.metadata().and_then(|m| m.modified()) {
             Ok(mtime) if mtime < stale_cutoff => {
-                if lost.has(dir, path, &name) {
+                if lost.has(dir, path) {
                     tracing::warn!(path = %path.display(), "scrub: this is the lost original of a photo under another name; it stays");
                     continue;
                 }
