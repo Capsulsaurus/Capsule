@@ -4,6 +4,7 @@
 //! They need KVM, podman and `CAPSULE_SANDBOX_DIR`, so CI does not run them:
 //! `mise run test-sandbox`, which runs them one at a time, since one sandbox is up at a time.
 
+use std::collections::HashSet;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -54,7 +55,21 @@ fn in_the_container(line: &str) -> (i32, String) {
 
 /// The exit code and output of a shell line in a guest.
 fn shell(guest: &str, line: &str) -> (i64, String) {
-    let data = verb(&["exec", guest, "--deadline", "60", "--", "bash", "-c", line]);
+    shell_within(guest, "60", line)
+}
+
+/// [`shell`] with so many seconds to end in.
+fn shell_within(guest: &str, seconds: &str, line: &str) -> (i64, String) {
+    let data = verb(&[
+        "exec",
+        guest,
+        "--deadline",
+        seconds,
+        "--",
+        "bash",
+        "-c",
+        line,
+    ]);
     let text = data["from_guest"]["stdout"]["text"]
         .as_str()
         .unwrap_or_default();
@@ -765,4 +780,190 @@ fn the_corpus_has_every_kind_of_file_the_page_names() {
     let size = "du -sm source/bulk | cut -f1";
     verb(&["corpus", "client-1", "bulk"]);
     assert!(shell("client-1", size).1.parse::<u32>().expect("a size") >= 20);
+}
+
+/// Photos and files beside them, each with content of its own but for the copies, some of them large.
+const MAKE_SOURCE: &str = r#"
+import os, random, shutil
+draw = random.Random(5)
+photos = sorted(n for n in os.listdir("source/ordinary") if n.endswith(".jpg"))
+photo = open("source/ordinary/" + photos[0], "rb").read()
+for index in range(60):
+    folder = f"source/Trip {index // 15}"
+    os.makedirs(folder, exist_ok=True)
+    size = 8_000_000 if index % 20 == 7 else 20_000
+    # What follows the end of a JPEG is not read, so each is a whole photo.
+    with open(f"{folder}/IMG_{index:03}.jpg", "wb") as file:
+        file.write(photo + draw.randbytes(size))
+    if index % 5 == 0:
+        with open(f"{folder}/IMG_{index:03}.jpg.dop", "wb") as file:
+            file.write(b"Edit = %d\n" % index)
+    if index % 5 == 1:
+        with open(f"{folder}/IMG_{index:03}.ARW", "wb") as file:
+            file.write(draw.randbytes(30_000))
+    if index % 15 == 2:
+        os.makedirs("source/Backup", exist_ok=True)
+        shutil.copy2(f"{folder}/IMG_{index:03}.jpg", "source/Backup")
+"#;
+
+/// Every file below `places` in the home directory: its path and the hash of its content.
+fn contents(places: &str) -> Vec<(String, String)> {
+    let line = format!("find {places} -type f -print0 | sort -z | xargs -0 -r sha256sum");
+    let data = verb(&["exec", "client-1", "--", "bash", "-c", &line]);
+    assert_eq!(data["exit_code"], 0, "{data}");
+    let stdout = &data["from_guest"]["stdout"];
+    // A long answer is in a file, which the document names below the state directory.
+    let text = stdout["file"].as_str().map_or_else(
+        || stdout["text"].as_str().unwrap_or_default().to_owned(),
+        |file| {
+            let file = file.trim_start_matches("$CAPSULE_SANDBOX_DIR/");
+            std::fs::read_to_string(state(file)).expect("the output is there")
+        },
+    );
+    text.lines()
+        .filter_map(|line| line.split_once("  "))
+        .map(|(hash, path)| (path.to_owned(), hash.to_owned()))
+        .collect()
+}
+
+/// How far an import had come.
+struct Progress {
+    /// The files that are in the library.
+    arrived: usize,
+    /// Those of them without the chain that makes them part of it.
+    unchained: usize,
+}
+
+/// That each of `known` is whole at the source or in the library, by its content.
+fn nothing_is_lost(known: &[(String, String)], when: &str) -> Progress {
+    let found = contents("source library");
+    let held: HashSet<&str> = found.iter().map(|(_, hash)| hash.as_str()).collect();
+    let lost: Vec<&str> = known
+        .iter()
+        .filter(|(_, hash)| !held.contains(hash.as_str()))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert!(lost.is_empty(), "{when}: lost {lost:?}");
+    let wanted: HashSet<&str> = known.iter().map(|(_, hash)| hash.as_str()).collect();
+    let paths: HashSet<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
+    let arrived: Vec<&String> = found
+        .iter()
+        .filter(|(path, hash)| path.starts_with("library/media/") && wanted.contains(hash.as_str()))
+        .map(|(path, _)| path)
+        .collect();
+    let unchained = arrived
+        .iter()
+        .filter(|path| {
+            let asset = path
+                .rsplit_once('.')
+                .map_or(path.as_str(), |(asset, _)| asset);
+            !paths.contains(format!("{asset}.provenance.cbor").as_str())
+        })
+        .count();
+    Progress {
+        arrived: arrived.len(),
+        unchained,
+    }
+}
+
+const OPEN: &str = "--library library --passphrase-stdin --json";
+
+fn capsule(words: &str) -> String {
+    format!("echo 'a cut holds no real photo' | capsule {words} {OPEN}")
+}
+
+/// Import to the end, and require a library that is whole and has every content once.
+fn finish(known: &[(String, String)], options: &str, when: &str) {
+    // Copies stay at the source, which is not a failure of the import.
+    let (_, said) = shell_within(
+        "client-1",
+        "600",
+        &capsule(&format!("import source {options}")),
+    );
+    let (code, checked) = shell_within("client-1", "600", &capsule("library check --content"));
+    assert_eq!(code, 0, "{when}: {checked} after {said}");
+    assert_eq!(
+        nothing_is_lost(known, when).unchained,
+        0,
+        "{when}: no chain"
+    );
+    let wanted: HashSet<&String> = known.iter().map(|(_, hash)| hash).collect();
+    let media = contents("library/media");
+    for hash in wanted {
+        let times = media.iter().filter(|(_, found)| found == hash).count();
+        assert_eq!(times, 1, "{when}: {hash} is {times} times in the library");
+    }
+}
+
+/// Cut the power of an import `cuts` times or more, each time at another write of its disk. What the
+/// import had done stays, and no original is lost.
+fn cut_an_import(options: &str, cuts: usize) {
+    let _run = Run::of("router,client-1");
+    verb(&["install", "client-1", "--revision", "HEAD"]);
+    verb(&["corpus", "client-1", "ordinary"]);
+    let made = verb(&["exec", "client-1", "--", "python3", "-c", MAKE_SOURCE]);
+    assert_eq!(made["exit_code"], 0, "{made}");
+    let known = contents("source");
+    assert!(known.len() > 80, "{}", known.len());
+    let begun = "capsule library init library --name Cuts && sync";
+    assert_eq!(shell("client-1", begun).0, 0);
+    verb(&["snapshot", "before-import"]);
+
+    let import = capsule(&format!("import source {options}"));
+    let relocates = options.contains("--relocate");
+    // The first import tells how many writes one takes: the cuts are spread over them.
+    let (mut writes, mut all) = (None, 0);
+    let (mut midway, mut between, mut cut) = (0, 0, 0);
+    while cut < cuts || (relocates && between == 0 && cut < 3 * cuts) {
+        verb(&["restore", "before-import"]);
+        shell_within("client-1", "600", &import);
+        // By the golden ratio, so that any number of cuts lies evenly over the run.
+        let part = (cut as f64 * 0.618_034).fract();
+        let until = writes.map(|writes: u64| ((writes as f64 * part) as u64).to_string());
+        let mut words = vec!["power", "cut", "client-1"];
+        words.extend(until.iter().flat_map(|until| ["--until", until]));
+        let replayed = verb(&words);
+        let replayed_writes = replayed["writes"].as_u64().expect("a number of writes");
+        verb(&["power", "on", "client-1"]);
+
+        let when = format!("{options} cut {cut} of write {until:?}: {replayed}");
+        let progress = nothing_is_lost(&known, &when);
+        if writes.is_none() {
+            (writes, all) = (Some(replayed_writes), progress.arrived);
+        } else if (1..all).contains(&progress.arrived) {
+            midway += 1;
+        }
+        between += progress.unchained;
+        println!("{when}: {} of {all} arrived", progress.arrived);
+        if progress.unchained > 0 {
+            // Once more, while the next open puts the file back.
+            shell_within("client-1", "600", &capsule("library check"));
+            let until = (30 + cut * 7 % 120).to_string();
+            verb(&["power", "cut", "client-1", "--until", &until]);
+            verb(&["power", "on", "client-1"]);
+            nothing_is_lost(&known, &format!("{when}, and cut again"));
+        }
+        finish(&known, options, &when);
+        cut += 1;
+    }
+    assert!(
+        midway * 2 > cut,
+        "only {midway} of {cut} cuts fell inside the import"
+    );
+    assert!(
+        between > 0 || !relocates,
+        "no cut fell between the move of an original and its chain"
+    );
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_power_cut_during_a_relocating_import_loses_no_original() {
+    cut_an_import("--relocate", 20);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_power_cut_during_a_copying_import_loses_no_original() {
+    cut_an_import("", 6);
 }

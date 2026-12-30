@@ -904,7 +904,7 @@ impl Workspace {
         }
         // Whoever moved the files since may have left the original, or a second set, elsewhere.
         let is_home = match self.restore_one_asset(provenance, asset_id) {
-            Ok(asset) => self.home_of(dir, &asset) == dir,
+            Ok(asset) => self.home_of(dir, &asset) == dir && !self.is_apart(dir, &asset),
             // The sidecar goes after the original, so what is left here is not much.
             Err(_) => is_month_folder(&self.root, dir),
         };

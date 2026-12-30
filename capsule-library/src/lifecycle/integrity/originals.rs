@@ -117,7 +117,7 @@ pub(super) fn signed_size(asset: &AssetState) -> Option<u64> {
 
 /// Whether `path` is in one of the folders the library makes in a month's folder for more files of its
 /// assets.
-pub(super) fn is_in_side_folder(path: &Path) -> bool {
+pub(in crate::lifecycle) fn is_in_side_folder(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|dir| dir == "derivatives" || dir == CREATE_METADATA_DIR)
