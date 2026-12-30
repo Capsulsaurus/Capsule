@@ -3399,6 +3399,26 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "Importer comme fichiers ordinaires",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Exclure l’export",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Ces dossiers contiennent un export Google Takeout :\n{folders}\n\nImportées comme fichiers ordinaires, ses photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches de l’export. Cette app ne peut pas lire ces fiches.\n\nExcluez l’export ici, fermez cette fenêtre et importez-le d’abord dans un terminal :\n{command}\n\nL’export est copié : le disque de la bibliothèque doit avoir de la place pour toutes ses photos et vidéos, et environ un dixième de plus.\n\nImportez ensuite le reste ici. Si vous importez d’abord le reste, les photos présentes des deux côtés ne reçoivent pas ce que disent les fiches.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Ces fiches d’un export Google Takeout se trouvent parmi d’autres fichiers :\n{files}\n\nImportées comme fichiers ordinaires, leurs photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches. Déplacez chaque fiche, avec sa photo, dans un nouveau dossier à part, puis importez de nouveau. Créez-en un pour chaque dossier d’origine, afin qu’aucun fichier n’en remplace un autre du même nom. Sur le même disque, rien n’est copié.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
+  },
   "app.import_folders.failed.folder": {
     "message": "Un dossier ne peut pas devenir un album. Renommez-le ou excluez-le. {detail}",
     "origin": "machine",

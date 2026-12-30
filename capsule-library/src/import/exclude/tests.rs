@@ -320,3 +320,17 @@ fn a_pattern_that_comes_down_to_the_root_is_refused_as_the_root_is() {
         assert_eq!(error.pattern, pattern);
     }
 }
+
+/// An absolute path is that of one folder, and another beside it can differ in the case alone.
+#[test]
+fn an_absolute_pattern_matches_the_case_exactly() {
+    for (path, is_out) in [
+        ("/drive/Takeout/a.jpg", true),
+        ("/drive/takeout/a.jpg", false),
+    ] {
+        let exclusions = Exclusions::new(&["/drive/Takeout/"]).unwrap();
+        let excluder = exclusions.within(&["/drive".into()]);
+        assert_eq!(excluder.excludes(Path::new(path)), is_out, "{path}");
+    }
+    assert!(left_out("Takeout/", "/photos/takeout/a.jpg"));
+}

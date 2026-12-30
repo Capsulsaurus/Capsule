@@ -21,7 +21,8 @@
 //! the exporting service carried instead of discarding it once the plan is built.
 //!
 //! Capsule's own export needs no adapter and no `--provider`: the plain scan recognises its files
-//! ([`capsule_export`]) and folds them into the same [`ExtractedMetadata`].
+//! ([`capsule_export`]) and folds them into the same [`ExtractedMetadata`]. An export that does need
+//! one is found by that scan too ([`signs`]), which then ends before anything is imported.
 //!
 //! The committed adapters are [`takeout::TakeoutAdapter`] (Google Takeout) and the
 //! [camera adapter](crate::import::camera::CameraAdapter) (PTP/IP); the iCloud and Immich
@@ -30,6 +31,7 @@
 //! [Scan & Extract]: https://docs/design/import/pipeline/#scan--extract
 
 pub(crate) mod capsule_export;
+pub(crate) mod signs;
 pub(crate) mod takeout;
 
 use std::collections::BTreeMap;

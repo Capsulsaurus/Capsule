@@ -22,7 +22,8 @@ pub struct BadPattern {
 /// pattern is an absolute path, with the whole path. A repeated `/` and a `.` part are dropped. A
 /// `..` part is resolved in an absolute pattern and refused in any other. `*` stops at a `/` and `**` does not. A folder
 /// that matches is left out with all it holds, and a `/` at the end matches folders only. The case
-/// of ASCII letters makes no difference, because cameras write `.MOV` where a user types `.mov`.
+/// of ASCII letters makes no difference, because cameras write `.MOV` where a user types `.mov`. In an
+/// absolute pattern it does: that is the path of one folder, and another can differ in the case alone.
 #[derive(Debug, Clone, Default)]
 pub struct Exclusions {
     /// Matched with the path below the source, the source's own name in front.
@@ -53,7 +54,8 @@ impl Exclusions {
             // `./*.mov` is the path of a file right in the source, not a name.
             let is_path = pattern.contains('/');
             // Not `is_absolute`: on Windows `/x` has no drive, and it is not below the source either.
-            let (set, pattern) = if Path::new(pattern).has_root() {
+            let is_whole = Path::new(pattern).has_root();
+            let (set, pattern) = if is_whole {
                 let resolved = normalised(Path::new(pattern));
                 if resolved.parent().is_none() {
                     return Err(bad("it names nothing".to_owned()));
@@ -86,7 +88,7 @@ impl Exclusions {
             for glob in itself.into_iter().chain([format!("{pattern}/**")]) {
                 let glob = GlobBuilder::new(&glob)
                     .literal_separator(true)
-                    .case_insensitive(true)
+                    .case_insensitive(!is_whole)
                     .build()
                     .map_err(|e| bad(e.kind().to_string()))?;
                 set.add(glob);
@@ -122,6 +124,28 @@ impl Exclusions {
             },
         }
     }
+}
+
+/// The pattern of the folder at this path, which is absolute or below the source, and all it holds.
+/// `None` for one whose name is not text, which no pattern can write.
+#[must_use]
+pub fn pattern_of_folder(folder: &str) -> Option<String> {
+    let is_text = !folder.contains(char::REPLACEMENT_CHARACTER);
+    is_text.then(|| format!("{}/", literally(folder)))
+}
+
+/// A pattern that matches `text` and nothing else.
+#[must_use]
+pub fn literally(text: &str) -> String {
+    let mut pattern = String::new();
+    for sign in text.chars() {
+        if matches!(sign, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            pattern.extend(['[', sign, ']']);
+        } else {
+            pattern.push(sign);
+        }
+    }
+    pattern
 }
 
 /// [`Exclusions`] and the sources they apply to.

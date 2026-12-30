@@ -458,7 +458,8 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &ImportScreen, title: &'sta
         Some(Loadable::Ready(report)) => lines.extend(report_lines(report)),
         Some(Loadable::Failed(reason)) => {
             lines.push(Line::from("The import did not run.".fg(Color::Red)));
-            lines.push(Line::from(reason.clone()));
+            // One that names folders and commands has a line for each.
+            lines.extend(reason.lines().map(|line| Line::from(line.to_owned())));
         }
     }
     if screen.run.is_some() {

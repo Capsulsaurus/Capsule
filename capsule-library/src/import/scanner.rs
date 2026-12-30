@@ -11,7 +11,9 @@ use capsule_core::metadata::AssetType;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::exclude::{Excluder, Exclusions};
 use crate::import::importers::capsule_export;
+use crate::import::importers::signs::{self, ForeignExports};
 use crate::import::roots::SourceGone;
+use crate::import::steady::waits_on;
 use crate::import::walk::{Met, walk as walk_source};
 
 mod live_photo;
@@ -61,14 +63,37 @@ pub fn scan_excluding(
 
 /// [`scan_excluding`], and the metadata that the sidecars of Capsule's own export hold for the files
 /// beside them (`importers::capsule_export`). Those sidecars and the export's own files are no candidates.
+///
+/// # Errors
+///
+/// [`ExportFound`](signs::ExportFound), when the sources hold the export of another service and
+/// `foreign` does not say that it is ordinary files. [`SourceGone`].
 pub fn scan_with_records(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
+    foreign: ForeignExports,
 ) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
     let mut walked = walk(source_paths, exclusions)?;
-    let export = capsule_export::take(&mut walked.files, &mut walked.notes, &walked.roots)?;
+    let unread = match foreign {
+        ForeignExports::Refuse => {
+            signs::refuse(&walked.files, &walked.notes, source_paths, &walked.roots)??
+        }
+        ForeignExports::AsFiles => {
+            tracing::info!("import scan: exports of other services are read as ordinary files");
+            signs::Unread::default()
+        }
+    };
+    let (files, notes) = (&mut walked.files, &mut walked.notes);
+    let export = capsule_export::take(files, notes, &walked.roots, &unread.json)?;
     let mut scanned = walked.group()?;
     export.restack(&mut scanned.candidates);
+    for (photo, json) in unread.beside {
+        // The scan can know the file after all, or its photo as the file of an export of Capsule's.
+        if let Some(reason) = export.unread.get(&json) {
+            let reason = waits_on(&json, reason);
+            scanned.unread.entry(photo).or_insert(reason);
+        }
+    }
     scanned.unread.extend(export.unread);
     Ok((scanned, SourceMetadataIndex::from_records(export.records)))
 }

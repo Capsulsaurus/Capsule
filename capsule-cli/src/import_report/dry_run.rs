@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    DefaultAlbumContext, Exclusions, FileForecast, ForesightError, ImportConfig,
+    DefaultAlbumContext, Exclusions, FileForecast, ForeignExports, ForesightError, ImportConfig,
     ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee,
     foresee_relocation, plan_by_reading, plan_relocation,
 };
@@ -311,6 +311,7 @@ fn largest_first(tallies: BTreeMap<String, Tally>) -> Vec<Tally> {
 pub(crate) struct Request {
     pub(crate) paths: Vec<PathBuf>,
     pub(crate) provider: Option<ImportProviderArg>,
+    pub(crate) foreign: ForeignExports,
     pub(crate) exclusions: Exclusions,
     pub(crate) library: PathBuf,
     pub(crate) album: Option<Uuid>,
@@ -439,7 +440,9 @@ pub(crate) fn run(request: Request) -> Result<()> {
     }
     let (scan, source) = crate::read_import_source(
         request.provider,
+        request.foreign,
         &request.paths,
+        &request.library,
         &request.exclusions,
         !request.json,
     )?;

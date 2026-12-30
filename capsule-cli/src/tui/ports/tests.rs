@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use capsule_core::crypto::primitives::Argon2Params;
+use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::PersistedSession;
 
 use super::*;
@@ -631,6 +633,34 @@ async fn local_import_reports_a_library_that_does_not_open() {
         reason.starts_with("Failed to open signed workspace"),
         "{reason}"
     );
+}
+
+/// Pipeline S12, for the text interface. It names what `capsule import` names.
+#[tokio::test]
+async fn local_import_refuses_an_export_that_is_picked_as_files() {
+    let scratch = Scratch::new();
+    let request = import_request(scratch.0.join("library"));
+    capsule_library::library::init_library(&request.library, "Photos").expect("a fresh library");
+    // A cheap one, so that the library opens in milliseconds.
+    let cost = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    drop(Workspace::open(&request.library, b"pw", cost).expect("the account"));
+    let export = scratch.0.join("drive/Takeout");
+    std::fs::create_dir_all(&export).expect("a folder");
+    std::fs::write(export.join("a.jpg"), "photo").expect("a photo");
+    let record = r#"{"photoTakenTime":{"timestamp":"1"}}"#;
+    std::fs::write(export.join("a.jpg.json"), record).expect("a record");
+    let request = ImportRequest {
+        sources: vec![scratch.0.join("drive")],
+        ..request
+    };
+    let ports = LocalPorts::new(Some(scratch.session_path()));
+    let reason = ports.import(request).await.expect_err("an export");
+    let command = format!("capsule import '{}' --provider", export.display());
+    assert!(reason.contains(&command), "{reason}");
 }
 
 /// The text interface asks for a passphrase once, so a typing error there must not become the

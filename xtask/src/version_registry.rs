@@ -437,16 +437,6 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
-        scheme: "Copy of the records",
-        declared: "{COPY_VERSION}, in `index/`",
-        constants: &[(
-            "COPY_VERSION",
-            "capsule-library/src/lifecycle/record_copy.rs",
-        )],
-        bump: "Layout change",
-        class: "F",
-    },
-    Row {
         scheme: "Album store",
         declared: "{ALBUM_STORE_VERSION}",
         constants: &[(
@@ -518,6 +508,16 @@ const STORAGE: &[Row] = &[
         ],
         bump: "Line format change",
         class: "R",
+    },
+    Row {
+        scheme: "Copy of the records",
+        declared: "{COPY_VERSION}; a copy of another version is made anew from the files",
+        constants: &[(
+            "COPY_VERSION",
+            "capsule-library/src/lifecycle/record_copy.rs",
+        )],
+        bump: "Encoding change",
+        class: "F",
     },
     Row {
         scheme: "Quarantine note",
