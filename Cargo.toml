@@ -208,11 +208,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # latest master, and return to a crates.io version as soon as rawshift publishes a stable
 # release carrying the gamut codecs; `deny.toml` `[sources]` admits this git repository and
 # gamut's (the `[patch.crates-io]` table below) and no other. Not the `rawshift/` submodule, which is never a path dependency.
-rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd", default-features = false }
+rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35", default-features = false }
 # Of the same repository, at the same commit: the reader of EXIF data that `rawshift-image` uses and
 # does not export, and the containers of videos.
-rawshift-image-metadata = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd" }
-rawshift-video = { git = "https://github.com/visualcommons/rawshift", rev = "5feffcad54a60487d19b7f48951357b060e3bbbd", default-features = false }
+rawshift-image-metadata = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35" }
+rawshift-video = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35", default-features = false }
 # Geolocation primitives behind `capsule_core::exif::gps` and `capsule_core::domain::gps_datum`:
 # EXIF GPS tag values to a validated fix (`exif` feature), and the China datum transforms
 # (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). `map` is the Web Mercator tile
