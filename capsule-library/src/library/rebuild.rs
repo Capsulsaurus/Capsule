@@ -144,7 +144,7 @@ pub fn rebuild_index(library: &Library) -> Result<(), LibraryError> {
         trashed += usize::from(row.is_deleted);
     }
 
-    let signed_stacks = rebuild_signed_stacks(library, &signed);
+    let signed_stacks = rebuild_signed_stacks(library, &signed, true)?;
 
     tracing::info!(
         signed = signed.len(),
@@ -184,7 +184,7 @@ pub(crate) fn reindex_sidecars(
             "reconcile: unindexed bundle indexed from its sidecar"
         );
     }
-    let stacks = rebuild_signed_stacks(library, &signed);
+    let stacks = rebuild_signed_stacks(library, &signed, false)?;
     tracing::debug!(
         indexed = signed.len(),
         skipped = sidecars.len() - signed.len(),
@@ -404,7 +404,24 @@ fn signed_asset_row(s: &SidecarV1, facts: &ChainFacts, prior: Option<&AssetRow>)
 
 /// Reconstruct `asset_stacks` / `stack_members` from the signed `stack_membership` registers.
 /// Returns the number of stacks written.
-fn rebuild_signed_stacks(library: &Library, signed: &[SignedOnDisk]) -> usize {
+///
+/// `signed` are all assets when `is_whole`, and the rows that a stack had are removed first: they may
+/// name an asset that no longer is in it. Otherwise the rows of the other members stay.
+fn rebuild_signed_stacks(
+    library: &Library,
+    signed: &[SignedOnDisk],
+    is_whole: bool,
+) -> Result<usize, rusqlite::Error> {
+    library
+        .db
+        .with_transaction(|| write_signed_stacks(library, signed, is_whole))
+}
+
+fn write_signed_stacks(
+    library: &Library,
+    signed: &[SignedOnDisk],
+    is_whole: bool,
+) -> Result<usize, rusqlite::Error> {
     // stack id → its members, as (asset uuid, membership).
     let mut groups: HashMap<Uuid, Vec<(Uuid, StackMembership)>> = HashMap::new();
     for found in signed {
@@ -445,33 +462,25 @@ fn rebuild_signed_stacks(library: &Library, signed: &[SignedOnDisk]) -> usize {
             created_at: now,
             modified_at: now,
         };
-        if let Err(e) = library.db.insert_stack(&stack_row) {
-            // Idempotent on rebuild: the row is already there from an earlier pass.
+        if is_whole {
+            library.db.delete_stack(&stack_row.id)?;
+            library.db.insert_stack(&stack_row)?;
+        } else if let Err(e) = library.db.insert_stack(&stack_row) {
+            // The members that are indexed already brought it.
             tracing::debug!(stack_id = %stack_id, error = %e, "rebuild_index: stack row already present");
         }
 
         for (i, (uuid, membership)) in members.iter().enumerate() {
             let member_row = StackMemberRow {
-                // The member's declared index, as the importer numbers it, so a reconcile
-                // pass over part of a stack does not collide with the rows already there.
-                id: format!(
-                    "{stack_id}#{}",
-                    membership.member_index.map_or(i, |n| n as usize)
-                ),
+                // By the asset and not by its number, which the row of another may have.
+                id: format!("{stack_id}#{uuid}"),
                 stack_id: stack_id.to_string(),
                 asset_id: uuid.to_string(),
                 sequence_order: membership.member_index.map_or(i as i64, i64::from),
                 member_role: stack_role_str(membership.role).to_string(),
                 created_at: now,
             };
-            if let Err(e) = library.db.insert_stack_member(&member_row) {
-                tracing::debug!(
-                    stack_id = %stack_id,
-                    asset_id = %uuid,
-                    error = %e,
-                    "rebuild_index: stack member row already present"
-                );
-            }
+            library.db.insert_stack_member(&member_row)?;
         }
         tracing::debug!(
             stack_id = %stack_id,
@@ -480,7 +489,7 @@ fn rebuild_signed_stacks(library: &Library, signed: &[SignedOnDisk]) -> usize {
             "rebuild_index: stack reconstructed from signed stack_membership registers"
         );
     }
-    groups.len()
+    Ok(groups.len())
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
