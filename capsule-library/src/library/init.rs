@@ -9,7 +9,7 @@ use crate::library::error::LibraryError;
 use crate::library::filesystem::Filesystem;
 use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
-use crate::library::remains::{CATALOG_FILES, Remains};
+use crate::library::remains::{CATALOG_FILES, Remains, is_blank};
 use crate::sidecar_io::{write_library_config, write_library_version};
 use crate::utils::paths::sync_dir;
 
@@ -48,18 +48,8 @@ fn init_with(
         });
     }
     let root_existed = root.exists();
-    match Remains::at(root)? {
-        Remains::Nothing => {}
-        Remains::Unfinished => {
-            tracing::info!(root = %root.display(), "library init: finishing what an earlier one left");
-        }
-        Remains::Library => return Err(LibraryError::AlreadyExists(root.to_path_buf())),
-        Remains::Foreign(found) => {
-            return Err(LibraryError::DirectoryNotEmpty {
-                root: root.to_path_buf(),
-                found,
-            });
-        }
+    if ensure_free(root)? == Remains::Unfinished {
+        tracing::info!(root = %root.display(), "library init: finishing what an earlier one left");
     }
     let made: Vec<&Path> = root.ancestors().take_while(|dir| !dir.is_dir()).collect();
 
@@ -67,20 +57,34 @@ fn init_with(
     // Before anything is written into the skeleton: two processes can create one library at once,
     // and only the holder may go on.
     let lock = LibraryLock::try_acquire(root)?;
-    // The other one finished while this one waited for nothing: its library is not this call's.
-    if matches!(Remains::at(root)?, Remains::Library) {
-        return Err(LibraryError::AlreadyExists(root.to_path_buf()));
-    }
+    // The other one may have finished, or somebody put a file there: neither is this call's.
+    ensure_free(root)?;
     match fill(root, name, &made) {
         Ok((db, config)) => Ok(Library::new(root.to_path_buf(), db, config, lock)),
         Err(error) => {
             // Still under the lock, so nobody else has begun in it.
-            if !root_existed && let Err(left) = fs::remove_dir_all(root) {
+            if !root_existed
+                && ensure_free(root).is_ok()
+                && let Err(left) = fs::remove_dir_all(root)
+            {
                 tracing::warn!(root = %root.display(), error = %left, "library init: the unfinished library was not removed");
             }
             drop(lock);
             Err(error)
         }
+    }
+}
+
+/// What is at `root`, or a refusal where that is a library, or anything that `init_library` cannot tell
+/// for its own unfinished work.
+fn ensure_free(root: &Path) -> Result<Remains, LibraryError> {
+    match Remains::at(root)? {
+        Remains::Library => Err(LibraryError::AlreadyExists(root.to_path_buf())),
+        Remains::Foreign(found) => Err(LibraryError::DirectoryNotEmpty {
+            root: root.to_path_buf(),
+            found,
+        }),
+        free => Ok(free),
     }
 }
 
@@ -116,18 +120,21 @@ fn fill(
     Ok((db, config))
 }
 
-/// The catalog at `path`. One that an unfinished library left and that does not open is made again:
-/// it lists nothing.
+/// The catalog at `path`. A blank one, which a power cut can leave, is made anew with its log; any
+/// other that does not open stays as it is.
 fn new_catalog(path: &Path) -> Result<DatabaseDriver, LibraryError> {
-    DatabaseDriver::open(path)
-        .or_else(|error| {
-            tracing::warn!(%error, "library init: the catalog does not open; making a new one");
-            for file in CATALOG_FILES {
-                let _ = fs::remove_file(path.with_file_name(file));
+    if path.exists() && is_blank(path)? {
+        tracing::info!(path = %path.display(), "library init: the catalog is blank; making a new one");
+        for file in CATALOG_FILES {
+            match fs::remove_file(path.with_file_name(file)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(LibraryError::Io(error));
+                }
+                _ => {}
             }
-            DatabaseDriver::open(path)
-        })
-        .map_err(LibraryError::Db)
+        }
+    }
+    DatabaseDriver::open(path).map_err(LibraryError::Db)
 }
 
 fn now_secs() -> i64 {

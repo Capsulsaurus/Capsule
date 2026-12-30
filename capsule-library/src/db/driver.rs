@@ -210,8 +210,7 @@ impl DatabaseDriver {
         migrate::migrate(&self.conn)
     }
 
-    /// The underlying connection, for schema-level assertions inside `crate::db`'s tests.
-    #[cfg(test)]
+    /// The underlying connection, for a look at the schema itself.
     pub(crate) fn connection(&self) -> &Connection {
         &self.conn
     }

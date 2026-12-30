@@ -12,6 +12,7 @@ use eyre::{Result, eyre};
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::integrity::quoted;
 use crate::output::{Done, complete, print_json};
 
 complete!(Created<'_>, Info);
@@ -49,13 +50,13 @@ pub(crate) fn describe_error(error: &LibraryError) -> String {
     match error {
         LibraryError::Unfinished(root) => format!(
             "{error}: `capsule library init {} --name NAME`.",
-            root.display()
+            quoted(root)
         ),
         LibraryError::ConfigUnreadable { path, .. } => {
             let library = path.ancestors().nth(2).unwrap_or(path);
             format!(
                 "{error}: `capsule library repair-config {} --name NAME`.",
-                library.display()
+                quoted(library)
             )
         }
         other => other.to_string(),

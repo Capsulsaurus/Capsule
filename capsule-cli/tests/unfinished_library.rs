@@ -37,7 +37,7 @@ fn refuses(home: &Path, args: &[&str]) -> String {
 fn a_library_whose_making_was_cut_off_is_finished_by_init() {
     let scratch = TempDir::new().unwrap();
     let home = scratch.path();
-    let library = home.join("library");
+    let library = home.join("my library");
     let at = library.to_str().unwrap();
     succeeds(home, &["library", "init", at, "--name", "Photos"]);
     for lost in ["version.cbor", "config.cbor"] {
@@ -46,7 +46,8 @@ fn a_library_whose_making_was_cut_off_is_finished_by_init() {
 
     let said = refuses(home, &["library", "info", at]);
     assert!(said.contains("cut off"), "{said}");
-    assert!(said.contains("capsule library init"), "{said}");
+    let command = format!("capsule library init '{at}' --name");
+    assert!(said.contains(&command), "{said}");
 
     succeeds(home, &["library", "init", at, "--name", "Photos"]);
     let info = succeeds(home, &["library", "info", at]);
