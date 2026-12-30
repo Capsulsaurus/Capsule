@@ -121,9 +121,7 @@ impl Workspace {
             deletion.until = until.to_string();
         }
         let before = asset.clone();
-        if let Some(asset) = self.assets.get_mut(asset_id) {
-            asset.chain = chain;
-        }
+        self.assets.change(asset_id, |asset| asset.chain = chain);
         match self.sign_on_head(asset_id, edited, trashing) {
             Ok(signed) => {
                 tracing::info!(
@@ -244,23 +242,19 @@ impl Workspace {
             had_own,
             trashing,
         } = accepted;
-        let asset = self
-            .assets
-            .get_mut(&asset_id)
-            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        let merged = had_own.then(|| sidecar.with_unaccepted(&asset.sidecar, fork));
-        let edited = merged.filter(|merged| *merged != sidecar);
-        asset.chain = chain;
-        asset.metadata_blob = SealedMetadata::new(metadata_blob.to_vec());
-        asset.sidecar = sidecar;
-        if let Some(membership) = edited
-            .as_ref()
-            .unwrap_or(&asset.sidecar)
-            .stack_membership
-            .get()
-        {
-            asset.stack = membership.as_ref().map(StackPlacement::from_membership);
-        }
+        let edited = self.assets.change(&asset_id, |asset| {
+            let merged = had_own.then(|| sidecar.with_unaccepted(&asset.sidecar, fork));
+            let edited = merged.filter(|merged| *merged != sidecar);
+            asset.chain = chain;
+            asset.metadata_blob = SealedMetadata::new(metadata_blob.to_vec());
+            asset.sidecar = sidecar;
+            let sidecar = edited.as_ref().unwrap_or(&asset.sidecar);
+            if let Some(membership) = sidecar.stack_membership.get() {
+                asset.stack = membership.as_ref().map(StackPlacement::from_membership);
+            }
+            edited
+        });
+        let edited = edited.ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
 
         let signed = self.sign_on_head(&asset_id, edited, trashing)?;
         tracing::info!(

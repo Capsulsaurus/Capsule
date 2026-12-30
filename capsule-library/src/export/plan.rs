@@ -401,10 +401,12 @@ impl Workspace {
         for asset in wanted {
             let stack = stack_of(&asset.sidecar);
             let clip = is_video(asset);
+            // The one that is shown, which is another than the register's where that is in the trash.
+            let shown = self.stack_place(&asset.asset_id).map(|place| place.role);
             let left_out = match stack {
                 Some((_, StackType::LivePhoto, _)) if options.still_only && clip => true,
-                Some((_, _, role)) => {
-                    options.stacks == Stacks::PrimaryOnly && role != StackRole::Primary
+                Some(_) => {
+                    options.stacks == Stacks::PrimaryOnly && shown != Some(StackRole::Primary)
                 }
                 None => false,
             };

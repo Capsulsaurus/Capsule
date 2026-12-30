@@ -502,6 +502,33 @@ fn a_sweep_takes_what_is_still_a_reject() {
     assert_eq!(trashed, [true, false, false]);
 }
 
+/// The cover of an open stack is rejected alone and swept. The next photo of the stack is its cover
+/// then, in the timeline and in the pass, now and after the library is opened again.
+#[test]
+fn a_swept_cover_leaves_the_next_photo_as_the_cover() {
+    let scratch = Scratch::new();
+    let (mut ws, ids) = scratch.with_photos(3);
+    burst(&mut ws, &ids);
+    let mut pass = pass_over(&ws);
+    pass.expand_stack();
+    let desk = Desk::new(ws);
+    let given = verdict(&mut pass, Reject);
+    let serial = given.serial;
+    desk.session.flag(given, false).unwrap();
+    desk.settle(&mut pass, serial);
+    assert_eq!(pass.sweep_candidates(), ids[..1]);
+    assert_eq!(swept(&desk, &ids, false).0, ids[..1]);
+    let covers = |ws: &Workspace| {
+        let catalogue = Catalogue::read(ws);
+        (catalogue.timeline().to_vec(), pass_over(ws).steps().len())
+    };
+    let expected = (vec![ids[1]], 1);
+    let read = desk.ask(move |ws| covers(ws));
+    assert_eq!(read, expected);
+    drop(desk.session);
+    assert_eq!(covers(&scratch.open()), expected);
+}
+
 /// Ask for a sweep of `ids`, and hear how it went.
 fn swept(
     desk: &Desk,

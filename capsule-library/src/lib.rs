@@ -25,6 +25,7 @@ pub mod lifecycle;
 pub mod places;
 pub mod sidecar_io;
 pub mod signers;
+mod stacks;
 pub mod utils;
 
 #[cfg(test)]

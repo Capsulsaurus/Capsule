@@ -21,7 +21,7 @@ fn noop_event(_: ImportProgressEvent) {}
 
 /// A workspace with fast Argon2 params + its default album created, so imports have a signed
 /// destination (the executor resolves an unbound context to the derived de facto album).
-fn signed_workspace(dir: &Path) -> Workspace {
+pub(crate) fn signed_workspace(dir: &Path) -> Workspace {
     let mut ws = Workspace::create_with_params(
         dir,
         b"passphrase",
@@ -843,7 +843,7 @@ fn a_failed_stack_write_keeps_its_members_indexed() {
 }
 
 /// Import everything under `src` into `ws`.
-fn import_all(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
+pub(crate) fn import_all(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
     let config = ImportConfig::default();
     let plan_result = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
     execute(
@@ -964,7 +964,7 @@ fn a_new_file_never_stacks_behind_a_trashed_one() {
 }
 
 /// Write `files` under `dir`, making their folders.
-fn write_files(dir: &Path, files: &[(&str, &[u8])]) {
+pub(crate) fn write_files(dir: &Path, files: &[(&str, &[u8])]) {
     for (name, bytes) in files {
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3094,6 +3094,77 @@ fn a_half_that_was_taken_out_is_not_stacked_with_the_one_that_was_missed() {
     broken.mend();
     assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
     assert!(!is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
+}
+
+/// Every file that a failed copy left has the same bytes, so the one the library holds may be of
+/// another photo. It is not stacked with the photo beside its copy.
+#[test]
+fn an_empty_file_of_another_folder_is_not_stacked_with_held_files() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("a/IMG_1.arw", b"")]);
+    import_all(&mut ws, src.path());
+    write_files(src.path(), &[("b/IMG_1.jpg", b"the jpeg")]);
+    import_all(&mut ws, src.path());
+    write_files(src.path(), &[("b/IMG_1.arw", b"")]);
+    let summary = import_all(&mut ws, src.path());
+    assert_eq!((summary.imported_count(), summary.not_joined), (0, vec![]));
+    assert_eq!(shown_and_held(&ws), (2, 2));
+
+    // Nor when a sidecar beside them is new.
+    write_files(src.path(), &[("b/IMG_1.xmp", b"<x/>")]);
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+    assert_eq!(shown_and_held(&ws), (2, 3));
+}
+
+/// Two files that could not be stacked are stacked by an import in which only their sidecar is new,
+/// and stay apart in it when a person took them apart.
+#[test]
+fn a_new_sidecar_brings_the_pair_beside_it_together() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("1.jpg", b"the jpeg")]);
+    import_all(&mut ws, src.path());
+    let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+    write_files(src.path(), &[("1.arw", b"the raw")]);
+    assert!(!import_all(&mut ws, src.path()).not_joined.is_empty());
+    broken.mend();
+    assert_eq!(shown_and_held(&ws), (2, 2));
+
+    write_files(src.path(), &[("1.xmp", b"<x/>")]);
+    let summary = import_all(&mut ws, src.path());
+    assert_eq!((summary.imported_count(), summary.not_joined), (1, vec![]));
+    assert_eq!(shown_and_held(&ws), (1, 3));
+
+    for id in ws.asset_ids() {
+        if ws.asset(&id).unwrap().sidecar.photo().is_none() {
+            ws.set_stack_membership(&id, None).unwrap();
+        }
+    }
+    write_files(src.path(), &[("1.jpg.xmp", b"<y/>")]);
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+    assert_eq!(shown_and_held(&ws), (2, 4));
+}
+
+/// A new file of a photograph makes one stack of all its files, also of those that a person took out.
+#[test]
+fn a_new_file_stacks_a_pair_that_was_taken_apart() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("1.jpg", b"the jpeg"), ("1.arw", b"the raw")]);
+    import_all(&mut ws, src.path());
+    for id in ws.asset_ids() {
+        ws.set_stack_membership(&id, None).unwrap();
+    }
+    import_all(&mut ws, src.path());
+    assert_eq!(shown_and_held(&ws), (2, 2));
+
+    write_files(src.path(), &[("1.heic", b"the heic")]);
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+    assert_eq!(shown_and_held(&ws), (1, 3));
 }
 
 /// The names of the photos that the library shows. Each stack has one member that stands for it, and

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use capsule_library::import::ImportRecords;
 use capsule_library::lifecycle::{
     Damage, DerivativesToMake, Finding, LifecycleError, LostRecords, Quarantined, Stray, Workspace,
 };
@@ -82,6 +83,10 @@ pub struct CheckReport {
     pub derivatives_to_make: DerivativesToMake,
     /// Files that nothing needs and that harm nothing.
     pub harmless_leftovers: Vec<PathBuf>,
+    /// Thumbnails and previews of photos that were deleted for good, as this run found them.
+    pub purged_pictures: Vec<Stray>,
+    /// How many of `purged_pictures` this run removed.
+    pub purged_pictures_removed: usize,
 }
 
 /// Files that came in as one photo, such as a RAW and its JPEG, and are not in one stack. Each is whole.
@@ -227,7 +232,8 @@ pub fn check(
             settled.insert((finding.path.clone(), finding.damage), outcome);
         }
     }
-    let groups = workspace.groups_apart();
+    let import_records = ImportRecords::of(workspace.root()).read();
+    let groups = workspace.groups_apart(&import_records);
     let pairs_apart = groups.iter().map(|group| {
         let outcome = repair.then(|| workspace.join_group(group));
         let files = group.members().iter().map(|file| FileApart {
@@ -241,7 +247,7 @@ pub fn check(
         }
     });
     let pairs_apart = pairs_apart.collect();
-    let mut lost_records = workspace.lost_records();
+    let mut lost_records = workspace.lost_records(&import_records);
     let mut album_documents_written = Vec::new();
     if repair {
         lost_records.albums_without_document.retain(|album_id| {
@@ -257,8 +263,15 @@ pub fn check(
             false
         });
     }
+    let purged_pictures_removed = if repair {
+        workspace.remove_purged_pictures(&found).len()
+    } else {
+        0
+    };
     let mut report = CheckReport {
         assets: found.assets,
+        purged_pictures: std::mem::take(&mut found.purged_pictures),
+        purged_pictures_removed,
         pairs_apart,
         album_documents_written,
         originals_hashed: found.originals_hashed,
@@ -447,7 +460,10 @@ pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
         report.findings.len()
     );
     if report.unrepaired().next().is_some() {
-        out.push_str(if repair {
+        out.push_str(if report.purged_pictures_removed > 0 {
+            "This check deleted no file of a photo that you have. A damaged file that it replaced is \
+             kept in quarantine.\n"
+        } else if repair {
             "This check deleted nothing. A damaged file that it replaced is kept in quarantine.\n"
         } else {
             "This check changed nothing.\n"
@@ -525,6 +541,7 @@ pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
     out.push_str(&crate::lost_records::render_leftovers(
         &report.harmless_leftovers,
     ));
+    render_purged_pictures(&mut out, report, repair, &commands);
     out.push_str(&crate::lost_records::render_to_make(
         report.derivatives_to_make,
         library,
@@ -826,8 +843,8 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
     let _ = writeln!(
         out,
-        "{} file(s) in the library's media folder belong to no photo in Capsule. They stay where they \
-         are. One may be a photo or a part of one under another name, so look before you delete any:",
+        "{} file(s) in the library's folders media and derivatives belong to no photo in Capsule. They \
+         stay where they are. One may be a photo or a part of one under another name, so look before you delete any:",
         strays.len()
     );
     for stray in strays.iter().take(STRAYS_SHOWN) {
@@ -835,6 +852,35 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
     if let Some(more) = strays.len().checked_sub(STRAYS_SHOWN).filter(|n| *n > 0) {
         let _ = writeln!(out, "  and {more} more, which --json lists");
+    }
+}
+
+/// The thumbnails and previews that a purge could not see.
+fn render_purged_pictures(
+    out: &mut String,
+    report: &CheckReport,
+    repair: bool,
+    commands: &Commands<'_>,
+) {
+    let removed = report.purged_pictures_removed;
+    if removed > 0 {
+        let _ = writeln!(
+            out,
+            "REMOVED {removed} thumbnail(s) and preview(s) of photos that you deleted for good."
+        );
+    }
+    let left = report.purged_pictures.len() - removed;
+    if left == 0 {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "{left} thumbnail(s) and preview(s) of photos that you deleted for good are still there."
+    );
+    if repair {
+        out.push_str("  They could not be removed. Check the disk and the permissions.\n");
+    } else {
+        let _ = writeln!(out, "  To remove them, run:\n    {}", commands.repair());
     }
 }
 

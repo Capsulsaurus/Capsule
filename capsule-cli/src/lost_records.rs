@@ -51,7 +51,8 @@ pub(crate) fn render(lost: &LostRecords) -> String {
         let _ = writeln!(
             out,
             "note: no import record names {} photo(s) of this device, so where they came from is not \
-             known. A file of `.library/imports/` may be missing. '--json' names them.",
+             known. A file of `.library/imports/` may be missing, or an earlier build collected them \
+             from an edit folder. '--json' names them.",
             lost.not_in_an_import_record.len()
         );
     }

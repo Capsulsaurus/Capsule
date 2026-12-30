@@ -19,10 +19,10 @@ use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
 use uuid::Uuid;
 
-use crate::import::executor::{ExecError, join_again};
+use crate::import::executor::{ExecError, join_as_recorded};
 use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::NotJoined;
-use crate::import::record::{ImportRecords, RecordedGroup, SeenSource, recorded_path};
+use crate::import::record::{ImportRecords, ReadRecords, RecordedGroup, SeenSource, recorded_path};
 use crate::lifecycle::Workspace;
 
 /// The files of a plan that are in the library already and no longer where their paths say. Nothing
@@ -284,7 +284,7 @@ impl ApartGroup {
         let decision = ImportDecision::SkipDuplicate {
             held: held.collect(),
         };
-        join_again(workspace, &candidate, &decision)
+        join_as_recorded(workspace, &candidate, &decision)
     }
 }
 
@@ -332,8 +332,8 @@ impl Workspace {
     /// Only such an import records what belongs together. After one that copies, the next import of
     /// the same source joins the files.
     #[must_use]
-    pub fn groups_apart(&self) -> Vec<ApartGroup> {
-        apart(self, &recorded_groups(self))
+    pub fn groups_apart(&self, records: &ReadRecords) -> Vec<ApartGroup> {
+        apart(self, &records.groups)
     }
 
     /// Stack the files of `group`. Nothing is moved or deleted.
