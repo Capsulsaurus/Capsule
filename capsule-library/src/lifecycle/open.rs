@@ -1380,6 +1380,11 @@ impl Workspace {
         self.rows_missing.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the index may have no row for some of the assets held here.
+    pub(crate) fn lacks_rows(&self) -> bool {
+        self.rows_missing.load(Ordering::Relaxed)
+    }
+
     /// Give the assets a row that the index refused one, or lost it with a batch, since the open. An
     /// import looks in the index for what the library has, so without this it would store them again.
     /// Does nothing while no row is missing.
@@ -1387,7 +1392,7 @@ impl Workspace {
     /// Returns the assets that have none even now, each under what a copy of it is known by
     /// ([`CopyKey`]).
     pub(crate) fn settle_index(&self) -> HashMap<CopyKey, Uuid> {
-        if !self.rows_missing.load(Ordering::Relaxed) {
+        if !self.lacks_rows() {
             return HashMap::new();
         }
         self.reconcile_index();

@@ -616,13 +616,13 @@ fn a_purge_leaves_the_record_as_it_was() {
 
 /// Refuse every row of an asset from here on, as a catalog that cannot be written to does. Undone by
 /// [`allow_rows`].
-pub(in crate::import) fn refuse_rows(ws: &Workspace) {
+pub(crate) fn refuse_rows(ws: &Workspace) {
     let trigger = "CREATE TRIGGER refuse_assets BEFORE INSERT ON assets
                    BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
     ws.db().connection().execute_batch(trigger).unwrap();
 }
 
-pub(in crate::import) fn allow_rows(ws: &Workspace) {
+pub(crate) fn allow_rows(ws: &Workspace) {
     let undo = "DROP TRIGGER refuse_assets";
     ws.db().connection().execute_batch(undo).unwrap();
 }
