@@ -802,7 +802,7 @@
     <string name="app_open_library_passphrase_repeat">再次输入密码短语</string>
     <string name="app_open_library_refused_in_use">另一个程序正在使用此资料库（%2$s 上的进程 %1$s）。请在那里关闭它，然后重试。</string>
     <string name="app_open_library_refused_in_use_here">此资料库已在另一个 Capsule 窗口中打开。请使用那个窗口，或将其关闭后重试。</string>
-    <string name="app_open_library_refused_keys_missing">存放此资料库密钥的文件（.library/account.cbor）不见了。请从资料库的备份中恢复它，然后重试。</string>
+    <string name="app_open_library_refused_keys_missing">存放此资料库密钥的文件（%s）不见了。请从资料库的备份中恢复它，然后重试。</string>
     <string name="app_open_library_refused_network">此文件夹位于网络驱动器（%s）上。请在这台电脑的磁盘上创建资料库。您仍然可以从网络驱动器导入照片。</string>
     <string name="app_open_library_refused_newer">较新版本的 Capsule 更改过此资料库。请更新 Capsule 后再打开。</string>
     <string name="app_open_library_refused_no_library">此文件夹中没有 Capsule 资料库。</string>

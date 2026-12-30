@@ -18,12 +18,8 @@ pub trait AlbumStoreFile: Sized {
 
     /// Load and unseal the store at `{root}/.library/albums.cbor`.
     ///
-    /// `Ok(None)` means the file does not exist — a **library written before album keys were
-    /// durable**, whose album keys were session-scoped and were therefore never persisted. Such
-    /// a library opens with zero albums; its assets are recoverable only through a backup artifact (see
-    /// [`Workspace::import_backup`](crate::lifecycle::Workspace::import_backup)). This is not a
-    /// regression — those assets were already undecryptable across a restart before the store
-    /// existed — but it is a real, permanent limitation of libraries created before it.
+    /// `Ok(None)` means the file does not exist. A workspace that had an album is refused before it
+    /// gets here ([`Workspace::has_account`](crate::lifecycle::Workspace::has_account)).
     fn load(root: &Path, account: &Account) -> Result<Option<Self>, AlbumStoreError>;
 
     /// Seal and durably replace the store. Temp-then-rename, so a crash mid-write leaves the

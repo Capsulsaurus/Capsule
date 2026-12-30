@@ -26,7 +26,7 @@ use super::{LifecycleError, Result, Workspace};
 use crate::utils::paths::write_durable;
 
 /// The file under `.library/`.
-const SEEN_FILE: &str = "albums.seen.cbor";
+pub(super) const SEEN_FILE: &str = "albums.seen.cbor";
 
 /// What is remembered of one album.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

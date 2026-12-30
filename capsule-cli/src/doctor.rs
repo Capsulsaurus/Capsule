@@ -102,6 +102,11 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
             "its account file, .library/account.cbor, is missing; put it back from a backup",
             None,
         )),
+        LifecycleError::AlbumKeysMissing(_) => Ok((
+            "the keys of its albums, .library/albums.cbor, are missing; put the file back from a \
+             backup",
+            None,
+        )),
         _ => Ok(("it did not open; the log says why", None)),
     }
 }

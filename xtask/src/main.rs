@@ -44,6 +44,8 @@
 //!   README hero screenshot pipeline driven by `mise run screenshot-ios` (see [`screenshot`]).
 //! - `screenshot-tui` renders the TUI screens `capsule-cli` draws to the SVGs the CLI reference
 //!   embeds, pinned to the commit captured; `mise run screenshot-cli` (see [`screenshot_tui`]).
+//! - `rehearse-import --capsule <binary>` imports generated files with the real `capsule`, kills it
+//!   on the way and compares every byte; `mise run rehearse-import` (see [`rehearse_import`]).
 
 mod architecture;
 mod bench_apps;
@@ -55,6 +57,7 @@ mod i18n;
 mod i18n_guard;
 mod metadata_schema;
 mod place_datasets;
+mod rehearse_import;
 mod rust_sources;
 mod screenshot;
 mod screenshot_tui;
@@ -74,7 +77,7 @@ use regex::{Captures, Regex};
 use semver::Version;
 use toml_edit::Item;
 
-const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | doc-tables [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
+const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | doc-tables [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui | rehearse-import --capsule <binary>>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
 #[cfg(any(test, feature = "kat"))]
@@ -142,6 +145,7 @@ fn main() -> Result<()> {
         Some("screenshot-seed") => screenshot::run_seed(&repo_root(), args),
         Some("screenshot-compose") => screenshot::run_compose(args),
         Some("screenshot-tui") => screenshot_tui::run(&repo_root(), args),
+        Some("rehearse-import") => rehearse_import::run(&repo_root(), args),
         Some(other) => bail!("unknown command `{other}`; {USAGE}"),
         None => bail!("{USAGE}"),
     }

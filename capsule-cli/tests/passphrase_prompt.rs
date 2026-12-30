@@ -1,0 +1,177 @@
+//! Secrets that are chosen at a terminal, through the real `capsule` binary: the passphrase of a
+//! library that has none yet and the password of a new account are asked for twice, and nothing goes
+//! on until both answers are alike.
+#![cfg(unix)]
+
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::os::fd::{FromRawFd as _, OwnedFd};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use capsule_e2e::{PASSWORD, Server};
+
+const CHOSEN: &str = "a passphrase typed twice alike";
+
+/// How long a command may take. One that asks for more than the test answers would wait for ever.
+const BOUND: Duration = Duration::from_secs(120);
+
+/// The two ends of a new pseudo-terminal: the test's, and the command's.
+fn terminal() -> (File, OwnedFd) {
+    let (mut ours, mut theirs) = (-1, -1);
+    // SAFETY: `openpty` writes two descriptors it opened into the two out-parameters, and the null
+    // name, termios and winsize pointers are documented as "not wanted".
+    let opened = unsafe {
+        libc::openpty(
+            &raw mut ours,
+            &raw mut theirs,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: both descriptors were just opened by `openpty` and nothing else owns them.
+    unsafe { (File::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) }
+}
+
+fn capsule(home: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_capsule"));
+    command
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "off")
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CACHE_HOME", home.join("cache"));
+    command
+}
+
+/// Kill `child` after [`BOUND`], so that a prompt nobody answers fails the test.
+fn bound(child: &Child) -> std::sync::mpsc::Sender<()> {
+    let pid = i32::try_from(child.id()).expect("a process id");
+    let (done, waits) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if waits.recv_timeout(BOUND) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            // SAFETY: `kill` takes no pointers, and the child is not reaped before `done` is dropped.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    });
+    done
+}
+
+/// Run `capsule` at a terminal, type each of `answers` once its prompt is on the screen, and give
+/// back everything the screen showed. The command has to succeed.
+fn at_a_terminal(home: &Path, args: &[&str], answers: &[(&str, &str)]) -> String {
+    typed_into(capsule(home, args), answers)
+}
+
+/// [`at_a_terminal`], for a command that is made already.
+fn typed_into(mut command: Command, answers: &[(&str, &str)]) -> String {
+    let (mut ours, theirs) = terminal();
+    let end = || Stdio::from(theirs.try_clone().expect("another handle on the terminal"));
+    command.stdin(end()).stdout(end()).stderr(end());
+    let mut child = command.spawn().expect("spawn capsule");
+    // The command holds the far end until it is dropped, and the screen ends when nobody does.
+    drop(command);
+    drop(theirs);
+    let guard = bound(&child);
+
+    let mut screen = String::new();
+    let mut read_to = 0;
+    let mut answers = answers.iter();
+    let mut next = answers.next();
+    let mut buffer = [0; 4096];
+    // The read fails with `EIO` once the command has closed its end.
+    while let Ok(read @ 1..) = ours.read(&mut buffer) {
+        screen.push_str(&String::from_utf8_lossy(&buffer[..read]));
+        while let Some((prompt, answer)) = next
+            && let Some(at) = screen[read_to..].find(&format!("{prompt}: "))
+        {
+            read_to += at + prompt.len();
+            writeln!(ours, "{answer}").expect("type an answer");
+            next = answers.next();
+        }
+    }
+    let status = child.wait().expect("wait for capsule");
+    drop(guard);
+    assert!(status.success(), "{status}:\n{screen}");
+    assert_eq!(next, None, "the command never asked:\n{screen}");
+    screen
+}
+
+#[test]
+fn a_new_passphrase_is_typed_twice_before_anything_is_imported() {
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let home = scratch.path();
+    let (library, photos) = (home.join("library"), home.join("photos"));
+    std::fs::create_dir(&photos).expect("create the source folder");
+    std::fs::write(photos.join("photo.jpg"), b"\xFF\xD8\xFF").expect("write a photo");
+    let at = library.to_str().expect("scratch paths are UTF-8");
+    let source = photos.to_str().expect("scratch paths are UTF-8");
+    let made = capsule(home, &["library", "init", at, "--name", "Photos"])
+        .output()
+        .expect("run capsule");
+    assert!(made.status.success(), "{made:?}");
+
+    let (first, second) = ("New library passphrase", "Repeat the library passphrase");
+    let import = ["import", source, "--library", at];
+    let answers = [
+        (first, "a passphrase with a tyop"),
+        (second, CHOSEN),
+        (first, CHOSEN),
+        (second, CHOSEN),
+    ];
+    let screen = at_a_terminal(home, &import, &answers);
+    assert!(screen.contains("Nobody can reset or change it"), "{screen}");
+    let differ = screen.find("do not match").expect("the typo was told");
+    let scanned = screen.find("Scanning").expect("the import went on");
+    assert!(differ < scanned, "{screen}");
+
+    // It has a passphrase now, so one prompt is enough, and the first answer was not kept.
+    let list = ["library", "list", "--library", at];
+    let screen = at_a_terminal(home, &list, &[("Library passphrase", CHOSEN)]);
+    assert!(!screen.contains("New library passphrase"), "{screen}");
+    assert!(screen.contains("jpg"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_account_password_is_typed_twice() {
+    let server = Server::boot().await;
+    let endpoint = server.base_url().to_owned();
+    // The command blocks, so it runs off the runtime that the server answers on.
+    tokio::task::spawn_blocking(move || {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let home = scratch.path();
+        let library = home.join("library");
+        let at = library.to_str().expect("scratch paths are UTF-8");
+        let made = capsule(home, &["library", "init", at, "--name", "Photos"])
+            .output()
+            .expect("run capsule");
+        assert!(made.status.success(), "{made:?}");
+        let (password, repeat) = ("New account password", "Repeat the account password");
+        let (first, second) = ("New library passphrase", "Repeat the library passphrase");
+        let register = ["auth", "register", "--library", at];
+        let mut command = capsule(home, &register);
+        command
+            .args(["--email", "typed-twice@capsule.test"])
+            .env("CAPSULE_ENDPOINT", &endpoint);
+        let screen = typed_into(
+            command,
+            &[
+                (password, "correct horse battery stapel"),
+                (repeat, PASSWORD),
+                (password, PASSWORD),
+                (repeat, PASSWORD),
+                (first, CHOSEN),
+                (second, CHOSEN),
+            ],
+        );
+        assert!(screen.contains("The passwords do not match"), "{screen}");
+        assert!(screen.contains("Account created"), "{screen}");
+    })
+    .await
+    .expect("the command ran");
+}

@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, one {# photo or video} other {# photos and videos}}",
   "app.open_library.refused.in_use": "Another program has this library open (process {pid} on {host}). Close it there, then try again.",
   "app.open_library.refused.in_use_here": "This library is already open in another Capsule window. Use that window, or close it and try again.",
-  "app.open_library.refused.keys_missing": "The file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.",
+  "app.open_library.refused.keys_missing": "The file that holds this library's keys ({file}) is missing. Put it back from a backup of the library, then try again.",
   "app.open_library.refused.network": "This folder is on a network drive ({kind}). Create the library on a disk of this computer. You can still import photos from the network drive.",
   "app.open_library.refused.newer": "A newer version of Capsule changed this library. Update Capsule to open it.",
   "app.open_library.refused.no_library": "There is no Capsule library in this folder.",

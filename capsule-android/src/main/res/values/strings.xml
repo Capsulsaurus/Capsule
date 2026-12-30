@@ -802,7 +802,7 @@
     <string name="app_open_library_passphrase_repeat">Repeat Passphrase</string>
     <string name="app_open_library_refused_in_use">Another program has this library open (process %1$s on %2$s). Close it there, then try again.</string>
     <string name="app_open_library_refused_in_use_here">This library is already open in another Capsule window. Use that window, or close it and try again.</string>
-    <string name="app_open_library_refused_keys_missing">The file that holds this library\'s keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.</string>
+    <string name="app_open_library_refused_keys_missing">The file that holds this library\'s keys (%s) is missing. Put it back from a backup of the library, then try again.</string>
     <string name="app_open_library_refused_network">This folder is on a network drive (%s). Create the library on a disk of this computer. You can still import photos from the network drive.</string>
     <string name="app_open_library_refused_newer">A newer version of Capsule changed this library. Update Capsule to open it.</string>
     <string name="app_open_library_refused_no_library">There is no Capsule library in this folder.</string>

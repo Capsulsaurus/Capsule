@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, other {# 張照片和影片}}",
   "app.open_library.refused.in_use": "另一個程式正在使用此圖庫（{host} 上的程序 {pid}）。請在那裡關閉它，然後再試一次。",
   "app.open_library.refused.in_use_here": "此圖庫已在另一個 Capsule 視窗中打開。請使用那個視窗，或將其關閉後再試一次。",
-  "app.open_library.refused.keys_missing": "存放此圖庫密鑰的檔案（.library/account.cbor）不見了。請從圖庫的備份中還原它，然後再試一次。",
+  "app.open_library.refused.keys_missing": "存放此圖庫密鑰的檔案（{file}）不見了。請從圖庫的備份中還原它，然後再試一次。",
   "app.open_library.refused.network": "此檔案夾位於網路磁碟機（{kind}）上。請在這部電腦的磁碟上建立圖庫。您仍可從網路磁碟機輸入照片。",
   "app.open_library.refused.newer": "較新版本的 Capsule 更改過此圖庫。請更新 Capsule 後再開啟。",
   "app.open_library.refused.no_library": "此檔案夾中沒有 Capsule 圖庫。",

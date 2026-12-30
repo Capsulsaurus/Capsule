@@ -15,15 +15,16 @@ CLI reference ([](/reference/cli/)) lists them all.
 
 1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
    are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
-   step 3 or an import, takes the one you give it as the new one. It protects the
-   keys that seal what leaves this machine. The commands below that work on a library also take
+   step 3 or an import, asks you to choose one and to type it twice. With `--passphrase-stdin` it takes the one
+   line you send. The passphrase protects the keys that seal what leaves this machine. Nobody can reset it and no
+   command changes it, so write it down before you import. The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
    `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
    `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
 3. Create your account with `capsule auth register --library ./photos`, or sign in to one you have
-   with `capsule auth login`. An account belongs to the library it is registered for: the key that
+   with `capsule auth login`. A new account's password is typed twice. An account belongs to the library it is registered for: the key that
    proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.

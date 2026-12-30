@@ -5,7 +5,7 @@ use std::path::Path;
 
 use capsule_core::crypto::primitives::DeviceTier;
 use colored::*;
-use dialoguer::{Confirm, Password};
+use dialoguer::Confirm;
 use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
@@ -16,8 +16,7 @@ use crate::output::{self, print_json, print_json_list};
 use crate::remote::devices::{self, Comparison, DeviceAdded, JoinCode, ListedDevice};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{
-    NOT_AUTHENTICATED, as_capsule_cli, ask, describe_remote_error, open_workspace, read_password,
-    session_store,
+    NOT_AUTHENTICATED, as_capsule_cli, ask, describe_remote_error, open_workspace, session_store,
 };
 
 /// One line of `--json` output of a ceremony.
@@ -144,17 +143,7 @@ async fn add(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
 }
 
 async fn join(code: &str, library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
-    let passphrase = zeroize::Zeroizing::new(if passphrase_stdin {
-        read_password(Some("--passphrase-stdin"), String::new())?
-    } else {
-        Password::new()
-            .with_prompt("New library passphrase")
-            .with_confirmation(
-                "Repeat the library passphrase",
-                "The passphrases do not match.",
-            )
-            .interact()?
-    });
+    let passphrase = ask::new_library_passphrase(passphrase_stdin)?;
     let workspace = devices::device_join(
         &RemoteConfig::from_env(),
         &session_store()?,

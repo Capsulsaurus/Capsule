@@ -39,6 +39,11 @@ pub enum Step {
     Protect,
 }
 
+/// The file of a library that holds its account, sealed under the passphrase.
+const ACCOUNT_FILE: &str = ".library/account.cbor";
+/// The file of a library that holds the keys of its albums.
+const ALBUMS_FILE: &str = ".library/albums.cbor";
+
 /// Why a library is not open.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Refusal {
@@ -71,9 +76,12 @@ pub enum Refusal {
     /// A newer version of Capsule wrote it.
     #[error("a newer version of Capsule wrote the library")]
     Newer,
-    /// The file that holds its keys is gone, and there is something they opened.
-    #[error("the library's account file is missing")]
-    KeysMissing,
+    /// A file that holds its keys is gone, and there is something they opened.
+    #[error("the library's key file {file} is missing")]
+    KeysMissing {
+        /// The file, below the library's folder.
+        file: &'static str,
+    },
     /// Anything else, in English.
     #[error("{0}")]
     Other(String),
@@ -101,7 +109,8 @@ impl From<LifecycleError> for Refusal {
         match error {
             LifecycleError::Crypto(CryptoError::Auth(_)) => Self::WrongPassphrase,
             LifecycleError::Library(error) => error.into(),
-            LifecycleError::AccountFileMissing(_) => Self::KeysMissing,
+            LifecycleError::AccountFileMissing(_) => Self::KeysMissing { file: ACCOUNT_FILE },
+            LifecycleError::AlbumKeysMissing(_) => Self::KeysMissing { file: ALBUMS_FILE },
             other => Self::Other(other.to_string()),
         }
     }
@@ -206,7 +215,7 @@ pub fn enter(path: &Path, asked: Step, passphrase: &str) -> Result<Opened, Refus
             unlock(path, passphrase)
         }
         // The library went away. A passphrase typed to open one never makes one.
-        (Step::Unlock, Ok(Step::Protect)) => Err(Refusal::KeysMissing),
+        (Step::Unlock, Ok(Step::Protect)) => Err(Refusal::KeysMissing { file: ACCOUNT_FILE }),
         (_, Ok(Step::Create)) => Err(Refusal::NoLibrary),
         (_, Err(refusal)) => Err(refusal),
     };

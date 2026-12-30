@@ -47,7 +47,10 @@ Do steps 1 to 4 of [](/guides/user-guide/#set-up) first if you can, and import i
 to 4 afterwards, with a new account: one that is already in use cannot take over a library that holds photos.
 :::
 
+Make the library first, if you have none, then import into it:
+
 ```sh
+capsule library init ~/capsule-library --name "Photos"
 capsule import ./takeout-parts --provider takeout --library ~/capsule-library
 ```
 
@@ -58,8 +61,10 @@ their media:
 capsule import ./takeout-001.zip ./takeout-002.zip ./takeout-003.zip --provider takeout --library ~/capsule-library
 ```
 
-You are prompted for the library passphrase (a new path is initialized with it). The command
-scans the export, then copies each file in once, and names it as it goes: imported, a duplicate, or
+The first import into a new library has you choose its passphrase and type it twice. Nobody can reset it, so
+write it down first. Later commands ask for it once.
+
+The import scans the export, then copies each file in once, and names it as it goes: imported, a duplicate, or
 unreadable.
 
 - Add `--dry-run` to see what would be imported without importing it, and `--exclude '*.mp4'` to leave files
