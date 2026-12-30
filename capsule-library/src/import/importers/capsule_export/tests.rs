@@ -60,6 +60,7 @@ struct Read {
     notes: Vec<(String, ScanNote)>,
     candidates: Vec<ImportCandidate>,
     records: BTreeMap<String, ExtractedMetadata>,
+    unread: Vec<String>,
 }
 
 fn read(dir: &TempDir, exclude: &[&str]) -> Read {
@@ -86,6 +87,7 @@ fn read(dir: &TempDir, exclude: &[&str]) -> Read {
             .collect(),
         candidates: scan.candidates,
         records,
+        unread: scan.unread.keys().map(|path| name(path)).collect(),
     }
 }
 
@@ -577,4 +579,63 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
             }
         }
     }
+}
+
+/// Pipeline S10: a photo is not imported without what its sidecar says because that could not be read,
+/// and none of the export's own files is taken for one of the user's. The next scan reads them all.
+#[test]
+fn a_photo_whose_sidecar_does_not_read_is_not_imported() {
+    use crate::import::steady::faults::{Op, fail, fail_from};
+
+    let caption = "x".repeat(400);
+    let dir = folder(&[
+        ("a.jpg", b"a"),
+        ("a.jpg.json", &sidecar(json!({ "caption": caption }))),
+        ("a.jpg.xmp", &xmp()),
+        ("b.jpg", b"b"),
+        ("b.jpg.json", &sidecar(json!({}))),
+    ]);
+    let json = dir.path().join("a.jpg.json");
+    let whole = read(&dir, &[]);
+    assert_eq!((whole.records.len(), whole.unread.len()), (2, 0));
+
+    // At its start, which tells what it is, and behind it.
+    for from in [0, HEAD_BYTES] {
+        fail_from(&json, Op::Read, from, 4);
+        let read = read(&dir, &[]);
+        assert_eq!(read.unread, ["a.jpg", "a.jpg.json", "a.jpg.xmp"], "{from}");
+        assert!(!read.records.contains_key("a.jpg"));
+        assert!(read.records.contains_key("b.jpg"));
+    }
+    fail(&dir.path().join("a.jpg.xmp"), Op::Read, 4);
+    assert_eq!(read(&dir, &[]).unread, ["a.jpg.xmp"]);
+    let again = read(&dir, &[]);
+    assert_eq!((again.kept, again.unread), (whole.kept, vec![]));
+}
+
+/// Without a manifest that reads, nothing says which of two XMP files is the export's own. Neither is
+/// imported as the user's until it does.
+#[test]
+fn two_xmp_files_wait_for_a_manifest_that_does_not_read() {
+    use crate::import::steady::faults::{Op, fail_from};
+
+    let photos: Vec<String> = (0..500).map(|n| format!("other/{n}.jpg")).collect();
+    let mut entries: Vec<(&str, &str)> = photos.iter().map(|p| (p.as_str(), "original")).collect();
+    entries.extend([
+        ("a.jpg.json", "json"),
+        ("a.jpg.xmp", "xmp"),
+        ("a.xmp", "original"),
+    ]);
+    let dir = folder(&[
+        ("a.jpg", b"photo"),
+        ("a.jpg.json", &sidecar(json!({}))),
+        ("a.jpg.xmp", &xmp()),
+        ("a.xmp", &xmp()),
+        (MANIFEST, &manifest(&entries)),
+    ]);
+    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, 4);
+    assert_eq!(read(&dir, &[]).unread, ["a.jpg.xmp", "a.xmp"]);
+    let again = read(&dir, &[]);
+    assert_eq!(again.kept, ["a.jpg", "a.xmp"]);
+    assert!(again.unread.is_empty());
 }

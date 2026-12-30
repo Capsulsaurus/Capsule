@@ -158,9 +158,11 @@ fn forecast(
             };
             let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
-                Ok(_) if plan.seen(path).hash.is_none() => FileForecast::Skip(
-                    ImportOutcome::CorruptUnreadable("it could not be read whole".to_owned()),
-                ),
+                Ok(_) if plan.seen(path).hash.is_none() => {
+                    let reason = plan.unread.get(path).cloned();
+                    let reason = reason.unwrap_or_else(|| "it could not be read whole".to_owned());
+                    FileForecast::Skip(ImportOutcome::CorruptUnreadable(reason))
+                }
                 Ok(file) => FileForecast::Import {
                     bytes: file.bytes,
                     capture_source: if candidate.photo_of(path).is_some() {

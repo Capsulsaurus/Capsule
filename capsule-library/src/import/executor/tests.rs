@@ -2763,3 +2763,56 @@ fn what_is_kept_does_not_depend_on_the_threads() {
         assert!(import(limits) == alone, "{limits:?}");
     }
 }
+
+/// The time and place in the primary file of a group go before what an exporter's record says of the
+/// others. Where it cannot be read, none of them is signed with the record's (pipeline S10).
+#[test]
+fn a_group_waits_for_a_primary_file_that_does_not_read() {
+    use capsule_core::import::group::group_by_stem;
+
+    use crate::import::ImportRecords;
+    use crate::import::importers::{ExtractedImport, SourceEntry};
+    use crate::import::steady::faults::{Op, fail};
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("a.jpg", b"jpeg")]);
+    let run = |ws: &mut Workspace| {
+        let config = ImportConfig {
+            known: ImportRecords::of(lib_dir.path()).known_sources().unwrap(),
+            ..ImportConfig::default()
+        };
+        let files = ["a.jpg", "a.dng"].map(|name| src.path().join(name));
+        let files: Vec<_> = files.into_iter().filter(|path| path.exists()).collect();
+        let extracted = ExtractedImport {
+            entries: vec![SourceEntry {
+                candidate: group_by_stem(&files).remove(0),
+                metadata: ExtractedMetadata::default(),
+            }],
+            embedded_unread: true,
+            ..Default::default()
+        };
+        let index = SourceMetadataIndex::from_extracted(&extracted);
+        let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+        let primary = planned.actions[0].0.primary_path().clone();
+        let token = CancellationToken::new();
+        let summary =
+            execute_with_source_metadata(&planned, ws, &config, &index, noop_event, &token);
+        (primary, summary.unwrap())
+    };
+    let (jpeg, summary) = run(&mut ws);
+    assert_eq!(summary.imported_count(), 1);
+    write_files(src.path(), &[("a.dng", b"raw")]);
+    // The JPEG is as the first run recorded it, and is read for its time and place alone.
+    fail(&jpeg, Op::Open, 4);
+    let (primary, summary) = run(&mut ws);
+    assert_eq!(primary, jpeg);
+    assert_eq!(
+        (summary.imported_count(), summary.error_count()),
+        (0, 1),
+        "{summary:?}"
+    );
+    let (_, summary) = run(&mut ws);
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+}

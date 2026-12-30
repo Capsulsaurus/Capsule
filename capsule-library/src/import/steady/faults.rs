@@ -103,11 +103,20 @@ pub(crate) fn fail(path: &Path, op: Op, times: u32) {
 
 /// [`fail`], for the reads that start at the byte `from` or after it.
 pub(crate) fn fail_from(path: &Path, op: Op, from: u64, times: u32) {
+    put(path, op, from, 0, times);
+}
+
+/// [`fail`], once `passes` attempts succeeded.
+pub(crate) fn fail_after(path: &Path, op: Op, passes: u32, times: u32) {
+    put(path, op, 0, passes, times);
+}
+
+fn put(path: &Path, op: Op, from: u64, passes: u32, times: u32) {
     all().push(Fault {
         path: path.to_path_buf(),
         op,
         from,
-        passes: 0,
+        passes,
         left: times,
         takes: None,
         below: false,

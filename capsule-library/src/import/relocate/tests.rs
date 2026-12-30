@@ -14,6 +14,7 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+use capsule_core::media::video::fixtures::mov_recorded;
 use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
@@ -359,6 +360,81 @@ fn the_read_for_the_decoder_is_tried_again() {
         let read = ws.read_staged(staged, &path, None);
         assert!(read.is_ok(), "{from}, {behind}: {:?}", read.err());
         assert!(faults::paused(&path) > waited, "nothing was tried again");
+    }
+}
+
+/// What the container of a video says is signed, so a read that fails is not one of a video that says
+/// nothing (pipeline S10). A damaged container is that, and the video is imported all the same.
+#[test]
+fn a_video_whose_container_does_not_read_is_not_imported_without_its_facts() {
+    let fixture = Fixture::new();
+    let ws = library(&fixture.library());
+    // 2020-01-01, in seconds since 1904.
+    let video = mov_recorded(3_660_681_600, None);
+    // The index comes long after the start, which is all that the EXIF step reads.
+    let kind_ends = u32::from_be_bytes(video[..4].try_into().unwrap()) as usize;
+    let gap = [
+        &(1_u32 << 17).to_be_bytes()[..],
+        b"free",
+        &vec![0; (1 << 17) - 8],
+    ]
+    .concat();
+    let video = [&video[..kind_ends], &gap, &video[kind_ends..]].concat();
+    let read = |bytes: &[u8], failures: u32| {
+        let path = fixture.write("a.mov", bytes, 0);
+        let staged = read_in_place(&ws, &path);
+        faults::fail_from(&path, Op::Read, 1 << 16, failures);
+        let read = ws.read_staged(staged, &path, None);
+        read.map(|source| source.container_time().cloned())
+    };
+    let stated = read(&video, 0).unwrap();
+    assert!(stated.is_some());
+    assert_eq!(read(&video, 3).unwrap(), stated);
+
+    let endless = [&[0, 0, 0, 1][..], b"moov", &i64::MAX.to_be_bytes()].concat();
+    let endless = [&video[..kind_ends], &endless, &[0; 256]].concat();
+    for damaged in [
+        b"no container at all".as_slice(),
+        &video[..1 << 17],
+        &endless,
+    ] {
+        assert_eq!(read(damaged, 0).unwrap(), None);
+    }
+
+    let refused = read(&video, u32::MAX).err().unwrap();
+    assert!(refused.to_string().contains("a.mov"), "{refused}");
+}
+
+/// A clip whose identifier could not be read stays, and joins its still in the next run, although that
+/// one was moved away meanwhile.
+#[test]
+fn a_clip_that_could_not_be_read_joins_its_still_later() {
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    let files = [
+        ("IMG_1.HEIC", iphone_heic(id)),
+        ("IMG_1.MOV", iphone_mov(id)),
+    ];
+    for mode in [ImportMode::Relocate, ImportMode::Copy] {
+        let fixture = Fixture::with(&files);
+        let clip = fixture.source().join("IMG_1.MOV");
+        let mut ws = library(&fixture.library());
+        // As often as the scan asks, so that the import itself could read it.
+        faults::fail(&clip, Op::Open, 4);
+        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(
+            (summary.imported_count(), summary.error_count()),
+            (1, 1),
+            "{summary:?}"
+        );
+        assert!(matches!(
+            outcome_of(&summary, &clip),
+            ImportOutcome::CorruptUnreadable(why) if why.contains("Live Photo")
+        ));
+        assert!(clip.is_file());
+
+        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(summary.imported_count(), 1, "{summary:?}");
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode:?}");
     }
 }
 

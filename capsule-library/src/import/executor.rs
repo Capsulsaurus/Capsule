@@ -311,7 +311,7 @@ fn run_batches(
         Order::default()
     });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
-    let reader = Reader::new(workspace, config, volume.as_ref(), &rejoined).dating_by(&order);
+    let reader = Reader::new(workspace, config, volume.as_ref(), plan, &rejoined).dating_by(&order);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
         reader.read_ahead(*job, path, Previews::Later, allowance)
     };
@@ -891,9 +891,10 @@ impl Decided {
     }
 
     /// What the primary file says of itself, where `copies` has it go before the records of the
-    /// other files of `candidate`.
+    /// other files of `candidate`. If it cannot be read, none of the files is to be imported, because
+    /// a time or a place would be signed that is not theirs.
     pub(crate) fn primary_says(
-        &self,
+        &mut self,
         candidate: &ImportCandidate,
         copies: &RunCopies<'_>,
     ) -> Option<Embedded> {
@@ -916,10 +917,20 @@ impl Decided {
             // Nothing else reads it.
             taken => scanned(path, taken.seen().stat.map_or(0, |stat| stat.len)),
         };
-        says.inspect_err(|error| {
-            tracing::warn!(path = %path.display(), %error, "import: the time and place in a primary file do not read");
-        })
-        .ok()
+        match says {
+            Ok(says) => Some(says),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "import: the time and place in a primary file do not read; nothing of its group is imported");
+                let reason = format!(
+                    "the time and place in {} could not be read: {error}",
+                    path.display()
+                );
+                for (path, _) in self.taken.drain() {
+                    self.unread.insert(path, ReadError::Unknown(reason.clone()));
+                }
+                None
+            }
+        }
     }
 
     /// When the reading of the member at `path` began, where some of it is left to do in its turn.

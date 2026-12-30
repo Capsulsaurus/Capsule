@@ -32,6 +32,10 @@ pub(crate) enum ReadError {
     /// It was to be moved in place and cannot be, so it was not read.
     #[error("the file stays where it is: {0}")]
     Left(LeftInPlace),
+    /// The scan could not read what would be signed of it
+    /// ([`unread`](capsule_core::import::scan::ScanResult::unread)).
+    #[error("{0}")]
+    Unknown(String),
 }
 
 /// A source file that was read once, from its first byte to its last.

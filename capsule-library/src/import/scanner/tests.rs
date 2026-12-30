@@ -348,11 +348,12 @@ fn no_still_is_read_without_a_clip_to_pair() {
         |_| Ok(None),
         |_| panic!("a still was read"),
     );
-    assert!(pairs.unwrap().is_empty());
+    assert!(pairs.unwrap().pairs.is_empty());
 }
 
 /// Pipeline S11 while the files are read to pair them: the first clip or still that cannot be read
-/// ends the scan when the source went away, and costs only the pairing when it did not.
+/// ends the scan when the source went away. When it did not, that file is not taken for one without an
+/// identifier (S10): it stays with the one of its name, and nothing is imported of it.
 #[test]
 fn a_scan_ends_when_its_source_goes_away_while_live_photos_are_paired() {
     use crate::import::steady::faults::{Op, fail, lose};
@@ -368,9 +369,15 @@ fn a_scan_ends_when_its_source_goes_away_while_live_photos_are_paired() {
         );
         let path = tmp.path().join(lost);
         fail(&path, Op::Open, 4);
-        let unpaired = found(tmp.path());
-        let is_pair = |kind: &Option<StackType>| *kind == Some(StackType::LivePhoto);
-        assert!(!unpaired.iter().any(|(kind, _)| is_pair(kind)), "{lost}");
+        let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+        let unread: Vec<&PathBuf> = scanned.unread.keys().collect();
+        assert_eq!(unread, [&path]);
+        assert_eq!(scanned.candidates.len(), 1, "{lost}");
+        let kind = scanned.candidates[0].stack_type;
+        assert_eq!(kind, Some(StackType::LivePhoto), "{lost}");
+
+        let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+        assert!(scanned.unread.is_empty(), "{lost}");
         assert_eq!(
             found(tmp.path()),
             [live(["IMG_1.HEIC", "IMG_1.MOV"])],
@@ -453,4 +460,35 @@ fn a_link_to_a_folder_is_a_note() {
     let result = scan(std::slice::from_ref(&link)).unwrap();
     assert_eq!(result.candidates[0].source_paths, [link.join("behind.jpg")]);
     assert!(result.notes.is_empty());
+}
+
+/// A failed read in the middle of a file is one as well, and a file that reads and is damaged is none:
+/// it has no identifier and is imported (pipeline S10).
+#[test]
+fn a_damaged_file_is_not_one_that_could_not_be_read() {
+    use crate::import::steady::faults::{Op, fail_from};
+
+    let tmp = TempDir::new().unwrap();
+    let still = iphone_heic(IDENTIFIER);
+    let clip = iphone_mov(IDENTIFIER);
+    write_all(
+        tmp.path(),
+        &[
+            ("a.heic", still[..still.len() / 2].to_vec()),
+            ("a.mov", clip.clone()),
+            ("b.heic", still),
+            ("b.mov", clip[..clip.len() / 2].to_vec()),
+        ],
+    );
+    let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+    assert!(scanned.unread.is_empty(), "{:?}", scanned.unread);
+
+    let paths = ["b.heic", "a.mov"].map(|name| tmp.path().join(name));
+    for path in &paths {
+        fail_from(path, Op::Read, 1, 4);
+    }
+    let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
+    let mut unread: Vec<&PathBuf> = scanned.unread.keys().collect();
+    unread.reverse();
+    assert_eq!(unread, paths.iter().collect::<Vec<_>>());
 }

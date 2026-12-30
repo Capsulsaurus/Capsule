@@ -429,3 +429,47 @@ fn a_file_without_a_date_is_forecast_by_that_of_its_copy() {
     let sidecar = &ws.asset(&ws.asset_ids()[0]).unwrap().sidecar;
     assert_eq!(sidecar.capture_timestamp, "2019-03-04T05:06:08");
 }
+
+/// Pipeline S10: a file whose identifier the scan could not read is not foretold as imported, although
+/// it reads again, as the import does not take it either.
+#[test]
+fn a_file_the_scan_could_not_read_is_foretold_as_unreadable() {
+    use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+
+    use crate::import::steady::faults::{Op, fail};
+
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    for (lost, wanted) in [
+        ("a.mov", ["imported", "unreadable"]),
+        ("a.heic", ["unreadable", "unreadable"]),
+    ] {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        fs::write(src.path().join("a.heic"), iphone_heic(id)).unwrap();
+        fs::write(src.path().join("a.mov"), iphone_mov(id)).unwrap();
+        let mut ws = library(lib.path());
+        fail(&src.path().join(lost), Op::Open, 4);
+        let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+        let config = ImportConfig::default();
+        let source = SourceMetadataIndex::empty();
+
+        let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+        let mut foretold = foresee(&decided, &source).unwrap();
+        foretold.sort_by(|a, b| a.0.cmp(&b.0));
+        let words = foretold.iter().map(|(_, file)| match file {
+            FileForecast::Import { .. } => "imported",
+            FileForecast::Skip(outcome) => word(outcome),
+        });
+        assert_eq!(words.collect::<Vec<_>>(), wanted, "{lost}");
+
+        let plan = plan(&scan, ws.db(), &config).unwrap();
+        let cancel = CancellationToken::new();
+        let summary =
+            execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel);
+        let mut done = summary.unwrap().outcomes;
+        done.sort_by(|a, b| a.0.cmp(&b.0));
+        // One "imported, previews deferred" is an import here.
+        let done = done.iter().map(|(_, outcome)| word(outcome));
+        let done = done.map(|word| word.split(',').next().unwrap());
+        assert_eq!(done.collect::<Vec<_>>(), wanted, "{lost}");
+    }
+}

@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes, hash_reader};
@@ -237,6 +238,8 @@ pub struct ImportActionPlan {
     /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
     /// away.
     pub roots: Vec<SourceRoot>,
+    /// The files that a run reports and does not import, from [`ScanResult::unread`].
+    pub unread: BTreeMap<PathBuf, String>,
     /// The free-space probe's streaming recommendation, attached **at confirmation** by
     /// [`attach_streaming_recommendation`](Self::attach_streaming_recommendation) — never by the
     /// pure planner (the probe is I/O). `None` until attached; `Some(true)` means the library
@@ -470,7 +473,10 @@ fn read_plan(
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
                     Ok(known)
                 }
-                None => SourceFile::open(path).and_then(hash_reader),
+                None => match plan.unread.get(path) {
+                    Some(reason) => Err(io::Error::other(reason.clone())),
+                    None => SourceFile::open(path).and_then(hash_reader),
+                },
             };
             if let Err(error) = &hash {
                 gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
@@ -556,6 +562,7 @@ fn in_order(
         notes,
         seen,
         roots: scan.roots.clone(),
+        unread: scan.unread.clone(),
         streaming_recommended: None,
         album,
     })

@@ -69,6 +69,7 @@ pub fn scan_with_records(
     let export = capsule_export::take(&mut walked.files, &mut walked.notes, &walked.roots)?;
     let mut scanned = walked.group()?;
     export.restack(&mut scanned.candidates);
+    scanned.unread.extend(export.unread);
     Ok((scanned, SourceMetadataIndex::from_records(export.records)))
 }
 
@@ -125,7 +126,8 @@ impl Walked {
             passed_over,
             roots,
         } = self;
-        let live_photo_pairs: Vec<ImportCandidate> = live_photo::pairs(&all_files, &roots)?
+        let live_photo::Found { pairs, unread } = live_photo::pairs(&all_files, &roots)?;
+        let live_photo_pairs: Vec<ImportCandidate> = pairs
             .into_iter()
             .map(|pair| ImportCandidate {
                 source_paths: vec![pair.still.clone(), pair.clip.clone()],
@@ -163,6 +165,7 @@ impl Walked {
             notes: notes.into_iter().collect(),
             roots,
             passed_over: passed_over.into_iter().collect(),
+            unread,
         })
     }
 }

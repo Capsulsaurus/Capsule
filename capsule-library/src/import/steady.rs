@@ -13,7 +13,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long to wait before each further attempt. A read is tried once more than there are waits,
@@ -287,6 +287,73 @@ impl Seek for SteadyFile {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         self.position = self.steadily(|file| file.seek(to))?;
         Ok(self.position)
+    }
+}
+
+/// Whether `error` says that a file could not be read, and not what is wrong with its bytes. Whoever
+/// reads asks again after an interruption, and a seek to nowhere is what a damaged file asks for.
+pub(crate) fn is_unread(error: &io::Error) -> bool {
+    !matches!(
+        error.kind(),
+        ErrorKind::InvalidData
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::InvalidInput
+            | ErrorKind::Interrupted
+    )
+}
+
+/// What `parse` makes of `file`, unless a read of the file failed.
+///
+/// A parser takes a failed read for the end of what there is, or for a damaged file. What it then says
+/// is not what the file says, and must not be signed.
+///
+/// # Errors
+///
+/// The read that failed.
+pub(crate) fn unless_unread<R, T>(file: R, parse: impl FnOnce(Noting<R>) -> T) -> io::Result<T> {
+    let failed = Arc::new(Mutex::new(None));
+    let parsed = parse(Noting {
+        inner: file,
+        failed: Arc::clone(&failed),
+    });
+    let failed = failed.lock().unwrap_or_else(PoisonError::into_inner).take();
+    failed.map_or(Ok(parsed), Err)
+}
+
+/// A reader that keeps the first failure of [`unless_unread`]. The file is not asked again after one,
+/// because it was tried for seconds and a parser looks at a file more than once.
+pub(crate) struct Noting<R> {
+    inner: R,
+    /// Shared, because a parser may take the reader and keep it.
+    failed: Arc<Mutex<Option<io::Error>>>,
+}
+
+impl<R> Noting<R> {
+    fn note<T>(&mut self, call: impl FnOnce(&mut R) -> io::Result<T>) -> io::Result<T> {
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(failed) = &*failed {
+            return Err(failed.kind().into());
+        }
+        call(&mut self.inner).map_err(|error| {
+            if !is_unread(&error) {
+                return error;
+            }
+            let kind = error.kind();
+            *failed = Some(error);
+            kind.into()
+        })
+    }
+}
+
+impl<R: Read> Read for Noting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.note(|inner| inner.read(buf))
+    }
+}
+
+impl<R: Seek> Seek for Noting<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.note(|inner| inner.seek(to))
     }
 }
 

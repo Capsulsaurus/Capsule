@@ -114,6 +114,7 @@ pub(crate) fn rejoin<'p>(
         notes: plan.notes.clone(),
         seen: plan.seen.clone(),
         roots: plan.roots.clone(),
+        unread: plan.unread.clone(),
         streaming_recommended: plan.streaming_recommended,
         album: plan.album.clone(),
     };

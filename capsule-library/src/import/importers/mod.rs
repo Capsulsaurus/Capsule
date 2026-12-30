@@ -84,6 +84,21 @@ pub enum AdapterError {
         /// What is wrong with it.
         reason: String,
     },
+    /// Two places have a file of one name and folder, and whether it is the same one, so that they are
+    /// parts of one export, could not be read.
+    #[error(
+        "whether {one} and {other} are the same file could not be read, and with it whether the \
+         records beside one belong to the photos beside the other: {reason}. Run the same command \
+         again. If one of them never reads, leave it out with --exclude"
+    )]
+    NotCompared {
+        /// The first file.
+        one: String,
+        /// The other one.
+        other: String,
+        /// Why it could not be read.
+        reason: String,
+    },
     /// The numbers of the export's archives leave one out.
     #[error(
         "part {part} of {export} is missing. Put it beside the others, because it may hold the \
@@ -288,6 +303,9 @@ pub struct ExtractedImport {
     /// The files that are, by where they lie, one file of the export with another, and that one. The
     /// parts of an export can overlap. Only their bytes say whether they are.
     pub same_file: BTreeMap<PathBuf, PathBuf>,
+    /// The files whose records a failing disk or connection kept from being read
+    /// ([`ScanResult::unread`]).
+    pub unread: BTreeMap<PathBuf, String>,
 }
 
 impl ExtractedImport {
@@ -299,6 +317,7 @@ impl ExtractedImport {
             notes: self.notes.clone(),
             roots: self.roots.clone(),
             passed_over: Vec::new(),
+            unread: self.unread.clone(),
         }
     }
 

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::domain::{DetectionMethod, MemberRole, StackType};
@@ -55,7 +56,8 @@ pub enum ScanNote {
     /// export. It is given to none of them, because its caption, time and place would be signed.
     AmbiguousSidecar,
     /// An exporter's metadata sidecar that could not be read or parsed; carries the reason. The
-    /// file it stands beside still imports, without the sidecar's metadata.
+    /// file it stands beside imports without the sidecar's metadata where that is damaged, and not at
+    /// all where it could not be read ([`ScanResult::unread`]).
     UnreadableSidecar(String),
     /// The manifest of a Capsule export that a failing read kept from being known; carries the
     /// reason. What it lists is not known, so names alone decided which XMP files are the export's
@@ -94,6 +96,10 @@ pub struct ScanResult {
     /// system, special folders such as `.git`, which were not looked into, and what is neither a
     /// file nor a folder.
     pub passed_over: Vec<PathBuf>,
+    /// The candidates' files that are not to be imported in this run, with the reason: a failing disk
+    /// or connection kept the scan from reading what would be signed of them. To import them as files
+    /// that say nothing would keep it so for good. The same command takes them once they read.
+    pub unread: BTreeMap<PathBuf, String>,
 }
 
 impl ScanResult {

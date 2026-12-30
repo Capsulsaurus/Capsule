@@ -53,34 +53,3 @@ fn a_disk_that_dies_costs_the_wait_of_one_read() {
         paused(&path)
     );
 }
-
-/// A read that a signal cut short is asked for again by whoever reads, for as long as it says so. To
-/// repeat it from memory would never end.
-#[test]
-fn an_interrupted_read_goes_on() {
-    /// A file whose first read is interrupted, and which fails a test that asks in vain for ever.
-    struct Interrupted(io::Cursor<Vec<u8>>, u32);
-    impl Read for Interrupted {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            self.1 += 1;
-            if self.1 == 1 {
-                // EINTR
-                return Err(io::Error::from_raw_os_error(4));
-            }
-            self.0.read(buf)
-        }
-    }
-
-    let mut reader = Noting {
-        inner: Interrupted(io::Cursor::new(b"a photo".to_vec()), 0),
-        failed: None,
-    };
-    let mut buf = [0; 7];
-    let first = reader
-        .read(&mut buf)
-        .expect_err("the interruption is passed on");
-    assert_eq!(first.kind(), io::ErrorKind::Interrupted);
-    assert_eq!(reader.read(&mut buf).expect("the next one reads"), 7);
-    assert_eq!(&buf, b"a photo");
-    assert!(reader.failed.is_none(), "{:?}", reader.failed);
-}

@@ -1,7 +1,7 @@
 //! The source files of a run, each read once and handed out in the order of the plan (SSoT:
 //! import/pipeline § Staging). Shared by both executors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -86,6 +86,8 @@ pub(crate) struct Reader<'a> {
     volume: Option<&'a Volume>,
     /// The files that an earlier run relocated. They are not there to be read.
     rejoined: &'a Rejoined,
+    /// The files that the scan could not read what would be signed of, with the reason.
+    unread: &'a BTreeMap<PathBuf, String>,
     /// `None` where every file is imported, whatever its hash.
     known: Option<&'a KnownSources>,
     /// The hashes the library held before the run.
@@ -102,12 +104,13 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// A reader for the files of a run. With a `volume` nothing is copied: each file is read where
+    /// A reader for the files of `plan`. With a `volume` nothing is copied: each file is read where
     /// it is, to be renamed.
     pub(crate) fn new(
         workspace: &Workspace,
         config: &'a ImportConfig,
         volume: Option<&'a Volume>,
+        plan: &'a ImportActionPlan,
         rejoined: &'a Rejoined,
     ) -> Self {
         let compares = !config.force_reimport_duplicates;
@@ -115,6 +118,7 @@ impl<'a> Reader<'a> {
             staging: Staging::of(workspace.root()),
             volume,
             rejoined,
+            unread: &plan.unread,
             known: compares.then_some(&config.known),
             held: workspace.originals().map(|(hash, _)| hash).collect(),
             met: Mutex::default(),
@@ -182,15 +186,25 @@ impl<'a> Reader<'a> {
         keep: bool,
         over: &dyn Fn() -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
+        let unread = self.unread.get(path);
         match self.volume {
             Some(volume) => {
-                let read = self.staging.read_in_place(path, volume, over);
+                let read = match unread {
+                    // One that stays is told of as that.
+                    Some(reason) => volume
+                        .inspect(path)
+                        .and_then(|_| Err(ReadError::Unknown(reason.clone()))),
+                    None => self.staging.read_in_place(path, volume, over),
+                };
                 if matches!(&read, Err(ReadError::Left(why)) if *why != LeftInPlace::NotAFile) {
                     self.note_dates(path, over);
                 }
                 read
             }
-            None => self.staging.read_until(path, keep, over),
+            None => match unread {
+                Some(reason) => Err(ReadError::Unknown(reason.clone())),
+                None => self.staging.read_until(path, keep, over),
+            },
         }
     }
 

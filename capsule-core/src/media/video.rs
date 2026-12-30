@@ -53,8 +53,8 @@ impl VideoFacts {
 /// What `reader`, a video, records of its first video track and of its time, for a clock that shows
 /// `now`. A time that cannot be true is none.
 ///
-/// Nothing if it is no container that Rawshift reads. That is never a reason to refuse the file, so
-/// an error of `reader` gives nothing as well.
+/// Nothing if it is no container that Rawshift reads. That is never a reason to refuse the file. An
+/// error of `reader` gives nothing as well, and whoever signs what this says has to watch for one.
 pub fn read_video<R>(reader: R, now: Timestamp) -> VideoFacts
 where
     R: Read + Seek + Send + Sync + 'static,

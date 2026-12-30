@@ -52,6 +52,7 @@ use crate::import::importers::{
 };
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
+use crate::import::steady::is_unread;
 use crate::import::walk::{Met, walk};
 
 mod layout;
@@ -118,7 +119,7 @@ impl SourceAdapter for TakeoutAdapter {
             walk.absorb_root(root)?;
         }
         walk.refuse_missing_parts()?;
-        Ok(walk.into_extracted()?)
+        walk.into_extracted()
     }
 }
 
@@ -441,6 +442,8 @@ struct SidecarFile {
     sidecar: TakeoutSidecar,
     /// Why the record could not be read, when it could not.
     unreadable: Option<String>,
+    /// Whether that was for a failing read, so that it may say something, and not for what it holds.
+    is_unread: bool,
 }
 
 /// The `metadata.json` of an album's folder.
@@ -459,6 +462,8 @@ struct Pairs {
     used: BTreeSet<usize>,
     /// The records that fit more than one media file, or one of an export they may not be of.
     ambiguous: BTreeSet<usize>,
+    /// The media files whose record is not known because a read failed, with the reason.
+    unread: BTreeMap<usize, String>,
 }
 
 /// Accumulated media, per-file sidecars, and album memberships across all export parts.
@@ -472,6 +477,8 @@ struct ExportWalk {
     media: Vec<MediaFile>,
     sidecars: Vec<SidecarFile>,
     albums: Vec<AlbumManifest>,
+    /// The folders of the album manifests that a failing read kept from being known, with the reason.
+    unread_albums: Vec<(usize, String)>,
     layout: Layout,
     /// Every file met, by where it really is: sources may overlap, and a file is one file.
     met: BTreeSet<PathBuf>,
@@ -731,7 +738,17 @@ impl ExportWalk {
             return Ok(());
         }
         let read = archive::read_bounded(&path, MAX_JSON_BYTES);
-        let manifest = unless_gone(&self.roots, &path, read)?
+        let read = unless_gone(&self.roots, &path, read)?;
+        if let Err(error) = &read
+            && is_unread(error)
+        {
+            let reason = format!("{} could not be read: {error}", path.display());
+            self.unread_albums.push((folder, reason));
+            let note = ScanNote::UnreadableSidecar(error.to_string());
+            self.noted.push((path, note));
+            return Ok(());
+        }
+        let manifest = read
             .map_err(|e| e.to_string())
             .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).map_err(|e| e.to_string()));
         let title = manifest
@@ -772,7 +789,9 @@ impl ExportWalk {
         // still takes part in pairing, so the file it names never borrows another file's record,
         // and it is reported.
         let read = archive::read_bounded(&path, MAX_JSON_BYTES);
-        let (sidecar, unreadable) = match unless_gone(&self.roots, &path, read)?
+        let read = unless_gone(&self.roots, &path, read)?;
+        let is_unread = read.as_ref().is_err_and(is_unread);
+        let (sidecar, unreadable) = match read
             .map_err(|e| e.to_string())
             .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
         {
@@ -788,11 +807,12 @@ impl ExportWalk {
             title,
             sidecar,
             unreadable,
+            is_unread,
         });
         Ok(())
     }
 
-    fn into_extracted(mut self) -> Result<ExtractedImport, SourceGone> {
+    fn into_extracted(mut self) -> Result<ExtractedImport, AdapterError> {
         let mut layout = std::mem::take(&mut self.layout);
         layout.group(&self.held(), &self.roots)?;
         self.layout = layout;
@@ -811,6 +831,7 @@ impl ExportWalk {
 
         let copy_of = self.copies();
         let mut pairs = self.pair_sidecars(&copy_of)?;
+        self.note_unread(&copy_of, &mut pairs);
         let mut entries = self.build_entries(&copy_of, &mut pairs);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
         let copies = copy_of.iter().zip(&self.media).filter_map(|(first, copy)| {
@@ -822,6 +843,9 @@ impl ExportWalk {
             files = same_file.len(),
             "takeout import: files that lie where another of the export does"
         );
+        let unread = pairs.unread.iter();
+        let unread = unread.map(|(i, reason)| (self.media[*i].path.clone(), reason.clone()));
+        let unread = unread.collect();
         let mut notes = self.sidecar_notes(&pairs);
         notes.extend(std::mem::take(&mut self.noted));
         let excluded = self.media.iter().filter(|m| m.excluded);
@@ -836,13 +860,21 @@ impl ExportWalk {
             roots: self.roots,
             embedded_unread: true,
             same_file,
+            unread,
         })
     }
 
     /// Every file that says which roots are of one export.
     fn held(&self) -> Vec<Held<'_>> {
         let media = self.media.iter();
-        let media = media.map(|m| (m.folder, m.name.as_str(), Holds::File(&m.path)));
+        let media = media.map(|m| {
+            let holds = if m.excluded {
+                Holds::Excluded(&m.path)
+            } else {
+                Holds::File(&m.path)
+            };
+            (m.folder, m.name.as_str(), holds)
+        });
         let sidecars = self.sidecars.iter();
         let sidecars = sidecars.map(|s| (s.folder, s.name.as_str(), Holds::File(&s.path)));
         let albums = self.albums.iter();
@@ -925,6 +957,55 @@ impl ExportWalk {
         stray.map(|album| album.path.as_path()).collect()
     }
 
+    /// Note the media files whose record or album is not known because a read failed: each file that
+    /// has no other record and that such a record may be of, and each in the folder of such an album.
+    /// A copy shares its record with the first, so it is noted with it.
+    fn note_unread(&self, copy_of: &[Option<usize>], pairs: &mut Pairs) {
+        for sidecar in self.sidecars.iter().filter(|s| s.is_unread) {
+            let folder = self.layout.of(sidecar.folder);
+            let named = sidecar.target.media_name().to_lowercase();
+            for (i, media) in self.media.iter().enumerate() {
+                let is_known = pairs.of[i].is_some_and(|record| !self.sidecars[record].is_unread);
+                if !is_known
+                    && self.layout.of(media.folder) == folder
+                    && (media.file_name == named || starts_alike(sidecar, media))
+                {
+                    let reason = sidecar.unreadable.as_deref().unwrap_or_default();
+                    let reason = format!("{} could not be read: {reason}", sidecar.path.display());
+                    pairs.unread.insert(i, reason);
+                }
+            }
+        }
+        let titled: BTreeSet<_> = self
+            .albums
+            .iter()
+            .map(|album| self.layout.of(album.folder))
+            .collect();
+        for (folder, reason) in &self.unread_albums {
+            let folder = self.layout.of(*folder);
+            if titled.contains(&folder) {
+                continue;
+            }
+            for (i, media) in self.media.iter().enumerate() {
+                if self.layout.of(media.folder) == folder {
+                    pairs.unread.insert(i, reason.clone());
+                }
+            }
+        }
+        for (copy, first) in copy_of.iter().enumerate() {
+            if let Some(reason) = first.and_then(|first| pairs.unread.get(&first)).cloned() {
+                pairs.unread.insert(copy, reason);
+            }
+        }
+        for (i, reason) in &pairs.unread {
+            tracing::warn!(
+                path = %self.media[*i].path.display(),
+                reason,
+                "takeout import: what the export says of a file could not be read; it is not imported in this run"
+            );
+        }
+    }
+
     /// Give each media file at most one record of its own folder, in ordered passes over all of
     /// them: the name the record's own name gives, in its case and then in any; the name its
     /// `title` gives, where its own is cut short; and the start of a name.
@@ -964,7 +1045,7 @@ impl ExportWalk {
         for (i, s) in self.sidecars.iter().enumerate() {
             if !pairs.used.contains(&i)
                 && let Some(used) = said.get(&(self.layout.of(s.folder), s.target.media_name()))
-                && same_content(&used.path, &s.path, &self.roots)?
+                && same_content(&used.path, &s.path, &self.roots)?.unwrap_or(false)
             {
                 copies.push(i);
             }
@@ -1019,7 +1100,19 @@ impl ExportWalk {
             let mut same = true;
             for record in records.iter().map(|i| &self.sidecars[*i]) {
                 same = record.target == of.target
-                    || same_content(&record.path, &of.path, &self.roots)?;
+                    || match same_content(&record.path, &of.path, &self.roots)? {
+                        Ok(same) => same,
+                        Err(error) => {
+                            let reason = format!(
+                                "whether {} and {} are the same could not be read: {error}",
+                                record.path.display(),
+                                of.path.display()
+                            );
+                            let of_media = media.iter().map(|i| (*i, reason.clone()));
+                            pairs.unread.extend(of_media);
+                            false
+                        }
+                    };
                 if !same {
                     break;
                 }

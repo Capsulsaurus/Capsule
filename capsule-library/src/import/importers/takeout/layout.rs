@@ -16,14 +16,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
 
 use capsule_core::import::scan::SourceRoot;
 
 use super::{file_name_lower, split_trailing_dup};
 use crate::import::archive::SourceFile;
+use crate::import::importers::AdapterError;
 use crate::import::roots::{SourceGone, unless_gone};
+use crate::import::steady::is_unread;
 
 /// How much of two files of one name and one length is compared. Two photos differ in it.
 const COMPARED_BYTES: u64 = 1024 * 1024;
@@ -154,37 +156,62 @@ struct Folder {
 pub(super) enum Holds<'a> {
     /// A file that an export has once.
     File(&'a Path),
+    /// One that is not to be imported. It says nothing if it cannot be read, so that a file which never
+    /// reads can be left out.
+    Excluded(&'a Path),
     /// The title of an album.
     Title(&'a str),
 }
 
 impl Holds<'_> {
     /// Whether the two may be one file of one export.
-    fn agrees(self, other: Self, sources: &[SourceRoot]) -> Result<bool, SourceGone> {
+    ///
+    /// # Errors
+    ///
+    /// One of them could not be read. Whether the roots share their records is not known then, and
+    /// either answer would give photos the record of another, or none.
+    fn agrees(self, other: Self, sources: &[SourceRoot]) -> Result<bool, AdapterError> {
         match (self, other) {
-            (Self::File(a), Self::File(b)) => same_content(a, b, sources),
+            (Self::File(a), Self::File(b)) => {
+                same_content(a, b, sources)?.map_err(|error| AdapterError::NotCompared {
+                    one: a.display().to_string(),
+                    other: b.display().to_string(),
+                    reason: error.to_string(),
+                })
+            }
+            (Self::File(a) | Self::Excluded(a), Self::File(b) | Self::Excluded(b)) => {
+                Ok(same_content(a, b, sources)?.unwrap_or(true))
+            }
             (Self::Title(a), Self::Title(b)) => Ok(a == b),
             _ => Ok(false),
         }
     }
 }
 
-/// Whether two files are copies: of one length, and alike in their first [`COMPARED_BYTES`]. One
-/// that cannot be read is no copy.
+/// Whether two files are copies: of one length, and alike in their first [`COMPARED_BYTES`]. A
+/// damaged archive entry is no copy. The inner error is of a file that could not be read.
 ///
 /// # Errors
 ///
 /// [`SourceGone`], when one cannot be read and the one of `sources` it is in is no longer there.
-pub(super) fn same_content(a: &Path, b: &Path, sources: &[SourceRoot]) -> Result<bool, SourceGone> {
+pub(super) fn same_content(
+    a: &Path,
+    b: &Path,
+    sources: &[SourceRoot],
+) -> Result<io::Result<bool>, SourceGone> {
     let read = |path: &Path| {
         let file = SourceFile::open(path)?;
         let length = file.len()?;
         let mut bytes = Vec::new();
         file.take(COMPARED_BYTES).read_to_end(&mut bytes)?;
-        std::io::Result::Ok((length, bytes))
+        io::Result::Ok((length, bytes))
     };
     let start = |path: &Path| unless_gone(sources, path, read(path));
-    Ok(matches!((start(a)?, start(b)?), (Ok(a), Ok(b)) if a == b))
+    Ok(match (start(a)?, start(b)?) {
+        (Err(error), _) | (_, Err(error)) if is_unread(&error) => Err(error),
+        (Ok(a), Ok(b)) => Ok(a == b),
+        _ => Ok(false),
+    })
 }
 
 /// One named file of a folder, as [`Layout::group`] is told of it.
@@ -272,7 +299,7 @@ impl Layout {
         &mut self,
         files: &[Held<'_>],
         sources: &[SourceRoot],
-    ) -> Result<(), SourceGone> {
+    ) -> Result<(), AdapterError> {
         // Unpacked beside each other: `Takeout`, `Takeout 2`.
         let mut beside: BTreeMap<&Path, Vec<usize>> = BTreeMap::new();
         // Named for one export.
@@ -313,7 +340,7 @@ impl Layout {
         roots: &[usize],
         files: &[Held<'_>],
         sources: &[SourceRoot],
-    ) -> Result<bool, SourceGone> {
+    ) -> Result<bool, AdapterError> {
         let groups: BTreeSet<usize> = roots.iter().map(|root| self.group[*root]).collect();
         if groups.len() < 2 {
             return Ok(true);

@@ -63,6 +63,7 @@ use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::relocate::HeldOpen;
 use crate::import::relocate::steps::{Step, reach};
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
+use crate::import::steady::unless_unread;
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::media_name::original_ending;
 #[cfg(test)]
@@ -327,7 +328,7 @@ where
 {
     let mut exif = scan_exif(at, size)?;
     let video = if is_video {
-        read_video(file, Timestamp::now())
+        unless_unread(file, |file| read_video(file, Timestamp::now()))?
     } else {
         VideoFacts::default()
     };
@@ -743,6 +744,7 @@ pub(crate) fn read_failed(src: &Path, error: ReadError) -> LifecycleError {
             reason,
         },
         ReadError::Io(error) => LifecycleError::Io(format!("read {}: {error}", src.display())),
+        ReadError::Unknown(reason) => LifecycleError::Io(format!("{}: {reason}", src.display())),
     }
 }
 

@@ -459,7 +459,7 @@ where
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
     let rejoined = Rejoined::default();
-    let reader = Reader::new(workspace, config, None, &rejoined);
+    let reader = Reader::new(workspace, config, None, plan, &rejoined);
     let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
         let reason = StreamHalt::from(stop);
         on_event(StreamingEvent::Halted {
