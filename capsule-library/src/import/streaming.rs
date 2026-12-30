@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
@@ -33,10 +34,10 @@ use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopi
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
-use crate::import::progress::ImportOutcome;
+use crate::import::progress::{ImportOutcome, ImportStop};
 use crate::import::record::{RunRecorder, RunState};
 use crate::import::roots::SourceGone;
-use crate::import::sources::{NotRead, Order, Reader, Sources, shares_records};
+use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
@@ -140,6 +141,9 @@ pub struct StreamedOutcome {
     /// For an imported file, what its embedded caption, keywords and rating have and the sidecar
     /// does not.
     pub left_out: Vec<LeftOut>,
+    /// For an imported file, what its capture time was taken from. `None` for one attached to a
+    /// photo.
+    pub capture_source: Option<CaptureSource>,
 }
 
 /// What became of one file in the streaming window.
@@ -177,6 +181,16 @@ pub enum StreamHalt {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+}
+
+impl From<ImportStop> for StreamHalt {
+    fn from(stop: ImportStop) -> Self {
+        match stop {
+            ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::SourceGone(gone) => Self::SourceGone(gone),
+            ImportStop::NoSpace(space) => Self::NoSpace(space),
+        }
+    }
 }
 
 impl From<UploadHalt> for StreamHalt {
@@ -374,13 +388,23 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
-    let shares = shares_records(opts.source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
     let reader = Reader::new(workspace, config);
-    let order = Order::of(plan, shares, ASIDE_BYTES);
+    let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
+        let reason = StreamHalt::from(stop);
+        on_event(StreamingEvent::Halted {
+            reason: reason.clone(),
+        });
+        report.halted = Some(reason);
+        Order::default()
+    });
     let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
+        if report.is_halted() {
+            break;
+        }
         if cancel.is_cancelled() {
             report.halted = Some(StreamHalt::Cancelled);
             on_event(StreamingEvent::Halted {
@@ -450,6 +474,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         source_path,
         state,
         left_out: Vec::new(),
+        capture_source: None,
     }
 }
 
@@ -554,7 +579,10 @@ where
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
         let (album_id, new_album) = match photo {
             Some((_, album_id)) => (album_id, None),
@@ -569,6 +597,7 @@ where
                 source_path: path.clone(),
                 state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
                 left_out: Vec::new(),
+                capture_source: None,
             });
             continue;
         }
@@ -598,6 +627,7 @@ where
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
+                    capture_source: None,
                 });
                 continue;
             }
@@ -623,6 +653,7 @@ where
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
                 left_out: imported.left_out,
+                capture_source: photo.is_none().then_some(imported.capture_source),
             });
             halted = Some(halt.into());
             break;
@@ -636,6 +667,7 @@ where
             source_path: path.clone(),
             state,
             left_out: imported.left_out,
+            capture_source: photo.is_none().then_some(imported.capture_source),
         });
     }
 

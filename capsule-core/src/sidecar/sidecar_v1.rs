@@ -14,7 +14,9 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype, SourceTimes, VideoInfo};
+use super::capture_facts::{
+    CaptureSettings, CaptureSource, CaptureTz, MediaSubtype, SourceTimes, VideoInfo,
+};
 use super::entry::CopiedFrom;
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
@@ -347,8 +349,8 @@ sidecar_fields! {
         /// Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A
         /// user's correction never overwrites it.
         ///
-        /// A [`CaptureTime`] **as imported**: what the original's own metadata (or the
-        /// exporter's record it was folded with) said when the asset entered the library. A
+        /// A [`CaptureTime`] **as imported**: what [`capture_source`](Self::capture_source) said
+        /// when the asset entered the library. A
         /// user's correction never overwrites it; it lands in
         /// [`capture_timestamp_user`](Self::capture_timestamp_user), and
         /// [`effective_capture_timestamp`](Self::effective_capture_timestamp) is the instant the
@@ -357,6 +359,8 @@ sidecar_fields! {
         /// How the as-imported capture time got its offset (A9). Absent when the time is not the
         /// original's own.
         optional capture_tz: Option<CaptureTz>,
+        /// What the as-imported capture time was taken from (A11). Absent when nobody recorded it.
+        optional capture_source: Option<CaptureSource>,
         /// The user's capture-time correction (A2). Absent until first written.
         ///
         /// The user's capture-time correction: an LWW register over an RFC3339 instant, written by
@@ -542,6 +546,14 @@ impl SidecarV1 {
         self.capture_timestamp_user
             .get()
             .map_or(self.capture_timestamp.as_str(), String::as_str)
+    }
+
+    /// What stands in for the capture time of an asset that nothing dates, the user included.
+    /// `None` for one that something does, and where nobody recorded it.
+    #[must_use]
+    pub fn stand_in_date(&self) -> Option<CaptureSource> {
+        self.capture_source
+            .filter(|source| source.is_stand_in() && self.capture_timestamp_user.get().is_none())
     }
 
     /// The asset of the photo this file is attached to, if it is a sidecar file of one.

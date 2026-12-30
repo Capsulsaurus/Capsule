@@ -1,6 +1,6 @@
 use std::fs;
 
-use capsule_core::sidecar::RegionShape;
+use capsule_core::sidecar::{CaptureSource, RegionShape};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -443,6 +443,34 @@ fn a_value_that_cannot_be_kept_is_dropped() {
     let odd = said(json!({ "capture_time_imported": "soon" }));
     assert!(odd.taken_time.is_some(), "the current time stands in");
     assert_eq!(odd.taken_time_correction, None);
+}
+
+/// A date that only stood in for a capture time does not become a known one by leaving in an export
+/// and coming back, and gives way to that of an identical file that has one.
+#[test]
+fn an_exported_stand_in_date_stays_one() {
+    let said = |with: Value| record(serde_json::from_slice(&sidecar(with)).unwrap());
+    for (source, expected) in [
+        ("filesystem", Some(CaptureSource::Filesystem)),
+        ("import_clock", Some(CaptureSource::ImportClock)),
+        ("embedded", None),
+        ("of a later version", None),
+    ] {
+        let record = said(json!({ "capture_source": source }));
+        assert!(record.taken_time.is_some());
+        assert_eq!(record.taken_time_stand_in, expected, "{source}");
+    }
+    assert_eq!(said(json!({})).taken_time_stand_in, None);
+
+    let mut guess = said(json!({ "capture_source": "filesystem" }));
+    let known = said(json!({ "capture_time_imported": "2001-02-03T04:05:06Z" }));
+    let mut kept = known.clone();
+    kept.fill_from(&guess);
+    guess.fill_from(&known);
+    for record in [kept, guess] {
+        assert_eq!(record.taken_time, known.taken_time);
+        assert_eq!(record.taken_time_stand_in, None);
+    }
 }
 
 /// Of identical files one is imported, with the labels of all of them and, of the rest, its own

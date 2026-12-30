@@ -1376,6 +1376,7 @@ impl Workspace {
             hash: restored.plaintext_hash,
             capture_timestamp: head.core.timestamp.clone(),
             capture_tz: None,
+            capture_source: None,
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
             content_type: "application/octet-stream".into(),

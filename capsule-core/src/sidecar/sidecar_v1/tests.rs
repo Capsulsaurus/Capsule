@@ -12,6 +12,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
         capture_tz: None,
+        capture_source: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/jpeg".into(),
@@ -870,7 +871,7 @@ fn an_old_client_preserves_source_times_as_an_unknown_key_through_a_re_sign() {
     }
 }
 
-/// They are facts of the file: neither time stands in for the capture time.
+/// They are facts of the file: no reader takes either for the capture time.
 #[test]
 fn source_times_never_date_the_asset() {
     let mut s = minimal();
@@ -880,6 +881,52 @@ fn source_times_never_date_the_asset() {
         ..SourceTimes::default()
     });
     assert_eq!(s.effective_capture_time(), None);
+}
+
+/// An asset imported before `capture_source` existed encodes as it did. A reader from before it
+/// keeps it as an unknown key and signs it again, and a current one reads it back.
+#[test]
+fn the_source_of_a_capture_time_is_additive() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut old = minimal();
+    let bytes = old.to_canonical_vec();
+    assert_eq!(holding(&bytes, "capture_source"), 0);
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.capture_source, None);
+
+    for source in [
+        CaptureSource::Embedded,
+        CaptureSource::Exporter,
+        CaptureSource::Filesystem,
+        CaptureSource::ImportClock,
+    ] {
+        let name = Value::Text(source.as_str().into());
+        old.unknown.insert("capture_source".into(), name);
+        old.sign(Author::TEST, &ik).unwrap();
+        let bytes = old.to_canonical_vec();
+        let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+        assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+        assert_eq!(back.capture_source, Some(source));
+        assert!(back.unknown.is_empty());
+        assert_eq!(back.to_canonical_vec(), bytes, "re-emits byte for byte");
+    }
+}
+
+/// A date stands in for a capture time until the user gives one.
+#[test]
+fn a_correction_ends_a_stand_in_date() {
+    let mut s = minimal();
+    assert_eq!(s.stand_in_date(), None, "nobody recorded where it is from");
+    s.capture_source = Some(CaptureSource::Embedded);
+    assert_eq!(s.stand_in_date(), None);
+    for source in [CaptureSource::Filesystem, CaptureSource::ImportClock] {
+        s.capture_source = Some(source);
+        assert_eq!(s.stand_in_date(), Some(source));
+    }
+    let stamp = Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2));
+    let time = "2001-02-03T04:05:06Z".to_owned();
+    s.capture_timestamp_user.set(time, stamp);
+    assert_eq!(s.stand_in_date(), None);
 }
 
 /// Every asset imported before the key existed, and every still, encodes as it did.
@@ -1349,6 +1396,7 @@ mod published {
             created: Some("2026-05-31T12:00:01Z".into()),
             unknown: Unknown::default(),
         });
+        s.capture_source = Some(CaptureSource::Embedded);
         s.video = Some(VideoInfo {
             codec: Some("hvc1".into()),
             frame_rate: Some([30_000, 1001]),

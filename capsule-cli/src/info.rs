@@ -88,6 +88,7 @@ const fn labels(field: InfoField) -> (&'static str, &'static str) {
     match field {
         InfoField::Caption => ("Caption:", "Orig. caption:"),
         InfoField::CapturedAt => ("Captured:", "Orig. capture:"),
+        InfoField::CaptureSource => ("Dated by:", "Orig. dated by:"),
         InfoField::CaptureOffset => ("Offset from:", "Orig. offset:"),
         InfoField::Kind => ("Kind:", "Orig. kind:"),
         InfoField::ContentType => ("Content type:", "Orig. type:"),
@@ -220,6 +221,10 @@ fn value_text(field: InfoField, value: &InfoValue, region: &str) -> String {
 fn choice_text(choice: &str) -> &str {
     match choice {
         "screen_recording" => "screen recording",
+        "embedded" => "its own metadata",
+        "exporter" => "the record of its export",
+        "filesystem" => "the date of the file (when it was taken is not known)",
+        "import_clock" => "the time of the import (when it was taken is not known)",
         "offset_exif" => "the camera",
         "gps_lookup" => "the time zone of the location",
         "floating" => "nobody (offset unknown)",

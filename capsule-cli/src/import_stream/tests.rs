@@ -17,17 +17,26 @@ fn the_report_names_what_was_not_taken() {
         album: None,
         roots: vec![],
     };
-    let released = |path: &str, left_out| StreamedOutcome {
+    let released = |path: &str, left_out, source| StreamedOutcome {
         asset_id: Some(Uuid::from_u128(1)),
         source_path: path.into(),
         state: StreamedState::Released,
         left_out,
+        capture_source: Some(source),
     };
     let run = StreamingReport {
         outcomes: vec![
-            released("/src/a/1.jpg", vec![LeftOut::Rating, LeftOut::Keyword]),
-            released("/src/a/2.png", vec![LeftOut::Xmp]),
-            released("/src/a/3.jpg", vec![]),
+            released(
+                "/src/a/1.jpg",
+                vec![LeftOut::Rating, LeftOut::Keyword],
+                CaptureSource::Embedded,
+            ),
+            released(
+                "/src/a/2.png",
+                vec![LeftOut::Xmp],
+                CaptureSource::Filesystem,
+            ),
+            released("/src/a/3.jpg", vec![], CaptureSource::ImportClock),
         ],
         halted: None,
     };
@@ -46,7 +55,14 @@ fn the_report_names_what_was_not_taken() {
         "Done: 3 imported and released, 0 kept on this device, 0 duplicate(s), 0 error(s). \
          1 with a caption, keyword or rating that was not all taken; their originals keep it. \
          1 with XMP metadata that was not read and may hold a caption, keywords or a rating; \
-         their originals keep it."
+         their originals keep it. 1 that do not say when they were taken are dated by their file; \
+         'capsule repair capture-time' lists them. 1 without any usable date got the time of the \
+         import; 'capsule repair capture-time' lists them."
+    );
+    assert_eq!(json["outcomes"][1]["capture_source"], "filesystem");
+    assert_eq!(
+        (&json["dated_by_filesystem"], &json["undated"]),
+        (&1.into(), &1.into())
     );
 }
 
@@ -116,6 +132,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         source_path: path.into(),
         state,
         left_out: vec![],
+        capture_source: None,
     };
     let run = StreamingReport {
         outcomes: vec![

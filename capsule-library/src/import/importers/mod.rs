@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::domain::CaptureTime;
 use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult, SourceRoot};
-use capsule_core::sidecar::RegionShape;
+use capsule_core::sidecar::{CaptureSource, RegionShape};
 use thiserror::Error;
 
 use crate::exif::ResolvedCapture;
@@ -143,6 +143,9 @@ pub struct ExtractedMetadata {
     pub taken_time: Option<ResolvedCapture>,
     /// Which side [`taken_time`](Self::taken_time) came from.
     pub taken_time_source: FoldSource,
+    /// Where [`taken_time`](Self::taken_time) is from when the exporter's record says that it only
+    /// stands in for a capture time nobody knows.
+    pub taken_time_stand_in: Option<CaptureSource>,
     /// GPS fix: embedded EXIF GPS if present, else the exporter's coordinates.
     pub gps: Option<GeoPoint>,
     /// Which side [`gps`](Self::gps) came from.
@@ -178,6 +181,7 @@ impl Default for ExtractedMetadata {
         Self {
             taken_time: None,
             taken_time_source: FoldSource::Absent,
+            taken_time_stand_in: None,
             gps: None,
             gps_source: FoldSource::Absent,
             description: None,
@@ -208,7 +212,9 @@ impl ExtractedMetadata {
         }
         self.favorite |= copy.favorite;
         self.rating = self.rating.or(copy.rating);
-        if self.taken_time.is_none() {
+        let better = self.taken_time_stand_in.is_some() && copy.taken_time_stand_in.is_none();
+        if self.taken_time.is_none() || (better && copy.taken_time.is_some()) {
+            self.taken_time_stand_in = copy.taken_time_stand_in;
             self.taken_time.clone_from(&copy.taken_time);
             self.taken_time_source = copy.taken_time_source;
         }

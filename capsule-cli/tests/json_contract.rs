@@ -2216,6 +2216,7 @@ fn redact_keys(value: &mut Value, keys: &[&str]) {
 
 /// The run-time values a `show` or `library list` document carries.
 const MINTED: &[&str] = &[
+    "dated_by_filesystem",
     "asset_id",
     "album_id",
     "stack_id",
@@ -3089,7 +3090,7 @@ fn cull_json_refuses_a_selection_that_is_not_what_was_meant() {
 fn repair_capture_time_json_reports_an_unaffected_library() {
     let scratch = Scratch::new();
     library(&scratch, 1);
-    insta::assert_snapshot!(run(
+    insta::assert_snapshot!(run_document(
         &scratch,
         &[
             "repair",

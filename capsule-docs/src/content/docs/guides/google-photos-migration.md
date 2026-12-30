@@ -77,6 +77,7 @@ unreadable.
 | From Takeout         | Becomes                                                                             |
 | -------------------- | ----------------------------------------------------------------------------------- |
 | Capture time and GPS | The file's own EXIF wins; the JSON fills gaps. Google's `(0, 0)` means no location. |
+| No time in either    | The date of the file, which the import reports                                      |
 | EXIF time, no offset | The offset of the time zone at the EXIF location; else kept as local time           |
 | JSON title           | The original file name, even where the archive shortened or numbered it             |
 | Description          | Caption                                                                             |

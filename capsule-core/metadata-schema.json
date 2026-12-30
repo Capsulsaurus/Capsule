@@ -9,13 +9,13 @@
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
-    "capsule-core/src/sidecar/capture_facts.rs": "0a031b979454575b39f1d9150729ac7ad11cd4d7326c0585c1746c9d54450cd7",
+    "capsule-core/src/sidecar/capture_facts.rs": "9fbf9a11be76f96448974c02886e36216e21f12d0c23e913463a6be973123785",
     "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "a1edde0caa53c573f4c110b6195758ccfcde753c51306b9466d2fead33608e7f",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "3095ec1f9cf8908da1269266c483468d1ceb26275d5fe2e256a5ec592d45ccba",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "4ff8b00b2b2422b78e51a4f46d0cdf405145bc619d0ec58be809c1d7f9c957bb",
+    "capsule-core/src/sidecar/schema.rs": "aaa0ca20781eb0d17e7eafde2f5f2aed6ddcee2fb05e1d599d8c11d748e1954d",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "f55b12bbe4a501427308fcb6c916ca0440bcb04b4a9d394c09f5f5f4942998ff",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -71,6 +71,14 @@
           "type": "CaptureTz",
           "presence": "optional",
           "doc": "How the as-imported capture time got its offset (A9). Absent when the time is not the original's own.",
+          "status": "live"
+        },
+        {
+          "key": "capture_source",
+          "group": "Identity and import",
+          "type": "CaptureSource",
+          "presence": "optional",
+          "doc": "What the as-imported capture time was taken from (A11). Absent when nobody recorded it.",
           "status": "live"
         },
         {
@@ -562,6 +570,30 @@
           "presence": "optional",
           "doc": "EXIF `Flash`, bit 0.",
           "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureSource",
+      "doc": "What an imported capture time was taken from (A11).",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "embedded",
+          "doc": "The original's own metadata, or that of the photo it is an edit of."
+        },
+        {
+          "value": "exporter",
+          "doc": "The record of the service or program it was exported from."
+        },
+        {
+          "value": "filesystem",
+          "doc": "The date of the file, because nothing says when the photo was taken."
+        },
+        {
+          "value": "import_clock",
+          "doc": "The clock at the import, because the file had no date that can be true."
         }
       ]
     },
@@ -1236,7 +1268,7 @@
     },
     {
       "name": "SourceTimes",
-      "doc": "The dates the source file had, as its file system or its archive gave them. They say when a file was written, never when a photo was taken (M2).",
+      "doc": "The dates the source file had, as its file system or its archive gave them. They say when a file was written, not when a photo was taken (M2).",
       "status": "live",
       "kind": "record",
       "fields": [

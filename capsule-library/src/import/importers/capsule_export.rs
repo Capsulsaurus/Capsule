@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
 use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
-use capsule_core::sidecar::{Gps, GpsSource, StackRole};
+use capsule_core::sidecar::{CaptureSource, Gps, GpsSource, StackRole};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -495,6 +495,12 @@ fn record(document: JsonSidecar<'static>) -> ExtractedMetadata {
     let current = time(&document.capture_time);
     let imported = document.capture_time_imported.as_deref().and_then(time);
     let taken = imported.or(current);
+    // A date that only stood in for a time still only does.
+    let stand_in = [CaptureSource::Filesystem, CaptureSource::ImportClock]
+        .into_iter()
+        .find(|source| {
+            imported.is_some() && document.capture_source.as_deref() == Some(source.as_str())
+        });
     // A place no map has is neither stored nor shown.
     let location = document.location.filter(|place| {
         let fix = Gps {
@@ -528,6 +534,7 @@ fn record(document: JsonSidecar<'static>) -> ExtractedMetadata {
     ExtractedMetadata {
         taken_time: taken.map(|time| ResolvedCapture { time, tz: None }),
         taken_time_source: from(taken.is_some()),
+        taken_time_stand_in: stand_in,
         taken_time_correction: current.filter(|current| Some(*current) != taken),
         gps_source: from(gps.is_some()),
         gps_users: gps.filter(|_| exact).into_iter().collect(),

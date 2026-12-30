@@ -193,6 +193,7 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
             "capture_settings": sidecar.capture_settings,
             "video": sidecar.video,
             "source_times": sidecar.source_times,
+            "capture_source": sidecar.capture_source,
         }),
         location: sidecar.effective_gps().map(|gps| (gps.lat, gps.lon)),
         caption: sidecar.caption.get().cloned(),

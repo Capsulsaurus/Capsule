@@ -851,6 +851,58 @@ fn the_dates_of_a_file_are_shown_and_outlive_an_edit_and_a_rebuild() {
     assert_eq!(after["source_times"], imported["source_times"]);
 }
 
+/// A photo that does not say when it was taken goes into the month of its file, and says so. It is
+/// found again later, a rebuild included, until its user dates it.
+#[test]
+fn a_photo_dated_by_its_file_says_so_and_is_found_later() {
+    let fx = fixture();
+    std::fs::remove_dir_all(&fx.source).expect("start over");
+    std::fs::create_dir_all(&fx.source).expect("a source");
+    let scan = fx.source.join("scan.jpg");
+    std::fs::write(&scan, b"\xFF\xD8\xFF a scan").expect("write a photo");
+    let file = std::fs::File::options().write(true).open(&scan).unwrap();
+    file.set_modified(
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_646_370_367),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let rest = ["--library", path(&fx.library), "--passphrase-stdin"];
+        fx.run(&[args, &rest].concat(), true)
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&[args, &["--json"]].concat())).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    assert_eq!(count(&report, "dated_by_filesystem"), 1);
+    let (_, asset) = sole_asset_on_disk(&fx.library);
+    let asset = asset.to_string();
+    let month = fx.library.join("media/2022/2022-03");
+    assert!(
+        files_of(&month)
+            .iter()
+            .any(|file| file.extension().is_some_and(|e| e == "jpg"))
+    );
+
+    fx.run(&["library", "rebuild", path(&fx.library)], false);
+    let shown = json(&["show", &asset]);
+    assert_eq!(shown["capture_timestamp"], "2022-03-04T05:06:07Z");
+    assert_eq!(shown["capture_source"], "filesystem");
+    let page = run(&["show", &asset]);
+    assert!(page.contains("the date of the file"), "{page}");
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([asset]));
+
+    run(&[
+        "edit",
+        "capture-time",
+        "2001-02-03T04:05:06Z",
+        "--asset",
+        &asset,
+    ]);
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([]));
+}
+
 /// `capsule show` says what a video is from its sidecar alone, also after an edit and a rebuild by
 /// other processes.
 #[test]
@@ -1013,9 +1065,9 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         assert_eq!(sum("bytes"), count(&done, "planned_bytes"));
     }
 
-    // A file said to have no date is the one whose asset has the time of the import.
+    // What a file is said to be dated by is what its asset then is, in the report and signed.
     let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
-    let mut undated = 0;
+    let mut by_file = 0;
     for (said, line) in dry["outcomes"]
         .as_array()
         .expect("outcomes")
@@ -1026,12 +1078,23 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         if line["status"] == "imported" {
             let id = line["asset_id"].as_str().expect("an asset").parse();
             let asset = ws.asset(&id.expect("an asset id")).expect("the asset");
-            let dated = asset.sidecar.capture_timestamp.starts_with("2019-03-04");
-            assert_eq!(said["dated"], dated, "{}", line["path"]);
-            undated += u64::from(!dated);
+            let own = asset.sidecar.capture_timestamp.starts_with("2019-03-04");
+            let source = if own { "embedded" } else { "filesystem" };
+            let signed = asset.sidecar.capture_source.expect("recorded");
+            assert_eq!(signed.as_str(), source);
+            // The date of a file attached to a photo dates no photo, so neither report has it.
+            let attached = asset.sidecar.photo().is_some();
+            let told = (!attached).then_some(source);
+            assert_eq!(said["capture_source"].as_str(), told, "{}", line["path"]);
+            assert_eq!(line["capture_source"], said["capture_source"]);
+            by_file += u64::from(told == Some("filesystem"));
         }
     }
-    assert_eq!(count(&dry, "undated"), undated);
+    assert!(by_file > 0);
+    for report in [&dry, &done] {
+        assert_eq!(count(report, "dated_by_filesystem"), by_file);
+        assert_eq!(count(report, "undated"), 0);
+    }
     drop(ws);
 
     let list = ["imports", "list", "--library", path(&fx.library)];
@@ -1255,7 +1318,11 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
         assert_eq!(count(report, name), 5, "{report}");
         assert_eq!(count(report, "sidecars_without_pair"), 2, "{report}");
     }
-    assert_eq!(count(&dry, "undated"), 0, "each sidecar has a date");
+    // The date of a file is no better known after an export than before it.
+    for report in [&dry, &done] {
+        let stand_ins = ["undated", "dated_by_filesystem"].map(|name| count(report, name));
+        assert_eq!(stand_ins, [0, 3], "the clip and the burst");
+    }
     let told: BTreeMap<String, String> = statuses(&done)
         .into_iter()
         .filter(|(_, status)| status != "imported")

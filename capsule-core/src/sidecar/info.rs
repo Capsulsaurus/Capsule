@@ -75,6 +75,8 @@ pub enum InfoField {
     Caption,
     /// When it was taken.
     CapturedAt,
+    /// What the imported capture time was taken from.
+    CaptureSource,
     /// Where the offset of the capture time came from.
     CaptureOffset,
     /// Screenshot or screen recording.
@@ -384,6 +386,12 @@ fn capture(sidecar: &SidecarV1) -> Vec<InfoRow> {
     }
     vec![
         taken,
+        recorded(
+            F::CaptureSource,
+            sidecar.capture_source.map(|source| InfoValue::Choice {
+                choice: source.as_str(),
+            }),
+        ),
         recorded(
             F::CaptureOffset,
             sidecar.capture_tz.as_ref().map(|tz| InfoValue::Choice {

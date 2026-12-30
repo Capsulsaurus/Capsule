@@ -17,6 +17,7 @@ fn type_doc<'a>(d: &'a Description, name: &str) -> &'a TypeDoc {
 #[test]
 fn every_listed_enum_value_is_one_the_type_reads() {
     use crate::domain::{CaptureTzSource, GpsDatum, StackType};
+    use crate::sidecar::CaptureSource;
     use crate::sidecar::gps_capture::{
         AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
     };
@@ -39,6 +40,7 @@ fn every_listed_enum_value_is_one_the_type_reads() {
         CullFlag,
         GpsSource,
         StackRole,
+        CaptureSource,
         CaptureTzSource,
         GpsDatum,
         StackType,

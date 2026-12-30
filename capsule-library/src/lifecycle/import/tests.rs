@@ -33,33 +33,65 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
     }
 }
 
-/// Both sides present and disagreeing — the case that was unreachable while `extract_exif`
-/// returned `None` for every well-formed EXIF file.
+/// The dates of a file written at `modified`.
+fn file_of(modified: &str) -> SourceTimes {
+    let modified = modified.parse().expect("a time");
+    SourceTimes::new(Some(modified), None, import_clock()).expect("a date that can be true")
+}
+
+/// All of them present and disagreeing: each is taken only where those before it have none.
 #[test]
-fn embedded_exif_capture_wins_over_the_folded_record() {
-    assert_eq!(
+fn a_capture_time_comes_from_the_first_that_has_one() {
+    let file = file_of("2015-01-02T03:04:05.678Z");
+    let (exif, record) = (at(1_622_505_600), at(1_000_000_000));
+    let pick = |embedded: Option<&ResolvedCapture>, folded: Option<&ResolvedCapture>| {
         folded_capture(
-            Some(at(1_622_505_600)),
-            Some(at(1_000_000_000)),
-            import_clock()
-        ),
-        (at(1_622_505_600), CaptureSource::Embedded)
-    );
-}
-
-#[test]
-fn the_folded_record_fills_capture_when_the_bytes_resolve_none() {
+            embedded.cloned(),
+            folded.map(|capture| (capture.clone(), folded_source(capture, None))),
+            Some(&file),
+            import_clock(),
+        )
+    };
     assert_eq!(
-        folded_capture(None, Some(at(1_609_502_400)), import_clock()),
-        (at(1_609_502_400), CaptureSource::Folded)
+        pick(Some(&exif), Some(&record)),
+        (exif, CaptureSource::Embedded)
+    );
+    assert_eq!(pick(None, Some(&record)), (record, CaptureSource::Exporter));
+    assert_eq!(
+        pick(None, None),
+        (at(1_420_167_845), CaptureSource::Filesystem),
+        "the date of the file, to the second"
     );
 }
 
+/// An adapter's folded time is the EXIF of the photo an edit was made of, or the exporter's.
 #[test]
-fn capture_falls_back_to_import_time_when_neither_side_has_one() {
-    let (capture, source) = folded_capture(None, None, import_clock());
+fn a_folded_time_with_an_offset_source_is_embedded_metadata() {
+    use capsule_core::domain::CaptureTzSource;
+    use capsule_core::sidecar::CaptureTz;
+
+    let of_the_original = ResolvedCapture {
+        tz: Some(CaptureTz::new(CaptureTzSource::Floating)),
+        ..at(1_609_502_400)
+    };
+    assert_eq!(
+        folded_source(&of_the_original, None),
+        CaptureSource::Embedded
+    );
+    for source in [CaptureSource::Filesystem, CaptureSource::ImportClock] {
+        assert_eq!(
+            folded_source(&at(0), Some(source)),
+            source,
+            "the record says so"
+        );
+    }
+}
+
+#[test]
+fn capture_falls_back_to_import_time_when_nothing_has_one() {
+    let (capture, source) = folded_capture(None, None, None, import_clock());
     assert_eq!(capture.tz, None);
-    assert_eq!(source, CaptureSource::ImportTime);
+    assert_eq!(source, CaptureSource::ImportClock);
     assert_eq!(capture, at(1_767_225_600), "in whole seconds");
 }
 
@@ -107,10 +139,11 @@ fn import_bytes_lands_a_signed_asset_and_clears_its_staging_copy() {
     assert_eq!(leftovers, 0, "the staged plaintext copy must not survive");
 }
 
-/// The dates of the source file are in its signed sidecar as they were read, and are not taken for
-/// the capture time. An edit, a rebuild of the index and a reopen leave them as they are.
+/// The dates of the source file are in its signed sidecar as they were read. They date a photo that
+/// says nothing itself, which the sidecar says, and decide its month folder. An edit, a rebuild of
+/// the index and a reopen leave them as they are.
 #[test]
-fn an_import_records_the_dates_of_the_file_and_never_dates_the_photo_by_them() {
+fn a_photo_without_a_time_of_its_own_is_dated_by_its_file() {
     use crate::library::{open_library, rebuild_index};
 
     let dir = TempDir::new().unwrap();
@@ -132,8 +165,11 @@ fn an_import_records_the_dates_of_the_file_and_never_dates_the_photo_by_them() {
     let times = sidecar.source_times.clone().expect("the file has dates");
     assert_eq!(times.modified, Some(modified.to_string()));
     assert_eq!(times.created, created);
-    let taken: Timestamp = sidecar.capture_timestamp.parse().unwrap();
-    assert!(taken > modified, "{taken} is the import's own clock");
+    assert_eq!(sidecar.capture_timestamp, "2019-03-04T05:06:07Z");
+    assert_eq!(sidecar.capture_tz, None);
+    assert_eq!(sidecar.capture_source, Some(CaptureSource::Filesystem));
+    let original = ws.original_path(&id).unwrap();
+    assert!(original.starts_with(root.join("media/2019/2019-03")));
 
     ws.set_caption(&id, "edited").unwrap();
     drop(ws);
@@ -143,10 +179,16 @@ fn an_import_records_the_dates_of_the_file_and_never_dates_the_photo_by_them() {
     let kept = &ws.asset(&id).unwrap().sidecar;
     assert_eq!(kept.caption.get().map(String::as_str), Some("edited"));
     assert_eq!(kept.source_times, Some(times));
+    assert_eq!(kept.capture_timestamp, "2019-03-04T05:06:07Z");
+    assert_eq!(kept.capture_source, Some(CaptureSource::Filesystem));
+    assert_eq!(ws.original_path(&id).unwrap(), original);
+    let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+    assert_eq!(row.capture_utc, Some(1_551_675_967));
     assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
 }
 
-/// The zero of a clock is no date, and neither is that of a copy the library staged itself.
+/// The zero of a clock is no date, and neither is that of a copy the library staged itself. Neither
+/// dates the photo, and the sidecar says that the import did.
 #[test]
 fn a_date_that_says_nothing_of_the_file_is_not_recorded() {
     let dir = TempDir::new().unwrap();
@@ -158,13 +200,23 @@ fn a_date_that_says_nothing_of_the_file_is_not_recorded() {
     let mut ws = fast_workspace(&dir.path().join("library"));
     let album = ws.create_album("Trip").unwrap();
     let id = ws.import_asset(album, &photo).unwrap();
-    let times = ws.asset(&id).unwrap().sidecar.source_times.clone();
-    assert_eq!(times.and_then(|times| times.modified), None);
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    let times = sidecar.source_times.as_ref();
+    assert_eq!(times.and_then(|times| times.modified.as_ref()), None);
+    assert!(!sidecar.capture_timestamp.starts_with("1970"));
+    // Where the platform tells when the file was made, that is a date.
+    let expected = match times {
+        Some(_) => CaptureSource::Filesystem,
+        None => CaptureSource::ImportClock,
+    };
+    assert_eq!(sidecar.capture_source, Some(expected));
 
     let id = ws
         .import_bytes(album, "a.jpg", b"\xFF\xD8\xFF in memory")
         .unwrap();
-    assert_eq!(ws.asset(&id).unwrap().sidecar.source_times, None);
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    assert_eq!(sidecar.source_times, None);
+    assert_eq!(sidecar.capture_source, Some(CaptureSource::ImportClock));
 }
 
 /// A file in an archive has the time its archive gives, and not the archive's own.
@@ -182,9 +234,12 @@ fn an_archive_member_records_the_time_its_archive_gives() {
     let mut ws = fast_workspace(&dir.path().join("library"));
     let album = ws.create_album("Trip").unwrap();
     let id = ws.import_asset(album, &path.join("photo.jpg")).unwrap();
-    let times = ws.asset(&id).unwrap().sidecar.source_times.clone().unwrap();
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    let times = sidecar.source_times.clone().unwrap();
     assert_eq!(times.modified.as_deref(), Some("2019-03-04T05:06:08"));
     assert_eq!(times.created, None);
+    assert_eq!(sidecar.capture_timestamp, "2019-03-04T05:06:08");
+    assert_eq!(sidecar.capture_source, Some(CaptureSource::Filesystem));
 }
 
 // ── Move-source release (#671) ──────────────────────────────────────────

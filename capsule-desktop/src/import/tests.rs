@@ -331,6 +331,7 @@ fn what_failed_is_counted_apart_from_what_was_imported() {
         deferred_formats: 0,
         preview_to_make: false,
         left_out: Vec::new(),
+        capture_source: None,
     };
     for outcome in [
         imported,

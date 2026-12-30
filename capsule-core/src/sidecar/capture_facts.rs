@@ -39,7 +39,41 @@ pub enum MediaSubtype {
     ScreenRecording,
 }
 
-closed_value!(CaptureTzSource, MediaSubtype);
+/// What an imported capture time was taken from (A11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureSource {
+    /// The original's own metadata, or that of the photo it is an edit of.
+    Embedded,
+    /// The record of the service or program it was exported from.
+    Exporter,
+    /// The date of the file, because nothing says when the photo was taken.
+    Filesystem,
+    /// The clock at the import, because the file had no date that can be true.
+    ImportClock,
+}
+
+impl CaptureSource {
+    /// Its name on the wire.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Embedded => "embedded",
+            Self::Exporter => "exporter",
+            Self::Filesystem => "filesystem",
+            Self::ImportClock => "import_clock",
+        }
+    }
+
+    /// Whether the time says nothing of when the photo was taken, and only stands in for that.
+    #[must_use]
+    pub const fn is_stand_in(self) -> bool {
+        matches!(self, Self::Filesystem | Self::ImportClock)
+    }
+}
+
+closed_value!(CaptureSource, CaptureTzSource, MediaSubtype);
 
 /// The lens and the exposure, from the original's EXIF. Every rational is kept as stored
 /// (K3) and every string cleaned and bounded (K4).
@@ -181,7 +215,7 @@ impl CaptureTz {
 }
 
 /// The dates the source file had, as its file system or its archive gave them. They say when a
-/// file was written, never when a photo was taken (M2).
+/// file was written, not when a photo was taken (M2).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SourceTimes {
@@ -222,6 +256,23 @@ impl SourceTimes {
             unknown: Unknown::default(),
         };
         (times != Self::default()).then_some(times)
+    }
+
+    /// The date of the file, for a photo nothing else dates (M2): the earlier of the two, to the
+    /// second. The photo is as old as the file at least, and a copy or an edit only moves one of
+    /// them forward.
+    #[must_use]
+    pub fn earliest(&self) -> Option<CaptureTime> {
+        let read = |time: &Option<String>| time.as_ref()?.parse::<CaptureTime>().ok();
+        let times = [read(&self.modified), read(&self.created)];
+        let time = times.into_iter().flatten().min_by_key(CaptureTime::order)?;
+        Some(match time {
+            CaptureTime::Instant { at, offset } => CaptureTime::Instant {
+                at: Timestamp::from_second(at.as_second()).unwrap_or(at),
+                offset,
+            },
+            floating @ CaptureTime::Floating(_) => floating,
+        })
     }
 }
 

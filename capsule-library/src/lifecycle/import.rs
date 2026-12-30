@@ -32,7 +32,8 @@ use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    Region, Regions, SourceTimes, VideoInfo, clean_file_name, normalize_label, write_region,
+    CaptureSource, Region, Regions, SourceTimes, VideoInfo, clean_file_name, normalize_label,
+    write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -340,47 +341,42 @@ fn stack_membership_register(
     register
 }
 
-/// Which side the sidecar's `capture_timestamp` was taken from — logged so an import decision
-/// can be reconstructed after the fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CaptureSource {
-    /// This file's own EXIF, floating or not.
-    Embedded,
-    /// The adapter's folded value: the EXIF time of the file this one is an edit of, else the
-    /// exporter's taken-time. Which of the two is recorded by the executor's `taken_time_source`
-    /// log line for the same file.
-    Folded,
-    /// Neither side carried a capture time — the import's own clock.
-    ImportTime,
-}
-
-impl CaptureSource {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Embedded => "embedded-exif",
-            Self::Folded => "adapter-fold",
-            Self::ImportTime => "import-time",
-        }
-    }
-}
-
-/// Capture-time [precedence] at the write site: the file's own embedded EXIF wins, whether or not
-/// it records an offset; the adapter's folded value is the fallback; the import clock, which reads
-/// `now`, is the last resort.
+/// Capture-time [precedence] at the write site, and what the time was taken from: the file's own
+/// embedded EXIF wins, whether or not it records an offset, then the adapter's folded value, then
+/// the date of the `file`, and the import clock, which reads `now`, is the last resort.
 ///
 /// [precedence]: https://docs/design/import/pipeline/#third-party-importers
 fn folded_capture(
     embedded: Option<ResolvedCapture>,
-    folded: Option<ResolvedCapture>,
+    folded: Option<(ResolvedCapture, CaptureSource)>,
+    file: Option<&SourceTimes>,
     now: Timestamp,
 ) -> (ResolvedCapture, CaptureSource) {
-    match (embedded, folded) {
-        (Some(capture), _) => (capture, CaptureSource::Embedded),
-        (None, Some(capture)) => (capture, CaptureSource::Folded),
-        (None, None) => {
-            let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
-            (ResolvedCapture::outside(whole), CaptureSource::ImportTime)
-        }
+    if let Some(capture) = embedded {
+        return (capture, CaptureSource::Embedded);
+    }
+    if let Some(folded) = folded {
+        return folded;
+    }
+    if let Some(time) = file.and_then(SourceTimes::earliest) {
+        let capture = ResolvedCapture { time, tz: None };
+        return (capture, CaptureSource::Filesystem);
+    }
+    let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
+    (ResolvedCapture::outside(whole), CaptureSource::ImportClock)
+}
+
+/// What an adapter's folded time was taken from: the EXIF of the file this one is an edit of, which
+/// alone says how its offset was found, else the exporter's record, or what that says it only has a
+/// `stand_in` from.
+pub(crate) fn folded_source(
+    capture: &ResolvedCapture,
+    stand_in: Option<CaptureSource>,
+) -> CaptureSource {
+    if capture.tz.is_some() {
+        CaptureSource::Embedded
+    } else {
+        stand_in.unwrap_or(CaptureSource::Exporter)
     }
 }
 
@@ -474,6 +470,8 @@ pub(crate) struct FileOutlook {
     pub(crate) bytes: u64,
     /// Whether the file itself holds a capture time.
     pub(crate) dated: bool,
+    /// The dates of the file.
+    pub(crate) times: FileTimes,
     /// Whether it is a picture or a video in a format this build has no codec for.
     pub(crate) previews_deferred: bool,
 }
@@ -485,6 +483,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     let ext = source_extension(src);
     let mut source = SourceFile::open(src)?;
     let bytes = source.len()?;
+    let times = source.times();
     let status = match StillFormat::detect(&read_head(&mut source)?, &ext) {
         Some(format) if format.is_decodable() => DerivativeStatus::Decoded,
         Some(_) => DerivativeStatus::DeferredNoCodec,
@@ -495,6 +494,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     Ok(FileOutlook {
         bytes,
         dated: resolve_timezone(&scan_exif(src, bytes)?).is_some(),
+        times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
     })
 }
@@ -653,8 +653,9 @@ pub(crate) struct ReadSource {
     /// The file's bytes, which the import signs and keeps.
     copy: StagedCopy,
     hash: Hash32,
-    /// What the file is dated, from before its bytes were read.
-    times: FileTimes,
+    /// What the file is dated, from before its bytes were read. Of identical files, what the one is
+    /// that dates the photo.
+    pub(crate) times: FileTimes,
     ext: String,
     exif: ExifExtract,
     /// What the container of a video says of it.
@@ -691,6 +692,11 @@ impl Still {
 }
 
 impl ReadSource {
+    /// Whether the file itself holds a capture time.
+    pub(crate) fn says_when_taken(&self) -> bool {
+        resolve_timezone(&self.exif).is_some()
+    }
+
     /// [`read`](Self::read) `src` ahead of its turn. `None` where the run is over.
     pub(crate) fn read_ahead(
         staged: StagedSource,
@@ -1486,12 +1492,6 @@ impl Workspace {
         // value, which is the pipeline doc's precedence rule applied at the write site.
         let enrichment = opts.enrichment.as_ref();
         let now = Timestamp::now();
-        let (capture, capture_source) = folded_capture(
-            resolve_timezone(&exif),
-            enrichment.and_then(|e| e.capture_time.clone()),
-            now,
-        );
-        // Kept as facts of the file and nothing else: neither is taken for the capture time.
         let source_times = if opts.staged_copy {
             None
         } else {
@@ -1503,6 +1503,16 @@ impl Workspace {
             staged_copy = opts.staged_copy,
             kept = ?source_times,
             "import: source times resolved"
+        );
+        let (capture, capture_source) = folded_capture(
+            resolve_timezone(&exif),
+            enrichment.and_then(|e| {
+                let capture = e.capture_time.clone()?;
+                let source = folded_source(&capture, e.capture_time_stand_in);
+                Some((capture, source))
+            }),
+            source_times.as_ref(),
+            now,
         );
         // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
         // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture
@@ -1763,6 +1773,7 @@ impl Workspace {
             hash: plaintext_hash,
             capture_timestamp: capture.time.to_string(),
             capture_tz: capture.tz,
+            capture_source: Some(capture_source),
             capture_timestamp_user,
             import_timestamp: now_rfc3339(),
             content_type,
@@ -1936,6 +1947,7 @@ impl Workspace {
             deferred_formats: deferred_formats as u32,
             preview_to_make,
             left_out,
+            capture_source,
         })
     }
 
@@ -1992,6 +2004,7 @@ impl Workspace {
         Ok(StreamedImport {
             asset_id,
             left_out: imported.left_out,
+            capture_source: imported.capture_source,
             move_source: move_source.then(|| src.to_path_buf()),
         })
     }

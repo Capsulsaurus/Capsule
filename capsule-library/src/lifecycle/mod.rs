@@ -101,7 +101,9 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{CullFlag, Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions};
+use capsule_core::sidecar::{
+    CaptureSource, DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions,
+};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
@@ -126,7 +128,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, outlook, read_failed, scan_exif, watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_exif, watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
@@ -624,6 +626,8 @@ impl StackPlacement {
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
     pub capture_time: Option<ResolvedCapture>,
+    /// What that time was taken from when its record says that it only stands in for one.
+    pub capture_time_stand_in: Option<CaptureSource>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
     /// The time the user corrected the capture time to. It is written as the user's correction,
@@ -726,6 +730,8 @@ pub struct SignedImport {
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,
+    /// What its capture time was taken from.
+    pub capture_source: CaptureSource,
 }
 
 /// A streamed import: everything the [streaming window](crate::import::execute_streaming) needs
@@ -742,6 +748,8 @@ pub struct StreamedImport {
     pub move_source: Option<PathBuf>,
     /// What the file's embedded text has and the sidecar does not.
     pub left_out: Vec<LeftOut>,
+    /// What its capture time was taken from.
+    pub capture_source: CaptureSource,
 }
 
 /// An offline Capsule workspace over a client library directory.

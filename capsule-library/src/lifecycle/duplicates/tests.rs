@@ -86,6 +86,51 @@ fn the_copy_kept_is_in_every_album_with_all_that_was_written() {
     assert_eq!(ws.duplicates().len(), 1);
 }
 
+/// A date that only stands in for a capture time never becomes a correction, however early it is,
+/// and any other time does where it replaces one.
+#[test]
+fn a_stand_in_date_is_never_written_as_a_correction() {
+    use capsule_core::sidecar::CaptureSource;
+
+    let known = Some(CaptureSource::Exporter);
+    let (file, clock) = (
+        Some(CaptureSource::Filesystem),
+        Some(CaptureSource::ImportClock),
+    );
+    let (early, late) = ("2001-02-03T04:05:06Z", "2010-01-01T00:00:00Z");
+    for (own, other, kept) in [
+        ((known, late), (file, early), late),
+        ((file, late), (file, early), late),
+        ((file, early), (known, late), late),
+        ((clock, late), (known, early), early),
+        ((known, late), (known, early), early),
+        // As a restore writes one that comes without its metadata.
+        ((file, early), (None, late), early),
+        ((file, late), (None, early), early),
+    ] {
+        let Fixture {
+            _lib,
+            mut ws,
+            copies: [keep, second, third],
+            ..
+        } = thrice();
+        for (id, (source, time)) in [(keep, own), (second, other), (third, other)] {
+            ws.append_lifecycle(&id, Action::MetadataUpdate, None, |sidecar, _| {
+                sidecar.capture_timestamp = time.to_owned();
+                sidecar.capture_source = source;
+            })
+            .unwrap();
+        }
+        ws.merge_duplicates(&keep, &[], 30).unwrap();
+        let sidecar = &ws.asset(&keep).unwrap().sidecar;
+        assert_eq!(
+            sidecar.effective_capture_timestamp(),
+            kept,
+            "{own:?} {other:?}"
+        );
+    }
+}
+
 #[test]
 fn only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies() {
     let Fixture {
