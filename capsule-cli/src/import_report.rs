@@ -92,6 +92,9 @@ pub struct FileImportOutcome {
     /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
     /// `rating` or `xmp`, once for each. The original keeps it.
     pub not_taken: Vec<&'static str>,
+    /// The names of the extended attributes of the file that the library's copy does not have, such as
+    /// `user.xdg.tags`.
+    pub attributes_not_taken: Vec<String>,
     /// For a file that `--relocate` left where it is, why, in one word: `symbolic_link`,
     /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
     /// `other_library`, `never_imported` or `with_primary`.
@@ -192,6 +195,8 @@ pub struct ImportReport {
     /// Imported files with an XMP packet that was refused or is in a format it is not read from.
     /// Whether it holds a caption, keyword or rating is not known.
     pub xmp_not_read: usize,
+    /// Imported files with extended attributes that the library's copy does not have.
+    pub attributes_not_taken: usize,
     /// Imported files that nothing says the capture time of, which are dated by their file. Files
     /// attached to a photo are not counted, here and in `undated`.
     pub dated_by_filesystem: usize,
@@ -242,6 +247,13 @@ impl ImportReport {
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            attributes_not_taken: summary
+                .outcomes
+                .iter()
+                .filter(|(_, outcome)| {
+                    matches!(outcome, ImportOutcome::Imported { attributes, .. } if !attributes.is_empty())
+                })
+                .count(),
             dated_by_filesystem: summary.dated_by(CaptureSource::Filesystem),
             undated: summary.dated_by(CaptureSource::ImportClock),
             folder_albums: None,
@@ -396,6 +408,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
+        attributes_not_taken: Vec::new(),
         left_because: None,
         capture_source: None,
         error: None,
@@ -408,6 +421,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             preview_to_make,
             left_out,
             capture_source,
+            attributes,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
@@ -415,6 +429,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
             line.capture_source = *capture_source;
+            line.attributes_not_taken.clone_from(attributes);
             line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
@@ -530,8 +545,20 @@ pub fn summary_line(report: &ImportReport) -> String {
         not_read: report.xmp_not_read,
     };
     parts.extend(text.sentences());
+    parts.extend(attributes_left(report.attributes_not_taken));
     parts.extend(stand_in_dates(report.dated_by_filesystem, report.undated));
     parts.join(" ")
+}
+
+/// How many files have extended attributes that stayed with their sources, as a sentence a person
+/// reads.
+pub(crate) fn attributes_left(files: usize) -> Option<String> {
+    (files > 0).then(|| {
+        format!(
+            "{files} with extended attributes, such as a file manager's tags, that the library does \
+             not have; '--json' names them."
+        )
+    })
 }
 
 /// How many files have a date that says nothing of when the photo was taken, as the sentences a

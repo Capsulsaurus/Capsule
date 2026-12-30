@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
 use crate::import::archive::FileTimes;
+use crate::import::attributes;
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -990,6 +991,13 @@ fn execute_candidate(
                         preview_to_make: receipt.preview_to_make,
                         left_out: receipt.left_out,
                         capture_source: photo.is_none().then_some(receipt.capture_source),
+                        // A relocated file is the source itself. A staged one has no attributes of
+                        // anybody's.
+                        attributes: if relocates || copies.are_staged() {
+                            Vec::new()
+                        } else {
+                            attributes::names_at(path)
+                        },
                     },
                 ));
             }

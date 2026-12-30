@@ -27,7 +27,7 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use crate::import_report::folders::{Filed, FolderReport};
-use crate::import_report::{TextLeft, stand_in_dates};
+use crate::import_report::{TextLeft, attributes_left, stand_in_dates};
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
@@ -92,6 +92,9 @@ pub struct StreamFileOutcome {
     /// For an imported file, what its capture time was taken from, as in the report of an import
     /// without `--stream`.
     pub capture_source: Option<CaptureSource>,
+    /// The names of the extended attributes that the library does not have, as in the report of an
+    /// import without `--stream`.
+    pub attributes_not_taken: Vec<String>,
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -142,6 +145,8 @@ pub struct StreamImportReport {
     pub text_not_taken: usize,
     /// Imported files with an XMP packet that was not read, counted as without `--stream`.
     pub xmp_not_read: usize,
+    /// Imported files with extended attributes that the library does not have.
+    pub attributes_not_taken: usize,
     /// Imported files dated by their file, counted as without `--stream`.
     pub dated_by_filesystem: usize,
     /// Imported files that got the time of the import, counted as without `--stream`.
@@ -187,6 +192,7 @@ impl StreamImportReport {
                     reason,
                     not_taken: Vec::new(),
                     capture_source: None,
+                    attributes_not_taken: Vec::new(),
                 }
             })
             .collect();
@@ -213,6 +219,7 @@ impl StreamImportReport {
                 reason,
                 not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
                 capture_source: o.capture_source,
+                attributes_not_taken: o.attributes.clone(),
             }
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -235,6 +242,10 @@ impl StreamImportReport {
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            attributes_not_taken: outcomes
+                .iter()
+                .filter(|outcome| !outcome.attributes_not_taken.is_empty())
+                .count(),
             dated_by_filesystem: dated_by(CaptureSource::Filesystem),
             undated: dated_by(CaptureSource::ImportClock),
             paused: run.halted.as_ref().map(StreamPause::from),
@@ -329,7 +340,8 @@ pub fn summary_line(report: &StreamImportReport) -> String {
         not_read: report.xmp_not_read,
     };
     let dates = stand_in_dates(report.dated_by_filesystem, report.undated);
-    for sentence in text.sentences().chain(dates) {
+    let attributes = attributes_left(report.attributes_not_taken);
+    for sentence in text.sentences().chain(attributes).chain(dates) {
         let _ = write!(line, " {sentence}");
     }
     line

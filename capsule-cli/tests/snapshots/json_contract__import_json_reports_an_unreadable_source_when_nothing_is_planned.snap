@@ -5,6 +5,7 @@ expression: "run(&scratch,\n&[\"import\", path(&missing), \"--library\", path(&s
 status: 8
 --- stdout ---
 {
+  "attributes_not_taken": 0,
   "candidates": 1,
   "dated_by_filesystem": 0,
   "derivatives_decode_failed": 0,
@@ -22,6 +23,7 @@ status: 8
   "outcomes": [
     {
       "asset_id": null,
+      "attributes_not_taken": [],
       "capture_source": null,
       "deferred_formats": 0,
       "derivatives": null,

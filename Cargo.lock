@@ -753,6 +753,7 @@ dependencies = [
  "ratatui-image",
  "reqwest",
  "rusqlite",
+ "rustix 1.1.6",
  "secrecy",
  "serde",
  "serde_json",

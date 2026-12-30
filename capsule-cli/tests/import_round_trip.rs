@@ -2122,6 +2122,49 @@ fn awkward_names_come_through_a_relocating_import() {
     awkward_names_come_through(&["--relocate"]);
 }
 
+/// The tags a file manager keeps in the file system are named by an import that copies. One that
+/// relocates keeps them, since the file is the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn tags_of_the_file_system_are_named_by_a_copy_and_kept_by_a_relocation() {
+    const TAGS: &str = "user.xdg.tags";
+    for relocates in [false, true] {
+        let fx = fixture();
+        let photos = fx.home.join("photos");
+        write_files(
+            &photos,
+            &[("tagged.jpg", b"tagged"), ("plain.jpg", b"plain")],
+        );
+        let tagged = photos.join("tagged.jpg");
+        rustix::fs::setxattr(&tagged, TAGS, b"beach", rustix::fs::XattrFlags::empty())
+            .expect("the scratch file system keeps extended attributes");
+        let mut import = vec!["import", path(&photos), "--json"];
+        import.extend(["--library", path(&fx.library), "--passphrase-stdin"]);
+        import.extend(relocates.then_some("--relocate"));
+        let report: serde_json::Value =
+            serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+        assert_eq!(count(&report, "imported"), 2, "{report}");
+
+        let lines = report["outcomes"].as_array().expect("outcomes");
+        let line = lines.iter().find(|line| line["path"] == path(&tagged));
+        let named = &line.expect("its line")["attributes_not_taken"];
+        let original = reopened(&fx)
+            .original_path(&asset_of(&report, &tagged))
+            .expect("its original");
+        let mut held = [0; 16];
+        let held = rustix::fs::getxattr(&original, TAGS, &mut held[..]);
+        if relocates {
+            assert_eq!(count(&report, "attributes_not_taken"), 0, "{report}");
+            assert_eq!(named, &serde_json::json!([]));
+            assert_eq!(held, Ok(b"beach".len()));
+        } else {
+            assert_eq!(count(&report, "attributes_not_taken"), 1, "{report}");
+            assert_eq!(named, &serde_json::json!([TAGS]));
+            assert!(held.is_err(), "the copy has them: the report is wrong");
+        }
+    }
+}
+
 /// A photo is known by its bytes, so one with an odd ending is still a photo with a thumbnail.
 #[test]
 fn a_photo_with_an_odd_ending_is_still_shown() {

@@ -20,6 +20,7 @@ fn imported(
             preview_to_make: false,
             left_out: Vec::new(),
             capture_source: Some(CaptureSource::Embedded),
+            attributes: Vec::new(),
         },
     )
 }
@@ -108,6 +109,34 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
         summary_line(&report),
         "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with a caption, keyword or rating that \
          was not all taken; their originals keep it."
+    );
+}
+
+/// What a file system keeps beside a file and the library's copy lacks is counted, named by file,
+/// and said.
+#[test]
+fn the_report_names_the_attributes_that_were_not_taken() {
+    let (path, mut outcome) = imported("/src/photo.jpg", DerivativeStatus::Decoded, 0);
+    if let ImportOutcome::Imported { attributes, .. } = &mut outcome {
+        *attributes = vec!["user.baloo.rating".to_owned(), "user.xdg.tags".to_owned()];
+    }
+    let plain = imported("/src/plain.jpg", DerivativeStatus::Decoded, 0);
+    let report = ImportReport::new(2, 2, &ran(vec![(path, outcome), plain]));
+
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    assert_eq!(json["attributes_not_taken"], 1);
+    assert_eq!(
+        json["outcomes"][0]["attributes_not_taken"],
+        serde_json::json!(["user.baloo.rating", "user.xdg.tags"])
+    );
+    assert_eq!(
+        json["outcomes"][1]["attributes_not_taken"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        summary_line(&report),
+        "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with extended attributes, such as a file \
+         manager's tags, that the library does not have; '--json' names them."
     );
 }
 

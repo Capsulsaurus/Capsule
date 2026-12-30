@@ -90,6 +90,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   uploads it, and deletes the library's local copy once the server confirms it holds the file. You
   must be signed in first. If the connection drops, the run stops; run the same command again.
   Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
+- Tags and ratings that a file manager keeps in the file system, not in the photo, are not copied. The report
+  counts the files that have such extended attributes, and `--json` names them. `--stream --move` deletes
+  the source, and they are gone with it. `--relocate` keeps them.
 - `capsule import /mnt/photos --library /mnt/library --relocate` moves your files into the library instead
   of copying them, so it needs almost no free space. It is for a collection too large to be on the disk
   twice. **Have another copy of the files first.** Afterwards the library holds the only copy on that

@@ -29,6 +29,7 @@ use capsule_core::import::scan::ImportCandidate;
 use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
+use crate::import::attributes;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes};
 use crate::import::executor_cancellation::CancellationToken;
@@ -150,6 +151,9 @@ pub struct StreamedOutcome {
     /// For an imported file, what its capture time was taken from. `None` for one attached to a
     /// photo.
     pub capture_source: Option<CaptureSource>,
+    /// For an imported file, the names of the extended attributes the source has and the library
+    /// does not.
+    pub attributes: Vec<String>,
 }
 
 /// What became of one file in the streaming window.
@@ -486,6 +490,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         state,
         left_out: Vec::new(),
         capture_source: None,
+        attributes: Vec::new(),
     }
 }
 
@@ -609,6 +614,7 @@ where
                 state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
                 left_out: Vec::new(),
                 capture_source: None,
+                attributes: Vec::new(),
             });
             continue;
         }
@@ -639,6 +645,7 @@ where
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
                     capture_source: None,
+                    attributes: Vec::new(),
                 });
                 continue;
             }
@@ -655,6 +662,13 @@ where
             imported_members.push((imported.asset_id.to_string(), *role));
         }
 
+        // Before the release, which can delete a source that is moved.
+        let attributes = if copies.are_staged() {
+            Vec::new()
+        } else {
+            attributes::names_at(path)
+        };
+
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.
         if let Err(halt) = uploader.upload(workspace, &imported) {
@@ -665,6 +679,7 @@ where
                 state: StreamedState::UploadHalted,
                 left_out: imported.left_out,
                 capture_source: photo.is_none().then_some(imported.capture_source),
+                attributes,
             });
             halted = Some(halt.into());
             break;
@@ -679,6 +694,7 @@ where
             state,
             left_out: imported.left_out,
             capture_source: photo.is_none().then_some(imported.capture_source),
+            attributes,
         });
     }
 

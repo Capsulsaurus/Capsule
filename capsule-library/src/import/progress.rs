@@ -37,6 +37,9 @@ pub enum ImportOutcome {
         /// What its capture time was taken from. `None` for a file attached to a photo, whose own
         /// date dates no photo.
         capture_source: Option<CaptureSource>,
+        /// The names of the extended attributes the source has and the library's copy does not, such
+        /// as the tags of a file manager. Empty for a file that was relocated, which keeps them.
+        attributes: Vec<String>,
     },
     DuplicateSkipped {
         existing_uuid: String,

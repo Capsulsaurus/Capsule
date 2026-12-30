@@ -23,8 +23,9 @@ fn the_report_names_what_was_not_taken() {
         state: StreamedState::Released,
         left_out,
         capture_source: Some(source),
+        attributes: Vec::new(),
     };
-    let run = StreamingReport {
+    let mut run = StreamingReport {
         outcomes: vec![
             released(
                 "/src/a/1.jpg",
@@ -40,8 +41,15 @@ fn the_report_names_what_was_not_taken() {
         ],
         halted: None,
     };
+    run.outcomes[0].attributes = vec!["user.xdg.tags".to_owned()];
     let report = StreamImportReport::new(&plan, &run);
     let json = serde_json::to_value(&report).expect("the report serializes");
+    assert_eq!(json["attributes_not_taken"], 1);
+    assert_eq!(
+        json["outcomes"][0]["attributes_not_taken"],
+        serde_json::json!(["user.xdg.tags"])
+    );
+    assert!(summary_line(&report).contains("1 with extended attributes"));
     let not_taken = |at: usize| json["outcomes"][at]["not_taken"].clone();
     assert_eq!(not_taken(0), serde_json::json!(["rating", "keyword"]));
     assert_eq!(not_taken(1), serde_json::json!(["xmp"]));
@@ -55,7 +63,8 @@ fn the_report_names_what_was_not_taken() {
         "Done: 3 imported and released, 0 kept on this device, 0 duplicate(s), 0 error(s). \
          1 with a caption, keyword or rating that was not all taken; their originals keep it. \
          1 with XMP metadata that was not read and may hold a caption, keywords or a rating; \
-         their originals keep it. 1 that do not say when they were taken are dated by their file; \
+         their originals keep it. 1 with extended attributes, such as a file manager's tags, that \
+         the library does not have; '--json' names them. 1 that do not say when they were taken are dated by their file; \
          'capsule repair capture-time' lists them. 1 without any usable date got the time of the \
          import; 'capsule repair capture-time' lists them."
     );
@@ -133,6 +142,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         state,
         left_out: vec![],
         capture_source: None,
+        attributes: Vec::new(),
     };
     let run = StreamingReport {
         outcomes: vec![

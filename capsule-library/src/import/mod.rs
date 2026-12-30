@@ -3,6 +3,7 @@
 //! upload policy — is `capsule_core::import`, re-exported here so callers name one path.
 
 pub(crate) mod archive;
+pub(crate) mod attributes;
 pub(crate) mod camera;
 pub(crate) mod dry_run;
 pub(crate) mod enrichment;
