@@ -1,4 +1,5 @@
 use super::*;
+use crate::exif::LeftOut;
 
 /// A JPEG carrying nothing but a valid EXIF APP1 segment with `DateTimeOriginal`.
 ///
@@ -91,4 +92,25 @@ fn bytes_that_are_not_an_exif_container_extract_to_nothing() {
         extract_exif_from_bytes(b"not an image"),
         ExifExtract::default()
     );
+}
+
+/// A TIFF is not read a second time for its text, and gives the same from a reader as from memory.
+#[test]
+fn a_tiff_gives_the_same_from_a_reader_and_from_memory() {
+    let packet = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF \
+        xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description \
+        xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='4'/></rdf:RDF></x:xmpmeta>";
+    let mut tiff = b"MM\0\x2A\0\0\0\x08\0\x01\x02\xBC\0\x01".to_vec();
+    tiff.extend(u32::try_from(packet.len()).unwrap().to_be_bytes());
+    tiff.extend(26_u32.to_be_bytes());
+    tiff.extend([0; 4]);
+    tiff.extend(packet);
+    let extract = extract_exif_from_bytes(&tiff);
+    assert_eq!(extract.embedded.rating, Some(4));
+    assert_eq!(extract, extract_exif_from_reader(&mut Cursor::new(&tiff)));
+    // One whose directories do not read still says that it has a packet.
+    let broken = [b"MM\0\x2A\xFF\xFF\xFF\xFF".as_slice(), packet].concat();
+    let extract = extract_exif_from_bytes(&broken);
+    assert_eq!(extract.embedded.left_out, [LeftOut::Xmp]);
+    assert_eq!(extract, extract_exif_from_reader(&mut Cursor::new(&broken)));
 }

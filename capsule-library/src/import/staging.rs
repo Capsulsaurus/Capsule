@@ -32,6 +32,15 @@ pub(crate) enum ReadError {
     /// It was to be moved in place and cannot be, so it was not read.
     #[error("the file stays where it is: {0}")]
     Left(LeftInPlace),
+    /// The scan could not read what would be signed of it
+    /// ([`unread`](capsule_core::import::scan::ScanResult::unread)).
+    #[error("{reason}")]
+    Unknown {
+        /// Why.
+        reason: String,
+        /// Its bytes, where another file of the run may have the same and has to wait too.
+        hash: Option<Hash32>,
+    },
 }
 
 /// A source file that was read once, from its first byte to its last.

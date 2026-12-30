@@ -614,6 +614,44 @@ fn a_purge_leaves_the_record_as_it_was() {
     assert_eq!(ws.asset_ids(), [kept]);
 }
 
+/// Refuse every row of an asset from here on, as a catalog that cannot be written to does. Undone by
+/// [`allow_rows`].
+pub(in crate::import) fn refuse_rows(ws: &Workspace) {
+    let trigger = "CREATE TRIGGER refuse_assets BEFORE INSERT ON assets
+                   BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
+    ws.db().connection().execute_batch(trigger).unwrap();
+}
+
+pub(in crate::import) fn allow_rows(ws: &Workspace) {
+    let undo = "DROP TRIGGER refuse_assets";
+    ws.db().connection().execute_batch(undo).unwrap();
+}
+
+/// Its signed files are on disk when its row is refused, so the next open has the asset. The record is
+/// left for that open to settle, and one that failed before is recorded as failed at once.
+#[test]
+fn a_file_that_fails_after_it_was_written_is_settled_by_the_next_open() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(src.path().join("a.jpg"), b"photo").unwrap();
+    let mut ws = create(lib.path());
+    refuse_rows(&ws);
+    import(&mut ws, src.path());
+    assert!(ws.asset_ids().is_empty());
+    allow_rows(&ws);
+
+    let run = runs(lib.path()).remove(0);
+    assert_eq!(run.state, RunState::Running, "left open");
+    assert_eq!(outcome_of(&run, "a.jpg").0, RecordedOutcome::Pending);
+    drop(ws);
+
+    let ws = reopen(lib.path());
+    assert_agrees(&ws);
+    let run = runs(lib.path()).remove(0);
+    let (outcome, asset_id) = outcome_of(&run, "a.jpg");
+    assert_eq!(outcome, RecordedOutcome::Imported);
+    assert_eq!(ws.asset_ids(), [asset_id.unwrap()]);
+}
+
 /// Blocks the import for good when the second file reaches the stage named.
 struct HangAt {
     stage: ImportStage,

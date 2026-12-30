@@ -64,6 +64,7 @@ mod decode;
 mod derivative;
 mod detect;
 mod error;
+mod jpeg_end;
 mod rendition;
 mod resize;
 mod tiff_bounds;
@@ -89,6 +90,7 @@ pub use self::derivative::{
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
+pub use self::jpeg_end::jpeg_picture_end;
 pub use self::rendition::{RenditionFormat, RenditionSize, render_still};
 pub use self::resize::{capped_dimensions, downscale_rgba8};
 // `DerivativeFormat` and `verify_derivative_format` are deliberately *not* re-exported here: they are

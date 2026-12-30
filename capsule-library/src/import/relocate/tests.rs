@@ -14,19 +14,22 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+use capsule_core::media::video::fixtures::mov_recorded;
 use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
 use super::*;
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
-use crate::import::steady::faults;
+use crate::import::staging::{StagedSource, Staging};
+use crate::import::steady::faults::{self, Op};
 use crate::import::{
     CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome, RunState,
     execute, plan, scan_paths,
 };
 use crate::library::space::room;
 use crate::lifecycle::Workspace;
+use crate::lifecycle::derivative_fixtures::jpeg;
 
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
@@ -333,6 +336,142 @@ fn a_file_is_read_and_not_copied() {
     let read = faults::bytes_read(&fixture.source().join("a.bin"));
     assert!(read < bytes.len() as u64 + (64 << 10), "{read}");
     assert!(read >= bytes.len() as u64, "{read}");
+}
+
+/// Look at the file at `path` and hash it where it is, as a run that relocates does first.
+fn read_in_place(ws: &Workspace, path: &Path) -> StagedSource {
+    let volume = Volume::of(ws.root()).unwrap();
+    let staged = Staging::of(ws.root()).read_in_place(path, &volume, &|| false);
+    staged.unwrap().unwrap()
+}
+
+/// Nothing is copied, so the decoder reads the source as well, over a failure that passes: at the
+/// start of the file, where it is held, and in the search for the end of the picture of a large one.
+#[test]
+fn the_read_for_the_decoder_is_tried_again() {
+    let fixture = Fixture::new();
+    let ws = library(&fixture.library());
+    for (from, behind) in [(0, 0), (1 << 16, 1 << 20), (1 << 16, 17 << 20)] {
+        let photo = [jpeg(64, 48, None), vec![7; behind]].concat();
+        let path = fixture.write("a.jpg", &photo, 0);
+        let staged = read_in_place(&ws, &path);
+        let waited = faults::paused(&path);
+        faults::fail_from(&path, Op::Read, from, 3);
+        let read = ws.read_staged(staged, &path, None);
+        assert!(read.is_ok(), "{from}, {behind}: {:?}", read.err());
+        assert!(faults::paused(&path) > waited, "nothing was tried again");
+    }
+}
+
+/// What the container of a video says is signed, so a read that fails is not one of a video that says
+/// nothing (pipeline S10). A damaged container is that, and the video is imported all the same.
+#[test]
+fn a_video_whose_container_does_not_read_is_not_imported_without_its_facts() {
+    let fixture = Fixture::new();
+    let ws = library(&fixture.library());
+    // 2020-01-01, in seconds since 1904.
+    let video = mov_recorded(3_660_681_600, None);
+    // The index comes long after the start, which is all that the EXIF step reads.
+    let kind_ends = u32::from_be_bytes(video[..4].try_into().unwrap()) as usize;
+    let gap = [
+        &(1_u32 << 17).to_be_bytes()[..],
+        b"free",
+        &vec![0; (1 << 17) - 8],
+    ]
+    .concat();
+    let video = [&video[..kind_ends], &gap, &video[kind_ends..]].concat();
+    let read = |bytes: &[u8], failures: u32| {
+        let path = fixture.write("a.mov", bytes, 0);
+        let staged = read_in_place(&ws, &path);
+        faults::fail_from(&path, Op::Read, 1 << 16, failures);
+        let read = ws.read_staged(staged, &path, None);
+        read.map(|source| source.container_time().cloned())
+    };
+    let stated = read(&video, 0).unwrap();
+    assert!(stated.is_some());
+    assert_eq!(read(&video, 3).unwrap(), stated);
+
+    let endless = [&[0, 0, 0, 1][..], b"moov", &i64::MAX.to_be_bytes()].concat();
+    let endless = [&video[..kind_ends], &endless, &[0; 256]].concat();
+    for damaged in [
+        b"no container at all".as_slice(),
+        &video[..1 << 17],
+        &endless,
+    ] {
+        assert_eq!(read(damaged, 0).unwrap(), None);
+    }
+
+    let refused = read(&video, u32::MAX).err().unwrap();
+    assert!(refused.to_string().contains("a.mov"), "{refused}");
+}
+
+/// Where the identifier of one half of a Live Photo could not be read, the other half waits too, as
+/// their name does not say that they belong together. The next run pairs them by identifier, or not.
+#[test]
+fn a_half_of_a_live_photo_waits_for_the_other_and_not_for_its_name() {
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    let other = "7F0C5D1A-93B2-4E8A-8C44-5D2E6B1F9A30";
+    let video = mov_recorded(0, Some("2021-05-06T07:08:09+0200"));
+    let cases = [
+        (
+            "the right one",
+            iphone_heic(id),
+            iphone_mov(id),
+            (1, vec![2]),
+        ),
+        ("another", iphone_heic(id), iphone_mov(other), (2, vec![])),
+        ("none", iphone_heic(id), video, (2, vec![])),
+    ];
+    for (case, still, clip, wanted) in cases {
+        let files = [("IMG_1.HEIC", still), ("IMG_1.MOV", clip)];
+        for lost in ["IMG_1.MOV", "IMG_1.HEIC"] {
+            for mode in [ImportMode::Relocate, ImportMode::Copy] {
+                let case = format!("{case}, {lost}, {mode:?}");
+                let fixture = Fixture::with(&files);
+                let mut ws = library(&fixture.library());
+                // As often as the scan asks, so that the import itself could read it.
+                faults::fail(&fixture.source().join(lost), Op::Open, 4);
+                let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+                // A clip that says it is none belongs to no still.
+                let free = usize::from(case.starts_with("none") && lost == "IMG_1.HEIC");
+                assert_eq!(
+                    (summary.imported_count(), summary.error_count()),
+                    (free, 2 - free),
+                    "{case}: {summary:?}"
+                );
+                assert!(fixture.source().join(lost).is_file());
+
+                let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+                assert_eq!(summary.imported_count(), 2 - free, "{case}: {summary:?}");
+                assert_eq!(shown(&ws), wanted, "{case}");
+            }
+        }
+    }
+}
+
+/// A copy of a half that waits does as well. It would be moved away alone, and the half stay behind as
+/// its duplicate.
+#[test]
+fn a_copy_of_a_half_that_waits_stays_with_it() {
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    let files = [
+        ("a/IMG_1.HEIC", iphone_heic(id)),
+        ("a/IMG_1.MOV", iphone_mov(id)),
+        ("b/copy.HEIC", iphone_heic(id)),
+    ];
+    for mode in [ImportMode::Relocate, ImportMode::Copy] {
+        let fixture = Fixture::with(&files);
+        let mut ws = library(&fixture.library());
+        faults::fail(&fixture.source().join("a/IMG_1.MOV"), Op::Open, 4);
+        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(summary.error_count(), 3, "{mode:?}: {summary:?}");
+        for (name, _) in &files {
+            assert!(fixture.source().join(name).is_file(), "{mode:?}: {name}");
+        }
+
+        import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode:?}");
+    }
 }
 
 // ── Kills ───────────────────────────────────────────────────────────────────
@@ -1099,6 +1238,43 @@ fn a_file_that_changes_is_left_as_it_is_now() {
     fs::write(&new, b"written again").unwrap();
     fs::rename(&new, &path).unwrap();
     assert!(!held.is_unchanged().unwrap());
+}
+
+/// The EXIF of a TIFF is read by itself, after the read for the hash. A file that is saved during it
+/// is not imported with what either of the two said.
+#[test]
+fn a_tiff_that_is_saved_while_its_metadata_is_read_is_left_as_it_is_now() {
+    // One directory with `Model`, and no picture.
+    let tiff = |model: &[u8; 3]| {
+        let mut tiff = b"II\x2A\0\x08\0\0\0\x01\0\x10\x01\x02\0\x04\0\0\0".to_vec();
+        tiff.extend(model);
+        tiff.resize(1 << 20, 0);
+        tiff
+    };
+    let fixture = Fixture::with(&[("a.tiff", tiff(b"Old"))]);
+    let path = fixture.source().join("a.tiff");
+    let mut ws = library(&fixture.library());
+    // Past the read for the hash and the start that tells what the file is.
+    let (hashed, head) = (1 << 20, 64 << 10);
+    faults::edit_after(&path, hashed + head, &tiff(b"New"));
+    let summary = relocate(&mut ws, &fixture.source());
+    assert!(
+        matches!(outcome_of(&summary, &path), ImportOutcome::ChangedSincePlan),
+        "{summary:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), tiff(b"New"));
+    assert!(ws.asset_ids().is_empty());
+
+    // Saved once more in peace, it is imported as it is.
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    let camera = ws
+        .asset(&ws.asset_ids()[0])
+        .unwrap()
+        .sidecar
+        .camera_id
+        .clone();
+    assert_eq!(camera.unwrap().model, "New");
 }
 
 /// Something is saved under the old name before the file is put back: neither is replaced, the

@@ -29,7 +29,8 @@ pub use self::originals::{CopiedOriginals, Located, Stray, overlaps_library};
 use self::originals::{Unclaimed, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
-use super::open::{original_extension, read_chain, signed_original_extension};
+use super::open::{read_chain, signed_original_extension};
+use super::original_names::OriginalNames;
 use super::placement::{is_month_folder, month_folder_of};
 use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
@@ -339,11 +340,13 @@ impl Workspace {
         }
         // Assets whose files are not where they are looked for: of these nothing else is judged.
         let mut displaced = HashSet::new();
+        // A check changes no file.
+        let names = OriginalNames::default();
         let entries: Vec<_> = found.iter().collect();
         for of_one in entries.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
             let id = of_one[0].0.0;
             let is_tombstone = self.purged.contains_key(&id) && !self.assets.contains_key(&id);
-            if !is_tombstone && !self.judge_files(id, of_one, &mut report) {
+            if !is_tombstone && !self.judge_files(id, of_one, &names, &mut report) {
                 displaced.insert(id);
             }
         }
@@ -398,6 +401,7 @@ impl Workspace {
         &self,
         id: Uuid,
         of_one: &[(&(Uuid, PathBuf), &Files)],
+        names: &OriginalNames,
         report: &mut IntegrityReport,
     ) -> bool {
         let held = self.assets.get(&id);
@@ -410,7 +414,7 @@ impl Workspace {
         if recorded.is_empty() {
             for ((_, dir), files) in of_one {
                 if is_month_folder(&self.root, dir) {
-                    self.judge_folder(id, dir, files, report);
+                    self.judge_folder(id, dir, files, names, report);
                 }
             }
             return true;
@@ -419,11 +423,11 @@ impl Workspace {
         let (sets, spares): (Vec<_>, Vec<_>) =
             (recorded.iter().copied()).partition(|(_, files)| files.names_asset());
         if !spares.is_empty() && sets.iter().any(|(_, files)| files.metadata) {
-            let is_in_place = self.judge_sets(id, &sets, report);
+            let is_in_place = self.judge_sets(id, &sets, names, report);
             self.judge_spares(id, &sets, &spares, report);
             return is_in_place;
         }
-        self.judge_sets(id, &recorded, report)
+        self.judge_sets(id, &recorded, names, report)
     }
 
     /// Judge the sets of records of asset `id`, which are in the folders of `recorded`, as
@@ -432,6 +436,7 @@ impl Workspace {
         &self,
         id: Uuid,
         recorded: &[(&PathBuf, &Files)],
+        names: &OriginalNames,
         report: &mut IntegrityReport,
     ) -> bool {
         let held = self.assets.get(&id);
@@ -443,7 +448,7 @@ impl Workspace {
         if let [(only, files)] = recorded
             && **only == belongs
         {
-            self.judge_folder(id, only, files, report);
+            self.judge_folder(id, only, files, names, report);
             return true;
         }
         let longer = self.longest_chain(&id, recorded);
@@ -570,7 +575,14 @@ impl Workspace {
     }
 
     /// Judge the records of asset `id` in the month's folder `dir`.
-    fn judge_folder(&self, id: Uuid, dir: &Path, files: &Files, report: &mut IntegrityReport) {
+    fn judge_folder(
+        &self,
+        id: Uuid,
+        dir: &Path,
+        files: &Files,
+        names: &OriginalNames,
+        report: &mut IntegrityReport,
+    ) {
         // What a newer version wrote reads as nothing here, and is no damage. Read from the
         // files, not from what `open` found: they may have been damaged since.
         if !self.assets.contains_key(&id)
@@ -602,7 +614,7 @@ impl Workspace {
         }
         let damage = match held {
             Some(asset) => self.record_damage(asset),
-            None => self.unheld_damage(dir, &id, files),
+            None => self.unheld_damage(dir, &id, files, names),
         };
         if let Some((damage, file)) = damage {
             report.findings.push(self.finding(id, file, damage, held));
@@ -795,7 +807,13 @@ impl Workspace {
     }
 
     /// What is wrong with files whose asset this workspace could not open, and which file.
-    fn unheld_damage(&self, dir: &Path, id: &Uuid, files: &Files) -> Option<(Damage, PathBuf)> {
+    fn unheld_damage(
+        &self,
+        dir: &Path,
+        id: &Uuid,
+        files: &Files,
+        names: &OriginalNames,
+    ) -> Option<(Damage, PathBuf)> {
         let path = Record::Sidecar.path_in(dir, id);
         if files.chain {
             let chain_path = Record::Chain.path_in(dir, id);
@@ -816,7 +834,7 @@ impl Workspace {
         if self.assets.contains_key(id) {
             return None;
         }
-        let ext = original_extension(dir, id)?;
+        let ext = names.ending(dir, id)?;
         Some((
             Damage::OriginalWithoutRecord,
             dir.join(original_name(id, &ext)),
@@ -920,10 +938,11 @@ impl Workspace {
         }
         write_durable(&finding.path, &sidecar.to_canonical_vec())
             .map_err(|e| io("write", &finding.path, &e))?;
-        let asset = self.restore_one_asset(&chain_path, id)?;
+        let names = OriginalNames::default();
+        let asset = self.restore_one_asset(&chain_path, id, &names)?;
         self.index_asset_row(&asset)?;
-        self.hold_restored(asset, dir);
-        self.settle_apart(&[id]);
+        self.hold_restored(asset, dir, &names);
+        self.settle_apart(&[id], &names);
         self.unanchored
             .retain(|unanchored| unanchored.path != finding.path);
         tracing::info!("integrity: the sidecar was rebuilt from the sealed metadata");

@@ -34,9 +34,21 @@ pub struct ExifExtract {
 
 /// Extract the EXIF fields Capsule indexes from a file's bytes.
 ///
-/// The in-memory form of [`extract_exif_from_reader`]; see it for the contract.
+/// The in-memory form of [`extract_exif_from_reader`]; see it for the contract. The bytes are
+/// borrowed, but those of a file that [`is_held_for_exif`] are copied once.
 pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
-    extract_exif_from_reader(&mut Cursor::new(bytes))
+    let exif = Record::read(&mut Cursor::new(bytes));
+    let head = &bytes[..bytes.len().min(SNIFFED_BYTES as usize)];
+    let has_text = exif.is_some() || StillFormat::from_bytes(head).is_some();
+    let embedded = has_text.then(|| embedded_text(bytes, exif.as_ref().and_then(Record::main)));
+    fields_of(exif, embedded.unwrap_or_default())
+}
+
+/// Whether the EXIF of a file that starts with `head` is read by holding all of it: a TIFF, and most
+/// RAW files are one. Its directories may be anywhere, and kamadak-exif keeps the file with them.
+#[must_use]
+pub fn is_held_for_exif(head: &[u8]) -> bool {
+    head.starts_with(b"II*\0") || head.starts_with(b"MM\0*")
 }
 
 /// Extract the EXIF fields Capsule indexes from a seekable reader over a file's contents.
@@ -45,16 +57,25 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 /// hands a buffered file handle here). Contents that are not an EXIF container yield no EXIF
 /// rather than an error — a file without it is ordinary, not a failure. The containers are those that
 /// `exif::raw` lists. An EXIF container and a still are rewound and read to their end, for the text
-/// a program embedded; a read failure there leaves it empty. Anything else is read only as far as
-/// the sniffs need, so a large original that is neither is never held whole.
+/// a program embedded; a read failure there leaves it empty. They are held once. Anything else is
+/// read only as far as the sniffs need, so a large original that is neither is never held whole.
 pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtract {
     let exif = Record::read(reader);
-    let whole = (exif.is_some() || is_still(reader))
-        .then(|| read_whole(reader))
-        .flatten();
-    let embedded = whole
-        .as_deref()
-        .map_or_default(|bytes| embedded_text(bytes, exif.as_ref().and_then(Record::main)));
+    let main = exif.as_ref().and_then(Record::main);
+    let head = read_head(reader);
+    let embedded = match main {
+        // The record has the whole file.
+        Some(main) if is_held_for_exif(&head) => embedded_text(main.buf(), Some(main)),
+        _ if exif.is_some() || StillFormat::from_bytes(&head).is_some() => {
+            read_whole(reader).map_or_default(|bytes| embedded_text(&bytes, main))
+        }
+        _ => EmbeddedText::default(),
+    };
+    fields_of(exif, embedded)
+}
+
+/// The fields of the record `exif`, with the text `embedded` in the file.
+fn fields_of(exif: Option<Record>, embedded: EmbeddedText) -> ExifExtract {
     let Some(exif) = exif else {
         return ExifExtract {
             embedded,
@@ -111,13 +132,13 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     }
 }
 
-/// Whether the reader's contents start as a still image does.
-fn is_still<R: Read + Seek>(reader: &mut R) -> bool {
+/// What the reader's contents start with. Nothing where that cannot be read.
+fn read_head<R: Read + Seek>(reader: &mut R) -> Vec<u8> {
     let mut head = Vec::new();
     let read = reader
         .seek(SeekFrom::Start(0))
         .and_then(|_| reader.by_ref().take(SNIFFED_BYTES).read_to_end(&mut head));
-    read.is_ok() && StillFormat::from_bytes(&head).is_some()
+    read.map_or_default(|_| head)
 }
 
 /// The reader's whole contents from the start, or `None` if rewinding or reading fails.
