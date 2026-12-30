@@ -832,12 +832,12 @@ pub struct SignedImportOptions {
 /// When the preview of an imported still is made. Its thumbnail is always made at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Previews {
-    /// At import, for a caller that has nobody to make it later.
+    /// At import, so that no original is read again for it.
     #[default]
     Now,
-    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest:
-    /// a preview takes far longer than everything else an import does. A still that is its own
-    /// preview is marked so at import all the same.
+    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest,
+    /// for a user who is short of time or room. A still that is its own preview is marked so at import
+    /// all the same.
     Later,
 }
 

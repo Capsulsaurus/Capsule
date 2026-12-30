@@ -1614,7 +1614,8 @@ fn the_room_asked_for_is_that_of_the_records() {
     ];
     let fixture = Fixture::with(&files);
     let mut ws = library(&fixture.library());
-    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE;
+    let previews = 3 * 400_000 / 8;
+    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE + previews;
     room::say(&fixture.library(), needed - 1);
     let error = import(&mut ws, &fixture.source(), ImportMode::Relocate).unwrap_err();
     let space = *error.downcast::<NotEnoughSpace>().unwrap();

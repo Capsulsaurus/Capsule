@@ -102,7 +102,7 @@ run began.
 | The last two together                    | 3.8 s  | 3.6 to 4.2 s       |                |                        |
 
 Those builds made AVIF and JXL. Each tier is now one JPEG (:adr[0059]). The same import with it, against a trial build
-that makes the preview during the import as well. Twelve copies each of three photographs, of 21 to 30 megapixels, three
+that made the preview during the import as well, as an import now does. Twelve copies each of three photographs, of 21 to 30 megapixels, three
 rounds with the two taking turns, the command line's release build on the same machine at a load of 12 to 26.
 
 | For all 36 photos                   | Median | Fastest to slowest | Processor time | Peak memory of the run |
@@ -114,6 +114,22 @@ rounds with the two taking turns, the command line's release build on the same m
 One tier of a noisy JPEG of 24 megapixels as such a JPEG, already decoded, reduced and encoded on one core, twenty rounds
 under a load of about 30: a median of 36 ms for the thumbnail and 307 ms for the preview. Converting a photo in a wider
 colour space (:rule[design/thumbnails#F6]) adds 0.2 ms to the thumbnail and 20 ms to the preview.
+
+RAW photos, 24 copies of one file at a time, on 24 cores at a load of 13 to 20, the same machine. The first two are files
+of a Sony RX100 III and a Fujifilm X-T3. No camera file of more than 26 megapixels was at hand, so the last two are
+uncompressed DNG files with a made-up mosaic, which spare the decoder the unpacking and have small previews. One run
+with thumbnails only, and two with both tiers.
+
+| 24 RAW photos of                     | Thumbnails only | Processor time | Both tiers     | Processor time | Peak memory, both tiers |
+| ------------------------------------ | --------------- | -------------- | -------------- | -------------- | ----------------------- |
+| 20 megapixels, Sony ARW              | 10.7 s          | 23.7 s         | 5.4 to 5.7 s   | 30.9 to 32.4 s | 3.3 GB                  |
+| 26 megapixels, X-Trans, Fujifilm RAF | 9.6 s           | 73.3 s         | 10.5 to 11.6 s | 84.4 to 90.1 s | 3.3 GB                  |
+| 24 megapixels, synthetic DNG         | 9.0 s           | 43.8 s         | 8.7 to 8.9 s   | 49.5 to 50.2 s | 3.5 to 4.0 GB           |
+| 45 megapixels, synthetic DNG         | 19.7 s          | 83.0 s         | 20.1 to 22.3 s | 91.2 to 92.6 s | 5.7 to 6.1 GB           |
+
+The 10.7 s was one slow run, not a cost of thumbnails. The preview adds 0.3 to 0.7 s of one core to a RAW photo, and
+nothing measurable to the peak. At 45 megapixels the peak is above the allowance of 4 GiB
+(:rule[design/import/pipeline#E8]), with the preview and without it (6.4 GB). One such photo alone took 0.7 GB.
 
 Those imports made placeholders with Chromahash 0.7, which took about 4 s of one core for each photo and 80 bytes of
 memory for each pixel. Chromahash 0.8 averages the photo down first. One frame at a time, already decoded, three runs

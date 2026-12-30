@@ -25,9 +25,11 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
+use capsule_core::derivative_format::PREVIEW_LONG_EDGE;
 use capsule_core::media::video::{self, VideoFacts, read_video};
 use capsule_core::media::{
-    Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded, jpeg_picture_end,
+    Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, capped_dimensions, guarded,
+    jpeg_picture_end,
 };
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
@@ -775,8 +777,24 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
 const DECODE_BYTES_PER_PIXEL: u64 = 16;
 
 /// What is left of that once a frame is decoded: its RGBA. Beside it the placeholder takes about a
-/// megabyte and the thumbnail little more, whatever the size of the photo.
+/// megabyte and the thumbnail little more, whatever the size of the photo, and the preview
+/// [`PREVIEW_BYTES_PER_PIXEL`].
 const FRAME_BYTES_PER_PIXEL: u64 = 4;
+
+/// What making the preview may hold beside the frame, for each pixel of the preview: the reduced
+/// frame, and what the encoder makes of it. 10.5 were measured.
+const PREVIEW_BYTES_PER_PIXEL: u64 = 12;
+
+/// What the tiers of a decoded `width` by `height` frame may hold while they are made, the frame
+/// included.
+fn derive_bytes(width: u32, height: u32, previews: Previews) -> u64 {
+    let area = |(width, height)| u64::from(width) * u64::from(height);
+    let preview = match previews {
+        Previews::Now => area(capped_dimensions(width, height, PREVIEW_LONG_EDGE)),
+        Previews::Later => 0,
+    };
+    area((width, height)) * FRAME_BYTES_PER_PIXEL + preview * PREVIEW_BYTES_PER_PIXEL
+}
 
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
@@ -984,9 +1002,9 @@ impl ReadSource {
             exif: &exif,
         });
         drop(held);
-        if let (Some(allowance), Ok(frame)) = (allowance, &decoded.decoded) {
-            let pixels = u64::from(frame.width()) * u64::from(frame.height());
-            let freed = taken.saturating_sub(pixels * FRAME_BYTES_PER_PIXEL);
+        if let (Some((allowance, previews)), Ok(frame)) = (ahead, &decoded.decoded) {
+            let left = derive_bytes(frame.width(), frame.height(), previews);
+            let freed = taken.saturating_sub(left);
             allowance.give_back(freed);
             taken -= freed;
         }

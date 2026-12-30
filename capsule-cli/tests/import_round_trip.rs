@@ -673,6 +673,7 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],
@@ -733,7 +734,8 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
     assert_eq!(made(&make()), (1, 1, 0, 0), "nothing was ever sent");
 }
 
-/// An import makes the thumbnail and says that the preview is still to make; the command makes it.
+/// An import with `--no-previews` makes the thumbnail and says that the preview is still to make; the
+/// command makes it.
 /// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
 /// do changes no file.
 #[test]
@@ -754,6 +756,7 @@ fn the_previews_command_makes_what_an_import_left() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],

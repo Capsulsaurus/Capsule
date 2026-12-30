@@ -1891,7 +1891,7 @@ fn a_plan_that_does_not_fit_is_refused_before_the_first_file() {
     let config = ImportConfig::default();
     let refused = execute(&planned, &mut ws, &config, |_| panic!("begun"), &token).unwrap_err();
     let space: &NotEnoughSpace = refused.downcast_ref().unwrap();
-    assert_eq!(space.needed, u64::MAX / 2 + 9);
+    assert_eq!(space.needed, u64::MAX / 2 + PREVIEW_ESTIMATE + 9);
     assert_eq!(faults::bytes_read(&paths[1]), 0, "nothing was read");
     assert!(ws.asset_ids().is_empty());
     let records = crate::import::record::ImportRecords::of(lib_dir.path());
@@ -1957,6 +1957,161 @@ fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
         (summary.imported_count(), summary.duplicate_count()),
         (2, 2)
     );
+}
+
+/// The pictures of `asset`: whether it has a thumbnail, and whether it has a preview.
+fn pictures(ws: &Workspace, asset: Uuid) -> (bool, bool) {
+    use capsule_core::crypto::provenance::DerivativeRole;
+
+    let has = |role| ws.stored_derivative(&asset, role).unwrap().is_some();
+    (has(DerivativeRole::Thumbnail), has(DerivativeRole::Preview))
+}
+
+/// Import `src` into `ws` as `config` says, with `on_event` called for what happens.
+fn import_with(
+    ws: &mut Workspace,
+    src: &Path,
+    config: &ImportConfig,
+    on_event: impl Fn(ImportProgressEvent),
+) -> ImportExecutionSummary {
+    let planned = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), config).unwrap();
+    execute(&planned, ws, config, on_event, &CancellationToken::new()).unwrap()
+}
+
+/// Thumbnails M6: an import makes the preview of a photo larger than one. A run told to leave the
+/// previews makes none and says so, and they are made later.
+#[test]
+fn an_import_makes_the_previews_unless_told_to_leave_them() {
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    fs::write(src.path().join("large.jpg"), jpeg(3200, 40, None)).unwrap();
+    for (previews, to_make, has_preview) in [(Previews::Now, 0, true), (Previews::Later, 1, false)]
+    {
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        let summary = import_with(&mut ws, src.path(), &config, noop_event);
+        assert_eq!(summary.imported_count(), 1);
+        assert_eq!(summary.previews_to_make(), to_make);
+        let asset = ws.asset_ids()[0];
+        assert_eq!(pictures(&ws, asset), (true, has_preview));
+
+        let made = ws.make_missing_derivatives(&CancellationToken::new(), |_| ());
+        assert_eq!(made.unwrap().previews, to_make);
+        assert_eq!(pictures(&ws, asset), (true, true));
+    }
+    assert_eq!(ImportConfig::default().previews, Previews::Now);
+}
+
+/// Previews count in the room a plan is refused for, as far as their size can be foreseen. A file
+/// that has none adds nothing, and neither does a run that leaves them.
+#[test]
+fn the_likely_size_of_the_previews_is_asked_for() {
+    let len_of = |name: &str, len: u64, previews| {
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        preview_estimate(Path::new(name), len, &config)
+    };
+    assert_eq!(len_of("a.ARW", 25 << 20, Previews::Now), PREVIEW_ESTIMATE);
+    assert_eq!(len_of("a.jpg", 800_000, Previews::Now), 100_000);
+    for other in ["a.mov", "a.heic", "a.xmp", "a"] {
+        assert_eq!(len_of(other, 25 << 20, Previews::Now), 0, "{other}");
+    }
+    assert_eq!(len_of("a.ARW", 25 << 20, Previews::Later), 0);
+}
+
+/// A run that has no room for the previews of the next group stops before it, so that no photo is
+/// stored without its pictures for want of room. Without previews it goes on.
+#[test]
+fn a_run_stops_before_a_group_whose_previews_have_no_room() {
+    use crate::library::space::room;
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    for (n, height) in [(1, 40), (2, 41)] {
+        let photo = jpeg(3200, height, None);
+        fs::write(src.path().join(format!("{n}.jpg")), photo).unwrap();
+    }
+    for (previews, imported) in [(Previews::Now, 1), (Previews::Later, 2)] {
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        let config = ImportConfig {
+            previews,
+            ..ImportConfig::default()
+        };
+        let full_after_the_first = |event| {
+            if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+                room::say(lib_dir.path(), 100);
+            }
+        };
+        let summary = import_with(&mut ws, src.path(), &config, full_after_the_first);
+        assert_eq!(summary.imported_count(), imported, "{previews:?}");
+        let ran_out = matches!(summary.stopped, Some(ImportStop::NoSpace(_)));
+        assert_eq!(
+            (ran_out, summary.not_reached),
+            (imported == 1, 2 - imported)
+        );
+        assert_eq!(ws.asset_ids().len(), imported);
+
+        room::say(lib_dir.path(), 1 << 30);
+        let summary = import_with(&mut ws, src.path(), &config, noop_event);
+        assert_eq!(summary.imported_count(), 2 - imported);
+        for asset in ws.asset_ids() {
+            assert_eq!(pictures(&ws, asset), (true, previews == Previews::Now));
+        }
+    }
+}
+
+/// Pictures that cannot be written cost the photo nothing, and are made later.
+#[test]
+fn a_photo_whose_pictures_cannot_be_written_is_imported() {
+    use crate::lifecycle::derivative_fixtures::jpeg;
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    fs::write(src.path().join("a.jpg"), jpeg(3200, 40, None)).unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    // The folder the pictures go into is found by importing a first photo of the same date.
+    let first = import_with(&mut ws, src.path(), &ImportConfig::default(), noop_event);
+    assert_eq!(first.imported_count(), 1);
+    let mut folders = vec![lib_dir.path().to_path_buf()];
+    let pictures_dir = loop {
+        let folder = folders.pop().expect("the pictures are in the library");
+        let inside: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        if inside
+            .iter()
+            .any(|path| path.to_string_lossy().ends_with(".thumbnail.jpg"))
+        {
+            break folder;
+        }
+        folders.extend(inside.into_iter().filter(|path| path.is_dir()));
+    };
+    fs::remove_dir_all(&pictures_dir).unwrap();
+    fs::write(&pictures_dir, b"in the way").unwrap();
+
+    fs::remove_file(src.path().join("a.jpg")).unwrap();
+    fs::write(src.path().join("b.jpg"), jpeg(3200, 41, None)).unwrap();
+    let summary = import_with(&mut ws, src.path(), &ImportConfig::default(), noop_event);
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert_eq!(summary.stopped, None);
+    let ImportOutcome::Imported { asset_id, .. } = &summary.outcomes[0].1 else {
+        panic!("it is imported");
+    };
+    assert_eq!(ws.verify(asset_id).unwrap(), VerifyOutcome::Accept);
+
+    fs::remove_file(&pictures_dir).unwrap();
+    ws.make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .unwrap();
+    assert_eq!(pictures(&ws, *asset_id), (true, true));
 }
 
 /// How many photos the library shows, and how many assets it has.
@@ -2725,7 +2880,7 @@ fn what_is_kept_does_not_depend_on_the_threads() {
             &mut (),
         )
         .unwrap();
-        assert_eq!(summary.previews_to_make(), 1, "that of the large photo");
+        assert_eq!(summary.previews_to_make(), 0);
         let mut last = Uuid::nil();
         let kept: Vec<_> = summary
             .outcomes
@@ -2742,11 +2897,14 @@ fn what_is_kept_does_not_depend_on_the_threads() {
                 };
                 assert!(*asset_id > last, "ids follow the plan");
                 last = *asset_id;
-                let thumbnail = ws
-                    .stored_derivative(asset_id, DerivativeRole::Thumbnail)
-                    .unwrap()
-                    .map(|stored| stored.bytes);
-                (path.clone(), *derivatives, *preview_to_make, thumbnail)
+                assert!(!preview_to_make);
+                let picture = |role| {
+                    let stored = ws.stored_derivative(asset_id, role).unwrap();
+                    stored.map(|stored| stored.bytes)
+                };
+                let preview = picture(DerivativeRole::Preview);
+                let thumbnail = picture(DerivativeRole::Thumbnail);
+                (path.clone(), *derivatives, preview, thumbnail)
             })
             .collect();
         kept
@@ -2757,6 +2915,8 @@ fn what_is_kept_does_not_depend_on_the_threads() {
         staging: 0,
     });
     assert_eq!(alone.iter().filter(|(.., t)| t.is_some()).count(), 13);
+    let previews = alone.iter().filter(|(_, _, preview, _)| preview.is_some());
+    assert_eq!(previews.count(), 1, "that of the large photo");
     for limits in [
         Limits {
             threads: 8,

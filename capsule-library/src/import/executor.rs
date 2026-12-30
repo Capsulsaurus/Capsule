@@ -25,6 +25,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::media::StillFormat;
 use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
@@ -317,7 +318,7 @@ fn run_batches(
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
     let reader = Reader::new(workspace, config, volume.as_ref(), plan, &rejoined).dating_by(&order);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
-        reader.read_ahead(*job, path, Previews::Later, allowance)
+        reader.read_ahead(*job, path, config.previews, allowance)
     };
     ahead(&jobs, limits, read, |results| -> Result<(), ExecError> {
         let mut sources = Sources::new(&reader, &order, &plan.roots, Some(results), limits.staging);
@@ -442,9 +443,36 @@ fn run_batches(
 pub(crate) const RELOCATION_FLOOR: u64 = 256 * 1024 * 1024;
 
 /// What the records and the thumbnail of one file may take: some 40 kB of signed records and 20 kB
-/// of thumbnail. The thumbnail counts as if it were on the library's volume, where it may not be: that
-/// asks for too much room and never for too little.
+/// of thumbnail. A preview comes on top ([`preview_estimate`]). Both count as if they were on the
+/// library's volume, where they may not be: that asks for too much room and never for too little.
 pub(crate) const RELOCATION_PER_FILE: u64 = 64 * 1024;
+
+/// What a preview of a photo of 9 to 30 megapixels takes on average.
+const PREVIEW_ESTIMATE: u64 = 640 * 1024;
+
+/// More than any preview measured took, the largest of which was 1.3 MB.
+const PREVIEW_MOST: u64 = 2 << 20;
+
+/// Whether an import makes a preview of the file at `path`, as far as its name says.
+fn has_preview(path: &Path, config: &ImportConfig) -> bool {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    config.previews == Previews::Now
+        && extension
+            .and_then(|ext| StillFormat::from_extension(&ext))
+            .is_some_and(StillFormat::is_decodable)
+}
+
+/// What the preview of the file at `path` is likely to take. A photo of few pixels has a small one or
+/// none, which its own size tells: a preview takes less than an eighth of a camera's JPEG.
+fn preview_estimate(path: &Path, len: u64, config: &ImportConfig) -> u64 {
+    if has_preview(path, config) {
+        (len / 8).min(PREVIEW_ESTIMATE)
+    } else {
+        0
+    }
+}
 
 /// The size of the files of `candidate`, as `plan` saw them.
 fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
@@ -465,8 +493,9 @@ fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
     readable(.needed.saturating_sub(*.available))
 )]
 pub struct NotEnoughSpace {
-    /// The size of the files to import. Their thumbnails and records come on top. For files that are
-    /// moved in place it is the room for those alone.
+    /// The size of the files to import, and what their previews are likely to take. Their thumbnails
+    /// and records come on top. For files that are moved in place it is the room for what is made
+    /// beside them.
     pub needed: u64,
     /// What this user can still write to the volume.
     pub available: u64,
@@ -526,25 +555,32 @@ pub(crate) fn trouble_behind(
 }
 
 /// Refuse a plan whose files do not fit beside what is on the library's volume, before the first is
-/// read. Only bytes that are sure to be new count, since no file was compared yet. For the rest the
-/// run stops at the first file that does not fit. Returns what is free.
+/// read. Only files that are sure to be new count, since no file was compared yet, each with the
+/// likely size of its preview. For the rest the run stops at the first file that does not fit. Returns
+/// what is free.
 ///
 /// An original that is relocated needs no room. What is made beside it does, so a stated amount is
-/// asked for each file.
+/// asked for each file, and the preview.
 fn ensure_space(
     plan: &ImportActionPlan,
     workspace: &Workspace,
     config: &ImportConfig,
 ) -> Result<u64, ExecError> {
     let held = held_sizes(workspace, config);
-    let sure = plan.sure_sizes(held.as_ref());
     let needed = if config.import_mode == ImportMode::Relocate {
-        let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
-        RELOCATION_PER_FILE
-            .saturating_mul(files.sum::<usize>() as u64)
-            .saturating_add(RELOCATION_FLOOR)
+        let files = plan.actions.iter().flat_map(|(c, _)| &c.source_paths);
+        files.fold(RELOCATION_FLOOR, |sum, path| {
+            let len = plan.seen(path).stat.map_or(0, |stat| stat.len);
+            sum.saturating_add(RELOCATION_PER_FILE)
+                .saturating_add(preview_estimate(path, len, config))
+        })
     } else {
-        sure.iter().map(|(_, size)| size).sum()
+        let sure = plan.sure_files(held.as_ref());
+        let files = sure.iter().flat_map(|(_, files)| files);
+        files.fold(0, |sum: u64, (path, len)| {
+            sum.saturating_add(*len)
+                .saturating_add(preview_estimate(path, *len, config))
+        })
     };
     let available = available_bytes(workspace.root())?;
     tracing::debug!(needed, available, "import: free space looked at");
@@ -1013,7 +1049,12 @@ fn execute_candidate(
         return Ok(outcomes);
     }
     let relocates = config.import_mode == ImportMode::Relocate;
-    if relocates && let Some(space) = below_the_floor(workspace) {
+    let lacking = if relocates {
+        below_the_floor(workspace)
+    } else {
+        previews_do_not_fit(candidate, &decided, workspace, config)
+    };
+    if let Some(space) = lacking {
         // Before the first file of the group, so that this does not part it.
         *stopped = Some(ImportStop::NoSpace(space));
         return Ok(outcomes);
@@ -1101,7 +1142,7 @@ fn execute_candidate(
             cull: cull_of(config, photo.is_some()),
             hidden: false,
             new_album,
-            previews: Previews::Later,
+            previews: config.previews,
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
@@ -1218,6 +1259,34 @@ fn execute_candidate(
 /// The size of the member `path` when it was read.
 pub(crate) fn seen_size(decided: &Decided, path: &Path) -> u64 {
     decided.seen(path).stat.map_or(0, |stat| stat.len)
+}
+
+/// What the previews of `candidate` may need and what there is, when that is too little. The copies of
+/// its files are in the library's volume by then, so without this the last photos that fit would
+/// be stored without their previews. A run that relocates keeps far more than this free.
+fn previews_do_not_fit(
+    candidate: &ImportCandidate,
+    decided: &Decided,
+    workspace: &Workspace,
+    config: &ImportConfig,
+) -> Option<NotEnoughSpace> {
+    let paths = candidate.source_paths.iter();
+    let needed: u64 = paths
+        .filter(|path| !decided.decision.holds(path) && has_preview(path, config))
+        .map(|path| seen_size(decided, path).min(PREVIEW_MOST))
+        .sum();
+    if needed == 0 {
+        return None;
+    }
+    let available = available_bytes(workspace.root()).ok()?;
+    (available < needed).then(|| {
+        tracing::error!(
+            needed,
+            available,
+            "import: no room for the previews of the next group"
+        );
+        NotEnoughSpace { needed, available }
+    })
 }
 
 /// What a run that relocates needs and what there is, when that is too little to go on.

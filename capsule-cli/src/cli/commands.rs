@@ -134,7 +134,7 @@ pub(crate) enum Commands {
         exclude: Vec<String>,
         /// Show what the import would do and import nothing: what would be imported, by extension
         /// and by folder, and which files are duplicates, are left out, cannot be read, have no
-        /// date, or get no preview yet
+        /// date, or can get no preview
         #[arg(long, conflicts_with_all = ["push", "staged", "stream", "stage_log"])]
         dry_run: bool,
         /// Path to the Capsule library
@@ -181,6 +181,10 @@ pub(crate) enum Commands {
         /// stayed the same is reported as a duplicate and not imported
         #[arg(long, conflicts_with = "force")]
         skip_unchanged: bool,
+        /// Make no previews, only thumbnails. The import needs less time and room, and
+        /// `capsule library previews` makes the previews later, for which it reads every photo again
+        #[arg(long, conflicts_with = "stream")]
+        no_previews: bool,
         /// Read the library passphrase from stdin instead of prompting, so imports
         /// work in scripts and CI where there is no terminal.
         #[arg(long)]
