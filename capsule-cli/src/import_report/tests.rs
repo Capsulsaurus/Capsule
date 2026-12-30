@@ -21,6 +21,7 @@ fn imported(
             derivatives,
             deferred_formats,
             preview_to_make: false,
+            pictures_not_written: None,
             left_out: Vec::new(),
             capture_source: Some(CaptureSource::Embedded),
             attributes: Vec::new(),
@@ -87,6 +88,40 @@ fn the_report_names_the_photos_without_a_preview_yet() {
             "1 with a thumbnail and no preview yet; 'capsule library previews' makes them."
         )
     );
+}
+
+/// Pictures that could not be written are counted once, named by file with the reason, and said with
+/// the command that makes them. The photo is imported all the same.
+#[test]
+fn the_report_names_the_photos_whose_pictures_could_not_be_written() {
+    let (path, mut outcome) = imported("/src/photo.jpg", DerivativeStatus::Decoded, 0);
+    if let ImportOutcome::Imported {
+        preview_to_make,
+        pictures_not_written,
+        ..
+    } = &mut outcome
+    {
+        *preview_to_make = true;
+        *pictures_not_written = Some("write a: No space left on device".to_owned());
+    }
+    let report = ImportReport::new(1, 1, &ran(vec![(path, outcome)]));
+    assert_eq!((report.imported, report.errors), (1, 0));
+    assert_eq!(
+        (report.previews_to_make, report.pictures_not_written),
+        (1, 1)
+    );
+    let file = serde_json::to_value(&report.outcomes[0]).unwrap();
+    assert_eq!(file["derivatives"], "not_written");
+    assert_eq!(
+        file["pictures_not_written"],
+        "write a: No space left on device"
+    );
+    let line = summary_line(&report);
+    assert!(
+        line.contains("1 imported whole, but their thumbnails or previews could not be written")
+    );
+    assert!(line.contains("'capsule library previews' makes them"));
+    assert!(!line.contains("no preview yet"), "{line}");
 }
 
 /// What a file says of itself and the library did not take is counted, named by file, and said.

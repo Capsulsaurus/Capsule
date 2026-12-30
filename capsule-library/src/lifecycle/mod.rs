@@ -832,12 +832,12 @@ pub struct SignedImportOptions {
 /// When the preview of an imported still is made. Its thumbnail is always made at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Previews {
-    /// At import, for a caller that has nobody to make it later.
+    /// At import, so that no original is read again for it.
     #[default]
     Now,
-    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest:
-    /// a preview takes far longer than everything else an import does. A still that is its own
-    /// preview is marked so at import all the same.
+    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest,
+    /// for a user who is short of time or room. A still that is its own preview is marked so at import
+    /// all the same.
     Later,
 }
 
@@ -859,8 +859,11 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
-    /// Whether the preview was left for later, as [`SignedImportOptions::previews`] asked.
+    /// Whether there is no preview yet: it was left for later, as [`SignedImportOptions::previews`]
+    /// asked, or it could not be written.
     pub preview_to_make: bool,
+    /// Why its thumbnail or preview is not on disk although it was made.
+    pub pictures_not_written: Option<String>,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,

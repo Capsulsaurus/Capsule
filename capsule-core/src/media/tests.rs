@@ -5414,8 +5414,9 @@ fn a_generator_is_outdated_only_when_this_build_lists_it() {
             params: current.params + 1,
             ..current
         },
+        // No version before the fourth made a JPEG.
         Generator {
-            version: 0,
+            version: 3,
             ..current
         },
         Generator {

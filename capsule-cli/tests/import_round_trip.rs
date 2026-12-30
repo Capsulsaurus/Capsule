@@ -673,6 +673,7 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],
@@ -733,7 +734,8 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
     assert_eq!(made(&make()), (1, 1, 0, 0), "nothing was ever sent");
 }
 
-/// An import makes the thumbnail and says that the preview is still to make; the command makes it.
+/// An import with `--no-previews` makes the thumbnail and says that the preview is still to make; the
+/// command makes it.
 /// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
 /// do changes no file.
 #[test]
@@ -754,6 +756,7 @@ fn the_previews_command_makes_what_an_import_left() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],
@@ -2759,4 +2762,34 @@ fn synthetic_jpeg() -> Vec<u8> {
 
     jpeg.extend_from_slice(&[0xFF, 0xD9]); // EOI
     jpeg
+}
+
+/// An import that cannot write the pictures ends well, because the photo is stored whole, and says so
+/// with the reason. The command it names makes them once the place is free.
+#[test]
+fn an_import_that_cannot_write_the_pictures_says_so() {
+    let fx = fixture();
+    let photo = capsule_e2e::fixtures::large_synthetic_jpeg();
+    std::fs::write(fx.source.join("photo.jpg"), photo).expect("write a large photo");
+    let in_the_way = fx.library.join("derivatives");
+    let _ = std::fs::remove_dir_all(&in_the_way);
+    std::fs::write(&in_the_way, b"no folder").expect("a file in the way");
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+    let import = [&["import", path(&fx.source), "--json"], &library[..]].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+    assert_eq!(
+        (count(&report, "imported"), count(&report, "errors")),
+        (1, 0)
+    );
+    assert_eq!(count(&report, "pictures_not_written"), 1);
+    let file = &report["outcomes"][0];
+    assert_eq!(file["derivatives"], "not_written");
+    let reason = file["pictures_not_written"].as_str().expect("the reason");
+    assert!(reason.contains(path(&in_the_way)), "{reason}");
+
+    std::fs::remove_file(&in_the_way).expect("clear the way");
+    fx.run(&[&["library", "previews"], &library[..]].concat(), true);
+    let (thumbnails, _, _) = derivative_tiers(&fx.library);
+    assert!(thumbnails > 0);
 }

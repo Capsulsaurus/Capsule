@@ -1409,10 +1409,9 @@ fn to_srgb(bytes: &[u8], format: StillFormat) -> Option<Box<ToSrgb>> {
     if format.is_raw() {
         return None;
     }
-    ToSrgb::of(&read_standard_image_metadata(
-        bytes,
-        standard_format(format),
-    ))
+    let color = probe_standard_image(bytes).map_or(ColorDescription::SRGB, |it| it.color_space);
+    let metadata = read_standard_image_metadata(bytes, standard_format(format));
+    ToSrgb::of(&metadata, color)
 }
 
 /// Map the crate's colour description onto the gamut the LQIP encoder takes.

@@ -2,8 +2,9 @@
 //!
 //! A decoder hands out the numbers of the file, and a derivative has no colour profile, so the
 //! numbers of a wider space would be shown as sRGB's and look dull. What is converted is an RGB
-//! profile of a matrix and three tone curves, as cameras, phones and editors write. Any other
-//! profile, and a damaged one, leaves the numbers as they are.
+//! profile of a matrix and three tone curves, as cameras, phones and editors write, and a file without
+//! a profile that names Display P3 or Adobe RGB in another way. Any other profile, and a damaged one,
+//! leaves the numbers as they are.
 //!
 //! What sRGB cannot show is cut off at its edge, channel by channel (relative colorimetric), as
 //! Little CMS does for such profiles.
@@ -14,6 +15,7 @@
 use std::sync::OnceLock;
 
 use gamut_icc::{BuiltinProfile, ColorSpace, IccProfile, KnownTag, TagData};
+use rawshift_image::core::ColorDescription;
 use rawshift_image::core::metadata::{ImageMetadata, MetadataNamespace, MetadataValue};
 
 use super::decode::guarded;
@@ -46,14 +48,18 @@ pub(super) struct ToSrgb {
 }
 
 impl ToSrgb {
-    /// The conversion for the still `metadata` was read from. `None` where the samples are sRGB, or
+    /// The conversion for the still `metadata` was read from, whose header names `color`. `None` where the samples are sRGB, or
     /// where nothing readable says what else they are.
-    pub(super) fn of(metadata: &ImageMetadata) -> Option<Box<Self>> {
+    pub(super) fn of(metadata: &ImageMetadata, color: ColorDescription) -> Option<Box<Self>> {
         let Some(profile) = metadata.icc_profile.as_deref() else {
-            return is_dcf_adobe_rgb(metadata)
-                .then(|| IccProfile::builtin(BuiltinProfile::AdobeRgb))
-                .flatten()
-                .and_then(|profile| Self::from_profile(&profile));
+            let named = if color == ColorDescription::DISPLAY_P3 {
+                BuiltinProfile::DisplayP3
+            } else if is_dcf_adobe_rgb(metadata) {
+                BuiltinProfile::AdobeRgb
+            } else {
+                return None;
+            };
+            return Self::from_profile(&IccProfile::builtin(named)?);
         };
         if icc::is_srgb(profile) {
             return None;

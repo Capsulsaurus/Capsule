@@ -321,6 +321,7 @@ pub(crate) struct Request {
     pub(crate) relocate: bool,
     pub(crate) force: bool,
     pub(crate) skip_unchanged: bool,
+    pub(crate) no_previews: bool,
     pub(crate) passphrase_stdin: bool,
     pub(crate) json: bool,
 }
@@ -453,6 +454,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         cull: request.flag,
         album: library.destination(request.album),
         import_mode: crate::import_mode(request.r#move, request.relocate),
+        previews: crate::when_previews(request.no_previews),
         force_reimport_duplicates: request.force,
         known: if request.skip_unchanged {
             ImportRecords::of(&request.library)

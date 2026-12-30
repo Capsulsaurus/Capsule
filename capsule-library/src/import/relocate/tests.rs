@@ -35,6 +35,8 @@ use crate::library::space::room;
 use crate::lifecycle::derivative_fixtures::jpeg;
 use crate::lifecycle::{Unwritable, Workspace};
 
+mod previews;
+
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
@@ -502,11 +504,16 @@ fn a_child_that_is_killed_at_a_step() {
             let mut ws = reopen(dir);
             cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
         }
+        "copy" => {
+            let mut ws = reopen(dir);
+            let copy = || import(&mut ws, source, ImportMode::Copy).unwrap();
+            cut_at(step, Cut::Kill, copy).1
+        }
         "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
-        "copy" | "stream" => {
+        "copy files" | "stream files" => {
             let mut ws = reopen(dir);
             ws.observe_import(Some(Arc::new(KillAfter(AtomicUsize::new(step)))));
-            if phase == "copy" {
+            if phase == "copy files" {
                 import(&mut ws, source, ImportMode::Copy).unwrap();
             } else {
                 stream(&mut ws, source);
@@ -756,7 +763,7 @@ fn a_photograph_in_three_files_is_shown_by_its_jpeg_after_kills() {
 /// files are in the library. The JPEG may also come only after the kill.
 #[test]
 fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
-    for phase in ["copy", "stream"] {
+    for phase in ["copy files", "stream files"] {
         for (at_first, held) in [(3, 1), (3, 2), (2, 1)] {
             let when = format!("{phase}, {held} of {at_first} held");
             let files = triple();
@@ -770,14 +777,14 @@ fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
 
             let mut ws = reopen(&fixture.library());
             assert_eq!(ws.asset_ids().len(), held, "{when}");
-            if phase == "copy" {
+            if phase == "copy files" {
                 let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
                 assert_eq!(summary.not_joined, [], "{when}");
             } else {
                 assert_eq!(stream(&mut ws, &fixture.source()).not_joined, [], "{when}");
             }
             assert_eq!(shown(&ws).0, 1, "{when}");
-            if phase == "stream" {
+            if phase == "stream files" {
                 // The index lacks members of the stack until it is rebuilt (#2098).
                 drop(ws);
                 fs::remove_file(fixture.library().join("index/library.sqlite")).unwrap();
@@ -1933,7 +1940,8 @@ fn the_room_asked_for_is_that_of_the_records() {
     ];
     let fixture = Fixture::with(&files);
     let mut ws = library(&fixture.library());
-    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE;
+    let previews = 3 * 400_000 / 8;
+    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE + previews;
     room::say(&fixture.library(), needed - 1);
     let error = import(&mut ws, &fixture.source(), ImportMode::Relocate).unwrap_err();
     let space = *error.downcast::<NotEnoughSpace>().unwrap();
