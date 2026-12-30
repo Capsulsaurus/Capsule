@@ -29,6 +29,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::held_assets::HeldAssets;
+use super::import::asset_row_from_state;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::original_names::OriginalNames;
 use super::seen_albums::SEEN_FILE;
@@ -1087,6 +1088,7 @@ impl Workspace {
         ws.restore_superseded();
         ws.forget_chainless(&mut unfinished);
         ws.reconcile_index();
+        ws.reconcile_edits();
         ws.reconcile_locations();
         ws.reconcile_search();
         // Which runs have to stay open is not known where the records could not be listed.
@@ -1378,12 +1380,60 @@ impl Workspace {
         self.reconcile_originals(&indexed);
     }
 
-    /// Note that the index has no row for some of the assets held here.
+    /// Bring the rows of edited assets in line with their signed files. An edit writes the files first,
+    /// so a crash before its row, or an index that refuses it, leaves the row as it was before.
+    ///
+    /// Cheap for a large library: one pass over the rows, and only an asset that has more than its
+    /// first record can have an old one. A failure is a `warn`, never a failed open: the next open
+    /// tries again. Returns whether the rows are in line now.
+    #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
+    pub(super) fn reconcile_edits(&self) -> bool {
+        let db = &self.library.db;
+        let edited = |id: &Uuid| self.assets.get(id).filter(|a| a.chain.records().len() > 1);
+        let mut old = Vec::new();
+        let repaired = db
+            .read_edit_columns(
+                |id| edited(id).is_some(),
+                |id, stored| {
+                    let Some(asset) = edited(&id) else { return };
+                    let row = asset_row_from_state(asset);
+                    let now = stored.brought_up_to(row, &asset.sidecar);
+                    if now != stored {
+                        old.push((id, now));
+                    }
+                },
+            )
+            .and_then(|()| {
+                if old.is_empty() {
+                    return Ok(());
+                }
+                db.with_transaction(|| {
+                    old.iter()
+                        .try_for_each(|(id, now)| db.write_edit_columns(id, now))
+                })
+            });
+        if let Err(error) = repaired {
+            tracing::warn!(%error, rows = old.len(), "reconcile: the rows of edited assets could not be put right; the next open tries again");
+            return false;
+        }
+        for (asset_id, _) in &old {
+            tracing::debug!(%asset_id, "reconcile: the row was older than the signed files");
+        }
+        if !old.is_empty() {
+            tracing::info!(
+                rows = old.len(),
+                "reconcile: rows older than the signed files written again"
+            );
+        }
+        true
+    }
+
+    /// Note that the index has no row, or an old one, for some of the assets held here.
     pub(crate) fn note_missing_rows(&self) {
         self.rows_missing.store(true, Ordering::Relaxed);
     }
 
-    /// Whether the index may have no row for some of the assets held here.
+    /// Whether the index may have no row, or an old one, for some of the assets held here.
     pub(crate) fn lacks_rows(&self) -> bool {
         self.rows_missing.load(Ordering::Relaxed)
     }
@@ -1399,6 +1449,7 @@ impl Workspace {
             return HashMap::new();
         }
         self.reconcile_index();
+        let is_in_line = self.reconcile_edits();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
             tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");
             std::collections::HashSet::new()
@@ -1415,7 +1466,7 @@ impl Workspace {
             })
             .collect();
         self.rows_missing
-            .store(!without.is_empty(), Ordering::Relaxed);
+            .store(!without.is_empty() || !is_in_line, Ordering::Relaxed);
         tracing::info!(
             without = without.len(),
             "index: wrote the rows that were missing"

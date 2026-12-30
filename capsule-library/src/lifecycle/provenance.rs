@@ -224,13 +224,19 @@ impl Workspace {
         for asset in next {
             self.assets.insert_written(asset);
         }
-        self.library
-            .db
-            .with_transaction(|| {
-                ids.iter()
-                    .try_for_each(|id| self.write_asset_row(&self.assets[id]))
-            })
-            .map_err(|e| LifecycleError::Db(e.to_string()))
+        let written = self.library.db.with_transaction(|| {
+            ids.iter()
+                .try_for_each(|id| self.write_asset_row(&self.assets[id]))
+        });
+        if let Err(error) = written {
+            tracing::error!(%error, assets = ids.len(), "the edit is written, but not its index rows; the next edit, import or open writes them");
+            self.note_missing_rows();
+            return Err(LifecycleError::Db(error.to_string()));
+        }
+        // The index takes rows, so those it did not take before are written too. Nothing is to do
+        // while none is missing.
+        self.settle_index();
+        Ok(())
     }
 
     /// `asset_id` with one more signed record: the state [`Self::commit_states`] writes. The

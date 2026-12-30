@@ -1944,3 +1944,177 @@ fn a_library_on_a_full_or_dead_disk_says_so_when_it_is_opened() {
     fail(lib.path(), FULL, u32::MAX);
     Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
 }
+
+// ── Rows older than the signed files ─────────────────────────────────────────
+
+/// A library with two photos, and their ids.
+fn two_photos(lib: &Path) -> (Workspace, Uuid, Uuid) {
+    let src = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib);
+    let album = ws.create_album("Trip").unwrap();
+    let [one, two] = ["one", "two"].map(|name| {
+        let file = src.path().join(format!("{name}.jpg"));
+        fs::write(&file, name).expect("written");
+        ws.import_asset(album, &file).expect("imported")
+    });
+    (ws, one, two)
+}
+
+fn stored_row(ws: &Workspace, id: &Uuid) -> crate::db::AssetRow {
+    let row = ws.db().find_by_uuid(&id.to_string());
+    row.expect("the index is read").expect("a row")
+}
+
+fn open_again(lib: &Path) -> Workspace {
+    Workspace::open(lib, b"passphrase", FAST_PARAMS).expect("it opens")
+}
+
+/// The signed files of an edit are written before its row. When the program dies in between, the row
+/// is as before the edit, and the next open writes it anew. So is it when the index refused the row.
+#[test]
+fn an_open_writes_a_row_that_is_older_than_the_files_of_its_photo() {
+    use capsule_core::domain::{GpsDatum, StackType};
+    use capsule_core::sidecar::{StackMembership, StackRole};
+
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    type Edit = fn(&mut Workspace, &Uuid, &Uuid) -> Result<()>;
+    let edits: [(&str, Edit); 9] = [
+        ("rating", |ws, id, _| ws.set_rating(id, 4)),
+        ("caption", |ws, id, _| ws.set_caption(id, "harbour")),
+        ("hide", |ws, id, _| ws.set_hidden(id, true)),
+        ("trash", |ws, id, _| ws.soft_delete(id, 30)),
+        ("restore", |ws, id, _| ws.restore(id)),
+        ("location", |ws, id, _| {
+            ws.set_location(id, 59.9, 10.7, GpsDatum::Wgs84)
+        }),
+        ("capture time", |ws, id, _| {
+            ws.set_capture_timestamp(id, jiff::Timestamp::UNIX_EPOCH)
+        }),
+        ("attachment", |ws, id, photo| {
+            ws.set_attachment(id, Some(*photo))
+        }),
+        ("stack", |ws, id, _| {
+            let membership = StackMembership {
+                stack_id: Uuid::from_u128(7),
+                stack_type: StackType::Burst,
+                role: StackRole::Member,
+                member_index: None,
+                unknown: capsule_core::cbor::Unknown::default(),
+            };
+            ws.set_stack_membership(id, Some(membership))
+        }),
+    ];
+    for (what, edit) in edits {
+        let lib = TempDir::new().unwrap();
+        let (mut ws, one, two) = two_photos(lib.path());
+        if what == "restore" {
+            ws.soft_delete(&one, 30).unwrap();
+        }
+        let before = stored_row(&ws, &one);
+        refuse_rows(&ws);
+        edit(&mut ws, &one, &two).expect_err(what);
+        allow_rows(&ws);
+        assert_eq!(stored_row(&ws, &one), before, "{what}: the row is old");
+        drop(ws);
+
+        let ws = open_again(lib.path());
+        let row = stored_row(&ws, &one);
+        assert_ne!(row, before, "{what}");
+        assert_eq!(row, asset_row_from_state(&ws.assets[&one]), "{what}");
+        assert_eq!(
+            stored_row(&ws, &two),
+            asset_row_from_state(&ws.assets[&two]),
+            "{what}"
+        );
+        let writes = ws.db().connection().total_changes();
+        assert!(ws.reconcile_edits());
+        assert_eq!(
+            ws.db().connection().total_changes(),
+            writes,
+            "{what}: nothing is left to write"
+        );
+    }
+}
+
+/// An app keeps in a row what no signed file has. Putting the row right leaves that.
+#[test]
+fn a_row_put_right_keeps_what_an_app_wrote_in_it() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let lib = TempDir::new().unwrap();
+    let (mut ws, one, _) = two_photos(lib.path());
+    refuse_rows(&ws);
+    ws.set_rating(&one, 4).expect_err("the row is refused");
+    allow_rows(&ws);
+    ws.db()
+        .connection()
+        .execute(
+            "UPDATE assets SET chromahash = 'c', duration_ms = 5, caption = 'by the app' WHERE uuid = ?1",
+            [one.to_string()],
+        )
+        .unwrap();
+    drop(ws);
+    let row = stored_row(&open_again(lib.path()), &one);
+    assert_eq!(row.rating, 4);
+    assert_eq!(row.chromahash.as_deref(), Some("c"));
+    assert_eq!(row.duration_ms, Some(5));
+    assert_eq!(row.caption.as_deref(), Some("by the app"));
+}
+
+/// The next edit of any photo writes the rows that the index refused, without another open.
+#[test]
+fn the_next_edit_writes_the_rows_that_were_refused() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let lib = TempDir::new().unwrap();
+    let (mut ws, one, two) = two_photos(lib.path());
+    refuse_rows(&ws);
+    ws.set_rating(&one, 4).expect_err("the row is refused");
+    ws.set_rating(&two, 2).expect_err("the row is refused");
+    allow_rows(&ws);
+    ws.set_caption(&two, "harbour").unwrap();
+    for id in [one, two] {
+        assert_eq!(stored_row(&ws, &id), asset_row_from_state(&ws.assets[&id]));
+    }
+    assert!(!ws.lacks_rows());
+}
+
+/// What the comparison costs an open of a large library. It asserts nothing about time.
+#[test]
+#[ignore = "a measurement: a minute of work and gigabytes of memory"]
+fn measures_the_comparison_of_the_rows() {
+    let count: u64 = std::env::var("CAPSULE_SCALE_ASSETS").map_or(10_000, |n| n.parse().unwrap());
+    let lib = TempDir::new().unwrap();
+    let (mut ws, one, two) = two_photos(lib.path());
+    ws.set_rating(&two, 3).unwrap();
+    let kinds = [one, two].map(|id| {
+        let mut asset = ws.assets[&id].clone();
+        asset.metadata_blob = SealedMetadata::default();
+        asset
+    });
+    for edited in [0, 10, 100] {
+        ws.assets.clear();
+        ws.db()
+            .connection()
+            .execute("DELETE FROM assets", [])
+            .unwrap();
+        ws.db().begin_batch().unwrap();
+        for n in 0..count {
+            let mut asset = kinds[usize::from(n % 100 < edited)].clone();
+            asset.asset_id = Uuid::from_u64_pair(0x0190_0000_0000_7000 + (n << 16), (2 << 62) | n);
+            ws.db().upsert_asset(&asset_row_from_state(&asset)).unwrap();
+            ws.assets.insert(asset.asset_id, asset);
+        }
+        ws.db().commit_batch().unwrap();
+        let mut times: Vec<_> = (0..5)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(ws.reconcile_edits());
+                started.elapsed()
+            })
+            .collect();
+        times.sort_unstable();
+        println!("{count} photos, {edited} in 100 edited: {:?}", times[2]);
+    }
+}
