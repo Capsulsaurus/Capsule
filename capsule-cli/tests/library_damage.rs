@@ -353,6 +353,31 @@ fn a_renamed_month_folder_is_named_once_and_left() {
     fx.assert_sound();
 }
 
+/// The same for a month of labelled photos that got the name of another month: one advice, to move the
+/// folder back, and all is well after that.
+#[test]
+fn a_month_of_labelled_photos_goes_back_whole() {
+    let fx = Fixture::new();
+    let mut ws = Workspace::open(&fx.library(), PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.tag_add(&fx.ids[0], "coast").expect("a label");
+    drop(ws);
+    let month = fx.places[0].parent().expect("a month").to_path_buf();
+    let renamed = fx.library().join("media/1999/1999-12");
+    std::fs::create_dir_all(renamed.parent().expect("a year")).expect("a folder");
+    std::fs::rename(&month, &renamed).expect("rename");
+    let (ok, shown) = fx.check(&["--repair"]);
+    assert!(!ok);
+    assert_eq!(shown.matches("MISPLACED").count(), 1, "{shown}");
+    assert!(
+        shown.contains("2 photo(s) are in the wrong folder"),
+        "{shown}"
+    );
+    assert!(shown.contains("Move or rename the folder back"), "{shown}");
+    assert!(!shown.contains("Do not move or rename"), "{shown}");
+    std::fs::rename(&renamed, &month).expect("rename back");
+    fx.assert_sound();
+}
+
 /// What failed on this device is the reason that is shown, not that nobody is signed in.
 #[cfg(unix)]
 #[test]
