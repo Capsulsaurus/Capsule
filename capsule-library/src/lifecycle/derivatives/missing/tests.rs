@@ -13,6 +13,7 @@ use super::super::ahead::tests::{Asked, Recorded};
 use super::super::tests::{jpeg, workspace};
 use super::super::without_codecs;
 use super::*;
+use crate::utils::paths::FLUSHED;
 
 const LATER: SignedImportOptions = SignedImportOptions {
     move_source: false,
@@ -429,6 +430,38 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     assert_eq!(held(&ws, id), [thumbnail, preview]);
 }
 
+fn stored(ws: &Workspace, id: Uuid) -> Vec<DerivativeManifest> {
+    stored_manifests(&ws.derivatives_dir(&ws.assets[&id]), id).unwrap()
+}
+
+fn record_of(ws: &Workspace, id: Uuid) -> PathBuf {
+    Record::DerivativeManifests.path_in(&ws.derivatives_dir(&ws.assets[&id]), &id)
+}
+
+fn thumbnail_of(ws: &Workspace, id: Uuid, ext: &str) -> PathBuf {
+    ws.derivatives_dir(&ws.assets[&id])
+        .join(format!("{}.thumbnail.{ext}", id.simple()))
+}
+
+fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
+    let path = thumbnail_of(ws, id, ext);
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+}
+
+/// Give the thumbnail of `id` a WebP beside its AVIF and nothing else, as whole as the AVIF is. Its
+/// bytes are the AVIF's, which only a decoder would notice.
+fn with_a_sound_webp(ws: &Workspace, id: Uuid) -> DerivativeManifest {
+    let of_avif = |m: &DerivativeManifest| m.core.format == DerivativeFormat::Avif.mime();
+    let avif = stored(ws, id).into_iter().find(of_avif).unwrap();
+    let mut webp = avif.clone();
+    webp.core.format = DerivativeFormat::WebP.mime().to_owned();
+    fs::copy(thumbnail_of(ws, id, "avif"), thumbnail_of(ws, id, "webp")).unwrap();
+    let record = cbor::to_canonical_vec(&vec![avif, webp.clone()]).unwrap();
+    fs::write(record_of(ws, id), record).unwrap();
+    webp
+}
+
 /// The formats of each tier of `asset_id`, in no order, each once.
 fn is_both_tiers_once(mut found: Vec<(DerivativeRole, String)>) -> bool {
     let mut expected = both_tiers();
@@ -454,16 +487,27 @@ fn is_linked(ws: &Workspace, album: Uuid, id: Uuid, manifests: &[DerivativeManif
 fn a_tier_made_again_before_an_upload_starts_anew() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
-    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
-    run(&ws);
-    let at = ws.derivatives_dir(&ws.assets[&id]);
-    let stored = || stored_manifests(&at, id).unwrap();
-    let pictures: Vec<String> = files(&ws, id)
-        .into_keys()
-        .filter(|name| !name.contains(".derivatives."))
+    let pictures: Vec<String> = [DerivativeRole::Thumbnail, DerivativeRole::Preview]
+        .into_iter()
+        .flat_map(|role| {
+            let formats = DerivativeFormat::STILL_DELIVERY_ORDER.into_iter();
+            formats
+                .filter(|format| format.is_encodable())
+                .filter_map(DerivativeFormat::extension)
+                .map(move |ext| format!("{}.{ext}", derivative_role_name(role)))
+        })
         .collect();
     assert_eq!(pictures.len(), both_tiers().len());
-    for name in pictures {
+    let mut last = None;
+    // A photo for each, because an upload settles the chains.
+    for (n, picture) in (0..).zip(pictures) {
+        let photo = jpeg(3200, 41 + n, None);
+        let id = import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo);
+        last = Some(id);
+        run(&ws);
+        let at = ws.derivatives_dir(&ws.assets[&id]);
+        let stored = || stored_manifests(&at, id).unwrap();
+        let name = format!("{}.{picture}", id.simple());
         let before = stored();
         let bytes = fs::read(at.join(&name)).unwrap();
         fs::write(at.join(&name), &bytes[..bytes.len() / 2]).unwrap();
@@ -483,6 +527,9 @@ fn a_tier_made_again_before_an_upload_starts_anew() {
     }
 
     // A server has it now, and others may have its chain.
+    let id = last.unwrap();
+    let at = ws.derivatives_dir(&ws.assets[&id]);
+    let stored = || stored_manifests(&at, id).unwrap();
     record_receipt(&ws, id);
     let before = stored();
     fs::write(at.join(format!("{}.thumbnail.jxl", id.simple())), b"").unwrap();
@@ -520,6 +567,134 @@ fn a_tier_with_an_unknown_format_is_not_made_anew() {
     manifests.pop();
     let lacks = ws.lacks(&ws.assets[&id], &manifests);
     assert_eq!(lacks.anew, [DerivativeRole::Thumbnail]);
+}
+
+/// A tier with a format this build knows and has no encoder for is not made anew either: a sound
+/// picture would be dropped for a torn one. WebP stands for a JXL in a build without its encoder.
+#[test]
+fn a_tier_with_a_format_that_cannot_be_encoded_is_not_made_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let webp = with_a_sound_webp(&ws, id);
+    tear_thumbnail(&ws, id, "avif");
+
+    let lacks = ws.lacks(&ws.assets[&id], &stored(&ws, id));
+    assert_eq!(lacks.anew, []);
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert!(sent(&bundle).contains(&(webp.core.role, webp.core.format.clone())));
+    run(&ws);
+    assert!(stored(&ws, id).contains(&webp));
+}
+
+/// An encoder that refuses a format it made before costs no sound picture: the tier keeps its
+/// manifests and its files, and the photo is reported.
+#[test]
+fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
+    for is_sound in [true, false] {
+        let name = format!("{is_sound}.jpg");
+        let photo = jpeg(3200, 41 + u32::from(is_sound), None);
+        let id = import(&mut ws, album, dir.path(), &name, &photo);
+        with_a_sound_webp(&ws, id);
+        tear_thumbnail(&ws, id, "avif");
+        if !is_sound {
+            tear_thumbnail(&ws, id, "webp");
+        }
+        let (before, files_before) = (stored(&ws, id), files(&ws, id));
+
+        let tier = DerivativeTier::Thumbnail;
+        let lacks = Lacks {
+            wanted: vec![(tier, avif), (tier, webp)],
+            anew: vec![tier.role()],
+        };
+        let job = ws.job(&ws.assets[&id], lacks);
+        let mut report = MissingDerivatives::default();
+        ws.settle(&job, job.work(&()), &mut report).unwrap();
+
+        assert_eq!(report.failed.len(), 1, "it is said either way");
+        assert_eq!(report.made, usize::from(!is_sound));
+        if is_sound {
+            assert_eq!(stored(&ws, id), before);
+            assert_eq!(files(&ws, id), files_before);
+        } else {
+            // Nothing sound was at stake, so what can be made is.
+            let made = (tier.role(), avif.mime().to_owned());
+            assert_eq!(held(&ws, id), [made]);
+            assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+        }
+    }
+}
+
+/// The manifests of an upload reach the server before the original, and a receipt is stored after the
+/// whole batch. A thumbnail lost in between is not made anew, by the next upload or a run, because a
+/// receiver refuses two chains of one tier.
+#[test]
+fn an_upload_cut_before_its_receipt_begins_no_second_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    for ext in ["avif", "jxl"] {
+        if ext == "jxl" && !DerivativeFormat::Jxl.is_encodable() {
+            continue;
+        }
+        let photo = jpeg(3200, 40 + u32::try_from(ext.len()).unwrap(), None);
+        let id = import(&mut ws, album, dir.path(), &format!("{ext}.jpg"), &photo);
+        // The server took the manifests of this one, and then the upload was cut.
+        let cut = ws.upload_bundle(&id).unwrap();
+        assert_eq!(cut.derivative_manifests.len(), both_tiers().len());
+        assert!(!ws.create_is_receipted(&id));
+        let before = stored(&ws, id);
+        tear_thumbnail(&ws, id, ext);
+
+        let again = ws.upload_bundle(&id).unwrap();
+        let is_the_same = |m: &Vec<u8>| cut.derivative_manifests.contains(m);
+        assert!(again.derivative_manifests.iter().all(is_the_same), "{ext}");
+        assert_eq!(stored(&ws, id), before, "{ext}");
+
+        run(&ws);
+        let after = stored(&ws, id);
+        assert_eq!(after[..before.len()], before, "{ext}: the chain goes on");
+        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
+
+        // The record of derivatives is lost too: the upload begins no chain either.
+        fs::remove_file(record_of(&ws, id)).unwrap();
+        assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+    }
+}
+
+/// A photo the feed lists or that was handed to another device counts as sent without a receipt or a
+/// bundle this library remembers.
+#[test]
+fn a_photo_known_to_be_sent_begins_no_second_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    tear_thumbnail(&ws, id, "avif");
+    let anew = |ws: &Workspace| ws.lacks(&ws.assets[&id], &stored(ws, id)).anew;
+    assert_eq!(anew(&ws), [DerivativeRole::Thumbnail]);
+
+    ws.note_sent([id]);
+    assert_eq!(anew(&ws), []);
+    let before = stored(&ws, id);
+    ws.upload_bundle(&id).unwrap();
+    assert_eq!(stored(&ws, id), before);
+}
+
+/// An import flushes no derivative. A bundle does so with all it carries before it is given out.
+#[test]
+fn a_bundle_flushes_the_pictures_it_carries_and_their_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    FLUSHED.take();
+    ws.upload_bundle(&id).unwrap();
+    let mut flushed = FLUSHED.take();
+    flushed.sort();
+    let at = ws.derivatives_dir(&ws.assets[&id]);
+    let all: Vec<PathBuf> = files(&ws, id).into_keys().map(|n| at.join(n)).collect();
+    assert_eq!(flushed, all);
 }
 
 /// A photo whose thumbnail, or the record of it, a power cut left short is uploaded with both tiers.

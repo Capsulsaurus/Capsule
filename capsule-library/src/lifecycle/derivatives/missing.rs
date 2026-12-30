@@ -29,7 +29,6 @@ use super::ahead::{Allowance, Limits, ahead};
 use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_manifests};
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
-use crate::library::load_receipts;
 use crate::library::media_name::Record;
 use crate::utils::paths::write_durable;
 
@@ -264,7 +263,7 @@ impl Workspace {
                         let Kept { roles, refused } =
                             self.keep_encoded(asset, manifests, &job.lacks.anew, encoded)?;
                         let has = |role| usize::from(roles.contains(&role));
-                        report.made += 1;
+                        report.made += usize::from(!roles.is_empty());
                         report.thumbnails += has(DerivativeRole::Thumbnail);
                         report.previews += has(DerivativeRole::Preview);
                         if !refused.is_empty() {
@@ -300,8 +299,11 @@ impl Workspace {
         if !manifests.is_empty() && !has(DerivativeRole::Thumbnail) {
             return;
         }
-        if self.may_be_sent(asset) || !self.may_derive(asset) || !self.has_original(&asset.asset_id)
-        {
+        // An earlier bundle may have carried a record that is gone now.
+        if self.is_known_sent(asset) || (manifests.is_empty() && self.may_be_sent(asset)) {
+            return;
+        }
+        if !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
             return;
         }
         let mut lacks = self.lacks(asset, &manifests);
@@ -330,12 +332,6 @@ impl Workspace {
         }
     }
 
-    /// Whether a server may have `asset`, and other devices its derivatives.
-    fn may_be_sent(&self, asset: &AssetState) -> bool {
-        load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
-            .map_or(true, |receipts| !receipts.is_empty())
-    }
-
     /// What `asset` has not got, by its `manifests` and the pictures that are whole.
     ///
     /// A tier with a picture that is not whole is made anew as long as nobody else has seen its
@@ -352,13 +348,19 @@ impl Workspace {
                 anew.push(core.role);
             }
         }
-        // What this build cannot make, an embedding or a format of a newer one, is not replaced.
+        // A tier with something this build cannot make, such as an embedding or a format it has no
+        // encoder for, is not replaced: that would drop a picture that may be sound.
         anew.retain(|role| {
             let is_tier = DerivativeTier::GENERATED
                 .iter()
                 .any(|tier| tier.role() == *role);
             let mut of_role = manifests.iter().filter(|m| m.core.role == *role);
-            is_tier && of_role.all(|m| DerivativeFormat::parse(&m.core.format).is_some())
+            let is_ours_to_make = |m: &DerivativeManifest| {
+                is_original_marker(m)
+                    || DerivativeFormat::parse(&m.core.format)
+                        .is_some_and(DerivativeFormat::is_encodable)
+            };
+            is_tier && of_role.all(is_ours_to_make)
         });
         if !anew.is_empty() && self.may_be_sent(asset) {
             anew.clear();
@@ -420,16 +422,47 @@ impl Workspace {
         }
     }
 
+    /// The tiers of `anew` that lose a sound picture if they are replaced, because the encoder made
+    /// none in that format this time (`refused`).
+    fn tiers_that_stay(
+        &self,
+        asset: &AssetState,
+        manifests: &[DerivativeManifest],
+        anew: &[DerivativeRole],
+        refused: &[StillVariant],
+    ) -> Vec<DerivativeTier> {
+        if anew.is_empty() || refused.is_empty() {
+            return Vec::new();
+        }
+        let whole = self.whole_ones(asset, manifests);
+        let is_lost = |(tier, format): &&StillVariant| {
+            anew.contains(&tier.role())
+                && whole
+                    .iter()
+                    .any(|m| m.core.role == tier.role() && m.core.format == format.mime())
+        };
+        let stay = refused.iter().filter(is_lost);
+        stay.map(|(tier, _)| *tier).collect()
+    }
+
     /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has, and in the place
     /// of those of the tiers `anew`. Returns what was kept, and what the encoder refused.
+    ///
+    /// A tier of `anew` with a sound picture in a format that the encoder refused stays as it is.
     fn keep_encoded(
         &self,
         asset: &AssetState,
         mut manifests: Vec<DerivativeManifest>,
         anew: &[DerivativeRole],
-        encoded: EncodedStill,
+        mut encoded: EncodedStill,
     ) -> Result<Kept> {
         let asset_id = asset.asset_id;
+        let stay = self.tiers_that_stay(asset, &manifests, anew, encoded.deferred());
+        for tier in &stay {
+            tracing::warn!(%asset_id, %tier, "derivatives: a sound one could not be made again; its tier stays");
+            encoded.leave_out(*tier);
+        }
+        let goes = |role| anew.contains(&role) && !stay.iter().any(|tier| tier.role() == role);
         let album = self.album(&asset.album_id)?;
         let epoch = album.current_epoch;
         let amk = Amk::from_bytes(album.amks[&epoch]);
@@ -453,7 +486,7 @@ impl Workspace {
         let dir = self.derivatives_dir(asset);
         // No key of a manifest that goes is drawn again either.
         let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
-        manifests.retain(|manifest| !anew.contains(&manifest.core.role));
+        manifests.retain(|manifest| !goes(manifest.core.role));
         let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&manifests);
         let existing = ExistingDerivatives { heads, sealed };
         let made = self
@@ -462,6 +495,16 @@ impl Workspace {
                 LifecycleError::Io(format!("signing a derivative of {asset_id}: {error}"))
             })?;
 
+        let refused = made.deferred;
+        if !refused.is_empty() {
+            tracing::warn!(%asset_id, ?refused, "derivatives: the encoder refused some of the missing");
+        }
+        if made.generated.is_empty() {
+            return Ok(Kept {
+                roles: Vec::new(),
+                refused,
+            });
+        }
         fs::create_dir_all(&dir).map_err(|e| write_error(&dir, &e))?;
         let stem = asset_id.simple();
         let mut roles = Vec::new();
@@ -481,10 +524,6 @@ impl Workspace {
         let bundle =
             cbor::to_canonical_vec(&manifests).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         write_durable(&path, &bundle).map_err(|e| write_error(&path, &e))?;
-        let refused = made.deferred;
-        if !refused.is_empty() {
-            tracing::warn!(%asset_id, ?refused, "derivatives: the encoder refused some of the missing");
-        }
         tracing::debug!(%asset_id, ?roles, "derivatives: missing ones made");
         Ok(Kept { roles, refused })
     }

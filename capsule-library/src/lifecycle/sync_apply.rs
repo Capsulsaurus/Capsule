@@ -478,6 +478,7 @@ impl Workspace {
         };
         let manifest: AssetManifest = record.manifest;
         let core = manifest.core.clone();
+        self.note_sent([core.file_id]);
 
         // ── Metadata: bind the blob to the manifest, then open it. ─────────────────────
         //

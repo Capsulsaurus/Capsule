@@ -1001,6 +1001,7 @@ impl Ports for LocalPorts {
             let mut observe = |progress: remote::AssetProgress| {
                 let _ = tx.send(progress.into());
             };
+            crate::peer::note_handed_off_for_push(&workspace);
             let run = remote::PushRun {
                 assets: request.assets,
                 events,

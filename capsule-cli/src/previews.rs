@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::failure::{self, Failure};
 use crate::output::Report;
-use crate::{export, failed, finish, progress};
+use crate::{db, export, failed, finish, peer, progress, syncstore};
 
 /// Between how many photos a line says how far the run is.
 const PROGRESS_EVERY: usize = 100;
@@ -118,6 +118,23 @@ fn render(report: &PreviewsReport) -> String {
     }
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// Tell `ws` which of its photos a server lists or another device was given, so that no chain that
+/// others may hold is begun again. Where that cannot be read, every photo counts as one.
+pub(crate) async fn note_sent(ws: &Workspace) {
+    let listed = async {
+        peer::note_handed_off(ws)?;
+        let db = db::init_sqlite().await?;
+        Ok::<_, eyre::Report>(syncstore::listed_assets(&db).await?)
+    };
+    match listed.await {
+        Ok(listed) => ws.note_sent(listed),
+        Err(error) => {
+            tracing::warn!(%error, "previews: what was sent cannot be read; nothing is begun again");
+            ws.note_sent(ws.asset_ids());
+        }
+    }
 }
 
 /// Make what is missing in the library `ws` at `path`, and report it. The first Ctrl-C ends the run

@@ -844,6 +844,9 @@ impl Origin<'_> {
     ) -> Result<SealedHandOff, PeerFailure> {
         let subject = || asset_id.to_string();
         let refused = |error: DelegationError| PeerFailure::delegation(subject(), &error);
+        if ledger.get(asset_id).is_some() {
+            self.workspace.note_sent([*asset_id]);
+        }
         let bundle = self
             .workspace
             .upload_bundle(asset_id)
@@ -2036,6 +2039,31 @@ pub fn delegated_for_push(device: Uuid) -> BTreeSet<Uuid> {
         PeerState::for_device(device)
             .and_then(|state| delegated_assets(&state, &SystemBootClock::default())),
     )
+}
+
+/// Tell `workspace` which assets it handed to another device ([`Workspace::note_sent`]), whatever
+/// became of the hand-off since.
+///
+/// # Errors
+///
+/// [`PeerError`] when the ledger cannot be read.
+pub fn note_handed_off(workspace: &Workspace) -> Result<(), PeerError> {
+    let state = PeerState::for_device(workspace.device_id())?;
+    note_delegations(workspace, &state)
+}
+
+fn note_delegations(workspace: &Workspace, state: &PeerState) -> Result<(), PeerError> {
+    let ledger = state.load_ledger()?;
+    workspace.note_sent(ledger.delegations().map(|delegation| delegation.asset_id));
+    Ok(())
+}
+
+/// [`note_handed_off`] before a push, which goes on where the ledger cannot be read. The library
+/// knows by itself of each bundle it built.
+pub fn note_handed_off_for_push(workspace: &Workspace) {
+    if let Err(error) = note_handed_off(workspace) {
+        tracing::warn!(%error, "push: the origin ledger could not be read; hand-offs are not noted");
+    }
 }
 
 /// The push's skip set from reading the ledger: what it read, or nothing when it could not.

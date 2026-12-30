@@ -76,10 +76,10 @@ pub mod time_batch;
 mod unanchored;
 mod upload;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
@@ -906,6 +906,11 @@ pub struct Workspace {
     stranded: Vec<StrandedOriginal>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
+    /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)).
+    ///
+    /// **Session-scoped**: whoever opens the workspace reads them again from the feed and the
+    /// hand-off ledger. The library's own receipts and upload guards say the same of most.
+    sent: Mutex<HashSet<Uuid>>,
 }
 
 fn now_rfc3339() -> String {
