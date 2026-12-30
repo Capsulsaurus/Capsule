@@ -232,6 +232,7 @@
 //!   cannot be read is exit status 1.
 //! - `cull_json_refuses_a_selection_that_is_not_what_was_meant` — exit 2, and nothing changes.
 //! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
+//! - `repair_video_info_json_reports_a_library_without_videos` — exit 0, one JSON document.
 //! - `demo_json_passes_and_tells_its_steps_on_stderr` — exit 0, one JSON document.
 //! - `escrow_and_recover_json_without_a_session_print_nothing_on_stdout` — exit status 5.
 //! - `reset_*` — a script gives `--yes`; the directories of the scratch home go, the library
@@ -3093,6 +3094,23 @@ fn repair_capture_time_json_reports_an_unaffected_library() {
         &[
             "repair",
             "capture-time",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+#[test]
+fn repair_video_info_json_reports_a_library_without_videos() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "repair",
+            "video-info",
             "--library",
             path(&scratch.library()),
             "--passphrase-stdin",

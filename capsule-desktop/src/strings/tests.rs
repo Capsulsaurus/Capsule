@@ -191,3 +191,100 @@ fn every_reason_not_to_open_a_video_has_a_sentence_of_its_own_in_every_language(
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
     }
 }
+
+/// Sizes as a test reads them.
+fn bytes(size: u64) -> String {
+    format!("<{size}>")
+}
+
+#[test]
+fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
+    let gone = SourceGone("/mnt/nas".into());
+    let space = NotEnoughSpace {
+        needed: 4711,
+        available: 42,
+    };
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        for (stop, facts) in [
+            (ImportStop::SourceGone(gone.clone()), &["/mnt/nas"][..]),
+            (ImportStop::NoSpace(space), &["<4711>", "<42>"]),
+        ] {
+            let failure = match &stop {
+                ImportStop::NoSpace(space) => ImportFailure::NoSpace(*space),
+                _ => ImportFailure::SourceGone(gone.clone()),
+            };
+            let summary = ImportExecutionSummary {
+                stopped: Some(stop),
+                not_reached: 7,
+                ..ImportExecutionSummary::default()
+            };
+            let said = strings.import_done(&summary, bytes);
+            assert_eq!(said[0], strings.import_failure(&failure, bytes));
+            assert!(facts.iter().all(|fact| said[0].contains(fact)), "{said:?}");
+            assert!(said[1].contains('0') && said[2].contains('7'), "{said:?}");
+            assert_eq!(said.len(), 3, "{said:?}");
+            assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+        }
+        let other = ImportFailure::Other("disk on fire".to_owned());
+        assert!(
+            strings
+                .import_failure(&other, bytes)
+                .contains("disk on fire")
+        );
+    }
+}
+
+#[test]
+fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
+    let counts = capsule_library::import::PlanCounts::default();
+    let mut report = DryRunReport::new(0, 0, &counts, Vec::new());
+    (report.would_import, report.planned_bytes) = (12, 4800);
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let said = strings.dry_run(&report, bytes);
+        assert_eq!(said.len(), 1);
+        assert!(
+            said[0].contains("12") && said[0].contains("<4800>"),
+            "{said:?}"
+        );
+    }
+    (report.duplicates, report.errors, report.excluded) = (1, 2, 3);
+    (report.links_not_followed, report.sidecars_without_pair) = (4, 5);
+    (report.undated, report.derivatives_deferred) = (6, 7);
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let said = strings.dry_run(&report, bytes);
+        for (count, sentence) in (1..=7).zip(&said[1..]) {
+            assert!(sentence.contains(&count.to_string()), "{locale}: {said:?}");
+        }
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 8);
+        assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+#[test]
+fn the_time_left_is_told_roughly_and_never_as_too_short() {
+    let strings = Strings::for_languages(["en"]);
+    for (seconds, said) in [
+        (0, "About 1 minute left"),
+        (61, "About 2 minutes left"),
+        (90 * 60, "About 90 minutes left"),
+        (90 * 60 + 1, "About 2 hours left"),
+        (48 * 3600, "About 48 hours left"),
+        (48 * 3600 + 1, "About 3 days left"),
+    ] {
+        assert_eq!(strings.time_left(Duration::from_secs(seconds)), said);
+    }
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        assert!(strings.files_done(3, 9).contains('3'));
+        for seconds in [420, 7 * 3600, 7 * 86_400] {
+            let said = strings.time_left(Duration::from_secs(seconds));
+            assert!(
+                said.contains('7') && !said.contains('{'),
+                "{locale}: {said}"
+            );
+        }
+    }
+}

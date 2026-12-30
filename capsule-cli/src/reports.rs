@@ -132,6 +132,19 @@ impl Report for repair::RepairSummary {
     }
 }
 
+impl Report for repair::video::VideoSummary {
+    fn shortfall(&self) -> Option<Failure> {
+        let unread = self.detection.unreadable.len();
+        let refused = self.refused.len();
+        failed_parts(unread + refused, |_| {
+            format!(
+                "{unread} video(s) could not be read, and {refused} could not be changed, so they \
+                 are as they were."
+            )
+        })
+    }
+}
+
 impl Report for status::StatusInfo {
     fn shortfall(&self) -> Option<Failure> {
         let raised = &self.alerts.raised;
