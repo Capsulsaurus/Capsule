@@ -36,8 +36,8 @@ use cli::{
     EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs, ExportRunArgs,
     FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands,
     MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs, PeerCommands,
-    PlacesCommands, ProgressArg, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
-    ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
+    PlacesCommands, ProgressArg, RegionCommands, RepairArgs, RepairCommands, SearchArgs,
+    SearchCommands, ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Input, Password};
@@ -1179,35 +1179,22 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Repair ────────────────────────────────────────────────────────
         Commands::Repair { command } => match command {
-            RepairCommands::CaptureTime {
-                library,
-                passphrase_stdin,
-                apply,
-                limit,
-                json,
-            } => {
-                // `--limit` bounds what `--apply` writes; alone it would silently do nothing.
-                if limit.is_some() && !apply {
-                    return Err(usage(
-                        "--limit only bounds what --apply writes; give --apply as well, or drop \
-                         --limit.",
-                    ));
-                }
-                let request = repair::RepairRequest {
-                    apply,
-                    limit: limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
-                };
-                let mut ws = open_workspace(&library, passphrase_stdin)?;
+            RepairCommands::CaptureTime { args, json } => {
+                let (mut ws, request) = open_for_repair(&args)?;
                 match repair::run(&mut ws, request) {
                     Ok(summary) => finish(json, &summary, |summary| {
                         print!("{}", repair::render(request, summary));
                     })?,
-                    Err(error) => {
-                        return Err(failed(
-                            &error,
-                            format!("Repair failed: {}", repair::describe_error(&error)),
-                        ));
-                    }
+                    Err(error) => return Err(repair_failed(&error)),
+                }
+            }
+            RepairCommands::VideoInfo { args, json } => {
+                let (mut ws, request) = open_for_repair(&args)?;
+                match repair::video::run(&mut ws, request) {
+                    Ok(summary) => finish(json, &summary, |summary| {
+                        print!("{}", repair::video::render(summary));
+                    })?,
+                    Err(error) => return Err(repair_failed(&error)),
                 }
             }
         },
@@ -4295,6 +4282,30 @@ async fn cache_fetch(
             }
         }
     })
+}
+
+/// What a `capsule repair` pass asks for, and the library it is for.
+fn open_for_repair(args: &RepairArgs) -> Result<(Workspace, repair::RepairRequest)> {
+    // `--limit` bounds what `--apply` writes; alone it would silently do nothing.
+    if args.limit.is_some() && !args.apply {
+        return Err(usage(
+            "--limit only bounds what --apply writes; give --apply as well, or drop \
+             --limit.",
+        ));
+    }
+    let request = repair::RepairRequest {
+        apply: args.apply,
+        limit: args.limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+    };
+    let ws = open_workspace(&args.library, args.passphrase_stdin)?;
+    Ok((ws, request))
+}
+
+fn repair_failed(error: &repair::RepairError) -> eyre::Report {
+    failed(
+        error,
+        format!("Repair failed: {}", repair::describe_error(error)),
+    )
 }
 
 /// `capsule library check`: check, repair when asked, and fail while damage is left.

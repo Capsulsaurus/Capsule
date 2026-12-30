@@ -183,6 +183,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   is dated by its file, or by the import where the file has no usable date either. This command lists those
   too, until you give them a date. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
+- `capsule repair video-info` finds videos that an earlier version imported without their codec, frame
+  rate and duration, and with `--apply` records them. It needs the originals on this machine.
 - `capsule metadata time shift -2h --from 2021-07-04 --to 2021-07-18` corrects a whole trip whose camera clock
   was wrong, and `capsule metadata time zone Asia/Tokyo` one whose time zone was. Choose the photos by
   `--asset`, `--album` or the dates on the photos, and look first with `--dry-run`. `capsule metadata time undo`

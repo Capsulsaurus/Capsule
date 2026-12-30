@@ -1,5 +1,5 @@
 //! `capsule import --dry-run`: the source read and the plan of an import, and what executing it
-//! would do to each file, with nothing imported.
+//! would do to each file, with nothing imported. The Linux app shows the same report.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -29,7 +29,7 @@ use crate::output::finish;
 /// What one file would become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum DryRunStatus {
+pub enum DryRunStatus {
     /// It would be imported.
     WouldImport,
     /// It would not, for the reason an import reports by the same name.
@@ -39,7 +39,7 @@ pub(crate) enum DryRunStatus {
 
 /// One source file's line of the report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct DryRunFile {
+pub struct DryRunFile {
     /// The source path.
     pub path: String,
     /// What it would become.
@@ -59,7 +59,7 @@ pub(crate) struct DryRunFile {
 
 /// How many files would be imported of one extension or folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct Tally {
+pub struct Tally {
     /// The extension in lower case, empty for files without one, or the folder.
     pub name: String,
     /// The files that would be imported.
@@ -72,7 +72,7 @@ pub(crate) struct Tally {
 /// same name and is the same number, except that a file can turn out not to decode only when it is
 /// decoded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct DryRunReport {
+pub struct DryRunReport {
     /// Always true, so that this document is not taken for an import's.
     pub dry_run: bool,
     /// Always true: to say this, the dry run read the source, and the import reads it again.
@@ -120,7 +120,8 @@ pub(crate) struct DryRunReport {
 impl DryRunReport {
     /// The report of `forecast`, for a plan of `counts` over `candidates` candidates of `files`
     /// files.
-    fn new(
+    #[must_use]
+    pub fn new(
         candidates: usize,
         files: usize,
         counts: &PlanCounts,
@@ -394,7 +395,8 @@ impl Opened {
 }
 
 /// What would become of `file`, as far as its album goes.
-fn filed(file: &FileForecast) -> Option<Filed> {
+#[must_use]
+pub fn filed(file: &FileForecast) -> Option<Filed> {
     match file {
         FileForecast::Import { .. } => Some(Filed::Imported),
         FileForecast::Skip(ImportOutcome::DuplicateSkipped { existing_uuid }) => {

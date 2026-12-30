@@ -5,6 +5,7 @@
 //! - [`browse`]: the photos by date, album or search, the culling pass over them, and which is the
 //!   current one;
 //! - [`keys`]: the keys of that pass;
+//! - [`import`]: what an import is asked for, its dry run, and how far it is;
 //! - [`pictures`]: their pixels, decoded ahead of the user on other threads, in a bounded cache;
 //! - [`play`]: a video, copied for the system's player so that its original stays as it is;
 //! - [`zoom`]: how large the single view draws one;
@@ -16,6 +17,7 @@
 //! [Clients — The Linux App](https://docs/design/clients/#the-linux-app).
 
 pub mod browse;
+pub mod import;
 pub mod keys;
 pub mod library;
 pub mod link;

@@ -375,12 +375,54 @@ pub fn plan_by_reading(
     config: &ImportConfig,
     source: &SourceMetadataIndex,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    plan_by_reading_while(scan, db, config, source, |_| true)
+}
+
+/// The caller of [`plan_by_reading_while`] ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the reading of the sources was stopped")]
+pub struct ReadingStopped;
+
+/// How far [`plan_by_reading_while`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReadSoFar {
+    /// The files that were read, or could not be.
+    pub files: u64,
+    /// All there are to read.
+    pub total_files: u64,
+    /// The size of those that were read.
+    pub bytes: u64,
+    /// The size of all.
+    pub total_bytes: u64,
+}
+
+/// [`plan_by_reading`] for someone who waits for it. `go_on` is told how far it is before each
+/// candidate and at the end, and ends it by answering false: the error is [`ReadingStopped`] then.
+pub fn plan_by_reading_while(
+    scan: &ScanResult,
+    db: &DatabaseDriver,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    mut go_on: impl FnMut(ReadSoFar) -> bool,
+) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
     let mut plan = in_order(scan, config)?;
+    let size = |stat: Option<SourceStat>| stat.map_or(0, |stat| stat.len);
+    let members = scan.candidates.iter().flat_map(|c| &c.members);
+    let mut far = ReadSoFar::default();
+    for (path, _) in members {
+        far.total_files += 1;
+        far.total_bytes += size(plan.seen(path).stat);
+    }
     let mut decider = Decider::new(config, source);
     let mut decisions = Vec::with_capacity(plan.actions.len());
     for (candidate, _) in &plan.actions {
+        if !go_on(far) {
+            return Err(Box::new(ReadingStopped));
+        }
         let mut hashes = Vec::new();
         for (path, _) in &candidate.members {
+            far.files += 1;
+            far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
             // Before the bytes are read, so that a change after it shows.
             let stat = SourceStat::of(path).ok();
             let hash = match config.known.hash_of(path, stat) {
@@ -407,6 +449,9 @@ pub fn plan_by_reading(
     }
     for ((_, undecided), decision) in plan.actions.iter_mut().zip(decisions) {
         *undecided = decision;
+    }
+    if !go_on(far) {
+        return Err(Box::new(ReadingStopped));
     }
     Ok(plan)
 }

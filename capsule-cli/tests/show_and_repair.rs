@@ -1,4 +1,4 @@
-//! `capsule show` and `capsule repair capture-time` across a real process boundary, by
+//! `capsule show` and `capsule repair` across a real process boundary, by
 //! spawning the `capsule` binary the way `import_round_trip.rs` and `takeout_import.rs` do — and
 //! for the same reason: `show` proves what a library *reopened from disk* says about an asset,
 //! and a repair that only looked right inside the process that wrote it would prove nothing.
@@ -34,6 +34,8 @@
 //!   month directory, survives `capsule library rebuild`, and finds nothing on a second run.
 //! - `repair_limit_is_a_positive_count_that_needs_apply` — `--limit 0` is rejected by the
 //!   parser; `--limit` without `--apply` is refused naming both flags.
+//! - `repair_records_the_facts_of_a_video_that_was_imported_without_them` — a dry run writes nothing;
+//!   `--apply` records them as one signed record, which `show` and a rebuilt library then tell of.
 //! - `show_reports_a_swept_asset_as_in_trash` — the trash row over a real reject sweep.
 
 use std::io::Write as _;
@@ -42,6 +44,7 @@ use std::process::{Command, Output, Stdio};
 
 use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::media::video::fixtures::mov;
 use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
 
@@ -592,6 +595,59 @@ fn repair_limit_is_a_positive_count_that_needs_apply() {
         !alone.contains("Checked"),
         "refused before any detection ran:\n{alone}"
     );
+}
+
+/// The clip is imported with its index hidden, so without facts, as a version that did not read
+/// containers left it. The bytes the library holds are then those of the whole clip.
+#[test]
+fn repair_records_the_facts_of_a_video_that_was_imported_without_them() {
+    let fx = fixture(1);
+    let whole = mov(*b"hvc1", 30_000, 1001, 3_004);
+    let index = whole.windows(4).position(|name| name == b"moov");
+    let mut hidden = whole.clone();
+    hidden[index.expect("an index")..][..4].copy_from_slice(b"free");
+    let source = fx.home.join("clip.mov");
+    std::fs::write(&source, &hidden).expect("write the clip");
+    let run = |args: &[&str]| {
+        let rest = ["--library", path(&fx.library), "--passphrase-stdin"];
+        fx.run(&[args, &rest].concat())
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&[args, &["--json"]].concat())).expect("one document")
+    };
+    run(&["import", path(&source)]);
+    let id = {
+        let ws = fx.reopen();
+        let id = fx.asset_for(&ws, &hidden);
+        std::fs::write(ws.original_path(&id).expect("original"), &whole).expect("write");
+        id.to_string()
+    };
+    let facts = serde_json::json!({
+        "codec": "hvc1",
+        "frame_rate": [30_000, 1001],
+        "duration_ms": 3_004,
+    });
+
+    let dry = json(&["repair", "video-info"]);
+    assert_eq!(dry["applied"], false);
+    assert_eq!(dry["scanned"], 1);
+    assert_eq!(
+        dry["affected"],
+        serde_json::json!([{ "asset_id": id, "video": facts }])
+    );
+    assert_eq!(json(&["show", &id])["video"], serde_json::Value::Null);
+
+    let applied = run(&["repair", "video-info", "--apply"]);
+    assert!(applied.contains(&format!("{id}: recorded")), "{applied}");
+    capsule(&fx.home, &["library", "rebuild", path(&fx.library)], false);
+    let shown = json(&["show", &id]);
+    assert_eq!(shown["video"], facts);
+    let page = fx.show(&id);
+    assert!(page.contains("2 signed record(s)"), "{page}");
+
+    let again = json(&["repair", "video-info", "--apply"]);
+    assert_eq!(again["already_recorded"], 1);
+    assert_eq!(again["corrected"], serde_json::json!([]));
 }
 
 /// A reject sweep through the real binary, then `show`: the trash row reads `yes`.

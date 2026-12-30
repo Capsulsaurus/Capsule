@@ -2974,6 +2974,286 @@
     "origin": "machine",
     "source": "df0fe9e00d354b01"
   },
+  "app.import_folders.album.held": {
+    "message": "アルバム: {name}",
+    "origin": "machine",
+    "source": "be3b3d6a0480e1ab"
+  },
+  "app.import_folders.album.new": {
+    "message": "新規アルバム: {name}",
+    "origin": "machine",
+    "source": "ac08fff6613e8164"
+  },
+  "app.import_folders.albums.description": {
+    "message": "選択したフォルダの直下にある各フォルダの写真は、その名前のアルバムに入ります。その他の写真は通常のアルバムに入ります。",
+    "origin": "machine",
+    "source": "72295d50850dbebc"
+  },
+  "app.import_folders.albums.title": {
+    "message": "フォルダをアルバムにする",
+    "origin": "machine",
+    "source": "fd6c340a5b1daa4e"
+  },
+  "app.import_folders.by_album": {
+    "message": "アルバム別",
+    "origin": "machine",
+    "source": "5697c832603c36c2"
+  },
+  "app.import_folders.by_folder": {
+    "message": "フォルダ別",
+    "origin": "machine",
+    "source": "0d6659258c3e9990"
+  },
+  "app.import_folders.by_type": {
+    "message": "種類別",
+    "origin": "machine",
+    "source": "26901eeda3b27dae"
+  },
+  "app.import_folders.changed": {
+    "message": "読み取り中に変更されました。書き込みが終わってから、もう一度読み込んでください。",
+    "origin": "machine",
+    "source": "6de93b9766e88243"
+  },
+  "app.import_folders.check.action": {
+    "message": "先に確認",
+    "origin": "machine",
+    "source": "2fad034636766b18"
+  },
+  "app.import_folders.check.description": {
+    "message": "確認では、何が読み込まれるかを表示し、何も変更しません。すべてのファイルを読み取るため、コピーと同じくらい時間がかかることがあります。",
+    "origin": "machine",
+    "source": "b6d5cf9fc4759ba6"
+  },
+  "app.import_folders.check.result": {
+    "message": "読み込み対象: {files}",
+    "origin": "machine",
+    "source": "f5fa55e83b40e5d4"
+  },
+  "app.import_folders.check.running": {
+    "message": "ファイルを確認中…",
+    "origin": "machine",
+    "source": "2504021803bdc3b4"
+  },
+  "app.import_folders.check.stale": {
+    "message": "この確認の後に選択が変更されました。何が読み込まれるかを見るには、もう一度確認してください。",
+    "origin": "machine",
+    "source": "4e30910d56e645c8"
+  },
+  "app.import_folders.check.stop": {
+    "message": "確認を停止",
+    "origin": "machine",
+    "source": "8e8e3b145b381188"
+  },
+  "app.import_folders.count.damaged": {
+    "message": "読み込み済みだが画像を読み取れないもの: {count}",
+    "origin": "machine",
+    "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.duplicates": {
+    "message": "ライブラリに既にあるか、フォルダ内で重複: {count}",
+    "origin": "machine",
+    "source": "1e78f15a36f6f3d9"
+  },
+  "app.import_folders.count.excluded": {
+    "message": "指定どおり除外: {count}",
+    "origin": "machine",
+    "source": "6ddae29efc3c9a83"
+  },
+  "app.import_folders.count.failed": {
+    "message": "読み取りまたは読み込みができなかったもの: {count}",
+    "origin": "machine",
+    "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.imported": {
+    "message": "読み込み済み: {count}",
+    "origin": "machine",
+    "source": "bc8da4f707489ba4"
+  },
+  "app.import_folders.count.links": {
+    "message": "フォルダへのリンク（対象外）: {count}",
+    "origin": "machine",
+    "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.no_preview": {
+    "message": "Capsuleがまだ表示できない形式: {count}",
+    "origin": "machine",
+    "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_reached": {
+    "message": "停止までに処理されなかったもの: {count}",
+    "origin": "machine",
+    "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.undated": {
+    "message": "日付がなく、読み込み日時が付くもの: {count}",
+    "origin": "machine",
+    "source": "395c8ff756d12728"
+  },
+  "app.import_folders.count.unpaired": {
+    "message": "写真が見つからないメタデータファイル: {count}",
+    "origin": "machine",
+    "source": "6530aa5b95927368"
+  },
+  "app.import_folders.description": {
+    "message": "Capsuleは写真をライブラリにコピーします。選択したフォルダの中身は変更も削除もされません。",
+    "origin": "machine",
+    "source": "8f166184d3922a21"
+  },
+  "app.import_folders.exclude.action": {
+    "message": "除外",
+    "origin": "machine",
+    "source": "e60d6ae911d8a543"
+  },
+  "app.import_folders.exclude.bad": {
+    "message": "このパターンは使用できません: {detail}",
+    "origin": "machine",
+    "source": "7efd01445a69e80d"
+  },
+  "app.import_folders.exclude.field": {
+    "message": "除外（例: *.mov、Thumbnails）",
+    "origin": "machine",
+    "source": "70e70f758bbf603e"
+  },
+  "app.import_folders.exclude.name": {
+    "message": "{name}を除外",
+    "origin": "machine",
+    "source": "ac7244ce5d700471"
+  },
+  "app.import_folders.failed.folder": {
+    "message": "アルバムにできないフォルダがあります。名前を変更するか、除外してください。{detail}",
+    "origin": "machine",
+    "source": "26dd936ba60edf29"
+  },
+  "app.import_folders.failed.other": {
+    "message": "ファイルを読み込めませんでした: {detail}",
+    "origin": "machine",
+    "source": "ced051bf8b187b49"
+  },
+  "app.import_folders.flag": {
+    "message": "新しい写真のフラグ",
+    "origin": "machine",
+    "source": "63ad32c7faad9277"
+  },
+  "app.import_folders.folders.add": {
+    "message": "フォルダを追加…",
+    "origin": "machine",
+    "source": "c130be3ef3f9e630"
+  },
+  "app.import_folders.folders.choose": {
+    "message": "読み込むフォルダを選択",
+    "origin": "machine",
+    "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.left.days": {
+    "message": "{count, plural, other {残り約#日}}",
+    "origin": "machine",
+    "source": "e6cc0c4006818ec2"
+  },
+  "app.import_folders.left.hours": {
+    "message": "{count, plural, other {残り約#時間}}",
+    "origin": "machine",
+    "source": "bc8aae3ddacd229c"
+  },
+  "app.import_folders.left.minutes": {
+    "message": "{count, plural, other {残り約#分}}",
+    "origin": "machine",
+    "source": "c15798b0ce506564"
+  },
+  "app.import_folders.loose": {
+    "message": "フォルダに入っていないファイル",
+    "origin": "machine",
+    "source": "7457bfb5d4e3bf8b"
+  },
+  "app.import_folders.more": {
+    "message": "ここに表示されていないもの: {count}",
+    "origin": "machine",
+    "source": "67a24cde1d49f152"
+  },
+  "app.import_folders.no_extension": {
+    "message": "拡張子なし",
+    "origin": "machine",
+    "source": "9923b3eb1fa12e6f"
+  },
+  "app.import_folders.not_imported": {
+    "message": "読み込まれなかったもの",
+    "origin": "machine",
+    "source": "dbec198778529401"
+  },
+  "app.import_folders.open": {
+    "message": "読み込む…",
+    "origin": "machine",
+    "source": "ea94509e38cf6d64"
+  },
+  "app.import_folders.planning": {
+    "message": "フォルダを調べています…",
+    "origin": "machine",
+    "source": "71f5d7641606e75a"
+  },
+  "app.import_folders.progress": {
+    "message": "{total}ファイル中{done}",
+    "origin": "machine",
+    "source": "305d3a3d0c791bc8"
+  },
+  "app.import_folders.rate": {
+    "message": "毎秒{size}",
+    "origin": "machine",
+    "source": "2961e25de0a8ae7c"
+  },
+  "app.import_folders.remove": {
+    "message": "{name}を取り除く",
+    "origin": "machine",
+    "source": "e6a3c4a1250a6ad3"
+  },
+  "app.import_folders.running.hint": {
+    "message": "その間も、写真の閲覧やフラグ付けを続けられます。",
+    "origin": "machine",
+    "source": "85d7ddea00ff8b35"
+  },
+  "app.import_folders.show_new": {
+    "message": "新しい写真を表示",
+    "origin": "machine",
+    "source": "02a6becf52d781af"
+  },
+  "app.import_folders.start": {
+    "message": "読み込む",
+    "origin": "machine",
+    "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_space": {
+    "message": "ライブラリのディスクがいっぱいです。{needed}必要ですが、空きは{available}です。空きを作ってから続けてください。",
+    "origin": "machine",
+    "source": "164f70bd89b7f00b"
+  },
+  "app.import_folders.stopped.source_gone": {
+    "message": "{path}が見つからないため、読み込みを続けられません。再接続してから続けてください。",
+    "origin": "machine",
+    "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopping": {
+    "message": "現在のファイルの後に停止します…",
+    "origin": "machine",
+    "source": "44e1ae3e7bc68d17"
+  },
+  "app.import_folders.tally": {
+    "message": "{count, plural, other {#ファイル、{size}}}",
+    "origin": "machine",
+    "source": "b2898102b1b64dbb"
+  },
+  "app.import_folders.title": {
+    "message": "写真を読み込む",
+    "origin": "machine",
+    "source": "d430e24a6cdf8153"
+  },
+  "app.import_folders.unchanged.description": {
+    "message": "高速です。ファイルのサイズと日付で判断して再度読み取らないため、両方が同じままの変更は見落とされます。",
+    "origin": "machine",
+    "source": "a5203b3692da40f7"
+  },
+  "app.import_folders.unchanged.title": {
+    "message": "読み込み済みのファイルをスキップ",
+    "origin": "machine",
+    "source": "a0f8fcd4d60a2b7a"
+  },
   "app.imports.empty.description": {
     "message": "Capsule に読み込んだ写真がここに表示されます。",
     "origin": "machine",

@@ -588,6 +588,58 @@
     <string name="app_import_state_offline_description">Capsule はサーバーに接続できません。スキャンは引き続き可能ですが、読み込みの計画には接続の回復が必要です。</string>
     <string name="app_import_state_offline_title">接続なし</string>
     <string name="app_import_state_retry">もう一度試す</string>
+    <string name="app_import_folders_album_held">アルバム: %s</string>
+    <string name="app_import_folders_album_new">新規アルバム: %s</string>
+    <string name="app_import_folders_albums_description">選択したフォルダの直下にある各フォルダの写真は、その名前のアルバムに入ります。その他の写真は通常のアルバムに入ります。</string>
+    <string name="app_import_folders_albums_title">フォルダをアルバムにする</string>
+    <string name="app_import_folders_by_album">アルバム別</string>
+    <string name="app_import_folders_by_folder">フォルダ別</string>
+    <string name="app_import_folders_by_type">種類別</string>
+    <string name="app_import_folders_changed">読み取り中に変更されました。書き込みが終わってから、もう一度読み込んでください。</string>
+    <string name="app_import_folders_check_action">先に確認</string>
+    <string name="app_import_folders_check_description">確認では、何が読み込まれるかを表示し、何も変更しません。すべてのファイルを読み取るため、コピーと同じくらい時間がかかることがあります。</string>
+    <string name="app_import_folders_check_result">読み込み対象: %s</string>
+    <string name="app_import_folders_check_running">ファイルを確認中…</string>
+    <string name="app_import_folders_check_stale">この確認の後に選択が変更されました。何が読み込まれるかを見るには、もう一度確認してください。</string>
+    <string name="app_import_folders_check_stop">確認を停止</string>
+    <string name="app_import_folders_count_damaged">読み込み済みだが画像を読み取れないもの: %s</string>
+    <string name="app_import_folders_count_duplicates">ライブラリに既にあるか、フォルダ内で重複: %s</string>
+    <string name="app_import_folders_count_excluded">指定どおり除外: %s</string>
+    <string name="app_import_folders_count_failed">読み取りまたは読み込みができなかったもの: %s</string>
+    <string name="app_import_folders_count_imported">読み込み済み: %s</string>
+    <string name="app_import_folders_count_links">フォルダへのリンク（対象外）: %s</string>
+    <string name="app_import_folders_count_no_preview">Capsuleがまだ表示できない形式: %s</string>
+    <string name="app_import_folders_count_not_reached">停止までに処理されなかったもの: %s</string>
+    <string name="app_import_folders_count_undated">日付がなく、読み込み日時が付くもの: %s</string>
+    <string name="app_import_folders_count_unpaired">写真が見つからないメタデータファイル: %s</string>
+    <string name="app_import_folders_description">Capsuleは写真をライブラリにコピーします。選択したフォルダの中身は変更も削除もされません。</string>
+    <string name="app_import_folders_exclude_action">除外</string>
+    <string name="app_import_folders_exclude_bad">このパターンは使用できません: %s</string>
+    <string name="app_import_folders_exclude_field">除外（例: *.mov、Thumbnails）</string>
+    <string name="app_import_folders_exclude_name">%sを除外</string>
+    <string name="app_import_folders_failed_folder">アルバムにできないフォルダがあります。名前を変更するか、除外してください。%s</string>
+    <string name="app_import_folders_failed_other">ファイルを読み込めませんでした: %s</string>
+    <string name="app_import_folders_flag">新しい写真のフラグ</string>
+    <string name="app_import_folders_folders_add">フォルダを追加…</string>
+    <string name="app_import_folders_folders_choose">読み込むフォルダを選択</string>
+    <string name="app_import_folders_loose">フォルダに入っていないファイル</string>
+    <string name="app_import_folders_more">ここに表示されていないもの: %s</string>
+    <string name="app_import_folders_no_extension">拡張子なし</string>
+    <string name="app_import_folders_not_imported">読み込まれなかったもの</string>
+    <string name="app_import_folders_open">読み込む…</string>
+    <string name="app_import_folders_planning">フォルダを調べています…</string>
+    <string name="app_import_folders_progress">%2$sファイル中%1$s</string>
+    <string name="app_import_folders_rate">毎秒%s</string>
+    <string name="app_import_folders_remove">%sを取り除く</string>
+    <string name="app_import_folders_running_hint">その間も、写真の閲覧やフラグ付けを続けられます。</string>
+    <string name="app_import_folders_show_new">新しい写真を表示</string>
+    <string name="app_import_folders_start">読み込む</string>
+    <string name="app_import_folders_stopped_no_space">ライブラリのディスクがいっぱいです。%1$s必要ですが、空きは%2$sです。空きを作ってから続けてください。</string>
+    <string name="app_import_folders_stopped_source_gone">%sが見つからないため、読み込みを続けられません。再接続してから続けてください。</string>
+    <string name="app_import_folders_stopping">現在のファイルの後に停止します…</string>
+    <string name="app_import_folders_title">写真を読み込む</string>
+    <string name="app_import_folders_unchanged_description">高速です。ファイルのサイズと日付で判断して再度読み取らないため、両方が同じままの変更は見落とされます。</string>
+    <string name="app_import_folders_unchanged_title">読み込み済みのファイルをスキップ</string>
     <string name="app_imports_empty_description">Capsule に読み込んだ写真がここに表示されます。</string>
     <string name="app_imports_empty_title">読み込みなし</string>
     <string name="app_imports_title">読み込み</string>
@@ -2427,6 +2479,18 @@
     </plurals>
     <plurals name="app_culling_sweep_title">
         <item quantity="other">不採用の写真%d枚をゴミ箱に移動しますか？</item>
+    </plurals>
+    <plurals name="app_import_folders_left_days">
+        <item quantity="other">残り約%d日</item>
+    </plurals>
+    <plurals name="app_import_folders_left_hours">
+        <item quantity="other">残り約%d時間</item>
+    </plurals>
+    <plurals name="app_import_folders_left_minutes">
+        <item quantity="other">残り約%d分</item>
+    </plurals>
+    <plurals name="app_import_folders_tally">
+        <item quantity="other">%1$dファイル、%2$s</item>
     </plurals>
     <plurals name="app_link_library_left_days">
         <item quantity="other">あと %d 日以内に完了しないと、サーバーがアカウントを削除します。</item>

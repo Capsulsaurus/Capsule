@@ -81,3 +81,34 @@ fn no_facts_come_from_an_index_that_was_cut_off() {
         assert_eq!(read_within(Cursor::new(file.clone()), limit), None);
     }
 }
+
+/// An interrupted read is tried again and not taken for a file that says nothing, wherever it is.
+#[test]
+fn an_interruption_of_every_read_loses_no_facts() {
+    struct Interrupted(Cursor<Vec<u8>>, bool);
+    impl Read for Interrupted {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.1 = !self.1;
+            if self.1 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.0.read(buffer)
+        }
+    }
+    impl Seek for Interrupted {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.0.seek(position)
+        }
+    }
+
+    for file in [
+        mov(*b"hvc1", 30_000, 1001, 3_003),
+        mkv("V_VP9", Some(40_000_000), 3_600.0),
+        avi(*b"MJPG", 25, 1),
+    ] {
+        let whole = read_video_info(Cursor::new(file.clone()));
+        assert!(whole.is_some());
+        let interrupted = Interrupted(Cursor::new(file), false);
+        assert_eq!(read_video_info(interrupted), whole);
+    }
+}

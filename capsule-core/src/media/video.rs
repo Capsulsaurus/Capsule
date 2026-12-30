@@ -88,9 +88,19 @@ impl<R: Read> Read for Limited<R> {
             self.cut_off.store(true, Ordering::Relaxed);
             return Err(io::Error::other("the limit on what is read of a video"));
         }
-        let read = self.reader.by_ref().take(self.left).read(buffer)?;
-        self.left -= read as u64;
-        Ok(read)
+        loop {
+            match self.reader.by_ref().take(self.left).read(buffer) {
+                // Rawshift's first read, which tells the container, does not try again.
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    tracing::trace!("video: a read was interrupted; trying again");
+                }
+                read => {
+                    let read = read?;
+                    self.left -= read as u64;
+                    return Ok(read);
+                }
+            }
+        }
     }
 }
 

@@ -59,6 +59,8 @@ use colored::Colorize as _;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub mod video;
+
 /// One `capsule repair capture-time` invocation, independent of the argument parser.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RepairRequest {

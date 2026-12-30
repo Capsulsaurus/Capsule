@@ -823,3 +823,43 @@ fn a_rating_is_signed_and_stays_on_the_scale() {
         Some(0)
     );
 }
+
+/// Recording the facts of a video replaces `video` whole, keeps the keys a newer version put inside
+/// it, and changes no other key.
+#[test]
+fn recording_the_imported_video_changes_only_that_key_and_keeps_its_unknown_ones() {
+    use std::collections::BTreeMap;
+
+    use capsule_core::cbor::Unknown;
+    use capsule_core::sidecar::VideoInfo;
+    use ciborium::value::Value;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF a video's facts");
+    let newer = BTreeMap::from([("rotation".to_owned(), Value::Integer(90.into()))]);
+    let unknown = Unknown::try_from(newer).unwrap();
+    ws.assets.get_mut(&id).unwrap().sidecar.video = Some(VideoInfo {
+        unknown: unknown.clone(),
+        ..VideoInfo::new(Some(b"avc1"), None, None).unwrap()
+    });
+    let mut expected = ws.asset(&id).unwrap().sidecar.clone();
+
+    let read = VideoInfo::new(Some(b"hvc1"), Some([25, 1]), None).unwrap();
+    ws.record_imported_video(&id, read.clone()).unwrap();
+
+    expected.video = Some(VideoInfo { unknown, ..read });
+    let head = &ws.asset(&id).unwrap().sidecar;
+    // Every new revision has these two of its own.
+    expected.provenance_chain_hash = head.provenance_chain_hash;
+    expected.signature = head.signature.clone();
+    assert_eq!(head, &expected);
+    assert_eq!(chain_len(&ws, &id), 2);
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.asset(&id).unwrap().sidecar.video, expected.video);
+
+    let unheard = ws.record_imported_video(&Uuid::now_v7(), VideoInfo::default());
+    assert!(matches!(unheard, Err(LifecycleError::NotFound(_))));
+}
