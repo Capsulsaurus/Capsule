@@ -283,7 +283,11 @@ fn the_file_at_which_a_source_went_away_is_named_in_every_language() {
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(said[1].contains("/mnt/nas/2019/a.jpg"), "{said:?}");
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
-        let failure = strings.import_failure(&ImportFailure::SourceGone(gone.clone()), bytes);
+        let failure = strings.import_failure(
+            &ImportFailure::SourceGone(gone.clone()),
+            Path::new("/lib"),
+            bytes,
+        );
         assert_eq!(failure, said[..2].join("\n"));
     }
 }
