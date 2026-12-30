@@ -43,10 +43,9 @@
 //! codec. The opt-in `media-avif-decode` feature, which the CLI enables, offers an AVIF to a
 //! hardware decoder first where the host has one (VAAPI on Linux today).
 //!
-//! **Encode** writes the AVIF variant through gamut's pure-Rust AV1 encoder in every build. The
-//! opt-in `media-linked-codecs` feature, which the CLI enables and the mobile FFI does not, adds the
-//! **lossy** JXL master (libjxl); without it both tiers are AVIF alone, and the JXL master is a
-//! recorded deferral.
+//! **Encode** writes both derivative tiers as JPEG through gamut's pure-Rust encoder, in every build.
+//! The opt-in `media-linked-codecs` feature, which the CLI enables and the mobile FFI does not, adds
+//! JPEG XL (libjxl) to what an export can be written as.
 //!
 //! **Embedded previews** ([`extract_embedded_preview`])
 //! are read through `RawFile::thumbnail`, under the same IFD walk and pixel budget, from every RAW
@@ -55,7 +54,7 @@
 //!
 //! HEIC sniffs correctly and refuses to decode, by decision: libheif and libde265 are LGPL-3.0 and
 //! excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a hardware HEVC decoder besides,
-//! and is not enabled). WebP **encode** is not enabled.
+//! and is not enabled).
 //!
 //! [`rawshift-image`]: https://docs.rs/rawshift-image
 
@@ -67,6 +66,7 @@ mod error;
 mod jpeg_end;
 mod rendition;
 mod resize;
+mod srgb;
 mod tiff_bounds;
 // `native`-gated for its caller, as `guarded` below is, and because `rawshift-video` is a dependency
 // of `native` alone.

@@ -18,6 +18,7 @@ use crate::import::archive::archive_of;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::planner::ImportActionPlan;
 use crate::import::staging::ReadError;
+use crate::library::derivative_root::DerivativeRoot;
 
 /// Why a relocating import leaves a file where it is. Nothing of the file was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -343,6 +344,7 @@ impl Volume {
         for path in [
             root.to_path_buf(),
             root.join("media"),
+            DerivativeRoot::of_library(root).path().to_path_buf(),
             root.join(".library"),
         ] {
             match fs::metadata(&path) {

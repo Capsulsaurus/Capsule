@@ -31,15 +31,14 @@ use crate::crypto::provenance::{DerivativeManifest, DerivativeRole};
 /// outside this set is a structural rejection, never a "future format to ignore".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivativeFormat {
-    /// **JPEG XL** — the committed primary/master still codec. Encodable, **lossy**, only under
-    /// the opt-in `media-linked-codecs` feature: libjxl is the one JXL encoder gamut
-    /// has, and it is a C++ build the pure-Rust builds do not carry.
+    /// **JPEG** — the one format a still tier is made in ([`STILL_MADE`](Self::STILL_MADE)). Every
+    /// client shows it without a decoder of its own.
+    Jpeg,
+    /// **JPEG XL** — read, and made by no build. An earlier build with `media-linked-codecs` made it.
     Jxl,
-    /// **AVIF** — the universal delivery format for clients without a JXL decoder. Encodable in
-    /// every build, through gamut's pure-Rust AV1 intra encoder.
+    /// **AVIF** — read, and made by no build. Every earlier build made it.
     Avif,
-    /// **WebP** — the last-resort delivery fallback. Not encodable in this build: the crate's
-    /// WebP encoder is not enabled.
+    /// **WebP** — read, and never made by any build.
     WebP,
     /// **MP4** — a whole video preview in one blob. No build writes one yet.
     Mp4,
@@ -64,13 +63,18 @@ pub enum DerivativeFormat {
 }
 
 impl DerivativeFormat {
-    /// The committed still formats per tier, in delivery-preference order: the JXL master, then
-    /// the AVIF -> WebP delivery variants.
-    pub const STILL_DELIVERY_ORDER: [Self; 3] = [Self::Jxl, Self::Avif, Self::WebP];
+    /// The one format a still tier is made in. Provisional: issue #1395 settles it.
+    pub const STILL_MADE: Self = Self::Jpeg;
+
+    /// Every format a still tier can be found in, in the order to look for one: what is made now,
+    /// then the rest of the closed set.
+    pub const STILL_DELIVERY_ORDER: [Self; 4] =
+        [Self::STILL_MADE, Self::Jxl, Self::Avif, Self::WebP];
 
     /// The exact wire string for `DerivativeManifest.format`.
     pub const fn mime(self) -> &'static str {
         match self {
+            Self::Jpeg => "image/jpeg",
             Self::Jxl => "image/jxl",
             Self::Avif => "image/avif",
             Self::WebP => "image/webp",
@@ -85,6 +89,7 @@ impl DerivativeFormat {
     /// none of its own — it reuses the source asset's.
     pub const fn extension(self) -> Option<&'static str> {
         match self {
+            Self::Jpeg => Some("jpg"),
             Self::Jxl => Some("jxl"),
             Self::Avif => Some("avif"),
             Self::WebP => Some("webp"),
@@ -99,6 +104,7 @@ impl DerivativeFormat {
     /// structural rejection.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "image/jpeg" => Some(Self::Jpeg),
             "image/jxl" => Some(Self::Jxl),
             "image/avif" => Some(Self::Avif),
             "image/webp" => Some(Self::WebP),
@@ -113,7 +119,7 @@ impl DerivativeFormat {
     /// Whether this is a picture a still decoder takes, rather than a part of a video.
     #[must_use]
     pub const fn is_still(self) -> bool {
-        matches!(self, Self::Jxl | Self::Avif | Self::WebP)
+        matches!(self, Self::Jpeg | Self::Jxl | Self::Avif | Self::WebP)
     }
 
     /// Whether a `format` string is in the closed set.
@@ -121,16 +127,17 @@ impl DerivativeFormat {
         Self::parse(s).is_some()
     }
 
-    /// Whether this build can produce bytes in this format.
-    ///
-    /// Feature-dependent on purpose: the answer is about *this build*, and the JXL encoder is
-    /// linked only by `media-linked-codecs`. The mobile FFI and the `rust-cross` targets build
-    /// without it, and there JXL is a recorded per-`(tier, format)` deferral rather than a gap.
+    /// Whether a derivative is made in this format: the still format [`STILL_MADE`](Self::STILL_MADE)
+    /// and the `original` marker, in every build. The others are only read.
     pub const fn is_encodable(self) -> bool {
         match self {
-            Self::Avif | Self::Original => true,
-            Self::Jxl => cfg!(feature = "media-linked-codecs"),
-            Self::WebP | Self::Mp4 | Self::SegmentIndex | Self::Segment => false,
+            Self::Jpeg | Self::Original => true,
+            Self::Jxl
+            | Self::Avif
+            | Self::WebP
+            | Self::Mp4
+            | Self::SegmentIndex
+            | Self::Segment => false,
         }
     }
 }
@@ -206,12 +213,12 @@ pub fn verify_blob_format(
     role: DerivativeRole,
     format: &str,
 ) -> Result<Option<DerivativeFormat>, String> {
-    use DerivativeFormat::{Avif, Jxl, Mp4, Segment, SegmentIndex, WebP};
+    use DerivativeFormat::{Avif, Jpeg, Jxl, Mp4, Segment, SegmentIndex, WebP};
 
     match (role, DerivativeFormat::parse(format)) {
         (
             DerivativeRole::Thumbnail | DerivativeRole::Preview,
-            Some(format @ (Jxl | Avif | WebP)),
+            Some(format @ (Jpeg | Jxl | Avif | WebP)),
         )
         | (DerivativeRole::Preview, Some(format @ (Mp4 | SegmentIndex | Segment))) => {
             Ok(Some(format))
@@ -236,11 +243,9 @@ pub fn verify_blob_format(
 /// types are part of the stateless core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivativeStatus {
-    /// The still decoded: `dimensions` and `lqip` came from real pixels, and the derivatives
-    /// this build can encode were generated and signed. **Independent of how many *formats*
-    /// deferred** — a decoded still whose JXL and WebP variants have no encoder here is still
-    /// `Decoded`, because it has a renderable AVIF thumbnail. The per-format gap is counted
-    /// separately, by the import summary's deferred-format count.
+    /// The still decoded: `dimensions` and `lqip` came from real pixels, and derivatives were
+    /// generated and signed. A tier whose encoder refused the frame does not change this. The import
+    /// summary's deferred-format count has it.
     Decoded,
     /// **Expected deferral.** This build links no codec for the asset's format — see the media
     /// stack's supported still formats for what it does link. The original is safely backed up;

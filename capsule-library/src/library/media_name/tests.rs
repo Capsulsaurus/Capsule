@@ -1,5 +1,3 @@
-use capsule_core::media::DerivativeTier;
-
 use super::*;
 use crate::library::paths::tmp_path;
 
@@ -57,7 +55,7 @@ fn an_unfinished_write_is_named_for_a_file_capsule_writes() {
         "tmp",
         "sidecar.cbor",
         "create-metadata.bin",
-        "preview.avif",
+        "derivatives.cbor",
     ] {
         assert_eq!(kind(&format!("{target}.tmp")), "Unfinished", "{target}");
     }
@@ -67,15 +65,8 @@ fn an_unfinished_write_is_named_for_a_file_capsule_writes() {
 }
 
 #[test]
-fn the_picture_of_every_tier_is_a_derivative() {
-    for tier in [DerivativeTier::Thumbnail, DerivativeTier::Preview] {
-        assert_eq!(kind(&format!("{}.jxl", tier.role_name())), "Derivative");
-    }
-}
-
-#[test]
 fn what_another_program_wrote_is_unknown_or_named_for_no_asset() {
-    for rest in ["jpg.xmp", "SIDECAR.CBOR", "preview.a.jxl", "."] {
+    for rest in ["jpg.xmp", "SIDECAR.CBOR", "preview.jxl", "."] {
         assert_eq!(kind(rest), "Unknown", "{rest}");
     }
     for name in ["photo.tmp", ".DS_Store", "abc.sidecar.cbor", "abc", ""] {

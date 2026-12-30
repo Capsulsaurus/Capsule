@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::db::rows::CachedRepresentationRow;
 use crate::library::{open_library, rebuild_index};
+use crate::lifecycle::derivatives::tests::{pictures_of, record_of};
 use crate::lifecycle::import::{WriteFault, with_write_fault};
 use crate::lifecycle::{FAST_PARAMS, fast_workspace, media_dir};
 
@@ -209,14 +210,13 @@ fn a_purge_leaves_no_original_derivative_or_cache_file_and_keeps_provenance() {
     let create_blob = ws.create_metadata_blob_path(&gone).unwrap();
     assert!(create_blob.exists());
     let asset = ws.asset(&gone).unwrap();
-    let capture_utc = asset.capture_utc;
     let original = ws.media_path(asset);
     let sidecar = ws.sidecar_path(asset);
     let blob = ws.metadata_blob_path(asset);
     let provenance = ws.provenance_path(asset);
 
     // Derivatives and cache entries for both assets, so the purge must tell them apart.
-    let derivatives = media_dir(ws.root(), capture_utc).join("derivatives");
+    let derivatives = pictures_of(&ws, &gone);
     fs::create_dir_all(&derivatives).unwrap();
     let mut doomed = vec![
         original.clone(),
@@ -226,8 +226,10 @@ fn a_purge_leaves_no_original_derivative_or_cache_file_and_keeps_provenance() {
     ];
     let mut survivors = Vec::new();
     for (id, list) in [(gone, &mut doomed), (kept, &mut survivors)] {
-        for name in ["thumbnail.jxl", "preview.avif", "derivatives.cbor"] {
-            let path = derivatives.join(format!("{}.{name}", id.simple()));
+        // The last is of a tier that a later version may have.
+        let pictures = ["thumbnail.jxl", "preview.avif", "poster.webm"];
+        let pictures = pictures.map(|name| derivatives.join(format!("{}.{name}", id.simple())));
+        for path in pictures.into_iter().chain([record_of(&ws, &id)]) {
             fs::write(&path, b"derivative").unwrap();
             list.push(path);
         }
@@ -845,13 +847,13 @@ fn read_sizes(sizes: &PurgeSizes) -> Vec<u64> {
 fn a_purge_frees_the_bytes_it_was_sized_at() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (mut ws, ids) = library(&lib, &src, 2);
-    let shard = media_dir(ws.root(), ws.asset(&ids[0]).unwrap().capture_utc);
+    let pictures = pictures_of(&ws, &ids[0]);
     let staging = ws.fetch_dir().join(FETCH_STAGING_DIR);
-    fs::create_dir_all(shard.join("derivatives")).unwrap();
+    fs::create_dir_all(&pictures).unwrap();
     fs::create_dir_all(&staging).unwrap();
     for id in &ids {
-        let preview = format!("derivatives/{}.preview.avif", id.simple());
-        fs::write(shard.join(preview), vec![1; 700]).unwrap();
+        let preview = format!("{}.preview.avif", id.simple());
+        fs::write(pictures.join(preview), vec![1; 700]).unwrap();
         fs::write(staging.join(fetch_staging_name(id, "00")), vec![2; 900]).unwrap();
         ws.soft_delete(id, 30).unwrap();
     }
@@ -912,11 +914,9 @@ fn an_asset_that_cannot_be_sized_leaves_the_others_sized() {
     assert_eq!(sizes.each[1].as_ref().ok(), Some(&sizes.total));
     assert!(sizes.total > 0);
 
-    let shard = media_dir(ws.root(), ws.asset(&ids[0]).unwrap().capture_utc);
-    let derivatives = shard.join("derivatives");
-    if derivatives.exists() {
-        fs::remove_dir_all(&derivatives).unwrap();
-    }
+    let derivatives = pictures_of(&ws, &ids[0]);
+    let _ = fs::remove_dir_all(&derivatives);
+    fs::create_dir_all(derivatives.parent().unwrap()).unwrap();
     fs::write(&derivatives, "not a directory").unwrap();
     let sizes = ws.purge_sizes(&ids);
     assert!(matches!(sizes.each[0], Err(LifecycleError::Io(_))));

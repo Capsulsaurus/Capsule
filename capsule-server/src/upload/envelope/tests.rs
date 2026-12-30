@@ -356,12 +356,12 @@ fn a_still_derivative_outside_the_closed_set_is_a_structural_rejection() {
         );
     }
 
-    // Under the default policy: `image/jpeg` is an admitted *original* content type, so
+    // Under the default policy: `image/png` is an admitted *original* content type, so
     // invariant 5 passes it, and only the closed still set stands between a JPEG thumbnail
     // and storage.
     assert_eq!(
-        check_derivative_upload(&derivative_envelope("thumbnail", "image/jpeg")),
-        Err(GateReject::UnknownDerivativeFormat("image/jpeg".to_owned()))
+        check_derivative_upload(&derivative_envelope("thumbnail", "image/png")),
+        Err(GateReject::UnknownDerivativeFormat("image/png".to_owned()))
     );
 }
 

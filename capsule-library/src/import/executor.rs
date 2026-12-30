@@ -453,7 +453,8 @@ fn run_batches(
 pub(crate) const RELOCATION_FLOOR: u64 = 256 * 1024 * 1024;
 
 /// What the records and the thumbnail of one file may take: some 40 kB of signed records and 20 kB
-/// of thumbnail.
+/// of thumbnail. The thumbnail counts as if it were on the library's volume, where it may not be: that
+/// asks for too much room and never for too little.
 pub(crate) const RELOCATION_PER_FILE: u64 = 64 * 1024;
 
 /// The size of the files of `candidate`, as `plan` saw them.

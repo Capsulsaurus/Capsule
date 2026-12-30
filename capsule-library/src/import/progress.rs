@@ -24,10 +24,9 @@ pub enum ImportOutcome {
         /// The asset the file became — what a Move-mode caller releases the source against.
         asset_id: Uuid,
         derivatives: DerivativeStatus,
-        /// How many `(tier, format)` pairs the tier table commits to and this build cannot
-        /// encode. Orthogonal to `derivatives`: a `Decoded` asset with a renderable JXL
-        /// thumbnail still reports the AVIF delivery variant and WebP as deferred, and that
-        /// count is how the gap shrinks visibly as codecs land rather than silently.
+        /// How many `(tier, format)` pairs were wanted and not made, because the encoder refused
+        /// the frame. Orthogonal to `derivatives`: a `Decoded` asset can have a thumbnail and no
+        /// preview.
         deferred_formats: u32,
         /// Whether its preview was left for later: a photo larger than the preview has a thumbnail
         /// and no preview yet.
@@ -223,10 +222,7 @@ impl ImportExecutionSummary {
     /// **Not a failure count, and not comparable to
     /// [`deferred_derivative_count`](Self::deferred_derivative_count).** That one counts *assets*
     /// with no thumbnail at all; this one counts *format variants* missing from assets that do
-    /// have one. A library of decodable JPEGs reports zero deferred derivatives and two deferred
-    /// formats per asset — the JXL master and the AVIF delivery variant — which is exactly the
-    /// number that should fall to zero as the encoders land, and the reason it is reported rather
-    /// than left implicit in a doc.
+    /// have one. It is zero unless an encoder refused a frame.
     pub fn deferred_format_count(&self) -> usize {
         self.outcomes
             .iter()

@@ -208,12 +208,12 @@ async fn every_creation_invariant_is_refused_with_its_status_and_code() {
         (
             "the closed still set: a thumbnail in a format outside it",
             |body| {
-                // `image/jpeg` passes invariant 5 — it is an original's content type — so the
+                // `image/png` passes invariant 5 — it is an original's content type — so the
                 // refusal is the derivative format set's alone.
                 body["blob_role"] = "derivative".into();
-                body["content_type"] = "image/jpeg".into();
+                body["content_type"] = "image/png".into();
                 body["manifest_envelope"]["derivative_role"] = "thumbnail".into();
-                body["manifest_envelope"]["derivative_format"] = "image/jpeg".into();
+                body["manifest_envelope"]["derivative_format"] = "image/png".into();
             },
             StatusCode::BAD_REQUEST,
             "error.upload.unknown_derivative_format",
@@ -5757,7 +5757,7 @@ async fn a_derivative_manifest_is_admitted_only_under_its_signers_key() {
         (
             "a format outside the closed set",
             true,
-            |core| core.format = "image/jpeg".into(),
+            |core| core.format = "image/png".into(),
             false,
         ),
     ];

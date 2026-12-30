@@ -10,6 +10,7 @@ use super::*;
 #[test]
 fn the_closed_set_is_evaluable_without_the_media_feature() {
     for format in [
+        DerivativeFormat::Jpeg,
         DerivativeFormat::Jxl,
         DerivativeFormat::Avif,
         DerivativeFormat::WebP,
@@ -33,6 +34,7 @@ fn the_closed_set_is_evaluable_without_the_media_feature() {
 fn the_key_free_pair_check_accepts_the_closed_set_and_names_the_rest() {
     for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
         for format in [
+            DerivativeFormat::Jpeg,
             DerivativeFormat::Jxl,
             DerivativeFormat::Avif,
             DerivativeFormat::WebP,
@@ -41,7 +43,7 @@ fn the_key_free_pair_check_accepts_the_closed_set_and_names_the_rest() {
         }
         for unknown in [
             "image/future-codec",
-            "image/jpeg",
+            "image/jpg",
             "IMAGE/JXL",
             "original",
             "",

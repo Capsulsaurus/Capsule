@@ -18,6 +18,7 @@ use super::{
     Damage, Finding, Found, IntegrityReport, Look, OriginalState, hash_file, io as io_error, look,
 };
 use crate::import::relocate::{Identity, rename_in};
+use crate::library::derivative_root::{DerivativeName, DerivativeRoot, classify_derivative};
 use crate::library::media_name::{MediaName, classify_path, unfinished_original};
 use crate::lifecycle::import::{create_dir_durable, sync_dir_entries};
 use crate::lifecycle::open::is_foreign;
@@ -115,12 +116,11 @@ pub(super) fn signed_size(asset: &AssetState) -> Option<u64> {
     Some(head.manifest.core.plaintext_size)
 }
 
-/// Whether `path` is in one of the folders the library makes in a month's folder for more files of its
-/// assets.
+/// Whether `path` is in the folder the library makes in a month's folder for more files of its assets.
 pub(in crate::lifecycle) fn is_in_side_folder(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
-        .is_some_and(|dir| dir == "derivatives" || dir == CREATE_METADATA_DIR)
+        .is_some_and(|dir| dir == CREATE_METADATA_DIR)
 }
 
 /// The files of a walk under `media/` that may belong to nothing.
@@ -161,7 +161,7 @@ impl Unclaimed {
         // Another program may write `{id}.xmp` beside a photo, and that is the photo's.
         let is_about = is_in_side_folder(entry.path())
             || match name {
-                MediaName::Record(_) | MediaName::Derivative => true,
+                MediaName::Record(_) => true,
                 MediaName::Original(_) | MediaName::Unknown => is_foreign(entry.path()),
                 MediaName::Unfinished => false,
             };
@@ -242,10 +242,11 @@ fn sized(stray: Stray, entry: &walkdir::DirEntry) -> Stray {
 /// One of them could not be looked at.
 pub fn overlaps_library(root: &Path, from: &Path) -> io::Result<bool> {
     let from = fs::canonicalize(from)?;
-    // `media/` may be a link to another disk.
+    // `media/` may be a link to another disk, and so may the derivatives.
     for own in [
         root.to_path_buf(),
         root.join("media"),
+        DerivativeRoot::of_library(root).path().to_path_buf(),
         root.join(".library"),
     ] {
         let own = match fs::canonicalize(own) {
@@ -259,7 +260,48 @@ pub fn overlaps_library(root: &Path, from: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+fn is_not_there(error: &walkdir::Error) -> bool {
+    let kind = error.io_error().map(io::Error::kind);
+    kind == Some(io::ErrorKind::NotFound)
+}
+
 impl Workspace {
+    /// The files in the tree of the derivatives that belong to nothing here: to no asset, or to one
+    /// that keeps its pictures in another folder. A tree that cannot be listed has none to show, and
+    /// is no damage: [`derivative_gaps`](Self::derivative_gaps) counts what it lacks.
+    pub(super) fn stray_derivatives(&self) -> Vec<Stray> {
+        let mut strays = Vec::new();
+        let root = walkdir::WalkDir::new(self.derivatives.path()).min_depth(1);
+        for entry in root.sort_by_file_name() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                // Made on the first write, so a library may have none.
+                Err(error) if is_not_there(&error) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, "integrity: a part of the derivatives could not be read");
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let named = entry.file_name().to_str().and_then(classify_derivative);
+            let belongs = named.is_some_and(|(id, name)| {
+                name == DerivativeName::Unfinished
+                    || self.keeps_newer_files(&id)
+                    || self.assets.get(&id).is_some_and(|asset| {
+                        let home = self.home_folder(asset);
+                        entry.path().parent() == Some(&self.pictures_dir(&home))
+                    })
+            });
+            if !belongs {
+                let path = entry.path().to_path_buf();
+                strays.push(sized(Stray { path, bytes: 0 }, &entry));
+            }
+        }
+        strays
+    }
+
     /// Whether the original of `asset_id` is not in its place, and the file `entry` has its size.
     fn may_be_original_of(&self, asset_id: &Uuid, entry: &walkdir::DirEntry) -> bool {
         self.assets.get(asset_id).is_some_and(|asset| {
@@ -301,6 +343,8 @@ impl Workspace {
             .strays
             .iter()
             .map(|stray| stray.path.clone())
+            // Those may be on another disk, from where nothing is renamed.
+            .filter(|path| !path.starts_with(self.derivatives.path()))
             .chain(of(Damage::OriginalWithoutRecord))
             .chain(of(Damage::OriginalCorrupt))
             .chain(held)

@@ -50,10 +50,11 @@ fn trashed_in_another_month(dir: &TempDir, ws: &mut Workspace) -> Uuid {
 /// whoever runs the test.
 fn block_derivatives(ws: &Workspace, asset: &Uuid) {
     let original = ws.original_path(asset).unwrap();
-    let derivatives = original.with_file_name("derivatives");
-    if derivatives.exists() {
-        std::fs::remove_dir_all(&derivatives).unwrap();
-    }
+    let month = original.parent().unwrap();
+    let month = month.strip_prefix(ws.root().join("media")).unwrap();
+    let derivatives = ws.root().join("derivatives").join(month);
+    let _ = std::fs::remove_dir_all(&derivatives);
+    std::fs::create_dir_all(derivatives.parent().unwrap()).unwrap();
     std::fs::write(&derivatives, "not a directory").unwrap();
 }
 
