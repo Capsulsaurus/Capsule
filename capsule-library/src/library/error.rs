@@ -101,6 +101,14 @@ pub enum LibraryError {
     )]
     CatalogTooNew { found: u32, supported: u32 },
 
+    /// The folder of the index is gone. Nothing in it is an original or a record.
+    #[error(
+        "its index/ folder is missing. Your photos are not in it, and it can be made again. Run: \
+         capsule library rebuild {}",
+        .0.display()
+    )]
+    IndexMissing(std::path::PathBuf),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

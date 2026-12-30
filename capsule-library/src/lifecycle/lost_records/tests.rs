@@ -97,20 +97,32 @@ fn a_record_that_cannot_be_read_is_told_and_nothing_is_concluded() {
     assert_eq!(lost.unread.len(), 1, "{lost:?}");
 }
 
-/// The blob of a photo that never came in is named. That of one here, whole or damaged, is not.
+/// Metadata of a photo that never came in is told apart from files that may be the user's. That of a
+/// photo the library knows of is not taken for a leftover, also when the photo's own files are gone.
 #[test]
-fn a_blob_of_a_photo_that_never_came_in_is_a_harmless_leftover() {
+fn metadata_of_a_photo_that_never_came_in_is_no_stray() {
     let lib = TempDir::new().unwrap();
     let (ws, _, photo, _) = library(&lib);
-    assert_eq!(ws.harmless_leftovers(), Vec::<PathBuf>::new());
-
     let kept = ws.create_metadata_blob_path(&photo).unwrap();
     let dir = kept.parent().unwrap();
-    let [strange, damaged] = [Uuid::now_v7(), Uuid::now_v7()];
-    let leftover = Record::CreateMetadata.path_in(dir, &strange);
+    let leftover = Record::CreateMetadata.path_in(dir, &Uuid::now_v7());
     fs::write(&leftover, b"sealed").unwrap();
-    fs::write(Record::CreateMetadata.path_in(dir, &damaged), b"sealed").unwrap();
-    let shard = dir.parent().unwrap();
-    fs::write(Record::Chain.path_in(shard, &damaged), b"torn").unwrap();
-    assert_eq!(ws.harmless_leftovers(), [leftover]);
+    let unknown = dir.join("notes.txt");
+    fs::write(&unknown, b"mine").unwrap();
+    let mut report = ws.check(false);
+    assert_eq!(report.take_harmless_leftovers(), [leftover]);
+    let strays: Vec<_> = report.strays.iter().map(|stray| &stray.path).collect();
+    assert_eq!(strays, [&unknown]);
+
+    drop(ws);
+    for file in fs::read_dir(dir.parent().unwrap()).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    let mut report = ws.check(false);
+    assert!(!report.take_harmless_leftovers().contains(&kept));
+    assert!(report.strays.iter().any(|stray| stray.path == kept));
 }

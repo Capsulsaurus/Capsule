@@ -1,5 +1,5 @@
 //! What a check says beside damage: records that a library should hold and does not, thumbnails and
-//! previews to make again, and files nothing needs (design/filesystem/maintenance, rules L4 and L5).
+//! previews to make again, and files nothing needs (design/filesystem/maintenance, rules L10 and L11).
 //!
 //! Losing one of these files damages no photo, so nothing else notices: a photo opens, is shown and
 //! verifies without the metadata blob of its creation, without its album's document, and without the
@@ -12,12 +12,11 @@ use std::{fs, io};
 use capsule_core::crypto::provenance::{DerivativeRole, KeyMode};
 use serde::Serialize;
 use uuid::Uuid;
-use walkdir::WalkDir;
 
 use super::album::{album_doc_path, docs_dir};
-use super::{AssetState, CREATE_METADATA_DIR, LifecycleError, Workspace};
+use super::{AssetState, CREATE_METADATA_DIR, IntegrityReport, LifecycleError, Workspace};
 use crate::import::ImportRecords;
-use crate::library::media_name::{MediaName, Record, asset_named, classify_path};
+use crate::library::media_name::{Record, asset_of_record};
 
 /// What [`Workspace::lost_records`] found, each list in the order of its ids.
 ///
@@ -68,6 +67,31 @@ pub struct DerivativesToMake {
     pub unread: usize,
 }
 
+impl IntegrityReport {
+    /// Take the kept metadata blobs of creations out of the strays. A power cut during an import can
+    /// leave one of a photo that never came in, and nothing reads it.
+    ///
+    /// One whose photo has a finding stays a stray, since the photo's other files may only have
+    /// other names, and so do all while a part of `media/` could not be read.
+    pub fn take_harmless_leftovers(&mut self) -> Vec<PathBuf> {
+        if !self.unread.is_empty() {
+            return Vec::new();
+        }
+        let found: HashSet<Uuid> = self.findings.iter().map(|found| found.asset_id).collect();
+        let is_leftover = |path: &Path| {
+            path.parent()
+                .is_some_and(|dir| dir.ends_with(CREATE_METADATA_DIR))
+                && asset_of_record(path, Record::CreateMetadata)
+                    .is_some_and(|id| !found.contains(&id))
+        };
+        let (leftovers, strays) = std::mem::take(&mut self.strays)
+            .into_iter()
+            .partition::<Vec<_>, _>(|stray| is_leftover(&stray.path));
+        self.strays = strays;
+        leftovers.into_iter().map(|stray| stray.path).collect()
+    }
+}
+
 impl Workspace {
     /// Count the thumbnails and previews to make. Pictures are read only with `content`, which also
     /// finds one that has its size and not its bytes.
@@ -106,44 +130,6 @@ impl Workspace {
             "library check: looked for thumbnails and previews"
         );
         to_make
-    }
-
-    /// The kept metadata blobs of creations that belong to no photo, in the order of their paths. A
-    /// power cut during an import can leave one of a photo that never came in. Nothing reads it.
-    ///
-    /// One whose photo has any other file here is not among them, since that photo may only be
-    /// damaged, or from a newer version.
-    #[must_use]
-    #[tracing::instrument(skip_all)]
-    pub fn harmless_leftovers(&self) -> Vec<PathBuf> {
-        let mut blobs = Vec::new();
-        let mut present: HashSet<Uuid> = self.assets.keys().copied().collect();
-        let files = WalkDir::new(self.root.join("media"))
-            .into_iter()
-            .filter_entry(|entry| entry.file_name() != "derivatives")
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_file());
-        for file in files {
-            let path = file.into_path();
-            let is_kept_blob = path
-                .parent()
-                .is_some_and(|dir| dir.ends_with(CREATE_METADATA_DIR));
-            if !is_kept_blob {
-                present.extend(asset_named(&path));
-            } else if let Some((id, MediaName::Record(Record::CreateMetadata))) =
-                classify_path(&path)
-            {
-                blobs.push((id, path));
-            }
-        }
-        blobs.retain(|(id, _)| !present.contains(id));
-        let mut leftovers: Vec<PathBuf> = blobs.into_iter().map(|(_, path)| path).collect();
-        leftovers.sort_unstable();
-        tracing::info!(
-            leftovers = leftovers.len(),
-            "library check: looked for leftovers"
-        );
-        leftovers
     }
 
     /// Look for records that this library should hold and does not. Reads no original.
@@ -207,9 +193,19 @@ impl Workspace {
 
     /// Whether `asset` still has to be uploaded and the metadata blob its creation signs is gone.
     fn lacks_create_metadata(&self, asset: &AssetState) -> Result<bool, LifecycleError> {
-        let create = asset.chain.records().first();
-        let bound = create.and_then(|record| record.manifest.core.metadata_blob_hash);
-        if bound.is_none() || self.has_receipt(asset) {
+        let mut bindings = asset
+            .chain
+            .records()
+            .iter()
+            .map(|record| record.manifest.core.metadata_blob_hash);
+        let bound = bindings.next().flatten();
+        // Until an edit binds another, the check itself looks for this one.
+        let was_replaced = bindings.flatten().any(|later| Some(later) != bound);
+        if bound.is_none()
+            || !was_replaced
+            || !self.is_in_place(&asset.asset_id)
+            || self.has_receipt(asset)
+        {
             return Ok(false);
         }
         match self.create_metadata_blob(asset, bound) {

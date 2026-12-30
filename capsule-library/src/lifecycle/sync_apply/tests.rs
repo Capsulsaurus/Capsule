@@ -1234,6 +1234,81 @@ fn a_remote_record_onto_the_held_head_advances_the_adopted_asset() {
     assert!(pair.b.tombstones().contains(&asset));
 }
 
+/// What another device wrote on a photo whose folder was renamed here is refused with nothing written,
+/// whether it follows the held chain or not, and is taken once the folder is back.
+#[test]
+fn a_remote_record_for_a_photo_that_is_not_in_its_folder_waits() {
+    use crate::lifecycle::FAST_PARAMS;
+
+    for what in ["an edit", "a delete", "a fork"] {
+        let (pair, _) = adopted_pair();
+        let Pair {
+            mut a,
+            b,
+            album,
+            asset,
+            _libs: (_lib_a, lib_b),
+            ..
+        } = pair;
+        let mut b = b;
+        if what == "a fork" {
+            b.tag_add(&asset, "here").unwrap();
+        }
+        let head = a.asset(&asset).unwrap().chain.head();
+        if what == "a delete" {
+            a.soft_delete(&asset, 30).unwrap();
+        } else {
+            a.tag_add(&asset, "there").unwrap();
+        }
+        let wire = head_wire(&a, asset);
+        let month = b.original_path(&asset).unwrap();
+        let month = month.parent().unwrap().to_path_buf();
+        let moved = month.with_file_name("holiday");
+        drop(b);
+        std::fs::rename(&month, &moved).unwrap();
+        let files = || -> std::collections::BTreeMap<_, _> {
+            walkdir::WalkDir::new(lib_b.path().join("media"))
+                .into_iter()
+                .map(std::result::Result::unwrap)
+                .filter(|entry| entry.file_type().is_file())
+                .map(|entry| {
+                    (
+                        entry.path().to_path_buf(),
+                        std::fs::read(entry.path()).unwrap(),
+                    )
+                })
+                .collect()
+        };
+        let before = files();
+
+        let mut b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
+        let held = b.asset(&asset).unwrap().chain.head();
+        let refused = b
+            .adopt_remote_head(entry(album, &wire, head).head())
+            .unwrap_err();
+        assert!(
+            matches!(refused, LifecycleError::FilesElsewhere { .. }),
+            "{what}: {refused}"
+        );
+        assert_eq!(b.asset(&asset).unwrap().chain.head(), held, "{what}");
+        assert_eq!(files(), before, "{what}");
+        drop(b);
+
+        std::fs::rename(&moved, &month).unwrap();
+        let mut b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
+        let (_, adoption) = b
+            .adopt_remote_head(entry(album, &wire, head).head())
+            .unwrap();
+        let expected = if what == "a fork" {
+            Adoption::Rebased
+        } else {
+            Adoption::Advanced
+        };
+        assert_eq!(adoption, Some(expected), "{what}");
+        assert_eq!(b.check(true).findings, [], "{what}");
+    }
+}
+
 /// `b`'s signed `replace` of the asset with `original`, as the feed would serve it.
 fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
     use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;

@@ -1,12 +1,14 @@
 //! What `capsule library check` says beside damage: records the library should hold and does not,
-//! thumbnails and previews to make, and files nothing needs (design/filesystem/maintenance, rules L4
-//! and L5). The library finds them.
+//! thumbnails and previews to make, and files nothing needs (design/filesystem/maintenance, rules L10
+//! and L11). The library finds them.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use capsule_library::lifecycle::{DerivativesToMake, LostRecords};
 use uuid::Uuid;
+
+use crate::integrity::quoted;
 
 /// The lines of the report about `lost`. Empty when nothing is missing.
 #[must_use]
@@ -74,7 +76,7 @@ pub(crate) fn render_to_make(to_make: DerivativesToMake, root: &Path) -> String 
             to_make.previews_missing,
             to_make.thumbnails_torn,
             to_make.previews_torn,
-            root.display()
+            quoted(root)
         );
     }
     if to_make.unread > 0 {

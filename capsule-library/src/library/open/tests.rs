@@ -45,7 +45,13 @@ fn test_open_updates_last_opened_at() {
     let t0 = lib.config().last_opened_at;
     lib.close().unwrap();
 
-    let lib2 = open_library_at(&root, t0 + 5, &Filesystem::Unidentified).unwrap();
+    let lib2 = open_library_at(
+        &root,
+        t0 + 5,
+        &Filesystem::Unidentified,
+        IndexFolder::Needed,
+    )
+    .unwrap();
     assert_eq!(lib2.config().last_opened_at, t0 + 5);
     let written = read_library_config(&root.join(".library/config.cbor")).unwrap();
     assert_eq!(written.last_opened_at, t0 + 5, "on disk too");
@@ -119,7 +125,7 @@ fn only_a_library_on_a_network_filesystem_opens_with_a_warning() {
 
     let warnings_on = |filesystem: Filesystem| {
         warnings_of(|| {
-            open_library_at(&root, now_secs(), &filesystem)
+            open_library_at(&root, now_secs(), &filesystem, IndexFolder::Needed)
                 .expect("it opens")
                 .close()
                 .unwrap();
@@ -239,4 +245,36 @@ fn a_folder_without_a_library_is_told_to_have_none() {
             Err(LibraryError::NoLibrary(_))
         ));
     }
+}
+
+/// Only a rebuild makes the index folder, and only in a library it may open: a refused one and a
+/// locked one stay as they are.
+#[test]
+fn only_a_rebuild_of_a_library_it_may_open_makes_the_index_folder() {
+    let tmp = TempDir::new().unwrap();
+    let root = used_library(&tmp);
+    let index = root.join(INDEX_DIR);
+    std::fs::remove_dir_all(&index).unwrap();
+
+    assert!(matches!(
+        open_library(&root),
+        Err(LibraryError::IndexMissing(_))
+    ));
+    let version = root.join(".library/version.cbor");
+    let sound = std::fs::read(&version).unwrap();
+    std::fs::write(&version, b"torn").unwrap();
+    assert!(matches!(
+        open_library_to_rebuild(&root),
+        Err(LibraryError::CorruptVersion(_))
+    ));
+    std::fs::write(&version, sound).unwrap();
+    let lock = LibraryLock::try_acquire(&root).unwrap();
+    assert!(matches!(
+        open_library_to_rebuild(&root),
+        Err(LibraryError::Locked { .. })
+    ));
+    assert!(!index.exists());
+    drop(lock);
+    drop(open_library_to_rebuild(&root).unwrap());
+    assert!(open_library(&root).is_ok());
 }

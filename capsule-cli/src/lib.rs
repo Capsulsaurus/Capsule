@@ -653,11 +653,30 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 content,
                 repair,
+                from,
                 passphrase_stdin,
                 json,
             } => {
+                if let Some(from) = from.as_deref().filter(|from| !from.is_dir()) {
+                    return Err(usage(format!("--from: {} is no folder.", from.display())));
+                }
+                if let Some(from) = from.as_deref()
+                    && capsule_library::lifecycle::overlaps_library(&library, from)
+                        .map_err(|e| eyre!("Looking at {} failed: {e}", from.display()))?
+                {
+                    return Err(usage(format!(
+                        "--from: {} is the library, lies in it or contains it. Name a folder apart \
+                         from it; the library itself is always searched.",
+                        from.display()
+                    )));
+                }
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
-                check_workspace(&mut ws, content, repair, json).await?;
+                let options = integrity::CheckOptions {
+                    content,
+                    repair,
+                    from: from.as_deref(),
+                };
+                check_workspace(&mut ws, options, json).await?;
             }
             LibraryCommands::Previews {
                 library,
@@ -4364,11 +4383,12 @@ fn repair_failed(error: &repair::RepairError) -> eyre::Report {
 /// `capsule library check`: check, repair when asked, and fail while damage is left.
 async fn check_workspace(
     workspace: &mut Workspace,
-    content: bool,
-    repair: bool,
+    options: integrity::CheckOptions<'_>,
     json: bool,
 ) -> Result<()> {
-    let mut report = integrity::check(workspace, content, repair)
+    let repair = options.repair;
+    let library = workspace.root().to_path_buf();
+    let mut report = integrity::check(workspace, options)
         .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
     if repair && !report.originals_wanted().is_empty() {
         match fetch_originals(workspace, &report.originals_wanted()).await? {
@@ -4377,11 +4397,7 @@ async fn check_workspace(
         }
     }
     finish(json, &report, |report| {
-        print!("{}", integrity::render(report, repair));
-        print!(
-            "{}",
-            lost_records::render_to_make(report.derivatives_to_make, workspace.root())
-        );
+        print!("{}", integrity::render(report, repair, &library));
     })
 }
 
@@ -5458,7 +5474,11 @@ async fn list(include_deleted: bool, json: bool) -> Result<()> {
 }
 
 fn open_library_or_err(path: &Path) -> Result<Library> {
-    open_library(path).map_err(|e| match e {
+    open_library(path).map_err(|e| describe_library_error(path, e))
+}
+
+fn describe_library_error(path: &Path, error: LibraryError) -> eyre::Report {
+    match error {
         LibraryError::Locked { pid, hostname, .. } => eyre!(
             "Library at {} is locked by PID {} on {}. Is another Capsule instance running?",
             path.display(),
@@ -5470,7 +5490,7 @@ fn open_library_or_err(path: &Path) -> Result<Library> {
             path.display(),
             library::describe_error(&other)
         ),
-    })
+    }
 }
 
 #[cfg(test)]

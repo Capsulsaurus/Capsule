@@ -5,13 +5,13 @@ expression: "verb(\"check\", &[\"--content\", \"--repair\"])"
 status: 0
 --- stdout ---
 {
-  "assets": 0,
+  "assets": 1,
   "cache_pruned": 0,
   "derivatives_to_make": {
-    "photos": 0,
-    "previews_missing": 0,
+    "photos": 1,
+    "previews_missing": 1,
     "previews_torn": 0,
-    "thumbnails_missing": 0,
+    "thumbnails_missing": 1,
     "thumbnails_torn": 0,
     "unread": 0
   },
@@ -19,10 +19,16 @@ status: 0
     {
       "asset_id": "[ASSET_ID]",
       "damage": "sidecar_unreadable",
+      "file_name": null,
+      "found_at": null,
+      "hidden": false,
+      "longer_history": null,
       "path": "[PATH]",
       "reason": null,
+      "records": [],
       "repaired": true,
-      "server_copy": false
+      "server_copy": false,
+      "shares_folder": false
     }
   ],
   "harmless_leftovers": [],
@@ -34,7 +40,10 @@ status: 0
     "stack_documents": [],
     "unread": []
   },
-  "originals_hashed": 0,
-  "schema": 1
+  "originals_hashed": 1,
+  "schema": 1,
+  "strays": [],
+  "unread": [],
+  "unread_in_folder": 0
 }
 --- stderr ---

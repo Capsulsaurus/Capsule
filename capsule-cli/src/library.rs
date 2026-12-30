@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use capsule_library::library::{LibraryError, init_library, rebuild_index};
+use capsule_library::library::{
+    LibraryError, init_library, open_library_to_rebuild, rebuild_index,
+};
 use capsule_library::lifecycle::unanchored_sidecars;
 use colored::Colorize as _;
 use eyre::{Result, eyre};
@@ -13,7 +15,7 @@ use serde::Serialize;
 use crate::output::{Done, complete, print_json};
 
 complete!(Created<'_>, Info);
-use crate::{library_info_unanchored, open_library_or_err, progress};
+use crate::{describe_library_error, library_info_unanchored, open_library_or_err, progress};
 
 /// What `capsule library init --json` prints.
 #[derive(Debug, Serialize)]
@@ -132,7 +134,7 @@ pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
         json,
         format!("Rebuilding index for {}...", path.display()).yellow(),
     );
-    let lib = open_library_or_err(path)?;
+    let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, e))?;
     rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
