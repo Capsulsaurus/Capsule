@@ -73,8 +73,11 @@ pub struct CheckReport {
     /// Photos that show as several, because the import that brought their files was cut before it put
     /// them in one stack.
     pub pairs_apart: Vec<PairApart>,
-    /// Records the library should hold and does not. No repair brings one back.
+    /// Records the library should hold and does not. No repair brings one back, but for the document
+    /// of an album in `album_documents_written`.
     pub lost_records: LostRecords,
+    /// Albums without a trace of a document for which this run wrote one with their name.
+    pub album_documents_written: Vec<Uuid>,
     /// Thumbnails and previews that `capsule library previews` makes. No damage.
     pub derivatives_to_make: DerivativesToMake,
     /// Files that nothing needs and that harm nothing.
@@ -238,11 +241,28 @@ pub fn check(
         }
     });
     let pairs_apart = pairs_apart.collect();
+    let mut lost_records = workspace.lost_records();
+    let mut album_documents_written = Vec::new();
+    if repair {
+        lost_records.albums_without_document.retain(|album_id| {
+            match workspace.write_missing_album_doc(album_id) {
+                Ok(()) => album_documents_written.push(*album_id),
+                Err(error) => {
+                    tracing::warn!(%album_id, %error, "library check: the album's document could not be written");
+                    let why = format!("the document of album {album_id} could not be written: {error}");
+                    lost_records.unread.push(why);
+                    return true;
+                }
+            }
+            false
+        });
+    }
     let mut report = CheckReport {
         assets: found.assets,
         pairs_apart,
+        album_documents_written,
         originals_hashed: found.originals_hashed,
-        lost_records: workspace.lost_records(),
+        lost_records,
         derivatives_to_make: workspace.derivatives_to_make(content),
         harmless_leftovers: found.take_harmless_leftovers(),
         strays: found.strays,
@@ -488,7 +508,20 @@ pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
         );
     }
     render_pairs_apart(&mut out, &report.pairs_apart, repair, &commands);
+    for id in &report.album_documents_written {
+        let _ = writeln!(
+            out,
+            "WRITTEN {id}: this album had no document, and has one with its name again."
+        );
+    }
     out.push_str(&crate::lost_records::render(&report.lost_records));
+    if !repair && !report.lost_records.albums_without_document.is_empty() {
+        let _ = writeln!(
+            out,
+            "To write the missing album documents, run:\n    {}",
+            commands.repair()
+        );
+    }
     out.push_str(&crate::lost_records::render_leftovers(
         &report.harmless_leftovers,
     ));
