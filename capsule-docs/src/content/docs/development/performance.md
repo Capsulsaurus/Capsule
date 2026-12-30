@@ -182,17 +182,18 @@ the files of each photo at every open. 49,996 generated photos, most with one re
 `capsule album default` in release builds. The machine is virtual, with 4 processors and 3 GB of memory, and ZFS on one
 disk that is held to 150 requests a second, reads and writes together.
 
-| Open                                    | Time            | Reads           | Runs |
-| --------------------------------------- | --------------- | --------------- | ---- |
-| Before, nothing in memory               | 1,257 s         | 166,028         | 1    |
-| Before, again at once                   | 422 s           | 60,369          | 1    |
-| Now, no copy yet, nothing in memory     | 889 s           | 120,531         | 1    |
-| Now, with the copy, nothing in memory   | 54.6 and 55.1 s | 7,515 and 7,518 | 2    |
-| Now, with the copy, the files in memory | 5.9 s           | 0               | 1    |
+| Open                                    | Time           | Reads               | Runs |
+| --------------------------------------- | -------------- | ------------------- | ---- |
+| Before, nothing in memory               | 1,257 s        | 166,028             | 1    |
+| Before, again at once                   | 422 s          | 60,369              | 1    |
+| Now, no copy yet, nothing in memory     | 872 and 889 s  | 120,245 and 120,531 | 2    |
+| Now, with the copy, nothing in memory   | 54.1 to 55.1 s | 7,371 to 7,518      | 3    |
+| Now, with the copy, the files in memory | 5.9 to 9.2 s   | 0                   | 14   |
 
 For the opens with nothing in memory the pool was exported and imported again. The limit counts requests and knows no
-seeks, so it stands in for a hard disk and is not one. A real one was not measured. Other work ran on the host, and its
-load was not recorded. The copy takes 11.9 kB for each photo, 597 MB here, and more where photos were edited. The peak
+seeks, so it stands in for a hard disk and is not one. A real one was not measured. Other work ran on the host. Its
+load was about 90 on 24 threads for twelve of the last fourteen runs, which took 7.4 s and more, and was not recorded for
+the others. The runs of now are of two builds, before and after other changes were merged, which took as long as each other. The copy takes 11.9 kB for each photo, 597 MB here, and more where photos were edited. The peak
 of the memory was the same within 4 MiB before and now, with the copy and without, in one or two runs of each on a disk
 without the limit.
 
