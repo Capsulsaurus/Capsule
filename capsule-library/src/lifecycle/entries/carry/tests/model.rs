@@ -267,7 +267,8 @@ impl World {
         }
         let last = state.chain.records().last().unwrap();
         let ciphertext = self.sealed[&last.manifest.core.ciphertext_hash].clone();
-        let (album, metadata) = (state.album_id, state.metadata_blob.clone());
+        let album = state.album_id;
+        let metadata = self.ws(device).sealed_metadata(&asset).unwrap();
         self.server.insert(
             asset,
             Held {

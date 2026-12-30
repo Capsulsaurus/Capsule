@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
-use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{
@@ -67,6 +66,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::LocalDb;
+use crate::left_behind::{self, LeftFile};
 use crate::peering_state::PeeringStateError;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::server_wait;
@@ -3500,7 +3500,7 @@ fn create_metadata_superseded(workspace: &Workspace, asset_id: &Uuid) -> bool {
             .records()
             .first()
             .and_then(|create| create.manifest.core.metadata_blob_hash)
-            .is_some_and(|bound| blob_ciphertext_hash(&asset.metadata_blob) != bound)
+            .is_some_and(|bound| asset.metadata_blob.hash() != Some(bound))
     })
 }
 
@@ -4036,7 +4036,7 @@ pub fn delete_op(
     if head.manifest.core.action != capsule_core::crypto::provenance::Action::Delete {
         return Ok(None);
     }
-    encode_op(asset_id, Some(&asset.metadata_blob), head).map(Some)
+    encode_op(workspace, asset_id, head).map(Some)
 }
 
 /// The `POST /v1/albums/{album}/ops` bodies that carry `asset_id`'s chain from the record whose
@@ -4075,16 +4075,21 @@ pub fn lifecycle_ops_after(
     }
     tracing::debug!(%asset_id, records = tail.len(), "lifecycle ops: the stretch after the sealed head");
     tail.iter()
-        .map(|record| encode_op(asset_id, chain.metadata_blob, record))
+        .map(|record| encode_op(workspace, asset_id, record))
         .collect()
 }
 
-/// One provenance record of `asset_id` as the JSON body of a lifecycle op. `metadata_blob` is
-/// the sealed blob the library holds for the asset (`None` once a purge removed it); a record
-/// that binds a blob carries it only when it is the one the record commits to.
+/// One provenance record of `asset_id` as the JSON body of a lifecycle op. A record that binds a
+/// metadata blob carries the one `workspace` has for the asset only when it is the one the record
+/// commits to; a purge removed it.
+///
+/// # Errors
+///
+/// [`LifecycleError::MetadataChanged`] when that blob cannot be read as it was. The record is not
+/// made without it then, because a server refuses such an op for good.
 fn encode_op(
+    workspace: &Workspace,
     asset_id: &Uuid,
-    metadata_blob: Option<&[u8]>,
     record: &capsule_core::crypto::provenance::ProvenanceRecord,
 ) -> Result<Vec<u8>, LifecycleError> {
     use base64::Engine as _;
@@ -4092,19 +4097,24 @@ fn encode_op(
     let manifest = capsule_core::cbor::to_canonical_vec(record)
         .map_err(|e| LifecycleError::Cbor(format!("encoding the provenance record: {e}")))?;
     let base64 = base64::engine::general_purpose::STANDARD;
-    let blob = core.metadata_blob_hash.and_then(|hash| {
-        let held = metadata_blob
-            .filter(|blob| capsule_core::crypto::encryption::blob_ciphertext_hash(blob) == hash);
-        if held.is_none() {
+    let blob = if let Some(hash) = core.metadata_blob_hash {
+        let asset = workspace.asset(asset_id);
+        let held = asset.is_some_and(|asset| asset.metadata_blob.hash() == Some(hash));
+        if !held {
             tracing::warn!(
                 %asset_id,
                 action = ?core.action,
-                purged = metadata_blob.is_none(),
+                purged = asset.is_none(),
                 "lifecycle op: the library no longer holds the metadata blob this record binds; sent without it"
             );
         }
-        held.map(|blob| base64.encode(blob))
-    });
+        let blob = held
+            .then(|| workspace.sealed_metadata(asset_id))
+            .transpose()?;
+        blob.map(|blob| base64.encode(blob))
+    } else {
+        None
+    };
     let request = capsule_sdk::rest::types::OpRequest {
         manifest_envelope: capsule_sdk::albums::op_envelope(core),
         manifest_cbor: base64.encode(&manifest),
@@ -4359,6 +4369,8 @@ pub struct TrashSummary {
     pub failed: usize,
     /// One entry per asset, in the order given.
     pub outcomes: Vec<TrashOutcome>,
+    /// The files that did not go where their photo went, to the trash or back.
+    pub left_behind: Vec<LeftFile>,
 }
 
 impl TrashSummary {
@@ -4371,6 +4383,7 @@ impl TrashSummary {
             local: 0,
             failed: 0,
             outcomes: Vec::new(),
+            left_behind: Vec::new(),
         }
     }
 
@@ -4469,6 +4482,7 @@ fn trash_in_library(workspace: &mut Workspace, request: &TrashRequest) -> TrashS
             },
         );
     }
+    summary.left_behind = left_behind::of(workspace, &request.assets);
     tracing::info!(
         local = summary.local,
         failed = summary.failed,
@@ -4515,6 +4529,7 @@ async fn trash_with(
                     None
                 };
                 let delivered = match &chains {
+                    Ok(_) if prepared.is_level => Delivered::Level,
                     Ok(chains) => {
                         deliver_chain(remote, &session, workspace, &asset_id, chains).await
                     }
@@ -4545,6 +4560,7 @@ async fn trash_with(
         };
         summary.push(outcome);
     }
+    summary.left_behind = left_behind::of(workspace, &request.assets);
     tracing::info!(
         applied = summary.applied,
         held = summary.held,
@@ -4670,12 +4686,12 @@ pub(crate) async fn deliver_chain(
     asset_id: &Uuid,
     chains: &held::ServerChains,
 ) -> Delivered {
-    let library_failure = |message: String| {
+    let library_failure = |message: String, permanent| {
         Delivered::Failed(OpFailure {
             kind: "library",
             code: None,
             message,
-            permanent: true,
+            permanent,
         })
     };
     let level = |workspace: &Workspace| {
@@ -4687,12 +4703,7 @@ pub(crate) async fn deliver_chain(
         && let Err(error) = workspace.sign_unsent_again(asset_id, head)
     {
         tracing::warn!(%asset_id, %error, "held records: records of a closed epoch could not be signed again; nothing sent");
-        return Delivered::Failed(OpFailure {
-            kind: "library",
-            code: None,
-            message: error.to_string(),
-            permanent: false,
-        });
+        return library_failure(error.to_string(), false);
     }
     let workspace: &Workspace = workspace;
     // A chain that was level before is sent its head again, for the answer that was lost. One that
@@ -4708,12 +4719,7 @@ pub(crate) async fn deliver_chain(
     // keeps it rather than dropping a delete the server never received.
     let Some(chain) = held::local_chain(workspace, asset_id) else {
         tracing::warn!(%asset_id, "held records: the library holds neither the asset nor its tombstone; nothing sent");
-        return Delivered::Failed(OpFailure {
-            kind: "library",
-            code: None,
-            message: format!("the library holds no asset {asset_id}"),
-            permanent: false,
-        });
+        return library_failure(format!("the library holds no asset {asset_id}"), false);
     };
     let records = chain.records;
     let stretch = match held::plan(records, chains.head(asset_id)) {
@@ -4731,9 +4737,14 @@ pub(crate) async fn deliver_chain(
     };
     let mut last = None;
     for record in stretch {
-        let op = match encode_op(asset_id, chain.metadata_blob, record) {
+        let op = match encode_op(workspace, asset_id, record) {
             Ok(op) => op,
-            Err(error) => return library_failure(error.to_string()),
+            // Such as a read of the disk that failed. The server never saw the record, so whoever keeps
+            // it for a later run has to go on keeping it.
+            Err(error) => {
+                tracing::warn!(%asset_id, %error, "held records: a record could not be made into an op; it and those after it are not sent");
+                return library_failure(error.to_string(), false);
+            }
         };
         match send_op(remote, session.clone(), &op).await {
             Ok(applied) => {
@@ -4747,7 +4758,7 @@ pub(crate) async fn deliver_chain(
         }
     }
     last.map_or_else(
-        || library_failure(format!("asset {asset_id} has no provenance")),
+        || library_failure(format!("asset {asset_id} has no provenance"), true),
         Delivered::Applied,
     )
 }
@@ -4777,6 +4788,8 @@ async fn redact_upload(upload: &UploadClient, asset_id: Uuid) -> TrashRedaction 
 struct PreparedTrashOp {
     /// The signed retention floor of the delete the asset is in the trash under, when it is.
     retention_until: Option<String>,
+    /// Only files of it were brought, and its own chain is a create, which is no op.
+    is_level: bool,
 }
 
 /// Sign `request.action` for `asset_id` in the library, unless its chain head already is such
@@ -4797,6 +4810,14 @@ fn prepare_trash_op(
         permanent: true,
         retention_until: None,
     };
+    let unsigned = |error: &LifecycleError| TrashFailure {
+        permanent: !may_pass(error),
+        ..local("library", error.to_string())
+    };
+    // A photo that is where it is asked to be may have left files behind, which are brought now.
+    let is_there = workspace.is_trashed(asset_id) == (request.action == TrashAction::Delete);
+    let brought =
+        is_there && (workspace.bring_left_behind(asset_id)).map_err(|error| unsigned(&error))?;
     let Some(asset) = workspace.asset(asset_id) else {
         return Err(local(
             "not_found",
@@ -4810,7 +4831,7 @@ fn prepare_trash_op(
         .map(|record| record.manifest.core.action);
     let retention_until = trashed_until(asset);
     let wanted = request.action.action();
-    if head == Some(wanted) {
+    if head == Some(wanted) || brought {
         // A delete head keeps the window it was signed with: `retain_days` signs only a fresh
         // delete, and a second delete over the first would not chain onto the server's head.
         tracing::debug!(%asset_id, action = ?wanted, retention_until = ?retention_until, "trash: the head already is this record; resending it");
@@ -4853,7 +4874,7 @@ fn prepare_trash_op(
                 workspace.restore_judged(asset_id)
             }
         };
-        signed.map_err(|error| local("library", error.to_string()))?;
+        signed.map_err(|error| unsigned(&error))?;
         tracing::info!(%asset_id, action = ?wanted, "trash: signed the record in the library");
     }
     let asset = workspace.asset(asset_id).ok_or_else(|| {
@@ -4864,7 +4885,21 @@ fn prepare_trash_op(
     })?;
     Ok(PreparedTrashOp {
         retention_until: trashed_until(asset),
+        is_level: brought && head == Some(Action::Create),
     })
+}
+
+/// Whether the same write can go through later: the disk, the index or a file was at fault, or what an
+/// earlier write left could not be settled yet, and not what was asked for.
+fn may_pass(error: &LifecycleError) -> bool {
+    matches!(
+        error,
+        LifecycleError::MetadataChanged { .. }
+            | LifecycleError::Io(_)
+            | LifecycleError::Cbor(_)
+            | LifecycleError::Db(_)
+            | LifecycleError::Library(_)
+    )
 }
 
 /// The signed retention floor of the latest `delete` in `asset`'s chain: the one a restore

@@ -1,7 +1,7 @@
 //! Organization: the trash state machine ([`trash`]), the culling workflow
 //! (flag → filter → sweep), and stack membership + derived group cull state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::Action;
@@ -19,7 +19,7 @@ use super::album::{
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
 mod bulk;
-mod trash;
+pub(super) mod trash;
 
 pub use bulk::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection, Uneditable,
@@ -354,24 +354,32 @@ impl Workspace {
     /// [`LifecycleError::NotFound`] for a stack with no members and no record;
     /// [`LifecycleError::UnverifiedDocument`] when the persisted record does not verify.
     pub fn stack_doc(&self, stack_id: Uuid) -> Result<StackDocV1> {
-        if let Some(bytes) = read_doc_file(&stack_doc_path(&self.root, &stack_id))? {
-            let mut doc = StackDocV1::from_canonical_slice(&bytes, STACK_DOC_SCHEMA_V1)?;
-            if doc.stack_id != stack_id {
-                return Err(LifecycleError::UnverifiedDocument(stack_id));
-            }
-            if !doc.verify(&self.directory) {
-                let author = doc.signed_by;
-                if !self.is_former_self(author.as_ref())
-                    || !doc.verify(&self.former_directory(author.as_ref()))
-                {
-                    return Err(LifecycleError::UnverifiedDocument(stack_id));
-                }
-                tracing::debug!(%stack_id, "stack label record predates the account id; signed again");
-                doc.sign(self.author(), self.device_signer.as_ref())?;
-            }
+        if let Some(doc) = self.kept_stack_doc(stack_id)? {
             return Ok(doc);
         }
         Ok(StackDocV1::new(stack_id, self.stack_album(stack_id)?))
+    }
+
+    /// The label record of `stack_id` that is on disk, or `None` when it has none.
+    fn kept_stack_doc(&self, stack_id: Uuid) -> Result<Option<StackDocV1>> {
+        let Some(bytes) = read_doc_file(&stack_doc_path(&self.root, &stack_id))? else {
+            return Ok(None);
+        };
+        let mut doc = StackDocV1::from_canonical_slice(&bytes, STACK_DOC_SCHEMA_V1)?;
+        if doc.stack_id != stack_id {
+            return Err(LifecycleError::UnverifiedDocument(stack_id));
+        }
+        if !doc.verify(&self.directory) {
+            let author = doc.signed_by;
+            if !self.is_former_self(author.as_ref())
+                || !doc.verify(&self.former_directory(author.as_ref()))
+            {
+                return Err(LifecycleError::UnverifiedDocument(stack_id));
+            }
+            tracing::debug!(%stack_id, "stack label record predates the account id; signed again");
+            doc.sign(self.author(), self.device_signer.as_ref())?;
+        }
+        Ok(Some(doc))
     }
 
     fn store_stack_doc(&self, mut doc: StackDocV1) -> Result<()> {
@@ -422,6 +430,28 @@ impl Workspace {
     /// The stack's current labels.
     pub fn stack_labels(&self, stack_id: Uuid) -> Result<BTreeSet<String>> {
         Ok(self.stack_doc(stack_id)?.labels.value())
+    }
+
+    /// What [`stack_labels`](Self::stack_labels) answers for each of `stacks`, going through the
+    /// library once. One stack at a time, each without a record goes through all of it.
+    #[must_use]
+    pub fn labels_of_stacks(&self, stacks: &[Uuid]) -> Vec<Result<BTreeSet<String>>> {
+        // A stack has a container album, and so an empty record, while it has a member.
+        let live: HashSet<Uuid> = if stacks.is_empty() {
+            HashSet::new()
+        } else {
+            let assets = self.assets.values();
+            assets
+                .filter(|asset| !asset_is_deleted(asset))
+                .filter_map(|asset| self.membership_stack_id(asset))
+                .collect()
+        };
+        let labels = |id: &Uuid| match self.kept_stack_doc(*id)? {
+            Some(doc) => Ok(doc.labels.value()),
+            None if live.contains(id) => Ok(BTreeSet::new()),
+            None => Err(LifecycleError::NotFound(format!("stack {id}"))),
+        };
+        stacks.iter().map(labels).collect()
     }
 
     /// Seal the stack's record under its container album's current-epoch AMK.

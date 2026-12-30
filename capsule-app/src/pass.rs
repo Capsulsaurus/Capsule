@@ -620,6 +620,23 @@ impl CullingPass {
         }
     }
 
+    /// [`settle`](Self::settle) of a write that left the photos `refused` out. An undo can be asked for
+    /// again while one of them has not got its earlier grade.
+    pub fn settle_without(&mut self, serial: u64, stored: &[Stored], refused: &[Uuid]) {
+        let undone = self.undoing.get(&serial).cloned();
+        self.settle(serial, stored);
+        let Some((of, decision)) = undone else {
+            return;
+        };
+        let is_owed = |photo: &Stored| {
+            let before = decision.before.get(&photo.asset_id);
+            refused.contains(&photo.asset_id) && before.is_some_and(|before| *before != photo.now)
+        };
+        if stored.iter().any(is_owed) {
+            self.history.insert(of, decision);
+        }
+    }
+
     /// Take back what the pass shows of `serial`, because its write failed: each photo without a
     /// later decision shows the flag last known stored. The user stays where they are.
     ///

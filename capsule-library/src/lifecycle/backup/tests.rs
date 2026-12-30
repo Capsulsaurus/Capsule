@@ -1013,7 +1013,10 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     assert!(sidecar.tags_user.value().contains("keeper"));
     assert_eq!(sidecar.caption.get(), a.assets[&held].sidecar.caption.get());
     assert_eq!(sidecar.content_type, content_type);
-    assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
+    assert_eq!(
+        b.sealed_metadata(&held).unwrap(),
+        a.sealed_metadata(&held).unwrap()
+    );
 
     drop(b);
     let b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
@@ -1021,7 +1024,10 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     assert!(sidecar.tags_user.value().contains("keeper"));
     assert_eq!(sidecar.caption.get(), a.assets[&held].sidecar.caption.get());
     assert_eq!(sidecar.content_type, content_type);
-    assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
+    assert_eq!(
+        b.sealed_metadata(&held).unwrap(),
+        a.sealed_metadata(&held).unwrap()
+    );
 }
 
 /// A peer whose library predates sealed metadata sends no blob, so the held sidecar stays. The
@@ -1064,6 +1070,52 @@ fn a_peer_update_with_no_metadata_blob_links_the_held_sidecar_to_its_chain() {
     assert_eq!(b.verify(&held).unwrap(), VerifyOutcome::Accept);
 }
 
+/// A restore over an asset whose sealed metadata is not the one this library knows is refused with
+/// nothing of the asset written, and goes through once the file is back.
+#[test]
+fn a_restore_over_changed_sealed_metadata_is_refused_unwritten() {
+    for removed in [false, true] {
+        let (lib_a, lib_b, src) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (mut a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+        let held = *b.assets.keys().next().unwrap();
+        a.tag_add(&held, "keeper").unwrap();
+        let (carried, mut artifact) = restored_from(&a, src.path());
+        let blob = b.metadata_blob_path(&b.assets[&held]);
+        let sound = fs::read(&blob).unwrap();
+        if removed {
+            fs::remove_file(&blob).unwrap();
+        } else {
+            fs::write(&blob, b"another").unwrap();
+        }
+        let files = || -> Vec<(std::path::PathBuf, Vec<u8>)> {
+            let mut files = files_under(&lib_b.path().join("media"));
+            files.sort();
+            let read = |path: std::path::PathBuf| (path.clone(), fs::read(path).unwrap());
+            files.into_iter().map(read).collect()
+        };
+        let before = (files(), b.assets[&held].chain.head());
+
+        let refused = b
+            .apply_peer_restored(&carried[&held], &mut artifact, &a.directory)
+            .unwrap_err();
+        assert!(
+            matches!(refused, LifecycleError::MetadataChanged { .. }),
+            "{refused:?}"
+        );
+        assert_eq!((files(), b.assets[&held].chain.head()), before);
+
+        fs::write(&blob, sound).unwrap();
+        b.apply_peer_restored(&carried[&held], &mut artifact, &a.directory)
+            .unwrap();
+        assert_eq!(b.assets[&held].chain.head(), a.assets[&held].chain.head());
+        assert_eq!(b.check(true).findings, []);
+    }
+}
+
 /// A peer asset whose sealed metadata blob is not the one its chain commits to is refused, and
 /// the held asset is left exactly as it was.
 #[test]
@@ -1076,7 +1128,7 @@ fn a_peer_update_whose_metadata_blob_does_not_bind_is_refused_unwritten() {
     let (mut a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
     let held = *b.assets.keys().next().unwrap();
     let head_before = b.local_heads().get(&held).copied();
-    let blob_before = b.assets[&held].metadata_blob.clone();
+    let blob_before = b.sealed_metadata(&held).unwrap();
     a.tag_add(&held, "keeper").unwrap();
     let (mut carried, mut artifact) = restored_from(&a, src.path());
     let mut restored = carried.remove(&held).unwrap();
@@ -1091,7 +1143,7 @@ fn a_peer_update_whose_metadata_blob_does_not_bind_is_refused_unwritten() {
         "{refused:?}"
     );
     assert_eq!(b.local_heads().get(&held).copied(), head_before);
-    assert_eq!(b.assets[&held].metadata_blob, blob_before);
+    assert_eq!(b.sealed_metadata(&held).unwrap(), blob_before);
     assert!(!b.assets[&held].sidecar.tags_user.value().contains("keeper"));
 }
 
@@ -1184,7 +1236,8 @@ fn a_restored_edited_asset_uploads_its_creates_own_metadata_blob() {
     let export = a.peer_export().unwrap();
     let carried = &export.assets[0];
     assert_eq!(
-        carried.metadata_blob, a.assets[&asset].metadata_blob,
+        carried.metadata_blob,
+        a.sealed_metadata(&asset).unwrap(),
         "the head's blob"
     );
     assert_eq!(
@@ -1327,7 +1380,7 @@ fn a_forward_peer_update_without_a_create_blob_keeps_the_held_one() {
     );
     let (mut a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
     let held = *b.assets.keys().next().unwrap();
-    let expected = b.assets[&held].metadata_blob.clone();
+    let expected = b.sealed_metadata(&held).unwrap();
     assert_eq!(blob_ciphertext_hash(&expected), create_binding(&b, &held));
     assert!(!b.create_metadata_blob_path(&held).unwrap().exists());
 
@@ -1338,7 +1391,10 @@ fn a_forward_peer_update_without_a_create_blob_keeps_the_held_one() {
     b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
         .unwrap();
 
-    assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
+    assert_eq!(
+        b.sealed_metadata(&held).unwrap(),
+        a.sealed_metadata(&held).unwrap()
+    );
     assert_eq!(b.upload_bundle(&held).unwrap().metadata_blob, expected);
     drop(b);
     let b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
@@ -1353,14 +1409,15 @@ fn restoring_keeps_a_held_blob_only_when_it_answers_the_create_and_is_replaced()
     let mut a = fast_workspace(lib.path());
     let asset = import_originals(&mut a, src.path(), 1, 64)[0];
     let kept = a.create_metadata_blob_path(&asset).unwrap();
-    let current = a.assets[&asset].metadata_blob.clone();
+    let current = a.sealed_metadata(&asset).unwrap();
 
     a.restore_create_metadata_blob(&a.assets[&asset], &[], Some(&current))
         .unwrap();
     assert!(!kept.exists(), "the head still is the create's blob");
 
     // The restored head: the same create, a peer's blob in place of the held one.
-    a.assets.get_mut(&asset).unwrap().metadata_blob = b"the peer's head".to_vec();
+    a.assets.get_mut(&asset).unwrap().metadata_blob =
+        SealedMetadata::new(b"the peer's head".to_vec());
     let replaced = &a.assets[&asset];
     a.restore_create_metadata_blob(replaced, &[], Some(b"not the create's"))
         .unwrap();

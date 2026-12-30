@@ -1698,7 +1698,7 @@ fn a_source_with_many_damaged_files_is_imported_to_its_end() {
 }
 
 /// Pipeline P8: the index does not take a batch because the volume is full. The run ends with its
-/// report, which has what was imported, and the next open has it all.
+/// report, which has what was imported, and the next import or open has it all.
 #[test]
 fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
     use crate::library::volume::faults::{FULL, fail};
@@ -1733,6 +1733,15 @@ fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
         "{summary:?}"
     );
     assert_eq!((summary.imported_count(), summary.not_reached), (8, 0));
+
+    // The rows went with the batch, and the next import does not take the photos for new ones.
+    fail(lib_dir.path(), FULL, u32::MAX);
+    let mend = "DROP TRIGGER orphan; DROP TABLE owned; DROP TABLE owner;";
+    ws.db().connection().execute_batch(mend).unwrap();
+    assert!(ws.db().asset_ids().unwrap().is_empty());
+    let summary = execute(&planned, &mut ws, &config, |_| {}, &token).unwrap();
+    let counts = (summary.imported_count(), summary.duplicate_count());
+    assert_eq!((counts, ws.asset_ids().len()), ((0, 8), 8), "{summary:?}");
 }
 
 /// Pipeline P8 and S11: a volume of the library that fills up or fails at any write stops the run

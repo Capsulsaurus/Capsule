@@ -658,7 +658,11 @@ pub(crate) fn import_size(
 
 /// The files the plan imports, by the hash of their bytes and, for a file whose bytes do not say
 /// which photo it is of, by the hash of each file beside it that does ([`copy_keys`]).
-type PlannedFiles = HashMap<(Hash32, Option<Hash32>), PathBuf>;
+type PlannedFiles = HashMap<CopyKey, PathBuf>;
+
+/// What a copy of a file is known by: its bytes, and for a file whose bytes do not say which photo it
+/// is of, those of that photo.
+pub(crate) type CopyKey = (Hash32, Option<Hash32>);
 
 /// The asset that holds the sidecar with the bytes of `hash` that stands beside one of `photos`.
 ///
@@ -714,7 +718,7 @@ pub(crate) fn identifies_photo(role: MemberRole, hash: &Hash32) -> bool {
 /// resolves to, so that `a.arw.dop` and an equal `a.jpg.dop` are two files. For an empty file it is
 /// every member of its candidate that identifies a photo, and one in common is enough, because a
 /// folder may hold only the RAW of a pair that another holds whole.
-fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<(Hash32, Option<Hash32>)> {
+fn copy_keys(role: MemberRole, hash: Hash32, photos: &[Hash32]) -> Vec<CopyKey> {
     if photos.is_empty() || identifies_photo(role, &hash) {
         vec![(hash, None)]
     } else {
@@ -740,6 +744,8 @@ pub(crate) struct Decider<'a> {
     twins: HashMap<(PathBuf, Hash32), PathBuf>,
     /// The files an earlier run relocated, whose assets are known whatever their bytes say.
     rejoined: Option<&'a Rejoined>,
+    /// The assets of the library that its index has no row for.
+    unindexed: HashMap<CopyKey, Uuid>,
 }
 
 impl<'a> Decider<'a> {
@@ -752,7 +758,16 @@ impl<'a> Decider<'a> {
             made: HashSet::new(),
             twins: HashMap::new(),
             rejoined: None,
+            unindexed: HashMap::new(),
         }
+    }
+
+    /// Take the files of `unindexed` as held too ([`Workspace::settle_index`]).
+    ///
+    /// [`Workspace::settle_index`]: crate::lifecycle::Workspace::settle_index
+    pub(crate) fn holding(mut self, unindexed: HashMap<CopyKey, Uuid>) -> Self {
+        self.unindexed = unindexed;
+        self
     }
 
     /// Take the files of `rejoined` as held by the assets they are.
@@ -899,6 +914,12 @@ impl<'a> Decider<'a> {
                 let held = db.find_by_hash(&hash.to_hex())?.map(|row| row.uuid);
                 held.filter(|uuid| !self.made.contains(uuid))
             };
+            let existing = existing.or_else(|| {
+                let unindexed = keys.iter().find_map(|key| self.unindexed.get(key));
+                let unindexed = unindexed.filter(|_| earlier.is_none())?;
+                tracing::debug!(path = %path.display(), asset_id = %unindexed, "import plan: held by an asset without an index row");
+                Some(unindexed.to_string())
+            });
             if let Some(uuid) = existing {
                 held.push(HeldMember {
                     path: path.clone(),

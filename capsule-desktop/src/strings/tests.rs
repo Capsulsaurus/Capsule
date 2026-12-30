@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use capsule_library::import::{ExportFound, FoundExport, SourceGone};
+use capsule_library::import::{ExportFound, FoundExport, ImportOutcome, SourceGone};
 use capsule_library::library::LibraryGone;
 
 use super::*;
@@ -281,15 +281,65 @@ fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
     }
     (report.duplicates, report.errors, report.excluded) = (1, 2, 3);
     (report.links_not_followed, report.sidecars_without_pair) = (4, 5);
-    (report.undated, report.derivatives_deferred) = (6, 7);
+    (report.dated_by_filesystem, report.undated) = (6, 7);
+    report.derivatives_deferred = 8;
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         let said = strings.dry_run(&report, bytes);
-        for (count, sentence) in (1..=7).zip(&said[1..]) {
+        for (count, sentence) in (1..=8).zip(&said[1..]) {
             assert!(sentence.contains(&count.to_string()), "{locale}: {said:?}");
         }
-        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 8);
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 9);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+    }
+}
+
+/// Before an import and after it, how many files have a date that only stands in for one.
+#[test]
+fn an_import_says_whose_dates_only_stand_in_for_one_in_every_language() {
+    use CaptureSource::{Embedded, Filesystem, ImportClock};
+    use capsule_library::lifecycle::DerivativeStatus;
+    let of = |capture_source| {
+        let imported = ImportOutcome::Imported {
+            asset_id: uuid::Uuid::nil(),
+            derivatives: DerivativeStatus::Decoded,
+            deferred_formats: 0,
+            preview_to_make: false,
+            left_out: Vec::new(),
+            capture_source,
+            attributes: Vec::new(),
+        };
+        (std::path::PathBuf::new(), imported)
+    };
+    let sources = [Embedded, Filesystem, Filesystem, ImportClock, ImportClock];
+    let summary = ImportExecutionSummary {
+        outcomes: sources
+            .map(|from| of(Some(from)))
+            .into_iter()
+            .chain([of(Some(ImportClock)), of(None)])
+            .collect(),
+        ..ImportExecutionSummary::default()
+    };
+    let counts = capsule_library::import::PlanCounts::default();
+    let mut report = DryRunReport::new(0, 0, &counts, Vec::new());
+    (report.dated_by_filesystem, report.undated) = (2, 3);
+    for locale in supported_locales() {
+        let strings = Strings::for_languages([locale]);
+        let after = strings.import_done(&summary, bytes);
+        let before = strings.dry_run(&report, bytes);
+        for said in [&after, &before] {
+            assert_eq!(said.len(), 3, "{locale}: {said:?}");
+            assert!(
+                said[1].contains('2') && said[2].contains('3'),
+                "{locale}: {said:?}"
+            );
+            assert!(!said.concat().contains('{'), "{locale}: {said:?}");
+        }
+        assert_eq!(after[1], before[1], "{locale}");
+        assert_ne!(
+            after[2], before[2],
+            "{locale}: it would get a time, or it got one"
+        );
     }
 }
 

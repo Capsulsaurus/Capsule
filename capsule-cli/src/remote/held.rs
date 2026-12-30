@@ -43,9 +43,6 @@ use uuid::Uuid;
 pub(crate) struct LocalChain<'a> {
     /// The chain, oldest first.
     pub(crate) records: &'a [ProvenanceRecord],
-    /// The sealed metadata blob the library holds for the asset, which a record that binds it
-    /// carries; `None` for a purged asset, whose blob the purge removed. A `delete` binds none.
-    pub(crate) metadata_blob: Option<&'a [u8]>,
 }
 
 /// `asset_id`'s chain in `workspace`: the asset's own while the library holds it (live or in
@@ -55,13 +52,11 @@ pub(crate) fn local_chain<'a>(workspace: &'a Workspace, asset_id: &Uuid) -> Opti
     if let Some(asset) = workspace.asset(asset_id) {
         return Some(LocalChain {
             records: asset.chain.records(),
-            metadata_blob: Some(&asset.metadata_blob),
         });
     }
-    workspace.purged_chain(asset_id).map(|records| LocalChain {
-        records,
-        metadata_blob: None,
-    })
+    workspace
+        .purged_chain(asset_id)
+        .map(|records| LocalChain { records })
 }
 
 /// The server's chain head for every asset its feed lists, read off one fresh drain.

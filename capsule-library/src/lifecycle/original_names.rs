@@ -72,6 +72,8 @@ fn list(dir: &Path) -> (Endings, io::Result<()>) {
     };
     let mut whole = Ok(());
     for entry in entries {
+        #[cfg(test)]
+        let entry = entry.and_then(counting::pass);
         match entry {
             Ok(entry) => {
                 if let Some((id, MediaName::Original(ext))) = classify_path(&entry.path()) {
@@ -97,4 +99,4 @@ use counting::keeps;
 pub(super) mod counting;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

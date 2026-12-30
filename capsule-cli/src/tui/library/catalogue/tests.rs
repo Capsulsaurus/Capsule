@@ -587,3 +587,21 @@ fn albums_keep_the_librarys_order_rather_than_name_order() {
     assert_eq!(listed.len(), 2);
     assert_ne!(listed[0], fx.album, "not name order (Imports, Zulu)");
 }
+
+/// What each photo adds to the snapshot of the catalogue must not grow with the library.
+#[test]
+fn the_details_of_a_photo_take_no_look_at_the_others() {
+    let mut fx = Fixture::with_assets(6);
+    fx.ws
+        .set_attachment(&fx.ids[1], Some(fx.ids[0]))
+        .expect("an attached file");
+    let visits = |read: &dyn Fn(&Workspace)| {
+        let before = fx.ws.asset_visits();
+        read(&fx.ws);
+        fx.ws.asset_visits() - before
+    };
+    let shared = visits(&|ws| drop(capsule_app::catalogue::Catalogue::read(ws)));
+    assert_eq!(visits(&|ws| drop(collect(ws))), shared);
+    let view = crate::show::collect(&fx.ws, &fx.ids[0], None).expect("managed");
+    assert_eq!(view.attached_files.len(), 1, "`show` still tells of it");
+}

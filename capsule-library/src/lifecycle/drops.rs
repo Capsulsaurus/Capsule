@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource, decode_guests};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
-use super::{AssetState, Workspace, now_rfc3339};
+use super::{AssetState, SealedMetadata, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 use crate::library::media_name::{NO_ENDING, original_ending};
 
@@ -707,7 +707,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             capture_utc,
             chain,
             sidecar,
-            metadata_blob: metadata_blob.clone(),
+            metadata_blob: SealedMetadata::new(metadata_blob.clone()),
             stack: None,
         };
         let register = |ws: &Self| -> super::Result<()> {
@@ -730,7 +730,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             );
             return Err(DropError::Register(e.to_string()));
         }
-        self.assets.insert(file_id, asset);
+        self.assets.insert_written(asset);
 
         // The drop is now a library asset — remove the inbox row (atomic on the server side).
         self.inbox.remove(&drop);

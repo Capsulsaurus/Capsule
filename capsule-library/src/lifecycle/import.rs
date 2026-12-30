@@ -48,9 +48,9 @@ use super::derivatives::{
 use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
-    AssetState, DerivativeStatus, LifecycleError, Previews, Result, SidecarEnrichment,
-    SignedImport, SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted,
-    media_dir, media_file_path, now_rfc3339,
+    AssetState, DerivativeStatus, LifecycleError, Previews, Result, SealedMetadata,
+    SidecarEnrichment, SignedImport, SignedImportOptions, StackPlacement, StreamedImport,
+    Workspace, asset_is_deleted, media_dir, media_file_path, now_rfc3339,
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
@@ -187,8 +187,12 @@ impl Staged {
                 moved => moved,
             },
         };
-        renamed
-            .map_err(|e| LifecycleError::Io(format!("rename into {}: {e}", self.target.display())))
+        renamed.map_err(|e| {
+            LifecycleError::Io(format!("rename into {}: {e}", self.target.display()))
+        })?;
+        #[cfg(test)]
+        crate::utils::power_cut::note(crate::utils::power_cut::Step::Rename(self.tmp, self.target));
+        Ok(())
     }
 
     /// Whether the file at the target has the bytes of the staged one.
@@ -221,7 +225,14 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::library::volume::faults::check(path)?;
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    #[cfg(test)]
+    {
+        use crate::utils::power_cut::{Step, note};
+        note(Step::Write(path.to_owned(), bytes.to_owned()));
+        note(Step::Flush(path.to_owned()));
+    }
+    Ok(())
 }
 
 /// Rename every staged file into place, in order.
@@ -1262,7 +1273,7 @@ impl Workspace {
     /// Every file is staged to `{name}.tmp` before any is renamed, so a crash while writing
     /// leaves the previous files. An asset's renames run sidecar, then sealed metadata blob, then
     /// provenance chain: the chain is what anchors an asset
-    /// ([`find_unanchored`](super::unanchored::find_unanchored)), so it lands last, and an
+    /// ([`UnanchoredSidecar`](super::UnanchoredSidecar)), so it lands last, and an
     /// interrupted first write leaves a chainless signed sidecar that `open` reports rather than
     /// a torn chain that counts as anchored and hides the asset.
     ///
@@ -1274,6 +1285,8 @@ impl Workspace {
     ///
     /// [`LifecycleError::NewerVersion`], with nothing written, when a newer version wrote the files
     /// of any of `assets`: every signed file of an asset is written here, so no caller replaces one.
+    /// [`LifecycleError::MetadataChanged`], with nothing written either, when the sealed metadata an
+    /// asset keeps is not in its file any more.
     pub(super) fn commit_signed_artifacts(&self, assets: &[&AssetState]) -> Result<()> {
         self.commit_with_original(assets, None)
     }
@@ -1287,6 +1300,11 @@ impl Workspace {
     ) -> Result<()> {
         for asset in assets {
             self.ensure_replaceable(&asset.asset_id)?;
+            // An action that mints no blob leaves the file it is in, which must still be the one
+            // this library knows. Asked before anything is staged, so a refusal writes nothing.
+            if asset.metadata_blob.unwritten().is_none() {
+                self.sealed_metadata_of(asset)?;
+            }
         }
         let mut staged = Vec::new();
         let mut dirs = std::collections::BTreeSet::new();
@@ -1304,11 +1322,8 @@ impl Workspace {
             // AMK ciphertext, and required by `export_backup` and upload — so it is written
             // beside the chain rather than held only in memory. An action that mints no blob
             // (`delete` / `trash-restore`) leaves the previous file in place.
-            if !asset.metadata_blob.is_empty() {
-                staged.push(stage(
-                    &self.metadata_blob_path(asset),
-                    &asset.metadata_blob,
-                )?);
+            if let Some(blob) = asset.metadata_blob.unwritten() {
+                staged.push(stage(&self.metadata_blob_path(asset), blob)?);
             }
             staged.push(stage(&self.provenance_path(asset), &chain)?);
         }
@@ -1345,6 +1360,11 @@ impl Workspace {
         if let Some(rewrite) = rewrite {
             rewrite.commit()?;
         }
+        let mut copy = self.record_copy();
+        for asset in assets {
+            copy.changed(self.dir_of(asset), asset.asset_id);
+        }
+        drop(copy);
         tracing::trace!(
             assets = assets.len(),
             "signed artifacts renamed into place and fsynced: sidecar, blob, chain"
@@ -1695,12 +1715,19 @@ impl Workspace {
     }
 
     /// Note that `asset`, whose import fails, may be in the library all the same: its chain is there, or
-    /// cannot be looked for.
+    /// cannot be looked for. One whose chain is there is held from here on, so that its bytes are not
+    /// stored a second time.
     fn keep_if_written(&mut self, asset: &AssetState) {
-        if !matches!(self.provenance_path(asset).try_exists(), Ok(false)) {
-            let asset_id = asset.asset_id;
-            tracing::warn!(%asset_id, "import: it failed after its signed files were written; the next open settles it");
-            self.kept_though_failed = Some(asset_id);
+        let written = self.provenance_path(asset).try_exists();
+        if matches!(written, Ok(false)) {
+            return;
+        }
+        let asset_id = asset.asset_id;
+        tracing::warn!(%asset_id, ?written, "import: it failed after its signed files were written; the next open settles it");
+        self.kept_though_failed = Some(asset_id);
+        if matches!(written, Ok(true)) {
+            self.assets.insert_written(asset.clone());
+            self.note_missing_rows();
         }
     }
 
@@ -2211,7 +2238,7 @@ impl Workspace {
             capture_utc: bucket,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             // Kept in step with the register it is projected from; only an asset imported
             // before the register existed reaches `AssetState::stack` by any other route.
             stack: opts.stack.as_ref().map(StackPlacement::from_membership),
@@ -2254,7 +2281,8 @@ impl Workspace {
                     self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
                 });
             if let Err(error) = indexed {
-                tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next open writes it");
+                tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next import or open writes it");
+                self.note_missing_rows();
             }
         } else if let Err(error) =
             self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
@@ -2282,7 +2310,7 @@ impl Workspace {
             }
         }
 
-        self.assets.insert(asset_id, asset);
+        self.assets.insert_written(asset);
         Ok(SignedImport {
             asset_id,
             derivatives: derivative_status,
