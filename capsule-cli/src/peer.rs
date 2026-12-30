@@ -1915,7 +1915,8 @@ pub struct DelegationView {
     pub status: String,
     /// Why it was re-queued, if it was.
     pub requeued_because: Option<RequeueReason>,
-    /// Why it is still pinned, when the server does not hold it yet.
+    /// Why it is still pinned: the server does not hold it yet, or `delete_not_held`, when a delete
+    /// made since could not be read and would be left behind.
     pub kept_because: Option<&'static str>,
     /// How the hand-off stands on the server: its state, how many of its members are held, and
     /// the seconds until it is forfeited. Absent when the server was not asked, does not know it
@@ -2137,29 +2138,40 @@ pub struct DeleteView {
     pub message: Option<String>,
 }
 
+/// What [`hold_deletes`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RoutedDeletes {
+    /// The assets with a newly held op.
+    pub held: Vec<Uuid>,
+    /// Those with a delete that could not be held, and why. They must not be released.
+    pub not_held: BTreeMap<Uuid, String>,
+}
+
 /// Route every delete the library made after a hand-off through the ledger: for each
 /// delegation whose custody is not confirmed and whose chain after the sealed head holds a
 /// `delete`, hold every signed record of that stretch, in chain order
 /// ([`remote::lifecycle_ops_after`], [`OriginLedger::hold_delete`]), except those whose record
 /// is held already ([`remote::op_record_hash`]). The delete then chains onto what the server holds: an edit or a restore made
-/// between the hand-off and the delete is sent before it. Returns the assets with a newly
-/// held op.
+/// between the hand-off and the delete is sent before it.
 ///
-/// # Errors
-///
-/// [`PeerError::State`] when a delete record does not encode, which is a corrupt library.
-pub fn hold_deletes(
-    ledger: &mut OriginLedger,
-    workspace: &Workspace,
-) -> Result<Vec<Uuid>, PeerError> {
+/// An asset with a record that cannot be made into an op holds nothing new, and is named in the
+/// answer. The others go on.
+pub fn hold_deletes(ledger: &mut OriginLedger, workspace: &Workspace) -> RoutedDeletes {
+    let mut routed = RoutedDeletes::default();
     let mut candidates = Vec::new();
     for delegation in ledger
         .delegations()
         .filter(|d| d.state != DelegationState::Released)
     {
-        let ops =
-            remote::lifecycle_ops_after(workspace, &delegation.asset_id, sealed_head(delegation))
-                .map_err(|error| PeerError::State(format!("a delete record: {error}")))?;
+        let asset_id = delegation.asset_id;
+        let ops = match remote::lifecycle_ops_after(workspace, &asset_id, sealed_head(delegation)) {
+            Ok(ops) => ops,
+            Err(error) => {
+                tracing::warn!(%asset_id, %error, "peer status: a delete made since the hand-off could not be held; the asset is not released in this run");
+                routed.not_held.insert(asset_id, error.to_string());
+                continue;
+            }
+        };
         // A record's bytes change once a later edit supersedes the blob it binds, so an op is
         // held already when its record is, whatever its bytes now.
         let held: BTreeSet<_> = delegation
@@ -2173,22 +2185,54 @@ pub fn hold_deletes(
                 |hash| !held.contains(&hash),
             )
         }) {
-            candidates.push((delegation.asset_id, op));
+            candidates.push((asset_id, op));
         }
     }
-    let mut held = Vec::new();
     for (asset_id, op) in candidates {
         match ledger.hold_delete(asset_id, op) {
             DeleteDisposition::Held => {
-                if held.last() != Some(&asset_id) {
-                    held.push(asset_id);
+                if routed.held.last() != Some(&asset_id) {
+                    routed.held.push(asset_id);
                 }
             }
             // Only a released delegation sends now, and those were not routed here.
             DeleteDisposition::SendNow(_) => {}
         }
     }
-    Ok(held)
+    routed
+}
+
+/// Which of `ledger`'s hand-offs are asked about, to be released once the server holds them. Not
+/// those with a delete that is `not_held`: a release sends what is held, and nothing would hold the
+/// delete after it.
+fn releasable(ledger: &OriginLedger, not_held: &BTreeMap<Uuid, String>) -> Vec<HeldRelease> {
+    ledger
+        .delegations()
+        .filter(|d| d.state != DelegationState::Released && !not_held.contains_key(&d.asset_id))
+        .map(capsule_sdk::peering::Delegation::held_release)
+        .collect()
+}
+
+/// The lines for the deletes that still wait in `ledger`, and for those that are `not_held`.
+fn waiting_deletes(ledger: &OriginLedger, not_held: &BTreeMap<Uuid, String>) -> Vec<DeleteView> {
+    let view = |asset_id, outcome, message| DeleteView {
+        asset_id,
+        action: None,
+        outcome,
+        code: None,
+        message,
+    };
+    ledger
+        .delegations()
+        .filter(|d| d.state != DelegationState::Released && !d.held_deletes.is_empty())
+        .filter(|d| !not_held.contains_key(&d.asset_id))
+        .map(|d| view(d.asset_id, "held", None))
+        .chain(
+            not_held
+                .iter()
+                .map(|(id, why)| view(*id, "failed", Some(why.clone()))),
+        )
+        .collect()
 }
 
 /// The hash of the provenance record `delegation` sealed: the chain head the server holds once
@@ -2459,10 +2503,10 @@ async fn status_with(
         }
     }
     // A delete made since the hand-off waits in the ledger for the create's custody.
-    let newly_held = hold_deletes(&mut ledger, workspace)?;
-    if !newly_held.is_empty() {
+    let routed = hold_deletes(&mut ledger, workspace);
+    if !routed.held.is_empty() {
         tracing::info!(
-            held = newly_held.len(),
+            held = routed.held.len(),
             "peer status: deletes held until custody"
         );
     }
@@ -2478,13 +2522,10 @@ async fn status_with(
     .with_events(events.clone());
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, keys);
-    let pending: Vec<HeldRelease> = ledger
-        .delegations()
-        .filter(|d| d.state != DelegationState::Released)
-        .map(capsule_sdk::peering::Delegation::held_release)
-        .collect();
+    let pending = releasable(&ledger, &routed.not_held);
 
-    let mut kept = std::collections::BTreeMap::new();
+    let mut kept: BTreeMap<Uuid, &'static str> = BTreeMap::new();
+    kept.extend(routed.not_held.keys().map(|id| (*id, "delete_not_held")));
     let mut outbox = state.load_outbox()?;
     for batch in custody_batches(pending, HeldRelease::bytes) {
         // Reading an original back may take longer than a verdict stays good for, so the local
@@ -2539,18 +2580,7 @@ async fn status_with(
     )
     .await;
     state.save_outbox(&unsent)?;
-    deletes.extend(
-        ledger
-            .delegations()
-            .filter(|d| d.state != DelegationState::Released && !d.held_deletes.is_empty())
-            .map(|d| DeleteView {
-                asset_id: d.asset_id,
-                action: None,
-                outcome: "held",
-                code: None,
-                message: None,
-            }),
-    );
+    deletes.extend(waiting_deletes(&ledger, &routed.not_held));
 
     let delegations = ledger
         .delegations()

@@ -1,7 +1,7 @@
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
-use super::counting::{listings, listings_unkept};
+use super::counting::{fail_after, listings, listings_unkept};
 use super::*;
 use crate::exif::ResolvedCapture;
 use crate::library::media_name::{Record, original_name};
@@ -13,7 +13,7 @@ fn bytes(n: usize) -> Vec<u8> {
 }
 
 /// A library of `count` photos in one month's folder, with that folder.
-fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
+pub(in crate::lifecycle) fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
     let src = TempDir::new().unwrap();
     let mut ws = fast_workspace(root);
     let album = ws.create_album("Trip").unwrap();
@@ -28,13 +28,13 @@ fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
     (ws, ids, month)
 }
 
-fn reopen(root: &Path) -> Workspace {
+pub(in crate::lifecycle) fn reopen(root: &Path) -> Workspace {
     Workspace::open(root, b"passphrase", FAST_PARAMS).unwrap()
 }
 
 /// All that an open of the library at `root` holds and a check of it finds, and every file below
 /// `media/`, with the place of the library left out.
-fn told(ws: &Workspace, root: &Path) -> Vec<String> {
+pub(in crate::lifecycle) fn told(ws: &Workspace, root: &Path) -> Vec<String> {
     let mut told: Vec<String> = ws
         .assets
         .values()
@@ -73,7 +73,7 @@ fn told(ws: &Workspace, root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(in crate::lifecycle) fn copy_tree(from: &Path, to: &Path) {
     for entry in WalkDir::new(from).into_iter().map(Result::unwrap) {
         let at = to.join(entry.path().strip_prefix(from).unwrap());
         if entry.file_type().is_dir() {
@@ -99,7 +99,7 @@ fn carry(from: &Path, to: &Path, id: &Uuid, moves: bool, are: impl Fn(&str) -> b
 }
 
 /// A closed library with a photo for each thing that can be wrong with the files of one.
-fn damaged_library(root: &Path) {
+pub(in crate::lifecycle) fn damaged_library(root: &Path) {
     let (mut ws, ids, month) = library(root, 19);
     let other = ws.create_album("Other").unwrap();
     let corrected = || ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
@@ -237,4 +237,36 @@ fn only_a_folder_that_was_listed_is_remembered() {
     assert_eq!(names.ending(&month, &id).as_deref(), Some("jpg"));
     names.forget();
     assert_eq!(names.ending(&month, &id).as_deref(), Some("png"));
+}
+
+/// A listing that breaks off gives what it has, and the folder is listed again for the next question. It
+/// is not kept, because the originals it did not get to would count as absent.
+#[test]
+fn a_listing_that_breaks_off_is_not_remembered() {
+    let dir = TempDir::new().unwrap();
+    let ids: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+    for id in &ids {
+        fs::write(dir.path().join(original_name(id, "jpg")), "").unwrap();
+    }
+    let names = OriginalNames::default();
+    let found = || {
+        let is_there = |id: &&Uuid| names.ending(dir.path(), id).is_some();
+        ids.iter().filter(is_there).count()
+    };
+    let found_of = |passes| {
+        let there = ids.iter().filter(|id| {
+            fail_after(Some(passes));
+            names.ending(dir.path(), id).is_some()
+        });
+        let there = there.count();
+        fail_after(None);
+        there
+    };
+    assert_eq!(found_of(4), 4);
+    assert_eq!(
+        listings(found),
+        (6, 1),
+        "all are there once it is listed whole"
+    );
+    assert_eq!(found_of(0), 6, "and it is not listed again");
 }

@@ -80,7 +80,8 @@ month or search that is shown. What was swept to the trash is brought back with
 type and folder that leaves it out. A folder is counted with its subfolders, which are left out with
 it. Both lists show the 100 largest and say how many more there are: leave a smaller one out by typing
 its pattern. Files without an extension have no button, because no pattern matches them alone. The
-check reads every file, so it can take as long as the import.
+check reads every file, so it can take as long as the import. The check and the report of the import say
+how many files have no date of their own and get that of the file, or the time of the import.
 
 Photos can be looked through and culled while an import runs. `Show New Photos` adds what came in to the
 list that is shown. A stopped import, and one whose source went away, can be continued: files that were

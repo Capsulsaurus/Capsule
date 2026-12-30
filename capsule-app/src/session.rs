@@ -13,7 +13,7 @@
 //! file at most. A run of an edit folder ([`edit_folder`]) does the same, and the
 //! two take turns.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -167,7 +167,7 @@ pub enum Event {
     Swept {
         /// The photos that are in the trash now.
         ids: Vec<Uuid>,
-        /// Photos this device may not change.
+        /// Photos this device may not change, and files that did not go with their photo.
         refused: Vec<Refused>,
         /// What stopped it before the end.
         error: Option<WriteError>,
@@ -691,7 +691,8 @@ impl Desk {
                 // A verdict that was never written left nothing to put back.
                 let written = self.written.get(&undo.of).map_or(&[][..], Vec::as_slice);
                 let outcome = put_back(ws, &undo, written);
-                if outcome.is_ok() {
+                // One that left a photo out can be asked for again.
+                if matches!(&outcome, Ok((_, refused)) if refused.is_empty()) {
                     self.written.remove(&undo.of);
                 }
                 report(undo.serial, outcome, emit);
@@ -820,10 +821,11 @@ fn decide(ws: &mut Workspace, verdict: &Verdict, cap: usize) -> Outcome {
     if let Some(id) = verdict.targets.iter().find(|id| ws.asset(id).is_none()) {
         return Err(LifecycleError::NotFound(format!("asset {id}")).into());
     }
+    let stacks: HashSet<Uuid> = verdict.stacks.iter().copied().collect();
     let is_whole = |id: &Uuid| {
         let asset = ws.asset(id);
         let stack = asset.and_then(|asset| asset.sidecar.stack_membership.get()?.as_ref());
-        stack.is_some_and(|stack| verdict.stacks.contains(&stack.stack_id))
+        stack.is_some_and(|stack| stacks.contains(&stack.stack_id))
     };
     // Those apart are flagged without the rest of a stack that is open.
     let (whole, apart): (Vec<Uuid>, Vec<Uuid>) =
@@ -896,10 +898,12 @@ fn sweep(ws: &mut Workspace, asked: &Sweep, cap: usize) -> Event {
     if let Err(error) = &done {
         tracing::warn!(swept = ids.len(), %error, "session: the sweep stopped");
     }
+    let left = ws.left_behind(&ids).into_iter().map(Refused::from);
+    let refused: Vec<Refused> = refused.into_iter().map(Refused::from).chain(left).collect();
     tracing::info!(swept = ids.len(), refused = refused.len(), "session: swept");
     Event::Swept {
         ids,
-        refused: refused.into_iter().map(Refused::from).collect(),
+        refused,
         error: done.err(),
     }
 }

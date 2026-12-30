@@ -28,6 +28,7 @@ fn metadata_binding_populated_and_enforced() {
     // The create manifest commits to a metadata blob; its sidecar references no prior head,
     // and that absence equals the manifest's `prior_provenance_hash` (both `None` on create).
     let st = ws.asset(&asset).unwrap();
+    let blob = ws.sealed_metadata(&asset).unwrap();
     let head = &st.chain.records().last().unwrap().manifest;
     let epoch = head.core.amk_version.0;
     assert!(
@@ -43,14 +44,9 @@ fn metadata_binding_populated_and_enforced() {
     // The stored blob round-trips to the signed sidecar under the asset's blob key,
     // re-derived from the blob's own (folded) nonce.
     let blob_key = Amk::from_bytes(ws.album(&album).unwrap().amks[&epoch])
-        .derive_blob_key(&asset, &blob_nonce(&st.metadata_blob).unwrap());
+        .derive_blob_key(&asset, &blob_nonce(&blob).unwrap());
     assert_eq!(
-        verify_metadata_binding(
-            head,
-            &st.metadata_blob,
-            &blob_key,
-            &st.sidecar.to_canonical_vec()
-        ),
+        verify_metadata_binding(head, &blob, &blob_key, &st.sidecar.to_canonical_vec()),
         MetadataBinding::Bound
     );
     // A one-byte mutation of the local sidecar quarantines (surfaced, never persisted).
@@ -58,7 +54,7 @@ fn metadata_binding_populated_and_enforced() {
     let last = tampered.len() - 1;
     tampered[last] ^= 0x01;
     assert_eq!(
-        verify_metadata_binding(head, &st.metadata_blob, &blob_key, &tampered),
+        verify_metadata_binding(head, &blob, &blob_key, &tampered),
         MetadataBinding::Quarantine(BindingReject::SidecarMismatch)
     );
 
@@ -67,6 +63,7 @@ fn metadata_binding_populated_and_enforced() {
     let create_head = ws.asset(&asset).unwrap().chain.records()[0].record_hash();
     ws.tag_add(&asset, "vacation").unwrap();
     let st = ws.asset(&asset).unwrap();
+    let blob = ws.sealed_metadata(&asset).unwrap();
     let update = &st.chain.records().last().unwrap().manifest;
     assert!(update.core.metadata_blob_hash.is_some());
     assert_eq!(st.sidecar.provenance_chain_hash, Some(create_head));
@@ -77,7 +74,7 @@ fn metadata_binding_populated_and_enforced() {
     // The re-seal drew a fresh nonce folded into a new blob key — re-derive from the
     // updated blob's own nonce (the create-era `blob_key` no longer opens it).
     let update_blob_key = Amk::from_bytes(ws.album(&album).unwrap().amks[&epoch])
-        .derive_blob_key(&asset, &blob_nonce(&st.metadata_blob).unwrap());
+        .derive_blob_key(&asset, &blob_nonce(&blob).unwrap());
     assert_ne!(
         update_blob_key, blob_key,
         "the metadata-update re-rolled the blob key"
@@ -85,7 +82,7 @@ fn metadata_binding_populated_and_enforced() {
     assert_eq!(
         verify_metadata_binding(
             update,
-            &st.metadata_blob,
+            &blob,
             &update_blob_key,
             &st.sidecar.to_canonical_vec()
         ),
@@ -266,7 +263,7 @@ fn the_first_edit_keeps_the_create_blob_and_later_writes_leave_it() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     let asset = ws.import_asset(album, &img).unwrap();
-    let created = ws.asset(&asset).unwrap().metadata_blob.clone();
+    let created = ws.sealed_metadata(&asset).unwrap();
     let kept = ws.create_metadata_blob_path(&asset).unwrap();
 
     ws.soft_delete(&asset, 30).unwrap();
@@ -279,7 +276,7 @@ fn the_first_edit_keeps_the_create_blob_and_later_writes_leave_it() {
         created,
         "the create's exact bytes"
     );
-    let edited = ws.asset(&asset).unwrap().metadata_blob.clone();
+    let edited = ws.sealed_metadata(&asset).unwrap();
     assert_ne!(edited, created);
 
     ws.set_caption(&asset, "later").unwrap();

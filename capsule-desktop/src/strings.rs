@@ -8,7 +8,7 @@ use capsule_app::pass::{Give, StepFlag, Verb};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
-use capsule_core::sidecar::CullFlag;
+use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 use capsule_library::export::RefusalReason;
 use capsule_library::export::edit::{EditError, Kind as Returned, UnmatchedReason};
@@ -401,6 +401,7 @@ impl Strings {
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
+            ("by_file", report.dated_by_filesystem),
             ("undated", report.undated),
             ("no_preview", report.derivatives_deferred),
         ]));
@@ -430,6 +431,8 @@ impl Strings {
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),
             ("unpaired", summary.sidecar_without_pair_count()),
+            ("by_file", summary.dated_by(CaptureSource::Filesystem)),
+            ("import_time", summary.dated_by(CaptureSource::ImportClock)),
             ("no_preview", summary.deferred_derivative_count()),
             ("damaged", summary.decode_failed_count()),
         ]));

@@ -56,7 +56,7 @@ use super::derivatives::{
 };
 use super::entries::WrappedCreate;
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
-use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
+use super::{AssetState, LifecycleError, Result, SealedMetadata, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 use crate::library::media_name::Record;
 
@@ -166,6 +166,8 @@ impl Workspace {
             return Err(refuse(ResealRefusal::NoNewerEpoch { sealed, current }));
         }
         let write_tier = album.write_tier_signer()?;
+        // The sealed metadata is replaced too, so it has to be the one this library knows.
+        self.sealed_metadata_of(asset)?;
         let amk = Amk::from_bytes(album.amks[&current]);
         tracing::info!(
             album_id = %album_id,
@@ -344,7 +346,7 @@ impl Workspace {
             capture_utc: asset.capture_utc,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             stack: asset.stack.clone(),
         };
 
@@ -381,7 +383,7 @@ impl Workspace {
         self.persist_derivatives(&resealed, derivatives);
         self.write_signed_artifacts(&resealed)?;
         self.index_asset_row(&resealed)?;
-        let before = self.assets.insert(asset_id, resealed);
+        let before = self.assets.insert_written(resealed);
         if let Some(before) = before {
             self.withdraw_replaced(&asset_id, before.chain.records())?;
         }

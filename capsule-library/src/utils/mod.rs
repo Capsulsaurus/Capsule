@@ -1,4 +1,6 @@
 pub mod paths;
+#[cfg(test)]
+pub(crate) mod power_cut;
 
 use std::io;
 use std::path::Path;

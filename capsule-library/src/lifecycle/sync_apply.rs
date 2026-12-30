@@ -131,7 +131,7 @@ use capsule_core::sidecar::shape::newer_schema;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace};
+use super::{AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, Workspace};
 
 /// One remote feed entry, exactly as a sync feed delivers it: opaque bytes plus the album the
 /// entry claims and the head the receiving catalog already holds. Borrowed rather than owned so
@@ -1638,7 +1638,7 @@ impl Workspace {
             capture_utc,
             chain,
             sidecar,
-            metadata_blob: metadata_blob.to_vec(),
+            metadata_blob: SealedMetadata::new(metadata_blob.to_vec()),
             stack,
         };
         let bytes = self.place_adopted_original(&mut asset, plaintext)?;
@@ -1649,7 +1649,7 @@ impl Workspace {
             self.owner_once_fetched(&asset),
         )?;
         let asset_id = asset.asset_id;
-        self.assets.insert(asset_id, asset);
+        self.assets.insert_written(asset);
         self.admit_if_late(&asset_id)?;
         Ok(Adoption::Adopted)
     }
@@ -1738,7 +1738,7 @@ impl Workspace {
         let mut asset = self.assets[&asset_id].clone();
         if let Some(sidecar) = facts.sidecar.as_ref().filter(|_| binds) {
             asset.sidecar = sidecar.clone();
-            asset.metadata_blob = metadata_blob.to_vec();
+            asset.metadata_blob = SealedMetadata::new(metadata_blob.to_vec());
             if let Some(membership) = asset.sidecar.stack_membership.get() {
                 asset.stack = membership.as_ref().map(StackPlacement::from_membership);
             }

@@ -981,7 +981,7 @@ fn a_delete_after_hand_off_is_held_once_in_the_ledger() {
         delegation(kept, "handed_off", "boot", 10_000, &[]),
     ]);
     assert!(
-        hold_deletes(&mut ledger, &ws).expect("routes").is_empty(),
+        hold_deletes(&mut ledger, &ws).held.is_empty(),
         "nothing is deleted yet"
     );
 
@@ -989,19 +989,16 @@ fn a_delete_after_hand_off_is_held_once_in_the_ledger() {
     let op = remote::delete_op(&ws, &deleted)
         .expect("encodes")
         .expect("the head is a delete");
-    assert_eq!(
-        hold_deletes(&mut ledger, &ws).expect("routes"),
-        vec![deleted]
-    );
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![deleted]);
     assert_eq!(ledger.get(&deleted).expect("held").held_deletes, vec![op]);
     assert!(ledger.get(&kept).expect("held").held_deletes.is_empty());
     assert!(
-        hold_deletes(&mut ledger, &ws).expect("routes").is_empty(),
+        hold_deletes(&mut ledger, &ws).held.is_empty(),
         "a delete already held is not held twice"
     );
     assert_eq!(ledger.get(&deleted).expect("held").held_deletes.len(), 1);
 
-    assert!(hold_deletes(&mut released, &ws).expect("routes").is_empty());
+    assert!(hold_deletes(&mut released, &ws).held.is_empty());
     assert!(
         released
             .get(&deleted)
@@ -1085,12 +1082,12 @@ fn a_delete_after_an_edit_or_a_restore_is_held_with_every_record_since_the_hand_
     ws.set_caption(&asset, "an edit after the hand-off")
         .expect("edits");
     assert!(
-        hold_deletes(&mut ledger, &ws).expect("routes").is_empty(),
+        hold_deletes(&mut ledger, &ws).held.is_empty(),
         "an edit without a delete is not routed here"
     );
 
     ws.soft_delete(&asset, 30).expect("deletes");
-    assert_eq!(hold_deletes(&mut ledger, &ws).expect("routes"), vec![asset]);
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![asset]);
     let held = ledger.get(&asset).expect("held").held_deletes.clone();
     let actions: Vec<Option<String>> = held.iter().map(|op| op_action(op)).collect();
     assert_eq!(
@@ -1109,7 +1106,7 @@ fn a_delete_after_an_edit_or_a_restore_is_held_with_every_record_since_the_hand_
 
     ws.restore(&asset).expect("restores");
     ws.soft_delete(&asset, 30).expect("deletes again");
-    assert_eq!(hold_deletes(&mut ledger, &ws).expect("routes"), vec![asset]);
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![asset]);
     let held = &ledger.get(&asset).expect("held").held_deletes;
     let actions: Vec<Option<String>> = held.iter().map(|op| op_action(op)).collect();
     assert_eq!(
@@ -1127,7 +1124,7 @@ fn a_delete_after_an_edit_or_a_restore_is_held_with_every_record_since_the_hand_
         );
     }
     assert!(
-        hold_deletes(&mut ledger, &ws).expect("routes").is_empty(),
+        hold_deletes(&mut ledger, &ws).held.is_empty(),
         "nothing already held is held twice"
     );
 }
@@ -1145,7 +1142,7 @@ fn an_edit_held_before_a_later_edit_is_not_held_twice() {
     ws.set_caption(&asset, "an edit after the hand-off")
         .expect("edits");
     ws.soft_delete(&asset, 30).expect("deletes");
-    assert_eq!(hold_deletes(&mut ledger, &ws).expect("routes"), vec![asset]);
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![asset]);
     let first_edit = ledger.get(&asset).expect("held").held_deletes[0].clone();
 
     ws.restore(&asset).expect("restores");
@@ -1162,7 +1159,7 @@ fn an_edit_held_before_a_later_edit_is_not_held_twice() {
         "but it is the same record"
     );
 
-    assert_eq!(hold_deletes(&mut ledger, &ws).expect("routes"), vec![asset]);
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![asset]);
     let held = &ledger.get(&asset).expect("held").held_deletes;
     let actions: Vec<Option<String>> = held.iter().map(|op| op_action(op)).collect();
     assert_eq!(
@@ -1198,7 +1195,7 @@ fn a_delete_purged_before_custody_is_held_from_the_tombstone() {
     ws.purge(&asset).expect("purges early");
     assert!(ws.asset(&asset).is_none(), "the asset left the library");
 
-    assert_eq!(hold_deletes(&mut ledger, &ws).expect("routes"), vec![asset]);
+    assert_eq!(hold_deletes(&mut ledger, &ws).held, vec![asset]);
     let held = &ledger.get(&asset).expect("held").held_deletes;
     let actions: Vec<Option<String>> = held.iter().map(|op| op_action(op)).collect();
     assert_eq!(
@@ -1215,7 +1212,7 @@ fn a_delete_purged_before_custody_is_held_from_the_tombstone() {
         );
     }
     assert!(
-        hold_deletes(&mut ledger, &ws).expect("routes").is_empty(),
+        hold_deletes(&mut ledger, &ws).held.is_empty(),
         "nothing already held is held twice"
     );
 }
@@ -1317,6 +1314,92 @@ async fn a_released_stretch_the_server_could_not_take_is_kept_for_the_next_run()
         send_deletes(&remote, &session, &mut ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "the server could not be reached");
     assert_eq!(views[0].outcome, "failed");
+}
+
+/// The file with a photo's sealed metadata.
+fn sealed_metadata_file(ws: &Workspace, asset: &Uuid) -> std::path::PathBuf {
+    let original = ws.original_path(asset).expect("an original");
+    original.with_file_name(format!("{}.metadata.bin", asset.simple()))
+}
+
+/// A released edit and delete are both kept when the edit's metadata does not read at that moment:
+/// the server never saw them. They are sent once the file reads again.
+#[tokio::test]
+async fn a_released_stretch_that_does_not_read_now_is_kept_and_sent_later() {
+    let scratch = Scratch::new();
+    let (mut ws, asset, _) = two_assets(&scratch);
+    let sealed = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
+    ws.set_caption(&asset, "an edit").expect("edits");
+    ws.soft_delete(&asset, 30).expect("deletes");
+    let pending = released(&ws, asset, sealed);
+    assert_eq!(pending.len(), 2, "the edit and the delete");
+    let chains =
+        remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 0, "2026-10-01T00:00:00Z")]);
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = sent.clone();
+    let origin = remote::tests::serve_mock(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (503, "application/problem+json", "{}".to_owned())
+    })
+    .await;
+    let (remote, session) = remote::tests::remote_at(&origin);
+    let blob = sealed_metadata_file(&ws, &asset);
+    let sound = fs::read(&blob).expect("reads");
+    fs::remove_file(&blob).expect("removes");
+
+    let (kept, views) =
+        send_deletes(&remote, &session, &mut ws, Ok(&chains), pending.clone()).await;
+    assert_eq!(kept, pending, "both are kept, in order");
+    let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
+    assert_eq!(outcomes, ["failed"]);
+    let tried = || sent.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(tried(), 0, "nothing is sent without its metadata");
+
+    fs::write(&blob, sound).expect("puts it back");
+    let (kept, _) = send_deletes(&remote, &session, &mut ws, Ok(&chains), pending.clone()).await;
+    assert_eq!(kept, pending, "the server has a fault");
+    assert!(tried() > 0, "the edit is sent now");
+}
+
+/// A photo with an edit and a delete whose metadata does not read holds up no other: it is named and
+/// not released, because what is not held would never be sent. Once the file reads it is as the
+/// others.
+#[test]
+fn a_delete_that_does_not_read_holds_up_no_other_and_is_not_released() {
+    let scratch = Scratch::new();
+    let (mut ws, unread, other) = two_assets(&scratch);
+    let mut entries = Vec::new();
+    for asset in [unread, other] {
+        let sealed = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
+        entries.push(sealed_delegation(asset, sealed));
+        ws.set_caption(&asset, "an edit").expect("edits");
+        ws.soft_delete(&asset, 30).expect("deletes");
+    }
+    let mut ledger = ledger_of(entries);
+    let blob = sealed_metadata_file(&ws, &unread);
+    let sound = fs::read(&blob).expect("reads");
+    fs::remove_file(&blob).expect("removes");
+
+    let routed = hold_deletes(&mut ledger, &ws);
+    assert_eq!(routed.held, [other]);
+    assert_eq!(routed.not_held.keys().collect::<Vec<_>>(), [&unread]);
+    assert!(ledger.get(&unread).expect("held").held_deletes.is_empty());
+    let asked = |not_held: &BTreeMap<Uuid, String>| -> BTreeSet<Uuid> {
+        let releases = releasable(&ledger, not_held);
+        releases.iter().map(|release| release.asset_id).collect()
+    };
+    assert_eq!(asked(&routed.not_held), [other].into());
+    let lines: BTreeSet<(Uuid, &str)> = waiting_deletes(&ledger, &routed.not_held)
+        .iter()
+        .map(|line| (line.asset_id, line.outcome))
+        .collect();
+    assert_eq!(lines, [(unread, "failed"), (other, "held")].into());
+
+    fs::write(&blob, sound).expect("puts it back");
+    let routed = hold_deletes(&mut ledger, &ws);
+    assert_eq!(routed.held, [unread]);
+    assert!(routed.not_held.is_empty());
+    assert_eq!(ledger.get(&unread).expect("held").held_deletes.len(), 2);
 }
 
 /// The epoch of a released delete and the restore that undid it closed before they were sent. They

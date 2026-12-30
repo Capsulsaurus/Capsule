@@ -1542,6 +1542,11 @@ fn a_streamed_file_that_fails_after_it_was_written_is_settled_by_the_next_open()
         "{report:?}"
     );
     allow_rows(&ws);
+    // It is held until then, so no copy of it is stored.
+    let again = TempDir::new().unwrap();
+    write_sources(again.path(), 1);
+    let report = stream(&mut ws, again.path());
+    assert_eq!(report.outcomes[0].state, StreamedState::Duplicate);
     drop(ws);
 
     let params = Argon2Params {
@@ -1551,7 +1556,9 @@ fn a_streamed_file_that_fails_after_it_was_written_is_settled_by_the_next_open()
     };
     let ws = Workspace::open(lib.path(), b"passphrase", params).unwrap();
     let records = ImportRecords::of(lib.path());
-    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    let mut runs = records.run_ids().unwrap();
+    runs.sort();
+    let run = records.run(runs[0]).unwrap();
     assert_eq!(run.files[0].outcome, RecordedOutcome::Imported);
     assert_eq!(ws.asset_ids(), [run.files[0].asset_id.unwrap()]);
 }

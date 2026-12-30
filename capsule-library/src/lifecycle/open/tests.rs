@@ -28,7 +28,7 @@ fn reopened_workspace_decrypts_an_asset_imported_before_close() {
         let album = ws.create_album("Trip").unwrap();
         let id = ws.import_asset(album, &img).unwrap();
         ws.tag_add(&id, "coast").unwrap();
-        (album, id, ws.asset(&id).unwrap().metadata_blob.clone())
+        (album, id, ws.sealed_metadata(&id).unwrap())
     };
     assert!(!blob_before.is_empty());
 
@@ -40,7 +40,8 @@ fn reopened_workspace_decrypts_an_asset_imported_before_close() {
     // ...and so is the asset, with the exact sealed blob bytes the manifest committed to.
     let restored = ws2.asset(&id).expect("asset restored from disk");
     assert_eq!(restored.album_id, album);
-    assert_eq!(restored.metadata_blob, blob_before);
+    let blob = ws2.sealed_metadata(&id).unwrap();
+    assert_eq!(blob, blob_before);
     assert_eq!(ws2.read_plaintext(&id).unwrap(), bytes);
     assert_eq!(restored.sidecar.tags_user.value().len(), 1);
 
@@ -52,9 +53,9 @@ fn reopened_workspace_decrypts_an_asset_imported_before_close() {
     // And the sealed metadata blob opens under the restored AMK's derived blob key.
     let head = &restored.chain.records().last().unwrap().manifest;
     let amk = Amk::from_bytes(ws2.album(&album).unwrap().amks[&head.core.amk_version.0]);
-    let nonce = blob_nonce(&restored.metadata_blob).unwrap();
+    let nonce = blob_nonce(&blob).unwrap();
     let blob_key = amk.derive_blob_key(&id, &nonce);
-    let plaintext = open_blob(&blob_key, &restored.metadata_blob).unwrap();
+    let plaintext = open_blob(&blob_key, &blob).unwrap();
     assert_eq!(
         plaintext,
         restored.sidecar.to_canonical_vec(),

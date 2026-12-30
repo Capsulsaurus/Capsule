@@ -63,3 +63,12 @@ pub(crate) fn peak_during<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let peak = PEAK.with(Cell::get);
     (out, usize::try_from(peak - base).unwrap_or(0))
 }
+
+/// Run `f` and return its result with the heap this thread holds more after it, in bytes. That of the
+/// result is counted.
+pub(crate) fn held_after<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let base = LIVE.with(Cell::get);
+    let out = f();
+    let held = LIVE.with(Cell::get) - base;
+    (out, usize::try_from(held).unwrap_or(0))
+}

@@ -1,14 +1,15 @@
 //! `capsule stack`: hiding, trashing and restoring photos with everything stacked with them.
 
-use capsule_library::lifecycle::{BulkVerb, LifecycleError};
+use capsule_library::lifecycle::{BulkVerb, LifecycleError, Workspace};
 use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::album::open;
 use crate::cli::{StackArgs, StackCommands};
-use crate::failure::usage;
-use crate::output::{Done, print_json};
+use crate::failure::{Failure, usage};
+use crate::left_behind::{self, LeftFile};
+use crate::output::{Report, finish};
 
 /// One photo that changed, or would.
 #[derive(Debug, Serialize)]
@@ -16,6 +17,21 @@ struct Change {
     asset_id: Uuid,
     stack_id: Option<Uuid>,
     named: bool,
+}
+
+/// What a run changed, or would.
+#[derive(Debug, Serialize)]
+struct Changed {
+    applied: bool,
+    assets: Vec<Change>,
+    /// The files that did not go to the trash, or come back, with their photo.
+    left_behind: Vec<LeftFile>,
+}
+
+impl Report for Changed {
+    fn shortfall(&self) -> Option<Failure> {
+        left_behind::sentence(&self.left_behind).map(Failure::partial)
+    }
 }
 
 /// Run a `capsule stack` command. The records it signs reach the server with the next `push`.
@@ -35,10 +51,33 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
         args,
     } = args;
     let mut ws = open(&args)?;
+    let changed = change(&mut ws, &asset, verb, dry_run, confirm_many)?;
+    finish(args.json, &changed, |changed| {
+        for change in &changed.assets {
+            println!("{}", change.asset_id);
+        }
+        let count = changed.assets.len();
+        if dry_run {
+            println!("{count} photos would be {done}.");
+        } else {
+            println!("{count} photos {done}.");
+        }
+        left_behind::show(&changed.left_behind);
+    })
+}
+
+/// Do `verb` on `named`, or with `dry_run` tell what it would change.
+fn change(
+    ws: &mut Workspace,
+    named: &[Uuid],
+    verb: BulkVerb,
+    dry_run: bool,
+    confirm_many: bool,
+) -> Result<Changed> {
     let changes = if dry_run {
-        ws.plan_bulk(&asset, verb)
+        ws.plan_bulk(named, verb)
     } else {
-        ws.apply_bulk(&asset, verb, confirm_many)
+        ws.apply_bulk(named, verb, confirm_many)
     }
     .map_err(|error| match error {
         LifecycleError::BulkOverCap { changes, cap } => usage(format!(
@@ -47,27 +86,25 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
         )),
         error => error.into(),
     })?;
-    if args.json {
-        let assets: Vec<Change> = changes
+    let mut left_behind = Vec::new();
+    if !dry_run && matches!(verb, BulkVerb::Trash(_) | BulkVerb::Restore) {
+        let mut photos: Vec<Uuid> = changes.iter().map(|change| change.asset_id).collect();
+        photos.extend(named);
+        left_behind = left_behind::of(ws, &photos);
+    }
+    Ok(Changed {
+        applied: !dry_run,
+        assets: changes
             .iter()
             .map(|change| Change {
                 asset_id: change.asset_id,
                 stack_id: change.stack_id,
                 named: change.named,
             })
-            .collect();
-        return print_json(&Done(
-            serde_json::json!({ "applied": !dry_run, "assets": assets }),
-        ));
-    }
-    for change in &changes {
-        println!("{}", change.asset_id);
-    }
-    let count = changes.len();
-    if dry_run {
-        println!("{count} photos would be {done}.");
-    } else {
-        println!("{count} photos {done}.");
-    }
-    Ok(())
+            .collect(),
+        left_behind,
+    })
 }
+
+#[cfg(test)]
+mod tests;

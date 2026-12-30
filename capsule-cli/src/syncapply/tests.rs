@@ -131,9 +131,10 @@ impl World {
             metadata = record.manifest.core.metadata_blob_hash.or(metadata);
         }
         let metadata = metadata.expect("a create binds metadata").to_hex();
-        self.server
-            .held
-            .insert(metadata.clone(), state.metadata_blob.clone());
+        self.server.held.insert(
+            metadata.clone(),
+            self.a.sealed_metadata(&asset).expect("its blob"),
+        );
         let head = state.chain.records().last().expect("a head");
         let deleted = head.manifest.core.action == Action::Delete;
         let manifest_cbor = to_canonical_vec(head).expect("encodes");

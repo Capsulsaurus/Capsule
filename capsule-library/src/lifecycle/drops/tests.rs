@@ -82,7 +82,10 @@ fn upload_link_seal_stage_and_adopt() {
     assert_eq!(adopted.record.prior_provenance_hash, None);
     let state = &ws.assets[&asset_id];
     assert_eq!(state.chain.records(), std::slice::from_ref(&adopted.record));
-    assert_eq!(state.metadata_blob, adopted.metadata_blob);
+    assert_eq!(
+        ws.sealed_metadata(&asset_id).unwrap(),
+        adopted.metadata_blob
+    );
     assert_eq!(
         state.ext, "bin",
         "the guest named no file, so the fallback applies"
@@ -193,7 +196,10 @@ fn an_adopted_drop_survives_reopen_and_takes_edits() {
         restored.chain.records(),
         std::slice::from_ref(&adopted.record)
     );
-    assert_eq!(restored.metadata_blob, adopted.metadata_blob);
+    assert_eq!(
+        ws2.sealed_metadata(&asset_id).unwrap(),
+        adopted.metadata_blob
+    );
     assert_eq!(
         restored.sidecar.original_filename.as_deref(),
         Some("Beach.JPG"),

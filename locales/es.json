@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "Con la fecha de su archivo, porque no indican cuándo se tomaron: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importados, pero la imagen no se puede leer: {count}",
     "origin": "machine",
@@ -3333,6 +3338,11 @@
     "message": "No se pudieron leer o importar: {count}",
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.import_time": {
+    "message": "Sin fecha, así que recibieron la hora de la importación: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
   },
   "app.import_folders.count.imported": {
     "message": "Importados: {count}",

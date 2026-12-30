@@ -656,10 +656,12 @@
     <string name="app_import_folders_check_running">正在检查文件…</string>
     <string name="app_import_folders_check_stale">检查后你更改了选择。请重新检查以查看将导入的内容。</string>
     <string name="app_import_folders_check_stop">停止检查</string>
+    <string name="app_import_folders_count_by_file">没有拍摄时间，使用文件日期：%s</string>
     <string name="app_import_folders_count_damaged">已导入，但无法读取图像：%s</string>
     <string name="app_import_folders_count_duplicates">资料库中已有或文件夹中重复：%s</string>
     <string name="app_import_folders_count_excluded">按你的要求排除：%s</string>
     <string name="app_import_folders_count_failed">无法读取或导入：%s</string>
+    <string name="app_import_folders_count_import_time">没有日期，已使用导入时间：%s</string>
     <string name="app_import_folders_count_imported">已导入：%s</string>
     <string name="app_import_folders_count_links">指向文件夹的链接（未跟随）：%s</string>
     <string name="app_import_folders_count_no_preview">Capsule 尚无法显示的格式：%s</string>

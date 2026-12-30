@@ -1869,7 +1869,128 @@ async fn a_delete_op_carries_the_signed_delete_record_and_its_projection() {
             .metadata_blob
             .into_option()
             .map(|blob| base64.decode(blob).expect("base64")),
-        core.metadata_blob_hash.map(|_| asset.metadata_blob.clone())
+        core.metadata_blob_hash
+            .map(|_| ws.sealed_metadata(&other).expect("its blob"))
+    );
+}
+
+/// An op whose metadata blob cannot be read as it was is not made: a server would refuse it for good
+/// without the blob. It is made once the file is back.
+#[tokio::test]
+async fn an_op_is_not_made_without_the_metadata_blob_its_record_binds() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    ws.tag_add(&other, "beach").expect("edits");
+    let op = head_op(&ws, &other);
+    let refused = |ws: &Workspace| {
+        let head = ws.asset(&other).expect("held").chain.records().last();
+        encode_op(ws, &other, head.expect("a head")).expect_err("no op without its blob")
+    };
+    let sound = ws.sealed_metadata(&other).expect("its blob");
+    let month = ws.original_path(&other).expect("a path");
+    let month = month.parent().expect("a folder");
+    let blob = month.join(format!("{}.metadata.bin", other.simple()));
+    std::fs::remove_file(&blob).expect("removes");
+
+    let refused = refused(&ws);
+    assert!(
+        matches!(refused, LifecycleError::MetadataChanged { asset_id, .. } if asset_id == other),
+        "{refused:?}"
+    );
+
+    std::fs::write(&blob, sound).expect("puts it back");
+    assert_eq!(head_op(&ws, &other), op);
+}
+
+/// A delete that the library refuses because the photo's sealed metadata does not read is not told as
+/// one that is never tried again.
+#[tokio::test]
+async fn a_delete_refused_for_a_file_that_does_not_read_may_be_tried_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    let original = ws.original_path(&other).expect("a path");
+    let blob = original.with_file_name(format!("{}.metadata.bin", other.simple()));
+    std::fs::remove_file(blob).expect("removes");
+    let request = request(TrashAction::Delete, other);
+    let now = "2026-10-01T00:00:00Z".parse().expect("a timestamp");
+    let refused = prepare_trash_op(&mut ws, &other, &request, None, now).expect_err("refused");
+    assert_eq!(refused.kind, "library");
+    assert!(!refused.permanent, "{refused:?}");
+}
+
+/// So is one that is refused because what an earlier write left cannot be settled yet.
+#[tokio::test]
+async fn a_delete_refused_for_an_unsettled_write_may_be_tried_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    let commits = _scratch.0.join("library/.library/commits");
+    std::fs::create_dir_all(&commits).expect("a folder");
+    std::fs::write(commits.join("left.cbor"), b"not read by this build").expect("a record");
+    let request = request(TrashAction::Delete, other);
+    let now = "2026-10-01T00:00:00Z".parse().expect("a timestamp");
+    let refused = prepare_trash_op(&mut ws, &other, &request, None, now).expect_err("refused");
+    assert!(refused.message.contains("commit record"), "{refused:?}");
+    assert!(!refused.permanent, "{refused:?}");
+}
+
+/// A file that does not go with its photo is named by `trash`, the run is partial, and the same command
+/// again takes it along once it can be written.
+#[test]
+fn a_trash_run_names_a_file_that_stays_and_takes_it_along_later() {
+    use crate::left_behind::tests::{held, status};
+
+    let mut held = held();
+    let ws = &mut held.ws;
+    let delete = request(TrashAction::Delete, held.photo);
+    let restore = request(TrashAction::TrashRestore, held.photo);
+    for (request, in_trash) in [(&delete, false), (&restore, true)] {
+        ws.hold_newer(vec![held.file]);
+        let left = trash_in_library(ws, request);
+        assert_eq!((left.local, left.failed), (1, 0));
+        assert_eq!(left.left_behind.len(), 1, "{:?}", request.action);
+        assert_eq!(left.left_behind[0].in_trash, in_trash);
+        assert_eq!(status(&left), 8);
+
+        ws.hold_newer(vec![]);
+        let records = chain_len(ws, &held.photo);
+        let again = trash_in_library(ws, request);
+        assert_eq!((again.local, again.left_behind.len()), (1, 0));
+        assert_eq!(status(&again), 0);
+        assert_eq!(ws.is_trashed(&held.file), !in_trash);
+        assert_eq!(
+            chain_len(ws, &held.photo),
+            records,
+            "the photo is not signed again"
+        );
+    }
+}
+
+/// Restoring a photo whose file was left in the trash brings the file. The photo itself was never in the
+/// trash where it is now, so it has no record to send, which is no failure.
+#[test]
+fn a_restore_that_only_brings_a_file_sends_nothing_of_the_photo() {
+    let (mut held, entry, _) = crate::left_behind::tests::moved_without_its_file();
+    let restore = request(TrashAction::TrashRestore, entry);
+    let now = jiff::Timestamp::UNIX_EPOCH;
+    let prepared = prepare_trash_op(&mut held.ws, &entry, &restore, None, now).expect("prepared");
+    assert!(prepared.is_level);
+    assert_eq!(held.ws.attached_files(&entry).len(), 1);
+    let refused = prepare_trash_op(&mut held.ws, &entry, &restore, None, now);
+    assert_eq!(
+        refused.expect_err("nothing to restore").kind,
+        "not_in_trash"
     );
 }
 
@@ -2005,12 +2126,7 @@ fn chain_len(ws: &Workspace, asset: &Uuid) -> usize {
 /// The op body for `asset`'s chain head, as a delivery sends it.
 fn head_op(ws: &Workspace, asset: &Uuid) -> Vec<u8> {
     let state = ws.asset(asset).expect("held");
-    encode_op(
-        asset,
-        Some(&state.metadata_blob),
-        state.chain.records().last().expect("a head"),
-    )
-    .expect("encodes")
+    encode_op(ws, asset, state.chain.records().last().expect("a head")).expect("encodes")
 }
 
 fn head_action(ws: &Workspace, asset: &Uuid) -> capsule_core::crypto::provenance::Action {

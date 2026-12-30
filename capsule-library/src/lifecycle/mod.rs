@@ -45,6 +45,7 @@ mod duplicates;
 mod enrollment;
 mod entries;
 mod groups;
+mod held_assets;
 mod import;
 mod info;
 mod integrity;
@@ -64,11 +65,14 @@ mod placement;
 mod places;
 mod provenance;
 mod rebase;
+mod record_copy;
+mod record_files;
 mod recovery_copy;
 mod relocate;
 mod reseal;
 mod root_escrow;
 mod rotation;
+mod sealed_metadata;
 mod search;
 mod seen_albums;
 mod sharing;
@@ -82,6 +86,7 @@ mod upload;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::BackupError;
@@ -115,7 +120,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::attachments::AttachedFile;
+pub use self::attachments::{AttachedFile, LeftBehind};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
 pub(crate) use self::derivatives::ahead;
@@ -130,6 +135,7 @@ pub use self::enrollment::{
     enrollment_safety_code,
 };
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
+use self::held_assets::HeldAssets;
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
     ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
@@ -143,18 +149,20 @@ pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::lost_records::{DerivativesToMake, LostRecords};
 pub use self::metadata::MAX_RATING;
-pub use self::open::HardwareDekBinding;
 pub(crate) use self::open::is_lost_original;
+pub use self::open::{HardwareDekBinding, OpenProgress};
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection,
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
     Uneditable, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
+use self::record_copy::RecordCopy;
 pub use self::relocate::StrandedOriginal;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
+pub use self::sealed_metadata::SealedMetadata;
 pub use self::search::{
     MatchClass, NameHit, Places, SearchHit, SearchResults, SearchScope, Suggestions,
 };
@@ -346,6 +354,21 @@ pub enum LifecycleError {
         asset_id: Uuid,
         /// The folders, for people.
         folders: String,
+    },
+    /// The file with an asset's sealed metadata is not what it was when the library was opened, or
+    /// cannot be read. What needs it was not done, and nothing was written.
+    #[error(
+        "the sealed metadata of photo {asset_id} cannot be used: {}: {why}. Nothing was changed. \
+         `capsule library check` looks at the files of the photo again",
+        .path.display()
+    )]
+    MetadataChanged {
+        /// The asset.
+        asset_id: Uuid,
+        /// The file.
+        path: PathBuf,
+        /// English detail.
+        why: String,
     },
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
@@ -662,13 +685,13 @@ pub struct AssetState {
     /// commits to via `metadata_blob_hash`. Because [`seal_metadata_blob`] draws a fresh nonce
     /// per call (folded into the blob key), the blob cannot be regenerated deterministically
     /// from the plaintext sidecar (unlike the asset ciphertext, which is re-derived from the
-    /// recorded `nonce_prefix`), so the bytes are retained to keep the content address stable
-    /// across export. Re-sealed on every
+    /// recorded `nonce_prefix`), so the bytes are kept in the asset's file, and read from there
+    /// where they are needed ([`Workspace::sealed_metadata`]). Re-sealed on every
     /// metadata-bearing write ([`Action::binds_metadata_blob`](capsule_core::crypto::provenance::Action::binds_metadata_blob)); untouched by `delete` /
     /// `trash-restore`, which mint no new blob.
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
-    pub metadata_blob: Vec<u8>,
+    pub metadata_blob: SealedMetadata,
     /// Placement within a multi-file stack (RAW+JPEG, Live Photo, …) when this asset was
     /// imported as a stack member; `None` for a standalone asset. Drives the queryable index
     /// row's `stack_id` / `is_stack_hidden` so a hidden secondary member stays out of the
@@ -893,7 +916,9 @@ pub struct Workspace {
     /// What this build could not use of an album's persisted authority and signing seeds, by
     /// album, kept so that the next write of the keystore carries it.
     refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
-    assets: HashMap<Uuid, AssetState>,
+    assets: HeldAssets,
+    /// The copy of the records in `media/` that the next open reads.
+    records: Mutex<RecordCopy>,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via
     /// [`create_album_group`](Self::create_album_group) / [`join_album_group`](Self::join_album_group);
@@ -970,6 +995,9 @@ pub struct Workspace {
     /// The last asset whose import failed once its signed files were on disk, so that the next open
     /// has it all the same.
     kept_though_failed: Option<Uuid>,
+    /// Whether the index lacks rows it refused or lost since the open
+    /// ([`settle_index`](Self::settle_index)).
+    rows_missing: AtomicBool,
     /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
     /// with the tiers the feed lists of each, where that is known.
     ///
@@ -1132,6 +1160,12 @@ impl Workspace {
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
         Record::Chain.path_in(&self.dir_of(asset), &asset.asset_id)
     }
+
+    /// The copy of the records, to say which of them were written or removed.
+    fn record_copy(&self) -> std::sync::MutexGuard<'_, RecordCopy> {
+        (self.records.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
         Record::Sidecar.path_in(&self.dir_of(asset), &asset.asset_id)
     }
@@ -1265,6 +1299,14 @@ impl Workspace {
         self.assets.get(asset_id).is_some_and(asset_is_deleted)
     }
 
+    /// How many assets were gone through one by one so far, for a test that something does not go
+    /// through the library again and again.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn asset_visits(&self) -> usize {
+        self.assets.visits()
+    }
+
     /// A managed asset's current state.
     pub fn asset(&self, asset_id: &Uuid) -> Option<&AssetState> {
         self.assets.get(asset_id)
@@ -1272,12 +1314,14 @@ impl Workspace {
 
     /// A second connection to the library's index, for work that reads it on another thread while
     /// this workspace is in use, such as planning an import. What this workspace commits later is
-    /// visible to it. Not for writes: only the workspace writes the index.
+    /// visible to it. Not for writes: only the workspace writes the index. Rows that the index
+    /// refused earlier are written first.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::Db`] when the index cannot be opened.
     pub fn index_reader(&self) -> Result<DatabaseDriver> {
+        self.settle_index();
         DatabaseDriver::open(&self.root.join("index/library.sqlite"))
             .map_err(|error| LifecycleError::Db(error.to_string()))
     }

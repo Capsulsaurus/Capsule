@@ -134,9 +134,9 @@ pub async fn post_lifecycle_head(
     server: &Server,
     asset_id: &Uuid,
 ) -> rest::types::OpResponse {
-    let asset = device
+    let sealed = device
         .workspace
-        .asset(asset_id)
+        .sealed_metadata(asset_id)
         .expect("the asset is in the library");
     let head_record = device.head_record(asset_id);
     let core = &head_record.manifest.core;
@@ -149,10 +149,7 @@ pub async fn post_lifecycle_head(
     let request = rest::types::OpRequest {
         manifest_envelope: wire_envelope(core, &core.ciphertext_hash.to_hex()),
         manifest_cbor: BASE64.encode(&manifest),
-        metadata_blob: absent_unless(
-            core.metadata_blob_hash
-                .map(|_| BASE64.encode(&asset.metadata_blob)),
-        ),
+        metadata_blob: absent_unless(core.metadata_blob_hash.map(|_| BASE64.encode(&sealed))),
     };
     let response = device
         .generated(server)

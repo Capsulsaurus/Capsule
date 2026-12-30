@@ -1270,6 +1270,35 @@ fn a_file_that_stayed_joins_its_group_later() {
     assert_eq!(shown(&ws), (1, vec![2]));
 }
 
+/// A second file that comes late is imported and shows, when the sealed metadata of the first, which
+/// has to be written to stack them, went missing under the open library. Nothing is written in its
+/// place, and the first shows too.
+#[test]
+fn a_late_file_shows_when_the_first_cannot_be_written() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    let first = ws.asset_ids()[0];
+    let original = ws.original_path(&first).unwrap();
+    let blob = original.with_file_name(format!("{}.metadata.bin", first.simple()));
+    let sound = fs::read(&blob).unwrap();
+    fs::remove_file(&blob).unwrap();
+
+    fs::write(fixture.source().join("pair.arw"), b"the raw").unwrap();
+    let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert!(!blob.exists(), "nothing is written in its place");
+    let first = ws.asset(&first).unwrap();
+    assert_eq!(first.chain.records().len(), 1, "the refused record is gone");
+    assert_eq!(shown(&ws).0, 2, "neither is hidden");
+
+    fs::write(&blob, sound).unwrap();
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert_eq!(ws.check(true).findings, []);
+    assert_eq!(shown(&ws).0, 2);
+}
+
 #[test]
 fn a_read_only_file_goes_and_one_in_a_read_only_folder_stays() {
     let fixture = Fixture::with(&[

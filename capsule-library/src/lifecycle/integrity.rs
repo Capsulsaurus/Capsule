@@ -32,6 +32,7 @@ use super::newer::newer_files;
 use super::open::{read_chain, signed_original_extension};
 use super::original_names::OriginalNames;
 use super::placement::{is_month_folder, month_folder_of};
+use super::record_files::Records;
 use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::media_name::{MediaName, Record, asset_named, classify_path, original_name};
@@ -939,7 +940,7 @@ impl Workspace {
         write_durable(&finding.path, &sidecar.to_canonical_vec())
             .map_err(|e| io("write", &finding.path, &e))?;
         let names = OriginalNames::default();
-        let asset = self.restore_one_asset(&chain_path, id, &names)?;
+        let asset = self.restore_one_asset(dir, id, &Records::read(dir, &id), &names)?;
         self.index_asset_row(&asset)?;
         self.hold_restored(asset, dir, &names);
         self.settle_apart(&[id], &names);

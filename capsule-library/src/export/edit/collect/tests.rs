@@ -429,6 +429,79 @@ fn what_was_deleted_for_good_does_not_come_back() {
     assert_eq!(desk.ws.asset_ids(), assets);
 }
 
+/// Its files are in the library although the index refused its row, so the next collect in the same
+/// session finishes it and stores nothing twice.
+#[test]
+fn a_collected_file_whose_row_was_refused_is_not_stored_twice() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    for is_mended in [true, false] {
+        let mut desk = Desk::new();
+        let photo = desk.import(&[("a.png", &picture("1")), ("a.png.dop", b"one")])[0];
+        desk.send(&[photo]);
+        desk.put("a.png", &picture("changed"));
+        desk.put("a_1.png", &picture("edited"));
+        desk.put("a_2.png", &picture("edited"));
+        desk.put("a.png.dop", b"two");
+        let before = desk.ws.asset_ids().len();
+        refuse_rows(&desk.ws);
+        let report = desk.collect();
+        assert!(!report.is_complete(), "{report:#?}");
+        let held = desk.ws.asset_ids();
+        assert_eq!(held.len(), before + 3, "{report:#?}");
+
+        if is_mended {
+            allow_rows(&desk.ws);
+        }
+        let report = desk.collect();
+        assert!(report.collected.is_empty(), "{report:#?}");
+        assert_eq!(desk.ws.asset_ids(), held, "mended: {is_mended}");
+        if !is_mended {
+            allow_rows(&desk.ws);
+            desk.collect();
+        }
+        desk.is_settled();
+        assert_eq!(desk.ws.asset_ids(), held, "mended: {is_mended}");
+        assert_eq!(desk.ws.db().asset_ids().unwrap().len(), held.len());
+        let stack = desk.stack(&photo).expect("a stack").0;
+        let members = held
+            .iter()
+            .filter(|id| desk.stack(id).is_some_and(|of| of.0 == stack));
+        assert_eq!(
+            members.count(),
+            3,
+            "the photo, what it came back as and the result"
+        );
+    }
+}
+
+/// Two photos of two albums came back with the same bytes, and the index has a row for neither.
+#[test]
+fn what_two_albums_got_without_a_row_is_stored_twice_in_neither() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    let mut desk = Desk::new();
+    let one = desk.import(&[("a.png", &picture("1"))])[0];
+    let moved = desk.import(&[("b.png", &picture("2"))])[0];
+    let album = desk.ws.create_album("Trip").unwrap();
+    let other = desk.ws.move_to_album(&moved, album).unwrap().asset_id;
+    let before = desk.ws.asset_ids().len();
+    desk.send(&[one, other]);
+    desk.put("a_1.png", &picture("edited"));
+    desk.put("b_1.png", &picture("edited"));
+    refuse_rows(&desk.ws);
+    let report = desk.collect();
+    let held = desk.ws.asset_ids();
+    assert_eq!(held.len(), before + 2, "{report:#?}");
+    desk.collect();
+    assert_eq!(desk.ws.asset_ids(), held, "the index still refuses them");
+    allow_rows(&desk.ws);
+    desk.collect();
+    desk.is_settled();
+    assert_eq!(desk.ws.asset_ids(), held);
+    assert_eq!(desk.ws.db().asset_ids().unwrap().len(), held.len());
+}
+
 #[test]
 fn a_result_of_a_pair_that_is_not_in_this_library_has_no_photo_here() {
     let mut desk = Desk::new();
