@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
+use capsule_core::import::group::stands_at;
 use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::SourceTimes;
@@ -1075,6 +1076,7 @@ fn execute_candidate(
 
     // The sidecars come after the photos of their candidate, whose assets they are attached to.
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        let role = role_in_stack(stack.is_some(), *role, &imported);
         match held.find(workspace, copies, decision, path) {
             Held::Library => {
                 held.attach(workspace, candidate, path);
@@ -1092,8 +1094,7 @@ fn execute_candidate(
             Held::No => {}
         }
         let photo = held.photo_of(workspace, candidate, path);
-        let is_primary = *role == MemberRole::Primary || seq == 0;
-        let membership = stack_membership(stack, *role, is_primary, seq);
+        let membership = stack_membership(stack, role, seq);
         let other = path != candidate.primary_path();
         let enrichment = member_enrichment(copies, path, primary.as_ref().filter(|_| other));
         // Its reading is announced before it begins, under the id the asset gets.
@@ -1190,8 +1191,8 @@ fn execute_candidate(
                 }
                 copies.imported(decision, path, receipt.asset_id);
                 held.imported(path, receipt.asset_id);
-                if *role != MemberRole::Sidecar {
-                    imported.push((receipt.asset_id.to_string(), *role));
+                if role != MemberRole::Sidecar {
+                    imported.push((receipt.asset_id.to_string(), role));
                 }
                 outcomes.push((
                     path.clone(),
@@ -1667,17 +1668,21 @@ fn join_in_album(
 
     let joins = existing.first().copied();
     let stack_id = joins.unwrap_or_else(Uuid::now_v7);
-    let standing: Vec<StackMembership> = match joins {
+    let standing: Vec<(Uuid, StackMembership)> = match joins {
         Some(stack) => workspace
             .asset_ids()
-            .iter()
+            .into_iter()
             .filter(|id| !workspace.is_trashed(id))
-            .filter_map(|id| membership_of(workspace, id))
-            .filter(|m| m.stack_id == stack)
+            .filter_map(|id| Some((id, membership_of(workspace, &id)?)))
+            .filter(|(_, m)| m.stack_id == stack)
             .collect(),
         None => Vec::new(),
     };
-    let has_primary = standing.iter().any(|m| m.role == StackRole::Primary);
+    let primaries: Vec<Uuid> = standing
+        .iter()
+        .filter(|(_, m)| m.role == StackRole::Primary)
+        .map(|(id, _)| *id)
+        .collect();
     let next_index = match joins {
         Some(stack) => next_member_index(workspace, stack)?,
         None => 0,
@@ -1690,24 +1695,36 @@ fn join_in_album(
     // The representative first: the declared primary, else a held member.
     writes.sort_by_key(|(_, role)| *role != MemberRole::Primary);
 
+    // One import of them all would have let the declared primary stand for the stack.
+    let takes_over = writes
+        .first()
+        .filter(|(_, role)| *role == MemberRole::Primary && !primaries.is_empty())
+        .filter(|_| standing.iter().all(|(_, m)| m.stack_type == stack_type))
+        .is_some_and(|(id, _)| {
+            primaries.iter().all(|before| {
+                let beside = members.iter().any(|(member, _)| member == before);
+                beside || (stack_type == StackType::RawJpeg && comes_before(workspace, id, before))
+            })
+        });
+
     let mut joined = Vec::new();
     for (offset, (id, role)) in writes.iter().enumerate() {
-        let is_primary = offset == 0 && !has_primary;
-        let membership = stack_membership(
-            Some((stack_id, stack_type)),
-            if is_primary {
-                MemberRole::Primary
-            } else if *role == MemberRole::Primary {
-                MemberRole::Alternate
-            } else {
-                *role
-            },
-            is_primary,
-            next_index + offset,
-        );
+        let role = if offset == 0 && (primaries.is_empty() || takes_over) {
+            MemberRole::Primary
+        } else if *role == MemberRole::Primary {
+            MemberRole::Alternate
+        } else {
+            *role
+        };
+        let membership = stack_membership(Some((stack_id, stack_type)), role, next_index + offset);
         let written = reach(Step::Join)
             .map_err(|error| LifecycleError::Io(error.to_string()))
-            .and_then(|()| workspace.set_stack_membership(id, membership));
+            .and_then(|()| match membership {
+                Some(membership) if offset == 0 && takes_over => {
+                    workspace.stand_for_stack(id, membership, &primaries)
+                }
+                membership => workspace.set_stack_membership(id, membership),
+            });
         if let Err(e) = written {
             tracing::warn!(
                 asset_id = %id,
@@ -1728,13 +1745,20 @@ fn join_in_album(
             held.not_joined.extend(apart);
             break;
         }
-        joined.push((id.to_string(), *role));
+        joined.push((id.to_string(), role));
     }
     if joined.is_empty() {
         return Ok(());
     }
     if joins.is_some() {
-        persist_members(workspace, &stack_id.to_string(), next_index, &joined)?;
+        let primary = joined.first().filter(|_| takes_over).map(|(id, _)| &**id);
+        persist_members(
+            workspace,
+            &stack_id.to_string(),
+            next_index,
+            &joined,
+            primary,
+        )?;
     } else {
         persist_stack(workspace, candidate, &stack_id.to_string(), &joined)?;
     }
@@ -1742,9 +1766,22 @@ fn join_in_album(
         stack_id = %stack_id,
         joined = joined.len(),
         existing = joins.is_some(),
+        takes_over,
         "import: new files stacked with the members the library already held"
     );
     Ok(())
+}
+
+/// Whether the photo `id` stands for a RAW rather than the photo `other` does, by their names.
+fn comes_before(workspace: &Workspace, id: &Uuid, other: &Uuid) -> bool {
+    let name = |id: &Uuid| {
+        let asset = workspace.asset(id)?;
+        Some(PathBuf::from(asset.sidecar.original_filename.as_ref()?))
+    };
+    let (Some(name), Some(other)) = (name(id), name(other)) else {
+        return false;
+    };
+    stands_at(&name) < stands_at(&other)
 }
 
 /// The first index no member of `stack` has, those in the trash included: a trashed member keeps
@@ -1807,17 +1844,21 @@ pub(crate) fn persist_stack(
     Ok(())
 }
 
-/// Add the index rows of `members` to a stack that is already indexed, numbered from `first`.
+/// Add the index rows of `members` to a stack that is already indexed, numbered from `first`, and let
+/// `primary` stand for it if one of them does.
 fn persist_members(
     workspace: &Workspace,
     stack_id: &str,
     first: usize,
     members: &[(String, MemberRole)],
+    primary: Option<&str>,
 ) -> Result<(), ExecError> {
     let now = now_secs();
-    workspace
-        .db()
-        .with_transaction(|| insert_members(workspace, stack_id, first, members, now))?;
+    let db = workspace.db();
+    db.with_transaction(|| {
+        insert_members(workspace, stack_id, first, members, now)?;
+        primary.map_or(Ok(()), |id| db.update_stack_primary(stack_id, id))
+    })?;
     Ok(())
 }
 
@@ -1867,16 +1908,27 @@ fn import_error_outcome(root: &Path, e: &LifecycleError) -> ImportOutcome {
     }
 }
 
+/// What the next file of a candidate is in its stack, after the members `imported`. The first that is
+/// imported stands for the stack, and no other: a member behind a file that could not be imported
+/// would be shown nowhere.
+pub(crate) fn role_in_stack(
+    is_stacked: bool,
+    declared: MemberRole,
+    imported: &[(String, MemberRole)],
+) -> MemberRole {
+    match declared {
+        MemberRole::Sidecar => MemberRole::Sidecar,
+        _ if is_stacked && imported.is_empty() => MemberRole::Primary,
+        MemberRole::Primary if is_stacked => MemberRole::Alternate,
+        role => role,
+    }
+}
+
 /// The signed [`StackMembership`] one member of a multi-file candidate carries, or
-/// `None` for a standalone candidate.
-///
-/// `is_primary` is the executor's own rule (the declared primary, or the first member when none
-/// is declared), and it is what the index projection reads as "not stack-hidden" — so it wins
-/// over the declared [`MemberRole`], which is why the role mapping is applied only to the rest.
+/// `None` for a standalone candidate. The index shows the member whose role is primary.
 pub(crate) fn stack_membership(
     stack: Option<(Uuid, StackType)>,
     role: MemberRole,
-    is_primary: bool,
     seq: usize,
 ) -> Option<StackMembership> {
     // A sidecar is attached to its photo, and is in no stack.
@@ -1884,11 +1936,7 @@ pub(crate) fn stack_membership(
     Some(StackMembership {
         stack_id,
         stack_type,
-        role: if is_primary {
-            StackRole::Primary
-        } else {
-            stack_role(role)
-        },
+        role: stack_role(role),
         member_index: Some(seq as u32),
         unknown: Default::default(),
     })

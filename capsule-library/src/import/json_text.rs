@@ -2,6 +2,8 @@
 
 use std::io::{self, Read};
 
+use serde::de::{DeserializeOwned, Error as _};
+
 /// `bytes` as UTF-8 without a byte order mark. UTF-16 is known by its mark, or by the zero byte beside
 /// the first sign, which is one of ASCII in every JSON text.
 pub(crate) fn as_utf8(bytes: Vec<u8>) -> Vec<u8> {
@@ -17,6 +19,27 @@ pub(crate) fn as_utf8(bytes: Vec<u8>) -> Vec<u8> {
     let units = pairs.iter().map(|pair| units(*pair));
     let signs = char::decode_utf16(units).map(|sign| sign.unwrap_or(char::REPLACEMENT_CHARACTER));
     signs.collect::<String>().into_bytes()
+}
+
+/// Whether the text that starts with `bytes`, in any writing, is something else than a JSON object. One with
+/// no sign yet can still become one.
+pub(crate) fn is_no_object(bytes: &[u8]) -> bool {
+    let is_sign = |byte: &&u8| {
+        !matches!(byte, 0 | 0xEF | 0xBB | 0xBF | 0xFE | 0xFF) && !byte.is_ascii_whitespace()
+    };
+    bytes
+        .iter()
+        .find(is_sign)
+        .is_some_and(|first| *first != b'{')
+}
+
+/// The JSON object in `bytes`. By itself serde fills a struct from an array too, by the order of its
+/// fields, and so takes the files of other programs for ours: `exiftool -j` writes an array of one.
+pub(crate) fn from_object<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
+    if is_no_object(bytes) {
+        return Err(serde_json::Error::custom("it is JSON, but no object"));
+    }
+    serde_json::from_slice(bytes)
 }
 
 /// Whether the JSON text from `reader` has the key `key`, which is ASCII, at any depth. It is read as a

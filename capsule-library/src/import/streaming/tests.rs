@@ -1508,7 +1508,7 @@ fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
 }
 
 /// Import `src` in the streaming window, with everything it uploads held by the server.
-fn stream(ws: &mut Workspace, src: &Path) -> StreamingReport {
+pub(crate) fn stream(ws: &mut Workspace, src: &Path) -> StreamingReport {
     let config = ImportConfig::default();
     let scanned = scan(&[src.to_path_buf()]).unwrap();
     let plan = plan(&scanned, ws.db(), &config).unwrap();
@@ -1648,4 +1648,12 @@ fn a_streamed_late_file_that_cannot_be_joined_is_named_and_joined_by_the_next_im
         .into_iter()
         .filter(|id| ws.photo_of(id).is_some());
     assert_eq!(attached.count(), 1);
+}
+
+/// The window lets the same file stand for a stack as the bulk executor does.
+#[test]
+fn a_streamed_jpeg_stands_for_a_heic_and_a_raw_in_every_order_of_runs() {
+    crate::import::executor::tests::assert_the_jpeg_stands(|ws, src| {
+        stream(ws, src);
+    });
 }

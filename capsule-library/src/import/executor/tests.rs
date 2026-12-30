@@ -2924,3 +2924,170 @@ fn a_half_that_was_taken_out_is_not_stacked_with_the_one_that_was_missed() {
     assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
     assert!(!is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
 }
+
+/// The names of the photos that the library shows. Each stack has one member that stands for it, and
+/// the registers and the index agree on which.
+pub(crate) fn shown_names(ws: &Workspace) -> Vec<String> {
+    shown_by(ws.db(), &registers(ws))
+}
+
+/// Each asset with its name and its place in a stack.
+type Registers = Vec<(Uuid, String, Option<(Uuid, StackRole)>)>;
+
+fn registers(ws: &Workspace) -> Registers {
+    let of = |id: Uuid| {
+        let sidecar = &ws.asset(&id).unwrap().sidecar;
+        let stack = sidecar.stack_membership.get().and_then(Option::as_ref);
+        let name = sidecar.original_filename.clone().unwrap();
+        (id, name, stack.map(|stack| (stack.stack_id, stack.role)))
+    };
+    ws.asset_ids().into_iter().map(of).collect()
+}
+
+fn shown_by(db: &crate::db::DatabaseDriver, registers: &Registers) -> Vec<String> {
+    let mut stacks = std::collections::BTreeMap::<Uuid, Vec<(String, StackRole)>>::new();
+    for (id, _, stack) in registers {
+        if let Some((stack, role)) = stack {
+            let members = stacks.entry(*stack).or_default();
+            members.push((id.to_string(), *role));
+        }
+    }
+    for (stack, members) in stacks {
+        let rows = db.list_stack_members(&stack.to_string()).unwrap();
+        assert_eq!(rows.len(), members.len());
+        let rows = rows.into_iter().filter(|row| row.member_role == "primary");
+        let indexed: Vec<String> = rows.map(|row| row.asset_id).collect();
+        let signed = members.into_iter();
+        let signed = signed.filter(|(_, role)| *role == StackRole::Primary);
+        let signed: Vec<String> = signed.map(|(id, _)| id).collect();
+        assert_eq!(signed.len(), 1, "one member stands for a stack");
+        assert_eq!(signed, indexed);
+    }
+    let timeline = db.query_timeline(0, 100).unwrap();
+    let name = |id: &str| {
+        let mut of = registers.iter().filter(|(of, ..)| of.to_string() == id);
+        of.next().unwrap().1.clone()
+    };
+    let mut names: Vec<String> = timeline.iter().map(|row| name(&row.uuid)).collect();
+    names.sort();
+    names
+}
+
+/// [`shown_names`], which an index that is made again from the files shows too.
+pub(crate) fn shown_for_good(ws: Workspace) -> Vec<String> {
+    let (names, registers) = (shown_names(&ws), registers(&ws));
+    let root = ws.root().to_owned();
+    drop(ws);
+    fs::remove_file(root.join("index/library.sqlite")).unwrap();
+    let library = crate::library::open_library(&root).unwrap();
+    crate::library::rebuild_index(&library).unwrap();
+    assert_eq!(shown_by(&library.db, &registers), names, "a rebuilt index");
+    names
+}
+
+/// A HEIC, a RAW and a JPEG of one name, by the run that finds each, with a video of the name and
+/// edits of two of them.
+pub(crate) const TRIPLES: [[&[&str]; 3]; 10] = [
+    [&["heic", "arw", "jpg"], &[], &[]],
+    [&["heic", "arw"], &["jpg"], &[]],
+    [&["heic", "jpg"], &["arw"], &[]],
+    [&["arw", "jpg"], &["heic"], &[]],
+    [&["heic"], &["arw", "jpg"], &[]],
+    [&["arw"], &["heic", "jpg"], &[]],
+    [&["jpg"], &["heic", "arw"], &[]],
+    [&["heic"], &["arw"], &["jpg"]],
+    [&["arw"], &["heic"], &["jpg"]],
+    [&["jpg"], &["arw"], &["heic"]],
+];
+
+/// Import the files of each of [`TRIPLES`] by `import`, and see that the JPEG stands for them.
+pub(crate) fn assert_the_jpeg_stands(import: impl Fn(&mut Workspace, &Path)) {
+    for runs in TRIPLES {
+        let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = signed_workspace(lib_dir.path());
+        write_files(src.path(), &[("a.mov", b"a video"), ("a.jpg.dop", b"edit")]);
+        for run in runs.iter().filter(|run| !run.is_empty()) {
+            for ext in *run {
+                write_files(src.path(), &[(&format!("a.{ext}"), ext.as_bytes())]);
+                if *ext == "arw" {
+                    write_files(src.path(), &[("a.xmp", b"<x/>")]);
+                }
+            }
+            import(&mut ws, src.path());
+        }
+        assert_eq!(ws.asset_ids().len(), 6, "{runs:?}");
+        assert_eq!(shown_for_good(ws), ["a.jpg", "a.mov"], "{runs:?}");
+    }
+}
+
+/// Three files of one photograph are shown once, by the JPEG, whichever run finds each of them.
+#[test]
+fn the_jpeg_stands_for_a_heic_and_a_raw_in_every_order_of_runs() {
+    assert_the_jpeg_stands(|ws, src| {
+        import_all(ws, src);
+        for id in ws.asset_ids() {
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+    });
+}
+
+/// The JPEG of another folder takes the place of a HEIC that is not beside it, and a HEIC takes the
+/// place of no JPEG.
+#[test]
+fn a_file_of_another_folder_stands_by_the_same_rule() {
+    for (first, second) in [("heic", "jpg"), ("jpg", "heic")] {
+        let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = signed_workspace(lib_dir.path());
+        for (folder, ext) in [("x", first), ("y", second)] {
+            write_files(
+                src.path(),
+                &[
+                    (&format!("{folder}/a.arw"), b"raw"),
+                    (&format!("{folder}/a.{ext}"), ext.as_bytes()),
+                ],
+            );
+            import_all(&mut ws, &src.path().join(folder));
+        }
+        assert_eq!(ws.asset_ids().len(), 3);
+        assert_eq!(shown_names(&ws), ["a.jpg"], "{first}, then {second}");
+    }
+}
+
+/// The still of a Live Photo stays the one that is shown.
+#[test]
+fn a_jpeg_does_not_take_the_place_of_a_live_photo() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let id = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    let (still, clip) = (iphone_heic(id), iphone_mov(id));
+    write_files(src.path(), &[("x/a.heic", &still), ("x/a.mov", &clip)]);
+    import_all(&mut ws, &src.path().join("x"));
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+    let pair = [
+        ("y/a.heic", &*still),
+        ("y/a.arw", b"raw"),
+        ("y/a.jpg", b"j"),
+    ];
+    write_files(src.path(), &pair);
+    import_all(&mut ws, &src.path().join("y"));
+    assert_eq!(ws.asset_ids().len(), 4);
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+}
+
+/// The first member that is imported stands for its stack, so none is hidden behind a file that
+/// could not be imported.
+#[test]
+fn the_first_imported_member_stands_for_the_stack() {
+    let one = [("id".to_owned(), MemberRole::Primary)];
+    for (is_stacked, declared, imported, role) in [
+        (true, MemberRole::Primary, &[][..], MemberRole::Primary),
+        (true, MemberRole::Raw, &[], MemberRole::Primary),
+        (true, MemberRole::Primary, &one, MemberRole::Alternate),
+        (true, MemberRole::Raw, &one, MemberRole::Raw),
+        (true, MemberRole::Sidecar, &[], MemberRole::Sidecar),
+        (false, MemberRole::Raw, &[], MemberRole::Raw),
+        (false, MemberRole::Primary, &one, MemberRole::Primary),
+    ] {
+        assert_eq!(role_in_stack(is_stacked, declared, imported), role);
+    }
+}

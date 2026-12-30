@@ -628,6 +628,8 @@ where
     let mut held = HeldAssets::new(decision);
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        let role =
+            crate::import::executor::role_in_stack(stack.is_some(), *role, &imported_members);
         match held.find(workspace, copies, decision, path) {
             Held::Library => {
                 held.attach(workspace, candidate, path);
@@ -645,8 +647,7 @@ where
             Held::No => {}
         }
         let photo = held.photo_of(workspace, candidate, path);
-        let is_primary = *role == MemberRole::Primary || seq == 0;
-        let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
+        let membership = crate::import::executor::stack_membership(stack, role, seq);
 
         // 1. Import onto the signed path with deferred release, carrying whatever the source
         //    adapter folded for this member. Resolved through the *same* helper the
@@ -761,8 +762,8 @@ where
         });
         copies.imported(decision, path, imported.asset_id);
         held.imported(path, imported.asset_id);
-        if *role != MemberRole::Sidecar {
-            imported_members.push((imported.asset_id.to_string(), *role));
+        if role != MemberRole::Sidecar {
+            imported_members.push((imported.asset_id.to_string(), role));
         }
 
         // Before the release, which can delete a source that is moved.

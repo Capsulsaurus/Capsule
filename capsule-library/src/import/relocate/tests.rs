@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use capsule_core::crypto::hash::hash_bytes;
@@ -19,13 +21,15 @@ use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
 use super::*;
+use crate::import::executor::tests::{shown_for_good, shown_names};
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
 use crate::import::staging::{StagedSource, Staging};
 use crate::import::steady::faults::{self, Op};
+use crate::import::streaming::tests::stream;
 use crate::import::{
-    ApartGroup, CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome,
-    RunState, execute, plan, scan_paths,
+    ApartGroup, CancellationToken, ImportConfig, ImportRecords, ImportStage, NotEnoughSpace,
+    RecordedOutcome, RunState, StageEvent, StageObserver, execute, plan, scan_paths,
 };
 use crate::library::space::room;
 use crate::lifecycle::derivative_fixtures::jpeg;
@@ -499,6 +503,16 @@ fn a_child_that_is_killed_at_a_step() {
             cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
         }
         "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
+        "copy" | "stream" => {
+            let mut ws = reopen(dir);
+            ws.observe_import(Some(Arc::new(KillAfter(AtomicUsize::new(step)))));
+            if phase == "copy" {
+                import(&mut ws, source, ImportMode::Copy).unwrap();
+            } else {
+                stream(&mut ws, source);
+            }
+            Vec::new()
+        }
         other => panic!("{other}"),
     };
     let reached = if rename == "without" {
@@ -507,6 +521,24 @@ fn a_child_that_is_killed_at_a_step() {
         run()
     };
     println!("REACHED {}", reached.len());
+}
+
+/// Kills the process with `SIGKILL` once this many files are in the library.
+struct KillAfter(AtomicUsize);
+
+impl StageObserver for KillAfter {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn stage(&self, event: StageEvent) {
+        if event.stage == ImportStage::Done && self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            println!("CUT-AT {:?}", event.stage);
+            let own = std::process::id().to_string();
+            let _ = Command::new("kill").args(["-KILL", &own]).status();
+            unreachable!("the process was killed");
+        }
+    }
 }
 
 /// Run `phase` in a process that kills itself with `SIGKILL` at its step number `step`. Returns the
@@ -553,7 +585,6 @@ fn was_killed(status: ExitStatus) -> bool {
 /// Run `each` with every number from 0 on several threads, until one returns `false`. Returns how
 /// many returned `true`.
 fn for_every_step(each: impl Fn(usize) -> bool + Sync) -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let (next, end) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
     std::thread::scope(|scope| {
         for _ in 0..8 {
@@ -661,6 +692,103 @@ fn a_pair_is_joined_after_two_kills_in_a_row() {
         });
         assert!(steps > 12, "only {steps} steps");
         assert!(joins.into_inner() > 0, "killed before the stack is written");
+    }
+}
+
+/// A HEIC, a RAW and a JPEG of one photograph.
+fn triple() -> Vec<(&'static str, Vec<u8>)> {
+    ["a.heic", "a.arw", "a.jpg"]
+        .map(|name| (name, name.as_bytes().to_vec()))
+        .to_vec()
+}
+
+/// Three files of one photograph are one stack that the JPEG stands for, after a kill at any step of
+/// the import that relocates them, and after a second one at any step of the next.
+#[test]
+fn a_photograph_in_three_files_is_shown_by_its_jpeg_after_kills() {
+    let files = triple();
+    let expected = uncut(&files, ImportMode::Relocate);
+    assert_eq!(expected.1, (1, vec![3]));
+    let cut_once = |step| {
+        let fixture = Fixture::with(&files);
+        drop(library(&fixture.library()));
+        let at = killed(&fixture, step, "import", "with");
+        (fixture, at)
+    };
+    let goes_on = |fixture: &Fixture, when: &str| {
+        assert_goes_on(fixture, &files, &expected, when);
+        let shown = shown_for_good(reopen(&fixture.library()));
+        assert_eq!(shown, ["a.jpg"], "{when}");
+    };
+    // The first step at which one of the files is in the library, and the first with two.
+    let firsts = std::sync::Mutex::new(BTreeMap::<usize, usize>::new());
+    let steps = for_every_step(|step| {
+        let (fixture, Some(at)) = cut_once(step) else {
+            return false;
+        };
+        let held = reopen(&fixture.library()).asset_ids().len();
+        let mut firsts = firsts.lock().unwrap();
+        let first = firsts.entry(held).or_insert(step);
+        *first = step.min(*first);
+        drop(firsts);
+        goes_on(&fixture, &format!("killed at step {step}, {at}"));
+        true
+    });
+    assert!(steps > 36, "only {steps} steps");
+
+    let firsts = firsts.into_inner().unwrap();
+    for held in [1, 2] {
+        let first = firsts[&held];
+        let steps = for_every_step(|step| {
+            let (fixture, _) = cut_once(first);
+            let Some(at) = killed(&fixture, step, "import", "with") else {
+                return false;
+            };
+            let when = format!("killed with {held} of them, then at step {step}, {at}");
+            goes_on(&fixture, &when);
+            true
+        });
+        assert!(steps > 12, "only {steps} steps with {held} held");
+    }
+}
+
+/// The same for an import that copies and for one through the streaming window, killed once some of the
+/// files are in the library. The JPEG may also come only after the kill.
+#[test]
+fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
+    for phase in ["copy", "stream"] {
+        for (at_first, held) in [(3, 1), (3, 2), (2, 1)] {
+            let when = format!("{phase}, {held} of {at_first} held");
+            let files = triple();
+            let fixture = Fixture::with(&files[..at_first]);
+            drop(library(&fixture.library()));
+            let at = killed(&fixture, held, phase, "with");
+            assert_eq!(at.as_deref(), Some("Done"), "{when}");
+            for (name, bytes) in &files[at_first..] {
+                fixture.write(name, bytes, 3);
+            }
+
+            let mut ws = reopen(&fixture.library());
+            assert_eq!(ws.asset_ids().len(), held, "{when}");
+            if phase == "copy" {
+                let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+                assert_eq!(summary.not_joined, [], "{when}");
+            } else {
+                assert_eq!(stream(&mut ws, &fixture.source()).not_joined, [], "{when}");
+            }
+            assert_eq!(shown(&ws).0, 1, "{when}");
+            if phase == "stream" {
+                // The index lacks members of the stack until it is rebuilt (#2098).
+                drop(ws);
+                fs::remove_file(fixture.library().join("index/library.sqlite")).unwrap();
+                let library = crate::library::open_library(&fixture.library()).unwrap();
+                crate::library::rebuild_index(&library).unwrap();
+                library.close().unwrap();
+                ws = reopen(&fixture.library());
+            }
+            assert_eq!(shown(&ws), (1, vec![3]), "{when}");
+            assert_eq!(shown_for_good(ws), ["a.jpg"], "{when}");
+        }
     }
 }
 
@@ -1297,6 +1425,35 @@ fn a_late_file_shows_when_the_first_cannot_be_written() {
     let ws = reopen(&fixture.library());
     assert_eq!(ws.check(true).findings, []);
     assert_eq!(shown(&ws).0, 2);
+}
+
+/// The JPEG stands for a HEIC and a RAW that are relocated with it, and takes the place of the HEIC
+/// when an earlier run relocated that one alone.
+#[test]
+fn a_relocated_jpeg_stands_for_a_heic_and_a_raw() {
+    let files = [("a.heic", b"the heic".to_vec()), ("a.arw", b"raw".to_vec())];
+    let jpeg = ("a.jpg", b"the jpeg".to_vec());
+
+    let fixture = Fixture::with(&files);
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    let mut ws = library(&fixture.library());
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 3);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+
+    let fixture = Fixture::with(&files);
+    let raw = fixture.source().join("a.arw");
+    let other = fixture.dir.path().join("other-name");
+    fs::hard_link(&raw, &other).unwrap();
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_left(&summary, &raw, LeftInPlace::HardLinked);
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+    fs::remove_file(other).unwrap();
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 2);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+    assert_eq!(shown(&ws), (1, vec![3]));
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
 }
 
 #[test]
