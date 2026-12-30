@@ -48,9 +48,9 @@ use super::derivatives::{
 use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
-    AssetState, DerivativeStatus, LifecycleError, Previews, Result, SidecarEnrichment,
-    SignedImport, SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted,
-    media_dir, media_file_path, now_rfc3339,
+    AssetState, DerivativeStatus, LifecycleError, Previews, Result, SealedMetadata,
+    SidecarEnrichment, SignedImport, SignedImportOptions, StackPlacement, StreamedImport,
+    Workspace, asset_is_deleted, media_dir, media_file_path, now_rfc3339,
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
@@ -1285,6 +1285,8 @@ impl Workspace {
     ///
     /// [`LifecycleError::NewerVersion`], with nothing written, when a newer version wrote the files
     /// of any of `assets`: every signed file of an asset is written here, so no caller replaces one.
+    /// [`LifecycleError::MetadataChanged`], with nothing written either, when the sealed metadata an
+    /// asset keeps is not in its file any more.
     pub(super) fn commit_signed_artifacts(&self, assets: &[&AssetState]) -> Result<()> {
         self.commit_with_original(assets, None)
     }
@@ -1298,6 +1300,11 @@ impl Workspace {
     ) -> Result<()> {
         for asset in assets {
             self.ensure_replaceable(&asset.asset_id)?;
+            // An action that mints no blob leaves the file it is in, which must still be the one
+            // this library knows. Asked before anything is staged, so a refusal writes nothing.
+            if asset.metadata_blob.unwritten().is_none() {
+                self.sealed_metadata_of(asset)?;
+            }
         }
         let mut staged = Vec::new();
         let mut dirs = std::collections::BTreeSet::new();
@@ -1315,11 +1322,8 @@ impl Workspace {
             // AMK ciphertext, and required by `export_backup` and upload — so it is written
             // beside the chain rather than held only in memory. An action that mints no blob
             // (`delete` / `trash-restore`) leaves the previous file in place.
-            if !asset.metadata_blob.is_empty() {
-                staged.push(stage(
-                    &self.metadata_blob_path(asset),
-                    &asset.metadata_blob,
-                )?);
+            if let Some(blob) = asset.metadata_blob.unwritten() {
+                staged.push(stage(&self.metadata_blob_path(asset), blob)?);
             }
             staged.push(stage(&self.provenance_path(asset), &chain)?);
         }
@@ -2222,7 +2226,7 @@ impl Workspace {
             capture_utc: bucket,
             chain,
             sidecar,
-            metadata_blob,
+            metadata_blob: SealedMetadata::new(metadata_blob),
             // Kept in step with the register it is projected from; only an asset imported
             // before the register existed reaches `AssetState::stack` by any other route.
             stack: opts.stack.as_ref().map(StackPlacement::from_membership),
@@ -2293,7 +2297,7 @@ impl Workspace {
             }
         }
 
-        self.assets.insert(asset_id, asset);
+        self.assets.insert_written(asset);
         Ok(SignedImport {
             asset_id,
             derivatives: derivative_status,

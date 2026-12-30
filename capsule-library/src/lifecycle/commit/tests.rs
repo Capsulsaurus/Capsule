@@ -82,6 +82,34 @@ fn a_crash_between_renames_is_undone_on_open() {
     ws.tag_add(&id, "coast").expect("the asset is edited again");
 }
 
+/// When the undo of a failed edit fails too, the next write of the asset, or the next read of its
+/// sealed metadata, puts back what the edit replaced and goes through.
+#[test]
+fn what_a_failed_undo_left_is_settled_by_the_next_use() {
+    type Use = fn(&mut Workspace, &Uuid);
+    let uses: [(&str, Use); 3] = [
+        ("an edit", |ws, id| ws.tag_add(id, "coast").unwrap()),
+        ("a delete", |ws, id| ws.soft_delete(id, 30).unwrap()),
+        ("an upload", |ws, id| drop(ws.upload_bundle(id).unwrap())),
+    ];
+    for (what, next) in uses {
+        let lib = TempDir::new().unwrap();
+        let (mut ws, ids) = library(lib.path(), 1);
+        // Nothing is undone, as when the undo fails, and the library stays open.
+        with_write_fault(WriteFault::Crash, 0, || ws.tag_add(&ids[0], "lost"))
+            .expect_err("the chain does not land");
+        assert_eq!(records(lib.path()), 1, "{what}");
+
+        next(&mut ws, &ids[0]);
+        assert_eq!(records(lib.path()), 0, "{what}");
+        drop(ws);
+        let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+        assert_eq!(ws.check(true).findings, [], "{what}");
+        let tags = ws.asset(&ids[0]).unwrap().sidecar.tags_user.value();
+        assert!(!tags.contains("lost"), "{what}");
+    }
+}
+
 /// Flagging a stack is one commit: a crash at its second member leaves neither flagged.
 #[test]
 fn a_stack_edit_is_all_or_none() {

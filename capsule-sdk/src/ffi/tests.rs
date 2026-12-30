@@ -3675,6 +3675,44 @@ fn ffi_sync_apply_refuses_an_asset_this_device_purged() {
 
 /// A delete whose window has already closed is expired, refuses a restore with the server's
 /// own code and floor, and purges without a re-issue.
+/// An app hears of a file that could not go to the trash with its photo, and the same call again takes
+/// it along.
+#[test]
+fn ffi_names_a_file_that_was_left_behind() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let (workspace, _, asset) = labelled_fixture(lib.path());
+    let photo: uuid::Uuid = asset.parse().unwrap();
+    let file = workspace
+        .with(|ws| {
+            let source = lib.path().with_extension("dop");
+            std::fs::write(&source, "settings").unwrap();
+            let album = ws.asset(&photo).unwrap().album_id;
+            let file = ws.import_asset(album, &source).unwrap();
+            std::fs::remove_file(&source).unwrap();
+            ws.set_attachment(&file, Some(photo)).unwrap();
+            ws.hold_newer(vec![file]);
+            Ok(file)
+        })
+        .unwrap();
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    let left = workspace.files_left_behind(vec![asset.clone()]).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (&left[0].asset_id, &left[0].photo),
+        (&file.to_string(), &asset)
+    );
+    assert!(!left[0].in_trash);
+
+    let hold_none = |ws: &mut capsule_library::lifecycle::Workspace| {
+        ws.hold_newer(vec![]);
+        Ok(())
+    };
+    workspace.with(hold_none).unwrap();
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    assert_eq!(workspace.files_left_behind(vec![asset]).unwrap(), []);
+    assert_eq!(workspace.trash().unwrap().len(), 2);
+}
+
 #[test]
 fn ffi_trash_refuses_a_restore_after_retention_until() {
     let lib = tempfile::TempDir::new().unwrap();
@@ -3761,7 +3799,7 @@ fn remote_head(
     let state = ws.asset(&asset).unwrap();
     let head = state.chain.records().last().unwrap();
     let metadata_blob = if head.manifest.core.action.binds_metadata_blob() {
-        state.metadata_blob.clone()
+        ws.sealed_metadata(&asset).unwrap()
     } else {
         Vec::new()
     };
@@ -4163,7 +4201,7 @@ async fn ffi_an_asset_first_seen_at_a_delete_is_adopted_from_its_fetched_history
     // The feed entry of the delete names the asset's live metadata blob by address only; the
     // server serves it, as it serves the superseded records, while the asset is in trash.
     let (mut head, ciphertext) = remote_head(&other, asset, None, blobs.path());
-    let live_metadata = other.asset(&asset).unwrap().metadata_blob.clone();
+    let live_metadata = other.sealed_metadata(&asset).unwrap();
     let mut served = history.clone();
     served.push(live_metadata.clone());
 
@@ -4342,7 +4380,7 @@ async fn ffi_an_asset_first_seen_deleted_on_an_album_page_is_adopted_from_its_na
     // The album page's tombstone: its delete record, and no metadata blob.
     let (head, served_original) = remote_head(&other, asset, None, blobs.path());
     assert!(head.metadata_blob.is_empty(), "an album page names none");
-    let live_metadata = other.asset(&asset).unwrap().metadata_blob.clone();
+    let live_metadata = other.sealed_metadata(&asset).unwrap();
     let ciphertext = std::fs::read(&served_original).unwrap();
     let mut served = history.clone();
     served.extend([live_metadata.clone(), ciphertext.clone()]);

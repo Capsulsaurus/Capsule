@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::provenance::Deletion;
 use super::sync_apply::{Adoption, RemoteAssetFacts, RemoteHead, SyncApplyOutcome, too_deep};
-use super::{LifecycleError, Result, StackPlacement, Workspace, asset_is_deleted};
+use super::{LifecycleError, Result, SealedMetadata, StackPlacement, Workspace, asset_is_deleted};
 
 /// The asset at the accepted record, and what this device had done apart from it.
 struct Accepted {
@@ -251,7 +251,7 @@ impl Workspace {
         let merged = had_own.then(|| sidecar.with_unaccepted(&asset.sidecar, fork));
         let edited = merged.filter(|merged| *merged != sidecar);
         asset.chain = chain;
-        asset.metadata_blob = metadata_blob.to_vec();
+        asset.metadata_blob = SealedMetadata::new(metadata_blob.to_vec());
         asset.sidecar = sidecar;
         if let Some(membership) = edited
             .as_ref()

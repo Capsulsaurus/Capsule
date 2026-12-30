@@ -9,9 +9,10 @@
 //!   did not happen;
 //! - a crash leaves the record, and the next open puts them back before it reads any asset.
 //!
-//! Every write first settles whatever record is left. An edit on top of a half-undone one would
-//! be lost when the older record is applied, so while a record cannot be settled no rewrite is
-//! accepted.
+//! Every write first settles whatever record is left, and so does a read that finds other sealed
+//! metadata than the library knows ([`super::sealed_metadata`]). An edit on top of a half-undone
+//! one would be lost when the older record is applied, so while a record cannot be settled no
+//! rewrite is accepted.
 //!
 //! An asset's first write keeps no record: there is nothing to put back, and its chain, renamed
 //! last, already makes an interrupted one visible and repairable

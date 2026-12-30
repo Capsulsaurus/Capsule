@@ -27,11 +27,14 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use super::held_assets::HeldAssets;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::original_names::OriginalNames;
 use super::seen_albums::SEEN_FILE;
 use super::unanchored::{UnanchoredShape, find_unanchored};
-use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
+use super::{
+    AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, Workspace, now_rfc3339,
+};
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
@@ -792,7 +795,7 @@ impl Workspace {
             albums: HashMap::new(),
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
-            assets: super::assets::Assets::default(),
+            assets: HeldAssets::default(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
@@ -1053,7 +1056,7 @@ impl Workspace {
             albums: HashMap::new(),
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
-            assets: super::assets::Assets::default(),
+            assets: HeldAssets::default(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
@@ -1475,14 +1478,14 @@ impl Workspace {
         // rather than shipping a wrong one.
         let blob_path = Record::SealedMetadata.path_in(dir, &asset_id);
         let metadata_blob = match read_whole(&blob_path) {
-            Ok(b) => b,
+            Ok(b) => SealedMetadata::new(b).written(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::warn!(
                     asset_id = %asset_id,
                     "no sealed metadata blob on disk (asset written before sealed metadata existed); it cannot be exported or \
                      uploaded until its metadata is rewritten"
                 );
-                Vec::new()
+                SealedMetadata::default()
             }
             Err(e) => return Err(LifecycleError::Io(format!("metadata blob: {e}"))),
         };

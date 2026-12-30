@@ -44,7 +44,7 @@ fn edited_since(asset: &AssetState) -> bool {
 
 impl Workspace {
     /// The entry the photo of the departed `asset` went to, when this device has it.
-    fn heir(&self, asset: &AssetState) -> Option<Uuid> {
+    pub(in crate::lifecycle) fn heir(&self, asset: &AssetState) -> Option<Uuid> {
         let to = went_to(asset)?;
         self.photo_entries(&asset.asset_id)
             .iter()

@@ -126,6 +126,17 @@ impl Workspace {
         self.ensure_in_place(asset_id)
     }
 
+    /// [`ensure_editable`](Self::ensure_editable), and refuse an asset whose sealed metadata is not the
+    /// one this library knows. Asked where many are to be written as one, so that one that cannot be
+    /// is named and left out instead of holding up the others.
+    pub(super) fn ensure_writable(&self, asset_id: &Uuid) -> Result<()> {
+        self.ensure_editable(asset_id)?;
+        if let Some(asset) = self.assets.get(asset_id) {
+            self.sealed_metadata_of(asset)?;
+        }
+        Ok(())
+    }
+
     /// Whether a newer version wrote the files `asset_id` has here, so nothing may replace them.
     pub(super) fn keeps_newer_files(&self, asset_id: &Uuid) -> bool {
         self.newer_files.contains(asset_id)

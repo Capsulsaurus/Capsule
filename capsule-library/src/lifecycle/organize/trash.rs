@@ -458,9 +458,13 @@ impl Workspace {
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::NotInTrash`] for one
     /// that is not in the trash, and [`LifecycleError::RetentionElapsed`] at or after its signed
-    /// `retention_until`. A refusal signs nothing.
+    /// `retention_until`. A refusal signs nothing. A photo that is back already and
+    /// [left files behind](Self::left_behind) is not refused: it brings those.
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, now = %now))]
     pub fn restore_at(&mut self, asset_id: &Uuid, now: Timestamp) -> Result<()> {
+        if !self.is_trashed(asset_id) && self.bring_left_behind(asset_id)? {
+            return Ok(());
+        }
         let entry = self.require_trashed(asset_id)?;
         if !entry.is_restorable_at(now) {
             let until = entry.retention_until.unwrap_or_default().to_string();
@@ -633,13 +637,30 @@ impl Workspace {
     /// The trash entries whose signed retention window has closed at `now`: the retention
     /// sweep's input. Judged by `retention_until` alone, never by how long ago the delete was.
     ///
+    /// A file that its photo [left behind](Self::left_behind) is not among them while the photo lives.
     /// An asset a newer version of Capsule wrote is never among them. The delete read here may not
     /// be the last word on it, and a purge that waits for the app to be updated loses nothing.
     pub fn expired_trash(&self, now: Timestamp) -> Vec<TrashEntry> {
-        self.trash()
+        let expired = self
+            .trash()
             .into_iter()
             .filter(|entry| entry.is_expired_at(now) && !self.newer.contains(&entry.asset_id))
-            .collect()
+            .collect::<Vec<_>>();
+        self.but_the_missed(expired)
+    }
+
+    /// `expired` without what a living photo still misses.
+    fn but_the_missed(&self, mut expired: Vec<TrashEntry>) -> Vec<TrashEntry> {
+        let ids: Vec<Uuid> = expired.iter().map(|entry| entry.asset_id).collect();
+        let missed = self.still_missed(&ids);
+        if !missed.is_empty() {
+            tracing::warn!(
+                ?missed,
+                "trash: files that photos left behind are kept past their time"
+            );
+            expired.retain(|entry| !missed.contains(&entry.asset_id));
+        }
+        expired
     }
 
     /// The retention sweep's input after a sync: the entries past the deadline the server gave
@@ -684,6 +705,7 @@ impl Workspace {
                 indexed
             })
             .collect();
+        let expired = self.but_the_missed(expired);
         tracing::debug!(%now, expired = expired.len(), held, "trash: retention sweep judged after a drain");
         expired
     }

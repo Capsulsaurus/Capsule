@@ -157,7 +157,7 @@ fn an_edited_assets_bundle_carries_the_blob_its_create_binds() {
     ws.set_caption(&asset_id, "at the beach")
         .expect("captioned");
     assert!(kept.exists(), "the first edit kept the create's blob");
-    let current = blob_ciphertext_hash(&ws.asset(&asset_id).unwrap().metadata_blob);
+    let current = blob_ciphertext_hash(&ws.sealed_metadata(&asset_id).unwrap());
     assert_ne!(
         current,
         create_binding(&ws, &asset_id),
@@ -196,7 +196,7 @@ fn a_create_whose_blob_no_copy_answers_is_refused() {
     ws.tag_add(&asset_id, "beach").expect("tagged");
     let kept = ws.create_metadata_blob_path(&asset_id).unwrap();
 
-    let current = ws.asset(&asset_id).unwrap().metadata_blob.clone();
+    let current = ws.sealed_metadata(&asset_id).unwrap();
     fs::write(&kept, &current).unwrap();
     assert!(matches!(
         ws.upload_bundle(&asset_id),
