@@ -363,7 +363,7 @@ fn default_projections_are_ungated_and_leak_neither_deleted_nor_hidden() {
 /// pixels `capsule_core::lqip` produces — the cross-surface criterion at the FFI boundary.
 #[test]
 fn render_lqip_matches_the_core_decoder() {
-    use capsule_core::lqip::{Gamut, LQIP_FORMAT_V1, Lqip};
+    use capsule_core::lqip::{Gamut, LQIP_FORMAT_V2, Lqip};
 
     let (w, h) = (120u32, 90u32);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -377,7 +377,7 @@ fn render_lqip_matches_the_core_decoder() {
 
     let expected = lqip.decode_capped(48, 48);
     let got = render_lqip(
-        LQIP_FORMAT_V1,
+        LQIP_FORMAT_V2,
         lqip.as_bytes().to_vec(),
         lqip.dominant_color().to_vec(),
         48,
@@ -392,18 +392,18 @@ fn render_lqip_matches_the_core_decoder() {
 /// corrupt payload, and a `dominant_color` that is not three bytes.
 #[test]
 fn render_lqip_never_fails_on_a_malformed_record() {
-    use capsule_core::lqip::LQIP_FORMAT_V1;
+    use capsule_core::lqip::LQIP_FORMAT_V2;
 
     let fill = vec![9u8, 8, 7];
-    let unknown = render_lqip(LQIP_FORMAT_V1 + 42, vec![1, 2, 3], fill.clone(), 32, 32);
+    let unknown = render_lqip(LQIP_FORMAT_V2 + 42, vec![1, 2, 3], fill.clone(), 32, 32);
     assert_eq!((unknown.width, unknown.height), (1, 1));
     assert_eq!(unknown.rgba, vec![9, 8, 7, 255]);
 
-    let corrupt = render_lqip(LQIP_FORMAT_V1, vec![0xDE, 0xAD], fill, 32, 32);
+    let corrupt = render_lqip(LQIP_FORMAT_V2, vec![0xDE, 0xAD], fill, 32, 32);
     assert_eq!(corrupt.rgba, vec![9, 8, 7, 255]);
 
     // No usable fill: black, the conventional empty-cell colour.
-    let no_fill = render_lqip(LQIP_FORMAT_V1, vec![0xDE, 0xAD], vec![1, 2], 32, 32);
+    let no_fill = render_lqip(LQIP_FORMAT_V2, vec![0xDE, 0xAD], vec![1, 2], 32, 32);
     assert_eq!((no_fill.width, no_fill.height), (1, 1));
     assert_eq!(no_fill.rgba, vec![0, 0, 0, 255]);
 }

@@ -1,6 +1,7 @@
 use capsule_core::crypto::hash;
 use capsule_core::crypto::provenance::DerivativeManifest;
 use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
+use capsule_core::lqip::Gamut;
 use capsule_core::media::Decoder as _;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
@@ -180,7 +181,7 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
 
     let lqip = sidecar.lqip.as_ref().expect("the LQIP producer ran");
     assert_eq!(lqip.chromahash.len(), 32, "DEFAULT_TIER is 32 bytes");
-    assert_eq!(lqip.format_version, capsule_core::lqip::LQIP_FORMAT_V1);
+    assert_eq!(lqip.format_version, capsule_core::lqip::LQIP_FORMAT_V2);
     assert!(
         Lqip::from_bytes(&lqip.chromahash).is_ok(),
         "the stored payload is a structurally valid chromahash"
@@ -743,4 +744,28 @@ fn an_undecodable_drop_still_adopts_with_the_reason_reported() {
             capsule_core::crypto::verify_asset::VerifyOutcome::Accept
         );
     }
+}
+
+/// The placeholder takes no memory that grows with the frame. Chromahash 0.7 took 80 bytes for each pixel,
+/// 240 MB for this one, so a photo of 128 megapixels took 10 GB.
+///
+/// It reads the peak of the whole process, so it needs the process of its own that nextest gives it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_placeholder_takes_a_fixed_amount_of_memory() {
+    fn peak_kib() -> u64 {
+        let status = fs::read_to_string("/proc/self/status").expect("the status of a process");
+        let peak = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .expect("the peak is in it");
+        let number = peak.trim().trim_end_matches(" kB");
+        number.parse().expect("a number of KiB")
+    }
+
+    let frame = [90, 120, 60, 255].repeat(2000 * 1500);
+    let before = peak_kib();
+    Lqip::encode(2000, 1500, &frame, Gamut::Srgb).expect("valid frame");
+    let grown = peak_kib() - before;
+    assert!(grown < 16 * 1024, "the encode took {grown} KiB");
 }

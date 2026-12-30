@@ -156,13 +156,13 @@ fn gradient(width: u32, height: u32) -> Vec<u8> {
 /// where a second implementation could have crept in.
 #[test]
 fn decode_lqip_matches_the_core_decoder_for_a_real_payload() {
-    use capsule_core::lqip::{Gamut, LQIP_FORMAT_V1, Lqip};
+    use capsule_core::lqip::{Gamut, LQIP_FORMAT_V2, Lqip};
 
     let lqip = Lqip::encode(200, 150, &gradient(200, 150), Gamut::Srgb).expect("encode");
     let payload = lqip.as_bytes();
     assert_eq!(payload.len(), 32, "the committed tier is 32 bytes");
 
-    let decoded = render_lqip_record(LQIP_FORMAT_V1, payload, &lqip.dominant_color(), 64, 64);
+    let decoded = render_lqip_record(LQIP_FORMAT_V2, payload, &lqip.dominant_color(), 64, 64);
     assert_eq!(
         decoded,
         lqip.decode_capped(64, 64),
@@ -184,13 +184,13 @@ fn decode_lqip_matches_the_core_decoder_for_a_real_payload() {
 /// worth failing a gallery over.
 #[test]
 fn decode_lqip_falls_back_to_the_dominant_colour_instead_of_throwing() {
-    use capsule_core::lqip::LQIP_FORMAT_V1;
+    use capsule_core::lqip::LQIP_FORMAT_V2;
 
     let fill = [12u8, 34, 56];
     for (version, payload) in [
-        (LQIP_FORMAT_V1 + 999, vec![0xDE, 0xAD, 0xBE, 0xEF]),
-        (LQIP_FORMAT_V1, vec![0xDE, 0xAD, 0xBE, 0xEF]),
-        (LQIP_FORMAT_V1, Vec::new()),
+        (LQIP_FORMAT_V2 + 999, vec![0xDE, 0xAD, 0xBE, 0xEF]),
+        (LQIP_FORMAT_V2, vec![0xDE, 0xAD, 0xBE, 0xEF]),
+        (LQIP_FORMAT_V2, Vec::new()),
     ] {
         let decoded = render_lqip_record(version, &payload, &fill, 32, 32);
         assert_eq!((decoded.width, decoded.height), (1, 1));
@@ -203,10 +203,10 @@ fn decode_lqip_falls_back_to_the_dominant_colour_instead_of_throwing() {
 /// on which client opened the record.
 #[test]
 fn decode_lqip_paints_the_fallback_fill_for_a_malformed_dominant_colour() {
-    use capsule_core::lqip::LQIP_FORMAT_V1;
+    use capsule_core::lqip::LQIP_FORMAT_V2;
 
     for fill in [&[][..], &[1][..], &[1, 2][..], &[1, 2, 3, 4][..]] {
-        let decoded = render_lqip_record(LQIP_FORMAT_V1, &[0; 32], fill, 16, 16);
+        let decoded = render_lqip_record(LQIP_FORMAT_V2, &[0; 32], fill, 16, 16);
         assert_eq!(
             (decoded.width, decoded.height),
             (1, 1),

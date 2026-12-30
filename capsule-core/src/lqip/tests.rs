@@ -15,7 +15,7 @@
 //! 9. Versioned fallback — unknown version, corrupt bytes, and a *real ThumbHash payload* all
 //!    paint the solid fill rather than misrendering.
 
-use super::{Gamut, LQIP_FORMAT_V1, Lqip, LqipError, RgbaImage, render};
+use super::{Gamut, LQIP_FORMAT_V2, Lqip, LqipError, RgbaImage, render};
 
 /// A `width` x `height` frame of packed RGBA8, every pixel `rgba`.
 fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
@@ -111,30 +111,29 @@ fn encode_is_exactly_thirty_two_bytes() {
 /// chromahash is bit-exact across platforms and this module is the single, unconditional
 /// implementation linked by the CLI, the app FFI and `capsule-wasm` alike — so pinning the
 /// bytes here pins them for every surface. A change to this value is a change to a *signed*
-/// sidecar field and must be a deliberate, version-bumped decision.
+/// sidecar field and must be a deliberate, version-bumped decision. The Python reference of the
+/// chromahash specification gives the same bytes for this frame and the next, and the same pixels.
 #[test]
 fn encode_matches_the_pinned_vector() {
     let hash = Lqip::encode(8, 4, &gradient(8, 4), Gamut::Srgb).expect("valid frame");
     assert_eq!(
         hex::encode(hash.as_bytes()),
-        "089fc462b0f14c0092a19d9999dddddddddddddd1dbc691ab76d332872d3b66d"
+        "099fc462b0e94a009299e199dddd9ddddddddddd1dbc49dbb86d3398719cb66d"
     );
 }
 
 /// Pinned known-answer vector for a frame **well above** the 100 px long edge the retired
 /// ThumbHash path downsized to before hashing.
 ///
-/// This is the guard for that removal: chromahash takes the full frame and band-limits on the
-/// read side via `decode_capped`, so reintroducing any downscale-before-hash step would change
-/// these bytes and fail here — which is exactly what "carrying the resize forward silently caps
-/// fidelity" would otherwise look like (no error, no test failure, just less detail).
+/// This is the guard for that removal: chromahash averages the full frame down itself, in linear
+/// light, so reintroducing any downscale-before-hash step would change these bytes and fail here.
 #[test]
 fn encode_hashes_the_full_frame_with_no_pre_resize() {
     let full = gradient(200, 200);
     let hash = Lqip::encode(200, 200, &full, Gamut::Srgb).expect("valid frame");
     assert_eq!(
         hex::encode(hash.as_bytes()),
-        "08804fe1d0e90608169a9dddddddd9dddddddddd9db18d9bb66d831b4ea3b86d"
+        "09804fa1d0e9064821da9dd9dddddddddddddddd9db16d1bb56d83536a1bb78d"
     );
 
     // Supporting evidence: the reduced frame is a different placeholder, so the resolution the
@@ -142,6 +141,28 @@ fn encode_hashes_the_full_frame_with_no_pre_resize() {
     let (rw, rh, reduced) = box_downscale(200, 200, &full, 2);
     let reduced_hash = Lqip::encode(rw, rh, &reduced, Gamut::Srgb).expect("valid frame");
     assert_ne!(hash.as_bytes(), reduced_hash.as_bytes());
+}
+
+/// The pixels of the first vector. A release that shows a stored hash otherwise changes what the
+/// version means, as much as one that writes other bytes.
+#[test]
+fn decode_matches_the_pinned_pixels() {
+    let hash = Lqip::encode(8, 4, &gradient(8, 4), Gamut::Srgb).expect("valid frame");
+    let image = hash.decode_capped(4, 2);
+    assert_eq!((image.width, image.height), (4, 2));
+    assert_eq!(
+        image.rgba.as_chunks::<4>().0,
+        [
+            [6, 19, 18, 255],
+            [88, 30, 67, 255],
+            [143, 34, 98, 255],
+            [211, 54, 145, 255],
+            [25, 163, 62, 255],
+            [76, 155, 104, 255],
+            [135, 166, 151, 255],
+            [218, 163, 196, 255],
+        ]
+    );
 }
 
 /// The same input encodes to the same bytes every time — no clock, no RNG, no allocation
@@ -356,7 +377,7 @@ fn average_rgba_carries_alpha() {
 #[test]
 fn render_decodes_a_recognized_version() {
     let hash = Lqip::encode(80, 40, &gradient(80, 40), Gamut::Srgb).expect("valid frame");
-    let image = render(LQIP_FORMAT_V1, hash.as_bytes(), [12, 34, 56], 16, 16);
+    let image = render(LQIP_FORMAT_V2, hash.as_bytes(), [12, 34, 56], 16, 16);
     assert!(
         image.width > 1 && image.height > 1,
         "should be a real decode"
@@ -372,28 +393,44 @@ fn render_decodes_a_recognized_version() {
 #[test]
 fn render_falls_back_on_an_unrecognized_version() {
     let hash = Lqip::encode(80, 40, &gradient(80, 40), Gamut::Srgb).expect("valid frame");
-    let image = render(LQIP_FORMAT_V1 + 1, hash.as_bytes(), [12, 34, 56], 16, 16);
+    let image = render(LQIP_FORMAT_V2 + 1, hash.as_bytes(), [12, 34, 56], 16, 16);
     assert_eq!(image, RgbaImage::solid([12, 34, 56]));
 }
 
 /// Corrupt bytes under a recognized version fall back too — `from_bytes` is the gate.
 #[test]
 fn render_falls_back_on_an_undecodable_payload() {
-    let image = render(LQIP_FORMAT_V1, &[0xDE, 0xAD, 0xBE, 0xEF], [7, 8, 9], 16, 16);
+    let image = render(LQIP_FORMAT_V2, &[0xDE, 0xAD, 0xBE, 0xEF], [7, 8, 9], 16, 16);
     assert_eq!(image, RgbaImage::solid([7, 8, 9]));
 }
 
-/// The migration guard: a stale ThumbHash payload sitting under `format_version = 1` paints the
-/// solid `dominant_color` fill, never noise. This is what makes the "no `sidecar_schema` bump"
-/// decision safe to hold even if the totality assumption were ever violated in the field.
+/// A stale ThumbHash payload under the version in use paints the solid `dominant_color` fill, never
+/// noise.
 #[test]
 fn render_falls_back_on_a_stale_thumbhash_payload() {
     for stale in [REAL_THUMBHASH_21B.as_slice(), REAL_THUMBHASH_24B.as_slice()] {
-        let image = render(LQIP_FORMAT_V1, stale, [90, 91, 92], 32, 32);
+        let image = render(LQIP_FORMAT_V2, stale, [90, 91, 92], 32, 32);
         assert_eq!(
             image,
             RgbaImage::solid([90, 91, 92]),
             "a stale ThumbHash payload rendered instead of falling back"
         );
+    }
+}
+
+/// The placeholder that chromahash 0.7 made of `gradient(8, 4)`, which version 1 pinned.
+const V1_PAYLOAD: [u8; 32] = [
+    0x08, 0x9f, 0xc4, 0x62, 0xb0, 0xf1, 0x4c, 0x00, 0x92, 0xa1, 0x9d, 0x99, 0x99, 0xdd, 0xdd, 0xdd,
+    0xdd, 0xdd, 0xdd, 0xdd, 0x1d, 0xbc, 0x69, 0x1a, 0xb7, 0x6d, 0x33, 0x28, 0x72, 0xd3, 0xb6, 0x6d,
+];
+
+/// A payload of version 1 has the length of one of version 2 and other frequencies in it. It paints
+/// the solid fill, under its own version and under this one.
+#[test]
+fn render_falls_back_on_a_payload_of_version_1() {
+    assert_eq!(V1_PAYLOAD.len(), 32);
+    for version in [1, LQIP_FORMAT_V2] {
+        let image = render(version, &V1_PAYLOAD, [21, 22, 23], 16, 16);
+        assert_eq!(image, RgbaImage::solid([21, 22, 23]), "version {version}");
     }
 }

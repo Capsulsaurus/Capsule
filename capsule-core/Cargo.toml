@@ -113,12 +113,12 @@ globset = "0.4.21"
 # feature-gated**: `capsule_core::lqip` is linked identically by the CLI, the app FFI and
 # `capsule-wasm`, so a photo's placeholder never depends on which client imported it. Safe to
 # keep unconditional because chromahash has zero runtime dependencies and builds for
-# `wasm32-unknown-unknown` (it ships a `simd128` backend alongside AVX2/SSE2 and NEON).
-# `default-features = false` drops `spec-vectors`, which only compiles the crate's own
-# integration test; `simd` is kept because every backend replays the scalar path op-for-op
-# and is byte-identical — it changes speed, never output. Imported **directly** rather than
+# `wasm32-unknown-unknown`. `default-features = false` drops `spec-vectors`, which only compiles
+# the crate's own integration test. The version is exact, because chromahash promises to go on
+# decoding the hashes of 0.8.0 and later, and not those of a candidate for it: `LQIP_FORMAT_V2`
+# says what a change of the bytes takes. Imported **directly** rather than
 # through Rawshift, which .claude/rules/capsule-core.md forbids from wrapping it.
-chromahash = { version = "0.7.2", default-features = false, features = ["simd"] }
+chromahash = { version = "=0.8.0-rc1", default-features = false }
 jiff = { workspace = true }
 # EXIF reading, transitional: removed once Rawshift's metadata extraction covers capture time,
 # GPS and orientation (design/thumbnails.md, "Media Is Rawshift's").
