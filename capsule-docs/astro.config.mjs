@@ -238,6 +238,7 @@ export default defineConfig({
                         // Each item here is one entry in the navigation menu.
                         { slug: 'guides/getting-started' },
                         { slug: 'guides/local-library' },
+                        { slug: 'guides/quick-path' },
                         { slug: 'guides/user-guide' },
                         { slug: 'guides/self-hosting' },
                         { slug: 'guides/google-photos-migration' },
