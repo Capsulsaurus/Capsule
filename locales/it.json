@@ -1769,6 +1769,276 @@
     "origin": "machine",
     "source": "94835ea2fcf775cd"
   },
+  "app.edit_folder.check": {
+    "message": "Controlla",
+    "origin": "machine",
+    "source": "9d60841e0a7891df"
+  },
+  "app.edit_folder.choose": {
+    "message": "Scegli cartella…",
+    "origin": "machine",
+    "source": "e272a99cb1842ce2"
+  },
+  "app.edit_folder.collect": {
+    "message": "Raccogli modifiche",
+    "origin": "machine",
+    "source": "ce63bddb781bf0a4"
+  },
+  "app.edit_folder.collect.description": {
+    "message": "Salva le immagini modificate nella stessa cartella, poi raccoglile. Ognuna viene raggruppata con la sua foto.",
+    "origin": "machine",
+    "source": "f4879ad4ab8e08bf"
+  },
+  "app.edit_folder.count.already_held": {
+    "message": "Già nella libreria: {count}",
+    "origin": "machine",
+    "source": "c0557320831bd29a"
+  },
+  "app.edit_folder.count.already_there": {
+    "message": "Foto già nella cartella: {count}",
+    "origin": "machine",
+    "source": "dcc8e1d782d6a919"
+  },
+  "app.edit_folder.count.attached": {
+    "message": "File con impostazioni di modifica: {count}",
+    "origin": "machine",
+    "source": "38397241c9059425"
+  },
+  "app.edit_folder.count.changed": {
+    "message": "Foto cambiate dall’altro programma: {count}",
+    "origin": "machine",
+    "source": "32d5152b3c6a347e"
+  },
+  "app.edit_folder.count.deleted": {
+    "message": "Eliminati qui, non raccolti di nuovo: {count}",
+    "origin": "machine",
+    "source": "968f1d60ac15cfb6"
+  },
+  "app.edit_folder.count.not_collected": {
+    "message": "Non raccolti: {count}",
+    "origin": "machine",
+    "source": "4dcfe59ba5bf735f"
+  },
+  "app.edit_folder.count.not_sent": {
+    "message": "Non inviate: {count}",
+    "origin": "machine",
+    "source": "66c779759a27c0f7"
+  },
+  "app.edit_folder.count.pictures": {
+    "message": "Immagini modificate: {count}",
+    "origin": "machine",
+    "source": "2f5ff1d4691c8986"
+  },
+  "app.edit_folder.count.sent": {
+    "message": "File inviati: {count}",
+    "origin": "machine",
+    "source": "9072ce7fa527aee8"
+  },
+  "app.edit_folder.count.unchanged": {
+    "message": "Invariati dall’ultima volta: {count}",
+    "origin": "machine",
+    "source": "274ea734b0478b4a"
+  },
+  "app.edit_folder.description": {
+    "message": "Le copie delle foto vanno in una cartella che un altro programma apre. I tuoi originali restano come sono.",
+    "origin": "machine",
+    "source": "50bf911d1d3a1fcc"
+  },
+  "app.edit_folder.failed": {
+    "message": "Non ha funzionato: {detail}",
+    "origin": "machine",
+    "source": "e5b7982502dda9e1"
+  },
+  "app.edit_folder.folder": {
+    "message": "Cartella di modifica",
+    "origin": "machine",
+    "source": "fe82f5a54ad3a3dd"
+  },
+  "app.edit_folder.folder.none": {
+    "message": "Nessuna cartella scelta",
+    "origin": "machine",
+    "source": "8c98e5d5ca222e9d"
+  },
+  "app.edit_folder.left.not_collected": {
+    "message": "Non raccolti",
+    "origin": "machine",
+    "source": "126a5f99698e0000"
+  },
+  "app.edit_folder.left.not_sent": {
+    "message": "Non inviate",
+    "origin": "machine",
+    "source": "103c704d47114ab5"
+  },
+  "app.edit_folder.nothing": {
+    "message": "Non c’era nulla da fare.",
+    "origin": "machine",
+    "source": "70652292d03272b7"
+  },
+  "app.edit_folder.open": {
+    "message": "Modifica in un altro programma…",
+    "origin": "machine",
+    "source": "162e261dfc6fa392"
+  },
+  "app.edit_folder.out.none": {
+    "message": "Tutte le foto inviate sono tornate.",
+    "origin": "machine",
+    "source": "b758042b6af0f623"
+  },
+  "app.edit_folder.out.show": {
+    "message": "Mostra le foto in sospeso",
+    "origin": "machine",
+    "source": "b391985a2ea29060"
+  },
+  "app.edit_folder.out.title": {
+    "message": "In modifica",
+    "origin": "machine",
+    "source": "4d1ca6e78f703dab"
+  },
+  "app.edit_folder.refused.busy": {
+    "message": "Attendi la fine dell’importazione o dell’altra attività.",
+    "origin": "machine",
+    "source": "e702185e766ee9ec"
+  },
+  "app.edit_folder.refused.in_library": {
+    "message": "Questa cartella fa parte della libreria. Scegline un’altra.",
+    "origin": "machine",
+    "source": "20ef04c58404ea93"
+  },
+  "app.edit_folder.refused.no_folder": {
+    "message": "Scegli prima una cartella su questo computer.",
+    "origin": "machine",
+    "source": "025a9b6288af8e24"
+  },
+  "app.edit_folder.refused.no_photo": {
+    "message": "Non ci sono foto da inviare.",
+    "origin": "machine",
+    "source": "075747b4676af7fd"
+  },
+  "app.edit_folder.refused.no_record": {
+    "message": "Nessuna foto è stata inviata a questa cartella. Inviane prima qualcuna.",
+    "origin": "machine",
+    "source": "0d148e56744ffe02"
+  },
+  "app.edit_folder.refused.occupied": {
+    "message": "Questo file è d’intralcio: {path}. Spostalo, poi invia di nuovo.",
+    "origin": "machine",
+    "source": "d2d8110f0c7907dc"
+  },
+  "app.edit_folder.running.check": {
+    "message": "Controllo della cartella…",
+    "origin": "machine",
+    "source": "d218d0917bd31f33"
+  },
+  "app.edit_folder.running.collect": {
+    "message": "Raccolta delle modifiche…",
+    "origin": "machine",
+    "source": "e571808eb477a600"
+  },
+  "app.edit_folder.running.send": {
+    "message": "Invio delle foto…",
+    "origin": "machine",
+    "source": "7d37d2913f0230b9"
+  },
+  "app.edit_folder.send.selected": {
+    "message": "Invia le foto selezionate ({count})",
+    "origin": "machine",
+    "source": "8b2281a579becc21"
+  },
+  "app.edit_folder.send.shown": {
+    "message": "Invia tutte le foto mostrate ({count})",
+    "origin": "machine",
+    "source": "7e1df2ee439b0de0"
+  },
+  "app.edit_folder.stop": {
+    "message": "Interrompi",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.edit_folder.stopped": {
+    "message": "Interrotto prima della fine. Ripeti la stessa operazione per continuare.",
+    "origin": "machine",
+    "source": "4c151eefb19acf36"
+  },
+  "app.edit_folder.taken.attached": {
+    "message": "Impostazioni di modifica di {name}",
+    "origin": "machine",
+    "source": "5877f11d73a8741b"
+  },
+  "app.edit_folder.taken.changed": {
+    "message": "Copia cambiata di {name}. L’originale è conservato.",
+    "origin": "machine",
+    "source": "cf36ce5b29223195"
+  },
+  "app.edit_folder.taken.check": {
+    "message": "Verrebbero raccolti",
+    "origin": "machine",
+    "source": "fffc9437fd71a4dd"
+  },
+  "app.edit_folder.taken.collect": {
+    "message": "Raccolti",
+    "origin": "machine",
+    "source": "1533d367e933e4c2"
+  },
+  "app.edit_folder.taken.picture": {
+    "message": "Immagine modificata di {name}",
+    "origin": "machine",
+    "source": "ccdeb6d5911a711b"
+  },
+  "app.edit_folder.title": {
+    "message": "Modifica in un altro programma",
+    "origin": "machine",
+    "source": "0d6eda5ad5952901"
+  },
+  "app.edit_folder.why.differs": {
+    "message": "La cartella ha un’altra versione di questo file. Resta com’è.",
+    "origin": "machine",
+    "source": "fa42457851a1a14f"
+  },
+  "app.edit_folder.why.hidden": {
+    "message": "È nascosta.",
+    "origin": "machine",
+    "source": "dc40643b234fbf87"
+  },
+  "app.edit_folder.why.in_trash": {
+    "message": "La sua foto è nel cestino. Ripristinala, poi raccogli di nuovo.",
+    "origin": "machine",
+    "source": "f4471d8d818e971e"
+  },
+  "app.edit_folder.why.name": {
+    "message": "La libreria non può conservare questo nome di file. Rinomina il file.",
+    "origin": "machine",
+    "source": "7b449d7031b93224"
+  },
+  "app.edit_folder.why.no_photo": {
+    "message": "Nessuna foto inviata ha questo nome. Inizia il nome con quello della foto.",
+    "origin": "machine",
+    "source": "2aaab3067312e399"
+  },
+  "app.edit_folder.why.not_a_file": {
+    "message": "È un collegamento o non è un file normale. Metti lì il file stesso.",
+    "origin": "machine",
+    "source": "a28fac9e3d64f164"
+  },
+  "app.edit_folder.why.photo_gone": {
+    "message": "La sua foto non è più nella libreria.",
+    "origin": "machine",
+    "source": "8f7eb0a4eb2bffca"
+  },
+  "app.edit_folder.why.several_photos": {
+    "message": "Più foto inviate hanno questo nome. Dai al file il nome completo della sua foto.",
+    "origin": "machine",
+    "source": "c6ff866de37702b8"
+  },
+  "app.edit_folder.why.trashed": {
+    "message": "È nel cestino.",
+    "origin": "machine",
+    "source": "78f487c31a193b30"
+  },
+  "app.edit_folder.why.unfinished": {
+    "message": "È ancora in scrittura. Raccoglilo di nuovo quando è salvato.",
+    "origin": "machine",
+    "source": "577968a20f580c2f"
+  },
   "app.enrollment.cancel": {
     "message": "Annulla configurazione",
     "origin": "machine",

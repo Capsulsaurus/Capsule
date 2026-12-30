@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use capsule_app::edit_folder::Memory;
 use capsule_app::session::Event;
 use capsule_i18n::Value;
 use gtk4::prelude::*;
@@ -18,6 +19,7 @@ use libadwaita::prelude::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 use zeroize::Zeroizing;
 
+use self::edit_folder::Editor;
 use self::gallery::Gallery;
 use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
@@ -32,6 +34,7 @@ const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
 
+mod edit_folder;
 mod gallery;
 mod import;
 mod link;
@@ -43,6 +46,7 @@ mod imp {
     use std::sync::Arc;
 
     use adw::subclass::prelude::*;
+    use capsule_app::edit_folder::Memory;
     use capsule_app::session::Session;
     use gtk4::{self as gtk, glib};
     use libadwaita as adw;
@@ -70,9 +74,13 @@ mod imp {
         pub(super) gallery: RefCell<Option<Rc<super::gallery::Gallery>>>,
         /// Imports into it.
         pub(super) importer: RefCell<Option<Rc<super::import::Importer>>>,
-        /// The window is closed once the file that is being imported is.
+        /// Sends photos out of it to be edited, and collects them.
+        pub(super) editor: RefCell<Option<Rc<super::edit_folder::Editor>>>,
+        /// Which edit folder each library had. `None` where the system has no place to note that.
+        pub(super) edit_folders: RefCell<Option<Memory>>,
+        /// The window is closed once the file that is being imported, sent or collected is.
         pub(super) is_closing: Cell<bool>,
-        /// Has the gallery and the importer hear the session, and ends with it.
+        /// Has the gallery, the importer and the editor hear the session, and ends with it.
         pub(super) listening: RefCell<Option<glib::JoinHandle<()>>>,
         /// Where the open library is.
         pub(super) path: RefCell<PathBuf>,
@@ -106,13 +114,10 @@ mod imp {
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
-            let importer = self.importer.borrow().clone();
-            if let Some(importer) = importer
-                && importer.is_writing()
-            {
+            if self.obj().is_busy() {
                 // A file can be large and its disk slow, and nobody wants to look at that. Goes on when
-                // the import is over.
-                importer.end();
+                // the import, or the edit folder, is over.
+                self.obj().end_work();
                 self.is_closing.set(true);
                 gtk::prelude::WidgetExt::set_visible(&*self.obj(), false);
                 return glib::Propagation::Stop;
@@ -150,6 +155,7 @@ impl Window {
         let pages = &window.imp().pages;
         window.imp().strings.get_or_init(|| strings);
         window.link_with(Linker::of_this_user());
+        window.note_edit_folders_in(Memory::of_this_user());
         // Added and not pushed, so it is there to come back to.
         pages.add(&window.welcome());
         // Whoever goes back leaves no passphrase behind.
@@ -165,6 +171,9 @@ impl Window {
                 }
                 if let Some(importer) = &*window.imp().importer.borrow() {
                     importer.left(page);
+                }
+                if let Some(editor) = &*window.imp().editor.borrow() {
+                    editor.left(page);
                 }
             }
         ));
@@ -431,6 +440,9 @@ impl Window {
         let importer = Importer::new(self);
         let body = column();
         body.append(&importer.side);
+        let memory = self.imp().edit_folders.borrow().clone();
+        let editor = Editor::new(self, &opened.path, memory);
+        body.append(&editor.side);
         let link = self.imp().link.get_or_init(column);
         // It is still on the page of the library that was open before.
         link.unparent();
@@ -438,7 +450,7 @@ impl Window {
         body.append(&close);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
-        let listening = listen(&gallery, &importer, opened.events);
+        let listening = listen(self, &gallery, &importer, &editor, opened.events);
         self.imp().listening.replace(Some(listening));
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
@@ -447,6 +459,7 @@ impl Window {
         self.imp().session.replace(Some(session));
         self.imp().gallery.replace(Some(gallery));
         self.imp().importer.replace(Some(importer));
+        self.imp().editor.replace(Some(editor));
         self.imp().form.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
@@ -465,12 +478,51 @@ impl Window {
         }
     }
 
-    /// Read no more pictures and import no more files, so that the session is the library's only owner. The gallery is given to
-    /// who wants to hear the session out.
-    fn let_gallery_go(&self) -> Option<Rc<Gallery>> {
-        if let Some(importer) = self.imp().importer.take() {
+    /// Note the edit folder of each library in `memory`, and look there for that of a library that is
+    /// opened.
+    pub fn note_edit_folders_in(&self, memory: Option<Memory>) {
+        self.imp().edit_folders.replace(memory);
+    }
+
+    /// Edit the photos of the open library in `folder`.
+    ///
+    /// Nothing happens while no library is open.
+    pub fn edit_in(&self, folder: PathBuf) {
+        if let Some(editor) = &*self.imp().editor.borrow() {
+            editor.use_folder(folder);
+        }
+    }
+
+    /// Whether a file is being imported, sent or collected.
+    fn is_busy(&self) -> bool {
+        let importer = self.imp().importer.borrow();
+        let editor = self.imp().editor.borrow();
+        importer
+            .as_ref()
+            .is_some_and(|importer| importer.is_writing())
+            || editor.as_ref().is_some_and(|editor| editor.is_running())
+    }
+
+    /// Begin no other file.
+    fn end_work(&self) {
+        let (importer, editor) = (
+            self.imp().importer.borrow().clone(),
+            self.imp().editor.borrow().clone(),
+        );
+        if let Some(importer) = importer {
             importer.end();
         }
+        if let Some(editor) = editor {
+            editor.end();
+        }
+    }
+
+    /// Read no more pictures and begin no other file, so that the session is the library's only owner.
+    /// The gallery is given to who wants to hear the session out.
+    fn let_gallery_go(&self) -> Option<Rc<Gallery>> {
+        self.end_work();
+        drop(self.imp().importer.take());
+        drop(self.imp().editor.take());
         let gallery = self.imp().gallery.take();
         if let Some(gallery) = &gallery {
             gallery.let_go();
@@ -506,33 +558,57 @@ impl Window {
     }
 }
 
-/// Pass on to `gallery` and `importer` what the library's session has to tell, until the session is
-/// over.
+/// Pass on to the parts of the library's page what its session has to tell, until the session is over.
+/// It holds them weakly: the gallery outlives its place in the window, to hear the session out.
 fn listen(
+    window: &Window,
     gallery: &Rc<Gallery>,
     importer: &Rc<Importer>,
+    editor: &Rc<Editor>,
     mut events: UnboundedReceiver<Event>,
 ) -> glib::JoinHandle<()> {
+    let window = window.downgrade();
     let (gallery, importer) = (Rc::downgrade(gallery), Rc::downgrade(importer));
+    let editor = Rc::downgrade(editor);
     glib::spawn_future_local(async move {
         while let Some(event) = events.recv().await {
-            if matches!(event, Event::Ended) {
-                // Both, and the importer last, because it closes a window that waits for it.
-                if let Some(gallery) = gallery.upgrade() {
-                    gallery.hear(Event::Ended);
+            let (gallery, importer) = (gallery.upgrade(), importer.upgrade());
+            let editor = editor.upgrade();
+            match event {
+                Event::Ended => {
+                    if let Some(gallery) = gallery {
+                        gallery.hear(Event::Ended);
+                    }
+                    if let Some(importer) = importer {
+                        importer.hear(Event::Ended);
+                    }
+                    if let Some(editor) = editor {
+                        editor.lose_session();
+                    }
                 }
-                if let Some(importer) = importer.upgrade() {
-                    importer.hear(Event::Ended);
+                Event::EditFolder(told) => {
+                    if let Some(editor) = editor {
+                        editor.hear(told);
+                    }
                 }
-            } else if matches!(
-                event,
-                Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. }
-            ) {
-                if let Some(importer) = importer.upgrade() {
-                    importer.hear(event);
+                Event::ImportPlanned(_)
+                | Event::ImportProgress(_)
+                | Event::ImportFinished { .. } => {
+                    if let Some(importer) = importer {
+                        importer.hear(event);
+                    }
                 }
-            } else if let Some(gallery) = gallery.upgrade() {
-                gallery.hear(event);
+                Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {
+                    if let Some(gallery) = gallery {
+                        gallery.hear(event);
+                    }
+                }
+            }
+            if let Some(window) = window.upgrade()
+                && window.imp().is_closing.get()
+                && !window.is_busy()
+            {
+                window.close();
             }
         }
     })

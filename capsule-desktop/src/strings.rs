@@ -3,12 +3,15 @@
 use std::path::Path;
 use std::time::Duration;
 
+use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
-use capsule_app::session::ImportFailure;
+use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
+use capsule_library::export::RefusalReason;
+use capsule_library::export::edit::{EditError, Kind as Returned, UnmatchedReason};
 use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace, SourceGone};
 
 use crate::browse::{Filter, Kind, Photo};
@@ -504,6 +507,119 @@ impl Strings {
             91..=2880 => count("hours", minutes.div_ceil(60)),
             _ => count("days", minutes.div_ceil(1440)),
         }
+    }
+}
+
+impl Strings {
+    /// What a run of an edit folder is doing.
+    #[must_use]
+    pub fn edit_running(&self, which: Which) -> String {
+        self.get(match which {
+            Which::Send => "app.edit_folder.running.send",
+            Which::Check => "app.edit_folder.running.check",
+            Which::Collect => "app.edit_folder.running.collect",
+        })
+    }
+
+    /// What a run of an edit folder did, or would do, a sentence for each thing there is to say.
+    #[must_use]
+    pub fn edit_done(&self, report: &Report) -> Vec<String> {
+        let stopped = (!report.is_finished).then(|| self.get("app.edit_folder.stopped"));
+        let counts = report.counts.iter().map(|(tally, count)| {
+            let key = match tally {
+                Tally::Sent => "app.edit_folder.count.sent",
+                Tally::AlreadyThere => "app.edit_folder.count.already_there",
+                Tally::Pictures => "app.edit_folder.count.pictures",
+                Tally::Changed => "app.edit_folder.count.changed",
+                Tally::Attached => "app.edit_folder.count.attached",
+                Tally::Unchanged => "app.edit_folder.count.unchanged",
+                Tally::AlreadyHeld => "app.edit_folder.count.already_held",
+                Tally::Deleted => "app.edit_folder.count.deleted",
+                Tally::Left if report.which == Which::Send => "app.edit_folder.count.not_sent",
+                Tally::Left => "app.edit_folder.count.not_collected",
+            };
+            self.counted(key, *count)
+        });
+        let mut said: Vec<String> = stopped.into_iter().chain(counts).collect();
+        if said.is_empty() {
+            said.push(self.get("app.edit_folder.nothing"));
+        }
+        said
+    }
+
+    /// What a file that came back is.
+    #[must_use]
+    pub fn edit_taken(&self, file: &Taken) -> String {
+        let key = match file.kind {
+            Returned::Picture => "app.edit_folder.taken.picture",
+            Returned::ChangedPhoto => "app.edit_folder.taken.changed",
+            Returned::Attached => "app.edit_folder.taken.attached",
+        };
+        self.with(key, &[("name", Value::Str(&file.photo))])
+    }
+
+    /// Why a file was not sent or not collected, and what to do about it.
+    #[must_use]
+    pub fn edit_left(&self, why: &Why) -> String {
+        self.get(match why {
+            Why::Unfinished => "app.edit_folder.why.unfinished",
+            Why::Unmatched(UnmatchedReason::NoPhoto) => "app.edit_folder.why.no_photo",
+            Why::Unmatched(UnmatchedReason::SeveralPhotos) => "app.edit_folder.why.several_photos",
+            Why::Unmatched(UnmatchedReason::PhotoGone) => "app.edit_folder.why.photo_gone",
+            Why::Unmatched(UnmatchedReason::InTrash) => "app.edit_folder.why.in_trash",
+            Why::Unmatched(UnmatchedReason::Name) => "app.edit_folder.why.name",
+            Why::Unmatched(UnmatchedReason::NotAFile) => "app.edit_folder.why.not_a_file",
+            Why::Differs => "app.edit_folder.why.differs",
+            Why::Refused(RefusalReason::Hidden) => "app.edit_folder.why.hidden",
+            Why::Refused(RefusalReason::Trashed) => "app.edit_folder.why.trashed",
+            Why::Refused(reason) => return self.edit_failed(&reason.to_string()),
+            Why::Failed(detail) => return self.edit_failed(detail),
+        })
+    }
+
+    /// Why a run of an edit folder did not start.
+    #[must_use]
+    pub fn edit_refused(&self, refused: Refused) -> String {
+        match refused {
+            Refused::NoFolder => self.get("app.edit_folder.refused.no_folder"),
+            Refused::NoPhoto => self.get("app.edit_folder.refused.no_photo"),
+            Refused::Session(ImportRefused::Running) => self.get("app.edit_folder.refused.busy"),
+            Refused::Session(ended @ ImportRefused::Ended(_)) => {
+                self.edit_failed(&ended.to_string())
+            }
+        }
+    }
+
+    /// Why an edit folder cannot be used, and what to do about it.
+    #[must_use]
+    pub fn edit_error(&self, error: &EditError) -> String {
+        match error {
+            EditError::Occupied(path) => {
+                let path = path.display().to_string();
+                let path = [("path", Value::Str(&path))];
+                self.with("app.edit_folder.refused.occupied", &path)
+            }
+            EditError::NoRecord(_) => self.get("app.edit_folder.refused.no_record"),
+            EditError::InLibrary(_) => self.get("app.edit_folder.refused.in_library"),
+            other => self.edit_failed(&other.to_string()),
+        }
+    }
+
+    fn edit_failed(&self, detail: &str) -> String {
+        let detail = [("detail", Value::Str(detail))];
+        self.with("app.edit_folder.failed", &detail)
+    }
+
+    /// The button that sends what is selected.
+    #[must_use]
+    pub fn send_selected(&self, count: usize) -> String {
+        self.counted("app.edit_folder.send.selected", count)
+    }
+
+    /// The button that sends all that is shown.
+    #[must_use]
+    pub fn send_shown(&self, count: usize) -> String {
+        self.counted("app.edit_folder.send.shown", count)
     }
 }
 

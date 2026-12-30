@@ -465,6 +465,7 @@ fn every_control_of_the_grid_and_its_bar_has_a_role_a_name_and_a_state() {
         row(&app.get("app.timeline.level.months")),
         row(&format!("{month} 4")),
         button(&app.get("app.import_folders.open")),
+        button(&app.get("app.edit_folder.open")),
         button(&app.get("app.open_library.close")),
     ];
     app.wait_for_controls(&side, &expected);
@@ -802,6 +803,59 @@ fn every_control_of_the_import_has_a_role_and_a_name() {
         let leave_out = button(&named("exclude.name", title));
         group(key, vec![row(title, &one), leave_out]);
     }
+    expected.push(button(&app.back()));
+    app.wait_for_controls(&app.page(), &expected);
+}
+
+#[gtk4::test]
+fn every_control_of_the_edit_folder_has_a_role_and_a_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let edits = scratch.path().join("edits");
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    let say = |key: &str| app.get(&format!("app.edit_folder.{key}"));
+    let count = |key: &str| {
+        let key = format!("app.edit_folder.{key}");
+        app.strings.with(&key, &[("count", Value::Int(1))])
+    };
+    app.press(&say("open"));
+    app.wait_for(&say("folder.none"));
+    let page = |folder: &str, can: bool| {
+        vec![
+            plain(AccessibleRole::List, &say("title")),
+            line(AccessibleRole::ListItem, &say("folder"), folder, ""),
+            button(&say("choose")),
+            button_if(can, &count("send.selected")),
+            button_if(can, &count("send.shown")),
+            button_if(can, &say("check")),
+            button_if(can, &say("collect")),
+            button_if(can, &say("out.show")),
+        ]
+    };
+    let mut expected = page(&say("folder.none"), false);
+    expected.push(button(&app.back()));
+    app.wait_for_controls(&app.page(), &expected);
+
+    app.window.edit_in(edits.clone());
+    app.press(&count("send.shown"));
+    app.wait_for(
+        &app.strings
+            .with("app.edit_folder.count.sent", &[("count", Value::Int(2))]),
+    );
+    write_photo(&edits.join("holiday.png"));
+    app.press(&say("check"));
+    let left = say("left.not_collected");
+    app.wait_for(&left);
+    let mut expected = page(&edits.display().to_string(), true);
+    expected.push(plain(AccessibleRole::Heading, &left));
+    expected.push(plain(AccessibleRole::List, &left));
+    expected.push(line(
+        AccessibleRole::ListItem,
+        "holiday.png",
+        &say("why.no_photo"),
+        "",
+    ));
     expected.push(button(&app.back()));
     app.wait_for_controls(&app.page(), &expected);
 }

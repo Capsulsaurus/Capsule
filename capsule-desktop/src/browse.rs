@@ -550,6 +550,54 @@ impl Browser {
         Some(undo)
     }
 
+    /// The photos at `places` of the list, for an edit folder. Of a closed stack they are those that
+    /// the list is of: the picks of a burst where the picks are shown, and else all of it.
+    #[must_use]
+    pub fn chosen(&self, places: &[usize]) -> Vec<Uuid> {
+        let is_of_list = self.is_of_list();
+        let mut chosen = Vec::new();
+        for at in places {
+            let members = self.members(*at);
+            let fits: Vec<Uuid> = members.iter().copied().filter(&is_of_list).collect();
+            // Chosen by hand, so what was decided since the list was made keeps none back.
+            chosen.extend(if fits.is_empty() { members } else { fits });
+        }
+        chosen
+    }
+
+    /// Every photo that the list is of, by what it has now. Not all of a stack is that, as in the
+    /// same search with the CLI.
+    #[must_use]
+    pub fn all_chosen(&self) -> Vec<Uuid> {
+        let all = (0..self.len()).flat_map(|at| self.members(at));
+        all.filter(self.is_of_list()).collect()
+    }
+
+    /// The photo at `at`, or all of the closed stack there.
+    fn members(&self, at: usize) -> Vec<Uuid> {
+        let Some(step) = self.pass.steps().get(at) else {
+            return Vec::new();
+        };
+        let members = &self.pass.groups()[step.group].members;
+        let members = step.member.map_or(&members[..], |at| &members[at..=at]);
+        members.iter().map(|member| member.asset_id).collect()
+    }
+
+    /// Tells the photos that the list is of from those it has for their stack alone.
+    fn is_of_list(&self) -> impl Fn(&Uuid) -> bool {
+        let found: Option<HashSet<Uuid>> = match &self.choice {
+            Choice::Found(ids) => Some(ids.iter().copied().collect()),
+            _ => None,
+        };
+        move |id| {
+            found.as_ref().is_none_or(|found| found.contains(id))
+                && self.shelves.photo(*id).is_some_and(|photo| {
+                    let grade = self.pass.grade_of(*id).unwrap_or(photo.grade);
+                    self.filter.takes(photo, grade)
+                })
+        }
+    }
+
     /// Photos went to the trash.
     pub fn remove(&mut self, ids: &[Uuid]) {
         self.shelves.remove(ids);

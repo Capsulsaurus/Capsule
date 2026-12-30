@@ -1419,6 +1419,222 @@
     "message": "Inbox",
     "context": "Navigation title of the list of guest uploads waiting for your review."
   },
+  "app.edit_folder.check": {
+    "message": "Check",
+    "context": "Button (verb) that lists what a collect would take from the edit folder, and takes nothing."
+  },
+  "app.edit_folder.choose": {
+    "message": "Choose Folder…",
+    "context": "Button that chooses the edit folder."
+  },
+  "app.edit_folder.collect": {
+    "message": "Collect Edits",
+    "context": "Button that takes the edited pictures from the edit folder into the library."
+  },
+  "app.edit_folder.collect.description": {
+    "message": "Save the edited pictures in the same folder, then collect them. Each is stacked with its photo.",
+    "context": "Text above the buttons Check and Collect Edits."
+  },
+  "app.edit_folder.count.already_held": {
+    "message": "Already in the library: {count}",
+    "context": "Line of the summary. {count} is a number of files."
+  },
+  "app.edit_folder.count.already_there": {
+    "message": "Photos already in the folder: {count}",
+    "context": "Line of the summary. {count} is a number of photos."
+  },
+  "app.edit_folder.count.attached": {
+    "message": "Files with edit settings: {count}",
+    "context": "Line of the summary. {count} is a number of small files in which the other program keeps its settings for a photo."
+  },
+  "app.edit_folder.count.changed": {
+    "message": "Photos changed by the other program: {count}",
+    "context": "Line of the summary. {count} is a number of photo files that the other program wrote over in the edit folder."
+  },
+  "app.edit_folder.count.deleted": {
+    "message": "Deleted here, not collected again: {count}",
+    "context": "Line of the summary. {count} is a number of files that the user deleted from the library for good."
+  },
+  "app.edit_folder.count.not_collected": {
+    "message": "Not collected: {count}",
+    "context": "Line of the summary. {count} is a number of files."
+  },
+  "app.edit_folder.count.not_sent": {
+    "message": "Not sent: {count}",
+    "context": "Line of the summary. {count} is a number of photos."
+  },
+  "app.edit_folder.count.pictures": {
+    "message": "Edited pictures: {count}",
+    "context": "Line of the summary. {count} is a number of pictures that another program made."
+  },
+  "app.edit_folder.count.sent": {
+    "message": "Files sent: {count}",
+    "context": "Line of the summary. {count} is a number of files."
+  },
+  "app.edit_folder.count.unchanged": {
+    "message": "Unchanged since last time: {count}",
+    "context": "Line of the summary. {count} is a number of files."
+  },
+  "app.edit_folder.description": {
+    "message": "Copies of the photos go to a folder that another program opens. Your originals stay as they are.",
+    "context": "Text at the top of the page."
+  },
+  "app.edit_folder.failed": {
+    "message": "It did not work: {detail}",
+    "context": "Shown with an error. {detail} is a technical reason in English."
+  },
+  "app.edit_folder.folder": {
+    "message": "Edit folder",
+    "context": "Name (noun) of the folder for photos that another program edits. Also the title of the window that chooses it."
+  },
+  "app.edit_folder.folder.none": {
+    "message": "No folder chosen",
+    "context": "Shown as the edit folder before the user chose one."
+  },
+  "app.edit_folder.left.not_collected": {
+    "message": "Not Collected",
+    "context": "Heading of the list of files that were left in the edit folder, each with the reason."
+  },
+  "app.edit_folder.left.not_sent": {
+    "message": "Not Sent",
+    "context": "Heading of the list of photos that were not sent, each with the reason."
+  },
+  "app.edit_folder.nothing": {
+    "message": "There was nothing to do.",
+    "context": "Summary of a run that found nothing."
+  },
+  "app.edit_folder.open": {
+    "message": "Edit in Another Program…",
+    "context": "Button (verb) in the sidebar of the Linux app. Opens the page that sends photos to a folder for another program and collects the edited pictures."
+  },
+  "app.edit_folder.out.none": {
+    "message": "Every photo that was sent has come back.",
+    "context": "Shown when no photo is out for editing."
+  },
+  "app.edit_folder.out.show": {
+    "message": "Show Photos Still Out",
+    "context": "Button that lists the photos that were sent and have no edited picture yet."
+  },
+  "app.edit_folder.out.title": {
+    "message": "Out for Editing",
+    "context": "Title of the list of photos that were sent to another program and have no edited picture yet."
+  },
+  "app.edit_folder.refused.busy": {
+    "message": "Wait until the import or the other task is done.",
+    "context": "Shown when an import, a send or a collect runs already."
+  },
+  "app.edit_folder.refused.in_library": {
+    "message": "This folder is part of the library. Choose another one.",
+    "context": "Shown when the edit folder is inside the library."
+  },
+  "app.edit_folder.refused.no_folder": {
+    "message": "Choose a folder on this computer first.",
+    "context": "Shown when no usable edit folder is chosen."
+  },
+  "app.edit_folder.refused.no_photo": {
+    "message": "There are no photos to send.",
+    "context": "Shown when nothing can be sent."
+  },
+  "app.edit_folder.refused.no_record": {
+    "message": "No photos were sent to this folder. Send some first.",
+    "context": "Shown when the user collects from a folder that is no edit folder."
+  },
+  "app.edit_folder.refused.occupied": {
+    "message": "This file is in the way: {path}. Move it, then send again.",
+    "context": "Shown when a file of the user is where a copy is to go. {path} is its place."
+  },
+  "app.edit_folder.running.check": {
+    "message": "Checking the folder…",
+    "context": "Status while the edit folder is looked through."
+  },
+  "app.edit_folder.running.collect": {
+    "message": "Collecting edits…",
+    "context": "Status while edited pictures are taken into the library."
+  },
+  "app.edit_folder.running.send": {
+    "message": "Sending photos…",
+    "context": "Status while photos are copied to the edit folder."
+  },
+  "app.edit_folder.send.selected": {
+    "message": "Send Selected Photos ({count})",
+    "context": "Button that copies the selected photos to the edit folder. {count} is how many."
+  },
+  "app.edit_folder.send.shown": {
+    "message": "Send All Photos Shown ({count})",
+    "context": "Button that copies every photo of the current list, as the filter leaves it, to the edit folder. {count} is how many."
+  },
+  "app.edit_folder.stop": {
+    "message": "Stop",
+    "context": "Button that stops sending, checking or collecting. What is done stays done."
+  },
+  "app.edit_folder.stopped": {
+    "message": "Stopped before the end. Do the same again to go on.",
+    "context": "First line of the summary of a run that the user stopped."
+  },
+  "app.edit_folder.taken.attached": {
+    "message": "Edit settings of {name}",
+    "context": "Below a file name. {name} is the file name of the photo."
+  },
+  "app.edit_folder.taken.changed": {
+    "message": "Changed copy of {name}. The original is kept.",
+    "context": "Below a file name. {name} is the file name of the photo."
+  },
+  "app.edit_folder.taken.check": {
+    "message": "Would Be Collected",
+    "context": "Heading of the list of files that a collect would take, after Check."
+  },
+  "app.edit_folder.taken.collect": {
+    "message": "Collected",
+    "context": "Heading (past participle) of the list of files that were taken into the library."
+  },
+  "app.edit_folder.taken.picture": {
+    "message": "Edited picture of {name}",
+    "context": "Below a file name. {name} is the file name of the photo."
+  },
+  "app.edit_folder.title": {
+    "message": "Edit in Another Program",
+    "context": "Title of that page (verb)."
+  },
+  "app.edit_folder.why.differs": {
+    "message": "The folder has another version of this file. It stays as it is.",
+    "context": "Why a file with edit settings was not sent."
+  },
+  "app.edit_folder.why.hidden": {
+    "message": "It is hidden.",
+    "context": "Why a photo was not sent."
+  },
+  "app.edit_folder.why.in_trash": {
+    "message": "Its photo is in the trash. Restore it, then collect again.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.name": {
+    "message": "The library cannot keep this file name. Rename the file.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.no_photo": {
+    "message": "No photo that was sent has this name. Start the name with that of the photo.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.not_a_file": {
+    "message": "It is a link or not a plain file. Put the file itself there.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.photo_gone": {
+    "message": "Its photo is no longer in the library.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.several_photos": {
+    "message": "More than one photo that was sent has this name. Give the file the full name of its photo.",
+    "context": "Why a file was not collected."
+  },
+  "app.edit_folder.why.trashed": {
+    "message": "It is in the trash.",
+    "context": "Why a photo was not sent."
+  },
+  "app.edit_folder.why.unfinished": {
+    "message": "It is still being written. Collect again when it is saved.",
+    "context": "Why a file was not collected."
+  },
   "app.enrollment.cancel": {
     "message": "Cancel Setup",
     "context": "Button that abandons the setup ceremony. Leaving is deliberately an explicit act — the screen cannot be swiped away."
