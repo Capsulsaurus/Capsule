@@ -1092,6 +1092,74 @@ fn a_file_left_in_the_trash_is_missed_where_another_device_moved_the_photo() {
     }
 }
 
+/// Sweep the trash until a sweep finds nothing, and say what was purged. With `reopens` the library is
+/// opened anew before each.
+fn sweep(mut ws: Workspace, root: &Path, reopens: bool) -> (Workspace, BTreeSet<Uuid>) {
+    let mut purged = BTreeSet::new();
+    loop {
+        if reopens {
+            drop(ws);
+            ws = Workspace::open(root, b"passphrase", FAST_PARAMS).unwrap();
+        }
+        let gone = expired(&ws);
+        if gone.is_empty() {
+            return (ws, purged);
+        }
+        for id in gone {
+            ws.purge(&id).unwrap();
+            purged.insert(id);
+        }
+    }
+}
+
+/// However often the photo was moved on, and however often the trash is swept, the file waits, and so
+/// does each entry that leads from it to the photo. Once the photo has the file, they all go.
+#[test]
+fn a_file_left_in_the_trash_outlasts_every_sweep_after_three_moves() {
+    for (moved_here, reopens) in [(true, true), (true, false), (false, true), (false, false)] {
+        let what = format!("moved here: {moved_here}, reopens: {reopens}");
+        let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+        // So that no move can make a copy.
+        let original = lib.ws.original_path(&file).unwrap();
+        let away = lib.src.path().join("away");
+        fs::rename(&original, &away).unwrap();
+        let mut way = vec![photo];
+        for name in ["Second", "Third", "Fourth"] {
+            let album = lib.ws.create_album(name).unwrap();
+            let from = way[way.len() - 1];
+            way.push(if moved_here {
+                lib.ws.move_to_album(&from, album).unwrap().asset_id
+            } else {
+                // As the records of another device leave it.
+                let next = lib.ws.new_entry_on(&from, album, None).unwrap();
+                let departed = lib.ws.departed(&from, &next).unwrap();
+                lib.ws.commit_adopted(vec![departed]).unwrap();
+                next
+            });
+        }
+        lost.put_back();
+        let entry = way.pop().unwrap();
+
+        let Fixture { mut ws, root, src } = lib;
+        let mut purged;
+        (ws, purged) = sweep(ws, root.path(), reopens);
+        assert_eq!(purged, BTreeSet::new(), "{what}");
+        assert_eq!(left(&ws, &entry), [(file, true)], "{what}");
+
+        fs::rename(&away, &original).unwrap();
+        ws.set_caption(&entry, "an edit").unwrap();
+        assert_eq!(left(&ws, &entry), [], "{what}");
+        let files = ws.attached_files(&entry);
+        assert_eq!(files.len(), 1, "{what}");
+        way.push(file);
+        (ws, purged) = sweep(ws, root.path(), reopens);
+        assert_eq!(purged, way.into_iter().collect(), "{what}");
+        let kept = ws.original_path(&files[0].asset_id).unwrap();
+        assert_eq!(fs::read(kept).unwrap(), b"a.dop", "{what}");
+        drop(src);
+    }
+}
+
 /// A file whose time in the trash is over cannot come back itself, so the photo gets a copy of it. Until
 /// that can be made the file does not expire while the photo lives.
 #[test]

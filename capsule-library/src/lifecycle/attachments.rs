@@ -519,9 +519,9 @@ impl Workspace {
         found
     }
 
-    /// Those of the `expired` trash entries that a living photo was to have and has not got, with the
-    /// departed photos they are attached to. They wait in the trash, because the file would be lost
-    /// with them.
+    /// Those of the `expired` trash entries that a living photo was to have and has not got, with every
+    /// entry that the photo departed from since. They wait in the trash, because without one of them
+    /// nothing would lead from the file to the living photo.
     pub(super) fn still_missed(&self, expired: &[Uuid]) -> BTreeSet<Uuid> {
         let mut living = BTreeSet::new();
         for id in expired {
@@ -536,11 +536,16 @@ impl Workspace {
             }
         }
         let living: Vec<Uuid> = living.into_iter().collect();
-        let missed = self.behind(&living).into_iter().map(|file| file.file);
-        missed
-            .flat_map(|file| [Some(file), self.photo_of(&file)])
-            .flatten()
-            .collect()
+        let mut kept = BTreeSet::new();
+        for Behind { file, .. } in self.behind(&living) {
+            kept.insert(file);
+            // Each entry on the way is the only thing that says where the photo went next.
+            let mut at = self.photo_of(&file);
+            while let Some(photo) = at.filter(|id| self.is_trashed(id) && kept.insert(*id)) {
+                at = self.heir(&self.assets[&photo]);
+            }
+        }
+        kept
     }
 
     fn turns_as_they_are(&self, photos: &[Uuid]) -> BTreeMap<Uuid, Turn> {
