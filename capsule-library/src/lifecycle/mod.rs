@@ -315,8 +315,8 @@ pub enum LifecycleError {
     /// Nothing was written.
     #[error(
         "the files of photo {asset_id} are in {} and belong in {}. Nothing was changed. \
-         Move that folder back with all that is in it, and try again. Until then the photo can be \
-         seen and exported, but not changed or deleted. `capsule library check` lists such photos",
+         `capsule library check` says what to move back. Until then the photo can be seen and \
+         exported, but not changed or deleted",
         .at.display(),
         .belongs.display()
     )]

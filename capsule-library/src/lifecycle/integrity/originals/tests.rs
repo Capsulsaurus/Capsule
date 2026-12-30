@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 use super::*;
+use crate::library::media_name::Record;
 use crate::lifecycle::fast_workspace;
 
 /// Two photos of one size, so that only the bytes tell them apart.
@@ -537,8 +538,12 @@ fn the_same_bytes_of_another_photo_are_copied() {
 
     fs::remove_file(original(&ws, &twin)).unwrap();
     let place = original(&ws, &one);
-    fs::rename(&place, place.with_file_name("holiday.jpg")).unwrap();
-    let (_, returned) = repair(&ws);
+    let renamed = place.with_file_name("holiday.jpg");
+    fs::rename(&place, &renamed).unwrap();
+    let (report, returned) = repair(&ws);
+    // Both are told of the file that is there, and not of the place it goes to.
+    let found: Vec<_> = report.findings.iter().map(|f| f.found_at.clone()).collect();
+    assert_eq!(found, [Some(renamed.clone()), Some(renamed)]);
     assert!(returned[&one].is_ok() && returned[&twin].is_ok());
     assert_sound(&ws, &one, &two);
 }
@@ -686,5 +691,56 @@ fn a_lost_original_comes_back_under_the_name_of_its_import() {
         let ws = reopen(&lib);
         assert_eq!(fs::read(&place).unwrap(), bytes, "{name}");
         assert_eq!(ws.check(true).findings, [], "{name}");
+    }
+}
+
+/// A copy of the sealed metadata alone in another folder is no second set. The check names the one the
+/// chain commits to, whichever folder it is in, and judges the photo as it always does.
+#[test]
+fn a_lone_copy_of_the_sealed_metadata_is_no_second_set() {
+    for right in ["home", "elsewhere", "neither"] {
+        let lib = TempDir::new().unwrap();
+        let (mut ws, one, two) = library(&lib);
+        let own = Record::SealedMetadata.path_in(original(&ws, &one).parent().unwrap(), &one);
+        let elsewhere = lib.path().join("media/1999/1999-12");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let spare = elsewhere.join(own.file_name().unwrap());
+        fs::copy(&own, &spare).unwrap();
+        if right != "home" {
+            fs::write(&own, b"damaged").unwrap();
+        }
+        if right != "elsewhere" {
+            fs::write(&spare, b"older").unwrap();
+        }
+        let report = ws.check(true);
+        let month = own.parent().unwrap().to_path_buf();
+        let found = (report.findings.iter()).find(|f| f.damage == Damage::FilesTwice);
+        let found = found.unwrap();
+        assert_eq!(
+            (&found.path, found.found_at.as_ref()),
+            (&month, Some(&elsewhere))
+        );
+        let keep = match right {
+            "home" => Some(month),
+            "elsewhere" => Some(elsewhere),
+            _ => None,
+        };
+        assert_eq!(found.longer_history, keep);
+        assert_eq!(
+            report.findings.len(),
+            if right == "neither" { 2 } else { 1 }
+        );
+        assert_eq!(report.originals_hashed, 2, "the originals were read");
+        assert_eq!(report.strays, []);
+        if right == "elsewhere" {
+            fs::rename(&own, lib.path().join("aside")).unwrap();
+            fs::rename(&spare, &own).unwrap();
+        } else if right == "home" {
+            fs::rename(&spare, lib.path().join("aside")).unwrap();
+        } else {
+            continue;
+        }
+        ws.tag_add(&two, "coast").unwrap();
+        assert_sound(&ws, &one, &two);
     }
 }

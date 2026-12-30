@@ -19,7 +19,8 @@ status: 6
       "reason": null,
       "records": [],
       "repaired": false,
-      "server_copy": false
+      "server_copy": false,
+      "shares_folder": false
     }
   ],
   "originals_hashed": 0,

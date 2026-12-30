@@ -155,8 +155,179 @@ fn a_corrected_date_is_no_moved_folder() {
         fs::create_dir_all(moved.parent().unwrap()).unwrap();
         fs::rename(&month, &moved).unwrap();
         let mut ws = reopen(&lib);
+        if lost == "the row" {
+            // A restore files a photo by its latest date, so without the index a month with all of its
+            // files is as good as any.
+            ws.tag_add(&one, "sea").unwrap();
+            assert_eq!(ws.dir_of(ws.asset(&one).unwrap()), moved);
+            continue;
+        }
         assert_refused(&mut ws, &one, &[&moved, &month]);
     }
+}
+
+/// An entry in another album is filed with the photo it was made from, whose date may have been
+/// corrected since its import. It is sound there and can be edited, with the index or without it.
+#[test]
+fn an_entry_made_from_a_corrected_photo_is_in_its_place() {
+    for by_move in [false, true] {
+        for is_indexed in [true, false] {
+            let lib = TempDir::new().unwrap();
+            let (mut ws, [one, two], month) = library(&lib);
+            let corrected = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+            ws.correct_imported_capture_timestamp(&one, corrected)
+                .unwrap();
+            let album = ws.create_album("Other").unwrap();
+            let entry = if by_move {
+                ws.move_to_album(&one, album).unwrap().asset_id
+            } else {
+                ws.add_to_album(&one, album).unwrap().asset_id
+            };
+            let forget = |ws: &Workspace| {
+                for id in [one, two, entry] {
+                    ws.db().remove_representations(&id.to_string()).unwrap();
+                }
+            };
+            for edit in ["coast", "sea"] {
+                if !is_indexed {
+                    forget(&ws);
+                }
+                drop(ws);
+                ws = reopen(&lib);
+                assert_eq!(ws.check(true).findings, []);
+                ws.tag_add(&entry, edit).unwrap();
+                assert_eq!(ws.dir_of(ws.asset(&entry).unwrap()), month);
+            }
+            if !is_indexed {
+                forget(&ws);
+            }
+            drop(ws);
+
+            // Moved with its folder out of the months, it goes back with it.
+            let moved = lib.path().join("media/2020/holiday");
+            fs::create_dir_all(moved.parent().unwrap()).unwrap();
+            fs::rename(&month, &moved).unwrap();
+            let mut ws = reopen(&lib);
+            assert_refused(&mut ws, &two, &[&moved, &month]);
+            let refused = ws.tag_add(&entry, "dusk").unwrap_err();
+            assert!(matches!(refused, LifecycleError::FilesElsewhere { .. }));
+            let report = ws.check(true);
+            assert_eq!(report.findings.len(), 3);
+            for finding in report.findings {
+                assert_eq!(finding.path, month, "{finding:?}");
+                assert!(!finding.shares_folder, "{finding:?}");
+            }
+        }
+    }
+}
+
+/// A photo restored after its date was corrected is filed by the later date, and one more correction
+/// leaves it there, also when the index is lost.
+#[test]
+fn a_restored_photo_stays_where_the_restore_filed_it() {
+    let (lib, other) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, [one, _], _) = library(&lib);
+    let date = |text: &str| ResolvedCapture::outside(text.parse().unwrap());
+    ws.correct_imported_capture_timestamp(&one, date("2011-07-03T10:00:00Z"))
+        .unwrap();
+    let artifact = other.path().join("backup");
+    ws.export_backup_with_params(&artifact, b"passphrase", FAST_PARAMS)
+        .unwrap();
+    ws.db().remove_representations(&one.to_string()).unwrap();
+    drop(ws);
+    fs::remove_dir_all(lib.path().join("media")).unwrap();
+    let mut ws = reopen(&lib);
+    ws.import_backup(&artifact, b"passphrase").unwrap();
+    let month = lib.path().join("media/2011/2011-07");
+    assert_eq!(ws.dir_of(ws.asset(&one).unwrap()), month);
+    ws.correct_imported_capture_timestamp(&one, date("2013-02-03T10:00:00Z"))
+        .unwrap();
+    ws.db().remove_representations(&one.to_string()).unwrap();
+    drop(ws);
+    let mut ws = reopen(&lib);
+    ws.tag_add(&one, "coast").unwrap();
+    assert_eq!(ws.dir_of(ws.asset(&one).unwrap()), month);
+    assert_eq!(ws.check(true).findings, []);
+}
+
+/// Without the index, records that were moved to another month and left their original behind are not
+/// taken for a whole set, so that a purge does not leave the original and call it deleted.
+#[test]
+fn records_apart_from_their_original_are_not_in_their_place() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, _], month) = library(&lib);
+    ws.tag_add(&one, "coast").unwrap();
+    ws.soft_delete(&one, 30).unwrap();
+    let original = ws.original_path(&one).unwrap();
+    ws.db().remove_representations(&one.to_string()).unwrap();
+    drop(ws);
+    let moved = lib.path().join("media/1999/1999-12");
+    copy_set(&month, &moved, &one);
+    for path in media(&lib).into_keys() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let is_original = path == original;
+        if path.parent() == Some(month.as_path())
+            && name.starts_with(&one.simple().to_string())
+            && !is_original
+        {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    fs::remove_file(moved.join(original.file_name().unwrap())).unwrap();
+    let mut ws = reopen(&lib);
+    let refused = ws.purge(&one).unwrap_err();
+    assert!(matches!(refused, LifecycleError::FilesElsewhere { .. }));
+    assert!(original.exists());
+}
+
+/// A month that holds photos in their place is never the folder to move: the check says so of each
+/// photo that does not belong there.
+#[test]
+fn a_folder_that_others_belong_in_is_said_to_be_shared() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, _], month) = library(&lib);
+    let src = TempDir::new().unwrap();
+    let old = src.path().join("old.jpg");
+    fs::write(&old, bytes(7)).unwrap();
+    let album = ws.asset(&one).unwrap().album_id;
+    let third = ws.import_asset(album, &old).unwrap();
+    drop(ws);
+    let wrong = lib.path().join("media/1999/1999-12");
+    copy_set(&month, &wrong, &third);
+    for path in media(&lib).into_keys() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.starts_with(&month) && name.starts_with(&third.simple().to_string()) {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let shared = |ws: &Workspace| {
+        let found = ws.check(false).findings;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            (found[0].asset_id, found[0].damage),
+            (third, Damage::Misplaced)
+        );
+        found[0].shares_folder
+    };
+    assert!(!shared(&reopen(&lib)));
+    // A photo that was filed in that month, and corrected since.
+    let mut ws = reopen(&lib);
+    let neighbour = src.path().join("neighbour.jpg");
+    fs::write(&neighbour, bytes(8)).unwrap();
+    let neighbour = ws.import_asset(album, &neighbour).unwrap();
+    ws.tag_add(&neighbour, "coast").unwrap();
+    ws.db()
+        .remove_representations(&neighbour.to_string())
+        .unwrap();
+    drop(ws);
+    copy_set(&month, &wrong, &neighbour);
+    for path in media(&lib).into_keys() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.starts_with(&month) && name.starts_with(&neighbour.simple().to_string()) {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    assert!(shared(&reopen(&lib)));
 }
 
 fn twice(report: &IntegrityReport) -> Vec<(Uuid, Damage, PathBuf, Option<PathBuf>)> {

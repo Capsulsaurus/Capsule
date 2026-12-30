@@ -303,7 +303,8 @@ done step 1: a file that looks like rubbish may be a photo.
 - If a repair is cut off, run the same command again.
 - If a whole folder of `media/` was renamed or moved, the check says where it is and where it belongs, and
   moves nothing. Move the folder back with everything in it, then check again. Until then you can see and
-  export its photos, and Capsule refuses to change or delete them.
+  export its photos, and Capsule refuses to change or delete them. If only some photos in a folder are in the
+  wrong place, the check says so and names their files. Move only those.
 - If the check says that a photo has two sets of files, it also says which has the longer history. Never move
   one onto the other. Move the one you do not want out of the library's folder, keep it, and check again.
 - If a file or a folder cannot be read, the check says so and leaves it. Look at the disk and the permissions

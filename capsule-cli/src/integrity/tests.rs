@@ -31,6 +31,7 @@ fn shown(damage: Damage, repair: bool) -> String {
             found_at: elsewhere.then(|| "/my photos/media/other".into()),
             records: Vec::new(),
             longer_history: None,
+            shares_folder: false,
             hidden: false,
             repaired: false,
             reason: None,
@@ -89,4 +90,35 @@ fn a_command_in_the_report_can_be_copied() {
         commands.repair(),
         r"capsule library check --library '/it'\''s here' --repair"
     );
+}
+
+/// A folder in which other photos are in their place is never to be moved: the files are named.
+#[test]
+fn a_folder_that_others_belong_in_is_not_to_be_moved() {
+    let found = |shares_folder| CheckedFinding {
+        asset_id: Uuid::nil(),
+        path: "/l/media/2020/2020-12".into(),
+        damage: Damage::Misplaced,
+        server_copy: false,
+        file_name: Some("holiday.jpg".to_owned()),
+        found_at: Some("/l/media/2011/2011-07".into()),
+        records: ["a", "b", "c"].map(str::to_owned).to_vec(),
+        longer_history: None,
+        shares_folder,
+        hidden: false,
+        repaired: false,
+        reason: None,
+    };
+    let shown = |shares_folder| {
+        let report = CheckReport {
+            findings: vec![found(shares_folder)],
+            ..CheckReport::default()
+        };
+        render(&report, false, Path::new("/l"))
+    };
+    let shared = shown(true);
+    assert!(shared.contains("Do not move or rename that folder"));
+    assert!(shared.contains(&Uuid::nil().simple().to_string()));
+    assert!(!shared.contains("Move or rename the folder back"));
+    assert!(shown(false).contains("Move or rename the folder back"));
 }

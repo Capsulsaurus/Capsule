@@ -37,8 +37,11 @@ pub struct CheckedFinding {
     pub found_at: Option<PathBuf>,
     /// For files in another folder: the records that are there, by file name.
     pub records: Vec<String>,
-    /// For files in several folders: the one whose history is the longest, where one is.
+    /// For files in several folders: the one to keep, where that is known. It has the longest history,
+    /// or the only right copy of a single file.
     pub longer_history: Option<PathBuf>,
+    /// For files in another folder: whether that folder also has files that do not go with them.
+    pub shares_folder: bool,
     /// Whether the photo is shown nowhere because of this.
     pub hidden: bool,
     /// Whether this run settled it.
@@ -229,6 +232,7 @@ fn checked(
         found_at: finding.found_at,
         records: finding.records,
         longer_history: finding.longer_history,
+        shares_folder: finding.shares_folder,
         hidden: !repaired
             && finding.damage != Damage::OriginalWithoutRecord
             && workspace.asset(&finding.asset_id).is_none(),
@@ -553,6 +557,17 @@ fn render_way_back(
 /// How many records make a whole set: the sidecar, the chain and the sealed metadata.
 const WHOLE_SET: usize = 3;
 
+/// The files of `photos` that a person moves by hand out of a folder that others stay in.
+fn render_own_files(out: &mut String, photos: &[&CheckedFinding]) {
+    for photo in photos.iter().take(NAMES_SHOWN) {
+        let name = photo.file_name.as_deref().unwrap_or("name not known");
+        let _ = writeln!(out, "    {}  ({name})", photo.asset_id.simple());
+    }
+    if let Some(more) = photos.len().checked_sub(NAMES_SHOWN).filter(|n| *n > 0) {
+        let _ = writeln!(out, "    and {more} more, which --json lists");
+    }
+}
+
 /// The photos whose files are in another folder, by folder: when one was renamed they are many.
 fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
     let mut folders: BTreeMap<(&Path, &Path), Vec<&CheckedFinding>> = BTreeMap::new();
@@ -568,26 +583,40 @@ fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
         if !whole.is_empty() {
             let _ = writeln!(
                 out,
-                "MISPLACED: the files of {} photo(s) are in the wrong folder. Nothing was \
-                 moved.\n    they are in    {}\n    they belong in {}\n  Move or rename \
-                 the folder back, with all that is in it, and check again. If the right folder is \
-                 there already, move the files into it, and replace none that is there. Until then \
-                 you can see and export these photos, and Capsule does not change or delete them. \
-                 The photos themselves were not checked.",
+                "MISPLACED: the files of {} photo(s) are in the wrong folder. Nothing was moved.\n    \
+                 they are in    {}\n    they belong in {}",
                 whole.len(),
                 at.display(),
                 belongs.display()
             );
-            if let [only] = whole.as_slice() {
-                let _ = writeln!(out, "  the photo is {}", only.asset_id);
+            if whole.iter().any(|photo| photo.shares_folder) {
+                out.push_str(
+                    "  Do not move or rename that folder: other photos in it do not go with these. Move \
+                     only the files whose names start as below. Those in its folders derivatives and \
+                     create-metadata go into the folders of the same name. Replace no file that is \
+                     there, and check again:\n",
+                );
+                render_own_files(out, &whole);
+            } else {
+                out.push_str(
+                    "  Move or rename the folder back, with all that is in it, and check again. If the \
+                     right folder is there already, move the files into it, and replace none that is \
+                     there.\n",
+                );
+                if let [only] = whole.as_slice() {
+                    let _ = writeln!(out, "  the photo is {}", only.asset_id);
+                }
             }
+            out.push_str(
+                "  Until then you can see and export these photos, and Capsule does not change or \
+                 delete them. The photos themselves were not checked.\n",
+            );
         }
         for photo in parts {
             let _ = writeln!(
                 out,
-                "MISPLACED: some of the files of photo {} are in the wrong folder. Nothing was \
-                 moved. Move these into {} and check again. The photo itself \
-                 was not checked:",
+                "MISPLACED: some of the files of photo {} are in the wrong folder. Nothing was moved. \
+                 Move these into {} and check again. The photo itself was not checked:",
                 photo.asset_id,
                 belongs.display()
             );
@@ -598,15 +627,64 @@ fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
     }
 }
 
+/// The one file of `found` that is there twice, when that is all: its sealed metadata, which is no
+/// second set.
+fn spare_file(found: &CheckedFinding) -> Option<&str> {
+    match found.records.as_slice() {
+        [only] if only.ends_with(".metadata.bin") => Some(only),
+        _ => None,
+    }
+}
+
+/// A single file that is there twice, `at` and in the folder of `found`, and which to keep.
+fn render_spare(out: &mut String, found: &CheckedFinding, at: &Path, name: &str) {
+    let (own, other) = (found.path.join(name), at.join(name));
+    let _ = writeln!(
+        out,
+        "TWO COPIES OF ONE FILE: photo {} has a file with its information in two folders. Nothing was \
+         changed.",
+        found.asset_id
+    );
+    let _ = match found.longer_history.as_deref() {
+        Some(right) if right == at => writeln!(
+            out,
+            "  The right one is in the wrong folder. Do these in order, and check again:\n    \
+             1. Move this one out of the library's folder: {}\n    \
+             2. Move this one to where that was: {}",
+            own.display(),
+            other.display()
+        ),
+        Some(_) => writeln!(
+            out,
+            "  Keep this one where it is: {}\n  Move this one out of the library's folder, and check \
+             again: {}",
+            own.display(),
+            other.display()
+        ),
+        None => writeln!(
+            out,
+            "  Neither is known to be the right one. Move both out of the library's folder, do not \
+             delete them, and put the first back from a backup of the library:\n    {}\n    {}",
+            own.display(),
+            other.display()
+        ),
+    };
+}
+
 /// The photos with the same files in several folders, by folder and by which history is longer. No
 /// advice here moves one set onto another: what is replaced is gone.
 fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
-    let mut folders: BTreeMap<(&Path, &Path, Option<&Path>), Vec<Uuid>> = BTreeMap::new();
+    let mut folders: BTreeMap<(&Path, &Path, Option<&Path>), Vec<&CheckedFinding>> =
+        BTreeMap::new();
     for found in findings {
         if let (Damage::FilesTwice, Some(at)) = (found.damage, &found.found_at) {
+            if let Some(name) = spare_file(found) {
+                render_spare(out, found, at, name);
+                continue;
+            }
             let longer = found.longer_history.as_deref();
             let photos = folders.entry((at, &found.path, longer)).or_default();
-            photos.push(found.asset_id);
+            photos.push(found);
         }
     }
     for ((at, belongs, longer), photos) in folders {
@@ -618,14 +696,11 @@ fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
             at.display(),
             belongs.display()
         );
-        if let [only] = photos.as_slice() {
-            let _ = writeln!(out, "  the photo is {only}");
-        }
         let _ = match longer {
             Some(longer) => writeln!(
                 out,
-                "  The set in {} has the longer history, so it is most likely the newer one. \
-                 Before you move the other away, look that the photo itself is in this one too.",
+                "  The set in {} has the longer history, so it is most likely the newer one. Before \
+                 you move the other away, look that the photo itself is in this one too.",
                 longer.display()
             ),
             None => writeln!(
@@ -636,10 +711,15 @@ fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
         out.push_str(
             "  Do not move one set onto the other: that replaces its files for good. Move the set you \
              do not want out of the library's folder, do not delete it yet, and check again. Until \
-             then you can see and export these photos, and Capsule does not change or delete them.\n",
+             then you can see and export these photos, and Capsule does not change or delete them. \
+             A folder may hold other photos too, so move only the files whose names start with:\n",
         );
+        render_own_files(out, &photos);
     }
 }
+
+/// How many photos whose files are to be moved one by one are named to a person. `--json` names all.
+const NAMES_SHOWN: usize = 20;
 
 /// How many files that belong to nothing are named to a person. `--json` names all.
 const STRAYS_SHOWN: usize = 20;

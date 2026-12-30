@@ -194,7 +194,7 @@ table! {
     /// Files of an asset are in another folder than the library looks in.
     FilesMisplaced = "files_misplaced", UserAction, Some("capsule library check says where; move them back");
     /// The same files of an asset are in several folders.
-    FilesTwice = "files_twice", UserAction, Some("capsule library check says which history is longer");
+    FilesTwice = "files_twice", UserAction, Some("capsule library check says which one to keep");
     /// The index knows an asset, and none of its files is there.
     FilesMissing = "files_missing", UserAction, Some("Look for renamed files, else restore from a backup");
     /// A capture time disagrees with the original's.

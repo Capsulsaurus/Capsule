@@ -10,7 +10,7 @@
 
 mod originals;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -133,9 +133,13 @@ pub struct Finding {
     /// For the same two: the records that are in [`found_at`](Self::found_at), by file name. A whole
     /// set has a sidecar, a chain and sealed metadata.
     pub records: Vec<String>,
-    /// For [`Damage::FilesTwice`]: the folder whose chain is the longest. `None` when several are as
-    /// long, or cannot be read.
+    /// For [`Damage::FilesTwice`]: the folder whose chain is the longest, or, where only the sealed
+    /// metadata is there twice, the one with the file the chain commits to. `None` when that is not
+    /// one of them, or cannot be read.
     pub longer_history: Option<PathBuf>,
+    /// For the same two: whether [`found_at`](Self::found_at) has files of other photos that belong
+    /// there, or in a third folder. It must not be moved as a whole then.
+    pub shares_folder: bool,
 }
 
 /// What [`Workspace::check`] looked at and found.
@@ -342,6 +346,7 @@ impl Workspace {
                 displaced.insert(id);
             }
         }
+        self.note_shared_folders(&mut report);
         report.strays = unclaimed.settle(self, &found, &report.findings);
         self.find_indexed_without_files(&found, &mut report);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
@@ -409,18 +414,38 @@ impl Workspace {
             }
             return true;
         }
-        let belongs = match (held, recorded.as_slice()) {
+        // Sealed metadata by itself, beside a set that has its own, is no second set.
+        let (sets, spares): (Vec<_>, Vec<_>) =
+            (recorded.iter().copied()).partition(|(_, files)| files.names_asset());
+        if !spares.is_empty() && sets.iter().any(|(_, files)| files.metadata) {
+            let is_in_place = self.judge_sets(id, &sets, report);
+            self.judge_spares(id, &sets, &spares, report);
+            return is_in_place;
+        }
+        self.judge_sets(id, &recorded, report)
+    }
+
+    /// Judge the sets of records of asset `id`, which are in the folders of `recorded`, as
+    /// [`judge_files`](Self::judge_files) does.
+    fn judge_sets(
+        &self,
+        id: Uuid,
+        recorded: &[(&PathBuf, &Files)],
+        report: &mut IntegrityReport,
+    ) -> bool {
+        let held = self.assets.get(&id);
+        let belongs = match (held, recorded) {
             (Some(asset), _) => self.home_folder(asset),
             (None, [(only, _)]) if is_month_folder(&self.root, only) => (*only).clone(),
-            (None, _) => self.folder_by_sidecar(&id, &recorded),
+            (None, _) => self.folder_by_sidecar(&id, recorded),
         };
-        if let [(only, files)] = recorded.as_slice()
+        if let [(only, files)] = recorded
             && **only == belongs
         {
             self.judge_folder(id, only, files, report);
             return true;
         }
-        let longer = self.longest_chain(&id, &recorded);
+        let longer = self.longest_chain(&id, recorded);
         for (dir, files) in recorded.iter().filter(|(dir, _)| **dir != belongs) {
             let is_twice = recorded
                 .iter()
@@ -438,6 +463,92 @@ impl Workspace {
             report.findings.push(finding);
         }
         false
+    }
+
+    /// Report each lone sealed metadata file of `spares` beside the one of `sets`, and which to keep:
+    /// the one the chain commits to.
+    fn judge_spares(
+        &self,
+        id: Uuid,
+        sets: &[(&PathBuf, &Files)],
+        spares: &[(&PathBuf, &Files)],
+        report: &mut IntegrityReport,
+    ) {
+        let held = self.assets.get(&id);
+        let home = held.map(|asset| self.home_folder(asset));
+        let with_metadata = || sets.iter().filter(|(_, files)| files.metadata);
+        let Some((own, _)) = with_metadata()
+            .find(|(dir, _)| Some(*dir) == home.as_ref())
+            .or_else(|| with_metadata().next())
+        else {
+            return;
+        };
+        let read = held
+            .is_none()
+            .then(|| read_chain(&Record::Chain.path_in(own, &id)).ok())
+            .flatten();
+        let committed = held
+            .map(|asset| &asset.chain)
+            .or(read.as_ref())
+            .and_then(|chain| sealing_manifest(chain.records()))
+            .and_then(|sealing| sealing.metadata_blob_hash);
+        let is_right = |dir: &Path| {
+            committed.is_some()
+                && read_whole(&Record::SealedMetadata.path_in(dir, &id))
+                    .is_ok_and(|blob| Some(hash::hash_bytes(&blob)) == committed)
+        };
+        let is_own_right = is_right(own);
+        for (dir, files) in spares {
+            let right = if is_own_right {
+                Some(*own)
+            } else {
+                Some(*dir).filter(|dir| is_right(dir))
+            };
+            if right == Some(*dir) {
+                // It is not lost: this finding says where it is.
+                let lost = Record::SealedMetadata.path_in(own, &id);
+                report
+                    .findings
+                    .retain(|found| found.damage != Damage::MetadataLost || found.path != lost);
+            }
+            let mut finding = self.finding(id, (*own).clone(), Damage::FilesTwice, held);
+            finding.found_at = Some((*dir).clone());
+            finding.records = files.names(&id);
+            finding.longer_history = right.cloned();
+            finding.file_name = finding.file_name.or_else(|| self.imported_name(own, &id));
+            report.findings.push(finding);
+        }
+    }
+
+    /// Mark the findings whose folder has files of other photos that do not go where theirs do.
+    fn note_shared_folders(&self, report: &mut IntegrityReport) {
+        let mut targets: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
+        for finding in &report.findings {
+            if let (Damage::Misplaced | Damage::FilesTwice, Some(at)) =
+                (finding.damage, &finding.found_at)
+            {
+                let of_one = targets.entry(at.clone()).or_default();
+                of_one.insert(finding.path.clone());
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        for asset in self.assets.values() {
+            let dir = self.dir_of(asset);
+            if let Some(of_one) = targets.get_mut(&dir)
+                && self.home_folder(asset) == dir
+            {
+                of_one.insert(dir);
+            }
+        }
+        for finding in &mut report.findings {
+            finding.shares_folder =
+                matches!(finding.damage, Damage::Misplaced | Damage::FilesTwice)
+                    && (finding.found_at.as_ref())
+                        .and_then(|at| targets.get(at))
+                        .is_some_and(|of_one| of_one.len() > 1);
+        }
     }
 
     /// The folder of `recorded` whose chain of the asset `id` is longer than that of any other.
@@ -577,6 +688,7 @@ impl Workspace {
             found_at: None,
             records: Vec::new(),
             longer_history: None,
+            shares_folder: false,
         }
     }
 

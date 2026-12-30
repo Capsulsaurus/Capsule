@@ -6,16 +6,17 @@
 //! write would make a second set of them, and a purge would leave the original where it is, so the
 //! asset is shown and read from where it is, and nothing of it is written.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor::CanonicalError;
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::receipts::CustodyReceipt;
 use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
-use super::open::month_dir_timestamp;
+use super::open::{month_dir_timestamp, original_extension};
 use super::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir};
 use crate::bounded::read_whole;
 use crate::library::media_name::Record;
@@ -166,6 +167,7 @@ impl Workspace {
             });
             found.others.append(&mut others);
         }
+        self.settle_entries();
         if !self.displaced.is_empty() {
             tracing::warn!(
                 assets = self.displaced.len(),
@@ -177,15 +179,23 @@ impl Workspace {
 
     /// The folder the files of `asset`, which are in `dir`, belong in.
     ///
-    /// The capture time its sidecar signs names it as long as no later record could have corrected
-    /// that. Otherwise a month's folder is the right one when the index has the original there, when
-    /// the metadata sealed at the import names it, or when neither can be read. All of that is
-    /// looked at only for an asset whose folder is not that of its capture time.
+    /// The capture time its sidecar signs names it, or the index does, which has the original there.
+    /// Neither may: a later record, or the photo that an entry in another album was made from, can
+    /// have another time than the import, a restore files an asset by its latest one, and the index
+    /// can be lost. Then a month's folder that has all of the files is as good as any, because what is
+    /// written goes to it too. All of that is looked at only for an asset whose folder is not that of
+    /// its capture time.
     pub(super) fn home_of(&self, dir: &Path, asset: &AssetState) -> PathBuf {
         let signed = month_folder_of(&self.root, &asset.sidecar);
         if signed.as_deref() == Some(dir) {
             return dir.to_path_buf();
         }
+        let is_month = is_month_folder(&self.root, dir);
+        let filed = self.filed_in(&asset.asset_id);
+        if is_month && filed.as_deref() == Some(dir) {
+            return dir.to_path_buf();
+        }
+        let is_entry_of_another = asset.sidecar.copied_from.is_some();
         let sealed = asset
             .chain
             .records()
@@ -193,24 +203,76 @@ impl Workspace {
             .filter(|record| record.manifest.core.metadata_blob_hash.is_some())
             .count();
         if sealed <= 1
+            && !is_entry_of_another
             && let Some(signed) = signed
         {
             return signed;
         }
-        let is_month = is_month_folder(&self.root, dir);
-        let filed = self.filed_in(&asset.asset_id);
-        if is_month && filed.as_deref() == Some(dir) {
-            return dir.to_path_buf();
-        }
-        let near = [Some(dir), signed.as_deref(), filed.as_deref()];
-        let created = self.created_in(near.into_iter().flatten(), asset);
-        if is_month && (created.as_deref() == Some(dir) || (created.is_none() && filed.is_none())) {
-            return dir.to_path_buf();
+        // An entry's own first record has the time of the photo it was made from, as that was then.
+        let created = if is_entry_of_another {
+            None
+        } else {
+            let near = [Some(dir), signed.as_deref(), filed.as_deref()];
+            self.created_in(near.into_iter().flatten(), asset)
+        };
+        if is_month {
+            if created.as_deref() == Some(dir) {
+                return dir.to_path_buf();
+            }
+            if filed.is_none() {
+                // Its original beside no record of it: the set was taken apart.
+                let has_original = |dir: &Path| original_extension(dir, &asset.asset_id).is_some();
+                let apart = [created, signed]
+                    .into_iter()
+                    .flatten()
+                    .find(|other| !has_original(dir) && has_original(other));
+                return apart.unwrap_or_else(|| dir.to_path_buf());
+            }
         }
         filed
             .or(created)
             .or(signed)
             .unwrap_or_else(|| self.root.join("media"))
+    }
+
+    /// Send every displaced entry that the index does not have to the folder of the photo it was made
+    /// from. It was filed there, and its own capture time does not say so.
+    fn settle_entries(&mut self) {
+        let lost: Vec<(Uuid, Hash32)> = self
+            .displaced
+            .keys()
+            .filter_map(|id| self.assets.get(id))
+            .filter(|asset| asset.sidecar.copied_from.is_some())
+            .filter(|asset| self.filed_in(&asset.asset_id).is_none())
+            .map(|asset| (asset.asset_id, asset.sidecar.hash))
+            .collect();
+        if lost.is_empty() {
+            return;
+        }
+        let mut photos: HashMap<Hash32, Vec<Uuid>> =
+            lost.iter().map(|(_, hash)| (*hash, Vec::new())).collect();
+        for asset in self.assets.values() {
+            if let Some(same) = photos.get_mut(&asset.sidecar.hash) {
+                same.push(asset.asset_id);
+            }
+        }
+        for (id, hash) in lost {
+            let mut first = id;
+            // An entry may have been made from an entry. No chain of them is longer than their number.
+            for _ in &photos[&hash] {
+                let sidecar = &self.assets[&first].sidecar;
+                match photos[&hash].iter().find(|of| sidecar.is_copy_of(of)) {
+                    Some(source) => first = *source,
+                    None => break,
+                }
+            }
+            let belongs = self.home_folder(&self.assets[&first]);
+            if first != id
+                && let Some(found) = self.displaced.get_mut(&id)
+            {
+                found.belongs = belongs;
+            }
+        }
     }
 
     /// The month's folder the index has the original of `asset_id` in.

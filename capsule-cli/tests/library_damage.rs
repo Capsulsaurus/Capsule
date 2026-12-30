@@ -516,6 +516,26 @@ fn a_moved_metadata_file_is_named_and_not_called_lost() {
     fx.assert_sound();
 }
 
+/// A second copy of the sealed file alone: the report names both files and which one to keep, and calls
+/// it no second set of the photo.
+#[test]
+fn a_copied_metadata_file_is_named_with_the_one_to_keep() {
+    let fx = Fixture::new();
+    let record = fx.record("metadata.bin");
+    let elsewhere = fx.library().join("media/1999/1999-12");
+    std::fs::create_dir_all(&elsewhere).expect("a folder");
+    let copy = elsewhere.join(record.file_name().expect("a name"));
+    std::fs::copy(&record, &copy).expect("copy");
+    let (ok, shown) = fx.check(&[]);
+    assert!(!ok);
+    let keep = format!("Keep this one where it is: {}", record.display());
+    assert!(shown.contains(&keep), "{shown}");
+    assert!(shown.contains(copy.to_str().expect("UTF-8")), "{shown}");
+    assert!(!shown.contains("TWO SETS"), "{shown}");
+    std::fs::rename(&copy, fx.scratch.path().join("the-copy")).expect("move it out");
+    fx.assert_sound();
+}
+
 /// What the check says to do about an original that is a dead link brings the photo back.
 #[cfg(unix)]
 #[test]

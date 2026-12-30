@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use super::*;
 
-const FAST_KDF: Argon2Params = Argon2Params {
+pub(super) const FAST_KDF: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
     p_cost: 1,

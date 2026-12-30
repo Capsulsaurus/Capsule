@@ -41,6 +41,8 @@ pub struct Located(Vec<LocatedOriginal>);
 struct LocatedOriginal {
     asset_id: Uuid,
     path: PathBuf,
+    /// Where the file was when it was read. It is at `path` once the originals before it were returned.
+    seen_at: PathBuf,
     /// The file as it was read, to be renamed. `None` for the original of another asset with the same
     /// bytes, which is copied.
     identity: Option<Identity>,
@@ -331,6 +333,7 @@ impl Workspace {
             tracing::info!(%asset_id, path = %path.display(), "integrity: a lost original is here under another name");
             located.0.push(LocatedOriginal {
                 asset_id,
+                seen_at: path.clone(),
                 path,
                 identity: Some(Identity::of(&meta)),
             });
@@ -339,7 +342,7 @@ impl Workspace {
         let places: HashMap<Uuid, &Path> = located
             .0
             .iter()
-            .map(|found| (found.asset_id, found.path.as_path()))
+            .map(|found| (found.asset_id, found.seen_at.as_path()))
             .collect();
         for finding in report
             .findings
@@ -367,10 +370,12 @@ impl Workspace {
         if wanted.0.is_empty() {
             return;
         }
-        let mut twins: HashMap<Hash32, PathBuf> = HashMap::new();
+        // Where the file will be, and where it is.
+        let mut twins: HashMap<Hash32, (PathBuf, PathBuf)> = HashMap::new();
         for found in &located.0 {
             if let Some(asset) = self.assets.get(&found.asset_id) {
-                twins.insert(asset.sidecar.hash, self.media_path(asset));
+                let places = (self.media_path(asset), found.seen_at.clone());
+                twins.insert(asset.sidecar.hash, places);
             }
         }
         for asset in self.assets.values() {
@@ -383,18 +388,20 @@ impl Workspace {
                 && !twins.contains_key(&digest)
                 && matches!(self.original_state(asset), OriginalState::Sound)
             {
-                twins.insert(digest, self.media_path(asset));
+                let path = self.media_path(asset);
+                twins.insert(digest, (path.clone(), path));
             }
         }
         for (digest, assets) in wanted.0.values().flatten() {
-            let Some(path) = twins.get(digest) else {
+            let Some((path, seen_at)) = twins.get(digest) else {
                 continue;
             };
             for asset_id in assets {
-                tracing::info!(%asset_id, path = %path.display(), "integrity: another photo has the bytes of a lost original");
+                tracing::info!(%asset_id, path = %seen_at.display(), "integrity: another photo has the bytes of a lost original");
                 located.0.push(LocatedOriginal {
                     asset_id: *asset_id,
                     path: path.clone(),
+                    seen_at: seen_at.clone(),
                     identity: None,
                 });
             }
