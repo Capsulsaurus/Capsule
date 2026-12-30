@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind, Read as _};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -328,47 +329,98 @@ impl<'p> Order<'p> {
         room: u64,
         cancel: &CancellationToken,
     ) -> Result<Self, ImportStop> {
-        let siblings = if alike {
+        let sets = if alike {
             maybe_copies(plan, room, cancel)?
         } else {
             Vec::new()
         };
-        // A file whose start does not read is in several of them.
-        let mut groups_of: HashMap<&Path, Vec<usize>> = HashMap::new();
-        for (group, paths) in siblings.iter().enumerate() {
-            for path in paths {
-                groups_of.entry(path).or_default().push(group);
+        let candidates = plan.actions.iter().map(|(candidate, _)| {
+            let members = candidate.members.iter();
+            members.map(|(path, _)| path.as_path())
+        });
+        let (order, looked_at) = Self::with(candidates, sets);
+        tracing::debug!(
+            files = order.jobs.len(),
+            alike = order.alike.len(),
+            looked_at,
+            "import: the order of the files is settled"
+        );
+        Ok(order)
+    }
+
+    /// The order for `candidates`, each given by its members, where the files of `sets` may be copies.
+    /// Every set is gone through once, by the first of its files that comes. Also returns how many
+    /// files were looked at.
+    fn with<M>(candidates: impl Iterator<Item = M>, mut sets: Vec<MaybeCopies<'p>>) -> (Self, usize)
+    where
+        M: Iterator<Item = &'p Path> + Clone,
+    {
+        // The set each file is in, and its group there unless its start does not read.
+        let mut places: HashMap<&Path, (usize, Option<usize>)> = HashMap::new();
+        for (at, set) in sets.iter().enumerate() {
+            for (group, paths) in set.groups.iter().enumerate() {
+                places.extend(paths.iter().map(|path| (*path, (at, Some(group)))));
             }
+            places.extend(set.unread.iter().map(|path| (*path, (at, None))));
         }
         let mut listed = HashSet::new();
         let mut jobs = Vec::new();
-        let mut ends = Vec::with_capacity(plan.actions.len());
-        for (candidate, _) in &plan.actions {
-            let members = candidate.members.iter().map(|(path, _)| path.as_path());
-            let groups = members
+        let mut ends = Vec::new();
+        let mut looked_at = 0;
+        for members in candidates {
+            let copies = members
                 .clone()
-                .filter_map(|path| groups_of.get(path))
-                .flatten();
-            let copies = groups.flat_map(|group| siblings[*group].iter().copied());
-            for path in members.chain(copies) {
+                .filter_map(|path| places.get(path))
+                .flat_map(|(set, group)| sets[*set].take(*group));
+            for path in members.clone().chain(copies) {
+                looked_at += 1;
                 if listed.insert(path) {
                     jobs.push(path);
                 }
             }
             ends.push(jobs.len());
         }
-        let alike = groups_of.into_keys().collect();
-        Ok(Self { jobs, ends, alike })
+        let alike = places.into_keys().collect();
+        (Self { jobs, ends, alike }, looked_at)
     }
 }
 
-/// The sets of files that may be copies of each other. One whose start does not read may be a copy of
-/// any other of its size.
+/// Files of one size that may be copies of each other.
+#[derive(Debug, Clone, Default)]
+struct MaybeCopies<'p> {
+    /// Each file may be a copy of the others in its group.
+    groups: Vec<Vec<&'p Path>>,
+    /// Those whose start does not read. Each may be a copy of any file of the size.
+    unread: Vec<&'p Path>,
+}
+
+impl<'p> MaybeCopies<'p> {
+    /// Take out what a file of `group`, or one that is unread, may be a copy of, in the order it is
+    /// read in. Nothing is given a second time.
+    fn take(&mut self, group: Option<usize>) -> Vec<&'p Path> {
+        let mut groups = match group {
+            // They are gone once a file that is unread came.
+            Some(group) => self.groups.get_mut(group).map(mem::take),
+            None => None,
+        }
+        .into_iter()
+        .chain(match group {
+            Some(_) => Vec::new(),
+            None => mem::take(&mut self.groups),
+        });
+        let mut taken = groups.next().unwrap_or_default();
+        taken.append(&mut self.unread);
+        taken.extend(groups.flatten());
+        taken
+    }
+}
+
+/// The files that may be copies of each other, by their size.
 fn maybe_copies<'p>(
     plan: &'p ImportActionPlan,
     room: u64,
     cancel: &CancellationToken,
-) -> Result<Vec<Vec<&'p Path>>, ImportStop> {
+) -> Result<Vec<MaybeCopies<'p>>, ImportStop> {
     let mut by_len: HashMap<u64, Vec<&Path>> = HashMap::new();
     let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
     for (path, _) in members {
@@ -377,9 +429,14 @@ fn maybe_copies<'p>(
         }
     }
     by_len.retain(|_, paths| paths.len() > 1);
-    let (mut sets, large): (Vec<_>, Vec<_>) = by_len
+    let (small, large): (Vec<_>, Vec<_>) = by_len
         .into_iter()
         .partition(|(len, paths)| len.saturating_mul(paths.len() as u64) <= room || *len <= HEAD);
+    let small = small.into_iter().map(|(_, paths)| MaybeCopies {
+        groups: vec![paths],
+        unread: Vec::new(),
+    });
+    let mut sets: Vec<MaybeCopies> = small.collect();
     let total: usize = large.iter().map(|(_, paths)| paths.len()).sum();
     if total > 0 {
         tracing::info!(
@@ -388,7 +445,7 @@ fn maybe_copies<'p>(
         );
     }
     let mut compared = 0_usize;
-    for (len, paths) in large {
+    for (_, paths) in large {
         let mut by_head: HashMap<Hash32, Vec<&Path>> = HashMap::new();
         let mut unread = Vec::new();
         for path in paths {
@@ -407,17 +464,14 @@ fn maybe_copies<'p>(
                 tracing::info!(compared, total, "import: comparing the starts of files");
             }
         }
-        if by_head.is_empty() {
-            sets.push((len, unread));
-            continue;
+        let mut groups: Vec<_> = by_head.into_values().collect();
+        // One that is alone with its start is a copy of none, unless of one that does not read.
+        groups.retain(|paths| paths.len() > 1 || !unread.is_empty());
+        if !groups.is_empty() || !unread.is_empty() {
+            sets.push(MaybeCopies { groups, unread });
         }
-        sets.extend(by_head.into_values().map(|mut paths| {
-            paths.extend(&unread);
-            (len, paths)
-        }));
     }
-    let sets = sets.into_iter().map(|(_, paths)| paths);
-    Ok(sets.filter(|paths| paths.len() > 1).collect())
+    Ok(sets)
 }
 
 fn head_of(path: &Path) -> io::Result<Hash32> {

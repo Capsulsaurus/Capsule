@@ -160,6 +160,17 @@ once and at a higher load. An open runs on one core, and its peak memory did not
 two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
 spinning disk or over a network it takes longer, and that is not measured.
 
+### The start of an import
+
+The time from the command to the first photo in the library, for 40,000 generated files that all have the same size, which
+may all be copies of each other until they are read. The build before went through all of them again for each file. Three
+runs of each, taking turns, with the release builds on the same machine at a load of 6 to 16.
+
+| Going through files of one size | Median | Fastest to slowest |
+| ------------------------------- | ------ | ------------------ |
+| Again for each file             | 113 s  | 110 to 129 s       |
+| Once                            | 2.7 s  | 2.4 to 2.7 s       |
+
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy
@@ -224,7 +235,9 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
-open and a check list a folder.
+open and a check list a folder, and
+`capsule-library/src/import/sources/tests.rs::files_of_one_size_are_not_compared_with_each_other` how many files an import
+looks at to find its order.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it
