@@ -752,52 +752,121 @@ impl ImportRecords {
     }
 }
 
-fn groups_of(path: &Path) -> Result<Vec<RecordedGroup>, RecordError> {
-    let mut lines = BufReader::new(File::open(path)?).split(b'\n');
-    if read_header(&lines.next().transpose()?.unwrap_or_default())?.mode != ImportMode::Relocate {
-        return Ok(Vec::new());
+/// What a check needs of all import records, read once.
+#[derive(Debug)]
+pub struct ReadRecords {
+    /// The groups that relocating runs took, oldest first.
+    pub(crate) groups: Vec<RecordedGroup>,
+    /// Every asset that a record names, or why that cannot be told: a record, or a line of one, could
+    /// not be read.
+    pub(crate) assets: Result<HashSet<Uuid>, String>,
+}
+
+impl ImportRecords {
+    /// Read every record for a check of the library.
+    #[must_use]
+    pub fn read(&self) -> ReadRecords {
+        let mut read = ReadRecords {
+            groups: Vec::new(),
+            assets: Ok(HashSet::new()),
+        };
+        let runs = match self.run_ids() {
+            Ok(runs) => runs,
+            Err(error) => {
+                read.assets = Err(format!("the import records: {error}"));
+                return read;
+            }
+        };
+        for run_id in runs {
+            let mut groups = Groups::default();
+            let run = read_run_with(&record_path(&self.root, run_id), &mut groups);
+            let named = match run {
+                Ok(run) => {
+                    if run.mode == ImportMode::Relocate {
+                        read.groups.append(&mut groups.found);
+                    }
+                    let damaged = run.damaged_lines;
+                    let ids = run.files.into_iter().filter_map(|file| file.asset_id);
+                    (damaged == 0)
+                        .then_some(ids)
+                        .ok_or_else(|| format!("{damaged} line(s) are damaged"))
+                }
+                Err(error) => {
+                    tracing::warn!(%run_id, %error, "import record: a run was not read");
+                    Err(error.to_string())
+                }
+            };
+            match (named, &mut read.assets) {
+                (Ok(ids), Ok(assets)) => assets.extend(ids),
+                (Err(why), Ok(_)) => read.assets = Err(format!("import record {run_id}: {why}")),
+                (_, Err(_)) => {}
+            }
+        }
+        read
     }
-    let mut groups: Vec<RecordedGroup> = Vec::new();
-    // The groups by their first file, and each file last begun by its asset.
-    let mut known: HashMap<PathBuf, usize> = HashMap::new();
-    let mut begun: HashMap<Uuid, (usize, PathBuf)> = HashMap::new();
-    for raw in lines {
-        match serde_json::from_slice(&raw?) {
-            Ok(Line::Importing {
+}
+
+/// The groups of one run, as its lines tell of them.
+#[derive(Default)]
+struct Groups {
+    found: Vec<RecordedGroup>,
+    /// The groups by their first file.
+    known: HashMap<PathBuf, usize>,
+    /// Each file last begun, by its asset.
+    begun: HashMap<Uuid, (usize, PathBuf)>,
+}
+
+impl Groups {
+    fn see(&mut self, line: &Line) {
+        match line {
+            Line::Importing {
                 source,
                 asset_id,
                 group: Some(group),
-            }) => {
+            } => {
                 let members: Vec<RecordedMember> =
                     group.members.iter().map(RecordedMember::of).collect();
                 let Some(first) = members.first().map(|member| member.path.clone()) else {
-                    continue;
+                    return;
                 };
-                let at = *known.entry(first).or_insert_with(|| {
-                    groups.push(RecordedGroup {
+                let at = *self.known.entry(first).or_insert_with(|| {
+                    self.found.push(RecordedGroup {
                         stack_type: group.stack_type,
                         members,
                     });
-                    groups.len() - 1
+                    self.found.len() - 1
                 });
-                begun.insert(asset_id, (at, source.path.to_path()));
+                self.begun.insert(*asset_id, (at, source.path.to_path()));
             }
-            Ok(Line::Settled {
+            Line::Settled {
                 asset_id,
                 outcome: RecordedOutcome::Imported,
                 ..
-            }) => {
-                if let Some((at, path)) = begun.remove(&asset_id) {
-                    let members = groups[at].members.iter_mut();
+            } => {
+                if let Some((at, path)) = self.begun.remove(asset_id) {
+                    let members = self.found[at].members.iter_mut();
                     for member in members.filter(|member| member.path == path) {
-                        member.asset_id = Some(asset_id);
+                        member.asset_id = Some(*asset_id);
                     }
                 }
             }
             _ => {}
         }
     }
-    Ok(groups)
+}
+
+fn groups_of(path: &Path) -> Result<Vec<RecordedGroup>, RecordError> {
+    let mut lines = BufReader::new(File::open(path)?).split(b'\n');
+    if read_header(&lines.next().transpose()?.unwrap_or_default())?.mode != ImportMode::Relocate {
+        return Ok(Vec::new());
+    }
+    let mut groups = Groups::default();
+    for raw in lines {
+        if let Ok(line) = serde_json::from_slice(&raw?) {
+            groups.see(&line);
+        }
+    }
+    Ok(groups.found)
 }
 
 /// Source files earlier runs read, by path, with the hash of the bytes they had.
@@ -841,6 +910,11 @@ impl KnownSources {
 
 /// Read one record whole.
 fn read_run(path: &Path) -> Result<RecordedRun, RecordError> {
+    read_run_with(path, &mut Groups::default())
+}
+
+/// The run of the record at `path`, whose lines `groups` sees too.
+fn read_run_with(path: &Path, groups: &mut Groups) -> Result<RecordedRun, RecordError> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut raw = Vec::new();
     reader.read_until(b'\n', &mut raw)?;
@@ -856,7 +930,11 @@ fn read_run(path: &Path) -> Result<RecordedRun, RecordError> {
         if raw.trim_ascii().is_empty() {
             continue;
         }
-        match serde_json::from_slice(&raw) {
+        let line = serde_json::from_slice(&raw);
+        if let Ok(line) = &line {
+            groups.see(line);
+        }
+        match line {
             Ok(Line::File {
                 source,
                 outcome,

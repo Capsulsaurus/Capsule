@@ -867,6 +867,10 @@ fn a_raw_whose_row_is_refused_gives_its_place_to_a_later_jpeg() {
     }
 }
 
+fn groups_apart(ws: &Workspace) -> Vec<ApartGroup> {
+    ws.groups_apart(&ImportRecords::of(ws.root()).read())
+}
+
 /// A library with a pair whose halves were both relocated and whose stack could not be written.
 fn with_a_pair_apart(fixture: &Fixture) -> Workspace {
     let split = |fixture: &Fixture| {
@@ -904,7 +908,7 @@ fn with_a_pair_apart(fixture: &Fixture) -> Workspace {
 fn a_pair_left_apart_is_named_and_joined_from_the_record() {
     let fixture = Fixture::with(&[]);
     let mut ws = with_a_pair_apart(&fixture);
-    let apart = ws.groups_apart();
+    let apart = groups_apart(&ws);
     let [group] = &apart[..] else {
         panic!("{apart:?}");
     };
@@ -914,12 +918,34 @@ fn a_pair_left_apart_is_named_and_joined_from_the_record() {
 
     ws.join_group(group).unwrap();
     assert_eq!(shown(&ws), (1, vec![2]));
-    assert_eq!(ws.groups_apart(), []);
+    assert_eq!(groups_apart(&ws), []);
     drop(ws);
     let ws = reopen(&fixture.library());
-    assert_eq!((shown(&ws), ws.groups_apart()), ((1, vec![2]), vec![]));
+    assert_eq!((shown(&ws), groups_apart(&ws)), ((1, vec![2]), vec![]));
     assert_eq!(said(&ws)["pair.jpg"].1.as_deref(), Some("Primary"));
     assert_eq!(ws.check(true).findings, []);
+}
+
+/// A line that cannot be read may name any asset, so nobody can tell which are in no record. What the
+/// other lines say of a pair still holds.
+#[test]
+fn a_damaged_line_costs_no_group() {
+    let fixture = Fixture::with(&[]);
+    let ws = with_a_pair_apart(&fixture);
+    let records = ImportRecords::of(ws.root());
+    assert_eq!(
+        records.read().assets,
+        Ok(ws.asset_ids().into_iter().collect())
+    );
+    let folder = ws.root().join(".library/imports");
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let mut lines = fs::read(&path).unwrap();
+        lines.extend(b"rot\n");
+        fs::write(path, lines).unwrap();
+    }
+    assert!(records.read().assets.unwrap_err().contains("damaged"));
+    assert_eq!(groups_apart(&ws).len(), 1);
 }
 
 /// Any import does it, also one of another folder and one that copies.
@@ -944,12 +970,12 @@ fn a_pair_that_a_person_took_apart_or_threw_away_is_left() {
     for taken in [1, 2] {
         let fixture = Fixture::with(&[]);
         let mut ws = with_a_pair_apart(&fixture);
-        let group = ws.groups_apart().remove(0);
+        let group = groups_apart(&ws).remove(0);
         ws.join_group(&group).unwrap();
         for file in group.members().iter().rev().take(taken) {
             ws.set_stack_membership(&file.asset_id, None).unwrap();
         }
-        assert_eq!(ws.groups_apart(), empty);
+        assert_eq!(groups_apart(&ws), empty);
         let before = said(&ws);
         relocate(&mut ws, &fixture.source());
         assert_eq!(said(&ws), before);
@@ -959,9 +985,9 @@ fn a_pair_that_a_person_took_apart_or_threw_away_is_left() {
     }
     let fixture = Fixture::with(&[]);
     let mut ws = with_a_pair_apart(&fixture);
-    let raw = ws.groups_apart()[0].members()[1].asset_id;
+    let raw = groups_apart(&ws)[0].members()[1].asset_id;
     ws.soft_delete(&raw, 30).unwrap();
-    assert_eq!(ws.groups_apart(), empty);
+    assert_eq!(groups_apart(&ws), empty);
     let before = said(&ws);
     relocate(&mut ws, &fixture.source());
     assert_eq!(said(&ws), before);
@@ -976,7 +1002,7 @@ fn files_that_came_in_one_by_one_are_not_paired() {
     fs::write(fixture.source().join("pair.arw"), b"the raw").unwrap();
     relocate(&mut ws, &fixture.source());
     relocate(&mut ws, &fixture.source());
-    assert_eq!(ws.groups_apart(), []);
+    assert_eq!(groups_apart(&ws), []);
     assert_eq!(shown(&ws), (2, vec![]));
 }
 

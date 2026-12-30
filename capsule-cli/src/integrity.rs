@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use capsule_library::import::ImportRecords;
 use capsule_library::lifecycle::{
     Damage, DerivativesToMake, Finding, LifecycleError, LostRecords, Quarantined, Stray, Workspace,
 };
@@ -231,7 +232,8 @@ pub fn check(
             settled.insert((finding.path.clone(), finding.damage), outcome);
         }
     }
-    let groups = workspace.groups_apart();
+    let import_records = ImportRecords::of(workspace.root()).read();
+    let groups = workspace.groups_apart(&import_records);
     let pairs_apart = groups.iter().map(|group| {
         let outcome = repair.then(|| workspace.join_group(group));
         let files = group.members().iter().map(|file| FileApart {
@@ -245,7 +247,7 @@ pub fn check(
         }
     });
     let pairs_apart = pairs_apart.collect();
-    let mut lost_records = workspace.lost_records();
+    let mut lost_records = workspace.lost_records(&import_records);
     let mut album_documents_written = Vec::new();
     if repair {
         lost_records.albums_without_document.retain(|album_id| {
@@ -841,8 +843,8 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
     let _ = writeln!(
         out,
-        "{} file(s) in the library's media folder belong to no photo in Capsule. They stay where they \
-         are. One may be a photo or a part of one under another name, so look before you delete any:",
+        "{} file(s) in the library's folders media and derivatives belong to no photo in Capsule. They \
+         stay where they are. One may be a photo or a part of one under another name, so look before you delete any:",
         strays.len()
     );
     for stray in strays.iter().take(STRAYS_SHOWN) {

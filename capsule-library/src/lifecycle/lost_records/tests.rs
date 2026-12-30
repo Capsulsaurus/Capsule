@@ -3,6 +3,7 @@ use capsule_core::sidecar::{StackMembership, StackRole};
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::ImportRecords;
 use crate::lifecycle::album::stack_doc_path;
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 
@@ -40,7 +41,7 @@ fn records_dir(lib: &TempDir) -> std::path::PathBuf {
 fn a_whole_library_has_lost_nothing_for_certain() {
     let lib = TempDir::new().unwrap();
     let (ws, _, photo, _) = library(&lib);
-    let lost = ws.lost_records();
+    let lost = ws.lost_records(&ImportRecords::of(ws.root()).read());
     assert_eq!(lost.certain(), 0);
     assert_eq!(
         lost,
@@ -60,7 +61,7 @@ fn the_metadata_of_a_creation_that_is_gone_is_named_until_a_server_has_the_photo
         drop(ws);
         Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap()
     };
-    let lost = ws.lost_records();
+    let lost = ws.lost_records(&ImportRecords::of(ws.root()).read());
     assert_eq!(lost.create_metadata, [photo]);
     assert_eq!(lost.certain(), 1);
 }
@@ -72,14 +73,14 @@ fn a_document_that_is_gone_is_told_by_the_versions_it_left() {
     let document = album_doc_path(lib.path(), &album);
     fs::remove_file(&document).unwrap();
     fs::remove_file(stack_doc_path(lib.path(), &stack)).unwrap();
-    let lost = ws.lost_records();
+    let lost = ws.lost_records(&ImportRecords::of(ws.root()).read());
     assert_eq!(lost.album_documents, [album]);
     assert_eq!(lost.stack_documents, [stack]);
     assert_eq!(lost.albums_without_document, Vec::<Uuid>::new());
 
     // With the whole folder gone, only the photo in the album tells of it.
     fs::remove_dir_all(lib.path().join(".library/docs")).unwrap();
-    let lost = ws.lost_records();
+    let lost = ws.lost_records(&ImportRecords::of(ws.root()).read());
     assert_eq!(lost.albums_without_document, [album]);
     assert_eq!(lost.certain(), 0);
 }
@@ -92,7 +93,7 @@ fn a_record_that_cannot_be_read_is_told_and_nothing_is_concluded() {
     fs::create_dir_all(records_dir(&lib)).unwrap();
     let record = records_dir(&lib).join(format!("{}.jsonl", Uuid::now_v7()));
     fs::write(record, b"not a record\n").unwrap();
-    let lost = ws.lost_records();
+    let lost = ws.lost_records(&ImportRecords::of(ws.root()).read());
     assert_eq!(lost.not_in_an_import_record, Vec::<Uuid>::new());
     assert_eq!(lost.unread.len(), 1, "{lost:?}");
 }
