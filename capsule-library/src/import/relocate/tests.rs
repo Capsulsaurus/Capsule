@@ -789,6 +789,56 @@ fn links_hard_links_and_reserved_names_stay_and_the_rest_goes() {
     assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
 }
 
+/// Of identical files the earliest date is signed, as by an import that copies, also when that file
+/// stays where it is. A file that can be no copy is not read for it.
+#[test]
+fn a_file_that_stays_dates_its_copy_that_goes() {
+    let fixture = Fixture::new();
+    let photo = b"a scan".to_vec();
+    let kept = fixture.write("kept.jpg", &photo, 0);
+    fixture.write("later.jpg", &photo, 500);
+    let other = fixture.write("other.jpg", b"of another size", 1);
+    fs::hard_link(&kept, fixture.dir.path().join("second-name")).unwrap();
+    fs::hard_link(&other, fixture.dir.path().join("third-name")).unwrap();
+    let (read, unread) = (faults::bytes_read(&kept), faults::bytes_read(&other));
+
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    assert_eq!(summary.duplicate_count(), 0);
+    assert_left(&summary, &kept, LeftInPlace::HardLinked);
+    let sidecar = &ws.asset(&ws.asset_ids()[0]).unwrap().sidecar;
+    assert_eq!(sidecar.original_filename.as_deref(), Some("later.jpg"));
+    assert_eq!(sidecar.capture_timestamp, "2020-09-13T12:26:40Z");
+    assert_eq!(faults::bytes_read(&kept), read + photo.len() as u64);
+    assert_eq!(faults::bytes_read(&other), unread, "no other has its size");
+}
+
+/// A leftover of another program beside a photo or in its group stays, and the photos go.
+#[test]
+fn a_tmp_file_beside_a_photo_stays_and_the_photo_goes() {
+    let fixture = Fixture::with(&[
+        ("a.jpg", b"the photo".to_vec()),
+        ("a.jpg.tmp", b"half of the photo".to_vec()),
+        ("pair.arw", b"the raw".to_vec()),
+        ("pair.jpg", b"the jpeg".to_vec()),
+        ("pair.tmp", b"beside the pair".to_vec()),
+    ]);
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!(summary.imported_count(), 3, "{summary:?}");
+    assert_eq!(
+        (summary.left_in_place_count(), summary.error_count()),
+        (2, 0)
+    );
+    for name in ["a.jpg.tmp", "pair.tmp"] {
+        let path = fixture.source().join(name);
+        assert_left(&summary, &path, LeftInPlace::ReservedName);
+    }
+    assert_eq!(files_below(&fixture.source()).len(), 2);
+    assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
+}
+
 /// The library's name of an original is its id and its ending, so the ending can be too long.
 #[test]
 fn a_file_with_too_long_an_ending_stays() {

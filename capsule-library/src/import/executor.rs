@@ -260,7 +260,7 @@ pub(crate) fn execute_batched(
         Order::default()
     });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
-    let reader = Reader::new(workspace, config, volume.as_ref(), &rejoined);
+    let reader = Reader::new(workspace, config, volume.as_ref(), &rejoined).dating_by(&order);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
         reader.read_ahead(*job, path, Previews::Later, allowance)
     };
@@ -658,7 +658,8 @@ impl<'a> RunCopies<'a> {
         enrichment: Option<&SidecarEnrichment>,
     ) {
         let recorded = enrichment.is_some_and(|e| e.capture_time.is_some());
-        if !recorded && !self.are_staged() && !source.says_when_taken() {
+        let says = source.says_when_taken() || source.container_time().is_some();
+        if !recorded && !self.are_staged() && !says {
             source.times = self.earliest_times(path, source.times);
         }
     }
