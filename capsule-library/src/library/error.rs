@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use capsule_core::sidecar::LIBRARY_CONFIG_VERSION;
 use thiserror::Error;
@@ -10,26 +10,30 @@ pub enum LibraryError {
     #[error("library already exists at {0}")]
     AlreadyExists(PathBuf),
 
-    /// A library was to be made where something else is. Nothing was written.
-    #[error("{}", occupied(root, found))]
-    DirectoryNotEmpty {
-        root: PathBuf,
-        /// The first thing there that an unfinished `init_library` does not leave.
-        found: PathBuf,
-    },
+    #[error("directory is not empty")]
+    DirectoryNotEmpty,
 
     /// There is no library in the folder, or no folder.
     #[error("there is no Capsule library at {}", .0.display())]
     NoLibrary(PathBuf),
 
-    /// Making the library was cut off, and nothing but what that left is there: no photo and no
-    /// key. Making it again finishes it.
+    /// The folder holds only names that `init_library` makes, and no version file.
     #[error(
-        "making the library at {} was cut off before it was finished. It holds no photo and no \
-         key. Nothing was changed. Create the library there again to finish it",
+        "{} looks like a library whose creation was cut off. Nothing was imported into it: its \
+         media/ folder holds no file. Nothing was changed. Unless another Capsule is creating it \
+         right now, remove that folder and create the library again",
         .0.display()
     )]
     Unfinished(PathBuf),
+
+    /// The folder has no version file, and holds more than `init_library` makes: a photo, a key.
+    #[error(
+        "{} looks like a library that lost its .library/version.cbor. Do not delete anything in it: \
+         it holds more than a new library does. Nothing was changed. Put that file back from a copy \
+         of the library. The troubleshooting guide says more, under \"Check a library's integrity\"",
+        .0.display()
+    )]
+    VersionMissing(PathBuf),
 
     /// A library was to be created on a network filesystem. Nothing was written.
     #[error(
@@ -117,23 +121,6 @@ pub enum LibraryError {
 
     #[error("CBOR error: {0}")]
     Cbor(String),
-}
-
-/// What stands in the way of a new library at `root`, and what to do about it.
-fn occupied(root: &Path, found: &Path) -> String {
-    let (root_shown, found) = (root.display(), found.display());
-    if root.join(".library").is_dir() {
-        return format!(
-            "{root_shown} is not empty, and an unfinished library does not explain all of it: it \
-             holds {found}. Nothing was changed. If it is a library, put its \
-             `.library/version.cbor` back from a copy of it. Otherwise choose a new or an empty \
-             folder"
-        );
-    }
-    format!(
-        "{root_shown} is not empty: it holds {found}. Nothing was changed. Choose a new or an empty \
-         folder"
-    )
 }
 
 /// Which of the two versions is behind, and what the user can do about it.

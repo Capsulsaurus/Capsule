@@ -31,8 +31,8 @@ fn a_library_that_lost_its_version_file_is_refused() {
 
     let result = open_library(&root);
     assert!(
-        matches!(result, Err(LibraryError::CorruptVersion(_))),
-        "expected CorruptVersion"
+        matches!(result, Err(LibraryError::VersionMissing(_))),
+        "expected VersionMissing"
     );
 }
 

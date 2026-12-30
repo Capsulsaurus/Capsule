@@ -4,11 +4,11 @@ use capsule_core::sidecar::LibraryConfigCbor;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 
 use crate::db::{DatabaseDriver, MigrationError};
+use crate::library::cut_off;
 use crate::library::error::LibraryError;
 use crate::library::filesystem::Filesystem;
 use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
-use crate::library::remains::is_unfinished;
 use crate::library::scrub::{scrub_import_staging, startup_scrub};
 use crate::sidecar_io::{read_library_config, read_library_version, write_library_config};
 
@@ -135,12 +135,12 @@ pub fn repair_config(root: &Path, name: &str) -> Result<(), LibraryError> {
     write_library_config(&path, &config).map_err(|e| LibraryError::Cbor(e.to_string()))
 }
 
-/// `error`, or what explains it: that no library is at `root`, or that making one was cut off.
+/// `error`, or what explains it: that no library is at `root`, or no version file.
 fn explained(root: &Path, error: LibraryError) -> LibraryError {
-    if !root.join(".library").is_dir() {
+    if let Some(explained) = cut_off::explain(root) {
+        explained
+    } else if !root.join(".library").is_dir() {
         LibraryError::NoLibrary(root.to_path_buf())
-    } else if is_unfinished(root) {
-        LibraryError::Unfinished(root.to_path_buf())
     } else {
         error
     }

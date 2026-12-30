@@ -49,8 +49,8 @@ pub(crate) fn init(path: &Path, name: &str, json: bool) -> Result<()> {
 pub(crate) fn describe_error(error: &LibraryError) -> String {
     match error {
         LibraryError::Unfinished(root) => format!(
-            "{error}: `capsule library init {} --name NAME`.",
-            quoted(root)
+            "{error}: remove {root}, then run `capsule library init {root} --name NAME`.",
+            root = quoted(root)
         ),
         LibraryError::ConfigUnreadable { path, .. } => {
             let library = path.ancestors().nth(2).unwrap_or(path);

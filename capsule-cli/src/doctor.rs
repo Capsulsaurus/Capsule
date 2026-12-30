@@ -115,7 +115,13 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
             Ok(("a newer version of Capsule wrote its config", None))
         }
         LifecycleError::Library(LibraryError::Unfinished(_)) => Ok((
-            "making it was cut off, and it holds nothing; `capsule library init` finishes it",
+            "its creation was cut off, and nothing was imported into it; remove the folder and run \
+             `capsule library init` again",
+            None,
+        )),
+        LifecycleError::Library(LibraryError::VersionMissing(_)) => Ok((
+            "its version file, .library/version.cbor, is missing; delete nothing in it, and put \
+             that file back from a copy",
             None,
         )),
         LifecycleError::AccountFileMissing(_) => Ok((

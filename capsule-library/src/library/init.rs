@@ -5,11 +5,11 @@ use capsule_core::sidecar::LibraryConfigCbor;
 use capsule_core::sidecar::library_version::{CURRENT_LIBRARY_VERSION, LibraryVersionCbor};
 
 use crate::db::DatabaseDriver;
+use crate::library::cut_off;
 use crate::library::error::LibraryError;
 use crate::library::filesystem::Filesystem;
 use crate::library::library::Library;
 use crate::library::lock::LibraryLock;
-use crate::library::remains::{CATALOG_FILES, Remains, is_blank};
 use crate::sidecar_io::{write_library_config, write_library_version};
 use crate::utils::paths::sync_dir;
 
@@ -19,10 +19,10 @@ const SKELETON_DIRS: &[&str] = &["media", "index", ".library", ".library/imports
 
 /// Create a new Capsule library at `root` with the given name.
 ///
-/// If `root` does not exist it is created. What an earlier call that was cut off left there is
-/// finished, whatever name that one had. Fails if `root` holds anything else, or is on a network
-/// filesystem. On a failure once this call holds the library's lock, a root it created is removed
-/// again. Before that it removes nothing, because another process may be making its library there.
+/// If `root` does not exist it is created. Fails if `root` is a folder that is not empty, or is on a
+/// network filesystem: no file that is there is ever replaced or removed. On a failure once this call
+/// holds the library's lock, a root it created is removed again. Before that it removes nothing,
+/// because another process may be making its library there; a skeleton of empty directories can stay.
 pub fn init_library(root: &Path, name: &str) -> Result<Library, LibraryError> {
     init_with(root, name, Filesystem::of(root), make_skeleton)
 }
@@ -48,43 +48,36 @@ fn init_with(
         });
     }
     let root_existed = root.exists();
-    if ensure_free(root)? == Remains::Unfinished {
-        tracing::info!(root = %root.display(), "library init: finishing what an earlier one left");
+    if root_existed {
+        let has_entries = fs::read_dir(root)
+            .map_err(LibraryError::Io)?
+            .next()
+            .is_some();
+        if has_entries {
+            return Err(cut_off::explain(root).unwrap_or(LibraryError::DirectoryNotEmpty));
+        }
     }
+
     let made: Vec<&Path> = root.ancestors().take_while(|dir| !dir.is_dir()).collect();
 
     skeleton(root)?;
     // Before anything is written into the skeleton: two processes can create one library at once,
     // and only the holder may go on.
     let lock = LibraryLock::try_acquire(root)?;
-    // The other one may have finished, or somebody put a file there: neither is this call's.
-    ensure_free(root)?;
+    // The other one finished while this one waited for nothing: its library is not this call's.
+    if root.join(".library/version.cbor").exists() {
+        return Err(LibraryError::AlreadyExists(root.to_path_buf()));
+    }
     match fill(root, name, &made) {
         Ok((db, config)) => Ok(Library::new(root.to_path_buf(), db, config, lock)),
         Err(error) => {
             // Still under the lock, so nobody else has begun in it.
-            if !root_existed
-                && ensure_free(root).is_ok()
-                && let Err(left) = fs::remove_dir_all(root)
-            {
+            if !root_existed && let Err(left) = fs::remove_dir_all(root) {
                 tracing::warn!(root = %root.display(), error = %left, "library init: the unfinished library was not removed");
             }
             drop(lock);
             Err(error)
         }
-    }
-}
-
-/// What is at `root`, or a refusal where that is a library, or anything that `init_library` cannot tell
-/// for its own unfinished work.
-fn ensure_free(root: &Path) -> Result<Remains, LibraryError> {
-    match Remains::at(root)? {
-        Remains::Library => Err(LibraryError::AlreadyExists(root.to_path_buf())),
-        Remains::Foreign(found) => Err(LibraryError::DirectoryNotEmpty {
-            root: root.to_path_buf(),
-            found,
-        }),
-        free => Ok(free),
     }
 }
 
@@ -96,7 +89,7 @@ fn fill(
     name: &str,
     made: &[&Path],
 ) -> Result<(DatabaseDriver, LibraryConfigCbor), LibraryError> {
-    let db = new_catalog(&root.join("index/library.sqlite"))?;
+    let db = DatabaseDriver::open(&root.join("index/library.sqlite")).map_err(LibraryError::Db)?;
 
     let config = LibraryConfigCbor::new(name, now_secs());
     write_library_config(&root.join(".library/config.cbor"), &config)
@@ -118,23 +111,6 @@ fn fill(
     .map_err(|e| LibraryError::Cbor(e.to_string()))?;
 
     Ok((db, config))
-}
-
-/// The catalog at `path`. A blank one, which a power cut can leave, is made anew with its log; any
-/// other that does not open stays as it is.
-fn new_catalog(path: &Path) -> Result<DatabaseDriver, LibraryError> {
-    if path.exists() && is_blank(path)? {
-        tracing::info!(path = %path.display(), "library init: the catalog is blank; making a new one");
-        for file in CATALOG_FILES {
-            match fs::remove_file(path.with_file_name(file)) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(LibraryError::Io(error));
-                }
-                _ => {}
-            }
-        }
-    }
-    DatabaseDriver::open(path).map_err(LibraryError::Db)
 }
 
 fn now_secs() -> i64 {

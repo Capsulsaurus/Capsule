@@ -58,19 +58,14 @@ fn a_folder_with_something_in_it_is_refused_and_left_alone() {
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
 }
 
-/// Whichever file it got to, making one there again finishes it.
 #[test]
-fn a_library_whose_making_was_cut_off_is_made_whole() {
+fn a_library_whose_making_was_cut_off_is_refused_and_left_alone() {
     let scratch = TempDir::new().unwrap();
-    for lost in ["version.cbor", "config.cbor"] {
-        let path = scratch.path().join(lost);
-        init_library(&path, "Photos").unwrap().close().unwrap();
-        fs::remove_file(path.join(".library").join(lost)).unwrap();
-        assert_eq!(next_step(&path, Intent::Open), Err(Refusal::NoLibrary));
-        assert_eq!(next_step(&path, Intent::Create), Ok(Step::Create));
-        drop(enter(&path, Step::Create, PASSPHRASE).unwrap());
-        assert_eq!(next_step(&path, Intent::Open), Ok(Step::Unlock));
-    }
+    let path = scratch.path().join("lib");
+    init_library(&path, "Photos").unwrap().close().unwrap();
+    fs::remove_file(path.join(".library/version.cbor")).unwrap();
+    assert_eq!(next_step(&path, Intent::Open), Err(Refusal::NoLibrary));
+    assert_eq!(next_step(&path, Intent::Create), Err(Refusal::NotEmpty));
 }
 
 #[test]

@@ -1,6 +1,7 @@
 pub(crate) mod attestations;
 pub(crate) mod auth_gate;
 pub(crate) mod cache;
+pub(crate) mod cut_off;
 pub(crate) mod error;
 pub(crate) mod filesystem;
 pub(crate) mod init;
@@ -14,7 +15,6 @@ pub(crate) mod open;
 pub(crate) mod paths;
 pub(crate) mod rebuild;
 pub(crate) mod receipts;
-pub(crate) mod remains;
 pub(crate) mod scrub;
 pub(crate) mod space;
 pub(crate) mod storage_verify;
@@ -51,7 +51,6 @@ pub use receipts::{
     CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, ReceiptStoreError,
     append_receipt, authenticate_receipt, load_receipts, verify_receipt,
 };
-pub use remains::is_unfinished;
 pub use space::{available_bytes, largest_asset_fits, streaming_recommended};
 pub use storage_verify::{
     BlobRole, BlobVerdict, DeepResult, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,

@@ -198,8 +198,10 @@ deleting can remove the context you need to recover.
    [](/guides/user-guide/#something-is-missing-or-renamed).
 5. If a command says that `.library/config.cbor` is missing or damaged, run
    `capsule library repair-config <path> --name "Photos"`. That file holds only the library's name and two dates.
-6. If a command says that making the library was cut off, run `capsule library init` for the same folder again.
-   Nothing had been put into it.
+6. If a command says that the creation of the library was cut off, remove the folder it names and run
+   `capsule library init` again. Nothing had been imported into it.
+   If a command says that `.library/version.cbor` is missing, delete nothing: put that file back from a copy of the
+   library. The photos in `media/` are ordinary files and stay readable without it.
 7. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 
 If data is lost or corrupted, report it as a bug with the output of each step. Losing or

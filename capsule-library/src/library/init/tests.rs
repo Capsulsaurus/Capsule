@@ -38,7 +38,7 @@ fn test_init_fails_on_nonempty_dir() {
 
     let result = init_library(tmp.path(), "test");
     assert!(
-        matches!(result, Err(LibraryError::DirectoryNotEmpty { ref found, .. }) if found.ends_with("existing_file.txt")),
+        matches!(result, Err(LibraryError::DirectoryNotEmpty)),
         "expected DirectoryNotEmpty"
     );
 }
@@ -89,38 +89,17 @@ fn a_failure_before_the_lock_is_held_removes_nothing() {
 }
 
 /// One after it is this call's own, and leaves nothing half made.
-#[cfg(unix)]
 #[test]
 fn a_failure_under_the_lock_removes_what_was_made() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
     let failed = init_with(&root, "unlucky", Filesystem::Unidentified, |root| {
         make_skeleton(root)?;
-        // Where the database goes, and nothing can be made.
-        let sealed = fs::Permissions::from_mode(0o555);
-        fs::set_permissions(root.join("index"), sealed).map_err(LibraryError::Io)
+        // Where the database goes.
+        fs::create_dir(root.join("index/library.sqlite")).map_err(LibraryError::Io)
     });
     assert!(matches!(failed, Err(LibraryError::Db(_))));
     assert!(!root.exists());
-}
-
-/// A file that appears between the first look and the lock is not this call's either.
-#[test]
-fn a_file_that_comes_in_meanwhile_is_left() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path().join("lib");
-    let notes = root.join("index/library.sqlite");
-    let failed = init_with(&root, "late", Filesystem::Unidentified, |root| {
-        make_skeleton(root)?;
-        fs::write(root.join("index/library.sqlite"), b"my notes").map_err(LibraryError::Io)
-    });
-    assert!(matches!(
-        failed,
-        Err(LibraryError::DirectoryNotEmpty { .. })
-    ));
-    assert_eq!(fs::read(notes).unwrap(), b"my notes");
 }
 
 /// Two processes creating one library: the one that finds it made, or being made, leaves it be.

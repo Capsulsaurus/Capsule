@@ -1,7 +1,7 @@
-//! A library whose making was cut off, and one that lost its config, through the real `capsule`
+//! A library whose creation was cut off, and one that lost its config, through the real `capsule`
 //! binary: what each command says, and the command that puts it right.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
@@ -33,8 +33,22 @@ fn refuses(home: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// Every path under `folder`, with the bytes of each file.
+fn content(folder: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(content(&path));
+        }
+        found.push((path.clone(), std::fs::read(path).ok()));
+    }
+    found.sort();
+    found
+}
+
 #[test]
-fn a_library_whose_making_was_cut_off_is_finished_by_init() {
+fn a_library_whose_creation_was_cut_off_is_explained_and_left_alone() {
     let scratch = TempDir::new().unwrap();
     let home = scratch.path();
     let library = home.join("my library");
@@ -44,20 +58,27 @@ fn a_library_whose_making_was_cut_off_is_finished_by_init() {
         std::fs::remove_file(library.join(".library").join(lost)).unwrap();
     }
 
-    let said = refuses(home, &["library", "info", at]);
-    assert!(said.contains("cut off"), "{said}");
-    let command = format!("capsule library init '{at}' --name");
-    assert!(said.contains(&command), "{said}");
+    let before = content(&library);
+    for args in [
+        &["library", "init", at, "--name", "Photos", "--json"][..],
+        &["library", "info", at],
+    ] {
+        let said = refuses(home, args);
+        assert!(said.contains("creation was cut off"), "{said}");
+        assert!(said.contains("Nothing was imported"), "{said}");
+        let next = format!("remove '{at}', then run `capsule library init '{at}' --name");
+        assert!(said.contains(&next), "{said}");
+    }
+    assert_eq!(content(&library), before);
 
+    std::fs::remove_dir_all(&library).unwrap();
     succeeds(home, &["library", "init", at, "--name", "Photos"]);
     let info = succeeds(home, &["library", "info", at]);
     assert!(info.contains("Photos"), "{info}");
-    let said = refuses(home, &["library", "init", at, "--json"]);
-    assert!(said.contains("already exists"), "{said}");
 }
 
 #[test]
-fn a_folder_with_a_photo_in_it_is_not_taken_for_an_unfinished_library() {
+fn a_library_with_a_photo_and_no_version_file_is_not_to_be_deleted() {
     let scratch = TempDir::new().unwrap();
     let home = scratch.path();
     let library = home.join("library");
@@ -66,15 +87,16 @@ fn a_folder_with_a_photo_in_it_is_not_taken_for_an_unfinished_library() {
     std::fs::write(library.join("media/holiday.jpg"), b"kept").unwrap();
     std::fs::remove_file(library.join(".library/version.cbor")).unwrap();
 
-    let said = refuses(home, &["library", "init", at, "--json"]);
-    assert!(said.contains("holiday.jpg"), "{said}");
-    assert!(said.contains("Nothing was changed"), "{said}");
-    let said = refuses(home, &["library", "info", at]);
-    assert!(said.contains(".library/version.cbor"), "{said}");
-    assert_eq!(
-        std::fs::read(library.join("media/holiday.jpg")).unwrap(),
-        b"kept"
-    );
+    let before = content(&library);
+    for args in [
+        &["library", "init", at, "--json"][..],
+        &["library", "info", at],
+    ] {
+        let said = refuses(home, args);
+        assert!(said.contains("Do not delete anything"), "{said}");
+        assert!(said.contains(".library/version.cbor"), "{said}");
+    }
+    assert_eq!(content(&library), before);
 }
 
 #[test]

@@ -1035,8 +1035,8 @@ pub(crate) enum LibraryCommands {
     /// the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody
     /// can reset it.
     ///
-    /// If this command is cut off, run it again: it finishes the library. It refuses a folder that
-    /// holds anything else.
+    /// It refuses a folder that is not empty, and changes nothing in it. That is also so after this
+    /// command was cut off: remove the folder, then run it again.
     Init {
         /// Directory for the new library
         path: PathBuf,
