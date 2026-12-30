@@ -6,6 +6,7 @@ use std::time::Duration;
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
 use capsule_app::session::{ImportFailure, ImportRefused};
+use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
@@ -440,11 +441,34 @@ impl Strings {
 
     /// Why nothing was imported, and what to do about it.
     #[must_use]
-    pub fn import_failure(&self, failure: &ImportFailure, size: Size) -> String {
+    pub fn import_failure(&self, failure: &ImportFailure, library: &Path, size: Size) -> String {
         match failure {
             ImportFailure::SourceGone(gone) => self.gone(&gone.0),
             ImportFailure::LibraryGone(gone) => self.gone(&gone.0),
             ImportFailure::NoSpace(space) => self.no_space(*space, size),
+            ImportFailure::Export(found) => {
+                let listed = |(mut paths, more): (Vec<String>, usize)| {
+                    if more > 0 {
+                        paths.push(format!("+ {more}"));
+                    }
+                    paths.join("\n")
+                };
+                let mut said = Vec::new();
+                if !found.loose.is_empty() {
+                    let files = listed(found.loose_lines());
+                    let files = [("files", Value::Str(&files))];
+                    said.push(self.with("app.import_folders.failed.export_loose", &files));
+                }
+                if let Some(command) = foreign_export::command(found, library) {
+                    let folders = listed(found.export_lines());
+                    let both = [
+                        ("folders", Value::Str(&folders)),
+                        ("command", Value::Str(&command)),
+                    ];
+                    said.push(self.with("app.import_folders.failed.export", &both));
+                }
+                said.join("\n\n")
+            }
             ImportFailure::Folder(error) => {
                 let detail = error.to_string();
                 let detail = [("detail", Value::Str(&detail))];

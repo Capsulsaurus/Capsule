@@ -1105,6 +1105,50 @@ fn an_import_whose_source_disappears_says_so_and_goes_on_when_it_is_back() {
     });
 }
 
+/// Pipeline S12, in the window: by a check and by an import, with each of the two answers.
+#[gtk4::test]
+fn an_export_among_the_folders_is_asked_about_before_anything_is_imported() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    std::fs::create_dir_all(new.join("Takeout/Trip")).unwrap();
+    write_photo(&new.join("own.png"));
+    write_photo(&new.join("Takeout/Trip/a.png"));
+    let record = r#"{"photoTakenTime":{"timestamp":"1000000000"}}"#;
+    std::fs::write(new.join("Takeout/Trip/a.png.json"), record).unwrap();
+    let app = App::open(&path);
+    app.window.import([new.clone()]);
+    app.wait_for(&app.import_say("description"));
+
+    let folder = new.join("Takeout").display().to_string();
+    app.press(&app.import_say("check.action"));
+    app.wait_until("the question", asked_in(&app, &folder));
+    app.press(&app.import_say("export.leave_out"));
+    app.press(&app.import_say("start"));
+    app.wait_until("the photo beside it", || app.reports("imported") == Some(1));
+
+    // Named by itself, it is asked about again, and is imported at the user's word.
+    let app = {
+        app.window.close();
+        App::open(&path)
+    };
+    app.wait_for(&app.photos(1));
+    app.window.import([new.join("Takeout")]);
+    app.wait_for(&app.import_say("description"));
+    app.press(&app.import_say("start"));
+    app.wait_until("the question", asked_in(&app, &folder));
+    assert_eq!(app.reports("imported"), None);
+    app.press(&app.import_say("export.as_files"));
+    // The photo, and its record as a file like any other.
+    app.wait_until("both files", || app.reports("imported") == Some(2));
+}
+
+fn asked_in<'a>(app: &'a App, folder: &'a str) -> impl Fn() -> bool + 'a {
+    let is_it = move |text: &String| text.contains(folder) && text.contains("--provider takeout");
+    move || app.texts().iter().any(is_it)
+}
+
 #[gtk4::test]
 fn a_check_shows_what_an_import_would_do_and_what_it_should_leave_out() {
     let scratch = TempDir::new().unwrap();

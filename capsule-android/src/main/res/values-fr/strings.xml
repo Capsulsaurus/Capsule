@@ -673,6 +673,10 @@
     <string name="app_import_folders_exclude_bad">Ce motif ne peut pas être utilisé : %s</string>
     <string name="app_import_folders_exclude_field">Exclure, par exemple *.mov ou Thumbnails</string>
     <string name="app_import_folders_exclude_name">Exclure %s</string>
+    <string name="app_import_folders_export_as_files">Importer comme fichiers ordinaires</string>
+    <string name="app_import_folders_export_leave_out">Exclure l’export</string>
+    <string name="app_import_folders_failed_export">Ces dossiers contiennent un export Google Takeout :\n%1$s\n\nImportées comme fichiers ordinaires, ses photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches de l’export. Cette app ne peut pas lire ces fiches.\n\nExcluez l’export ici, fermez cette fenêtre et importez-le d’abord dans un terminal :\n%2$s\n\nL’export est copié : le disque de la bibliothèque doit avoir de la place pour toutes ses photos et vidéos, et environ un dixième de plus.\n\nImportez ensuite le reste ici. Si vous importez d’abord le reste, les photos présentes des deux côtés ne reçoivent pas ce que disent les fiches.</string>
+    <string name="app_import_folders_failed_export_loose">Ces fiches d’un export Google Takeout se trouvent parmi d’autres fichiers :\n%s\n\nImportées comme fichiers ordinaires, leurs photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches. Déplacez chaque fiche, avec sa photo, dans un nouveau dossier à part, puis importez de nouveau. Créez-en un pour chaque dossier d’origine, afin qu’aucun fichier n’en remplace un autre du même nom. Sur le même disque, rien n’est copié.</string>
     <string name="app_import_folders_failed_folder">Un dossier ne peut pas devenir un album. Renommez-le ou excluez-le. %s</string>
     <string name="app_import_folders_failed_other">Impossible d’importer les fichiers : %s</string>
     <string name="app_import_folders_flag">Marque des nouvelles photos</string>

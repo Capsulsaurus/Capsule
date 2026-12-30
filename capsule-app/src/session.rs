@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, DefaultAlbumContext, Exclusions, FolderAlbumError, FolderAlbums,
-    ImportActionPlan, ImportConfig, ImportExecutionSummary, ImportProgressEvent, ImportRecords,
-    Interlude, NotEnoughSpace, PlanCounts, SourceGone, SourceMetadataIndex, execute_beside, plan,
-    scan_paths_with_records,
+    CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FolderAlbumError,
+    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportExecutionSummary,
+    ImportProgressEvent, ImportRecords, Interlude, NotEnoughSpace, PlanCounts, SourceGone,
+    SourceMetadataIndex, execute_beside, plan, scan_paths_with_records,
 };
 use capsule_library::library::LibraryGone;
 use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
@@ -75,6 +75,8 @@ pub struct Import {
     pub sources: Vec<PathBuf>,
     /// What to leave out of them.
     pub exclusions: Exclusions,
+    /// Whether another service's export among them is refused or read as ordinary files.
+    pub foreign: ForeignExports,
     /// The album to put them in, or `None` for the one the owner's settings give.
     pub album: Option<Uuid>,
     /// Whether each folder right below a source gives its files the album of its name.
@@ -100,6 +102,10 @@ pub enum ImportFailure {
     /// The library's disk does not take writes any more.
     #[error(transparent)]
     LibraryGone(LibraryGone),
+    /// The sources hold an export of another service, which has to be read as one or be said to be
+    /// ordinary files.
+    #[error(transparent)]
+    Export(ExportFound),
     /// A folder has no one album.
     #[error(transparent)]
     Folder(Arc<FolderAlbumError>),
@@ -127,6 +133,8 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for ImportFailure {
             Self::NoSpace(*space)
         } else if let Some(gone) = error.downcast_ref::<LibraryGone>() {
             Self::LibraryGone(gone.clone())
+        } else if let Some(found) = error.downcast_ref::<ExportFound>() {
+            Self::Export(found.clone())
         } else {
             Self::Other(error.to_string())
         }
@@ -505,6 +513,7 @@ fn start_planning(
     let Import {
         sources,
         exclusions,
+        foreign,
         album,
         folders_as_albums,
         skip_unchanged,
@@ -526,7 +535,7 @@ fn start_planning(
     );
     plan_apart(token, planner, move || {
         all_there(&sources).map_err(ImportFailure::SourceGone)?;
-        let (scan, source) = scan_paths_with_records(&sources, &exclusions)?;
+        let (scan, source) = scan_paths_with_records(&sources, &exclusions, foreign)?;
         tracing::info!(
             candidates = scan.candidates.len(),
             covered_files = source.len(),

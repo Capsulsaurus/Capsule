@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::export::{Container, ExportOptions, OriginalsHere, Selection};
 use crate::import::exclude::Exclusions;
+use crate::import::importers::signs::ForeignExports;
 use crate::import::scanner::scan_with_records;
 use crate::import::{
     CancellationToken, ImportConfig, ImportExecutionSummary, ImportOutcome, execute, plan,
@@ -99,7 +100,12 @@ fn import(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
 
 fn import_with(ws: &mut Workspace, src: &Path, config: &ImportConfig) -> ImportExecutionSummary {
     let sources = [src.to_path_buf()];
-    let (found, _) = scan_with_records(&sources, &Exclusions::new::<&str>(&[]).unwrap()).unwrap();
+    let (found, _) = scan_with_records(
+        &sources,
+        &Exclusions::new::<&str>(&[]).unwrap(),
+        ForeignExports::Refuse,
+    )
+    .unwrap();
     let planned = plan(&found, ws.db(), config).unwrap();
     let summary = execute(&planned, ws, config, |_| {}, &CancellationToken::new()).unwrap();
     let failed = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::CorruptUnreadable(_));

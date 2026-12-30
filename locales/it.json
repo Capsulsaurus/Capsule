@@ -3399,6 +3399,26 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "Importa come file normali",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Escludi l’esportazione",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Queste cartelle contengono un’esportazione di Google Takeout:\n{folders}\n\nImportate come file normali, le sue foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede dell’esportazione. Questa app non può leggere quelle schede.\n\nEscludi qui l’esportazione, chiudi questa finestra e importala prima in un terminale:\n{command}\n\nL’esportazione viene copiata, quindi il disco della libreria deve avere spazio per tutte le sue foto e i suoi video, e circa un decimo in più.\n\nPoi importa qui il resto. Se importi prima il resto, le foto presenti in entrambi non ricevono i dati delle schede.",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Queste schede di un’esportazione di Google Takeout si trovano tra altri file:\n{files}\n\nImportate come file normali, le loro foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede. Sposta ogni scheda, insieme alla sua foto, in una nuova cartella a parte e importa di nuovo. Creane una per ogni cartella di provenienza, così nessun file ne sostituisce un altro con lo stesso nome. Sullo stesso disco non viene copiato nulla.",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
+  },
   "app.import_folders.failed.folder": {
     "message": "Una cartella non può diventare un album. Rinominala o escludila. {detail}",
     "origin": "machine",

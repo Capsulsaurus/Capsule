@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::import::exclude::Exclusions;
+use crate::import::importers::signs::ForeignExports;
 use crate::import::scanner::scan_with_records;
 use crate::test_warnings::warnings_of;
 
@@ -66,7 +67,12 @@ struct Read {
 fn read(dir: &TempDir, exclude: &[&str]) -> Read {
     let sources = [dir.path().to_path_buf()];
     let patterns: Vec<String> = exclude.iter().map(|&p| p.to_owned()).collect();
-    let (scan, index) = scan_with_records(&sources, &Exclusions::new(&patterns).unwrap()).unwrap();
+    let (scan, index) = scan_with_records(
+        &sources,
+        &Exclusions::new(&patterns).unwrap(),
+        ForeignExports::Refuse,
+    )
+    .unwrap();
     let name = |path: &Path| {
         let below = path.strip_prefix(dir.path()).unwrap();
         below.to_str().unwrap().to_owned()
@@ -553,8 +559,9 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
 
     let manifest = manifest(&[("a.jpg.json", "json"), ("a.xmp", "xmp")]);
     let sums = format!("{}  {MANIFEST}\n", "1".repeat(64));
-    // A sidecar and a manifest are read to find their format, and then whole.
-    for (name, reads) in [("a.jpg.json", 2), ("a.xmp", 1), (MANIFEST, 2), (SUMS, 1)] {
+    // A sidecar and a manifest are read for the signs of another service's export, then to find their
+    // format, and then whole.
+    for (name, reads) in [("a.jpg.json", 3), ("a.xmp", 1), (MANIFEST, 3), (SUMS, 1)] {
         for passes in 0..=reads {
             let dir = folder(&[
                 ("a.jpg", b"photo"),
@@ -566,7 +573,11 @@ fn an_export_that_goes_away_ends_the_scan_at_any_read() {
             let source = dir.path().to_path_buf();
             let file = source.join(name);
             lose(&source, &file, Op::Open, passes);
-            let scanned = scan_with_records(std::slice::from_ref(&source), &Exclusions::default());
+            let scanned = scan_with_records(
+                std::slice::from_ref(&source),
+                &Exclusions::default(),
+                ForeignExports::Refuse,
+            );
             if passes == reads {
                 assert!(scanned.is_ok(), "{name} is read {reads} times");
             } else {
@@ -601,7 +612,8 @@ fn a_photo_whose_sidecar_does_not_read_is_not_imported() {
 
     // At its start, which tells what it is, and behind it.
     for from in [0, HEAD_BYTES] {
-        fail_from(&json, Op::Read, from, 4);
+        // Two looks at it ask four times each.
+        fail_from(&json, Op::Read, from, 8);
         let read = read(&dir, &[]);
         assert_eq!(read.unread, ["a.jpg", "a.jpg.json", "a.jpg.xmp"], "{from}");
         assert!(!read.records.contains_key("a.jpg"));
@@ -633,7 +645,8 @@ fn two_xmp_files_wait_for_a_manifest_that_does_not_read() {
         ("a.xmp", &xmp()),
         (MANIFEST, &manifest(&entries)),
     ]);
-    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, 4);
+    // Two looks at it ask four times each.
+    fail_from(&dir.path().join(MANIFEST), Op::Read, HEAD_BYTES, 8);
     assert_eq!(read(&dir, &[]).unread, ["a.jpg.xmp", "a.xmp"]);
     let again = read(&dir, &[]);
     assert_eq!(again.kept, ["a.jpg", "a.xmp"]);

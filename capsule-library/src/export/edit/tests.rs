@@ -6,7 +6,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::export::OriginalsHere;
 use crate::import::{
-    CancellationToken, Exclusions, ImportConfig, execute, plan, scan_paths, scan_paths_with_records,
+    CancellationToken, Exclusions, ForeignExports, ImportConfig, execute, plan, scan_paths,
+    scan_paths_with_records,
 };
 use crate::lifecycle::fast_workspace;
 use crate::places::Languages;
@@ -444,7 +445,12 @@ fn an_import_of_the_folder_leaves_the_record_out() {
     let mut desk = Desk::new();
     let photos = desk.import(&[("a.png", &picture("1"))]);
     desk.send(&photos);
-    let (found, _) = scan_paths_with_records(&[desk.folder()], &Exclusions::default()).unwrap();
+    let (found, _) = scan_paths_with_records(
+        &[desk.folder()],
+        &Exclusions::default(),
+        ForeignExports::Refuse,
+    )
+    .unwrap();
     let paths: Vec<_> = found
         .candidates
         .iter()

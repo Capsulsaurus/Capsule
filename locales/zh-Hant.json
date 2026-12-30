@@ -3399,6 +3399,26 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "以一般檔案匯入",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "排除匯出內容",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "這些資料夾包含 Google Takeout 匯出內容：\n{folders}\n\n若以一般檔案匯入，其中的照片會失去只存在於匯出記錄中的日期、地點、說明和相簿。此 App 無法讀取這些記錄。\n\n請在此處排除匯出內容，關閉此視窗，並先在終端機中匯入：\n{command}\n\n匯出內容會被複製，因此圖庫所在磁碟需要有容納其全部照片和影片的空間，並再多出約十分之一。\n\n然後在此處匯入其餘內容。若先匯入其餘內容，兩邊都有的照片將得不到記錄中的資訊。",
+    "origin": "machine",
+    "source": "821dcf7ec890776a"
+  },
+  "app.import_folders.failed.export_loose": {
+    "message": "Google Takeout 匯出內容的這些記錄混在其他檔案中：\n{files}\n\n若以一般檔案匯入，對應的照片會失去只存在於記錄中的日期、地點、說明和相簿。請將每筆記錄連同其照片移到一個新的獨立資料夾，然後重新匯入。請為每個來源資料夾分別建立一個新資料夾，以免同名檔案互相覆蓋。在同一磁碟上移動不會複製任何內容。",
+    "origin": "machine",
+    "source": "af46cd7c6923075b"
+  },
   "app.import_folders.failed.folder": {
     "message": "有一個檔案夾無法轉為相簿。請重新命名或將其排除。{detail}",
     "origin": "machine",
