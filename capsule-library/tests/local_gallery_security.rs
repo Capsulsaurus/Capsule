@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_library::library::{
     ThumbnailSize, media_dir, media_path, meta_cache_path, receipts_path, sidecar_path,
-    thumbnail_path, tmp_path, transcode_h264_path, transcode_live_path, trash_path,
+    thumbnail_path, tmp_path, transcode_h264_path, transcode_live_path,
 };
 use uuid::Uuid;
 
@@ -54,7 +54,7 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 
 // ── SR3: placement audit ─────────────────────────────────────────────────────
 
-/// Every derivative/cache/temp/trash path the `paths` module produces lives under the library
+/// Every derivative/cache/temp path the `paths` module produces lives under the library
 /// root. This is the positive half of the SR3 invariant: nothing the module can hand out escapes
 /// the app-private root.
 #[test]
@@ -72,7 +72,6 @@ fn every_paths_module_output_stays_under_the_library_root() {
         meta_cache_path(root, &uuid),
         transcode_h264_path(root, &uuid),
         transcode_live_path(root, &uuid),
-        trash_path(root, &uuid, "jpg"),
         thumbnail_path(root, &uuid, ThumbnailSize::Xl),
     ];
     // The staging path for atomic writes is derived from an under-root path; it must stay under it.

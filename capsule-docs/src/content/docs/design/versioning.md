@@ -13,6 +13,8 @@ governs:
   - capsule-sdk/src/net/negotiation.rs
   - capsule-sdk/src/upgrade.rs
   - capsule-library/src/db/**
+  - capsule-library/src/library/open.rs
+  - capsule-library/tests/golden_library.rs
   - capsule-cli/src/db/**
 ---
 
@@ -93,6 +95,44 @@ C3. A catalog stamped above the binary's version is refused with an error naming
 C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows :rule[C1] and :rule[C3] with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
 
 C5. A step may drop derived state that inference or generation refills, such as the vector index (:rule[design/ai#V1]), and nothing a sidecar or the user wrote.
+
+:::
+
+## Client Library Format
+
+A library on a disk may be the only copy of what it holds, and no server can repair it. So its formats are pinned before the first real photo goes in: what the local alpha writes, every later build opens or migrates. Working without a server does not make this smaller, because a local library signs and seals its records like any other.
+
+These are the pinned formats, and the list is closed. Their versions are declared in the code and listed in [](/design/foundations/version-registry/).
+
+| Format           | What it covers                                                                                       | Described in                                                              | Version                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Directory layout | Every path under `media/`, `index/` and `.library/`                                                  | [](/design/filesystem/client/#desktop-library-layout)                     | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"}, in `.library/version.cbor`                                                                                                                                                                                                                                                                                                                     |
+| Sidecar          | Every key of the signed record of a photo, with its file dates and the photo it is attached to       | [](/design/metadata/#sidecar-schema-v1) and [](/reference/metadata/)      | :source[SIDECAR_SCHEMA_V1]{file="capsule-core/src/sidecar/sidecar_v1.rs"}                                                                                                                                                                                                                                                                                                                                                            |
+| Signed history   | The provenance chain and the manifests in it, and the album and stack documents                      | [](/design/cryptography/provenance/) and [](/design/organization/#labels) | :source[PROVENANCE_RECORD_VERSION]{file="capsule-core/src/crypto/provenance/record.rs"}, :source[ASSET_MANIFEST_VERSION]{file="capsule-core/src/crypto/provenance/manifest.rs"}, :source[DERIVATIVE_MANIFEST_VERSION]{file="capsule-core/src/crypto/provenance/manifest.rs"}, :source[ALBUM_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/album_doc.rs"}, :source[STACK_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/stack_doc.rs"} |
+| Sealed bytes     | The metadata blobs, and every primitive that signs, seals or derives                                 | [](/design/cryptography/primitives/)                                      | :source[CRYPTO_SUITE_ID]{file="capsule-core/src/crypto/primitives.rs"}, :source[BLOB_FORMAT_VERSION]{file="capsule-core/src/crypto/encryption/header.rs"}                                                                                                                                                                                                                                                                            |
+| Key files        | The account file, the album keystore with the MLS group of each album, and the hardware key's record | [](/design/cryptography/keys/#key-chain)                                  | :source[SEALED_SECRET_VERSION]{file="capsule-core/src/crypto/keys/sealed_secret.rs"}, :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}, :source[GROUP_STATE_VERSION]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}, :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                        |
+| Catalog          | `index/library.sqlite`                                                                               | [](#client-catalog-migration)                                             | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"}                                                                                                                                                                                                                                                                                                                                                                     |
+| Import record    | The lines of `.library/imports/`                                                                     | [](/design/import/pipeline/#import-record)                                | :source[FORMAT]{file="capsule-library/src/import/record.rs"}                                                                                                                                                                                                                                                                                                                                                                         |
+
+The rules hold for the other files of `.library/` as well. The registry lists the version of each that has one.
+
+A golden library is a whole library, committed as an earlier build wrote it, with throwaway keys and generated photos. Its tests open it, edit it, rebuild its index and verify every signature and key in it.
+
+::source{file="capsule-library/tests/golden_library.rs" symbol="Contents"}
+
+:::rules[The pinned library]{complete}
+
+L1. The pin starts when the owner approves this page ([#1919](https://github.com/Capsulsaurus/Capsule/issues/1919)). Until then no library holds a real photo, so a format may still change, and the pull request that changes it records the golden library again.
+
+L2. From then on, a change after which a library in a pinned format would be refused, or read with anything missing, ships in the same pull request with a migration from every pinned format. A new optional key needs none, because an older file only lacks it.
+
+L3. A library opens only at the version of the build, older ones included, and nothing migrates a layout yet. So raising the library version without a migrator would shut every library out: the first raise brings the migrator with it.
+
+L4. A migration loses nothing, and one that is cut short leaves a library that the next open finishes or finds as it was. It does not rewrite a signed or sealed record to bring it up to date: every version a pinned library can hold stays readable (invariant 3).
+
+L5. What the key files hold and how they are sealed may change ([#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)). That migration loses no album key, of any epoch, and every record signed before it still verifies.
+
+L6. A change of a pinned format adds a golden library in the new format. The older ones stay as they were recorded, and every build passes the tests of all of them.
 
 :::
 
@@ -184,6 +224,11 @@ is known, not that there is none.
 | :rule[E1], :rule[E3]                | A proposal quiesces the album, one abort ends it, and a retry makes no second fork           | `capsule-e2e/tests/case_08_upgrade_ceremony.rs::e2e_case_8_a_proposed_upgrade_quiesces_the_album_until_it_is_aborted`, `capsule-server/tests/upgrade.rs::a_quiescing_album_refuses_a_write_that_does_not_name_the_ceremony`, `capsule-server/tests/upgrade.rs::the_drain_count_is_what_the_proposer_waits_on`, `capsule-core/src/crypto/authority/openmls_authority/tests.rs::upgrade_idempotency_no_second_fork_after_resume`, `capsule-core/src/crypto/authority/openmls_authority/tests.rs::upgrade_aborts_on_divergent_frozen_state`                                                                                                                                                                                                                                             | A whole ceremony on a production album ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787))                                                              |
 | :rule[E2]                           | An intent for another album, from another leaf or by a revoked device is refused             | `capsule-core/src/crypto/authority/openmls_authority/tests.rs::an_upgrade_intent_is_bound_to_its_album`, `capsule-core/src/crypto/authority/openmls_authority/tests.rs::an_upgrade_intent_is_accepted_only_from_its_proposers_leaf`, `capsule-server/tests/upgrade.rs::an_intent_by_a_revoked_device_is_refused`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |                                                                                                                                                                    |
 | :rule[E4]                           | A deadline past seven days is refused and the album stays writable                           | `capsule-server/tests/upgrade.rs::a_deadline_past_the_bound_is_refused_and_the_album_stays_writable`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |                                                                                                                                                                    |
+
+- :rule[L3]: `capsule-library/tests/golden_library.rs::the_newest_golden_library_has_the_library_version_of_this_build` and `capsule-library/tests/golden_library.rs::a_library_of_another_version_is_refused_untouched`.
+- :rule[L6]: `capsule-library/tests/golden_library.rs::a_golden_library_opens_whole`, `capsule-library/tests/golden_library.rs::a_golden_library_takes_edits_and_imports`, `capsule-library/tests/golden_library.rs::a_golden_library_rebuilds_its_index` and `capsule-library/tests/golden_library.rs::a_golden_library_gets_its_sidecars_back_from_the_sealed_metadata`. That an older one is not recorded over is not tested. The golden library was made without a server, a hardware key or a camera, so the files that only those make are in none.
+- Not tested: :rule[L1], because it is a date in the life of the project and not of a build.
+- Not tested: :rule[L2], :rule[L4] and :rule[L5], because no pinned format has changed yet. The first change fails the tests of :rule[L6] until its migration is there.
 
 :rule[C2], :rule[C5], :rule[A1] and :rule[A3] have no test named here.
 
