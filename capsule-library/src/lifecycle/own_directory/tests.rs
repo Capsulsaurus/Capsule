@@ -72,6 +72,33 @@ fn a_library_is_on_no_server_until_anything_says_that_it_may_be() {
     assert!(!ws.is_on_no_server(), "after a restart");
 }
 
+/// A directory that is damaged is replaced in memory by one of the first version, which says nothing.
+#[test]
+fn a_directory_that_was_not_taken_may_be_of_an_account() {
+    let dir = TempDir::new().unwrap();
+    drop(fast_workspace(dir.path()));
+    let path = Workspace::directory_path(dir.path());
+    fs::write(&path, b"damaged").unwrap();
+    let ws = Workspace::open(dir.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.device_directory().core.directory_version, 1);
+    assert!(!ws.is_on_no_server());
+    drop(ws);
+
+    fs::remove_file(&path).unwrap();
+    let ws = Workspace::open(dir.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.is_on_no_server(), "no file is no sign");
+}
+
+/// Keys that were left in escrow were left with a server.
+#[test]
+fn an_escrow_is_a_sign_of_an_account() {
+    let dir = TempDir::new().unwrap();
+    let ws = fast_workspace(dir.path());
+    assert!(ws.is_on_no_server());
+    fs::write(ws.seen_escrow_path(), b"not to be read").unwrap();
+    assert!(!ws.is_on_no_server());
+}
+
 /// A device's own directory runs ahead of the server's when a publish fails. What the server still
 /// has is then no rollback.
 #[test]

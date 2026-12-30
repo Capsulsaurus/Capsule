@@ -111,15 +111,21 @@ impl Workspace {
 
     /// Whether this library is known to have no account on any server, so that nothing of it was
     /// ever sent. Each of these says that it may have one: a published directory it took, a server
-    /// key it pinned, another device, and a directory past the first version, since taking an
-    /// account's id signs a new one. So does a file that cannot be looked for.
+    /// key it pinned, an escrow of its keys, another device, and a directory past the first version,
+    /// since taking an account's id signs a new one. So does a directory file that this workspace did
+    /// not take, because the one it made instead is of the first version, and a file that cannot be
+    /// looked for.
     #[must_use]
     pub fn is_on_no_server(&self) -> bool {
         let absent = |path: PathBuf| matches!(path.try_exists(), Ok(false));
         let core = &self.directory.core;
-        core.directory_version == 1
+        let is_as_kept = absent(Self::directory_path(&self.root))
+            || Self::persisted_directory_is(&self.root, &self.directory);
+        is_as_kept
+            && core.directory_version == 1
             && core.devices.len() == 1
             && absent(self.seen_directory_path())
+            && absent(self.seen_escrow_path())
             && absent(attestation_key_pins_path(&self.root))
     }
 
