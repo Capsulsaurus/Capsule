@@ -677,7 +677,8 @@ impl Rehearsal {
 const EXPORT_OWN: [&str; 2] = ["capsule-export.json", "SHA256SUMS"];
 
 /// The time of the whole collection: each file as a photo of 24 megapixels, and each byte as one of
-/// a video. Both are counted in full, so a real collection should need less.
+/// a video. The bytes of the photos are thus counted twice. What a RAW or a larger photo costs is not
+/// in it.
 fn estimate(still: Duration, video_gigabyte: Duration) -> Duration {
     still.mul_f64(COLLECTION_FILES as f64) + video_gigabyte.mul_f64(COLLECTION_BYTES as f64 / 1e9)
 }

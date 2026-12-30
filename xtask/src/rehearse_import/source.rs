@@ -120,7 +120,7 @@ fn write_group(root: &Path, index: usize) -> Result<Vec<SourceFile>> {
     // The files of the first folder lie right in the source, so that they go to no folder's album.
     let folder = match folder {
         0 => String::new(),
-        _ if folder % 3 == 0 => format!("Kyōto {folder:04} – été/"),
+        _ if folder.is_multiple_of(3) => format!("Kyōto {folder:04} – été/"),
         _ => format!("{:04} Trip {folder:04}/", 2008 + folder % 18),
     };
     let stem = format!("{folder}IMG_{:04}", index % FOLDER);
