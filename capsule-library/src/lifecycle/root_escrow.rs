@@ -442,7 +442,7 @@ impl Workspace {
             .map_err(|error| LifecycleError::Io(error.to_string()))
     }
 
-    fn seen_escrow_path(&self) -> PathBuf {
+    pub(super) fn seen_escrow_path(&self) -> PathBuf {
         self.root.join(".library").join(SEEN_FILE)
     }
 }

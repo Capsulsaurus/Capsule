@@ -3236,6 +3236,7 @@ async fn push_in_windows(
             "push: server truth read off the sync feed"
         );
         let chains = held::ServerChains::from_feed(&entries);
+        chains.note_in(workspace, &asset_ids);
         if !options.dry_run {
             summary.held_records =
                 deliver_held_records(remote, &session, workspace, &trashed, &chains).await;

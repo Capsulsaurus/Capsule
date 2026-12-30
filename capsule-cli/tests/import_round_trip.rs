@@ -653,6 +653,77 @@ fn derivative_tiers(library: &Path) -> (usize, usize, usize) {
     )
 }
 
+/// With the CLI's database and the hand-off ledger unreadable, a library that is on no server gets
+/// all its pictures. One that may be on a server gains what its record allows, begins no chain again,
+/// and says what could not be read.
+#[test]
+fn previews_are_made_when_what_was_sent_cannot_be_read() {
+    let fx = fixture();
+    let pixels = (0..3200 * 48).flat_map(|n: u32| [(n % 251) as u8, (n / 3200 * 5) as u8, 90]);
+    let photo: Vec<u8> = b"P6\n3200 48\n255\n"
+        .iter()
+        .copied()
+        .chain(pixels)
+        .collect();
+    std::fs::remove_file(fx.source.join("photo.jpg")).expect("clear the source");
+    std::fs::write(fx.source.join("photo.ppm"), photo).expect("write the photo");
+    fx.run(
+        &[
+            "import",
+            path(&fx.source),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    );
+    let make = || -> serde_json::Value {
+        let args = [
+            "library",
+            "previews",
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&args, true)).expect("one JSON document")
+    };
+    let made = |report: &serde_json::Value| {
+        let unread = report["sent_unread"].as_array().expect("a list").len();
+        (
+            count(report, "thumbnails"),
+            count(report, "previews"),
+            count(report, "maybe_sent"),
+            unread,
+        )
+    };
+
+    // Beside the database is where the ledgers are. Neither reads from here on.
+    let data = fx.home.join("data").join("capsulecli");
+    std::fs::create_dir_all(&data).expect("the CLI's data directory");
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(data.join(format!("capsule.sqlite{suffix}")));
+    }
+    std::fs::write(data.join("capsule.sqlite"), [b'x'; 8192]).expect("damage the database");
+    let ledgers = data.join("peer");
+    let _ = std::fs::remove_dir_all(&ledgers);
+    std::fs::write(&ledgers, b"no directory").expect("damage the ledgers");
+
+    let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.note_published_directory(&ws.device_directory().clone())
+        .expect("the library joins an account");
+    drop(ws);
+    assert_eq!(made(&make()), (0, 1, 0, 2), "the record names a thumbnail");
+
+    let derivatives = sole_asset_on_disk(&fx.library).0.join("derivatives");
+    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    assert_eq!(made(&make()), (0, 0, 1, 2), "no chain is begun again");
+
+    std::fs::remove_file(fx.library.join(".library/directory.seen.cbor")).expect("no account");
+    assert_eq!(made(&make()), (1, 1, 0, 0), "nothing was ever sent");
+}
+
 /// An import makes the thumbnail and says that the preview is still to make; the command makes it.
 /// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
 /// do changes no file.

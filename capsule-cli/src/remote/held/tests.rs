@@ -153,6 +153,29 @@ fn entry(asset_id: &str, manifest_cbor: Vec<u8>, changed_at: &str) -> FeedEntry 
     }
 }
 
+/// The feed says which tiers of an asset it has. A manifest that does not decode may be of any, and
+/// a deleted asset says nothing.
+#[test]
+fn the_feed_names_the_tiers_it_has() {
+    let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+    let of = |id: &Uuid| entry(&id.to_string(), b"x".to_vec(), "2026-10-01T00:00:00Z");
+    let chains = ServerChains::from_feed(&[
+        of(&ids[0]),
+        FeedEntry {
+            derivative_manifests: vec![b"?".to_vec()],
+            ..of(&ids[1])
+        },
+        FeedEntry {
+            kind: ChangeKind::Deleted,
+            ..of(&ids[2])
+        },
+    ]);
+    assert_eq!(chains.tiers[&ids[0]], Some(HashSet::new()));
+    let any = HashSet::from([DerivativeRole::Thumbnail, DerivativeRole::Preview]);
+    assert_eq!(chains.tiers[&ids[1]], Some(any));
+    assert_eq!(chains.tiers[&ids[2]], None);
+}
+
 /// The feed fold: an asset's latest entry names its head (the digest of the record bytes it
 /// carries), an entry with no record still marks the asset indexed, and an id this library does
 /// not use is skipped.

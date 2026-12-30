@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use capsule_core::cbor;
 use capsule_core::content_type::{extension_for, is_extension_of};
@@ -807,6 +807,7 @@ impl Workspace {
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
+            sent: Mutex::default(),
             library,
             argon2_params: params,
             share_links: HashMap::new(),
@@ -1066,6 +1067,7 @@ impl Workspace {
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
+            sent: Mutex::default(),
             library,
             argon2_params: params,
             share_links: HashMap::new(),
@@ -1608,7 +1610,7 @@ impl Workspace {
     }
 
     /// Whether the directory file at `root` already holds exactly `directory`.
-    fn persisted_directory_is(root: &Path, directory: &DeviceDirectory) -> bool {
+    pub(super) fn persisted_directory_is(root: &Path, directory: &DeviceDirectory) -> bool {
         let Ok(on_disk) = fs::read(Self::directory_path(root)) else {
             return false;
         };

@@ -890,6 +890,20 @@ pub(crate) async fn unverified_at(
     Ok(assets)
 }
 
+/// Every asset the feed has listed, whether or not its entry verified.
+pub(crate) async fn listed_assets(db: &LocalDb) -> Result<Vec<Uuid>, SyncStoreError> {
+    let rows: Vec<String> = db
+        .call(|conn| {
+            conn.prepare("SELECT asset_id FROM synced_assets")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await?;
+    let ids = rows.iter().map(|asset| decode_id(asset));
+    ids.filter_map(|id| id.map(|id| feed_asset_uuid(&id)).transpose())
+        .collect()
+}
+
 /// What is remembered of the head of every asset that verified, by the feed's own id bytes.
 pub(crate) async fn verified_heads(
     db: &LocalDb,
