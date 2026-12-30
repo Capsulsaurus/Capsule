@@ -34,7 +34,8 @@ pub enum FileForecast {
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
 /// each file of `plan`, which [`plan_by_reading`](crate::import::plan_by_reading) made, if no file
 /// changes and none fails to be written. It writes nothing. Each
-/// file to be imported is opened and its start and its EXIF are read, and no pixel is decoded.
+/// file to be imported is opened and its start, its EXIF and the index of a video are read, and no
+/// pixel is decoded.
 ///
 /// # Errors
 ///
@@ -99,8 +100,12 @@ pub fn foresee(
                         };
                         if file.dated || primary_dated {
                             CaptureSource::Embedded
-                        } else if let Some(source) = folded() {
+                        } else if let Some(source) = folded().filter(|it| !it.is_stand_in()) {
                             source
+                        } else if file.container_dated {
+                            CaptureSource::Container
+                        } else if let Some(stand_in) = folded() {
+                            stand_in
                         } else if file.file_dated && !copies.are_staged() {
                             CaptureSource::Filesystem
                         } else {

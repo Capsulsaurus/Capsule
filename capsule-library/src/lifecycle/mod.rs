@@ -128,7 +128,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, folded_source, outlook, read_failed, scan_exif, watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;

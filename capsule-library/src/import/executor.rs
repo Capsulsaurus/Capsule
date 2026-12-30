@@ -46,7 +46,7 @@ use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
-    read_failed, scan_exif,
+    read_failed, scan_embedded,
 };
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -686,7 +686,8 @@ impl Decided {
             return None;
         }
         let path = candidate.primary_path();
-        let scanned = |at: &Path, len: u64| scan_exif(at, len).map(|exif| Embedded::of(&exif));
+        let scanned =
+            |at: &Path, len: u64| scan_embedded(path, at, len).map(|exif| Embedded::of(&exif));
         let says = match self.taken.get(path)? {
             Taken::Read(_, source) => return Some(Embedded::of(source.exif())),
             Taken::Staged(staged, _) if let Ok(copy) = &staged.copy => {

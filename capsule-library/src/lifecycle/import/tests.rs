@@ -48,6 +48,7 @@ fn a_capture_time_comes_from_the_first_that_has_one() {
         folded_capture(
             embedded.cloned(),
             folded.map(|capture| (capture.clone(), folded_source(capture, None))),
+            None,
             Some(&file),
             import_clock(),
         )
@@ -62,6 +63,33 @@ fn a_capture_time_comes_from_the_first_that_has_one() {
         (at(1_420_167_845), CaptureSource::Filesystem),
         "the date of the file, to the second"
     );
+}
+
+/// The time of a container comes after what the file and its exporter's record know, and before every
+/// date that only stands in for one, the record's too.
+#[test]
+fn the_time_of_a_container_goes_before_every_stand_in() {
+    let file = file_of("2015-01-02T03:04:05Z");
+    let (exif, record, container) = (at(1_622_505_600), at(1_000_000_000), at(1_646_370_367));
+    let pick = |embedded: Option<&ResolvedCapture>, folded: Option<CaptureSource>| {
+        folded_capture(
+            embedded.cloned(),
+            folded.map(|source| (record.clone(), source)),
+            Some(container.clone()),
+            Some(&file),
+            import_clock(),
+        )
+    };
+    let stated = (container.clone(), CaptureSource::Container);
+    let exporter = CaptureSource::Exporter;
+    assert_eq!(
+        pick(Some(&exif), Some(exporter)),
+        (exif, CaptureSource::Embedded)
+    );
+    assert_eq!(pick(None, Some(exporter)), (record.clone(), exporter));
+    assert_eq!(pick(None, Some(CaptureSource::Filesystem)), stated);
+    assert_eq!(pick(None, Some(CaptureSource::ImportClock)), stated);
+    assert_eq!(pick(None, None), stated);
 }
 
 /// An adapter's folded time is the EXIF of the photo an edit was made of, or the exporter's.
@@ -89,7 +117,7 @@ fn a_folded_time_with_an_offset_source_is_embedded_metadata() {
 
 #[test]
 fn capture_falls_back_to_import_time_when_nothing_has_one() {
-    let (capture, source) = folded_capture(None, None, None, import_clock());
+    let (capture, source) = folded_capture(None, None, None, None, import_clock());
     assert_eq!(capture.tz, None);
     assert_eq!(source, CaptureSource::ImportClock);
     assert_eq!(capture, at(1_767_225_600), "in whole seconds");

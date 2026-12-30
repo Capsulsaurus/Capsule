@@ -897,6 +897,7 @@ fn the_source_of_a_capture_time_is_additive() {
     for source in [
         CaptureSource::Embedded,
         CaptureSource::Exporter,
+        CaptureSource::Container,
         CaptureSource::Filesystem,
         CaptureSource::ImportClock,
     ] {
@@ -917,8 +918,10 @@ fn the_source_of_a_capture_time_is_additive() {
 fn a_correction_ends_a_stand_in_date() {
     let mut s = minimal();
     assert_eq!(s.stand_in_date(), None, "nobody recorded where it is from");
-    s.capture_source = Some(CaptureSource::Embedded);
-    assert_eq!(s.stand_in_date(), None);
+    for source in [CaptureSource::Embedded, CaptureSource::Container] {
+        s.capture_source = Some(source);
+        assert_eq!(s.stand_in_date(), None);
+    }
     for source in [CaptureSource::Filesystem, CaptureSource::ImportClock] {
         s.capture_source = Some(source);
         assert_eq!(s.stand_in_date(), Some(source));

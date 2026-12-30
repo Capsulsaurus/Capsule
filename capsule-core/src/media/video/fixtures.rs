@@ -31,12 +31,47 @@ const UPRIGHT: [u32; 9] = [0x1_0000, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000];
 /// Its `moov` stands after its media data, as a camera writes it.
 #[must_use]
 pub fn mov(codec: [u8; 4], timescale: u32, frame_ticks: u32, duration_ms: u32) -> Vec<u8> {
+    movie(codec, timescale, frame_ticks, duration_ms, 0, None)
+}
+
+/// A [`mov`] whose header says it was made `made` seconds after 1904, and whose metadata has `local`
+/// for Apple's local time of recording.
+#[must_use]
+pub fn mov_recorded(made: u32, local: Option<&str>) -> Vec<u8> {
+    movie(*b"hvc1", 30_000, 1001, 3_003, made, local)
+}
+
+/// QuickTime metadata with one text, under Apple's key for the local time of recording.
+fn creation_date(text: &str) -> Vec<u8> {
+    let key = b"com.apple.quicktime.creationdate";
+    let keys = [&numbers(&[0, 1, len_u32(key) + 8])[..], b"mdta", key].concat();
+    // The item is named by the number of its key. The first number of its value says UTF-8.
+    let value = boxed(b"data", &[&numbers(&[1, 0]), text.as_bytes()]);
+    let handler = [&[0; 8][..], b"mdta", &[0; 13]].concat();
+    boxed(
+        b"meta",
+        &[
+            &boxed(b"hdlr", &[&handler]),
+            &boxed(b"keys", &[&keys]),
+            &boxed(b"ilst", &[&boxed(&[0, 0, 0, 1], &[&value])]),
+        ],
+    )
+}
+
+fn movie(
+    codec: [u8; 4],
+    timescale: u32,
+    frame_ticks: u32,
+    duration_ms: u32,
+    made: u32,
+    local: Option<&str>,
+) -> Vec<u8> {
     let file_type = boxed(b"ftyp", &[b"qt  \0\0\0\0qt  "]);
     let media = boxed(b"mdat", &[&[0; FRAMES as usize]]);
     let first_frame = len_u32(&file_type) + 8;
 
     let movie_header = [
-        numbers(&[0, 0, 0, 1000, duration_ms, 0x1_0000, 0x0100_0000, 0, 0]),
+        numbers(&[0, made, 0, 1000, duration_ms, 0x1_0000, 0x0100_0000, 0, 0]),
         numbers(&UPRIGHT),
         numbers(&[0, 0, 0, 0, 0, 0, 2]),
     ]
@@ -117,7 +152,11 @@ pub fn mov(codec: [u8; 4], timescale: u32, frame_ticks: u32, duration_ms: u32) -
             ),
         ],
     );
-    let movie = boxed(b"moov", &[&boxed(b"mvhd", &[&movie_header]), &track]);
+    let metadata = local.map_or_else(Vec::new, creation_date);
+    let movie = boxed(
+        b"moov",
+        &[&boxed(b"mvhd", &[&movie_header]), &track, &metadata],
+    );
     [file_type, media, movie].concat()
 }
 
@@ -206,6 +245,16 @@ fn little_endian(values: &[u32]) -> Vec<u8> {
 /// An AVI file with one video stream of 90 frames in `codec`, `rate` / `scale` of them per second.
 #[must_use]
 pub fn avi(codec: [u8; 4], rate: u32, scale: u32) -> Vec<u8> {
+    riff(codec, rate, scale, None)
+}
+
+/// An [`avi`] with `recorded` for when it was, as a camera writes it beside the headers.
+#[must_use]
+pub fn avi_recorded(recorded: &str) -> Vec<u8> {
+    riff(*b"MJPG", 25, 1, Some(recorded))
+}
+
+fn riff(codec: [u8; 4], rate: u32, scale: u32, recorded: Option<&str>) -> Vec<u8> {
     let micros = u64::from(scale) * 1_000_000 / u64::from(rate);
     let micros = u32::try_from(micros).expect("a frame is short");
     let main = little_endian(&[micros, 0, 0, 0x10, FRAMES, 0, 1, 0, 1920, 1080, 0, 0, 0, 0]);
@@ -221,18 +270,16 @@ pub fn avi(codec: [u8; 4], rate: u32, scale: u32) -> Vec<u8> {
         little_endian(&[0, 0, 0, 0, 0]),
     ]
     .concat();
-    let headers = list(
-        b"hdrl",
-        b"LIST",
-        &[
-            chunk(b"avih", &main),
-            list(
-                b"strl",
-                b"LIST",
-                &[chunk(b"strh", &stream), chunk(b"strf", &format)],
-            ),
-        ],
-    );
+    let mut headers = vec![
+        chunk(b"avih", &main),
+        list(
+            b"strl",
+            b"LIST",
+            &[chunk(b"strh", &stream), chunk(b"strf", &format)],
+        ),
+    ];
+    headers.extend(recorded.map(|text| chunk(b"IDIT", text.as_bytes())));
+    let headers = list(b"hdrl", b"LIST", &headers);
     let frames: Vec<_> = (0..FRAMES).map(|_| chunk(b"00dc", &[0; 2])).collect();
     let index: Vec<_> = (0..FRAMES)
         .flat_map(|frame| {

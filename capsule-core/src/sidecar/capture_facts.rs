@@ -48,6 +48,9 @@ pub enum CaptureSource {
     Embedded,
     /// The record of the service or program it was exported from.
     Exporter,
+    /// The time the container of a video states for the whole file, in UTC or on a clock nobody
+    /// names. A program that wrote the file anew can have set it to when it did.
+    Container,
     /// The date of the file, because nothing says when the photo was taken.
     Filesystem,
     /// The clock at the import, because the file had no date that can be true.
@@ -61,6 +64,7 @@ impl CaptureSource {
         match self {
             Self::Embedded => "embedded",
             Self::Exporter => "exporter",
+            Self::Container => "container",
             Self::Filesystem => "filesystem",
             Self::ImportClock => "import_clock",
         }
@@ -265,14 +269,8 @@ impl SourceTimes {
     pub fn earliest(&self) -> Option<CaptureTime> {
         let read = |time: &Option<String>| time.as_ref()?.parse::<CaptureTime>().ok();
         let times = [read(&self.modified), read(&self.created)];
-        let time = times.into_iter().flatten().min_by_key(CaptureTime::order)?;
-        Some(match time {
-            CaptureTime::Instant { at, offset } => CaptureTime::Instant {
-                at: Timestamp::from_second(at.as_second()).unwrap_or(at),
-                offset,
-            },
-            floating @ CaptureTime::Floating(_) => floating,
-        })
+        let earliest = times.into_iter().flatten().min_by_key(CaptureTime::order)?;
+        Some(earliest.whole_second())
     }
 }
 
@@ -286,9 +284,9 @@ const OLDEST_PHOTO_SECS: i64 = -4_544_208_000;
 /// not have: HFS+ in 1904, Unix in 1970, and FAT and ZIP in 1980.
 const CLOCK_ZEROS_SECS: [i64; 3] = [-2_082_844_800, 0, 315_532_800];
 
-/// Whether `time` can be when a file was written, for a clock that shows `now` (M3). A day is
-/// allowed on every side, because a time zone may be missing or wrong.
-fn is_possible(time: &CaptureTime, now: Timestamp) -> bool {
+/// Whether `time` can be when a file was written or a video recorded, for a clock that shows `now`
+/// (M3). A day is allowed on every side, because a time zone may be missing or wrong.
+pub(crate) fn is_possible(time: &CaptureTime, now: Timestamp) -> bool {
     let at = time.order().as_second();
     at >= OLDEST_PHOTO_SECS
         && at <= now.as_second().saturating_add(DAY_SECS)

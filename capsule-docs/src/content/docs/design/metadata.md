@@ -271,14 +271,16 @@ and a client that prints it says that the offset is unknown.
 A9. `capture_tz.source` says where the offset came from: the original records it (`offset_exif`), the time zone at the
 original's own fix had it at that time (`gps_lookup`), or nobody knows it (`floating`). A looked-up zone is named, with
 the version of the boundary data. The key is absent when `capture_timestamp` is not the original's own, but an exporter's,
-its file's or the import clock's.
+its file's or the import clock's, and when it is a container's in UTC, which says nothing of the clock where the video was
+recorded.
 
 A10. On the night the clocks change, a zone shows one hour twice and skips another. A time in either stays floating, with
 the zone recorded, because choosing one of the two moments would be a guess inside a signed record.
 
 A11. `capture_source` says what `capture_timestamp` was taken from: the original's own metadata or that of the photo it is
-an edit of (`embedded`), an exporter's record (`exporter`), the date of the file (`filesystem`), or the clock at the import
-(`import_clock`). The last two say nothing of when the photo was taken. The asset info page shows the source
+an edit of (`embedded`), an exporter's record (`exporter`), the creation time in the container of a video (`container`),
+the date of the file (`filesystem`), or the clock at the import (`import_clock`). The local time that Apple writes in a
+video is `embedded`. The last two say nothing of when the photo was taken. The asset info page shows the source
 ([](/design/clients/#asset-info-page)), and such a time is never written as a user's correction. The key is absent where
 nobody recorded the source.
 

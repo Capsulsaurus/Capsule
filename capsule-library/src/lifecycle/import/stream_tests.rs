@@ -266,7 +266,7 @@ fn a_file_that_is_not_decoded_takes_memory_while_its_facts_are_read() {
 
         let plenty = Recorded::default();
         let source = read(&plenty).expect("it is read");
-        let read_codec = source.video.and_then(|video| video.codec);
+        let read_codec = source.video.info.and_then(|video| video.codec);
         assert_eq!(read_codec.as_deref(), codec, "{name}");
         // The last is for the pixels, of which there are none.
         let asked = [Asked::Take(size), Asked::GiveBack(size), Asked::GiveBack(0)];

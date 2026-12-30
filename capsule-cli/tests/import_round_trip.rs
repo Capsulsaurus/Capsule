@@ -46,7 +46,7 @@ use capsule_core::crypto::hash;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_core::domain::{GpsDatum, StackType};
-use capsule_core::media::video::fixtures::mov;
+use capsule_core::media::video::fixtures::{avi_recorded, mov, mov_recorded};
 use capsule_core::sidecar::{
     CullFlag, RegionShape, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole, live_region,
 };
@@ -939,6 +939,88 @@ fn the_facts_of_a_video_are_shown_and_outlive_an_edit_and_a_rebuild() {
     for line in ["hvc1", "29.97 fps", "0:03.0"] {
         assert!(page.contains(line), "{line} in {page}");
     }
+}
+
+/// A video goes into the month of the time its camera's clock showed, else of that of its container,
+/// else of that of its file. `capsule show` says which, and a rebuild changes nothing of it.
+#[test]
+fn a_video_is_dated_by_its_container_and_a_rebuild_gives_the_same_dates() {
+    let fx = fixture();
+    std::fs::remove_dir_all(&fx.source).expect("start over");
+    std::fs::create_dir_all(&fx.source).expect("a source");
+    // 2022-03-01T05:06:07Z, which a phone also writes when it saves the video again.
+    let made = 3_728_955_967;
+    let videos = [
+        (
+            "phone.mov",
+            mov_recorded(made, Some("2022-02-20T21:06:07-0800")),
+            ["2022-02-20T21:06:07-08:00", "embedded", "offset_exif"],
+            "2022/2022-02",
+        ),
+        (
+            "header.mov",
+            mov_recorded(made, None),
+            ["2022-03-01T05:06:07Z", "container", "none"],
+            "2022/2022-03",
+        ),
+        (
+            "camera.avi",
+            avi_recorded("Fri Apr 01 05:06:07 2022\n"),
+            ["2022-04-01T05:06:07", "container", "floating"],
+            "2022/2022-04",
+        ),
+        (
+            "zero.mov",
+            mov_recorded(0, None),
+            ["2020-09-13T12:26:40Z", "filesystem", "none"],
+            "2020/2020-09",
+        ),
+    ];
+    let mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for (name, bytes, ..) in &videos {
+        let file = fx.source.join(name);
+        std::fs::write(&file, bytes).expect("write a video");
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(mtime).unwrap();
+    }
+    let json = |args: &[&str]| -> serde_json::Value {
+        let rest = [
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        serde_json::from_str(&fx.run(&[args, &rest].concat(), true)).unwrap()
+    };
+    let report = json(&["import", path(&fx.source)]);
+    assert_eq!(count(&report, "dated_by_filesystem"), 1);
+    for rebuilt in [false, true] {
+        if rebuilt {
+            fx.run(&["library", "rebuild", path(&fx.library)], false);
+        }
+        for (name, bytes, dated, month) in &videos {
+            let asset = asset_of(&report, &fx.source.join(name)).to_string();
+            let shown = json(&["show", &asset]);
+            let offset = &shown["capture_tz"]["source"];
+            let found = [
+                shown["capture_timestamp"].as_str().expect("a time"),
+                shown["capture_source"].as_str().expect("a source"),
+                offset.as_str().unwrap_or("none"),
+            ];
+            assert_eq!(found, *dated, "{name}, rebuilt: {rebuilt}");
+            let there = files_of(&fx.library.join("media").join(month));
+            assert!(
+                there
+                    .iter()
+                    .any(|file| std::fs::read(file).unwrap() == *bytes),
+                "{name} in {month}: {there:?}"
+            );
+        }
+    }
+    // Only the one that its file dates waits for its user.
+    let zero = asset_of(&report, &fx.source.join("zero.mov")).to_string();
+    let found = json(&["repair", "capture-time"]);
+    assert_eq!(found["dated_by_filesystem"], serde_json::json!([zero]));
 }
 
 /// The number `report` has under `name`.
