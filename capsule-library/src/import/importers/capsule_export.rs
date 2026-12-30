@@ -29,7 +29,7 @@ use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{CaptureTime, DetectionMethod, MemberRole, StackType};
-use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar};
+use capsule_core::import::group::{RAW_EXTS, is_video, may_be_sidecar, stands_at};
 use capsule_core::import::scan::{ImportCandidate, ScanNote, SourceRoot};
 use capsule_core::sidecar::{CaptureSource, Gps, GpsSource, StackRole};
 use serde::Deserialize;
@@ -503,6 +503,11 @@ impl Export {
                 (path, role)
             })
             .collect();
+        // An export of a stack that two files stood for has both as the primary.
+        let place = |path: &Path, role: &MemberRole| match role {
+            MemberRole::Primary => stands_at(path),
+            _ => 0,
+        };
         // The representative comes first, and the rest in the order of their names, the sidecars
         // after the photos they are attached to.
         members.sort_by(|(a, a_role), (b, b_role)| {
@@ -511,7 +516,8 @@ impl Export {
                 MemberRole::Sidecar => 2,
                 _ => 1,
             };
-            (last(a_role), a).cmp(&(last(b_role), b))
+            let a = (last(a_role), place(a, a_role), a);
+            a.cmp(&(last(b_role), place(b, b_role), b))
         });
         let mut primaries = members
             .iter_mut()

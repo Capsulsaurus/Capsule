@@ -19,6 +19,7 @@ use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
 use super::*;
+use crate::import::executor::tests::shown_names;
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
 use crate::import::staging::{StagedSource, Staging};
@@ -1106,6 +1107,35 @@ fn a_file_that_stayed_joins_its_group_later() {
     assert_eq!((summary.imported_count(), summary.outcomes.len()), (1, 1));
     assert_eq!(said(&ws)["pair.arw"].0, ["pair.arw", "pair.jpg"]);
     assert_eq!(shown(&ws), (1, vec![2]));
+}
+
+/// The JPEG stands for a HEIC and a RAW that are relocated with it, and takes the place of the HEIC
+/// when an earlier run relocated that one alone.
+#[test]
+fn a_relocated_jpeg_stands_for_a_heic_and_a_raw() {
+    let files = [("a.heic", b"the heic".to_vec()), ("a.arw", b"raw".to_vec())];
+    let jpeg = ("a.jpg", b"the jpeg".to_vec());
+
+    let fixture = Fixture::with(&files);
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    let mut ws = library(&fixture.library());
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 3);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+
+    let fixture = Fixture::with(&files);
+    let raw = fixture.source().join("a.arw");
+    let other = fixture.dir.path().join("other-name");
+    fs::hard_link(&raw, &other).unwrap();
+    let mut ws = library(&fixture.library());
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_left(&summary, &raw, LeftInPlace::HardLinked);
+    assert_eq!(shown_names(&ws), ["a.heic"]);
+    fs::remove_file(other).unwrap();
+    fixture.write(jpeg.0, &jpeg.1, 3);
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 2);
+    assert_eq!(shown_names(&ws), ["a.jpg"]);
+    assert_eq!(shown(&ws), (1, vec![3]));
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
 }
 
 #[test]

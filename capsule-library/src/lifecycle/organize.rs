@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::Action;
 use capsule_core::culling::GroupCullState;
-use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership};
+use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
 use capsule_core::sidecar::{
     Merged, Region, RegionShape, STACK_DOC_SCHEMA_V1, StackDocV1, live_region, normalize_label,
     write_region,
@@ -125,6 +125,37 @@ impl Workspace {
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
             s.stack_membership.set(membership, stamp);
         })
+    }
+
+    /// Put `asset_id` into a stack as `membership` says, and let it stand for the stack in place of the
+    /// members `before`. Written as one, so that at every moment one member is shown.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`set_stack_membership`](Self::set_stack_membership). Nothing has changed then.
+    pub(crate) fn stand_for_stack(
+        &mut self,
+        asset_id: &Uuid,
+        membership: StackMembership,
+        before: &[Uuid],
+    ) -> Result<()> {
+        self.check_stack_album(asset_id, membership.stack_id)?;
+        let stamp = self.next_stamp(asset_id)?;
+        let mut next = vec![
+            self.next_state(asset_id, Action::MetadataUpdate, None, |s, _| {
+                s.stack_membership.set(Some(membership), stamp);
+            })?,
+        ];
+        for id in before {
+            let stamp = self.next_stamp(id)?;
+            next.push(self.next_state(id, Action::MetadataUpdate, None, |s, _| {
+                if let Some(Some(mut held)) = s.stack_membership.get().cloned() {
+                    held.role = StackRole::Member;
+                    s.stack_membership.set(Some(held), stamp);
+                }
+            })?);
+        }
+        self.commit_states(next)
     }
 
     /// Refuse a join that would split `stack_id` across container albums: every member of a

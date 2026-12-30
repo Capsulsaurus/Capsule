@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::MemberRole;
+use capsule_core::import::group::keep_one_primary;
 use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
@@ -170,12 +171,7 @@ fn join(
             members.push(((*path).clone(), *role));
         }
     }
-    let mut has_primary = false;
-    for (_, role) in &mut members {
-        if *role == MemberRole::Primary && std::mem::replace(&mut has_primary, true) {
-            *role = MemberRole::Alternate;
-        }
-    }
+    keep_one_primary(&mut members);
     members.sort_by_key(|(_, role)| *role == MemberRole::Sidecar);
     rejoined.0.extend(gone);
     Some(ImportCandidate {

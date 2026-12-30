@@ -435,6 +435,32 @@ fn a_stack_is_put_together_again() {
     );
 }
 
+/// An export of a stack that two files stood for gives one that the JPEG stands for.
+#[test]
+fn a_stack_of_two_primaries_has_one_again() {
+    let member = |asset: u8| {
+        let asset = format!("01937b3a-0000-7000-8000-0000000000{asset:02}");
+        let stack = json!({ "id": STACK, "kind": "burst", "role": "primary" });
+        sidecar(json!({ "asset_id": asset, "stack": stack }))
+    };
+    let dir = folder(&[
+        ("1.heic", b"1"),
+        ("1.heic.json", &member(1)),
+        ("2.jpg", b"2"),
+        ("2.jpg.json", &member(2)),
+    ]);
+    let read = read(&dir, &[]);
+    let members = &read.candidates[0].members;
+    let expected = [
+        ("2.jpg", MemberRole::Primary),
+        ("1.heic", MemberRole::Alternate),
+    ];
+    assert_eq!(
+        *members,
+        expected.map(|(name, role)| (dir.path().join(name), role))
+    );
+}
+
 /// A coarse place corrects nothing, and what no library can hold is dropped.
 #[test]
 fn a_value_that_cannot_be_kept_is_dropped() {

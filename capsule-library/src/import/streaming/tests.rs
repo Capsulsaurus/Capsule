@@ -1601,3 +1601,11 @@ fn a_streamed_file_is_announced_before_it_is_read() {
         [Queued, Processing, Failed]
     );
 }
+
+/// The window lets the same file stand for a stack as the bulk executor does.
+#[test]
+fn a_streamed_jpeg_stands_for_a_heic_and_a_raw_in_every_order_of_runs() {
+    crate::import::executor::tests::assert_the_jpeg_stands(|ws, src| {
+        stream(ws, src);
+    });
+}
