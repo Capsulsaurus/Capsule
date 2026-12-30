@@ -628,7 +628,7 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        self.make_preview_before_upload(asset);
+        self.make_missing_before_upload(asset);
         let album = self.album(&asset.album_id)?;
         let create_record = asset
             .chain

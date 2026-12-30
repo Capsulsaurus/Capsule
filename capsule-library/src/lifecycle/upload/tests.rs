@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::lifecycle::derivatives::tests::png;
+use crate::lifecycle::derivatives::without_codecs;
 
 /// The fast-Argon2 cost the lifecycle suite uses; the production tier would dominate runtime.
 const FAST: Argon2Params = Argon2Params {
@@ -523,7 +524,8 @@ fn a_tampered_derivative_is_skipped_rather_than_shipped() {
     bytes[last] ^= 0x01;
     fs::write(&path, &bytes).unwrap();
 
-    let bundle = ws.upload_bundle(&asset_id).unwrap();
+    // With a codec the picture would be made again first.
+    let bundle = without_codecs(|| ws.upload_bundle(&asset_id)).unwrap();
     assert!(
         !format.ships_the_thumbnail(&bundle),
         "a derivative that does not match its signed manifest is not uploaded"
@@ -701,7 +703,8 @@ fn a_non_sentinel_manifest_with_no_bytes_is_still_skipped() {
     let format = FirstFormat::of_this_build();
     fs::remove_file(format.thumbnail_in(&dir, asset_id)).unwrap();
 
-    let bundle = ws.upload_bundle(&asset_id).unwrap();
+    // With a codec the picture would be made again first.
+    let bundle = without_codecs(|| ws.upload_bundle(&asset_id)).unwrap();
     assert!(
         !format.ships_the_thumbnail(&bundle),
         "a thumbnail manifest whose bytes have gone is not shipped"
@@ -895,8 +898,8 @@ fn a_derivative_naming_an_unheld_epoch_is_skipped_rather_than_panicking() {
     );
 
     // The assertion is as much that this returns at all as that it returns nothing.
-    let bundle = ws
-        .upload_bundle(&asset_id)
+    // With a codec the picture would be made again first.
+    let bundle = without_codecs(|| ws.upload_bundle(&asset_id))
         .expect("an unheld epoch must not fail the bundle");
     assert!(
         bundle.derivatives.is_empty(),

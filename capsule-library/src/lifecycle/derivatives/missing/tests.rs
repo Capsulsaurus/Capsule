@@ -37,6 +37,14 @@ fn import(ws: &mut Workspace, album: Uuid, dir: &Path, name: &str, bytes: &[u8])
     ws.import_asset_with(album, &path, &LATER).unwrap().asset_id
 }
 
+/// What a photo with nothing lacks.
+fn everything() -> Lacks {
+    Lacks {
+        wanted: missing_from(&[]),
+        anew: Vec::new(),
+    }
+}
+
 fn run(ws: &Workspace) -> MissingDerivatives {
     ws.make_missing_derivatives(&CancellationToken::new(), |_| ())
         .unwrap()
@@ -102,7 +110,7 @@ fn a_photo_imported_without_a_codec_gains_both_tiers() {
     let id = without_codecs(|| import(&mut ws, album, dir.path(), "a.jpg", &large()));
     assert_eq!(held(&ws, id), [], "the build that imported it had no codec");
     // On this thread, because a run's workers are other threads, and there the codec is on.
-    let job = ws.job(&ws.assets[&id], missing_from(&[]));
+    let job = ws.job(&ws.assets[&id], everything());
     let made = without_codecs(|| job.work(&()));
     assert!(matches!(made, Made::NoCodec), "still nothing without it");
 
@@ -325,7 +333,7 @@ fn a_job_takes_memory_for_the_file_and_the_decode() {
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let photo = jpeg(640, 48, None);
     let id = import(&mut ws, album, dir.path(), "a.jpg", &photo);
-    let job = ws.job(&ws.assets[&id], missing_from(&[]));
+    let job = ws.job(&ws.assets[&id], everything());
     let asked = [Asked::Take(photo.len() as u64), Asked::Take(640 * 48 * 16)];
 
     let plenty = Recorded::default();
@@ -378,7 +386,11 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     let (avif, webp) = (DerivativeFormat::Avif, DerivativeFormat::WebP);
     assert!(avif.is_encodable() && !webp.is_encodable());
     let settle = |wanted: Vec<StillVariant>| {
-        let job = ws.job(&ws.assets[&id], wanted);
+        let lacks = Lacks {
+            wanted,
+            anew: Vec::new(),
+        };
+        let job = ws.job(&ws.assets[&id], lacks);
         let mut report = MissingDerivatives::default();
         ws.settle(&job, job.work(&()), &mut report).unwrap();
         report
@@ -417,6 +429,138 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     assert_eq!(held(&ws, id), [thumbnail, preview]);
 }
 
+/// The formats of each tier of `asset_id`, in no order, each once.
+fn is_both_tiers_once(mut found: Vec<(DerivativeRole, String)>) -> bool {
+    let mut expected = both_tiers();
+    let key = |(role, format): &(DerivativeRole, String)| (format!("{role:?}"), format.clone());
+    found.sort_by_key(key);
+    expected.sort_by_key(key);
+    found == expected
+}
+
+/// Whether each tier's `manifests` are one chain from its start, as a receiver checks them.
+fn is_linked(ws: &Workspace, album: Uuid, id: Uuid, manifests: &[DerivativeManifest]) -> bool {
+    let mut heads = std::collections::HashMap::new();
+    manifests.iter().all(|manifest| {
+        let prior = heads.insert(manifest.core.role, manifest.link_hash());
+        let authority = ws.authority(&album).unwrap();
+        verify_derivative(manifest, id, &ws.directory, authority, prior) == VerifyOutcome::Accept
+    })
+}
+
+/// Before an upload the tier of a picture that a power cut left short is made anew, so that a server
+/// is given each picture once and a receiver can follow every link. Its old keys are not used again.
+#[test]
+fn a_tier_made_again_before_an_upload_starts_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    run(&ws);
+    let at = ws.derivatives_dir(&ws.assets[&id]);
+    let stored = || stored_manifests(&at, id).unwrap();
+    let pictures: Vec<String> = files(&ws, id)
+        .into_keys()
+        .filter(|name| !name.contains(".derivatives."))
+        .collect();
+    assert_eq!(pictures.len(), both_tiers().len());
+    for name in pictures {
+        let before = stored();
+        let bytes = fs::read(at.join(&name)).unwrap();
+        fs::write(at.join(&name), &bytes[..bytes.len() / 2]).unwrap();
+        assert_eq!(run(&ws).made, 1, "{name}");
+
+        let after = stored();
+        assert!(is_both_tiers_once(held(&ws, id)), "{name}");
+        assert!(is_linked(&ws, album, id, &after), "{name}");
+        let is_kept = |m: &&DerivativeManifest| before.contains(m);
+        let fresh: Vec<_> = after.iter().filter(|m| !is_kept(m)).collect();
+        assert_eq!(fresh.len(), encoded_formats().len(), "the other tier stays");
+        for made in fresh {
+            let was_used = |m: &DerivativeManifest| m.core.nonce_prefix == made.core.nonce_prefix;
+            assert!(!before.iter().any(was_used), "{name}");
+        }
+        assert!(is_both_tiers_once(sent(&ws.upload_bundle(&id).unwrap())));
+    }
+
+    // A server has it now, and others may have its chain.
+    record_receipt(&ws, id);
+    let before = stored();
+    fs::write(at.join(format!("{}.thumbnail.jxl", id.simple())), b"").unwrap();
+    if run(&ws).made == 1 {
+        let after = stored();
+        assert_eq!(after[..before.len()], before);
+        assert!(after.len() > before.len() && is_linked(&ws, album, id, &after));
+    }
+}
+
+/// A tier with a format of a newer build is continued and not made anew, though a picture of it is
+/// torn, because this build cannot make that format again.
+#[test]
+fn a_tier_with_an_unknown_format_is_not_made_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let at = ws.derivatives_dir(&ws.assets[&id]);
+    let mut manifests = stored_manifests(&at, id).unwrap();
+    let mut newer = manifests[0].clone();
+    newer.core.format = "image/future-codec".to_owned();
+    manifests.push(newer);
+    for (name, _) in files(&ws, id) {
+        if name.contains(".thumbnail.") {
+            fs::write(at.join(name), b"").unwrap();
+        }
+    }
+    let lacks = ws.lacks(&ws.assets[&id], &manifests);
+    assert_eq!(lacks.anew, []);
+    let thumbnails = lacks
+        .wanted
+        .iter()
+        .filter(|(tier, _)| tier.role() == DerivativeRole::Thumbnail);
+    assert_eq!(thumbnails.count(), encoded_formats().len());
+    manifests.pop();
+    let lacks = ws.lacks(&ws.assets[&id], &manifests);
+    assert_eq!(lacks.anew, [DerivativeRole::Thumbnail]);
+}
+
+/// A photo whose thumbnail, or the record of it, a power cut left short is uploaded with both tiers.
+#[test]
+fn a_first_upload_makes_a_torn_thumbnail_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let names = {
+        let id = import(&mut ws, album, dir.path(), "first.jpg", &large());
+        let stem = id.simple().to_string();
+        let names = files(&ws, id).into_keys();
+        names
+            .map(|name| name.replace(&stem, ""))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names.len(), encoded_formats().len() + 1);
+    let mut height = 41;
+    for name in &names {
+        for left in [Some(0), Some(2), None] {
+            let photo = jpeg(3200, height, None);
+            height += 1;
+            let id = import(&mut ws, album, dir.path(), &format!("{height}.jpg"), &photo);
+            let at = ws.derivatives_dir(&ws.assets[&id]);
+            let at = at.join(format!("{}{name}", id.simple()));
+            let bytes = fs::read(&at).unwrap();
+            match left {
+                Some(part) => {
+                    let end = bytes.len().checked_div(part).unwrap_or(0);
+                    fs::write(&at, &bytes[..end]).unwrap();
+                }
+                None => fs::remove_file(&at).unwrap(),
+            }
+            let bundle = ws.upload_bundle(&id).unwrap();
+            assert!(is_both_tiers_once(sent(&bundle)), "{name} {left:?}");
+            assert_eq!(bundle.derivative_manifests.len(), both_tiers().len());
+            let stored = stored_manifests(&ws.derivatives_dir(&ws.assets[&id]), id).unwrap();
+            assert!(is_linked(&ws, album, id, &stored), "{name} {left:?}");
+        }
+    }
+}
+
 /// A photo that goes to a server takes the preview along that its import left for later.
 #[test]
 fn a_first_upload_carries_the_preview() {
@@ -453,15 +597,15 @@ fn an_upload_goes_on_without_a_preview_that_cannot_be_made() {
     let good = import(&mut ws, album, dir.path(), "good.jpg", &large());
     let broken = import(&mut ws, album, dir.path(), "broken.jpg", &large()[..200]);
     let of_tier = |role| {
-        let mut wanted = missing_from(&[]);
-        wanted.retain(|(tier, _)| tier.role() == role);
-        wanted
+        let mut lacks = everything();
+        lacks.wanted.retain(|(tier, _)| tier.role() == role);
+        lacks
     };
     let thumbnail = ws.job(&ws.assets[&good], of_tier(DerivativeRole::Thumbnail));
     let Made::Encoded(thumbnail) = thumbnail.work(&()) else {
         panic!("the good photo gives a thumbnail");
     };
-    ws.keep_encoded(&ws.assets[&broken], Vec::new(), thumbnail)
+    ws.keep_encoded(&ws.assets[&broken], Vec::new(), &[], thumbnail)
         .unwrap();
     let preview = ws.job(&ws.assets[&broken], of_tier(DerivativeRole::Preview));
     assert!(matches!(preview.work(&()), Made::Failed(_)));
@@ -532,7 +676,7 @@ fn a_guests_avif_reaches_no_platform_decoder() {
             ext: ext.to_owned(),
             signed: hash::hash_bytes(bytes),
             from_guest,
-            wanted: missing_from(&[]),
+            lacks: everything(),
         };
         job.work(&())
     };

@@ -77,7 +77,14 @@ struct Job {
     /// Whether someone outside the account may have chosen the bytes, so that no decoder outside
     /// this program may read them.
     from_guest: bool,
+    lacks: Lacks,
+}
+
+/// What an asset has not got.
+struct Lacks {
     wanted: Vec<StillVariant>,
+    /// The tiers whose manifests are replaced by those of `wanted`, and not continued.
+    anew: Vec<DerivativeRole>,
 }
 
 /// What became of one [`Job`] before it was signed.
@@ -165,7 +172,7 @@ impl Job {
             exif: &ExifExtract::default(),
         });
         Ok(match still.decoded {
-            Ok(decoded) => match encode_still_derivatives(&decoded, &self.wanted) {
+            Ok(decoded) => match encode_still_derivatives(&decoded, &self.lacks.wanted) {
                 Ok(encoded) => Made::Encoded(encoded),
                 Err(error) => Made::Failed(error.to_string()),
             },
@@ -209,15 +216,15 @@ impl Workspace {
             if asset_is_deleted(asset) {
                 continue;
             }
-            let wanted = stored_manifests(&self.derivatives_dir(asset), asset_id)
-                .map(|manifests| missing_from(&self.whole_ones(asset, &manifests)));
-            if wanted.as_ref().is_ok_and(Vec::is_empty) {
+            let lacks = stored_manifests(&self.derivatives_dir(asset), asset_id)
+                .map(|manifests| self.lacks(asset, &manifests));
+            if lacks.as_ref().is_ok_and(|lacks| lacks.wanted.is_empty()) {
                 report.complete += 1;
             } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
                 report.elsewhere += 1;
             } else {
-                match wanted {
-                    Ok(wanted) => jobs.push(self.job(asset, wanted)),
+                match lacks {
+                    Ok(lacks) => jobs.push(self.job(asset, lacks)),
                     Err(reason) => report.failed.push(left_alone(asset_id, &reason)),
                 }
             }
@@ -255,7 +262,7 @@ impl Workspace {
                 match stored_manifests(&self.derivatives_dir(asset), job.asset_id) {
                     Ok(manifests) => {
                         let Kept { roles, refused } =
-                            self.keep_encoded(asset, manifests, encoded)?;
+                            self.keep_encoded(asset, manifests, &job.lacks.anew, encoded)?;
                         let has = |role| usize::from(roles.contains(&role));
                         report.made += 1;
                         report.thumbnails += has(DerivativeRole::Thumbnail);
@@ -276,10 +283,11 @@ impl Workspace {
         Ok(())
     }
 
-    /// Make the preview an import left for later, before `asset` is uploaded for the first time. The
+    /// Make the preview an import left for later, and again what a power cut left short of its
+    /// thumbnail, before `asset` is uploaded for the first time. The
     /// server takes the derivatives of an asset with its create, and no client sends one afterwards
     /// once the photo was edited. A failure costs the preview and not the upload, so it is logged.
-    pub(in crate::lifecycle) fn make_preview_before_upload(&self, asset: &AssetState) {
+    pub(in crate::lifecycle) fn make_missing_before_upload(&self, asset: &AssetState) {
         let manifests = match stored_manifests(&self.derivatives_dir(asset), asset.asset_id) {
             Ok(manifests) => manifests,
             Err(reason) => {
@@ -287,20 +295,29 @@ impl Workspace {
                 return;
             }
         };
-        let whole = self.whole_ones(asset, &manifests);
-        let has = |of: &[DerivativeManifest], role| of.iter().any(|m| m.core.role == role);
-        if !has(&manifests, DerivativeRole::Thumbnail) || has(&whole, DerivativeRole::Preview) {
+        // With no record at all a power cut may have taken it. One that names no thumbnail is whole.
+        let has = |role| manifests.iter().any(|m| m.core.role == role);
+        if !manifests.is_empty() && !has(DerivativeRole::Thumbnail) {
             return;
         }
-        let sent = load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
-            .map_or(true, |receipts| !receipts.is_empty());
-        if sent || !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
+        if self.may_be_sent(asset) || !self.may_derive(asset) || !self.has_original(&asset.asset_id)
+        {
             return;
         }
-        let mut wanted = missing_from(&whole);
-        wanted.retain(|(tier, _)| tier.role() == DerivativeRole::Preview);
-        let kept = match self.job(asset, wanted).work(&()) {
-            Made::Encoded(encoded) => self.keep_encoded(asset, manifests, encoded).map(drop),
+        let mut lacks = self.lacks(asset, &manifests);
+        // A format that the import could not make of a tier it did make is left to a run.
+        lacks.wanted.retain(|(tier, _)| {
+            let role = tier.role();
+            lacks.anew.contains(&role) || !has(role)
+        });
+        if lacks.wanted.is_empty() {
+            return;
+        }
+        let job = self.job(asset, lacks);
+        let kept = match job.work(&()) {
+            Made::Encoded(encoded) => self
+                .keep_encoded(asset, manifests, &job.lacks.anew, encoded)
+                .map(drop),
             Made::Failed(reason) => Err(LifecycleError::Io(reason)),
             Made::NoCodec | Made::NotAPicture | Made::GivenUp => Ok(()),
         };
@@ -308,8 +325,48 @@ impl Workspace {
             tracing::warn!(
                 asset_id = %asset.asset_id,
                 %error,
-                "derivatives: no preview for this photo; it is uploaded without one"
+                "derivatives: what this photo lacks could not be made; it is uploaded without"
             );
+        }
+    }
+
+    /// Whether a server may have `asset`, and other devices its derivatives.
+    fn may_be_sent(&self, asset: &AssetState) -> bool {
+        load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
+            .map_or(true, |receipts| !receipts.is_empty())
+    }
+
+    /// What `asset` has not got, by its `manifests` and the pictures that are whole.
+    ///
+    /// A tier with a picture that is not whole is made anew as long as nobody else has seen its
+    /// chain. A second manifest after the old one would send the picture twice, or link to one that
+    /// is not sent. Once others may have the chain, it goes on.
+    fn lacks(&self, asset: &AssetState, manifests: &[DerivativeManifest]) -> Lacks {
+        let mut whole = self.whole_ones(asset, manifests);
+        let mut anew: Vec<DerivativeRole> = Vec::new();
+        for DerivativeManifest { core, .. } in manifests {
+            let is_whole = whole
+                .iter()
+                .any(|m| m.core.role == core.role && m.core.format == core.format);
+            if !is_whole && !anew.contains(&core.role) {
+                anew.push(core.role);
+            }
+        }
+        // What this build cannot make, an embedding or a format of a newer one, is not replaced.
+        anew.retain(|role| {
+            let is_tier = DerivativeTier::GENERATED
+                .iter()
+                .any(|tier| tier.role() == *role);
+            let mut of_role = manifests.iter().filter(|m| m.core.role == *role);
+            is_tier && of_role.all(|m| DerivativeFormat::parse(&m.core.format).is_some())
+        });
+        if !anew.is_empty() && self.may_be_sent(asset) {
+            anew.clear();
+        }
+        whole.retain(|manifest| !anew.contains(&manifest.core.role));
+        Lacks {
+            wanted: missing_from(&whole),
+            anew,
         }
     }
 
@@ -352,23 +409,24 @@ impl Workspace {
             .is_ok_and(|album| album.write_tier_signer().is_ok())
     }
 
-    fn job(&self, asset: &AssetState, wanted: Vec<StillVariant>) -> Job {
+    fn job(&self, asset: &AssetState, lacks: Lacks) -> Job {
         Job {
             asset_id: asset.asset_id,
             original: self.media_path(asset),
             ext: asset.ext.clone(),
             signed: asset.sidecar.hash,
             from_guest: asset.is_from_guest(),
-            wanted,
+            lacks,
         }
     }
 
-    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has. Returns what
-    /// was kept, and what the encoder refused.
+    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has, and in the place
+    /// of those of the tiers `anew`. Returns what was kept, and what the encoder refused.
     fn keep_encoded(
         &self,
         asset: &AssetState,
         mut manifests: Vec<DerivativeManifest>,
+        anew: &[DerivativeRole],
         encoded: EncodedStill,
     ) -> Result<Kept> {
         let asset_id = asset.asset_id;
@@ -393,7 +451,11 @@ impl Workspace {
             spent: asset.chain.spent_originals(AmkVersion(epoch)),
         };
         let dir = self.derivatives_dir(asset);
-        let existing = ExistingDerivatives::of(&manifests);
+        // No key of a manifest that goes is drawn again either.
+        let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
+        manifests.retain(|manifest| !anew.contains(&manifest.core.role));
+        let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&manifests);
+        let existing = ExistingDerivatives { heads, sealed };
         let made = self
             .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?
             .map_err(|error: MediaError| {
