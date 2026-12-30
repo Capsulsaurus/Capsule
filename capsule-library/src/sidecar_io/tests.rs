@@ -23,6 +23,7 @@ fn test_write_read_library_config() {
         library_name: "Test".to_string(),
         last_opened_at: 1_720_000_000,
         last_scrubbed_at: None,
+        unknown: Vec::new(),
     };
     write_library_config(&path, &cfg).unwrap();
     let read_back = read_library_config(&path).unwrap();
@@ -38,6 +39,7 @@ fn test_write_read_library_config_with_scrubbed() {
         library_name: "My Library".to_string(),
         last_opened_at: 1_720_000_000,
         last_scrubbed_at: Some(1_719_990_000),
+        unknown: Vec::new(),
     };
     write_library_config(&path, &cfg).unwrap();
     let read_back = read_library_config(&path).unwrap();

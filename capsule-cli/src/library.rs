@@ -1,8 +1,9 @@
-//! `capsule library init`, `info` and `rebuild`: the commands that need no passphrase.
+//! `capsule library init`, `info`, `rebuild` and `repair-config`: the commands that need no
+//! passphrase.
 
 use std::path::{Path, PathBuf};
 
-use capsule_library::library::{init_library, rebuild_index};
+use capsule_library::library::{LibraryError, init_library, rebuild_index};
 use capsule_library::lifecycle::unanchored_sidecars;
 use colored::Colorize as _;
 use eyre::{Result, eyre};
@@ -28,7 +29,7 @@ pub(crate) fn init(path: &Path, name: &str, json: bool) -> Result<()> {
         format!("Creating library '{name}' at {}...", path.display()).green(),
     );
     init_library(path, name)
-        .map_err(|e| eyre!("Failed to create library: {e}"))?
+        .map_err(|e| eyre!("Failed to create library: {}", describe_error(&e)))?
         .close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
     if json {
@@ -37,6 +38,45 @@ pub(crate) fn init(path: &Path, name: &str, json: bool) -> Result<()> {
     println!(
         "{}",
         format!("Library created at {}", path.display()).green()
+    );
+    Ok(())
+}
+
+/// Why the library did not open, with the command that helps where one does.
+pub(crate) fn describe_error(error: &LibraryError) -> String {
+    match error {
+        LibraryError::Unfinished(root) => format!(
+            "{error}: `capsule library init {} --name NAME`.",
+            root.display()
+        ),
+        LibraryError::ConfigUnreadable { path, .. } => {
+            let library = path.ancestors().nth(2).unwrap_or(path);
+            format!(
+                "{error}: `capsule library repair-config {} --name NAME`.",
+                library.display()
+            )
+        }
+        other => other.to_string(),
+    }
+}
+
+/// `capsule library repair-config`.
+pub(crate) fn repair_config(path: &Path, name: Option<String>, json: bool) -> Result<()> {
+    let name = name.unwrap_or_else(|| {
+        let whole = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let folder = whole.file_name().unwrap_or(whole.as_os_str());
+        folder.to_string_lossy().into_owned()
+    });
+    capsule_library::library::repair_config(path, &name)
+        .map_err(|e| eyre!("Failed to repair the config: {}", describe_error(&e)))?;
+    if json {
+        return print_json(&Done(
+            serde_json::json!({ "path": path, "name": name, "repaired": true }),
+        ));
+    }
+    println!(
+        "{}",
+        format!("The library is called '{name}', and its config is written again.").green()
     );
     Ok(())
 }

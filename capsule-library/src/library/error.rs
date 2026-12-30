@@ -1,3 +1,6 @@
+use std::path::{Path, PathBuf};
+
+use capsule_core::sidecar::LIBRARY_CONFIG_VERSION;
 use thiserror::Error;
 
 use crate::library::lock::current_hostname;
@@ -5,10 +8,28 @@ use crate::library::lock::current_hostname;
 #[derive(Debug, Error)]
 pub enum LibraryError {
     #[error("library already exists at {0}")]
-    AlreadyExists(std::path::PathBuf),
+    AlreadyExists(PathBuf),
 
-    #[error("directory is not empty")]
-    DirectoryNotEmpty,
+    /// A library was to be made where something else is. Nothing was written.
+    #[error("{}", occupied(root, found))]
+    DirectoryNotEmpty {
+        root: PathBuf,
+        /// The first thing there that an unfinished `init_library` does not leave.
+        found: PathBuf,
+    },
+
+    /// There is no library in the folder, or no folder.
+    #[error("there is no Capsule library at {}", .0.display())]
+    NoLibrary(PathBuf),
+
+    /// Making the library was cut off, and nothing but what that left is there: no photo and no
+    /// key. Making it again finishes it.
+    #[error(
+        "making the library at {} was cut off before it was finished. It holds no photo and no \
+         key. Nothing was changed. Create the library there again to finish it",
+        .0.display()
+    )]
+    Unfinished(PathBuf),
 
     /// A library was to be created on a network filesystem. Nothing was written.
     #[error(
@@ -18,13 +39,42 @@ pub enum LibraryError {
         root.display()
     )]
     NetworkFilesystem {
-        root: std::path::PathBuf,
+        root: PathBuf,
         /// The filesystem's type, as the operating system names it.
         kind: String,
     },
 
-    #[error("corrupt or missing version file: {0}")]
+    #[error(
+        "`.library/version.cbor`, which says how a library is laid out, is missing or damaged \
+         ({0}). Nothing was changed. If a library is there, put that file back from a copy of it"
+    )]
     CorruptVersion(String),
+
+    /// `.library/config.cbor` cannot be used. No photo and no key is in it, and
+    /// [`repair_config`](crate::library::repair_config) writes it again.
+    #[error(
+        "{} {why}. It holds only the library's name and the dates it was last opened and scrubbed, \
+         so no photo is lost. Nothing was changed. It has to be written again before the library \
+         opens",
+        path.display()
+    )]
+    ConfigUnreadable {
+        path: PathBuf,
+        /// What is wrong with it, to go on from its path.
+        why: String,
+    },
+
+    /// A newer version wrote `.library/config.cbor`. It is left as it is.
+    #[error(
+        "{} has version {found}, and this Capsule reads version {LIBRARY_CONFIG_VERSION}: a newer \
+         Capsule wrote it. Nothing was changed. Update Capsule to open the library",
+        path.display()
+    )]
+    ConfigTooNew { path: PathBuf, found: u64 },
+
+    /// The config was to be written again, and it is sound.
+    #[error("{} is sound, so there is nothing to repair. Nothing was changed", .0.display())]
+    ConfigSound(PathBuf),
 
     #[error("library is locked by PID {pid} on {hostname} (locked at {locked_at})")]
     Locked {
@@ -59,6 +109,23 @@ pub enum LibraryError {
 
     #[error("CBOR error: {0}")]
     Cbor(String),
+}
+
+/// What stands in the way of a new library at `root`, and what to do about it.
+fn occupied(root: &Path, found: &Path) -> String {
+    let (root_shown, found) = (root.display(), found.display());
+    if root.join(".library").is_dir() {
+        return format!(
+            "{root_shown} is not empty, and an unfinished library does not explain all of it: it \
+             holds {found}. Nothing was changed. If it is a library, put its \
+             `.library/version.cbor` back from a copy of it. Otherwise choose a new or an empty \
+             folder"
+        );
+    }
+    format!(
+        "{root_shown} is not empty: it holds {found}. Nothing was changed. Choose a new or an empty \
+         folder"
+    )
 }
 
 /// Which of the two versions is behind, and what the user can do about it.

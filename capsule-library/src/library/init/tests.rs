@@ -38,7 +38,7 @@ fn test_init_fails_on_nonempty_dir() {
 
     let result = init_library(tmp.path(), "test");
     assert!(
-        matches!(result, Err(LibraryError::DirectoryNotEmpty)),
+        matches!(result, Err(LibraryError::DirectoryNotEmpty { ref found, .. }) if found.ends_with("existing_file.txt")),
         "expected DirectoryNotEmpty"
     );
 }

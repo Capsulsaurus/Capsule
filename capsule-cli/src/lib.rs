@@ -645,6 +645,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
             LibraryCommands::Info { path, json } => library::info(&path, json)?,
             LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
+            LibraryCommands::RepairConfig { path, name, json } => {
+                library::repair_config(&path, name, json)?;
+            }
             LibraryCommands::Check {
                 library,
                 content,
@@ -3766,6 +3769,7 @@ fn describe_open_error(error: &LifecycleError) -> String {
              library's media folder.",
             path.display()
         ),
+        LifecycleError::Library(cause) => library::describe_error(cause),
         other => other.to_string(),
     }
 }
@@ -5450,20 +5454,17 @@ async fn list(include_deleted: bool, json: bool) -> Result<()> {
 
 fn open_library_or_err(path: &Path) -> Result<Library> {
     open_library(path).map_err(|e| match e {
-        LibraryError::CorruptVersion(msg) => {
-            eyre!(
-                "Library at {} has a corrupt version file: {}",
-                path.display(),
-                msg
-            )
-        }
         LibraryError::Locked { pid, hostname, .. } => eyre!(
             "Library at {} is locked by PID {} on {}. Is another Capsule instance running?",
             path.display(),
             pid,
             hostname
         ),
-        other => eyre!("Failed to open library at {}: {other}", path.display()),
+        other => eyre!(
+            "Failed to open library at {}: {}",
+            path.display(),
+            library::describe_error(&other)
+        ),
     })
 }
 

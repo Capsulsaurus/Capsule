@@ -9,7 +9,7 @@ use std::{fs, io};
 use capsule_app::open::{OpenError, Opener, sync_store_path};
 use capsule_app::session::{Event, Session};
 use capsule_core::crypto::CryptoError;
-use capsule_library::library::{LibraryError, init_library};
+use capsule_library::library::{LibraryError, init_library, is_unfinished};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -96,8 +96,11 @@ impl From<LibraryError> for Refusal {
                 host: hostname,
             },
             LibraryError::NetworkFilesystem { kind, .. } => Self::NetworkFilesystem { kind },
-            LibraryError::AlreadyExists(_) | LibraryError::DirectoryNotEmpty => Self::NotEmpty,
-            LibraryError::CatalogTooNew { .. } => Self::Newer,
+            LibraryError::AlreadyExists(_) | LibraryError::DirectoryNotEmpty { .. } => {
+                Self::NotEmpty
+            }
+            LibraryError::NoLibrary(_) | LibraryError::Unfinished(_) => Self::NoLibrary,
+            LibraryError::CatalogTooNew { .. } | LibraryError::ConfigTooNew { .. } => Self::Newer,
             LibraryError::VersionMismatch { found, expected } if found > expected => Self::Newer,
             other => Self::Other(other.to_string()),
         }
@@ -145,6 +148,13 @@ pub fn next_step(path: &Path, intent: Intent) -> Result<Step, Refusal> {
 
 fn look(path: &Path, intent: Intent) -> Result<Step, Refusal> {
     let state = path.join(".library");
+    // Making a library was cut off there: making one again finishes it.
+    if is_unfinished(path) {
+        return match intent {
+            Intent::Open => Err(Refusal::NoLibrary),
+            Intent::Create => Ok(Step::Create),
+        };
+    }
     if exists(&state.join("version.cbor"))? {
         // A library that is there is opened, also by someone who came to make one: the folder
         // chooser remembers the last folder.

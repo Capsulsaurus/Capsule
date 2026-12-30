@@ -43,7 +43,7 @@ fn a_lock_is_this_process_s_own_by_its_number_and_its_computer() {
         };
         assert!(!other.is_locked_by_this_process(), "{other:?}");
     }
-    assert!(!LibraryError::DirectoryNotEmpty.is_locked_by_this_process());
+    assert!(!LibraryError::AlreadyExists("lib".into()).is_locked_by_this_process());
 }
 
 /// **The race.** An opener that finds the lock file empty, because its holder has created it and

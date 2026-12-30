@@ -42,8 +42,8 @@ A `capsule` invocation reads at most two pieces of durable state.
 
 A command that unseals a library asks for its passphrase, or reads it as one line from stdin with
 `--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. A library that was
-never opened has no passphrase yet: the first such command has you choose one and type it twice. `capsule library info` and
-`capsule library rebuild` read nothing sealed and need none.
+never opened has no passphrase yet: the first such command has you choose one and type it twice. `capsule library info`,
+`capsule library rebuild` and `capsule library repair-config` read nothing sealed and need none.
 
 ## In a script
 
