@@ -9,6 +9,7 @@ use capsule_core::sidecar::{CaptureSource, CullFlag};
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::archive::SourceFile;
 use crate::import::folders::FolderAlbums;
 use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
@@ -1459,11 +1460,87 @@ fn a_source_whose_disk_dies_stops_the_run() {
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
     let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    // Some were read before, as the scan and the plan read some.
+    for name in ["6.jpg", "7.jpg"] {
+        let mut file = SourceFile::open(&src.path().join(name)).unwrap();
+        io::copy(&mut file, &mut io::sink()).unwrap();
+    }
     faults::break_disk(src.path());
     let summary = run(&planned, &mut ws);
     let gone = SourceGone(src.path().to_path_buf());
     assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
     assert_eq!((summary.error_count(), summary.not_reached), (1, 7));
+}
+
+/// Pipeline S11: a disk that answers is not gone, however many of its files are damaged. The run goes
+/// to its end and names each, also when it relocates and only the damaged ones are left behind.
+#[cfg(unix)]
+#[test]
+fn a_source_with_many_damaged_files_is_imported_to_its_end() {
+    for mode in [ImportMode::Copy, ImportMode::Relocate] {
+        let dir = TempDir::new().unwrap();
+        let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+        let mut ws = signed_workspace(&lib);
+        let bad = src.join("bad");
+        for n in 0..40_usize {
+            write_files(&bad, &[(&format!("{n}.jpg"), &vec![b'y'; 500 + n])]);
+        }
+        let config = in_mode(mode);
+        planned_photos(&src, &ws, mode);
+        let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+        faults::break_disk(&bad);
+        let summary = run_in(mode, &planned, &mut ws).unwrap();
+        assert_eq!(summary.stopped, None, "{mode:?}");
+        let counts = (summary.imported_count(), summary.error_count());
+        assert_eq!(counts, (8, 40), "{mode:?}");
+
+        // Again, when nothing but them is new.
+        let planned = plan(&scan(&[src]).unwrap(), ws.db(), &config).unwrap();
+        let summary = run_in(mode, &planned, &mut ws).unwrap();
+        assert_eq!(
+            (summary.stopped.clone(), summary.error_count()),
+            (None, 40),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Pipeline P8: the index does not take a batch because the volume is full. The run ends with its
+/// report, which has what was imported, and the next open has it all.
+#[test]
+fn a_batch_that_finds_no_room_ends_the_run_with_its_report() {
+    use crate::library::volume::faults::{FULL, fail};
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    // The commit is what fails.
+    let db = ws.db().connection();
+    db.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE owner (id INTEGER PRIMARY KEY);
+         CREATE TABLE owned (id INTEGER REFERENCES owner DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER orphan AFTER INSERT ON assets BEGIN INSERT INTO owned VALUES (1); END;",
+    )
+    .unwrap();
+    let done = std::cell::Cell::new(0);
+    let on_event = |event| {
+        if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+            done.set(done.get() + 1);
+            if done.get() == 8 {
+                fail(lib_dir.path(), FULL, 0);
+            }
+        }
+    };
+    let token = CancellationToken::new();
+    let config = ImportConfig::default();
+    let summary = execute(&planned, &mut ws, &config, on_event, &token).unwrap();
+    assert!(
+        matches!(summary.stopped, Some(ImportStop::NoSpace(_))),
+        "{summary:?}"
+    );
+    assert_eq!((summary.imported_count(), summary.not_reached), (8, 0));
 }
 
 /// Pipeline P8 and S11: a volume of the library that fills up or fails at any write stops the run
@@ -1483,19 +1560,11 @@ fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
                 let mut ws = signed_workspace(&lib);
                 let planned = planned_photos(&src, &ws, mode);
                 fail(&lib, code, passes);
-                let stopped = match run_in(mode, &planned, &mut ws) {
-                    Ok(summary) => {
-                        assert_eq!(summary.error_count(), 0, "{case}: {summary:?}");
-                        let done = summary.imported_count() + summary.not_reached;
-                        assert_eq!(done, 8, "{case}");
-                        summary.stopped.expect(&case)
-                    }
-                    Err(error) => match error.downcast::<NotEnoughSpace>() {
-                        Ok(space) => ImportStop::NoSpace(*space),
-                        Err(error) => ImportStop::LibraryGone(*error.downcast().expect(&case)),
-                    },
-                };
-                match stopped {
+                let summary = run_in(mode, &planned, &mut ws).expect(&case);
+                assert_eq!(summary.error_count(), 0, "{case}: {summary:?}");
+                let done = summary.imported_count() + summary.not_reached;
+                assert_eq!(done, 8, "{case}");
+                match summary.stopped.expect(&case) {
                     ImportStop::NoSpace(space) if code == FULL => {
                         assert!(space.needed > space.available, "{case}");
                         assert!(space.to_string().contains("free at least"));
@@ -1523,9 +1592,10 @@ fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
     }
 }
 
-/// The catalog finds the volume full by itself, and says it in the words of SQLite.
+/// The catalog also says that a disk is full when it is that of its temporary files. The library is
+/// not blamed for it while its own volume has room.
 #[test]
-fn a_catalog_that_is_full_is_told_like_any_full_volume() {
+fn a_full_disk_that_is_not_the_librarys_is_named_as_such() {
     let src = TempDir::new().unwrap();
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
@@ -1539,17 +1609,17 @@ fn a_catalog_that_is_full_is_told_like_any_full_volume() {
          PRAGMA max_page_count = 1",
     )
     .unwrap();
-    let space = match run_in(ImportMode::Copy, &planned, &mut ws) {
+    let told = match run_in(ImportMode::Copy, &planned, &mut ws) {
         Ok(summary) => {
-            assert_eq!(summary.error_count(), 0);
-            match summary.stopped {
-                Some(ImportStop::NoSpace(space)) => space,
-                other => panic!("{other:?}"),
-            }
+            assert_eq!(summary.stopped, None);
+            format!("{:?}", summary.outcomes)
         }
-        Err(error) => *error.downcast::<NotEnoughSpace>().unwrap(),
+        Err(error) => error.to_string(),
     };
-    assert!(space.needed > space.available);
+    assert!(
+        told.contains("the disk for temporary files is full"),
+        "{told}"
+    );
 }
 
 /// The time left goes by bytes: those of each candidate add up to what the start announced, for

@@ -56,4 +56,4 @@ pub use storage_verify::{
     BlobRole, BlobVerdict, DeepResult, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,
     StorageVerifier, VerifierError, release_blobs, release_move_source, release_owned_original,
 };
-pub use volume::LibraryGone;
+pub use volume::{LibraryGone, readable, volume_failure};

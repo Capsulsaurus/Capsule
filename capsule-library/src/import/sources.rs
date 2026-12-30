@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::import::scan::ImportCandidate;
+use capsule_core::import::scan::{ImportCandidate, SourceRoot};
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::executor::{NotEnoughSpace, RunCopies, shortfall};
@@ -17,7 +17,7 @@ use crate::import::progress::ImportStop;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::{LeftInPlace, Volume};
-use crate::import::roots::unless_gone;
+use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::lifecycle::ahead::{Allowance, Results};
@@ -422,9 +422,12 @@ fn head_of(path: &Path) -> io::Result<Hash32> {
 pub(crate) struct Sources<'r, 'p, 's> {
     reader: &'r Reader<'r>,
     order: &'r Order<'p>,
+    roots: &'r [SourceRoot],
     /// What was read ahead. `None` reads each file in its turn.
     results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
     next: usize,
+    /// The source that was gone when a file of a later candidate was read.
+    lost: Option<(PathBuf, SourceGone)>,
     /// Files read before their turn, for their hash.
     aside: HashMap<&'p Path, Result<Taken, ReadError>>,
     met: HashSet<Hash32>,
@@ -437,14 +440,17 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
     pub(crate) fn new(
         reader: &'r Reader<'r>,
         order: &'r Order<'p>,
+        roots: &'r [SourceRoot],
         results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
         room: u64,
     ) -> Self {
         Self {
             reader,
             order,
+            roots,
             results,
             next: 0,
+            lost: None,
             aside: HashMap::new(),
             met: HashSet::new(),
             room,
@@ -454,13 +460,21 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 
     /// The members of `candidate`, which is number `index` of the plan, in their order. `copies`
     /// learns the hash of each file that is read on the way.
+    ///
+    /// The source is looked at after each file that does not read. Once it is gone no other is tried,
+    /// and what is gone is given with the members that were tried, unless all of them read: then it is
+    /// given with those of the next candidate.
     pub(crate) fn take(
         &mut self,
         index: usize,
         candidate: &ImportCandidate,
         copies: &mut RunCopies<'p>,
-    ) -> Vec<Result<Taken, ReadError>> {
+    ) -> (Vec<Result<Taken, ReadError>>, Option<SourceGone>) {
+        let mut lost = self.lost.take();
         for job in self.next..self.order.ends[index] {
+            if lost.is_some() {
+                break;
+            }
             let path = self.order.jobs[job];
             let own = candidate.members.iter().any(|(member, _)| member == path);
             let ahead = self.results.as_mut().and_then(|r| r.take(job)).flatten();
@@ -487,19 +501,46 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 taken
             });
             self.kept += taken.as_ref().map_or(0, Taken::staged_len);
+            lost = self
+                .lost_with(path, &taken)
+                .map(|gone| (path.to_path_buf(), gone));
             self.aside.insert(path, taken);
         }
         self.next = self.next.max(self.order.ends[index]);
-        let members = candidate.members.iter();
-        members
-            .map(|(path, _)| {
-                let taken = self.aside.remove(path.as_path());
-                let taken = taken.unwrap_or_else(|| self.reader.read(path, true));
-                let freed = taken.as_ref().map_or(0, Taken::staged_len);
-                self.kept = self.kept.saturating_sub(freed);
-                taken
-            })
-            .collect()
+        let mut members = Vec::with_capacity(candidate.members.len());
+        for (path, _) in &candidate.members {
+            let taken = match self.aside.remove(path.as_path()) {
+                Some(taken) => taken,
+                None if lost.is_some() => break,
+                None => {
+                    let taken = self.reader.read(path, true);
+                    lost = self
+                        .lost_with(path, &taken)
+                        .map(|gone| (path.clone(), gone));
+                    taken
+                }
+            };
+            let freed = taken.as_ref().map_or(0, Taken::staged_len);
+            self.kept = self.kept.saturating_sub(freed);
+            members.push(taken);
+        }
+        // A candidate that was read before the source went is dealt with as ever. The one with the
+        // file that could not be read, or the first that was not come to, ends the run.
+        let is_read = members.len() == candidate.members.len();
+        let is_own = |at: &Path| candidate.members.iter().any(|(member, _)| member == at);
+        if is_read && lost.as_ref().is_some_and(|(at, _)| !is_own(at)) {
+            self.lost = lost.take();
+        }
+        (members, lost.map(|(_, gone)| gone))
+    }
+
+    /// The source that is gone, if that is why `taken`, the file at `path`, did not read. One that
+    /// changed was read, so its source is there.
+    fn lost_with(&self, path: &Path, taken: &Result<Taken, ReadError>) -> Option<SourceGone> {
+        match taken {
+            Err(ReadError::Io(error)) => gone(self.roots, path, error),
+            _ => None,
+        }
     }
 }
 

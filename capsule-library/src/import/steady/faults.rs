@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Op {
@@ -43,6 +44,20 @@ pub(crate) fn count(path: &Path, bytes: usize) {
     if let Some(edit) = edit {
         std::fs::write(path, edit).expect("the test edits its file");
     }
+}
+
+/// How long the reads of each path would have waited. No test waits.
+static PAUSES: Mutex<BTreeMap<PathBuf, Duration>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn pause(path: &Path, wait: Duration) {
+    let mut pauses = PAUSES.lock().unwrap_or_else(PoisonError::into_inner);
+    *pauses.entry(path.to_path_buf()).or_default() += wait;
+}
+
+/// How long the reads of `path` would have waited so far.
+pub(crate) fn paused(path: &Path) -> Duration {
+    let pauses = PAUSES.lock().unwrap_or_else(PoisonError::into_inner);
+    pauses.get(path).copied().unwrap_or_default()
 }
 
 /// What a file is overwritten with once a part of it was read.

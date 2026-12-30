@@ -2,7 +2,7 @@ use std::fs;
 
 use tempfile::TempDir;
 
-use super::faults::{Op, fail, fail_from};
+use super::faults::{Op, fail, fail_from, paused};
 use super::*;
 
 /// One attempt and the three after it.
@@ -61,4 +61,42 @@ fn a_file_replaced_during_a_failure_is_not_read_on() {
     fail(&path, Op::Read, 1);
     let error = file.read_to_end(&mut Vec::new()).unwrap_err();
     assert!(error.to_string().contains("changed"), "{error}");
+}
+
+/// A connection that fails is given its time. A damaged file is not, once another of its disk reads.
+#[test]
+fn a_damaged_file_beside_one_that_reads_costs_no_wait() {
+    let (_dir, path) = file_of(b"bytes");
+    let mut left = READ_WELL.lock().unwrap();
+    left.clear();
+    GIVEN_UP.store(0, Ordering::Relaxed);
+    drop(left);
+    fail(&path, Op::Read, ATTEMPTS);
+    assert!(read(&path).is_err());
+    let full: Duration = WAITS.iter().sum();
+    let short: Duration = SHORT_WAITS.iter().sum();
+    assert_eq!(paused(&path), full);
+
+    let other = path.with_file_name("other.jpg");
+    fs::write(&other, b"other").unwrap();
+    read(&other).unwrap();
+    fail(&path, Op::Read, ATTEMPTS);
+    assert!(read(&path).is_err());
+    assert_eq!(paused(&path), full + short);
+}
+
+/// Where nothing reads, only the first few files are given that time.
+#[test]
+fn many_files_in_a_row_that_do_not_read_do_not_each_wait() {
+    let dir = TempDir::new().unwrap();
+    READ_WELL.lock().unwrap().clear();
+    GIVEN_UP.store(0, Ordering::Relaxed);
+    let files: Vec<PathBuf> = (0..20).map(|n| dir.path().join(n.to_string())).collect();
+    for file in &files {
+        fs::write(file, b"bytes").unwrap();
+        fail(file, Op::Read, ATTEMPTS);
+        assert!(read(file).is_err());
+    }
+    let waited: Duration = files.iter().map(|file| paused(file)).sum();
+    assert!(waited < Duration::from_secs(7 * 5 + 1), "{waited:?}");
 }

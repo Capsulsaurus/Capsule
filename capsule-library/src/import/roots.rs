@@ -4,15 +4,14 @@
 //! share was unmounted, a server went down or a disk was pulled, every file left would fail the same
 //! way, so the run stops and says so instead.
 
-use std::collections::VecDeque;
 use std::fs::Metadata;
-use std::io::{self, ErrorKind, Read as _};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use capsule_core::import::scan::SourceRoot;
 use thiserror::Error;
 
-use crate::import::steady::{faults, retried};
+use crate::import::steady::{device, faults, read_from_disk, read_well_below, retried};
 use crate::library::volume::is_of_the_device;
 
 /// A source that was there when the run began is not there now.
@@ -49,10 +48,10 @@ pub(crate) fn gone(roots: &[SourceRoot], path: &Path, error: &io::Error) -> Opti
         .find_map(|above| roots.iter().find(|root| root.path == above))?;
     let reason = match look(&root.path) {
         Ok(meta) if device(&meta) == root.device => {
-            if !is_of_the_device(error) || !reads_nothing(&root.path, path) {
+            if !is_of_the_device(error) || !has_failed(&root.path) {
                 return None;
             }
-            "no other file of it can be read either".to_owned()
+            "it cannot be listed, or files that were read before cannot be read now".to_owned()
         }
         Ok(_) => "another file system is in its place".to_owned(),
         // It is there, whoever may read it.
@@ -88,80 +87,39 @@ pub(crate) fn unless_gone<T>(
     Ok(read)
 }
 
-/// How many files are looked for to try a source by, and in how many folders of it.
-const LOOKED_AT: usize = 256;
-const FOLDERS: usize = 64;
-/// How many of them are tried, and how few say nothing.
+/// How many of the files that were read before are tried, and how few say nothing.
 const TRIED: usize = 8;
-const TOO_FEW: usize = 3;
+const TOO_FEW: usize = 2;
 
-/// Whether the disk of the source at `source` has failed as a whole: `failed`, a file of it, and
-/// others from all over it cannot be read. The system goes on opening a folder it has in memory when
-/// the disk is gone, so files are read, past that memory. The first that reads ends it, so one
-/// damaged file, or a damaged folder, costs next to nothing.
-fn reads_nothing(source: &Path, failed: &Path) -> bool {
+/// Whether the disk of the source at `source`, which is there, has failed as a whole. Files that do
+/// not read never say so, however many they are: a disk can be full of damaged ones. It is said by
+/// the source itself when it cannot be listed, and by files that were read before and now fail. The
+/// system goes on opening a folder it has in memory when the disk is gone, so those are read past
+/// that memory. The first that reads settles it.
+fn has_failed(source: &Path) -> bool {
+    let is_failure = |error: &io::Error| is_of_the_device(error);
     if source.is_file() {
         // An archive, whose files are all in one.
-        return read_from_disk(source).is_err_and(|error| is_of_the_device(&error));
+        return read_from_disk(source).is_err_and(|error| is_failure(&error));
     }
-    let mut folders = VecDeque::from([source.to_path_buf()]);
-    folders.extend(
-        failed
-            .parent()
-            .filter(|at| *at != source)
-            .map(Path::to_owned),
-    );
-    let mut files = Vec::new();
-    let mut listed = 0;
-    while let Some(folder) = folders.pop_front()
-        && listed < FOLDERS
-        && files.len() < LOOKED_AT
-    {
-        listed += 1;
-        let entries = faults::check(&folder, faults::Op::List, 0)
-            .and_then(|()| std::fs::read_dir(&folder)?.collect::<io::Result<Vec<_>>>());
-        match entries {
-            Ok(entries) => {
-                for entry in entries {
-                    match entry.file_type() {
-                        Ok(kind) if kind.is_dir() => folders.push_back(entry.path()),
-                        Ok(kind) if kind.is_file() && entry.path() != failed => {
-                            files.push(entry.path());
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Err(error) if folder == source && is_of_the_device(&error) => return true,
-            Err(_) => {}
-        }
+    let listed = retried(source, || {
+        faults::check(source, faults::Op::List, 0)?;
+        std::fs::read_dir(source)?.next().transpose()
+    });
+    if listed.is_err_and(|error| is_failure(&error)) {
+        return true;
     }
-    let every = files.len().div_ceil(TRIED).max(1);
     let mut failures = 0;
-    for file in files.iter().step_by(every) {
-        match read_from_disk(file) {
-            Ok(0) => {}
+    for file in read_well_below(source, TRIED) {
+        match read_from_disk(&file) {
             Ok(_) => return false,
-            Err(error) if is_of_the_device(&error) => failures += 1,
+            Err(error) if is_failure(&error) => failures += 1,
+            // Moved into the library, or deleted.
             Err(_) => {}
         }
     }
-    tracing::warn!(source = %source.display(), failures, "import: other files of the source were tried");
+    tracing::warn!(source = %source.display(), failures, "import: no file that was read before reads now");
     failures >= TOO_FEW
-}
-
-/// Read the start of the file at `path` from its disk, once. Returns how much there was.
-fn read_from_disk(path: &Path) -> io::Result<usize> {
-    faults::check(path, faults::Op::Open, 0)?;
-    let mut file = std::fs::File::open(path)?;
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::fs::{Advice, fadvise};
-        // Only advice: where it is not taken, a file that was not read yet still tells.
-        let _ = fadvise(&file, 0, None, Advice::DontNeed);
-    }
-    faults::check(path, faults::Op::Read, 0)?;
-    file.read(&mut [0; 4096])
 }
 
 fn root(path: &Path, meta: &Metadata) -> SourceRoot {
@@ -188,21 +146,6 @@ fn look(path: &Path) -> io::Result<Metadata> {
         }
         std::fs::metadata(path)
     })
-}
-
-#[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "not every platform names the file system"
-)]
-fn device(meta: &Metadata) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt as _;
-    Some(meta.dev())
-}
-
-#[cfg(not(unix))]
-fn device(_: &Metadata) -> Option<u64> {
-    None
 }
 
 #[cfg(test)]

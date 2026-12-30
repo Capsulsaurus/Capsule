@@ -1,8 +1,10 @@
 use std::fs;
+use std::io::Read as _;
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::steady::SteadyFile;
 use crate::import::steady::faults::{Op, break_disk, fail};
 use crate::library::volume::faults::BROKEN;
 
@@ -79,7 +81,7 @@ fn a_source_that_was_never_there_is_not_watched() {
     assert_eq!(watch(&dir.path().join("typo")), []);
 }
 
-/// Files in several folders of a source, some of which hold damaged files.
+/// Files in several folders of a source.
 fn disk() -> (TempDir, PathBuf, Vec<PathBuf>) {
     let dir = TempDir::new().unwrap();
     let source = dir.path().join("disk");
@@ -95,11 +97,20 @@ fn disk() -> (TempDir, PathBuf, Vec<PathBuf>) {
     (dir, source, files)
 }
 
-/// A disk that died can still be listed from memory. No other file of it reads, so it is gone.
+/// Read `files` as an import does.
+fn read(files: &[PathBuf]) {
+    for file in files {
+        let mut file = SteadyFile::open(file).unwrap();
+        assert!(file.read(&mut [0; 16]).unwrap() > 0);
+    }
+}
+
+/// A disk that died can still be listed from memory. What was read before does not read any more.
 #[test]
 fn a_disk_that_reads_no_file_is_gone_though_its_folder_opens() {
     let (_dir, source, files) = disk();
     let roots = watch(&source);
+    read(&files[4..6]);
     assert_eq!(gone(&roots, &files[0], &broken()), None);
     break_disk(&source);
     assert!(fs::read_dir(&source).is_ok());
@@ -112,25 +123,39 @@ fn a_disk_that_reads_no_file_is_gone_though_its_folder_opens() {
     );
 }
 
-/// One damaged file, or a whole damaged folder, does not make the disk one that is gone.
 #[test]
-fn a_damaged_folder_is_not_a_disk_that_is_gone() {
+fn a_source_that_cannot_be_listed_is_gone() {
     let (_dir, source, files) = disk();
     let roots = watch(&source);
+    fail(&source, Op::List, 4);
+    assert_eq!(gone(&roots, &files[0], &broken()), Some(SourceGone(source)));
+    assert_eq!(gone(&roots, &files[0], &broken()), None, "it is back");
+}
+
+/// However many files are damaged, one that was read before and reads now says that the disk answers.
+#[test]
+fn damaged_files_are_not_a_disk_that_is_gone() {
+    let (_dir, source, files) = disk();
+    let roots = watch(&source);
+    read(&files[..1]);
     break_disk(&source.join("2019"));
-    for file in &files[3..6] {
+    break_disk(&source.join("2020"));
+    for file in &files[3..] {
         assert_eq!(gone(&roots, file, &broken()), None);
     }
 }
 
-/// Two files that do not read are two damaged files, where there is no other to tell by.
+/// Where no file read, or those that did were moved away, there are only damaged ones to tell by.
 #[test]
-fn a_source_with_few_files_is_not_judged_by_them() {
-    let dir = TempDir::new().unwrap();
-    for name in ["a.jpg", "b.jpg"] {
-        fs::write(dir.path().join(name), b"photo").unwrap();
+fn a_source_with_only_damaged_files_left_is_there() {
+    let (_dir, source, files) = disk();
+    let roots = watch(&source);
+    read(&files[..6]);
+    for file in &files[..6] {
+        fs::remove_file(file).unwrap();
     }
-    let roots = watch(dir.path());
-    break_disk(dir.path());
-    assert_eq!(gone(&roots, &dir.path().join("a.jpg"), &broken()), None);
+    break_disk(&source);
+    for file in &files[6..] {
+        assert_eq!(gone(&roots, file, &broken()), None);
+    }
 }

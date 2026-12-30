@@ -178,6 +178,9 @@ pub enum LifecycleError {
     /// Filesystem error.
     #[error("io: {0}")]
     Io(String),
+    /// The library's disk is full, gone or broken, as this says in plain words.
+    #[error("{0}")]
+    Volume(String),
     /// The source of an import was written to while it was read. It was not imported.
     #[error(
         "{} changed while it was read, so it was not imported; run the import again once nothing \
@@ -560,6 +563,21 @@ pub enum LifecycleError {
         /// Why it was refused.
         reason: ResealRefusal,
     },
+}
+
+impl LifecycleError {
+    /// This error, of work on the library at `root`, or what is wrong with the disk of the library if
+    /// that is why.
+    #[must_use]
+    pub fn or_of_the_volume(self, root: &Path) -> Self {
+        match crate::library::volume_failure(root, &self.to_string()) {
+            Some(told) => {
+                tracing::error!(root = %root.display(), error = %self, "lifecycle: the library's disk is at fault");
+                Self::Volume(told)
+            }
+            None => self,
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, LifecycleError>;

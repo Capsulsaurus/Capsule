@@ -34,6 +34,7 @@ capsule-core = { path = "../capsule-core" }
 
 ciborium = "0.2"
 hex = { workspace = true }
+humansize = "2.1"
 jiff = { workspace = true }
 # Place names, offline (`places`); see the workspace pins.
 placewise = { workspace = true }

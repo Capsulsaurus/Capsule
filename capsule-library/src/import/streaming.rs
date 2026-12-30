@@ -31,8 +31,8 @@ use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{
-    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, VolumeTrouble, held_sizes, seen_size,
-    trouble_behind, volume_trouble,
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes, seen_size, trouble_behind,
+    volume_trouble,
 };
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -43,6 +43,7 @@ use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
+use crate::library::volume::elsewhere_full;
 use crate::library::{
     LibraryGone, ReleaseDecision, RetainReason, StorageVerifier, available_bytes,
 };
@@ -131,14 +132,6 @@ pub enum StreamingError {
     /// A signed-path import failed hard enough to abort the run (not a per-file skip).
     #[error("streamed import: {0}")]
     Import(String),
-
-    /// The library's volume is full.
-    #[error(transparent)]
-    NoSpace(NotEnoughSpace),
-
-    /// The library's volume does not take writes any more.
-    #[error(transparent)]
-    LibraryGone(LibraryGone),
 
     /// A library-index write (dropping a released owned-original row) failed.
     #[error("index write: {0}")]
@@ -341,16 +334,35 @@ where
     U: AssetUploader,
     V: StorageVerifier,
 {
-    run_window(plan, workspace, opts, on_event).map_err(|error| {
-        let (StreamingError::Import(message) | StreamingError::Db(message)) = &error else {
-            return error;
-        };
-        match volume_trouble(workspace.root(), message, 0) {
-            Some(VolumeTrouble::Full(space)) => StreamingError::NoSpace(space),
-            Some(VolumeTrouble::Gone(gone)) => StreamingError::LibraryGone(gone),
-            None => error,
-        }
+    run_window(plan, workspace, opts, &on_event).or_else(|error| {
+        // A run that the library's volume did not let begin ends as one stopped by it later does.
+        let reason = halt_of(error, workspace.root())?;
+        on_event(StreamingEvent::Halted {
+            reason: reason.clone(),
+        });
+        Ok(StreamingReport {
+            halted: Some(reason),
+            ..StreamingReport::default()
+        })
     })
+}
+
+/// Why the window halts if `error` comes of the volume of the library at `root`.
+///
+/// # Errors
+///
+/// `error`, if it does not.
+fn halt_of(error: StreamingError, root: &Path) -> Result<StreamHalt, StreamingError> {
+    let (StreamingError::Import(message) | StreamingError::Db(message)) = &error else {
+        return Err(error);
+    };
+    match volume_trouble(root, message, 0) {
+        Some(found) => Ok(ImportStop::from(found).into()),
+        None => Err(match elsewhere_full(root, message, 0) {
+            Some(told) => StreamingError::Import(told),
+            None => error,
+        }),
+    }
 }
 
 fn run_window<U, V>(
@@ -449,7 +461,7 @@ where
         report.halted = Some(reason);
         Order::default()
     });
-    let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
+    let mut sources = Sources::new(&reader, &order, &plan.roots, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
         if report.is_halted() {
             break;
@@ -462,22 +474,25 @@ where
             break;
         }
         let taken = sources.take(index, candidate, &mut copies);
-        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace)
-            .map_err(|e| StreamingError::Db(e.to_string()))?;
-        let flow = stream_candidate(
-            workspace,
-            Step {
-                destinations: &mut destinations,
-                candidate,
-                decided,
-                copies: &mut copies,
-                record: &mut record,
-                reader: &reader,
-                decider: &mut decider,
-            },
-            &opts,
-            &on_event,
-        )?;
+        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace);
+        let flow = decided
+            .map_err(|e| StreamingError::Db(e.to_string()))
+            .and_then(|decided| {
+                let step = Step {
+                    destinations: &mut destinations,
+                    candidate,
+                    decided,
+                    copies: &mut copies,
+                    record: &mut record,
+                    reader: &reader,
+                    decider: &mut decider,
+                };
+                stream_candidate(workspace, step, &opts, &on_event)
+            });
+        let flow = match flow {
+            Ok(flow) => flow,
+            Err(error) => CandidateFlow::Halt(halt_of(error, workspace.root())?, Vec::new()),
+        };
         match flow {
             CandidateFlow::Done(outs) => report.outcomes.extend(outs),
             CandidateFlow::Halt(reason, outs) => {
@@ -649,7 +664,10 @@ where
             outcomes.push(StreamedOutcome {
                 asset_id: None,
                 source_path: path.clone(),
-                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
+                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(
+                    workspace.root(),
+                    &e,
+                )),
                 left_out: Vec::new(),
                 capture_source: None,
             });

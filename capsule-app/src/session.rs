@@ -105,6 +105,17 @@ pub enum ImportFailure {
     Other(String),
 }
 
+impl ImportFailure {
+    /// Whether the same import goes on once the disk it names is back or has room.
+    #[must_use]
+    pub const fn can_go_on(&self) -> bool {
+        matches!(
+            self,
+            Self::SourceGone(_) | Self::NoSpace(_) | Self::LibraryGone(_)
+        )
+    }
+}
+
 impl From<Box<dyn std::error::Error + Send + Sync>> for ImportFailure {
     fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
         if let Some(gone) = error.downcast_ref::<SourceGone>() {

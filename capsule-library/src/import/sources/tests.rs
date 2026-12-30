@@ -4,6 +4,7 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::SourceMetadataIndex;
 use crate::import::steady::faults;
 use crate::lifecycle::fast_workspace;
 
@@ -151,4 +152,44 @@ fn a_first_file_whose_start_does_not_read_is_read_with_all_it_may_be_a_copy_of()
     assert_eq!(order.jobs[0], first);
     assert_eq!(order.jobs.len(), files.len());
     assert_eq!(order.ends, [files.len(); 6]);
+}
+
+/// Files that may be copies of one are read together. A source that is gone is noticed at the first
+/// of them that does not read, and no other is tried.
+#[test]
+fn a_source_that_is_gone_is_noticed_at_the_first_of_a_set() {
+    use std::io::Read as _;
+
+    use crate::import::planner::plan;
+    use crate::import::scanner::scan;
+
+    let dir = TempDir::new().unwrap();
+    let share = dir.path().join("share");
+    fs::create_dir(&share).unwrap();
+    for n in 0..40_u8 {
+        fs::write(share.join(format!("{n}.bin")), [n; 100]).unwrap();
+    }
+    let ws = fast_workspace(&dir.path().join("library"));
+    let config = ImportConfig::default();
+    let scanned = scan(std::slice::from_ref(&share)).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let order = Order::of(&planned, true, 1 << 20, &CancellationToken::new()).unwrap();
+    assert_eq!(order.ends[0], 40, "all may be copies of the first");
+    for path in &order.jobs[38..] {
+        let mut file = SourceFile::open(path).unwrap();
+        assert!(file.read(&mut [0; 16]).unwrap() > 0);
+    }
+
+    faults::break_disk(&share);
+    let rejoined = Rejoined::default();
+    let reader = Reader::new(&ws, &config, None, &rejoined);
+    let mut sources = Sources::new(&reader, &order, &planned.roots, None, 1 << 20);
+    let index = SourceMetadataIndex::empty();
+    let mut copies = RunCopies::new(&planned, &index, true);
+    let (members, lost) = sources.take(0, &planned.actions[0].0, &mut copies);
+    assert_eq!((members.len(), lost), (1, Some(SourceGone(share))));
+    assert!(faults::paused(order.jobs[0]) > std::time::Duration::ZERO);
+    for path in &order.jobs[1..] {
+        assert_eq!(faults::paused(path), std::time::Duration::ZERO);
+    }
 }

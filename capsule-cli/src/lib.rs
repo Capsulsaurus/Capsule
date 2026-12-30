@@ -835,7 +835,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             };
 
             let mut plan_result = plan(&scan_result, ws.db(), &config)
-                .map_err(|e| eyre!("Planning the import failed: {e}"))?;
+                .map_err(|e| import_run::failed("Planning the import failed", ws.root(), &e))?;
 
             if stream {
                 return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
@@ -891,7 +891,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             });
             stopper.end();
-            let summary = executed.map_err(|e| eyre!("The import failed: {e}"))?;
+            let summary =
+                executed.map_err(|e| import_run::failed("The import failed", ws.root(), &e))?;
             // Whoever stopped the import does not want what comes after it either.
             let push = push && summary.stopped != Some(ImportStop::Cancelled);
 
@@ -3941,7 +3942,7 @@ fn base_cache_budget() -> Result<cache::BaseBudget> {
 
 /// A byte count for a human: `2 GiB`.
 fn human_bytes(bytes: u64) -> String {
-    humansize::format_size(bytes, humansize::BINARY)
+    capsule_library::library::readable(bytes)
 }
 
 /// The plan lines `capsule cache budget` and `capsule cache sweep` print.

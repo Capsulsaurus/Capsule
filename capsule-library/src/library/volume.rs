@@ -75,6 +75,97 @@ pub(crate) fn is_of_the_device(error: &io::Error) -> bool {
     crate::import::may_pass(error) || error.raw_os_error().is_some_and(|c| CODES.contains(&c))
 }
 
+/// Less than what a batch of the index may take, so that where there is not even this much the
+/// volume counts as full although a small file finds room.
+const LEAST_ROOM: u64 = 16 * 1024 * 1024;
+
+/// What is wrong with the volume of the library at `root`, after something failed with `message` that
+/// was to write `next` bytes. The volume is tried first. What failed was removed by then, so there may
+/// be room for the trial again; a message of a full disk is believed only if there is little else.
+pub(crate) fn trouble_of(root: &Path, message: &str, next: u64) -> Option<Trouble> {
+    trouble(root).or_else(|| {
+        let is_low = || {
+            super::available_bytes(root)
+                .is_ok_and(|available| available < next.saturating_add(LEAST_ROOM))
+        };
+        (says_full(message) && (says_quota(message) || is_low())).then_some(Trouble::Full)
+    })
+}
+
+/// What to tell of a failure with `message` when the disk that is full is not the library's: that
+/// where the catalog puts its temporary files. `None` where that is not what happened.
+pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<String> {
+    if !says_full(message) || trouble_of(root, message, next).is_some() {
+        return None;
+    }
+    let folder = ["SQLITE_TMPDIR", "TMPDIR", "TMP"]
+        .iter()
+        .find_map(std::env::var_os)
+        .map_or_else(
+            || "the system's folder for them".to_owned(),
+            |folder| PathBuf::from(folder).display().to_string(),
+        );
+    tracing::error!(%message, folder, "library: a disk is full, and it is not the library's");
+    Some(format!(
+        "the disk for temporary files is full ({folder}), and not that of the library. Free some \
+         space there and run the same command again"
+    ))
+}
+
+/// What to tell of a failure with `message` of work on the library at `root`, such as opening it,
+/// when its disk is full, gone or broken. `None` where that is not what happened.
+#[must_use]
+pub fn volume_failure(root: &Path, message: &str) -> Option<String> {
+    let is_of_a_disk = says_full(message)
+        || ["(os error ", "disk I/O error", "readonly database"]
+            .iter()
+            .any(|part| message.contains(part));
+    // Without the folder there is no library to try.
+    let is_absent =
+        fs::metadata(root.join(".library")).is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    if !is_of_a_disk || is_absent {
+        return None;
+    }
+    let root_shown = root.display();
+    match trouble_of(root, message, 0) {
+        Some(Trouble::Full) => {
+            let available = super::available_bytes(root).unwrap_or(0);
+            Some(format!(
+                "the disk of the library {root_shown} is full, with {} free. Free at least {} and run \
+                 the same command again",
+                readable(available),
+                readable(ROOM_TO_WORK)
+            ))
+        }
+        Some(Trouble::Gone) => Some(format!(
+            "the library {root_shown} cannot be read or written. Connect its disk and run the same \
+             command again"
+        )),
+        None => elsewhere_full(root, message, 0),
+    }
+}
+
+/// What a library is given to work in once its disk was full.
+const ROOM_TO_WORK: u64 = 256 * 1024 * 1024;
+
+/// A byte count for a person: `2 GiB`.
+#[must_use]
+pub fn readable(bytes: u64) -> String {
+    humansize::format_size(bytes, humansize::BINARY)
+}
+
+/// Whether `message` is that of a user's share of a volume that is used up. What the volume has free
+/// says nothing of it.
+fn says_quota(message: &str) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const CODE: i32 = 122; // EDQUOT
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    const CODE: i32 = 69;
+    #[cfg(not(unix))]
+    const CODE: i32 = 1295; // ERROR_DISK_QUOTA_EXCEEDED
+    message.contains(&format!("(os error {CODE})"))
+}
+
 /// Whether `message` is that of a write to a full volume, for the errors that keep only their text.
 pub(crate) fn says_full(message: &str) -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -82,7 +173,7 @@ pub(crate) fn says_full(message: &str) -> bool {
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     const CODES: &[i32] = &[28, 69];
     #[cfg(not(unix))]
-    const CODES: &[i32] = &[39, 112]; // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+    const CODES: &[i32] = &[39, 112, 1295]; // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, quota
     // What SQLite says of it.
     message.contains("database or disk is full")
         || message.contains(&io::Error::from(ErrorKind::StorageFull).to_string())

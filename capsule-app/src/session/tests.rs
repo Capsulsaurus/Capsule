@@ -916,6 +916,10 @@ fn why_an_import_ended_is_told_by_kind() {
         ),
         ("else".into(), ImportFailure::Other("else".to_owned())),
     ] {
-        assert_eq!(ImportFailure::from(cause), failure);
+        let failure_of = ImportFailure::from(cause);
+        assert_eq!(failure_of, failure);
+        // Once the disk it names is back or has room, the same import goes on.
+        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_));
+        assert_eq!(failure_of.can_go_on(), is_of_a_disk);
     }
 }

@@ -931,6 +931,7 @@ dependencies = [
  "gamut-png",
  "globset",
  "hex",
+ "humansize",
  "jiff",
  "levenshtein_automata",
  "p256",

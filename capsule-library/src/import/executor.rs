@@ -45,10 +45,10 @@ use crate::import::progress::{
 use crate::import::record::{GroupText, RunRecorder, RunState, SeenSource};
 use crate::import::rejoin::{Rejoined, rejoin};
 use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
-use crate::import::roots::{SourceGone, gone};
+use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
-use crate::library::volume::{Trouble, says_full, trouble};
+use crate::library::volume::{Trouble, elsewhere_full, readable, trouble_of};
 use crate::library::{LibraryGone, available_bytes};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
@@ -177,8 +177,8 @@ pub fn execute_beside(
 /// [`execute_beside`] with the catalog batch size as a parameter, so tests can
 /// cross a batch boundary without importing [`IMPORT_BATCH_SIZE`] files.
 ///
-/// An error that comes of the library's volume, wherever it was met, is told as what is wrong with
-/// the volume.
+/// A run that the library's volume did not let begin ends with a summary that says so, as one that is
+/// stopped by it later does.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of the public entry points, and what only tests choose"
@@ -195,20 +195,32 @@ pub(crate) fn execute_batched(
     interlude: &mut dyn Interlude,
 ) -> Result<ImportExecutionSummary, ExecError> {
     let run = run_batches(
-        plan, workspace, config, source, on_event, cancel, batch_size, limits, interlude,
+        plan, workspace, config, source, &on_event, cancel, batch_size, limits, interlude,
     );
-    run.map_err(|error| {
+    run.or_else(|error| {
         let is_told = error.is::<CannotRelocate>()
             || error.is::<NotEnoughSpace>()
             || error.is::<SourceGone>();
         if is_told {
-            return error;
+            return Err(error);
         }
-        match volume_trouble(workspace.root(), &error.to_string(), 0) {
-            Some(VolumeTrouble::Full(space)) => space.into(),
-            Some(VolumeTrouble::Gone(gone)) => gone.into(),
-            None => error,
-        }
+        let message = error.to_string();
+        let Some(found) = volume_trouble(workspace.root(), &message, 0) else {
+            return Err(match elsewhere_full(workspace.root(), &message, 0) {
+                Some(told) => told.into(),
+                None => error,
+            });
+        };
+        let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
+        let summary = ImportExecutionSummary {
+            stopped: Some(found.into()),
+            not_reached: files.sum::<usize>() + plan.notes.len(),
+            ..ImportExecutionSummary::default()
+        };
+        on_event(ImportProgressEvent::ImportCompleted {
+            summary: summary.clone(),
+        });
+        Ok(summary)
     })
 }
 
@@ -302,7 +314,7 @@ fn run_batches(
         reader.read_ahead(*job, path, Previews::Later, allowance)
     };
     ahead(&jobs, limits, read, |results| -> Result<(), ExecError> {
-        let mut sources = Sources::new(&reader, &order, Some(results), limits.staging);
+        let mut sources = Sources::new(&reader, &order, &plan.roots, Some(results), limits.staging);
         // The next candidate. A batch ends early when the interlude has something to do.
         let mut next = 0;
         while next < plan.actions.len() && stopped.is_none() {
@@ -321,7 +333,7 @@ fn run_batches(
                 candidates = batch.len(),
                 "import: catalog batch starting"
             );
-            in_catalog_batch(workspace, |workspace| {
+            let batch = in_catalog_batch(workspace, |workspace| {
                 for (offset, (candidate, _)) in batch.iter().enumerate() {
                     if cancel.is_cancelled() {
                         stopped = Some(ImportStop::Cancelled);
@@ -372,7 +384,13 @@ fn run_batches(
                     }
                 }
                 Ok(())
-            })?;
+            });
+            if let Err(error) = batch {
+                // What was imported is on disk, and the next open puts it in the index.
+                let found = volume_trouble(workspace.root(), &error.to_string(), 0);
+                stopped = Some(found.ok_or(error)?.into());
+                break;
+            }
         }
         Ok(())
     })?;
@@ -432,8 +450,11 @@ fn size_in(plan: &ImportActionPlan, candidate: &ImportCandidate) -> u64 {
 /// and then nothing was written, or for the next one of a run that stopped there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "the import needs {needed} bytes and the library's volume has {available} free; free at least \
-     {} more, or import a part of the source", .needed.saturating_sub(*.available)
+    "the import needs {} and the library's volume has {} free; free at least {} more, or import a \
+     part of the source",
+    readable(*.needed),
+    readable(*.available),
+    readable(.needed.saturating_sub(*.available))
 )]
 pub struct NotEnoughSpace {
     /// The size of the files to import. Their thumbnails and records come on top. For files that are
@@ -462,13 +483,7 @@ impl From<VolumeTrouble> for ImportStop {
 /// Whether what failed with `message` failed because the volume of the library at `root` is full or
 /// gone, so that every file left would fail too. `next` is the size of what was to be written.
 pub(crate) fn volume_trouble(root: &Path, message: &str, next: u64) -> Option<VolumeTrouble> {
-    // What was written of the file is removed by now, so there may be room for the trial again.
-    let found = if says_full(message) {
-        Trouble::Full
-    } else {
-        trouble(root)?
-    };
-    Some(match found {
+    Some(match trouble_of(root, message, next)? {
         Trouble::Gone => VolumeTrouble::Gone(LibraryGone(root.to_path_buf())),
         Trouble::Full => VolumeTrouble::Full(shortfall(root, next)),
     })
@@ -782,11 +797,11 @@ pub(crate) struct Decided {
 }
 
 impl Decided {
-    /// Decide `candidate`, of whose members `taken` came, in their order.
+    /// Decide `candidate`, of whose members `taken` came, in their order ([`Sources::take`]).
     pub(crate) fn of(
         plan: &ImportActionPlan,
         candidate: &ImportCandidate,
-        taken: Vec<Result<Taken, ReadError>>,
+        (taken, gone): (Vec<Result<Taken, ReadError>>, Option<SourceGone>),
         decider: &mut Decider<'_>,
         workspace: &Workspace,
     ) -> Result<Self, rusqlite::Error> {
@@ -794,7 +809,6 @@ impl Decided {
         let mut seen = HashMap::new();
         let mut unread = HashMap::new();
         let mut hashes = Vec::new();
-        let mut gone_with = None;
         for ((path, _), taken) in candidate.members.iter().zip(taken) {
             let saw = taken.as_ref().map(Taken::seen);
             let hash = saw.as_ref().map_err(ToString::to_string);
@@ -805,18 +819,12 @@ impl Decided {
                     read.insert(path.clone(), taken);
                 }
                 Err(error) => {
-                    // A file that changed was read, so its source is there.
-                    if gone_with.is_none()
-                        && let ReadError::Io(why) = &error
-                    {
-                        gone_with = gone(&plan.roots, path, why);
-                    }
                     unread.insert(path.clone(), error);
                 }
             }
         }
         // One whose source went away is not decided: the next run takes all of it.
-        let decision = if gone_with.is_some() {
+        let decision = if gone.is_some() {
             ImportDecision::Undecided
         } else {
             decider.decide(candidate, &hashes, workspace.db())?
@@ -833,7 +841,7 @@ impl Decided {
                 .filter(|(path, _)| decider.is_rejoined(path))
                 .map(|(path, _)| path.clone())
                 .collect(),
-            gone: gone_with,
+            gone,
         })
     }
 
@@ -1060,7 +1068,7 @@ fn execute_candidate(
             tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
             outcomes.push((
                 path.clone(),
-                ImportOutcome::CorruptUnreadable(unrecorded(&e)),
+                ImportOutcome::CorruptUnreadable(unrecorded(workspace.root(), &e)),
             ));
             let next = seen_size(&decided, path);
             if let Some(found) = volume_trouble(workspace.root(), &e.to_string(), next) {
@@ -1119,7 +1127,7 @@ fn execute_candidate(
                         | LifecycleError::PutBackUnfinished { .. }
                 );
                 if stopped.is_none() || is_moved {
-                    outcomes.push((path.clone(), import_error_outcome(&e)));
+                    outcomes.push((path.clone(), import_error_outcome(workspace.root(), &e)));
                 }
                 if stopped.is_some() {
                     break;
@@ -1589,13 +1597,14 @@ fn insert_members(
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Why a file whose line in the run's record could not be written is not imported.
-pub(crate) fn unrecorded(error: &std::io::Error) -> String {
+pub(crate) fn unrecorded(root: &Path, error: &std::io::Error) -> String {
+    let error = elsewhere_full(root, &error.to_string(), 0).unwrap_or_else(|| error.to_string());
     format!("not imported: the record of this import could not be written: {error}")
 }
 
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the
 /// rest — including the "should never happen" self-verify failures — report as unreadable.
-fn import_error_outcome(e: &LifecycleError) -> ImportOutcome {
+fn import_error_outcome(root: &Path, e: &LifecycleError) -> ImportOutcome {
     match e {
         LifecycleError::SourceChanged(_) => return ImportOutcome::ChangedSincePlan,
         LifecycleError::LeftInPlace { reason, .. } => return ImportOutcome::LeftInPlace(*reason),
@@ -1603,6 +1612,7 @@ fn import_error_outcome(e: &LifecycleError) -> ImportOutcome {
         _ => {}
     }
     let msg = e.to_string();
+    let msg = elsewhere_full(root, &msg, 0).unwrap_or(msg);
     if msg.contains("permission") {
         ImportOutcome::PermissionDenied(msg)
     } else {
