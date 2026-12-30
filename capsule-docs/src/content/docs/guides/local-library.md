@@ -11,9 +11,12 @@ If all your photos are on the library's own disk already, and another copy is el
 shorter [](/guides/quick-path/).
 
 :::caution[This is an alpha]
-**Keep a copy of your photos that Capsule never touches**, on another disk, and check that it is whole. A later version
-reads this library, or converts it without loss ([](/design/versioning/#client-library-format)), but an alpha can have
+**Keep a copy of your photos that Capsule never touches**, on another disk, and check that it is whole. An alpha can have
 faults.
+
+A library made with this version or a later one stays readable, or is converted without loss
+([](/design/versioning/#client-library-format)). One made by an earlier build is refused and left unchanged. Keep the
+build that made it until its photos are imported again.
 :::
 
 The alpha cannot do this yet:
@@ -33,11 +36,12 @@ The alpha cannot do this yet:
 
   | Photos in the library | Memory to open it | Time to open it    |
   | --------------------- | ----------------- | ------------------ |
-  | 3,000                 | 0.3 GiB           | 2 seconds          |
-  | 50,000                | 1.6 GiB           | 8 seconds          |
+  | 3,000                 | 0.3 GiB           | 1 second           |
+  | 50,000                | 1.0 GiB           | 8 seconds          |
   | 250,000               | Up to 9.8 GiB     | 175 to 384 seconds |
 
-  An import of 24-megapixel photos took up to 2.5 GiB in a small library ([](/development/performance/)).
+  The last row is of an earlier build, which needed more memory than this one. On a disk slowed down to stand for a hard
+  disk, 50,000 photos took 15 minutes to open the first time, and less than a minute from then on. An import of 24-megapixel photos took up to 2.5 GiB in a small library ([](/development/performance/)).
 
 ## 1. Get the command line
 
@@ -45,7 +49,8 @@ Download the archive for your processor and `SHA256SUMS` from the newest pre-rel
 [releases page](https://github.com/Capsulsaurus/Capsule/releases). `uname -m` prints your processor: `x86_64` or
 `aarch64`. You need glibc 2.39 or newer, as in Ubuntu 24.04, Debian 13 and Fedora 40; `ldd --version` prints yours. If
 the page lists no pre-release, build it from source ([](/development/local-development/)) with
-`cargo build --locked --release -p capsule-cli`, and take `target/release/capsule`.
+`cargo build --locked --release -p capsule-cli`, and take `target/release/capsule`. Use a current `master`:
+`grep CURRENT_LIBRARY_VERSION capsule-core/src/sidecar/library_version.rs` has to show 4 or more.
 
 In the folder you downloaded to:
 
@@ -124,8 +129,9 @@ capsule import /mnt/photos/sorted --library ./photos --folders-as-albums
 capsule import /mnt/photos/unsorted --library ./photos
 ```
 
-`--folders-as-albums` makes an album of each folder right below the one you name. Everything else goes into the album
-`Imports`.
+`--folders-as-albums` makes an album of each folder right below the one you name, with all that is deeper in it. Everything
+else goes into the album `Imports`. A photo keeps its name, but not its folder: only the library's import records in
+`.library/imports/` say where it came from. `capsule imports find` reads them.
 
 ### A Google Photos export
 
@@ -143,6 +149,8 @@ capsule import /mnt/drive --library ./photos --exclude '/mnt/drive/old/Takeout/'
 `--relocate` moves the files into the library instead of copying them. **Use it only when another copy, which you have
 checked, is on another disk.** The library must then be on the same file system as the photos, and each ZFS dataset and
 Btrfs subvolume is a file system of its own. Capsule refuses anything else before the first file.
+Before you start, put files that belong together into one folder, such as a RAW with its HEIC or JPEG. Decide on
+`--folders-as-albums` too, and write a list of your files to another disk, because the old folders are empty afterwards.
 [](/guides/quick-path/) has the commands, and [](/guides/user-guide/#import-and-back-up) says which files stay behind.
 
 It also refuses a Google Photos export, a folder that Capsule exported, and a camera. Copy those.
@@ -155,16 +163,18 @@ capsule library previews --library ./photos
 rsync -a ./photos/ /mnt/other-disk/photos/
 ```
 
-The second command makes the larger previews that are missing. You can stop it and run it again.
+The second command makes the thumbnails and previews that are missing, if any. You can stop it and run it again.
 
 Copy while no Capsule program runs. This is in the library's folder:
 
-| Folder         | What it holds                                                                                                                                       | Copy it?                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `media/`       | Your photos. Beside each are its small signed records: captions and flags, its history, and which thumbnails were made of it (`….derivatives.cbor`) | Yes. Nothing else brings it back                         |
-| `.library/`    | The keys. Without them no library opens                                                                                                             | Yes. Nothing else brings it back                         |
-| `derivatives/` | One JPEG thumbnail and one larger JPEG preview of each photo, by year and month                                                                     | If you like. `capsule library previews` makes them again |
-| `index/`       | What makes opening and searching fast                                                                                                               | If you like. It is made again                            |
+| Folder         | What it holds                                                                                                                                                               | Copy it?                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `media/`       | Your photos. Beside each are its small records: captions and flags, its history, and the signed record of its pictures in `derivatives/`, which ends in `.derivatives.cbor` | Yes. Nothing else brings it back                               |
+| `.library/`    | The keys, without which no library opens, and the import records                                                                                                            | Yes. Nothing else brings it back                               |
+| `derivatives/` | One JPEG thumbnail and one larger JPEG preview of each photo, by year and month                                                                                             | If you like. `capsule library previews` makes them again       |
+| `index/`       | What makes opening and searching fast                                                                                                                                       | If you like. `capsule library rebuild ./photos` makes it again |
+
+Keep the library on one file system: give no folder in it a dataset or subvolume of its own, not even `derivatives/`.
 
 To use a copy, copy it back to a local disk first ([](/guides/user-guide/#what-to-copy-elsewhere)). Do not add `--delete`:
 a photo that you lose here then stays in the copy.

@@ -6,22 +6,30 @@ audit: none
 
 This is for you if all your photos are on one large local disk, another copy is elsewhere, and none is a Google Photos
 export. The files move into the library, so the disk needs no room for a second copy. In every other case follow
-[](/guides/local-library/). Its step 1 says how to get `capsule`.
+[](/guides/local-library/). Its step 1 says how to get `capsule`: from a current `master`, because older builds make
+libraries that newer ones refuse.
 
 The example has a ZFS dataset `tank/photos` at `/tank/photos`, with the folders `2019` and `2020`, and the other copy at
 `/mnt/backup/photos`. After step 1 every command asks for a passphrase and opens the whole library first. With 250,000
-photos that took 3 to 6 minutes on a fast disk, and up to 9.8 GiB of memory.
+photos that took 3 to 6 minutes on a fast disk, and up to 9.8 GiB of memory in a build that needed more than this one.
 
-**1. Prepare.** Afterwards the library has the only copy on this disk, so check the other one first.
+**1. Prepare.** Afterwards the library has the only copy on this disk, and your old folders are empty. So first:
+
+- Put files that belong together, a RAW with its HEIC or JPEG, into one folder. Later is too late.
+- Decide if you want your folders as albums. `--folders-as-albums` in steps 2 and 3 makes one of each folder right below
+  the one you name, and only of those. Capsule keeps no other trace of a folder but its import records.
+- Check the other copy, and list your files:
 
 ```sh
 cd /tank/photos
+find . -type f > /mnt/backup/photos-before.txt        # which folder each file was in
 rsync -rnc --itemize-changes ./ /mnt/backup/photos/   # compares both copies; good: names no file
 sudo zfs snapshot tank/photos@before-capsule          # your way back
 capsule library init ./library --name "Photos"        # inside the dataset of the photos
 ```
 
-Files can only move within one file system, and each dataset is one. Capsule refuses anything else before the first file.
+Library and photos must be in one dataset, because files only move within one. Capsule refuses anything else before the
+first file. Make no dataset inside the library either, not even for `derivatives/`.
 
 **2. Try the smallest folder.** You choose the passphrase here. Write it down, because nobody can reset it.
 
@@ -38,7 +46,7 @@ one around it.
 capsule import ./2020 --library ./library --relocate             # takes several folders at once too
 capsule library check --content --library ./library              # reads every photo back
 find . -path ./library -prune -o -type f -print                  # what stayed behind, such as duplicates
-capsule library previews --library ./library                     # makes missing previews for the app
+capsule library previews --library ./library                     # makes the previews that are missing, if any
 ```
 
 **4. Cull in the Linux app**, which you
@@ -53,11 +61,12 @@ capsule edit-folder send /tank/edit --library ./library --search is:pick
 capsule edit-folder collect /tank/edit --library ./library       # after editing; good: "Took" each result
 ```
 
-Save each result there under a name that starts like its photo's: `IMG_1_edited.jpg` for `IMG_1.NEF`. To hand out the
-picks and take nothing back, use `capsule export run --library ./library --out /tank/picks --search is:pick --container folder`.
+Save each result there under a name that starts like its photo's: `IMG_1_edited.jpg` for `IMG_1.NEF`.
 
 **6. Copy the library** while no Capsule program runs: `rsync -a ./library/ /mnt/backup/library/`. Keep the old copy of
-your photos as well. `media/` and `.library/` must be in the copy. `derivatives/` and `index/` can be made again.
+your photos as well. `media/` and `.library/` must be in the copy: the photos with their records, and the keys. You can
+leave out `derivatives/` and `index/`. `capsule library rebuild ./library` makes the index again, and then
+`capsule library previews` the previews.
 
 **If it stops**, read the last line and run the same command again. It goes on where it was, after Ctrl-C or a power cut
 too. If the check finds a problem, `capsule library check --content --repair --from /mnt/backup/photos --library ./library`
