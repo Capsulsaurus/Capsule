@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use capsule_core::exif::LeftOut;
+use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -95,6 +96,9 @@ pub struct FileImportOutcome {
     /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
     /// `reserved_name`, `name_too_long`, `other_library`, `never_imported` or `with_primary`.
     pub left_because: Option<&'static str>,
+    /// For an imported file, what its capture time was taken from: `embedded`, `exporter`,
+    /// `container`, `filesystem` or `import_clock`. Absent for a file attached to a photo.
+    pub capture_source: Option<CaptureSource>,
     /// For a failed or skipped file or a second copy, why.
     pub error: Option<String>,
 }
@@ -188,6 +192,11 @@ pub struct ImportReport {
     /// Imported files with an XMP packet that was refused or is in a format it is not read from.
     /// Whether it holds a caption, keyword or rating is not known.
     pub xmp_not_read: usize,
+    /// Imported files that nothing says the capture time of, which are dated by their file. Files
+    /// attached to a photo are not counted, here and in `undated`.
+    pub dated_by_filesystem: usize,
+    /// Imported files that have no usable date either, which got the time of the import.
+    pub undated: usize,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
     /// Why the run stopped before the last file, if it did.
@@ -233,6 +242,8 @@ impl ImportReport {
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            dated_by_filesystem: summary.dated_by(CaptureSource::Filesystem),
+            undated: summary.dated_by(CaptureSource::ImportClock),
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
@@ -386,6 +397,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         deferred_formats: 0,
         not_taken: Vec::new(),
         left_because: None,
+        capture_source: None,
         error: None,
     };
     match outcome {
@@ -395,12 +407,14 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             deferred_formats,
             preview_to_make,
             left_out,
+            capture_source,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
             line.derivatives = Some((*derivatives).into());
             line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
+            line.capture_source = *capture_source;
             line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
@@ -516,7 +530,36 @@ pub fn summary_line(report: &ImportReport) -> String {
         not_read: report.xmp_not_read,
     };
     parts.extend(text.sentences());
+    parts.extend(stand_in_dates(report.dated_by_filesystem, report.undated));
     parts.join(" ")
+}
+
+/// How many files have a date that says nothing of when the photo was taken, as the sentences a
+/// person reads.
+pub(crate) fn stand_in_dates(by_file: usize, undated: usize) -> impl Iterator<Item = String> {
+    let by_file = (by_file > 0).then(|| {
+        format!(
+            "{by_file} that do not say when they were taken are dated by their file; 'capsule \
+             repair capture-time' lists them."
+        )
+    });
+    let undated = (undated > 0).then(|| {
+        format!(
+            "{undated} without any usable date got the time of the import; 'capsule repair \
+             capture-time' lists them."
+        )
+    });
+    by_file.into_iter().chain(undated)
+}
+
+/// What the line of an imported file says of a date that only stands in for one.
+pub(crate) const fn stand_in_note(source: Option<CaptureSource>) -> Option<&'static str> {
+    match source {
+        Some(CaptureSource::Filesystem) => Some("dated by its file"),
+        Some(CaptureSource::ImportClock) => Some("no date; got the time of the import"),
+        Some(CaptureSource::Embedded | CaptureSource::Exporter | CaptureSource::Container)
+        | None => None,
+    }
 }
 
 /// How many files carry text of their own that did not reach the library. One can count as both.

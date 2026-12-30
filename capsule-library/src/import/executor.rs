@@ -18,16 +18,20 @@
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::domain::{ImportMode, MemberRole, StackType};
+use capsule_core::domain::{CaptureTime, ImportMode, MemberRole, StackType};
 use capsule_core::import::default_album::resolve_default_album;
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::sidecar::SourceTimes;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::import::archive::FileTimes;
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -42,13 +46,13 @@ use crate::import::record::{GroupText, RunRecorder, RunState, SeenSource};
 use crate::import::rejoin::{Rejoined, rejoin};
 use crate::import::relocate::{LeftInPlace, volume_for};
 use crate::import::roots::{SourceGone, gone};
-use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_records};
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
-    read_failed, scan_exif,
+    read_failed, scan_embedded,
 };
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -243,7 +247,7 @@ pub(crate) fn execute_batched(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
-    let shares = shares_records(source, config);
+    let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
     let mut decider = Decider::new(config, source).knowing(&rejoined);
     let mut enriched_candidates = 0u64;
@@ -251,7 +255,10 @@ pub(crate) fn execute_batched(
 
     // Every file is copied, hashed, decoded and given its thumbnail ahead of its turn, on all cores.
     // This thread decides and commits them one after the other, in the order of the plan.
-    let order = Order::of(plan, shares, limits.staging);
+    let order = Order::of(plan, shares, limits.staging, cancel).unwrap_or_else(|stop| {
+        stopped = Some(stop);
+        Order::default()
+    });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
     let reader = Reader::new(workspace, config, volume.as_ref(), &rejoined);
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
@@ -515,7 +522,13 @@ pub(crate) fn member_enrichment(
     })
 }
 
-/// What identical files of a run share: the asset one of them became, and the exporter's records.
+/// What a file with these `times` is dated by, where nothing better does.
+pub(crate) fn file_date(times: FileTimes) -> Option<CaptureTime> {
+    SourceTimes::new(times.modified, times.created, Timestamp::now())?.earliest()
+}
+
+/// What identical files of a run share: the asset one of them became, the exporter's records, and the
+/// earliest date.
 ///
 /// An export holds a photo once for each album it is in, and only the copy in an album's folder
 /// says so. One copy is imported, so it takes what the records of the others add. The bytes of a
@@ -524,15 +537,18 @@ pub(crate) struct RunCopies<'a> {
     /// The asset each file became, or the copy imported in its place did.
     assets: HashMap<PathBuf, Uuid>,
     source: &'a SourceMetadataIndex,
-    /// The files whose record is shared, with their places in the plan.
+    /// The files that share with their copies, with their places in the plan.
     places: HashMap<&'a Path, usize>,
     hashes: HashMap<&'a Path, Hash32>,
+    /// What each file was dated when it was read.
+    times: HashMap<&'a Path, FileTimes>,
     /// The files with each hash.
     alike: HashMap<Hash32, Vec<&'a Path>>,
 }
 
 impl<'a> RunCopies<'a> {
-    /// The files of `plan`, none of them read. With `shares`, copies share their records.
+    /// The files of `plan`, none of them read. With `shares`, copies share their records and
+    /// dates.
     pub(crate) fn new(
         plan: &'a ImportActionPlan,
         source: &'a SourceMetadataIndex,
@@ -545,12 +561,13 @@ impl<'a> RunCopies<'a> {
             source,
             places: photos.zip(0..).map(|((p, _), at)| (&**p, at)).collect(),
             hashes: HashMap::new(),
+            times: HashMap::new(),
             alike: HashMap::new(),
         }
     }
 
-    /// Note that the file at `path` has the bytes of `hash`.
-    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32) {
+    /// Note that the file at `path` has the bytes of `hash` and was dated `times`.
+    pub(crate) fn learn(&mut self, path: &'a Path, hash: Hash32, times: FileTimes) {
         // Empty files are not one photo.
         if self.places.contains_key(path)
             && identifies_photo(MemberRole::Primary, &hash)
@@ -558,6 +575,7 @@ impl<'a> RunCopies<'a> {
         {
             let alike = self.alike.entry(hash).or_default();
             alike.push(path);
+            self.times.insert(path, times);
             alike.sort_by_key(|path| self.places[path]);
         }
     }
@@ -592,11 +610,8 @@ impl<'a> RunCopies<'a> {
     /// The record of `path`, filled in from those of its copies ([`ExtractedMetadata::fill_from`]).
     pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
-        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
-        for record in copies
-            .into_iter()
-            .flatten()
-            .filter(|copy| **copy != path)
+        for record in self
+            .copies_of(path)
             .filter_map(|copy| self.source.get(copy))
         {
             let Some(own) = &mut folded else {
@@ -606,6 +621,46 @@ impl<'a> RunCopies<'a> {
             own.fill_from(record);
         }
         folded
+    }
+
+    /// The files with the bytes of `path`, itself left out.
+    pub(crate) fn copies_of(&self, path: &Path) -> impl Iterator<Item = &'a Path> {
+        let copies = self.hashes.get(path).and_then(|hash| self.alike.get(hash));
+        copies
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |copy| *copy != path)
+    }
+
+    /// The dates of the file at `path`, whose own are `own`, or those of the copy of it that is dated
+    /// earliest. A copy made without its dates only has later ones.
+    fn earliest_times(&self, path: &Path, own: FileTimes) -> FileTimes {
+        let dated = |times| file_date(times).map(|time| time.order());
+        let mut best = (dated(own), own);
+        for copy in self.copies_of(path) {
+            let times = self.times[copy];
+            let order = dated(times);
+            if order.is_some() && (best.0.is_none() || order < best.0) {
+                tracing::debug!(path = %path.display(), copy = %copy.display(), ?times, "import: a copy is dated earlier");
+                best = (order, times);
+            }
+        }
+        best.1
+    }
+
+    /// Give `source`, the file at `path`, the dates of its earliest copy, where the date of the file
+    /// is all there is to date it by.
+    pub(crate) fn date(
+        &self,
+        path: &Path,
+        source: &mut ReadSource,
+        enrichment: Option<&SidecarEnrichment>,
+    ) {
+        let recorded = enrichment.is_some_and(|e| e.capture_time.is_some());
+        if !recorded && !self.are_staged() && !source.says_when_taken() {
+            source.times = self.earliest_times(path, source.times);
+        }
     }
 }
 
@@ -735,9 +790,15 @@ impl Decided {
             return None;
         }
         let path = candidate.primary_path();
-        let scanned = |at: &Path, len: u64| scan_exif(at, len).map(|exif| Embedded::of(&exif));
+        let scanned = |at: &Path, len: u64| {
+            let (exif, container_time) = scan_embedded(path, at, len)?;
+            Ok::<_, io::Error>(Embedded::of(&exif).with_container_time(container_time))
+        };
         let says = match self.taken.get(path)? {
-            Taken::Read(_, source) => return Some(Embedded::of(source.exif())),
+            Taken::Read(_, source) => {
+                let container_time = source.container_time().cloned();
+                return Some(Embedded::of(source.exif()).with_container_time(container_time));
+            }
             Taken::Staged(staged, _) if let Ok(copy) = &staged.copy => {
                 scanned(Kept::path(copy), staged.stat.len)
             }
@@ -850,7 +911,10 @@ fn execute_candidate(
                 break;
             }
             Err(NotRead::Failed(error)) => Err(error),
-            Ok(source) => Ok(source),
+            Ok(mut source) => {
+                copies.date(path, &mut source, enrichment.as_ref());
+                Ok(source)
+            }
         };
         // It was looked at and stays, so no import of it begins.
         if let Err(LifecycleError::LeftInPlace { reason, .. }) = &read {
@@ -924,6 +988,7 @@ fn execute_candidate(
                         deferred_formats: receipt.deferred_formats,
                         preview_to_make: receipt.preview_to_make,
                         left_out: receipt.left_out,
+                        capture_source: photo.is_none().then_some(receipt.capture_source),
                     },
                 ));
             }
@@ -1485,4 +1550,4 @@ fn now_secs() -> i64 {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -64,8 +64,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{GpsDatum, MemberRole};
-use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
+use capsule_core::sidecar::{CaptureSource, MAX_CAPTION_BYTES};
 
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
 use crate::import::importers::{ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint};
@@ -93,6 +93,8 @@ pub struct SourceMetadataIndex {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Embedded {
     time: Option<ResolvedCapture>,
+    /// What the container of a video states, which comes after a time in the exporter's record.
+    container_time: Option<ResolvedCapture>,
     gps: Option<GeoPoint>,
 }
 
@@ -104,6 +106,7 @@ impl Embedded {
         let fix = exif.gps.as_ref().filter(|at| at.datum == GpsDatum::Wgs84);
         Self {
             time: resolve_timezone(exif),
+            container_time: None,
             gps: fix.map(|at| GeoPoint {
                 lat: at.lat,
                 lon: at.lon,
@@ -111,11 +114,27 @@ impl Embedded {
         }
     }
 
-    /// Put these before what `metadata` has.
+    /// The same, of a video whose container states `time`.
+    pub(crate) fn with_container_time(self, time: Option<ResolvedCapture>) -> Self {
+        Self {
+            container_time: time,
+            ..self
+        }
+    }
+
+    /// Put these before what `metadata` has. The time of a container only goes before one that
+    /// stands in for a capture time, or none.
     pub(crate) fn precede(&self, metadata: &mut ExtractedMetadata) {
         if self.time.is_some() {
             metadata.taken_time.clone_from(&self.time);
             metadata.taken_time_source = FoldSource::Embedded;
+            metadata.taken_time_stand_in = None;
+        } else if self.container_time.is_some()
+            && (metadata.taken_time.is_none() || metadata.taken_time_stand_in.is_some())
+        {
+            metadata.taken_time.clone_from(&self.container_time);
+            metadata.taken_time_source = FoldSource::Embedded;
+            metadata.taken_time_stand_in = Some(CaptureSource::Container);
         }
         if self.gps.is_some() {
             metadata.gps = self.gps;
@@ -224,6 +243,7 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
     let tags = metadata.albums.iter().chain(&metadata.labels);
     let enrichment = SidecarEnrichment {
         capture_time: metadata.taken_time.clone(),
+        capture_time_stand_in: metadata.taken_time_stand_in,
         capture_time_user: metadata.taken_time_correction,
         gps: metadata.gps.as_ref().map(fix),
         gps_users: metadata.gps_users.iter().map(fix).collect(),

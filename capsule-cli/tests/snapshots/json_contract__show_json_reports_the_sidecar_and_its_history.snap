@@ -12,6 +12,7 @@ status: 0
   "camera": null,
   "caption": null,
   "capture_settings": null,
+  "capture_source": "filesystem",
   "capture_timestamp": "[CAPTURE_TIMESTAMP]",
   "capture_timestamp_imported": null,
   "capture_tz": null,
@@ -41,6 +42,7 @@ status: 0
   "info": [
     "caption: caption not-set",
     "capture: captured-at known",
+    "capture: capture-source known",
     "capture: capture-offset not-recorded",
     "capture: kind not-recorded",
     "capture: content-type known",

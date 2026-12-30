@@ -746,33 +746,39 @@ fn a_streamed_run_pauses_at_the_file_that_has_no_room() {
 
     let src = TempDir::new().unwrap();
     let lib = TempDir::new().unwrap();
-    for (name, byte) in [("1.bin", 1), ("2.bin", 2), ("3.bin", 3)] {
-        fs::write(src.path().join(name), [byte; 100]).unwrap();
-    }
     let mut ws = signed_workspace(lib.path());
+    // The library has a file of each size, and the run has no two of one, so each is read in turn.
+    let held = lib.path().join("held.bin");
+    for (name, len) in [("1.bin", 101), ("2.bin", 102), ("3.bin", 103)] {
+        fs::write(src.path().join(name), vec![1; len]).unwrap();
+        fs::write(&held, vec![2; len]).unwrap();
+        ws.import_asset(ws.default_album_id(), &held).unwrap();
+    }
     let index = SourceMetadataIndex::empty();
     let scanned = scan(&[src.path().to_path_buf()]).unwrap();
     let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
-    room::say(lib.path(), 100);
+    let second = planned.actions[1].0.primary_path();
+    let needed = fs::metadata(second).unwrap().len();
+    room::say(lib.path(), 200);
     let report = stream_plan(&planned, &index, &mut ws, |event| {
         if matches!(event, StreamingEvent::Imported { .. }) {
             room::say(lib.path(), 99);
         }
     });
     let space = NotEnoughSpace {
-        needed: 100,
+        needed,
         available: 99,
     };
     assert_eq!(report.halted, Some(StreamHalt::NoSpace(space)));
     assert_eq!(report.outcomes.len(), 1, "{:?}", report.outcomes);
-    assert_eq!(ws.asset_ids().len(), 1);
+    assert_eq!(ws.asset_ids().len(), 3 + 1);
     let (last, _) = planned.actions.last().unwrap();
     assert_eq!(bytes_read(last.primary_path()), 0, "not come to");
 
     room::say(lib.path(), 1 << 30);
     let rest = stream_with(&index, src.path(), &mut ws);
     assert_eq!(rest.halted, None);
-    assert_eq!(ws.asset_ids().len(), 3);
+    assert_eq!(ws.asset_ids().len(), 3 + 3);
 }
 
 #[test]
@@ -956,6 +962,43 @@ fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
             assert_eq!(*copy, (&StreamedState::Duplicate, Some(ids[0])));
         }
     }
+}
+
+/// Metadata M2 in this drive mode: of identical files the earliest date is taken.
+#[test]
+fn a_streamed_file_is_dated_by_the_earliest_of_its_copies() {
+    use crate::import::executor::tests::{assert_dated_by_the_earliest_copy, copies_of_one_photo};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    copies_of_one_photo(src.path());
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &OkUploader,
+            // Nothing is durable, so the original stays to be looked at.
+            verifier: &MockVerifier {
+                durable: false,
+                receipt: false,
+            },
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+    assert!(report.outcomes[0].source_path.ends_with("stale.jpg"));
+    let duplicates = report.outcomes.iter();
+    let duplicates = duplicates.filter(|o| o.state == StreamedState::Duplicate);
+    assert_eq!(duplicates.count(), 2);
+    assert_dated_by_the_earliest_copy(&ws);
 }
 
 /// Pipeline R1 in this drive mode: each file is read once, copies included, and nothing stays in

@@ -83,6 +83,20 @@ impl CaptureTime {
         }
     }
 
+    /// The time without the fraction of its second.
+    #[must_use]
+    pub fn whole_second(self) -> Self {
+        match self {
+            Self::Instant { at, offset } => Self::Instant {
+                at: Timestamp::from_second(at.as_second()).unwrap_or(at),
+                offset,
+            },
+            Self::Floating(local) => {
+                Self::Floating(local.with().subsec_nanosecond(0).build().unwrap_or(local))
+            }
+        }
+    }
+
     /// What the clock on the wall showed, taken to have stood in `zone`. A time whose clock is
     /// unknown (`Z`) already names its moment, so it keeps that and gains the zone's offset.
     /// Where `zone`'s clocks went back, an hour that came twice is its first; where they went

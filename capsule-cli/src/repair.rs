@@ -28,8 +28,10 @@
 //!
 //! By construction the pass is a no-op on a library imported after the parser fix: that importer
 //! already wrote the resolved instant wherever one existed, and where none existed this pass
-//! skips. Assets whose capture time came from a Takeout record (`CaptureSource::Folded`) have
-//! no EXIF time of their own and are left alone.
+//! skips. Assets whose capture time came from a Takeout record (`CaptureSource::Exporter`) have
+//! no EXIF time of their own and are left alone. Those that only have a date standing in for one,
+//! that of their file or of the import, are left alone too, and listed: only the user can say when
+//! they were taken.
 //!
 //! ## The write
 //!
@@ -50,6 +52,7 @@
 use std::path::Path;
 
 use capsule_core::domain::CaptureTime;
+use capsule_core::sidecar::CaptureSource;
 use capsule_library::exif::{ResolvedCapture, extract_exif, resolve_timezone};
 use capsule_library::lifecycle::Workspace;
 use colored::Colorize as _;
@@ -109,6 +112,17 @@ impl Affected {
     }
 }
 
+/// An asset that nothing dates, the user included, and what stands in for its capture time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandIn {
+    /// The asset.
+    pub asset_id: Uuid,
+    /// The capture time it has, as written.
+    pub recorded_text: String,
+    /// Where that is from.
+    pub source: CaptureSource,
+}
+
 /// The verdicts over a whole library, affected assets in ascending asset-id order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Detection {
@@ -124,6 +138,16 @@ pub struct Detection {
     pub unreadable: Vec<(Uuid, String)>,
     /// Assets in trash, skipped without reading their originals.
     pub trashed: Vec<Uuid>,
+    /// Assets whose recorded capture time only stands in for one, whether or not their original
+    /// could be read. Files attached to a photo are not among them.
+    pub stand_ins: Vec<StandIn>,
+}
+
+impl Detection {
+    fn dated_by(&self, source: CaptureSource) -> Vec<Uuid> {
+        let from_it = self.stand_ins.iter().filter(|item| item.source == source);
+        from_it.map(|item| item.asset_id).collect()
+    }
 }
 
 /// What one invocation did.
@@ -224,7 +248,19 @@ pub fn detect(ws: &Workspace) -> Detection {
             continue;
         }
         let recorded_text = asset.sidecar.capture_timestamp.clone();
-        match detect_one(&recorded_text, &original) {
+        let verdict = detect_one(&recorded_text, &original);
+        if let Some(source) = asset.sidecar.stand_in_date()
+            && asset.sidecar.photo().is_none()
+            && !matches!(verdict, Verdict::Affected { .. })
+        {
+            tracing::debug!(asset_id = %id, source = source.as_str(), "repair: nothing dates the asset");
+            detection.stand_ins.push(StandIn {
+                asset_id: id,
+                recorded_text: recorded_text.clone(),
+                source,
+            });
+        }
+        match verdict {
             Verdict::Affected {
                 recorded,
                 recovered,
@@ -246,6 +282,7 @@ pub fn detect(ws: &Workspace) -> Detection {
         no_time = detection.no_time,
         unreadable = detection.unreadable.len(),
         trashed = detection.trashed.len(),
+        stand_ins = detection.stand_ins.len(),
         "repair: capture-time detection complete"
     );
     detection
@@ -312,6 +349,8 @@ pub fn document(summary: &RepairSummary) -> serde_json::Value {
         "scanned": found.scanned,
         "already_correct": found.agrees,
         "without_capture_time": found.no_time,
+        "dated_by_filesystem": found.dated_by(CaptureSource::Filesystem),
+        "undated": found.dated_by(CaptureSource::ImportClock),
         "affected": affected,
         "unreadable": unreadable,
         "in_trash": found.trashed,
@@ -392,6 +431,26 @@ pub fn render(request: RepairRequest, summary: &RepairSummary) -> String {
             format!(
                 "Stopped after {} correction(s) because of --limit; re-run to continue.",
                 summary.corrected.len()
+            )
+            .yellow()
+            .to_string(),
+        );
+    }
+
+    for item in &detection.stand_ins {
+        let (asset_id, recorded) = (item.asset_id, &item.recorded_text);
+        line(if item.source == CaptureSource::Filesystem {
+            format!("  {asset_id}: dated by its file ({recorded}); nothing says when it was taken")
+        } else {
+            format!("  {asset_id}: has the time of its import ({recorded}) and no other date")
+        });
+    }
+    if !detection.stand_ins.is_empty() {
+        line(
+            format!(
+                "  {} asset(s) have a date that only stands in for one; 'capsule edit capture-time' \
+                 sets the right one.",
+                detection.stand_ins.len()
             )
             .yellow()
             .to_string(),

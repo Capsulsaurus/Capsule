@@ -30,8 +30,8 @@ use capsule_core::drop::{
 };
 use capsule_core::media::StillFormat;
 use capsule_core::metadata::crdt::Lww;
-use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
+use capsule_core::sidecar::{CaptureSource, clean_file_name};
 use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource, decode_guests};
@@ -578,6 +578,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             hash: plaintext_hash,
             capture_timestamp,
             capture_tz: None,
+            capture_source: Some(CaptureSource::ImportClock),
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
             // Header-derived wherever the bytes name a still Capsule models; the guest's

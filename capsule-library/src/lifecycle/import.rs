@@ -25,14 +25,14 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
-use capsule_core::media::video::{self, read_video_info};
+use capsule_core::media::video::{self, VideoFacts, read_video};
 use capsule_core::media::{Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, guarded};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    Region, Regions, SourceTimes, VideoInfo, clean_file_name, normalize_label, write_region,
+    CaptureSource, Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -227,7 +227,7 @@ pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
 /// offsets may point anywhere), and a HEIF, PNG or WebP whose box or chunk sizes claim more than
 /// they hold. So the scan is bounded by the file's size, the same bound the decoder is held to,
 /// and every container is treated alike. Nothing real is lost: no camera still is that large, and
-/// the reader parses no video container, which is what files that large are.
+/// the reader parses no video container, which is what files that large are ([`scan_facts`]).
 ///
 /// # Errors
 ///
@@ -238,11 +238,49 @@ pub(crate) fn scan_exif(src: &Path, size: u64) -> io::Result<ExifExtract> {
             path = %src.display(),
             size,
             limit = MAX_HELD_STILL_BYTES,
-            "import: file too large to scan for EXIF; capture time and GPS fall back"
+            "import: file too large to scan for EXIF"
         );
         return Ok(ExifExtract::default());
     }
     extract_exif(src)
+}
+
+/// What the `size`-byte file at `at` says of itself, `file` being open on it: the EXIF, and where it
+/// `is_video` what its container says. The time of the camera's clock is in the EXIF for either.
+fn scan_facts<R>(
+    at: &Path,
+    size: u64,
+    file: R,
+    is_video: bool,
+) -> io::Result<(ExifExtract, VideoFacts)>
+where
+    R: Read + Seek + Send + Sync + 'static,
+{
+    let mut exif = scan_exif(at, size)?;
+    let video = if is_video {
+        read_video(file, Timestamp::now())
+    } else {
+        VideoFacts::default()
+    };
+    video.date(&mut exif);
+    Ok((exif, video))
+}
+
+/// The EXIF of the source `src`, whose `size` bytes are at `at`, with the time of the camera's clock
+/// for a video too, and what the container of a video states.
+pub(crate) fn scan_embedded(
+    src: &Path,
+    at: &Path,
+    size: u64,
+) -> io::Result<(ExifExtract, Option<ResolvedCapture>)> {
+    let ext = source_extension(src);
+    if !is_video(&content_type_for(&ext)) {
+        return Ok((scan_exif(at, size)?, None));
+    }
+    let mut file = SourceFile::open(at)?;
+    let is_video = is_video_file(&read_head(&mut file)?, &ext);
+    let (exif, video) = scan_facts(at, size, file, is_video)?;
+    Ok((exif, video.container_time))
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
@@ -342,48 +380,52 @@ fn stack_membership_register(
     register
 }
 
-/// Which side the sidecar's `capture_timestamp` was taken from — logged so an import decision
-/// can be reconstructed after the fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CaptureSource {
-    /// This file's own EXIF, floating or not.
-    Embedded,
-    /// The adapter's folded value: the EXIF time of the file this one is an edit of, else the
-    /// exporter's taken-time. Which of the two is recorded by the executor's `taken_time_source`
-    /// log line for the same file.
-    Folded,
-    /// Neither side carried a capture time — the import's own clock.
-    ImportTime,
-}
-
-impl CaptureSource {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Embedded => "embedded-exif",
-            Self::Folded => "adapter-fold",
-            Self::ImportTime => "import-time",
-        }
-    }
-}
-
-/// Capture-time [precedence] at the write site: the file's own embedded EXIF wins, whether or not
-/// it records an offset; the adapter's folded value is the fallback; the import clock, which reads
-/// `now`, is the last resort.
+/// Capture-time [precedence] at the write site, and what the time was taken from: the file's own
+/// embedded time wins, whether or not it records an offset, then the adapter's folded value, then
+/// what the `container` of a video states, then the date of the `file`, and the import clock, which
+/// reads `now`, is the last resort. A folded value that only stands in for a time comes after the
+/// container's.
 ///
 /// [precedence]: https://docs/design/import/pipeline/#third-party-importers
 fn folded_capture(
     embedded: Option<ResolvedCapture>,
-    folded: Option<ResolvedCapture>,
+    folded: Option<(ResolvedCapture, CaptureSource)>,
+    container: Option<ResolvedCapture>,
+    file: Option<&SourceTimes>,
     now: Timestamp,
 ) -> (ResolvedCapture, CaptureSource) {
-    match (embedded, folded) {
-        (Some(capture), _) => (capture, CaptureSource::Embedded),
-        (None, Some(capture)) => (capture, CaptureSource::Folded),
-        (None, None) => {
-            let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
-            (ResolvedCapture::outside(whole), CaptureSource::ImportTime)
-        }
+    if let Some(capture) = embedded {
+        return (capture, CaptureSource::Embedded);
     }
+    let container = container.map(|capture| (capture, CaptureSource::Container));
+    let known = folded
+        .as_ref()
+        .is_some_and(|(_, source)| !source.is_stand_in());
+    let stated = if known { folded } else { container.or(folded) };
+    if let Some(stated) = stated {
+        return stated;
+    }
+    if let Some(time) = file.and_then(SourceTimes::earliest) {
+        let capture = ResolvedCapture { time, tz: None };
+        return (capture, CaptureSource::Filesystem);
+    }
+    let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
+    (ResolvedCapture::outside(whole), CaptureSource::ImportClock)
+}
+
+/// What an adapter's folded time was taken from: `stand_in` where that is given, for a record that
+/// only has a date standing in for one and for the container of the video this file is an edit of.
+/// Else the EXIF of the file this one is an edit of, which says how its offset was found, or the
+/// exporter's record.
+pub(crate) fn folded_source(
+    capture: &ResolvedCapture,
+    stand_in: Option<CaptureSource>,
+) -> CaptureSource {
+    stand_in.unwrap_or(if capture.tz.is_some() {
+        CaptureSource::Embedded
+    } else {
+        CaptureSource::Exporter
+    })
 }
 
 /// GPS [precedence](folded_capture) at the write site: this file's own EXIF fix wins over the
@@ -455,6 +497,12 @@ fn is_video(content_type: &str) -> bool {
     content_type.starts_with("video/")
 }
 
+/// Whether an import takes the file that starts with `head` for a video: its name says so, and its
+/// bytes are no still.
+fn is_video_file(head: &[u8], ext: &str) -> bool {
+    StillFormat::detect(head, ext).is_none() && is_video(&content_type_for(ext))
+}
+
 /// A video's derivatives are **deferred**, not inapplicable: the tier table commits to a
 /// first-frame still and an H.264 preview for every video, and no build links the codec for
 /// them yet (SSoT: thumbnails § Video Previews). The still path sees a video as
@@ -476,6 +524,10 @@ pub(crate) struct FileOutlook {
     pub(crate) bytes: u64,
     /// Whether the file itself holds a capture time.
     pub(crate) dated: bool,
+    /// Whether it is a video whose container states a time.
+    pub(crate) container_dated: bool,
+    /// The dates of the file.
+    pub(crate) times: FileTimes,
     /// Whether it is a picture or a video in a format this build has no codec for.
     pub(crate) previews_deferred: bool,
 }
@@ -487,16 +539,21 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     let ext = source_extension(src);
     let mut source = SourceFile::open(src)?;
     let bytes = source.len()?;
-    let status = match StillFormat::detect(&read_head(&mut source)?, &ext) {
+    let times = source.times();
+    let head = read_head(&mut source)?;
+    let status = match StillFormat::detect(&head, &ext) {
         Some(format) if format.is_decodable() => DerivativeStatus::Decoded,
         Some(_) => DerivativeStatus::DeferredNoCodec,
         None => {
             video_derivatives_deferred(DerivativeStatus::NotAKnownStill, &content_type_for(&ext))
         }
     };
+    let (exif, video) = scan_facts(src, bytes, source, is_video_file(&head, &ext))?;
     Ok(FileOutlook {
         bytes,
-        dated: resolve_timezone(&scan_exif(src, bytes)?).is_some(),
+        dated: resolve_timezone(&exif).is_some(),
+        container_dated: video.container_time.is_some(),
+        times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
     })
 }
@@ -659,12 +716,13 @@ pub(crate) struct ReadSource {
     /// The file's bytes, which the import signs and keeps.
     copy: Kept,
     hash: Hash32,
-    /// What the file is dated, from before its bytes were read.
-    times: FileTimes,
+    /// What the file is dated, from before its bytes were read. Of identical files, what the one is
+    /// that dates the photo.
+    pub(crate) times: FileTimes,
     ext: String,
     exif: ExifExtract,
-    /// What the container of a video says of it.
-    video: Option<VideoInfo>,
+    /// What the container of a video says of it. Nothing for another file.
+    video: VideoFacts,
     still: Still,
     /// The picture to show meanwhile, or why there is none.
     provisional: Option<std::result::Result<Vec<u8>, String>>,
@@ -697,6 +755,11 @@ impl Still {
 }
 
 impl ReadSource {
+    /// Whether the file itself holds a capture time.
+    pub(crate) fn says_when_taken(&self) -> bool {
+        resolve_timezone(&self.exif).is_some()
+    }
+
     /// [`read`](Self::read) `src` ahead of its turn. `None` where the run is over.
     pub(crate) fn read_ahead(
         staged: StagedSource,
@@ -713,9 +776,14 @@ impl ReadSource {
         matches!(self.copy, Kept::Copy(_))
     }
 
-    /// What the camera wrote in the file.
+    /// What the camera wrote in the file, the time of a video included.
     pub(crate) fn exif(&self) -> &ExifExtract {
         &self.exif
+    }
+
+    /// The time the container of a video states.
+    pub(crate) fn container_time(&self) -> Option<&ResolvedCapture> {
+        self.video.container_time.as_ref()
     }
 
     /// Scan and decode the copy `staged` was made of `src`. With `ahead`, the tiers are encoded as
@@ -777,8 +845,7 @@ impl ReadSource {
             }
         }
 
-        let is_video =
-            StillFormat::detect(&head, &ext).is_none() && is_video(&content_type_for(&ext));
+        let is_video = is_video_file(&head, &ext);
         let facts = match &held {
             Some(_) => 0,
             None => facts_bytes(size, is_video),
@@ -786,14 +853,14 @@ impl ReadSource {
         if facts > 0 && !allowance.is_none_or(|allowance| allowance.take(facts)) {
             return Ok(None);
         }
-        // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
-        // degrade cleanly (capture → now; dimensions/GPS → absent).
-        let exif = match &held {
-            Some(bytes) => extract_exif_from_bytes(bytes),
-            None => scan_exif(copy.path(), size)?,
+        // Scan & extract: capture time, dimensions, and GPS from the file's EXIF, or the time and
+        // the track of a video from its container. Missing values degrade cleanly (capture → what
+        // `folded_capture` has next; the rest → absent). All from the copy: the source may be far
+        // away.
+        let (exif, video) = match &held {
+            Some(bytes) => (extract_exif_from_bytes(bytes), VideoFacts::default()),
+            None => scan_facts(copy.path(), size, file, is_video)?,
         };
-        // From the copy, like all else: the source may be far away.
-        let video = is_video.then(|| read_video_info(file)).flatten();
         if let Some(allowance) = allowance.filter(|_| facts > 0) {
             // What was read is gone, and the facts are small.
             allowance.give_back(facts);
@@ -1555,12 +1622,6 @@ impl Workspace {
         // value, which is the pipeline doc's precedence rule applied at the write site.
         let enrichment = opts.enrichment.as_ref();
         let now = Timestamp::now();
-        let (capture, capture_source) = folded_capture(
-            resolve_timezone(&exif),
-            enrichment.and_then(|e| e.capture_time.clone()),
-            now,
-        );
-        // Kept as facts of the file and nothing else: neither is taken for the capture time.
         let source_times = if opts.staged_copy {
             None
         } else {
@@ -1572,6 +1633,17 @@ impl Workspace {
             staged_copy = opts.staged_copy,
             kept = ?source_times,
             "import: source times resolved"
+        );
+        let (capture, capture_source) = folded_capture(
+            resolve_timezone(&exif),
+            enrichment.and_then(|e| {
+                let capture = e.capture_time.clone()?;
+                let source = folded_source(&capture, e.capture_time_stand_in);
+                Some((capture, source))
+            }),
+            video.container_time,
+            source_times.as_ref(),
+            now,
         );
         // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
         // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture
@@ -1821,6 +1893,7 @@ impl Workspace {
             hash: plaintext_hash,
             capture_timestamp: capture.time.to_string(),
             capture_tz: capture.tz,
+            capture_source: Some(capture_source),
             capture_timestamp_user,
             import_timestamp: now_rfc3339(),
             content_type,
@@ -1847,7 +1920,7 @@ impl Workspace {
             camera_id: exif.camera_id,
             capture_settings: exif.capture_settings,
             media_subtype: exif.media_subtype,
-            video,
+            video: video.info,
             original_filename,
             source_times,
             device_id: self.account.device.device_id,
@@ -2017,6 +2090,7 @@ impl Workspace {
             preview_to_make,
             left_out,
             flushed,
+            capture_source,
         })
     }
 
@@ -2073,6 +2147,7 @@ impl Workspace {
         Ok(StreamedImport {
             asset_id,
             left_out: imported.left_out,
+            capture_source: imported.capture_source,
             move_source: move_source.then(|| src.to_path_buf()),
         })
     }

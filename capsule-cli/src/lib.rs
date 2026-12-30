@@ -380,14 +380,32 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
     let msg = format!("  {}", path.display());
     match outcome {
         ImportOutcome::Imported {
-            derivatives: DerivativeStatus::DeferredNoCodec,
+            derivatives,
+            capture_source,
             ..
-        } => format!("✓ {msg} (previews deferred: no codec in this build)").green(),
-        ImportOutcome::Imported {
-            derivatives: DerivativeStatus::DecodeFailed,
-            ..
-        } => format!("✓ {msg} (original kept; its previews did not decode)").yellow(),
-        ImportOutcome::Imported { .. } => format!("✓ {msg}").green(),
+        } => {
+            let previews = match derivatives {
+                DerivativeStatus::DeferredNoCodec => {
+                    Some("previews deferred: no codec in this build")
+                }
+                DerivativeStatus::DecodeFailed => {
+                    Some("original kept; its previews did not decode")
+                }
+                DerivativeStatus::Decoded | DerivativeStatus::NotAKnownStill => None,
+            };
+            let notes = [previews, import_report::stand_in_note(*capture_source)];
+            let notes: Vec<&str> = notes.into_iter().flatten().collect();
+            let line = if notes.is_empty() {
+                format!("✓ {msg}")
+            } else {
+                format!("✓ {msg} ({})", notes.join("; "))
+            };
+            if *derivatives == DerivativeStatus::DecodeFailed {
+                line.yellow()
+            } else {
+                line.green()
+            }
+        }
         ImportOutcome::DuplicateSkipped { .. } => format!("= {msg} (duplicate)").yellow(),
         ImportOutcome::CopySkipped { of } => {
             format!("= {msg} ({})", import_report::copy_of(of)).yellow()

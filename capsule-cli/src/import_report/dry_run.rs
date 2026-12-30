@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use capsule_core::sidecar::CullFlag;
+use capsule_core::domain::ImportMode;
+use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     DefaultAlbumContext, Exclusions, FileForecast, ForesightError, ImportConfig,
@@ -48,8 +49,9 @@ pub struct DryRunFile {
     pub asset_id: Option<String>,
     /// For a file that would be imported, its size.
     pub bytes: Option<u64>,
-    /// For a file that would be imported, whether anything says when it was taken.
-    pub dated: Option<bool>,
+    /// For a file that would be imported, what its capture time would be taken from, as an import
+    /// reports it.
+    pub capture_source: Option<CaptureSource>,
     /// For a file that would be imported, whether its previews wait for a codec.
     pub derivatives_deferred: Option<bool>,
     /// For a file that `--relocate` would leave where it is, why, in the word the import says.
@@ -102,8 +104,11 @@ pub struct DryRunReport {
     pub links_not_followed: usize,
     /// Files that would be imported in a format this build has no codec for.
     pub derivatives_deferred: usize,
-    /// Files that would be imported and say nowhere when they were taken, so that they would get
-    /// the time of the import.
+    /// Files that would be imported and that nothing says the capture time of, so that they would be
+    /// dated by their file.
+    pub dated_by_filesystem: usize,
+    /// Files that would be imported and have no usable date either, so that they would get the time
+    /// of the import.
     pub undated: usize,
     /// The files that would be imported by extension, the most bytes first.
     pub by_extension: Vec<Tally>,
@@ -143,11 +148,13 @@ impl DryRunReport {
             report.outcomes.push(match file {
                 FileForecast::Import {
                     bytes,
-                    dated,
+                    capture_source,
                     previews_deferred,
                 } => {
                     report.would_import += 1;
-                    report.undated += usize::from(!dated);
+                    let from = |source| usize::from(capture_source == Some(source));
+                    report.dated_by_filesystem += from(CaptureSource::Filesystem);
+                    report.undated += from(CaptureSource::ImportClock);
                     report.derivatives_deferred += usize::from(previews_deferred);
                     let extension = path.extension().unwrap_or_default();
                     let folder = path.parent().unwrap_or_else(|| Path::new(""));
@@ -162,7 +169,7 @@ impl DryRunReport {
                         status: DryRunStatus::WouldImport,
                         asset_id: None,
                         bytes: Some(bytes),
-                        dated: Some(dated),
+                        capture_source,
                         derivatives_deferred: Some(previews_deferred),
                         left_because: None,
                         error: None,
@@ -176,7 +183,7 @@ impl DryRunReport {
                         status: DryRunStatus::Not(line.status),
                         asset_id: line.asset_id,
                         bytes: None,
-                        dated: None,
+                        capture_source: None,
                         derivatives_deferred: None,
                         left_because: line.left_because,
                         error: line.error,
@@ -255,8 +262,12 @@ impl DryRunReport {
                 "metadata sidecar(s) with no file to pair.",
             ),
             (
+                self.dated_by_filesystem,
+                "that do not say when they were taken, which would be dated by their file.",
+            ),
+            (
                 self.undated,
-                "without a date, which would get the time of the import.",
+                "without any usable date, which would get the time of the import.",
             ),
             (
                 self.derivatives_deferred,

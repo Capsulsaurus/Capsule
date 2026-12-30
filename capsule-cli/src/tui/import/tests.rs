@@ -212,6 +212,7 @@ fn outcome(path: &str, status: FileImportStatus, error: Option<&str>) -> FileImp
         deferred_formats: 0,
         not_taken: Vec::new(),
         left_because: None,
+        capture_source: None,
         error: error.map(str::to_owned),
     }
 }

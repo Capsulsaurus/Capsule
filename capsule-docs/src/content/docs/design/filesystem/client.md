@@ -97,7 +97,9 @@ L12. The import records in `.library/imports/` hold the paths of the user's file
 
 L13. A library that was used and has no `.library/account.cbor` is not opened. Used means that it has the album keystore, the device directory, or a file of an asset under `media/`. A new account could open none of them and would write over the album keys. The refusal names the file to put back and writes nothing, so putting it back is enough. A library that was made and never used gets its account on the first open.
 
-L14 (planned #1880, #1908). The month folder is that of the capture date, which is taken from the first source that has one: the file's own metadata, an exporter's record, a video's container, the file system. The signed sidecar says which source it was, so a rebuild recovers it. Today a file without a date of its own or of an exporter gets the time of its import.
+L14. The month folder is that of the capture date, which is taken from the first source that has one: the file's own metadata, an exporter's record, the file system, the clock of the import (:rule[design/import/pipeline#A2]). The signed sidecar says which source it was (:rule[design/metadata#A11]), so a rebuild recovers it.
+
+L15 (planned #1908). A video's container is a source too, after an exporter's record and before the file system.
 
 :::
 
@@ -167,6 +169,7 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 - Network filesystems, :rule[L11]: `capsule-library/src/library/init/tests.rs::a_library_is_not_created_on_a_network_filesystem`, `capsule-library/src/library/init/tests.rs::a_library_is_created_on_any_other_filesystem_and_on_one_nobody_identified`, `capsule-library/src/library/open/tests.rs::only_a_library_on_a_network_filesystem_opens_with_a_warning`, `capsule-library/src/library/filesystem/tests.rs::network_filesystems_are_told_from_the_others`, `capsule-library/src/library/filesystem/tests.rs::a_fuse_filesystem_without_a_name_is_told_by_its_source`.
 - Import records, :rule[L12]: `capsule-library/src/import/record/tests.rs::a_backup_does_not_carry_the_record`. Not tested: that no upload carries one, because no code reads them for a server.
 - A lost account file, :rule[L13]: `capsule-library/src/lifecycle/open/tests.rs::a_used_library_without_its_account_file_is_refused_and_left_alone`, `capsule-library/src/lifecycle/open/tests.rs::an_unused_library_gets_its_account_on_the_first_open`, `capsule-cli/tests/lost_account_file.rs::a_library_that_lost_its_account_file_opens_again_once_it_is_back`.
+- The month folder, :rule[L14]: `capsule-library/src/lifecycle/import/tests.rs::a_capture_time_comes_from_the_first_that_has_one`, `capsule-library/src/lifecycle/import/tests.rs::a_photo_without_a_time_of_its_own_is_dated_by_its_file`.
 - Refused records: `capsule-library/src/lifecycle/album/tests.rs::a_refused_authority_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/album/tests.rs::an_undecodable_seed_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/open/tests.rs::a_refused_directory_is_set_aside_before_it_is_replaced`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::hidden_survives_index_loss_on_a_real_signed_library`.
 - Eviction: `capsule-library/src/library/cache/tests.rs::sweep_deletes_cache_files_and_rows_but_not_canonical_media`, `capsule-library/src/library/cache/tests.rs::a_copied_library_sweeps_its_own_files_and_no_other`, `capsule-library/src/lifecycle/integrity/tests.rs::a_repaired_import_is_never_the_sweeps_to_take`, `capsule-library/src/lifecycle/sync_apply/tests.rs::an_asset_this_device_made_is_its_own_when_adopted_again`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_evicted_originals_back`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_a_trashed_original_back`, `capsule-sdk/src/cache_budget/tests.rs::class_change_mid_session_replans_without_dropping_pinned_or_owned`.
@@ -174,4 +177,4 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 
 ## Gaps
 
-The capture date's source [#1880](https://github.com/Capsulsaurus/Capsule/issues/1880) and [#1908](https://github.com/Capsulsaurus/Capsule/issues/1908), backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), Free Up Space [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+The capture date in a video's container [#1908](https://github.com/Capsulsaurus/Capsule/issues/1908), backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), Free Up Space [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

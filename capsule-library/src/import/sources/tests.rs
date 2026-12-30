@@ -59,3 +59,96 @@ fn a_file_read_ahead_is_given_up_when_the_run_is_over() {
 
     assert!(matches!(read(u32::MAX), Some(Ok(Taken::Read(..)))));
 }
+
+/// Large files of one size are told apart by their starts before the first is imported. A
+/// cancellation and a lost source end that, and one whose start does not read stays among the files
+/// it may be a copy of.
+#[test]
+fn comparing_the_starts_of_files_can_end_and_leaves_none_out() {
+    use crate::import::planner::plan;
+    use crate::import::roots::SourceGone;
+    use crate::import::scanner::scan;
+
+    let dir = TempDir::new().unwrap();
+    let share = dir.path().join("share");
+    fs::create_dir(&share).unwrap();
+    let len = usize::try_from(HEAD).unwrap() + 1;
+    for (name, byte) in [("a.bin", 1), ("b.bin", 2), ("c.bin", 1), ("d.bin", 3)] {
+        fs::write(share.join(name), vec![byte; len]).unwrap();
+    }
+    let ws = fast_workspace(&dir.path().join("library"));
+    let config = ImportConfig::default();
+    let planned = plan(
+        &scan(std::slice::from_ref(&share)).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let sets = || {
+        let sets = maybe_copies(&planned, 0, &cancel)?;
+        let name = |path: &&Path| path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let mut sets: Vec<Vec<String>> = sets
+            .iter()
+            .map(|set| {
+                let mut names: Vec<String> = set.iter().map(name).collect();
+                names.sort();
+                names
+            })
+            .collect();
+        sets.sort();
+        Ok::<_, ImportStop>(sets)
+    };
+    assert_eq!(sets().unwrap(), [["a", "c"]]);
+
+    faults::fail(&share.join("d.bin"), faults::Op::Open, 100);
+    assert_eq!(sets().unwrap(), [&["a", "c", "d"][..], &["b", "d"]]);
+
+    faults::fail(&share, faults::Op::Stat, 100);
+    let gone = ImportStop::SourceGone(SourceGone(share.clone()));
+    assert_eq!(sets().unwrap_err(), gone);
+
+    cancel.cancel();
+    assert_eq!(sets().unwrap_err(), ImportStop::Cancelled);
+    let mut ws = ws;
+    let summary = crate::import::execute(&planned, &mut ws, &config, |_| {}, &cancel).unwrap();
+    assert_eq!(
+        (summary.stopped, summary.not_reached),
+        (Some(ImportStop::Cancelled), 4)
+    );
+}
+
+/// A file whose start does not read may be a copy of any file of its size. When it comes first in the
+/// plan, all of them are read before it is imported, whichever of them it turns out to be a copy of.
+#[test]
+fn a_first_file_whose_start_does_not_read_is_read_with_all_it_may_be_a_copy_of() {
+    use std::time::{Duration, SystemTime};
+
+    use crate::import::planner::plan;
+    use crate::import::scanner::scan;
+
+    let dir = TempDir::new().unwrap();
+    let share = dir.path().join("share");
+    fs::create_dir(&share).unwrap();
+    let len = usize::try_from(HEAD).unwrap() + 1;
+    let files = [("a", 1), ("b", 1), ("c", 1), ("d", 2), ("e", 2), ("f", 3)];
+    for (age, (name, byte)) in (1..).zip(files) {
+        let path = share.join(name).with_extension("bin");
+        fs::write(&path, vec![byte; len]).unwrap();
+        // The newest comes first in the plan.
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 - age))
+            .unwrap();
+    }
+    let ws = fast_workspace(&dir.path().join("library"));
+    let scanned = scan(std::slice::from_ref(&share)).unwrap();
+    let planned = plan(&scanned, ws.db(), &ImportConfig::default()).unwrap();
+    let first = share.join("a.bin");
+    assert_eq!(planned.actions[0].0.primary_path(), &first);
+
+    faults::fail(&first, faults::Op::Open, 100);
+    let order = Order::of(&planned, true, 0, &CancellationToken::new()).unwrap();
+    assert_eq!(order.jobs[0], first);
+    assert_eq!(order.jobs.len(), files.len());
+    assert_eq!(order.ends, [files.len(); 6]);
+}
