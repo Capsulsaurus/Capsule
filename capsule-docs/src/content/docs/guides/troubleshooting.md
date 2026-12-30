@@ -191,7 +191,7 @@ deleting can remove the context you need to recover.
    `capsule trash restore --library <path> --asset <id>` brings one back, with or without a server
    ([](/guides/user-guide/#delete-safely)).
 3. If a command says that `.library/account.cbor` or `.library/albums.cbor` is missing, put that file back
-   from a backup of the library. Nothing was changed, and Capsule makes no new one, because new keys
+   from a copy of the library ([](/guides/user-guide/#what-to-copy-elsewhere)). Nothing was changed, and Capsule makes no new one, because new keys
    can't open what is there. The photos in `media/` are ordinary files and stay readable without it.
    Without a backup, and with a server account, recover the account into a new library as step 4 says.
 4. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).

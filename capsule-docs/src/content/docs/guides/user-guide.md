@@ -17,7 +17,7 @@ CLI reference ([](/reference/cli/)) lists them all.
    are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
    step 3 or an import, asks you to choose one and to type it twice. With `--passphrase-stdin` it takes the one
    line you send. The passphrase protects the keys that seal what leaves this machine. Nobody can reset it and no
-   command changes it, so write it down before you import. The commands below that work on a library also take
+   command changes it, so write it down before you import ([](#what-to-copy-elsewhere)). The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
@@ -148,6 +148,46 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   adds it, with captions, labels, ratings and dates. It never changes a photo you already have. It names each
   photo it leaves as it is, refuses, or can restore only without its metadata, and says why. `--json` lists
   every photo. On a new machine run `capsule auth recover` first.
+
+## What to copy elsewhere
+
+Your photos in `media/` are ordinary files: any program can open them, without Capsule, a passphrase or a server.
+What you do with them in Capsule needs the library's keys. Those are in two small files, and Capsule cannot make
+either again:
+
+| Copy                    | What it is for                                                                                                                 | If it is lost                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `.library/account.cbor` | Who you are: the keys of your account and of this device, locked with your passphrase                                          | The library does not open                     |
+| `.library/albums.cbor`  | The keys of your albums, locked with a key in the first file                                                                   | The library does not open                     |
+| `.library/`, all of it  | Both of those, the names and settings of your albums, which file each photo was imported from, and files set aside or replaced | Those are lost, and the library does not open |
+| `media/`                | The photos. Beside each one are its caption, rating and history, which the photo's own file does not have                      | The photos are lost                           |
+
+**Copy the whole library folder**, to another disk, once the first import is done. If that is too much at once,
+copy `.library/` first, and `media/` as soon as you can: `.library/` alone brings no photo back. After an import
+with `--relocate` or `--move` there may be no other copy of your photos.
+
+1. Let every `capsule` command finish, and close the app.
+2. Copy the folder with its hidden files: `rsync -a ./photos/ /mnt/other-disk/photos/`. Without `--delete`, a
+   photo that you lose here stays in the copy.
+3. Copy it again after each import, and after you make an album or edit photos. An older `.library/albums.cbor`
+   does not have the keys of newer albums.
+
+To use the copy, copy it back to a local disk and open it there. Every command that opens a library writes to it,
+so a library on a read-only disk or in a snapshot cannot be opened yet. Do not work in two copies of one library:
+they do not merge. For a second computer, see [](#sync-another-machine).
+
+**The passphrase cannot be changed.** No command does that yet, and nobody can reset it. The copies are locked with
+it, so keep it written down, and not beside them.
+
+- **Without a server account, a lost passphrase cannot be recovered.** Neither can a lost
+  `.library/account.cbor` of which you have no copy. You keep the files in `media/`, and you lose what needs the
+  keys: opening the library, its albums, and changing anything in it.
+- With a server account and recovery set up (steps 2 to 4 of [](#set-up)), your recovery secret makes a new
+  library with a new passphrase, your keys and your albums. `capsule sync` then brings in the photos that you
+  had pushed. The recovery secret is another secret than the passphrase: write down both.
+
+`capsule library check --content --library ./photos` tells you whether the library, or a copy that you brought back,
+is whole.
 
 ## Organize
 

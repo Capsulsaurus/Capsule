@@ -15,7 +15,7 @@ governs:
   - capsule-cli/src/cache.rs
 ---
 
-**Originals and sidecars on a device are plaintext, by design.** Encryption protects a library everywhere except on the devices that hold its keys. On those, a photo is an ordinary file that any image viewer can open, so the library outlives Capsule, a forgotten passphrase cannot lock its owner out of files on their own disk, and recovery needs no server.
+**Originals and sidecars on a device are plaintext, by design.** Encryption protects a library everywhere except on the devices that hold its keys. On those, a photo is an ordinary file that any image viewer can open, so the library outlives Capsule, and a forgotten passphrase cannot lock its owner out of files on their own disk. That holds for the files, not for the keys. To open the library, change anything in it, or read what it sealed for a server or a backup takes `.library/account.cbor` and the passphrase. Without a server account and its recovery secret nothing replaces either ([](/design/backup-recovery/#recovery-paths)).
 
 ## Threat
 
@@ -73,7 +73,7 @@ A new library holds `media/`, `index/library.sqlite`, `.library/imports/`, `.lib
 
 :::rules[Layout]{complete}
 
-L1. What a library shows is reconstructible from the original, the sidecar and the chain of each asset alone. Uploading an asset or exporting it to a backup also needs its sealed metadata blob and the album keys.
+L1. What a library shows of an asset is reconstructible from its original, sidecar and chain alone, and needs no server. Opening the library also needs `.library/account.cbor`, the passphrase and `.library/albums.cbor` (:rule[L13], :rule[L18]). Uploading an asset or exporting it to a backup needs its sealed metadata blob too.
 
 L2. Trash is a signed `delete` in the chain, not a place: no file moves, and a rebuild derives it ([](/design/organization/#deletion-state-machine)).
 
@@ -188,4 +188,4 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 
 ## Gaps
 
-The capture date in a video's container [#1908](https://github.com/Capsulsaurus/Capsule/issues/1908), backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), Free Up Space [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+The capture date in a video's container [#1908](https://github.com/Capsulsaurus/Capsule/issues/1908), backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), Free Up Space [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297). A library cannot be opened read-only, as from a snapshot or a read-only disk, because every open writes to it [#2044](https://github.com/Capsulsaurus/Capsule/issues/2044).
