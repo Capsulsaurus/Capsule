@@ -1,0 +1,121 @@
+use jiff::civil::date;
+use serde_json::json;
+
+use super::*;
+
+fn file(path: &str, kind: Kind) -> SourceFile {
+    SourceFile {
+        path: path.into(),
+        kind,
+        sha256: format!("hash of {path}"),
+        bytes: 1,
+        taken: None,
+        modified: date(2024, 1, 1).at(0, 0, 0, 0),
+    }
+}
+
+fn set(ids: &[&str]) -> BTreeSet<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+/// What a library says of `a.jpg` with `a.ARW`, `b.jpg` with `b.xmp`, and `c.ARW` alone. The id of
+/// each is its name.
+struct Said {
+    stacks: BTreeMap<String, BTreeSet<String>>,
+    timeline: BTreeSet<String>,
+    attached: BTreeMap<String, Option<String>>,
+}
+
+impl Said {
+    fn right() -> Self {
+        Self {
+            stacks: BTreeMap::from([("s".to_owned(), set(&["a.jpg", "a.ARW"]))]),
+            timeline: set(&["a.jpg", "b.jpg", "c.ARW"]),
+            attached: ["a.jpg", "a.ARW", "b.jpg", "b.xmp", "c.ARW"]
+                .map(|id| (id.to_owned(), (id == "b.xmp").then(|| "b.jpg".to_owned())))
+                .into(),
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        let files = [
+            file("a.jpg", Kind::Photo),
+            file("a.ARW", Kind::Raw),
+            file("b.jpg", Kind::Photo),
+            file("b.xmp", Kind::Sidecar),
+            file("c.ARW", Kind::Raw),
+        ];
+        let assets = files
+            .iter()
+            .map(|file| (file.sha256.as_str(), file.path.as_str()))
+            .collect();
+        grouped(
+            &files,
+            &assets,
+            &self.stacks,
+            &self.timeline,
+            &self.attached,
+        )
+    }
+}
+
+type Change = fn(&mut Said);
+
+#[test]
+fn each_file_is_with_its_photo_or_alone() {
+    Said::right().check().unwrap();
+    let wrong: [(&str, Change); 9] = [
+        ("an empty timeline", |said| said.timeline.clear()),
+        ("a photo that is not shown", |said| {
+            said.timeline.remove("b.jpg");
+        }),
+        ("a sidecar that is shown", |said| {
+            said.timeline.insert("b.xmp".into());
+        }),
+        ("a sidecar on another photo", |said| {
+            said.attached.insert("b.xmp".into(), Some("a.jpg".into()));
+        }),
+        ("a sidecar on no photo", |said| {
+            said.attached.insert("b.xmp".into(), None);
+        }),
+        ("a photo as a sidecar", |said| {
+            said.attached.insert("c.ARW".into(), Some("a.jpg".into()));
+        }),
+        ("no stack", |said| said.stacks.clear()),
+        ("a stack with one too many", |said| {
+            said.stacks.get_mut("s").unwrap().insert("c.ARW".into());
+        }),
+        ("a stack of others", |said| {
+            said.stacks.insert("t".into(), set(&["b.jpg", "c.ARW"]));
+        }),
+    ];
+    for (what, change) in wrong {
+        let mut said = Said::right();
+        change(&mut said);
+        assert!(said.check().is_err(), "{what}");
+    }
+}
+
+#[test]
+fn an_asset_without_an_id_and_a_list_that_is_cut_are_errors() {
+    let found = json!({"total": 1, "assets": [{"asset_id": "a"}]});
+    assert_eq!(ids(&found).unwrap(), set(&["a"]));
+    // The timeline has no total.
+    ids(&json!({"assets": [{"asset_id": "a"}]})).unwrap();
+    for wrong in [
+        json!({"assets": [{"id": "a"}]}),
+        json!({"total": 2, "assets": [{"asset_id": "a"}]}),
+        json!({"total": 0}),
+    ] {
+        assert!(ids(&wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn as_many_assets_are_not_the_same_assets() {
+    chosen("x", &set(&["a", "b"]), &set(&["a", "b"])).unwrap();
+    for wrong in [&["a", "c"][..], &["a"], &["a", "b", "c"]] {
+        assert!(chosen("x", &set(&["a", "b"]), &set(wrong)).is_err());
+    }
+    assert!(chosen("x", &set(&[]), &set(&[])).is_err(), "nothing chosen");
+}
