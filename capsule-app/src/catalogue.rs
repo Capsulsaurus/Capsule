@@ -402,7 +402,6 @@ impl Catalogue {
 fn entry(ws: &Workspace, asset_id: &Uuid) -> Option<Entry> {
     let asset = ws.asset(asset_id)?;
     let sidecar = &asset.sidecar;
-    let membership = sidecar.stack_membership.get().and_then(Option::as_ref);
     Some(Entry {
         asset_id: *asset_id,
         album_id: asset.album_id,
@@ -412,7 +411,7 @@ fn entry(ws: &Workspace, asset_id: &Uuid) -> Option<Entry> {
         rating: sidecar.rating.get().copied(),
         hidden: ws.is_hidden(asset_id),
         in_trash: ws.is_trashed(asset_id),
-        stack: membership.map(|m| StackPlace {
+        stack: ws.stack_place(asset_id).map(|m| StackPlace {
             stack_id: m.stack_id,
             role: m.role,
             member_index: m.member_index,
@@ -447,8 +446,8 @@ fn stacks(entries: &[Entry]) -> Vec<StackEntry> {
 }
 
 /// The photos of [`View::Pass`]: the timeline's, and the other members of the stacks it shows. A
-/// stack whose primary is hidden or in the trash is in no timeline, and its other members are here
-/// all the same, because nobody would review them otherwise.
+/// stack whose primary is hidden is in no timeline, and its other members are here all the same,
+/// because nobody would review them otherwise.
 ///
 /// The timeline may have the photo of a primary as an entry of another album. The stack is then here
 /// if a photo of it is nowhere in the timeline, and whole, because a verdict writes its primary too.

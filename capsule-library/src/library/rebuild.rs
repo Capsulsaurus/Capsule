@@ -74,6 +74,7 @@ use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 use crate::library::media_name::{Record, asset_of_record};
+use crate::stacks::{Member, stands_for};
 
 /// A signed sidecar together with what its provenance chain, the sibling file, says of it.
 struct SignedOnDisk {
@@ -407,12 +408,18 @@ fn signed_asset_row(s: &SidecarV1, facts: &ChainFacts, prior: Option<&AssetRow>)
 fn rebuild_signed_stacks(library: &Library, signed: &[SignedOnDisk]) -> usize {
     // stack id → its members, as (asset uuid, membership).
     let mut groups: HashMap<Uuid, Vec<(Uuid, StackMembership)>> = HashMap::new();
+    let mut found_of: HashMap<Uuid, Vec<Member<'_>>> = HashMap::new();
     for found in signed {
         if let Some(Some(membership)) = found.sidecar.stack_membership.get() {
             groups
                 .entry(membership.stack_id)
                 .or_default()
                 .push((found.sidecar.uuid, membership.clone()));
+            let of = found_of.entry(membership.stack_id).or_default();
+            of.push(Member {
+                sidecar: &found.sidecar,
+                in_trash: found.facts.is_deleted,
+            });
         }
     }
 
@@ -421,14 +428,13 @@ fn rebuild_signed_stacks(library: &Library, signed: &[SignedOnDisk]) -> usize {
         // Deterministic order regardless of directory-walk order: declared index first,
         // then asset id.
         members.sort_by_key(|(uuid, m)| (m.member_index, *uuid));
-        let primary = members
-            .iter()
-            .find(|(_, m)| m.role == StackRole::Primary)
-            .or_else(|| members.first())
-            .map(|(uuid, _)| uuid.to_string());
-        let Some(primary) = primary else {
+        let of = found_of.remove(stack_id).unwrap_or_default();
+        let Some(primary) = stands_for(of.into_iter()).map(|id| id.to_string()) else {
             continue;
         };
+        if let Err(e) = library.db.show_of_stack(&stack_id.to_string(), &primary) {
+            tracing::warn!(stack_id = %stack_id, error = %e, "rebuild_index: which member is shown was not written");
+        }
         let stack_type = members
             .first()
             .map_or("custom", |(_, m)| stack_type_str(m.stack_type));

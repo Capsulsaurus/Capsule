@@ -7,17 +7,20 @@
 //! What a screen does for each stack or each key press must not go through them all. Going through them
 //! is counted where tests are built, so that a test can say how often it happens.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Index;
 
 use uuid::Uuid;
 
-use super::AssetState;
+use super::{AssetState, asset_is_deleted};
+use crate::stacks::{Member, stands_for};
 
 /// A map of assets with the methods of a [`HashMap`] that a workspace uses.
 #[derive(Default)]
 pub(super) struct HeldAssets {
     held: HashMap<Uuid, Box<AssetState>>,
+    /// The members of each stack, by their registers.
+    stacks: HashMap<Uuid, BTreeSet<Uuid>>,
     #[cfg(any(test, feature = "test-support"))]
     visits: std::sync::atomic::AtomicUsize,
 }
@@ -28,7 +31,45 @@ impl HeldAssets {
         // A copy has no spare room, at any depth. The one that came goes at once.
         let kept = Box::new(asset.clone());
         drop(asset);
-        self.held.insert(id, kept).map(|before| *before)
+        let (stack, before) = (stack_of(&kept), self.held.insert(id, kept));
+        let left = before.as_deref().and_then(stack_of);
+        if left != stack {
+            self.leave(left, &id);
+            if let Some(stack) = stack {
+                self.stacks.entry(stack).or_default().insert(id);
+            }
+        }
+        before.map(|before| *before)
+    }
+
+    fn leave(&mut self, stack: Option<Uuid>, id: &Uuid) {
+        let Some(stack) = stack else {
+            return;
+        };
+        if let Some(members) = self.stacks.get_mut(&stack) {
+            members.remove(id);
+            if members.is_empty() {
+                self.stacks.remove(&stack);
+            }
+        }
+    }
+
+    /// The stacks, in no order.
+    pub(super) fn stacks(&self) -> impl Iterator<Item = &Uuid> {
+        self.stacks.keys()
+    }
+
+    /// Which member stands for `stack` ([`stands_for`]), with `newer` in place of what is held of it.
+    pub(super) fn stands_for(&self, stack: &Uuid, newer: Option<&AssetState>) -> Option<Uuid> {
+        let held = self.stacks.get(stack).into_iter().flatten();
+        let held = held
+            .filter(|id| newer.is_none_or(|newer| newer.asset_id != **id))
+            .filter_map(|id| self.get(id));
+        let newer = newer.filter(|newer| stack_of(newer) == Some(*stack));
+        stands_for(held.chain(newer).map(|asset| Member {
+            sidecar: &asset.sidecar,
+            in_trash: asset_is_deleted(asset),
+        }))
     }
 
     /// [`insert`](Self::insert) an asset whose files are written: its sealed metadata is left to its
@@ -42,12 +83,15 @@ impl HeldAssets {
         self.held.get(id).map(Box::as_ref)
     }
 
+    /// Not for a change of its stack, which [`insert`](Self::insert) makes known.
     pub(super) fn get_mut(&mut self, id: &Uuid) -> Option<&mut AssetState> {
         self.held.get_mut(id).map(Box::as_mut)
     }
 
     pub(super) fn remove(&mut self, id: &Uuid) -> Option<AssetState> {
-        self.held.remove(id).map(|asset| *asset)
+        let asset = self.held.remove(id)?;
+        self.leave(stack_of(&asset), id);
+        Some(*asset)
     }
 
     pub(super) fn contains_key(&self, id: &Uuid) -> bool {
@@ -94,7 +138,14 @@ impl HeldAssets {
     #[cfg(test)]
     pub(super) fn clear(&mut self) {
         self.held.clear();
+        self.stacks.clear();
     }
+}
+
+/// The stack that the register of `asset` puts it in.
+pub(super) fn stack_of(asset: &AssetState) -> Option<Uuid> {
+    let stack = asset.sidecar.stack_membership.get()?.as_ref()?;
+    Some(stack.stack_id)
 }
 
 impl Index<&Uuid> for HeldAssets {

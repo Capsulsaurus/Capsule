@@ -328,11 +328,7 @@ pub(crate) fn collect_alone(
         hidden: sidecar.hidden.get().copied().unwrap_or(false),
         in_trash: ws.is_trashed(asset_id),
         original_here: ws.has_original(asset_id),
-        stack: sidecar
-            .stack_membership
-            .get()
-            .and_then(Option::as_ref)
-            .map(|m| (m.stack_id, m.role)),
+        stack: ws.stack_place(asset_id).map(|m| (m.stack_id, m.role)),
         attached_to: ws.photo_of(asset_id),
         attached_files: Vec::new(),
         lqip: sidecar.lqip.is_some(),

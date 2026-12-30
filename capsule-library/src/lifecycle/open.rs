@@ -29,7 +29,6 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::held_assets::HeldAssets;
-use super::import::asset_row_from_state;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::organize::trash::purges_begun;
 use super::original_names::OriginalNames;
@@ -1143,6 +1142,7 @@ impl Workspace {
         ws.forget_chainless(&mut unfinished);
         ws.reconcile_index();
         ws.reconcile_edits();
+        ws.reconcile_stacks();
         ws.reconcile_locations();
         ws.reconcile_search();
         // Which runs have to stay open is not known where the records could not be listed.
@@ -1574,7 +1574,7 @@ impl Workspace {
                 |id| edited(id).is_some(),
                 |id, stored| {
                     let Some(asset) = edited(&id) else { return };
-                    let row = asset_row_from_state(asset);
+                    let row = self.asset_row(asset);
                     let now = stored.brought_up_to(row, &asset.sidecar);
                     if now != stored {
                         old.push((id, now));
@@ -1667,7 +1667,8 @@ impl Workspace {
             return HashMap::new();
         }
         self.reconcile_index();
-        let is_in_line = self.write_refused_rows() & self.reconcile_edits();
+        let is_in_line =
+            self.write_refused_rows() & self.reconcile_edits() & self.reconcile_stacks();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
             tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");
             std::collections::HashSet::new()

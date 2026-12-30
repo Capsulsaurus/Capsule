@@ -351,7 +351,13 @@ fn a_pair_shares_one_name_and_one_archive() {
 
     options.stacks = Stacks::PrimaryOnly;
     options.sidecars.xmp = false;
-    assert_eq!(paths(&plan(&lib.ws, options, to)), ["b.png", "shot.dng"]);
+    assert_eq!(
+        paths(&plan(&lib.ws, options.clone(), to)),
+        ["b.png", "shot.dng"]
+    );
+    // The next one stands for a stack whose primary is in the trash.
+    lib.ws.soft_delete(&raw, 30).unwrap();
+    assert_eq!(paths(&plan(&lib.ws, options, to)), ["a.png", "b.png"]);
 }
 
 #[test]

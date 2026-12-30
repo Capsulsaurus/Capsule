@@ -90,15 +90,15 @@ fn a_pass_has_the_members_of_a_stack_and_nothing_hidden_or_in_the_trash() {
     assert_eq!(ids(&catalogue.page(album, 0, 9)), shown);
 }
 
-/// Nothing stands for the stack in the timeline, and its other member still wants a verdict.
+/// The next member stands for the stack in the timeline, and it still wants a verdict.
 #[test]
-fn a_pass_has_a_stack_whose_cover_is_in_the_trash() {
+fn a_stack_whose_cover_is_in_the_trash_has_the_next_as_its_cover() {
     let scratch = Scratch::new();
     let (mut ws, photos) = scratch.with_photos(2);
     burst(&mut ws, &photos);
     ws.soft_delete(&photos[0], None).unwrap();
     let catalogue = Catalogue::read(&ws);
-    assert!(catalogue.timeline().is_empty());
+    assert_eq!(catalogue.timeline(), [photos[1]]);
     assert_eq!(ids(&catalogue.page(View::Pass, 0, 9)), [photos[1]]);
 }
 

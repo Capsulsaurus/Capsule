@@ -589,6 +589,14 @@ fn an_edit_that_could_not_be_stacked_is_told_of_and_stacked_by_the_next_collect(
         assert_eq!(desk.stack(&photo), Some((stack, StackRole::Primary)));
         assert_eq!(desk.ws.asset_ids(), assets, "nothing is stored twice");
         desk.is_settled();
+        // One import record names it, so the check has no note on it.
+        let records = crate::import::ImportRecords::of(desk.ws.root());
+        let runs = records.run_ids().unwrap().into_iter();
+        let files = runs.flat_map(|run| records.run(run).unwrap().files);
+        let named = files.filter(|file| file.asset_id == Some(edit)).count();
+        let lost = desk.ws.lost_records().not_in_an_import_record;
+        let is_lost = lost.contains(&edit);
+        assert_eq!((named, is_lost), (1, false), "{name}, held: {held}");
     }
 }
 
