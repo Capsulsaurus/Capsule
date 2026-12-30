@@ -23,9 +23,10 @@ use uuid::Uuid;
 use super::super::entries::went_to;
 use super::super::newer::newer_files;
 use super::super::open::{original_extension, read_chain};
+use super::super::placement::is_month_folder;
 use super::super::provenance::Deletion;
 use super::super::{
-    AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
+    AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted,
 };
 use crate::library::media_name::{Record, original_name};
 use crate::library::paths::{
@@ -588,7 +589,8 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        let dir = media_dir(&self.root, asset.capture_utc);
+        self.ensure_in_place(asset_id)?;
+        let dir = self.dir_of(asset);
         if !shards.contains_key(&dir) {
             let mut by_asset: HashMap<String, Vec<PathBuf>> = HashMap::new();
             for (stem, path) in derivative_files(&dir, |_| true)? {
@@ -791,7 +793,7 @@ impl Workspace {
     /// Remove every file of `asset_id` but its provenance, receipt and attestation logs.
     fn remove_asset_files(&self, asset_id: &Uuid) -> Result<usize> {
         let asset = &self.assets[asset_id];
-        let dir = media_dir(&self.root, asset.capture_utc);
+        let dir = self.dir_of(asset);
         self.remove_superseded(asset_id)?;
         self.remove_files_in(&dir, asset_id, Some(&asset.ext))
     }
@@ -898,6 +900,16 @@ impl Workspace {
         if !begun {
             tracing::warn!("purge: a marker names an older chain head; dropped, nothing purged");
             remove_marker(&marker);
+            return Ok(None);
+        }
+        // Whoever moved the files since may have left the original, or a second set, elsewhere.
+        let is_home = match self.restore_one_asset(provenance, asset_id) {
+            Ok(asset) => self.home_of(dir, &asset) == dir,
+            // The sidecar goes after the original, so what is left here is not much.
+            Err(_) => is_month_folder(&self.root, dir),
+        };
+        if !is_home {
+            tracing::warn!(dir = %dir.display(), "purge: the files of an asset whose purge was begun are in another folder; it waits until they are back");
             return Ok(None);
         }
         let ext = original_extension(dir, &asset_id);

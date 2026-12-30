@@ -40,7 +40,7 @@ pub use moderation_evidence::{
     ModerationEvidenceError, keep_moderation_record, load_moderation_evidence,
     moderation_evidence_path,
 };
-pub use open::open_library;
+pub use open::{open_library, open_library_to_rebuild};
 pub use paths::{
     ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path,
     provisional_thumbnail_path, receipts_path, sidecar_path, thumbnail_path, tmp_path,

@@ -193,8 +193,10 @@ deleting can remove the context you need to recover.
 3. If a command says that `.library/account.cbor` or `.library/albums.cbor` is missing, put that file back
    from a backup of the library. Nothing was changed, and Capsule makes no new one, because new keys
    can't open what is there. The photos in `media/` are ordinary files and stay readable without it.
-   Without a backup, and with a server account, recover the account into a new library as step 4 says.
-4. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
+   Without a backup, and with a server account, recover the account into a new library as step 5 says.
+4. A photo that was renamed, moved or damaged in the library's folder can often be put back without a server:
+   [](/guides/user-guide/#something-is-missing-or-renamed).
+5. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 
 If data is lost or corrupted, report it as a bug with the output of each step. Losing or
 corrupting data is a defect, whatever its cause.

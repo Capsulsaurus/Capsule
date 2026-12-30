@@ -1259,7 +1259,15 @@ async fn a_library_check_fetches_damaged_originals_back() {
     std::fs::remove_file(path(&fx.workspace, &fx.assets[1])).unwrap();
     std::fs::remove_file(path(&fx.workspace, &fx.assets[2])).unwrap();
 
-    let mut report = crate::integrity::check(&mut fx.workspace, true, true).unwrap();
+    let mut report = crate::integrity::check(
+        &mut fx.workspace,
+        crate::integrity::CheckOptions {
+            content: true,
+            repair: true,
+            from: None,
+        },
+    )
+    .unwrap();
     let wanted = report.originals_wanted();
     assert_eq!(wanted.len(), 3);
     let out = Scratch::new("check-out");
@@ -1293,14 +1301,14 @@ async fn a_library_check_fetches_damaged_originals_back() {
         state(&fx.assets[2]).reason.as_deref(),
         Some("the server does not list it")
     );
-    let shown = crate::integrity::render(&report, true);
+    let shown = crate::integrity::render(&report, true, std::path::Path::new("/library"));
     assert!(
         shown.contains("THIS MAY HAVE BEEN THE ONLY COPY"),
         "{shown}"
     );
     assert_eq!(
         crate::integrity::failed_run_reason(&report).as_deref(),
-        Some("1 damaged file(s) left")
+        Some("1 problem(s) left")
     );
     let held = fx.workspace.quarantined();
     assert_eq!(std::fs::read(&held[0].file).unwrap(), b"rot");

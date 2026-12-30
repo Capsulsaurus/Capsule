@@ -39,6 +39,7 @@ use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
+use crate::library::media_name::Record;
 
 /// Display name given to an album that arrives only as escrowed keys in a backup artifact. An
 /// artifact that carries the album's label record replaces it with the album's own name once
@@ -405,17 +406,9 @@ impl Workspace {
             // the client has persisted them beside the chain. A log that exists and cannot be
             // read fails the export: an artifact silently missing its evidence is the loss the
             // artifact exists to prevent.
-            let capture_utc = Some(asset.capture_utc);
-            let receipts = read_evidence_log(&crate::library::receipts_path(
-                &self.root,
-                &asset.asset_id,
-                capture_utc,
-            ))?;
-            let attestations = read_evidence_log(&crate::library::attestations_path(
-                &self.root,
-                &asset.asset_id,
-                capture_utc,
-            ))?;
+            let (dir, id) = (self.dir_of(asset), &asset.asset_id);
+            let receipts = read_evidence_log(&Record::Receipts.path_in(&dir, id))?;
+            let attestations = read_evidence_log(&Record::Attestations.path_in(&dir, id))?;
             let create_metadata_blob = self.superseded_create_metadata_blob(asset)?;
             assets.push(BackupAsset {
                 album_id: asset.album_id,

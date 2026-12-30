@@ -58,6 +58,7 @@ mod newer_epochs;
 mod open;
 mod organize;
 mod own_directory;
+mod placement;
 mod places;
 mod provenance;
 mod rebase;
@@ -131,12 +132,16 @@ pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
     ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
 };
-pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
+pub use self::integrity::{
+    CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,
+    overlaps_library,
+};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
+pub(crate) use self::open::is_lost_original;
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection,
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
@@ -306,6 +311,36 @@ pub enum LifecycleError {
         "a newer version of Capsule wrote asset {0}: this version shows it and cannot change it"
     )]
     NewerVersion(Uuid),
+    /// The files of this asset are not in the folder they belong in, so it is shown and not changed.
+    /// Nothing was written.
+    #[error(
+        "the files of photo {asset_id} are in {} and belong in {}. Nothing was changed. \
+         `capsule library check` says what to move back. Until then the photo can be seen and \
+         exported, but not changed or deleted",
+        .at.display(),
+        .belongs.display()
+    )]
+    FilesElsewhere {
+        /// The asset.
+        asset_id: Uuid,
+        /// The folder its files are in.
+        at: PathBuf,
+        /// The folder they belong in.
+        belongs: PathBuf,
+    },
+    /// Files of this asset are in several folders, so it is shown and not changed. Nothing was
+    /// written.
+    #[error(
+        "photo {asset_id} is in this library more than once, in {folders}. Nothing was changed. \
+         `capsule library check` compares them and says what to do. Until then the \
+         photo can be seen and exported, but not changed or deleted"
+    )]
+    FilesTwice {
+        /// The asset.
+        asset_id: Uuid,
+        /// The folders, for people.
+        folders: String,
+    },
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
     #[error("asset {asset_id}'s provenance does not verify: {why}")]
@@ -904,6 +939,8 @@ pub struct Workspace {
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
     /// The originals a cut import left in the library that could not be put back.
     stranded: Vec<StrandedOriginal>,
+    /// The assets whose files are not in their folder, or not only there. None of them is written.
+    displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
 }
@@ -1060,13 +1097,14 @@ impl Workspace {
     }
 
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
-        Record::Chain.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
+        Record::Chain.path_in(&self.dir_of(asset), &asset.asset_id)
     }
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
-        Record::Sidecar.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
+        Record::Sidecar.path_in(&self.dir_of(asset), &asset.asset_id)
     }
     fn media_path(&self, asset: &AssetState) -> PathBuf {
-        media_file_path(&self.root, asset.capture_utc, asset.asset_id, &asset.ext)
+        self.dir_of(asset)
+            .join(original_name(&asset.asset_id, &asset.ext))
     }
     /// `media/{YYYY}/{YYYY-MM}/{uuid}.metadata.bin` — the **exact** sealed metadata-blob wire
     /// bytes the asset's metadata-bearing manifest commits to via `metadata_blob_hash`
@@ -1080,7 +1118,7 @@ impl Workspace {
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
     fn metadata_blob_path(&self, asset: &AssetState) -> PathBuf {
-        Record::SealedMetadata.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
+        Record::SealedMetadata.path_in(&self.dir_of(asset), &asset.asset_id)
     }
     /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.create-metadata.bin` — the
     /// **exact** sealed metadata blob
@@ -1096,7 +1134,7 @@ impl Workspace {
     ///
     /// In a subdirectory of the shard. A library without the file reads the same.
     fn create_metadata_blob_path_of(&self, asset: &AssetState) -> PathBuf {
-        let dir = media_dir(&self.root, asset.capture_utc).join(CREATE_METADATA_DIR);
+        let dir = self.dir_of(asset).join(CREATE_METADATA_DIR);
         Record::CreateMetadata.path_in(&dir, &asset.asset_id)
     }
 

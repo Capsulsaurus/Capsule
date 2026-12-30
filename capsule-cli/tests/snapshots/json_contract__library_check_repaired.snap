@@ -5,19 +5,28 @@ expression: "verb(\"check\", &[\"--content\", \"--repair\"])"
 status: 0
 --- stdout ---
 {
-  "assets": 0,
+  "assets": 1,
   "cache_pruned": 0,
   "findings": [
     {
       "asset_id": "[ASSET_ID]",
       "damage": "sidecar_unreadable",
+      "file_name": null,
+      "found_at": null,
+      "hidden": false,
+      "longer_history": null,
       "path": "[PATH]",
       "reason": null,
+      "records": [],
       "repaired": true,
-      "server_copy": false
+      "server_copy": false,
+      "shares_folder": false
     }
   ],
-  "originals_hashed": 0,
-  "schema": 1
+  "originals_hashed": 1,
+  "schema": 1,
+  "strays": [],
+  "unread": [],
+  "unread_in_folder": 0
 }
 --- stderr ---
