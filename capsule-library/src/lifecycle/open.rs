@@ -28,6 +28,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::newer::{album_of_unread, newer_files, newer_record};
+use super::original_names::OriginalNames;
 use super::seen_albums::SEEN_FILE;
 use super::unanchored::{UnanchoredShape, find_unanchored};
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
@@ -35,8 +36,7 @@ use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
 use crate::library::media_name::{
-    MediaName, NO_ENDING, Record, asset_named, asset_of_record, classify_path, original_ending,
-    original_name,
+    NO_ENDING, Record, asset_named, asset_of_record, original_ending, original_name,
 };
 use crate::utils::paths::write_durable;
 
@@ -152,7 +152,7 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
 /// editor may have written beside it. Where the asset's
 /// sidecar is known, [`signed_original_extension`] tells them apart.
 pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> {
-    original_extensions(dir, asset_id).into_iter().next()
+    OriginalNames::default().ending(dir, asset_id)
 }
 
 /// As [`original_extension`], for an asset whose sidecar is known. Another program can write
@@ -164,7 +164,16 @@ pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> 
 /// Where none has it, a file under such a name is the original, damaged, and is answered so that a
 /// check reports it.
 pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Option<String> {
-    let mut found = original_extensions(dir, &sidecar.uuid);
+    signed_extension_among(&OriginalNames::default(), dir, sidecar)
+}
+
+/// [`signed_original_extension`], by the `names` that were listed.
+fn signed_extension_among(
+    names: &OriginalNames,
+    dir: &Path,
+    sidecar: &SidecarV1,
+) -> Option<String> {
+    let mut found = names.endings(dir, &sidecar.uuid);
     let imported = sidecar.original_filename.as_deref().map(Path::new);
     let imported = imported.map(original_ending);
     // The recorded name is cleaned, so a source whose own ending the library does not keep can have one
@@ -239,29 +248,6 @@ pub(super) fn is_foreign(path: &Path) -> bool {
     may_be_sidecar(path)
 }
 
-/// The extension of every file that may be the original of `asset_id`: pictures and videos first,
-/// then by name, whatever order the directory lists them in.
-fn original_extensions(dir: &Path, asset_id: &Uuid) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for entry in entries.filter_map(std::result::Result::ok) {
-        if let Some((id, MediaName::Original(ext))) = classify_path(&entry.path())
-            && id == *asset_id
-        {
-            found.push(ext.to_owned());
-        }
-    }
-    found.sort_by_cached_key(|ext| {
-        (
-            is_foreign(Path::new(&format!("original.{ext}"))),
-            ext.clone(),
-        )
-    });
-    found
-}
-
 /// The UTC timestamp of the first instant of the `{YYYY}/{YYYY-MM}` bucket `dir` names — a value
 /// that provably resolves back to `dir` through [`media_dir`](super::media_dir), used
 /// as the fallback when an asset's recorded capture time does not.
@@ -299,11 +285,13 @@ pub(super) fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
 /// headed by a `delete`, and has neither a sidecar nor an original beside it. `None` for
 /// anything else, which is damage (a lost sidecar of a live, restored or trashed asset, a
 /// corrupt chain) rather than a purge.
-fn purged_chain(provenance_path: &Path, asset_id: Uuid) -> Option<(Uuid, ProvenanceChain)> {
+fn purged_chain(
+    provenance_path: &Path,
+    asset_id: Uuid,
+    names: &OriginalNames,
+) -> Option<(Uuid, ProvenanceChain)> {
     let dir = provenance_path.parent()?;
-    if Record::Sidecar.path_in(dir, &asset_id).exists()
-        || original_extension(dir, &asset_id).is_some()
-    {
+    if Record::Sidecar.path_in(dir, &asset_id).exists() || names.ending(dir, &asset_id).is_some() {
         return None;
     }
     let chain = read_chain(provenance_path).ok()?;
@@ -1191,6 +1179,8 @@ impl Workspace {
         let mut folders: Vec<PathBuf> = Vec::new();
         let mut chains: HashMap<Uuid, usize> = HashMap::new();
         let mut sets: BTreeMap<Uuid, BTreeSet<PathBuf>> = BTreeMap::new();
+        // Of all that is done until these are let go, only finishing a purge changes `media/`.
+        let names = OriginalNames::default();
         for entry in WalkDir::new(&media)
             .into_iter()
             .filter_map(std::result::Result::ok)
@@ -1213,7 +1203,11 @@ impl Workspace {
                 let of_one = sets.entry(named).or_default();
                 of_one.extend([folders[first].clone(), folders[here].clone()]);
             }
-            match self.resume_purge(path, named) {
+            let resumed = self.resume_purge(path, named);
+            if !matches!(resumed, Ok(None)) {
+                names.forget();
+            }
+            match resumed {
                 Ok(Some((asset_id, chain))) => {
                     purged += 1;
                     self.purged.insert(asset_id, chain);
@@ -1226,7 +1220,7 @@ impl Workspace {
                     "workspace open: could not finish an interrupted purge; the next open retries"
                 ),
             }
-            match self.restore_one_asset(path, named) {
+            match self.restore_one_asset(path, named, &names) {
                 Ok(asset) => {
                     restored += 1;
                     tracing::trace!(asset_id = %asset.asset_id, album_id = %asset.album_id, "asset restored");
@@ -1234,14 +1228,14 @@ impl Workspace {
                         tracing::info!(asset_id = %asset.asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
                         self.keep_newer(asset.asset_id);
                     }
-                    self.hold_restored(asset, dir);
+                    self.hold_restored(asset, dir, &names);
                 }
                 // A purge keeps the chain, ends it with a `delete`, and removes the sidecar and
                 // the original (`Workspace::purge`): a chain headed by a `delete` with no
                 // sidecar beside it is that record, not damage. Anything else falls through to
                 // the warning below.
                 Err(e) => {
-                    if let Some((asset_id, chain)) = purged_chain(path, named) {
+                    if let Some((asset_id, chain)) = purged_chain(path, named, &names) {
                         purged += 1;
                         tracing::trace!(provenance = %path.display(), %asset_id, records = chain.records().len(), restore_error = %e, "workspace open: purged asset; only its provenance chain is kept");
                         self.purged.insert(asset_id, chain);
@@ -1293,7 +1287,7 @@ impl Workspace {
                     .insert(dir.to_path_buf());
             }
         }
-        self.note_other_sets(sets);
+        self.note_other_sets(sets, &names);
         for found in &self.unanchored {
             tracing::warn!(
                 sidecar = %found.path.display(),
@@ -1423,6 +1417,7 @@ impl Workspace {
         &self,
         provenance_path: &Path,
         asset_id: Uuid,
+        names: &OriginalNames,
     ) -> Result<AssetState> {
         let dir = provenance_path
             .parent()
@@ -1467,7 +1462,7 @@ impl Workspace {
         // (4) The original's extension. An asset whose original is not on
         // this device is not damaged: it opens as itself, under the extension its original
         // would be placed with.
-        let ext = signed_original_extension(dir, &sidecar).unwrap_or_else(|| {
+        let ext = signed_extension_among(names, dir, &sidecar).unwrap_or_else(|| {
             tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
             absent_original_extension(&sidecar)
         });

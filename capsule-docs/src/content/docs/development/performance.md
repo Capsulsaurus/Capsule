@@ -142,6 +142,24 @@ has a display without a graphics card, so what a real screen adds is not measure
 memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
 alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
 
+### Opening a library
+
+An open that lists each month's folder once, against the build before it, which listed it again for each photo. Libraries
+of generated files of a few kB, opened with `capsule album default`. The release builds on the same machine, on btrfs,
+with the files in memory already.
+
+| Photos | Listed for each photo  | Listed once            | Runs of each | Load     |
+| ------ | ---------------------- | ---------------------- | ------------ | -------- |
+| 3,000  | 1.53 s, 1.48 to 1.65 s | 0.98 s, 0.96 to 1.02 s | 7            | 20 to 34 |
+| 5,531  | 3.07 s, 2.96 to 3.72 s | 1.54 s, 1.51 to 1.57 s | 7            | 19 to 22 |
+| 9,985  | 6.39 s, 6.26 to 6.41 s | 1.88 s, 1.81 to 1.98 s | 3            | 5 to 16  |
+| 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
+
+Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
+once and at a higher load. An open runs on one core, and its peak memory did not change: 1.6 GiB at 49,996. From the last
+two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
+spinning disk or over a network it takes longer, and that is not measured.
+
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy
@@ -204,6 +222,9 @@ with the library.
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
 `capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
+
+`capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
+open and a check list a folder.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it

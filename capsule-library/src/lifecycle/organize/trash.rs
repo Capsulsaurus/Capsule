@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use super::super::entries::went_to;
 use super::super::newer::newer_files;
-use super::super::open::{original_extension, read_chain};
+use super::super::open::read_chain;
+use super::super::original_names::OriginalNames;
 use super::super::placement::is_month_folder;
 use super::super::provenance::Deletion;
 use super::super::{
@@ -903,8 +904,11 @@ impl Workspace {
             return Ok(None);
         }
         // Whoever moved the files since may have left the original, or a second set, elsewhere.
-        let is_home = match self.restore_one_asset(provenance, asset_id) {
-            Ok(asset) => self.home_of(dir, &asset) == dir && !self.is_apart(dir, &asset),
+        let names = OriginalNames::default();
+        let is_home = match self.restore_one_asset(provenance, asset_id, &names) {
+            Ok(asset) => {
+                self.home_of(dir, &asset, &names) == dir && !self.is_apart(dir, &asset, &names)
+            }
             // The sidecar goes after the original, so what is left here is not much.
             Err(_) => is_month_folder(&self.root, dir),
         };
@@ -912,7 +916,7 @@ impl Workspace {
             tracing::warn!(dir = %dir.display(), "purge: the files of an asset whose purge was begun are in another folder; it waits until they are back");
             return Ok(None);
         }
-        let ext = original_extension(dir, &asset_id);
+        let ext = names.ending(dir, &asset_id);
         let removed_files = self.remove_files_in(dir, &asset_id, ext.as_deref())?;
         self.remove_index_rows(&asset_id)?;
         remove_marker(&marker);
