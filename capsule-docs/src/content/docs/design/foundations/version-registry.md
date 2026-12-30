@@ -54,7 +54,7 @@ name is not a second scheme. A few that match and version nothing, such as heade
 the reason. A version written as a bare literal, or under another name, is out of the check's sight, so those rows are
 kept by hand.
 
-Nothing is released. Until [](#the-freeze), no scheme has a first-available version and none has a patch.
+Until [](#the-freeze), no scheme has a first-available version and none has a patch.
 
 ## Compatibility Classes
 
