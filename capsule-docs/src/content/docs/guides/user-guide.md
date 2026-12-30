@@ -134,7 +134,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - `capsule library check --content` re-reads every photo in the library and reports files that were
   damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
   record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
-  them.
+  them. It also names records that are missing, such as an album's document or the record of an import. Those
+  come back only from [a copy of the library](#what-to-copy-elsewhere). Thumbnails and previews that are missing
+  or that a power cut left torn are no damage: it counts them and names the command that makes them,
+  `capsule library previews`.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
   all of them, photos in the trash included. A computer cannot tell what its connection costs, so say so with

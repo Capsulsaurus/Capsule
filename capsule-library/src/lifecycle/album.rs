@@ -839,7 +839,7 @@ impl Workspace {
 /// The stamp of a name an album held before it had an [`AlbumDocV1`].
 const LEGACY_NAME_TS: &str = "1970-01-01T00:00:00Z";
 
-fn docs_dir(root: &Path, kind: &str) -> PathBuf {
+pub(super) fn docs_dir(root: &Path, kind: &str) -> PathBuf {
     root.join(".library").join("docs").join(kind)
 }
 

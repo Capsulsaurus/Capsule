@@ -585,3 +585,50 @@ fn an_avif_of_ones_own_in_a_second_album_is_told_from_a_guests() {
         assert_eq!(held(&ws, id), theirs);
     }
 }
+
+/// A check counts what a run would make, tells a torn picture from one never made, and reads no
+/// picture unless it is to read everything.
+#[test]
+fn a_check_counts_what_a_run_would_make() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let src = tempfile::TempDir::new().unwrap();
+    let (mut ws, album) = workspace(lib.path());
+    let photo = import(&mut ws, album, src.path(), "photo.jpg", &large());
+    import(&mut ws, album, src.path(), "clip.mp4", b"no picture");
+    let counted = |ws: &Workspace, content| {
+        let found = ws.derivatives_to_make(content);
+        (
+            found.photos,
+            (found.thumbnails_missing, found.thumbnails_torn),
+            (found.previews_missing, found.previews_torn),
+        )
+    };
+    assert_eq!(counted(&ws, false), (1, (0, 0), (1, 0)), "it is for later");
+    run(&ws);
+    assert_eq!(counted(&ws, true), (0, (0, 0), (0, 0)));
+
+    let dir = ws.derivatives_dir(&ws.assets[&photo]);
+    let named = |tier: &str| -> Vec<PathBuf> {
+        let start = format!("{}.{tier}.", photo.simple());
+        let pictures = files(&ws, photo).into_keys();
+        let pictures = pictures.filter(|name| name.starts_with(&start));
+        pictures.map(|name| dir.join(name)).collect()
+    };
+    let preview = &named("preview")[0];
+    let size = fs::metadata(preview).unwrap().len();
+    fs::write(preview, vec![0; usize::try_from(size).unwrap()]).unwrap();
+    for thumbnail in named("thumbnail") {
+        fs::write(thumbnail, b"").unwrap();
+    }
+    assert_eq!(counted(&ws, false), (1, (0, 1), (0, 0)));
+    assert_eq!(counted(&ws, true), (1, (0, 1), (0, 1)));
+
+    let bundle = Record::DerivativeManifests.path_in(&dir, &photo);
+    fs::write(&bundle, b"").unwrap();
+    assert_eq!(counted(&ws, false), (1, (1, 0), (1, 0)));
+    run(&ws);
+    assert_eq!(counted(&ws, true), (0, (0, 0), (0, 0)));
+
+    fs::write(&bundle, b"?").unwrap();
+    assert_eq!(ws.derivatives_to_make(false).unread, 1);
+}

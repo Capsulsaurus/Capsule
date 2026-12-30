@@ -86,6 +86,7 @@ mod imports;
 pub mod info;
 pub mod integrity;
 mod library;
+mod lost_records;
 pub mod metadata_time;
 pub mod moderation;
 pub mod network;
@@ -4377,6 +4378,10 @@ async fn check_workspace(
     }
     finish(json, &report, |report| {
         print!("{}", integrity::render(report, repair));
+        print!(
+            "{}",
+            lost_records::render_to_make(report.derivatives_to_make, workspace.root())
+        );
     })
 }
 

@@ -337,6 +337,62 @@ impl Workspace {
         manifests.iter().filter(is_whole).cloned().collect()
     }
 
+    /// The variants of `asset` that [`make_missing_derivatives`](Self::make_missing_derivatives)
+    /// would try to make, each with whether a picture of it was made before and is gone or torn.
+    /// Without `content` no picture is read, and one is torn when it has not the size that was signed.
+    /// Whether a photo never drawn can be is told by its ending.
+    ///
+    /// # Errors
+    ///
+    /// Why the record of its derivatives cannot be read. Such a photo is left as it is.
+    pub(in crate::lifecycle) fn derivative_gaps(
+        &self,
+        asset: &AssetState,
+        content: bool,
+    ) -> std::result::Result<Vec<(DerivativeRole, bool)>, String> {
+        if asset_is_deleted(asset) || !self.may_derive(asset) || !self.has_original(&asset.asset_id)
+        {
+            return Ok(Vec::new());
+        }
+        let manifests = stored_manifests(&self.derivatives_dir(asset), asset.asset_id)?;
+        let whole = if content {
+            self.whole_ones(asset, &manifests)
+        } else {
+            let mut sized = manifests.clone();
+            sized.retain(|manifest| self.has_signed_size(asset, manifest));
+            sized
+        };
+        let can_be_drawn = StillFormat::detect(&[], &asset.ext).is_some_and(|format| {
+            format.is_decodable() && !(asset.is_from_guest() && format.needs_platform_decoder())
+        });
+        Ok(missing_from(&whole)
+            .into_iter()
+            .map(|(tier, format)| {
+                let was_made = manifests.iter().any(|manifest| {
+                    manifest.core.role == tier.role() && manifest.core.format == format.mime()
+                });
+                (tier.role(), was_made)
+            })
+            .filter(|(_, was_made)| *was_made || can_be_drawn)
+            .collect())
+    }
+
+    /// Whether the picture of `manifest` is here with the size that was signed, or the original
+    /// stands for it.
+    fn has_signed_size(&self, asset: &AssetState, manifest: &DerivativeManifest) -> bool {
+        let core = &manifest.core;
+        let ending = DerivativeFormat::parse(&core.format).and_then(DerivativeFormat::extension);
+        is_original_marker(manifest)
+            || ending.is_some_and(|ending| {
+                let stem = asset.asset_id.simple();
+                let name = derivative_role_name(core.role);
+                let picture = self
+                    .derivatives_dir(asset)
+                    .join(format!("{stem}.{name}.{ending}"));
+                fs::metadata(picture).is_ok_and(|meta| meta.len() == core.plaintext_size)
+            })
+    }
+
     fn derivatives_dir(&self, asset: &AssetState) -> PathBuf {
         media_dir(&self.root, asset.capture_utc).join("derivatives")
     }

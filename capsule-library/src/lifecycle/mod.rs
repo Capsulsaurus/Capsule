@@ -51,6 +51,7 @@ mod integrity;
 mod key_rotation;
 mod late;
 mod locate;
+mod lost_records;
 mod metadata;
 mod mls_group;
 mod newer;
@@ -135,6 +136,7 @@ pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
+pub use self::lost_records::{DerivativesToMake, LostRecords};
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{

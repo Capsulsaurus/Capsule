@@ -2165,6 +2165,56 @@ fn tags_of_the_file_system_are_named_by_a_copy_and_kept_by_a_relocation() {
     }
 }
 
+/// A power cut can empty the thumbnails of a recent import and leave the metadata of a photo that
+/// never came in. A check says both, does not fail, and names the command that makes the thumbnails.
+#[test]
+fn a_check_after_a_power_cut_names_the_command_for_torn_thumbnails() {
+    let fx = fixture();
+    // Large enough to have a thumbnail of its own.
+    let photo = capsule_e2e::fixtures::large_synthetic_jpeg();
+    std::fs::write(fx.source.join("photo.jpg"), photo).expect("write a large photo");
+    fx.import();
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+    let previews = [&["library", "previews"], &library[..]].concat();
+    fx.run(&previews, true);
+    let is_thumbnail = |file: &PathBuf| path(file).contains(".thumbnail.");
+    let thumbnails: Vec<PathBuf> = files_of(&fx.library.join("media"))
+        .into_iter()
+        .filter(is_thumbnail)
+        .collect();
+    assert!(!thumbnails.is_empty(), "the fixture has a thumbnail");
+    for thumbnail in &thumbnails {
+        std::fs::write(thumbnail, b"").expect("empty it");
+    }
+    let id = reopened(&fx).asset_ids()[0];
+    let kept = reopened(&fx)
+        .create_metadata_blob_path(&id)
+        .expect("its place");
+    let leftover = kept.with_file_name(format!("{}.create-metadata.bin", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(leftover.parent().expect("a folder")).expect("create it");
+    std::fs::write(&leftover, b"sealed").expect("leave it");
+
+    // `run` asserts the exit status, which is that of a whole library.
+    let check = [&["library", "check"], &library[..]].concat();
+    let said = fx.run(&check, true);
+    let command = format!("capsule library previews --library {}", path(&fx.library));
+    assert!(said.contains(&command), "{said}");
+    assert!(said.contains(path(&leftover)), "{said}");
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&fx.run(&[args, &["--json"]].concat(), true)).expect("JSON")
+    };
+    let report = json(&check);
+    assert_eq!(report["derivatives_to_make"]["thumbnails_torn"], 1);
+    assert_eq!(
+        report["harmless_leftovers"],
+        serde_json::json!([path(&leftover)])
+    );
+
+    fx.run(&previews, true);
+    assert_eq!(json(&check)["derivatives_to_make"]["photos"], 0);
+    assert!(leftover.is_file(), "a check only names it");
+}
+
 /// A photo is known by its bytes, so one with an odd ending is still a photo with a thumbnail.
 #[test]
 fn a_photo_with_an_odd_ending_is_still_shown() {

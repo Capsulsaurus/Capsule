@@ -10,7 +10,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use capsule_library::lifecycle::{Damage, Finding, LifecycleError, Quarantined, Workspace};
+use capsule_library::lifecycle::{
+    Damage, DerivativesToMake, Finding, LifecycleError, LostRecords, Quarantined, Workspace,
+};
 use capsule_sdk::fetch::BlobSource;
 use capsule_sdk::sync::FeedEntry;
 use serde::Serialize;
@@ -46,6 +48,12 @@ pub struct CheckReport {
     pub cache_pruned: usize,
     /// Every damaged file.
     pub findings: Vec<CheckedFinding>,
+    /// Records the library should hold and does not. No repair brings one back.
+    pub lost_records: LostRecords,
+    /// Thumbnails and previews that `capsule library previews` makes. No damage.
+    pub derivatives_to_make: DerivativesToMake,
+    /// Files that nothing needs and that harm nothing.
+    pub harmless_leftovers: Vec<PathBuf>,
 }
 
 fn is_original(damage: Damage) -> bool {
@@ -105,6 +113,9 @@ pub fn check(
     let mut report = CheckReport {
         assets: found.assets,
         originals_hashed: found.originals_hashed,
+        lost_records: workspace.lost_records(),
+        derivatives_to_make: workspace.derivatives_to_make(content),
+        harmless_leftovers: workspace.harmless_leftovers(),
         ..CheckReport::default()
     };
     for finding in &found.findings {
@@ -241,14 +252,24 @@ pub fn render(report: &CheckReport, repair: bool) -> String {
     if !repair && !report.findings.is_empty() {
         out.push_str("Run again with --repair to put back what can be.\n");
     }
+    out.push_str(&crate::lost_records::render(&report.lost_records));
+    out.push_str(&crate::lost_records::render_leftovers(
+        &report.harmless_leftovers,
+    ));
     out
 }
 
-/// Why the run fails, when damage is left.
+/// Why the run fails, when damage is left or a record is lost.
 #[must_use]
 pub fn failed_run_reason(report: &CheckReport) -> Option<String> {
-    let left = report.unrepaired().count();
-    (left > 0).then(|| format!("{left} damaged file(s) left"))
+    let damaged = report.unrepaired().count();
+    let lost = report.lost_records.certain();
+    let reasons = [
+        (damaged > 0).then(|| format!("{damaged} damaged file(s) left")),
+        (lost > 0).then(|| format!("{lost} record(s) lost")),
+    ];
+    let reasons: Vec<String> = reasons.into_iter().flatten().collect();
+    (!reasons.is_empty()).then(|| reasons.join(", "))
 }
 
 /// The quarantine as people read it.
