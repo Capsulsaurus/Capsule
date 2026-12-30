@@ -58,7 +58,7 @@ capsule --version
 ```
 
 The first line has to end in `OK`. If the last one says `command not found`, log out and in again, or run
-`export PATH="$HOME/.local/bin:$PATH"`. `capsule demo` then tries everything on a generated photo, in a temporary folder.
+`export PATH="$HOME/.local/bin:$PATH"`. `capsule demo` then tries everything on a generated photo, in a temporary folder that it names at the end.
 
 ## 2. Protect your photos
 
@@ -71,19 +71,20 @@ guide.** Make sure all the same that nothing can happen to your files:
 
 A snapshot on the same disk does not help if the disk breaks. Have a second copy on another one.
 
-## 3. Make a library and look first
+## 3. Look at one folder first
 
-Go to a folder on the local disk and make the library there. The commands below expect to be run from that folder.
+Go to a folder on the local disk and make a library there to rehearse in. The commands below expect to be run from that
+folder.
 
 ```sh
-capsule library init ./photos --name "Photos"
+capsule library init ./rehearsal --name "Rehearsal"
 ```
 
-Choose one folder of a few hundred photos to rehearse with, here `/mnt/photos/Norway`. See what an import would do. This
+Choose one folder of a few hundred photos, here `/mnt/photos/Norway`. See what an import would do. This
 changes nothing:
 
 ```sh
-capsule import /mnt/photos/Norway --library ./photos --dry-run
+capsule import /mnt/photos/Norway --library ./rehearsal --dry-run
 ```
 
 It counts the files by extension and by folder. It also names duplicates and files that cannot be read, and counts photos
@@ -95,7 +96,7 @@ imported, documents too.
 ## 4. Rehearse on one folder
 
 ```sh
-capsule import /mnt/photos/Norway --library ./photos
+capsule import /mnt/photos/Norway --library ./rehearsal
 ```
 
 The first import asks you to choose the passphrase, twice. Every later command asks for it once. It ends with a line that
@@ -108,16 +109,25 @@ comes in. The same holds after a crash, a power cut, or a share that went away.
 Then check the library. This reads every photo back and compares it with what was imported:
 
 ```sh
-capsule library check --content --library ./photos
+capsule library check --content --library ./rehearsal
 ```
 
-It has to say `0 problem(s) found`. A line about thumbnails or previews that are not made yet is no problem.
+It has to say `0 problem(s) found`, and the number of photos has to be what you imported. A line about thumbnails or previews that are not made yet is no problem.
 
-**The passphrase protects the library's keys, not the photos.** Your photos lie in `photos/media/` as ordinary files that
+**The passphrase protects the library's keys, not the photos.** Your photos lie in the library's `media/` folder as ordinary files that
 any program can open. If you lose the passphrase you keep them, and lose the library around them: its albums and flags,
 and the keys that a later upload needs. Use your system's disk encryption if others can reach the disk.
 
-## 5. Import the rest
+Try steps 7 to 9 in this library too, if you like. When you are done, delete the folder `rehearsal`: photos that were
+imported here first would otherwise miss the albums and flags of the next step.
+
+## 5. Import your photos
+
+Make the library that you keep. It asks for a passphrase of its own at its first import:
+
+```sh
+capsule library init ./photos --name "Photos"
+```
 
 Import in this order, one command after the other. Look first with `--dry-run` each time.
 
@@ -139,7 +149,8 @@ Import in this order, one command after the other. Look first with `--dry-run` e
    capsule import /mnt/photos/unsorted --library ./photos
    ```
 
-`--folders-as-albums` makes an album of each folder right below the one you name. The order matters because a photo that
+`--folders-as-albums` makes an album of each folder right below the one you name, so name the folder that holds them. A
+file that lies in it directly goes into the album `Imports`, as everything does without this option. The order matters because a photo that
 is there already is a duplicate: it stays in the album, and keeps the flag, it got first.
 
 To import a folder again faster, add `--skip-unchanged`. It does not read files whose size and date are as they were.
@@ -213,7 +224,8 @@ capsule cull --library ./photos --sweep
 capsule trash list --library ./photos
 ```
 
-The sweep frees no space. `capsule trash restore --asset <id> --library ./photos` brings a photo back. `capsule trash
+The sweep frees no space. `capsule trash restore --asset <id> --library ./photos` brings a photo back. It is still
+a reject then, and the next sweep takes it again unless you give it `--pick` or `--neutral`. `capsule trash
 empty --library ./photos` deletes what is in the trash for good and frees its space, unless a snapshot still holds it.
 There is no hurry to do that with an alpha.
 
@@ -226,7 +238,7 @@ capsule export run --library ./photos --out ./picks --search is:pick --preset ar
 
 This writes a ZIP into `./picks` with the originals under their own names, a folder for each album, and captions, flags
 and dates in files beside them. Without `--preset archive` it is for somebody else: files named by date, and nothing
-beside them.
+beside them. The ZIP needs as much room as the picks.
 
 **To edit a photo, edit an exported copy**, never the file in `media/`: a changed file there counts as damaged. Import
 the edited copy as a photo of its own.
