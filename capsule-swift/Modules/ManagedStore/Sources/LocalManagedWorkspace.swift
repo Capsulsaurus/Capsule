@@ -53,8 +53,7 @@ public actor LocalManagedWorkspace: ManagedWorkspace {
         let now = clock()
         let captureTimestamp = metadata.captureTimestamp ?? now
         let captureDate = Date(timeIntervalSince1970: TimeInterval(captureTimestamp))
-        let pathExtension = (fileName as NSString).pathExtension.lowercased()
-        let fileExtension = pathExtension.isEmpty ? "jpg" : pathExtension
+        let fileExtension = ManagedLibraryLayout.originalEnding(ofFileNamed: fileName)
 
         let mediaURL = layout.mediaFile(uuid: uuid, fileExtension: fileExtension, captureDate: captureDate)
         let sidecarURL = layout.sidecarFile(uuid: uuid, captureDate: captureDate)

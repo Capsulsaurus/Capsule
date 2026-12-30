@@ -1388,7 +1388,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
     old.run(&args, true);
     let exported = files_of(&out);
     assert_eq!(exported.len(), 6 * 3 + 2, "{exported:?}");
-    let gone = exported.iter().find(|file| file.ends_with("gone.jpeg"));
+    let gone = exported.iter().find(|file| file.ends_with("gone.jpg"));
     let gone = gone.unwrap_or_else(|| panic!("the photo is not in {exported:?}"));
     std::fs::remove_file(gone).expect("lose a photo");
 
@@ -1410,7 +1410,7 @@ fn an_export_imported_into_another_library_brings_its_metadata() {
         .into_iter()
         .filter(|(_, status)| status != "imported")
         .collect();
-    let mut left = [gone.with_extension("jpeg.json"), gone.with_extension("xmp")]
+    let mut left = [gone.with_extension("jpg.json"), gone.with_extension("xmp")]
         .map(|file| path(&file).to_owned());
     left.sort();
     assert_eq!(told.keys().cloned().collect::<Vec<_>>(), left, "{done}");
@@ -1987,12 +1987,6 @@ const LONG_NAME: &str = concat!(
     "01234567890123456789012345678901234567890123456789",
 );
 
-/// The bytes that `folder` holds under each file name, without the folders in it.
-fn bytes_below(folder: &Path) -> BTreeSet<Vec<u8>> {
-    let read = |path: PathBuf| std::fs::read(path).expect("read a file");
-    files_of(folder).into_iter().map(read).collect()
-}
-
 /// Import files of every awkward name with `mode`, then check, rebuild, edit and export the library,
 /// each in its own process. Every original keeps its bytes and its name in the signed record.
 fn awkward_names_come_through(mode: &[&str]) {
@@ -2079,11 +2073,37 @@ fn awkward_names_come_through(mode: &[&str]) {
         "folder",
     ];
     let export = [&export[..], &["--out", path(&out)], &library].concat();
-    fx.run(&export, true);
-    let exported = bytes_below(&out);
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&[&export[..], &["--json"]].concat(), true)).expect("JSON");
+    let renamed: BTreeMap<&str, &str> = report["renamed"]
+        .as_array()
+        .expect("the renamed files")
+        .iter()
+        .map(|file| (file["imported"].as_str(), file["reason"].as_str()))
+        .map(|(name, reason)| (name.expect("a name"), reason.expect("a reason")))
+        .collect();
+    let exported: BTreeMap<Vec<u8>, String> = files_of(&out)
+        .into_iter()
+        .map(|at| {
+            let name = at.file_name().expect("a name").to_string_lossy();
+            (std::fs::read(&at).expect("read a file"), name.into_owned())
+        })
+        .collect();
+    let mut others = BTreeMap::new();
     for (name, bytes) in &sources {
-        assert!(exported.contains(bytes), "{name}");
+        let written = exported
+            .get(bytes)
+            .unwrap_or_else(|| panic!("{name} is not there"));
+        if let Some(reason) = renamed.get(name) {
+            others.insert(*reason, *name);
+        } else {
+            assert_eq!(written, name);
+        }
     }
+    // Two names differ in case alone, and one leaves no room for its sidecars'.
+    assert_eq!(renamed.len(), 2, "{renamed:?}");
+    assert!(others["clash"].eq_ignore_ascii_case("x.cbor"));
+    assert_eq!(others["not_held"], LONG_NAME);
 }
 
 #[test]

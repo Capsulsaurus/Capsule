@@ -35,6 +35,18 @@ pub fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Replace `path` with `bytes` through [`tmp_path`] and without a flush, for a file that can be made
+/// again. A process that is killed leaves the previous file or the new one, whole. A power cut can
+/// leave a short or an empty one, so whoever reads it has to notice that.
+pub(crate) fn write_replaceable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = tmp_path(path);
+    std::fs::write(&tmp, bytes)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
 /// Replace `path` with `bytes`, durably: write [`tmp_path`], flush it, rename it into place and
 /// flush the directory. A crash at any point leaves the previous file or the new one, whole.
 ///

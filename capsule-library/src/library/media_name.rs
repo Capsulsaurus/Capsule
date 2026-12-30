@@ -90,7 +90,17 @@ pub(crate) enum MediaName<'a> {
 /// named for no asset.
 pub(crate) fn classify(name: &str) -> Option<(Uuid, MediaName<'_>)> {
     let (stem, rest) = name.split_once('.')?;
-    Some((Uuid::parse_str(stem).ok()?, classify_rest(rest)))
+    Some((id_of(stem)?, classify_rest(rest)))
+}
+
+/// The id that `stem` writes the one way Capsule does: 32 digits, in lowercase and without hyphens.
+/// Another program's file can have an id in its name written otherwise.
+fn id_of(stem: &str) -> Option<Uuid> {
+    let is_ours = stem.len() == 32
+        && stem
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    is_ours.then(|| Uuid::parse_str(stem).ok()).flatten()
 }
 
 /// What the file is that has `rest` after the first dot of its name.
@@ -117,8 +127,7 @@ fn classify_rest(rest: &str) -> MediaName<'_> {
 
 /// The asset the file at `path` is named for, whatever it is of it.
 pub(crate) fn asset_named(path: &Path) -> Option<Uuid> {
-    let stem = path.file_name()?.to_str()?.split('.').next()?;
-    Uuid::parse_str(stem).ok()
+    id_of(path.file_name()?.to_str()?.split('.').next()?)
 }
 
 /// [`classify`] of the last part of `path`.

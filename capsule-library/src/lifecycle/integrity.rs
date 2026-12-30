@@ -22,7 +22,7 @@ use walkdir::WalkDir;
 
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
-use super::open::{original_extension, read_chain};
+use super::open::{original_extension, read_chain, signed_original_extension};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::load_receipts;
@@ -455,6 +455,32 @@ impl Workspace {
         )?;
         tracing::info!(bytes, ?owner, "integrity: the original was put back");
         Ok(true)
+    }
+
+    /// The original of `asset`, which this library does not hold yet, when a file here already is it:
+    /// its ending, which can be another than the asset's, and its length. A file that cannot be read
+    /// is not known to be it.
+    pub(super) fn original_in_place(&self, asset: &AssetState) -> Option<(String, u64)> {
+        let dir = media_dir(&self.root, asset.capture_utc);
+        let ending = signed_original_extension(&dir, &asset.sidecar)?;
+        let path = dir.join(original_name(&asset.asset_id, &ending));
+        let is_signed = hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash);
+        let length = fs::metadata(&path).ok()?.len();
+        is_signed.then_some((ending, length))
+    }
+
+    /// Set aside every file that has the name of the original of `asset` and is not it, so that the
+    /// signed one can be placed. None is deleted: one may be all that is left of another photo.
+    pub(super) fn set_aside_other_originals(&self, asset: &AssetState) -> Result<()> {
+        let dir = media_dir(&self.root, asset.capture_utc);
+        while let Some(ending) = signed_original_extension(&dir, &asset.sidecar) {
+            let path = dir.join(original_name(&asset.asset_id, &ending));
+            if hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash) {
+                break;
+            }
+            self.quarantine(&path, asset.asset_id, Damage::OriginalCorrupt)?;
+        }
+        Ok(())
     }
 
     /// Move `path` into quarantine with the reason, durably, the reason first.

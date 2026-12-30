@@ -52,6 +52,26 @@ fn head(ws: &Workspace, asset: &Uuid) -> ManifestCore {
     records.last().unwrap().manifest.core.clone()
 }
 
+/// An entry that cannot be written takes back the name it gave the original, and the other stays.
+#[test]
+fn a_failed_entry_leaves_the_library_as_it_was() {
+    use crate::lifecycle::import::{WriteFault, with_write_fault};
+
+    let mut f = photo();
+    let files = |lib: &TempDir| -> std::collections::BTreeSet<_> {
+        walkdir::WalkDir::new(lib.path().join("media"))
+            .into_iter()
+            .map(|entry| entry.unwrap().into_path())
+            .collect()
+    };
+    let before = files(&f.lib);
+    with_write_fault(WriteFault::ChainRename, 0, || {
+        f.ws.add_to_album(&f.asset, f.family)
+    })
+    .expect_err("the chain does not land");
+    assert_eq!(files(&f.lib), before);
+}
+
 /// The second entry names the stored original as it is and opens it with the other album's key,
 /// and nothing it signs or seals names the first album.
 #[test]

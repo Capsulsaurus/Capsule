@@ -79,6 +79,19 @@ public struct ManagedLibraryLayout: Sendable, Equatable {
             .appending(path: parts.month, directoryHint: .isDirectory)
     }
 
+    /// The ending the original of a file called `name` has in the library: its
+    /// own in lowercase if that is 1 to 16 ASCII letters and digits, else `bin`.
+    /// It is the rule of `original_ending` in `capsule-library`.
+    public static func originalEnding(ofFileNamed name: String) -> String {
+        let ending = (name as NSString).pathExtension
+        let isPlain = ending.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(byte)
+                || (UInt8(ascii: "A") ... UInt8(ascii: "Z")).contains(byte)
+                || (UInt8(ascii: "a") ... UInt8(ascii: "z")).contains(byte)
+        }
+        return (1 ... 16).contains(ending.utf8.count) && isPlain ? ending.lowercased() : "bin"
+    }
+
     /// The media file path for an asset: `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`.
     public func mediaFile(uuid: String, fileExtension: String, captureDate: Date) -> URL {
         mediaDirectory(forCaptureDate: captureDate)

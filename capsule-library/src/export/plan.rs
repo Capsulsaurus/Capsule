@@ -1,7 +1,7 @@
 //! Deciding a whole export before a byte is written (rules A1, A3, O1, O2 and Z4).
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use capsule_core::content_type::{VIDEO_TYPES, extension_for};
 use capsule_core::domain::StackType;
@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use super::archive::ENTRY_OVERHEAD;
 use super::document;
-use super::names::{self, Taken};
-use super::options::{ExportOptions, Selection, Stacks};
+use super::names::{self, Taken, Target};
+use super::options::{ExportOptions, NameScheme, Selection, Sidecars, Stacks};
+use crate::library::media_name::{NO_ENDING, original_ending};
 use crate::lifecycle::{AssetState, LifecycleError, Places, SearchScope, Workspace};
 
 /// The most entries one archive holds, which bounds what its directory takes in memory.
@@ -109,6 +110,58 @@ pub struct Refusal {
     pub reason: RefusalReason,
 }
 
+/// Why an original does not leave under the name it was imported with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenameReason {
+    /// The place it goes to cannot hold the name.
+    NotHeld,
+    /// Another file there has the name, at most in another case.
+    Clash,
+    /// It is attached to a photo, and its imported name would not say to which.
+    FollowsPhoto,
+}
+
+impl std::fmt::Display for RenameReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotHeld => "the destination cannot hold that name",
+            Self::Clash => "another file has that name",
+            Self::FollowsPhoto => "it is named after its photo",
+        })
+    }
+}
+
+/// An original that leaves under another name than the one it was imported with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Renamed {
+    /// The asset.
+    pub asset: Uuid,
+    /// The name it was imported with.
+    pub imported: String,
+    /// Where it is written.
+    pub path: String,
+    /// Why.
+    pub reason: RenameReason,
+}
+
+impl Renamed {
+    /// `None` when `path` ends in the `imported` name.
+    fn if_so(
+        asset: &AssetState,
+        path: &Path,
+        imported: &str,
+        reason: RenameReason,
+    ) -> Option<Self> {
+        (path.file_name() != Some(imported.as_ref())).then(|| Self {
+            asset: asset.asset_id,
+            imported: imported.to_owned(),
+            path: path.display().to_string(),
+            reason,
+        })
+    }
+}
+
 /// Everything about one export, decided.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -135,6 +188,10 @@ pub struct Plan {
     /// something else, and a scan that stopped early.
     #[serde(default)]
     pub search_remarks: Vec<String>,
+    /// The originals that leave under another name than the one they were imported with, where the
+    /// options ask for that one.
+    #[serde(default)]
+    pub renamed: Vec<Renamed>,
     /// The archives larger than the split size, each one group of files that belong together.
     pub oversized: Vec<String>,
 }
@@ -184,8 +241,29 @@ struct Item<'a> {
     copy: SidecarV1,
     /// The files made of it: its extension, and what it is.
     media: (String, Role),
+    /// Its imported name where it leaves with that: what is before the ending, and the ending.
+    own: Option<(String, String)>,
     /// The files attached to it, the newest version of each.
     attached: Vec<&'a AssetState>,
+}
+
+impl Item<'_> {
+    /// The name it was imported with, where the options ask for that one.
+    fn imported_name(&self) -> Option<&str> {
+        self.own.as_ref()?;
+        self.asset.sidecar.original_filename.as_deref()
+    }
+
+    /// Whether both files, and their sidecars, have different names under one stem.
+    fn can_share_a_stem_with(&self, other: &Self) -> bool {
+        let ending = |item: &Self| match &item.own {
+            Some((_, ending)) => names::key(ending),
+            None => format!(".{}", item.media.0),
+        };
+        let (one, two) = (ending(self), ending(other));
+        let is_beside = |one: &str, two: &str| one.is_empty() && matches!(two, ".json" | ".xmp");
+        one != two && !is_beside(&one, &two) && !is_beside(&two, &one)
+    }
 }
 
 /// What the options ask for.
@@ -205,14 +283,12 @@ fn is_video(asset: &AssetState) -> bool {
         || asset.sidecar.content_type.starts_with("video/")
 }
 
-/// The extension of the bytes and never of the imported name. The library's own suffix stands in
-/// for a type the table has no word for.
+/// The extension of the bytes, for a file that does not leave under its imported name. The
+/// library's own suffix stands in for a type the table has no word for.
 fn extension(asset: &AssetState) -> String {
     let known = extension_for(&asset.sidecar.content_type);
-    let own = &asset.ext;
-    let is_plain = (1..=8).contains(&own.len()) && own.bytes().all(|b| b.is_ascii_alphanumeric());
-    if known == "bin" && is_plain {
-        own.to_lowercase()
+    if known == NO_ENDING {
+        original_ending(Path::new(&format!("original.{}", asset.ext)))
     } else {
         known.to_owned()
     }
@@ -271,6 +347,7 @@ impl Workspace {
             mut refused,
             search_remarks,
         } = self.select(&options, places)?;
+        let target = Target::of(options.container, &destination);
         let photos = wanted.iter().map(|asset| asset.asset_id).collect();
         let mut attached = self.attached_by_photo(&photos);
         let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
@@ -315,10 +392,15 @@ impl Workspace {
                 _ => Vec::new(),
             };
             let attached = self.in_versions(attached).into_iter();
+            let own = (media.1 == Role::Original && options.names == NameScheme::Original)
+                .then_some(copy.original_filename.as_deref())
+                .flatten()
+                .and_then(|name| names::imported(name, target));
             items.push(Item {
                 asset,
                 copy,
                 media,
+                own,
                 attached: attached
                     .filter(|file| file.current)
                     .filter_map(|file| self.asset(&file.asset_id))
@@ -335,7 +417,7 @@ impl Workspace {
             .count();
         let videos_unexamined = items.iter().filter(|item| is_video(item.asset)).count();
 
-        let groups = self.lay_out(items, &options);
+        let (groups, renamed) = self.lay_out(items, &options, target);
         let (parts, oversized) = split(groups, &options);
         refused.sort_by_key(|refusal| refusal.asset);
         let plan = Plan {
@@ -348,6 +430,7 @@ impl Workspace {
             with_embedded_location,
             videos_unexamined,
             search_remarks,
+            renamed,
             oversized,
         };
         tracing::info!(
@@ -356,6 +439,7 @@ impl Workspace {
             parts = plan.parts.len(),
             refused = plan.refused.len(),
             search_remarks = plan.search_remarks.len(),
+            renamed = plan.renamed.len(),
             "export: planned"
         );
         Ok(plan)
@@ -455,7 +539,15 @@ impl Workspace {
     }
 
     /// Name every file. The files of one photo are one group, which is never split.
-    fn lay_out(&self, items: Vec<Item<'_>>, options: &ExportOptions) -> Vec<Vec<Entry>> {
+    ///
+    /// The photos are named first, with the sidecar names that follow from theirs. The other names
+    /// depend on which photos share a stem, so they are given once every photo has its own.
+    fn lay_out(
+        &self,
+        items: Vec<Item<'_>>,
+        options: &ExportOptions,
+        target: Target,
+    ) -> (Vec<Vec<Entry>>, Vec<Renamed>) {
         let mut groups: Vec<Vec<Item<'_>>> = Vec::with_capacity(items.len());
         let mut pairs: BTreeMap<Uuid, usize> = BTreeMap::new();
         for item in items {
@@ -464,7 +556,7 @@ impl Workspace {
                 .map(|(id, ..)| id);
             match pair.and_then(|id| pairs.get(&id).copied()) {
                 // Two files of one name would not be told apart.
-                Some(at) if groups[at].iter().all(|of| of.media.0 != item.media.0) => {
+                Some(at) if groups[at].iter().all(|of| of.can_share_a_stem_with(&item)) => {
                     groups[at].push(item);
                 }
                 _ => {
@@ -477,7 +569,7 @@ impl Workspace {
         }
         let width = groups.len().to_string().len();
         let mut taken = Taken::default();
-        let mut out = Vec::with_capacity(groups.len());
+        let mut named: Vec<Vec<PathBuf>> = Vec::with_capacity(groups.len());
         for (at, group) in groups.iter_mut().enumerate() {
             // The still or the RAW names the pair.
             group.sort_by_key(|item| {
@@ -487,70 +579,132 @@ impl Workspace {
             let first = &group[0];
             let album = self.album_name(&first.asset.album_id);
             let folder = taken.folder(&names::folder(&first.copy, album, options.folders));
-            let wanted = names::stem(&first.copy, &options.names, at + 1, width);
-            // The next name too when a file of the photo would have the name of another's.
-            let entries = loop {
-                let stem = format!("{folder}{}", taken.stem(&folder, &wanted));
-                let mut entries: Vec<Entry> = group
-                    .iter()
-                    .flat_map(|item| self.entries_of(item, &stem, group.len() == 1, options))
-                    .collect();
-                self.add_attached(group, &stem, &mut entries);
-                if taken.files(entries.iter().map(|entry| entry.path.as_str())) {
-                    break entries;
+            let wanted = names::stem(&first.copy, &options.names, at + 1, width, target);
+            named.push(name_media(
+                group,
+                &folder,
+                &wanted,
+                &mut taken,
+                options.sidecars,
+            ));
+        }
+
+        let mut beside: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+        for photo in named.iter().flatten() {
+            beside
+                .entry(stem_key(photo))
+                .or_default()
+                .push(photo.clone());
+        }
+        let mut renamed = Vec::new();
+        let mut out = Vec::with_capacity(groups.len());
+        for (group, photos) in groups.iter().zip(&named) {
+            let mut entries = Vec::new();
+            for (item, photo) in group.iter().zip(photos) {
+                let alone = beside[&stem_key(photo)].len() == 1 && group.len() == 1;
+                entries.extend(self.entries_of(item, photo, alone, &mut taken, options));
+                if let Some(imported) = item.imported_name() {
+                    let reason = if target.holds(imported) {
+                        RenameReason::Clash
+                    } else {
+                        RenameReason::NotHeld
+                    };
+                    renamed.extend(Renamed::if_so(item.asset, photo, imported, reason));
                 }
-            };
+            }
+            for (item, photo) in group.iter().zip(photos) {
+                let beside = &beside[&stem_key(photo)];
+                for file in &item.attached {
+                    let (entry, rename) =
+                        self.attach(file, item, photo, beside, &mut taken, target);
+                    entries.push(entry);
+                    renamed.extend(rename);
+                }
+            }
             out.push(entries);
         }
-        out
+        (out, renamed)
     }
 
-    /// Add the files attached to the photos of `group` to its `entries`, each under a name that says
-    /// which photo it is of ([`photo_of_sidecar`]), so that an import attaches it again.
-    fn add_attached(&self, group: &[Item<'_>], stem: &str, entries: &mut Vec<Entry>) {
-        let media = |item: &Item<'_>| PathBuf::from(format!("{stem}.{}", item.media.0));
-        let photos: Vec<PathBuf> = group.iter().map(media).collect();
-        for (item, photo) in group.iter().zip(&photos) {
-            for file in &item.attached {
-                let (long, suffix) = attached_name(file, item.asset);
-                let by_file = format!("{}.{suffix}", photo.display());
-                let by_stem = format!("{stem}.{suffix}");
-                let is_of = |name: &String| photo_of_sidecar(name.as_ref(), &photos) == Some(photo);
-                let mut names = if long {
-                    vec![by_file, by_stem]
-                } else {
-                    vec![by_stem, by_file]
-                };
-                names.retain(is_of);
-                // Metadata that is written beside the photo may have either name.
-                let numbered = (2..).map(|n| format!("{}.{n}.{suffix}", photo.display()));
-                let path = names.into_iter().chain(numbered).find(|name| {
-                    let folded = name.to_lowercase();
-                    entries
-                        .iter()
-                        .all(|entry| entry.path.to_lowercase() != folded)
-                });
-                let recorded = file.chain.records().first();
-                entries.push(Entry {
-                    path: path.expect("the numbers do not end"),
-                    asset: file.asset_id,
-                    role: Role::Original,
-                    size: recorded.map_or(0, |record| record.manifest.core.plaintext_size),
-                    remote: !self.has_original(&file.asset_id),
-                });
-            }
-        }
+    /// Name a `file` attached to the photo of `item`, which leaves as `photo`. The name says which
+    /// of the photos `beside` it is of ([`photo_of_sidecar`]), so that an import attaches it again.
+    fn attach(
+        &self,
+        file: &AssetState,
+        item: &Item<'_>,
+        photo: &Path,
+        beside: &[PathBuf],
+        taken: &mut Taken,
+        target: Target,
+    ) -> (Entry, Option<Renamed>) {
+        let (long, suffix) = attached_name(file, item.asset);
+        let whole = photo.display().to_string();
+        let by_file = format!("{whole}.{suffix}");
+        let by_stem = format!("{}.{suffix}", photo.with_extension("").display());
+        let is_of = |name: &str| photo_of_sidecar(name.as_ref(), beside).map(PathBuf::as_path);
+        // No name is of a photo that an import would not take for one.
+        let can_be_of = beside
+            .iter()
+            .any(|of| is_of(&format!("{}.{suffix}", of.display())) == Some(photo));
+        let imported = item
+            .own
+            .as_ref()
+            .and(file.sidecar.original_filename.as_deref());
+        let own = imported
+            .and_then(|name| names::imported(name, target))
+            .map(|(stem, ending)| {
+                let folder = whole.rfind('/').map_or("", |at| &whole[..=at]);
+                format!("{folder}{stem}{ending}")
+            })
+            .filter(|name| is_of(name) == Some(photo));
+        let is_own = own.is_some();
+        let mut names = if long {
+            vec![by_file, by_stem]
+        } else {
+            vec![by_stem, by_file]
+        };
+        names.retain(|name| !can_be_of || is_of(name) == Some(photo));
+        // Metadata that is written beside the photo may have either name.
+        let numbered = (2..).map(|n| format!("{whole}.{n}.{suffix}"));
+        let path = own
+            .into_iter()
+            .chain(names)
+            .chain(numbered)
+            .find(|name| taken.file(name))
+            .expect("the numbers do not end");
+        let renamed = imported.and_then(|imported| {
+            let reason = if !target.holds(imported) {
+                RenameReason::NotHeld
+            } else if is_own {
+                RenameReason::Clash
+            } else {
+                RenameReason::FollowsPhoto
+            };
+            Renamed::if_so(file, Path::new(&path), imported, reason)
+        });
+        let recorded = file.chain.records().first();
+        let entry = Entry {
+            path,
+            asset: file.asset_id,
+            role: Role::Original,
+            size: recorded.map_or(0, |record| record.manifest.core.plaintext_size),
+            remote: !self.has_original(&file.asset_id),
+        };
+        (entry, renamed)
     }
 
+    /// The photo of `item`, which leaves as `photo`, and what is written of its metadata. It is
+    /// `alone` when no other photo shares its stem.
     fn entries_of(
         &self,
         item: &Item<'_>,
-        stem: &str,
+        photo: &Path,
         alone: bool,
+        taken: &mut Taken,
         options: &ExportOptions,
     ) -> Vec<Entry> {
         let id = item.asset.asset_id;
-        let (extension, role) = &item.media;
+        let role = item.media.1;
         let recorded = item.asset.chain.records().first();
         let original = recorded.map_or(0, |record| record.manifest.core.plaintext_size);
         let size = match role {
@@ -569,17 +723,26 @@ impl Workspace {
             size,
             remote,
         };
-        let media = format!("{stem}.{extension}");
-        let mut entries = vec![entry(media.clone(), *role, size, !self.has_original(&id))];
+        let media = photo.display().to_string();
+        let mut entries = vec![entry(media.clone(), role, size, !self.has_original(&id))];
         if options.sidecars.xmp {
-            // A photo whose own extension is `xmp` keeps it in the sidecar's name.
-            let path = if alone && extension != "xmp" {
-                stem
+            let long = format!("{media}.xmp");
+            let short = format!("{}.xmp", photo.with_extension("").display());
+            // The user's own file of that name goes before Capsule's.
+            let is_users = |file: &&AssetState| {
+                let name = file.sidecar.original_filename.as_deref();
+                let short = Path::new(&short).file_name().and_then(|name| name.to_str());
+                name.map(names::key) == short.map(names::key)
+            };
+            let is_free = alone && !item.attached.iter().any(is_users);
+            let path = if short != long && is_free && taken.file(&short) {
+                taken.release(&long);
+                short
             } else {
-                &media
+                long
             };
             let bytes = document::xmp(&item.copy, options.location).len() as u64;
-            entries.push(entry(format!("{path}.xmp"), Role::Xmp, bytes, false));
+            entries.push(entry(path, Role::Xmp, bytes, false));
         }
         if options.sidecars.json {
             let albums = self.exported_albums(&id, options);
@@ -588,6 +751,54 @@ impl Workspace {
         }
         entries
     }
+}
+
+/// Give each photo of `group` its path in `folder`, one counter for all of them, and keep the names
+/// of the sidecars that follow from it. One without a name of its own is called `wanted`.
+fn name_media(
+    group: &[Item<'_>],
+    folder: &str,
+    wanted: &str,
+    taken: &mut Taken,
+    sidecars: Sidecars,
+) -> Vec<PathBuf> {
+    let path = |item: &Item<'_>, counter: &str| match &item.own {
+        Some((stem, ending)) => format!("{folder}{stem}{counter}{ending}"),
+        None => format!("{folder}{wanted}{counter}.{}", item.media.0),
+    };
+    let is_generated = group.iter().any(|item| item.own.is_none());
+    let label = if is_generated {
+        format!("{folder}{wanted}")
+    } else {
+        path(&group[0], "")
+    };
+    loop {
+        let counter = taken.counter(&label);
+        // Two photos never share a stem that Capsule made up.
+        if is_generated && !taken.stem(&format!("{folder}{wanted}{counter}")) {
+            continue;
+        }
+        let photos: Vec<String> = group.iter().map(|item| path(item, &counter)).collect();
+        let mut kept = photos.clone();
+        if sidecars.xmp {
+            kept.extend(photos.iter().map(|photo| format!("{photo}.xmp")));
+        }
+        if sidecars.json {
+            kept.extend(photos.iter().map(|photo| format!("{photo}.json")));
+        }
+        if taken.files(kept.iter().map(String::as_str)) {
+            let photos: Vec<PathBuf> = photos.into_iter().map(PathBuf::from).collect();
+            for photo in &photos {
+                taken.stem(&photo.with_extension("").display().to_string());
+            }
+            return photos;
+        }
+    }
+}
+
+/// What the photos that share a stem have in common.
+fn stem_key(photo: &Path) -> PathBuf {
+    names::key(&photo.with_extension("").display().to_string()).into()
 }
 
 /// Fill parts in order. A group that does not fit in what is left of one starts the next.
