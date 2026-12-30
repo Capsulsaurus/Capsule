@@ -160,7 +160,8 @@ with its reason.
 **Every kill is one of the process**, which keeps what the system has cached, so the rehearsal says nothing about a power
 cut or a drive that is pulled out. Power cuts were tried apart from it, in a virtual machine with the library on ext4. No
 original was lost in 526 cuts of an import that moves its files, 453 second cuts while the next open recovered, 40 cuts
-of a copying import and 168 while a library was made. Most were replayed from the recorded log of the disk, and in a part
+of a copying import and 168 while a library was made. Of the first two, 366 and
+240 were on an earlier build than the rest. Most were replayed from the recorded log of the disk, and in a part
 of them the import was run on to its end. ZFS, a disk that says a flush is done when it is not, and a large library are
 not covered: [#2045](https://github.com/Capsulsaurus/Capsule/issues/2045). A thumbnail can still be cut short:
 [#2042](https://github.com/Capsulsaurus/Capsule/issues/2042).
