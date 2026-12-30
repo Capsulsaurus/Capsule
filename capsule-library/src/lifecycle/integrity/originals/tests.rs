@@ -587,3 +587,66 @@ fn a_folder_of_the_library_is_no_other_folder() {
     let other = TempDir::new().unwrap();
     assert!(!overlaps_library(root, other.path()).unwrap());
 }
+
+/// A record that cannot be read may be sound. It is no damaged one: it stays, and nothing is made in
+/// its place.
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_read_is_left() {
+    for ending in ["cbor", "provenance.cbor", "metadata.bin"] {
+        let lib = TempDir::new().unwrap();
+        let (ws, one, two) = library(&lib);
+        let record = original(&ws, &one).with_file_name(format!("{}.{ending}", one.simple()));
+        let bytes = fs::read(&record).unwrap();
+        drop(ws);
+        set_mode(&record, 0o000);
+        if fs::read(&record).is_ok() {
+            return; // The superuser reads everything.
+        }
+        let mut ws = reopen(&lib);
+        let report = ws.check(false);
+        let found: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|found| found.path == record)
+            .collect();
+        assert_eq!(found.len(), 1, "{ending}");
+        assert_eq!(found[0].damage, Damage::RecordUnreadable, "{ending}");
+        for finding in &report.findings {
+            assert!(!ws.repair(finding).unwrap());
+            let as_damaged = Finding {
+                damage: Damage::SidecarUnreadable,
+                ..finding.clone()
+            };
+            if ending == "cbor" {
+                assert!(!ws.repair(&as_damaged).unwrap(), "an old report");
+            }
+        }
+        set_mode(&record, 0o644);
+        assert!(ws.quarantined().is_empty());
+        assert_eq!(fs::read(&record).unwrap(), bytes);
+        drop(ws);
+        assert_sound(&reopen(&lib), &one, &two);
+    }
+}
+
+/// An original somebody renamed to the name of an unfinished write is listed and put back, and so is
+/// known before the scrub could take it for one.
+#[test]
+fn an_original_with_the_name_of_an_unfinished_write_is_found() {
+    let lib = TempDir::new().unwrap();
+    let (ws, one, two) = library(&lib);
+    let place = original(&ws, &one);
+    let renamed = place.with_file_name(format!("{}.png.tmp", one.simple()));
+    fs::rename(&place, &renamed).unwrap();
+    // This one is what a write left: the original is there.
+    let left = original(&ws, &two).with_file_name(format!("{}.jpg.tmp", two.simple()));
+    fs::write(&left, TWO).unwrap();
+    let mut report = ws.check(false);
+    let strays: Vec<_> = report.strays.iter().map(|stray| &stray.path).collect();
+    assert_eq!(strays, [&renamed]);
+    ws.locate_originals(&mut report);
+    assert_eq!(report.findings[0].found_at.as_ref(), Some(&renamed));
+    assert!(repair(&ws).1[&one].is_ok());
+    assert_sound(&ws, &one, &two);
+}

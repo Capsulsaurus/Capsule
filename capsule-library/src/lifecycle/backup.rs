@@ -405,17 +405,9 @@ impl Workspace {
             // the client has persisted them beside the chain. A log that exists and cannot be
             // read fails the export: an artifact silently missing its evidence is the loss the
             // artifact exists to prevent.
-            let capture_utc = Some(asset.capture_utc);
-            let receipts = read_evidence_log(&crate::library::receipts_path(
-                &self.root,
-                &asset.asset_id,
-                capture_utc,
-            ))?;
-            let attestations = read_evidence_log(&crate::library::attestations_path(
-                &self.root,
-                &asset.asset_id,
-                capture_utc,
-            ))?;
+            let (dir, stem) = (self.dir_of(asset), asset.asset_id.simple());
+            let receipts = read_evidence_log(&dir.join(format!("{stem}.receipts.cbor")))?;
+            let attestations = read_evidence_log(&dir.join(format!("{stem}.attestations.cbor")))?;
             let create_metadata_blob = self.superseded_create_metadata_blob(asset)?;
             assets.push(BackupAsset {
                 album_id: asset.album_id,

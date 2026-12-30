@@ -412,3 +412,124 @@ fn the_library_itself_is_no_folder_to_copy_from() {
         assert!(!ok && shown.is_empty(), "{shown}");
     }
 }
+
+/// A photo in a folder that was renamed is still shown, and no command changes or deletes it: each says
+/// which folder to move back. `trash empty` says that it failed, and the original stays.
+#[test]
+fn a_photo_in_a_renamed_folder_is_not_changed_or_deleted() {
+    let fx = Fixture::new();
+    let (library, id) = (fx.library(), fx.ids[0].to_string());
+    let library = library.to_str().expect("UTF-8");
+    let run = |args: &[&str]| {
+        let out = fx.spawn(&[args, &["--library", library, "--passphrase-stdin"]].concat());
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8(said).expect("UTF-8"),
+        )
+    };
+    let (ok, said) = run(&["trash", "delete", "--asset", &id]);
+    assert!(ok, "{said}");
+    let month = fx.places[0].parent().expect("a month").to_path_buf();
+    let renamed = month.with_file_name("holiday");
+    std::fs::rename(&month, &renamed).expect("rename");
+    let before = files(&fx.library().join("media"));
+
+    let other = fx.ids[1].to_string();
+    for args in [
+        vec!["trash", "delete", "--asset", other.as_str()],
+        vec!["trash", "restore", "--asset", id.as_str()],
+        vec!["trash", "empty", "--yes"],
+    ] {
+        let (ok, said) = run(&args);
+        assert!(!ok, "{args:?}: {said}");
+        for folder in [&renamed, &month] {
+            let folder = folder.to_str().expect("UTF-8");
+            assert!(said.contains(folder), "{args:?}: {said}");
+        }
+    }
+    assert_eq!(files(&fx.library().join("media")), before);
+    std::fs::rename(&renamed, &month).expect("rename back");
+    let (ok, said) = run(&["trash", "empty", "--yes"]);
+    assert!(ok, "{said}");
+    assert!(!fx.places[0].exists() && fx.places[1].exists());
+}
+
+/// Two sets of one photo: the check says so and which history is longer, and never to move one onto the
+/// other.
+#[test]
+fn two_sets_of_a_photo_are_never_sent_onto_each_other() {
+    let fx = Fixture::new();
+    let month = fx.places[0].parent().expect("a month").to_path_buf();
+    let copy = fx.library().join("media/copy");
+    std::fs::create_dir(&copy).expect("a folder");
+    let mut set = files(&fx.library());
+    set.retain(|path, _| path.parent() == Some(month.as_path()));
+    for (from, bytes) in set {
+        let name = from.file_name().expect("a name");
+        std::fs::write(copy.join(name), bytes).expect("a copy");
+    }
+    let mut ws = Workspace::open(&fx.library(), PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    drop(ws.tag_add(&fx.ids[0], "coast").expect_err("two sets"));
+    drop(ws);
+    let before = files(&fx.library().join("media"));
+    let (ok, shown) = fx.check(&["--repair"]);
+    assert!(!ok);
+    assert_eq!(shown.matches("TWO SETS").count(), 1, "{shown}");
+    assert!(shown.contains("2 photo(s)") && shown.contains("Neither history is longer"));
+    assert!(
+        shown.contains("Do not move one set onto the other"),
+        "{shown}"
+    );
+    assert!(!shown.contains("MISPLACED"), "{shown}");
+    assert_eq!(files(&fx.library().join("media")), before);
+    std::fs::rename(&copy, fx.scratch.path().join("copy")).expect("move it out");
+    fx.assert_sound();
+}
+
+/// A sealed file that is only in another folder is named with its place, and is not called lost.
+#[test]
+fn a_moved_metadata_file_is_named_and_not_called_lost() {
+    let fx = Fixture::new();
+    let record = fx.record("metadata.bin");
+    let elsewhere = fx.library().join("media/1999/1999-12");
+    std::fs::create_dir_all(&elsewhere).expect("a folder");
+    let moved = elsewhere.join(record.file_name().expect("a name"));
+    std::fs::rename(&record, &moved).expect("move");
+    let (ok, shown) = fx.check(&[]);
+    assert!(!ok);
+    assert!(shown.contains(moved.to_str().expect("UTF-8")), "{shown}");
+    assert!(!shown.contains("cannot be made again"), "{shown}");
+    let (_, json) = fx.check_json(&[]);
+    assert_eq!(json["findings"][0]["damage"], "misplaced");
+    assert_eq!(
+        json["findings"][0]["records"][0],
+        moved
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a name")
+    );
+    std::fs::rename(&moved, &record).expect("move back");
+    fx.assert_sound();
+}
+
+/// What the check says to do about an original that is a dead link brings the photo back.
+#[cfg(unix)]
+#[test]
+fn a_dead_link_is_replaced_from_a_copy_as_the_check_says() {
+    let fx = Fixture::new();
+    let place = &fx.places[0];
+    std::fs::remove_file(place).expect("remove");
+    std::os::unix::fs::symlink(fx.scratch.path().join("gone"), place).expect("a link");
+    let source = fx.scratch.path().join("source");
+    let source = source.to_str().expect("UTF-8");
+    let (ok, shown) = fx.check(&["--repair", "--from", source]);
+    assert!(
+        !ok && shown.contains("move it out of the library's folder"),
+        "{shown}"
+    );
+    std::fs::rename(place, fx.scratch.path().join("the-link")).expect("move it out");
+    let (ok, shown) = fx.check(&["--repair", "--from", source]);
+    assert!(ok, "{shown}");
+    fx.assert_sound();
+}

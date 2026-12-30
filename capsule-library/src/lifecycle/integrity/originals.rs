@@ -14,14 +14,14 @@ use serde::Serialize;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use super::{Damage, Finding, Found, IntegrityReport, OriginalState, hash_file, io as io_error};
+use super::{
+    Damage, Finding, Found, IntegrityReport, Look, OriginalState, hash_file, io as io_error, look,
+};
 use crate::import::relocate::{Identity, rename_in};
 use crate::library::paths::{SIBLING_LOG_SUFFIXES, is_sidecar_file_name};
 use crate::lifecycle::import::{create_dir_durable, sync_dir_entries};
 use crate::lifecycle::open::is_foreign;
-use crate::lifecycle::{
-    AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir,
-};
+use crate::lifecycle::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace};
 
 /// A file under `media/` that belongs to nothing in the library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -170,13 +170,17 @@ impl Unclaimed {
             self.strays.push(sized(stray, entry));
             return;
         };
-        // What a write left, which a later open removes; `{id}.tmp` is an original.
-        let is_leftover = Path::new(rest).extension().is_some_and(|ext| ext == "tmp");
+        // What a write left, which a later open removes, unless it may be the lost original under
+        // another name; `{id}.tmp` is an original.
+        let is_leftover = Path::new(rest).extension().is_some_and(|ext| ext == "tmp")
+            && !workspace.may_be_original_of(&id, entry);
         if is_leftover || workspace.purged.contains_key(&id) || workspace.keeps_newer_files(&id) {
             return;
         }
         // Another program may write `{id}.xmp` beside a photo, and that is the photo's.
-        let is_about = is_in_side_folder(entry.path()) || is_record(&name) || is_foreign(rest);
+        let is_about = is_in_side_folder(entry.path())
+            || is_record(name.strip_suffix(".tmp").unwrap_or(&name))
+            || is_foreign(rest.strip_suffix(".tmp").unwrap_or(rest));
         if let Some(asset) = workspace.assets.get(&id)
             && (is_about || entry.path() == workspace.media_path(asset))
         {
@@ -224,7 +228,7 @@ impl Unclaimed {
             let opened_in = workspace
                 .assets
                 .get(&id)
-                .map(|asset| media_dir(&workspace.root, asset.capture_utc));
+                .map(|asset| workspace.dir_of(asset));
             let dir = stray.path.parent()?;
             let is_known = opened_in.is_some() || of_one().any(|(_, files)| files.names_asset());
             let belongs = if is_known {
@@ -272,6 +276,16 @@ pub fn overlaps_library(root: &Path, from: &Path) -> io::Result<bool> {
 }
 
 impl Workspace {
+    /// Whether the original of `asset_id` is not in its place, and the file `entry` has its size.
+    fn may_be_original_of(&self, asset_id: &Uuid, entry: &walkdir::DirEntry) -> bool {
+        self.assets.get(asset_id).is_some_and(|asset| {
+            matches!(look(&self.media_path(asset)), Look::Absent)
+                && entry
+                    .metadata()
+                    .is_ok_and(|meta| signed_size(asset) == Some(meta.len()))
+        })
+    }
+
     /// Look for the lost and damaged originals of `report` in the library itself: among the files
     /// that belong to nothing, the originals that are damaged, because two may be swapped, and the
     /// quarantine, where a repair that was cut may have left one. Then a sound original of another
@@ -439,6 +453,7 @@ impl Workspace {
             .assets
             .get(&asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        self.ensure_in_place(&asset_id)?;
         let signed = asset.sidecar.hash;
         let target = self.media_path(asset);
         let state = self.original_state(asset);
@@ -467,7 +482,7 @@ impl Workspace {
         if let Some(held) = self.clear_place(asset, &state)? {
             moved.insert(target.clone(), held);
         }
-        let dir = media_dir(&self.root, asset.capture_utc);
+        let dir = self.dir_of(asset);
         create_dir_durable(&dir)?;
         rename_in(&from, &target).map_err(|e| io_error("rename", &from, &e))?;
         sync_dir_entries(&dir)?;

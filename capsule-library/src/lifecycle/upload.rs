@@ -29,7 +29,7 @@ use capsule_core::derivative_format::{
 };
 use uuid::Uuid;
 
-use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
+use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
 
@@ -627,6 +627,8 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        // The receipts of an upload are kept beside the chain.
+        self.ensure_in_place(asset_id)?;
         self.make_preview_before_upload(asset);
         let album = self.album(&asset.album_id)?;
         let create_record = asset
@@ -916,7 +918,7 @@ impl Workspace {
     /// Beside the blobs it returns the signed manifests a receiver opens them with (#556): one
     /// for each blob it keeps, canonically encoded. A manifest whose derivative is skipped is skipped with it.
     fn derivative_blobs(&self, asset: &AssetState, album: &AlbumKeys, epoch: u32) -> DerivativeSet {
-        let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let dir = self.dir_of(asset).join("derivatives");
         let stem = asset.asset_id.simple().to_string();
         let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
         let Ok(bytes) = fs::read(&bundle_path) else {

@@ -300,8 +300,13 @@ of this needs a server or an account.
   `capsule library quarantine --library ./photos` lists those.
 - If a repair is cut off, run the same command again.
 - If a whole folder of `media/` was renamed or moved, the check says where it is and where it belongs, and
-  moves nothing. Move the folder back with everything in it, then check again. Do not edit photos before that.
-- If a file or a folder cannot be read, the check says so and leaves it. Look at the disk first.
+  moves nothing. Move the folder back with everything in it, then check again. Until then you can see and
+  export its photos, and Capsule refuses to change or delete them.
+- If the check says that a photo has two sets of files, it also says which has the longer history. Never move
+  one onto the other. Move the one you do not want out of the library's folder, keep it, and check again.
+- If a file or a folder cannot be read, the check says so and leaves it. Look at the disk and the permissions
+  first. If the disk cannot read a photo any more, or the file is a link that leads nowhere, move that file
+  out of the library's folder yourself. It then counts as lost, and step 3 brings it back from another copy.
 - Files in `media/` that belong to nothing are listed and stay where they are.
 - If the check says that the `index/` folder is missing, run `capsule library rebuild ./photos`.
 - A photo whose `.provenance.cbor` file is lost stays hidden, and Capsule cannot make that file again. The

@@ -14,8 +14,10 @@ status: 6
       "file_name": null,
       "found_at": null,
       "hidden": true,
+      "longer_history": null,
       "path": "[PATH]",
       "reason": null,
+      "records": [],
       "repaired": false,
       "server_copy": false
     }

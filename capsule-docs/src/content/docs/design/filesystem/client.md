@@ -10,6 +10,7 @@ governs:
   - capsule-library/src/library
   - capsule-library/src/db
   - capsule-library/src/lifecycle/open.rs
+  - capsule-library/src/lifecycle/placement.rs
   - capsule-library/src/account.rs
   - capsule-sdk/src/cache_budget.rs
   - capsule-cli/src/cache.rs
@@ -101,6 +102,8 @@ L14. The month folder is that of the capture date, which is taken from the first
 
 L15 (planned #1908). A video's container is a source too, after an exporter's record and before the file system.
 
+L16. An asset whose files are in another folder than the one they belong in is shown, read and exported from where it is, and nothing of it is written or removed: no edit, flag, trash, purge, upload or synced change. The refusal is of that asset alone, and names the folder to move back and where. A write would make a second set of files, and a purge would say that the original is deleted while it stays. The folder it belongs in is that of the capture time its sidecar signs. Where a later record may have corrected that time, it is the month folder the index has the original in, or else that of the sealed metadata of the import; where neither can be read, the month folder it is in. Of several sets of one asset, the one in that folder is held, else the one with the longest chain, and the asset is not changed until one set is left.
+
 :::
 
 ## Mobile Clients
@@ -170,6 +173,7 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 - Import records, :rule[L12]: `capsule-library/src/import/record/tests.rs::a_backup_does_not_carry_the_record`. Not tested: that no upload carries one, because no code reads them for a server.
 - A lost account file, :rule[L13]: `capsule-library/src/lifecycle/open/tests.rs::a_used_library_without_its_account_file_is_refused_and_left_alone`, `capsule-library/src/lifecycle/open/tests.rs::an_unused_library_gets_its_account_on_the_first_open`, `capsule-cli/tests/lost_account_file.rs::a_library_that_lost_its_account_file_opens_again_once_it_is_back`.
 - The month folder, :rule[L14]: `capsule-library/src/lifecycle/import/tests.rs::a_capture_time_comes_from_the_first_that_has_one`, `capsule-library/src/lifecycle/import/tests.rs::a_photo_without_a_time_of_its_own_is_dated_by_its_file`.
+- Files that are not in their folder, :rule[L16]: `capsule-library/src/lifecycle/placement/tests.rs::a_photo_in_a_moved_folder_is_read_and_not_changed`, `capsule-library/src/lifecycle/placement/tests.rs::a_corrected_date_is_no_moved_folder`, `capsule-library/src/lifecycle/placement/tests.rs::of_two_sets_the_one_in_the_folder_of_the_import_is_held`, `capsule-library/src/lifecycle/placement/tests.rs::a_purge_that_was_begun_waits_for_the_folder`, `capsule-cli/tests/library_damage.rs::a_photo_in_a_renamed_folder_is_not_changed_or_deleted`.
 - Refused records: `capsule-library/src/lifecycle/album/tests.rs::a_refused_authority_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/album/tests.rs::an_undecodable_seed_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/open/tests.rs::a_refused_directory_is_set_aside_before_it_is_replaced`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::hidden_survives_index_loss_on_a_real_signed_library`.
 - Eviction: `capsule-library/src/library/cache/tests.rs::sweep_deletes_cache_files_and_rows_but_not_canonical_media`, `capsule-library/src/library/cache/tests.rs::a_copied_library_sweeps_its_own_files_and_no_other`, `capsule-library/src/lifecycle/integrity/tests.rs::a_repaired_import_is_never_the_sweeps_to_take`, `capsule-library/src/lifecycle/sync_apply/tests.rs::an_asset_this_device_made_is_its_own_when_adopted_again`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_evicted_originals_back`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_a_trashed_original_back`, `capsule-sdk/src/cache_budget/tests.rs::class_change_mid_session_replans_without_dropping_pinned_or_owned`.

@@ -360,6 +360,8 @@ fn no_writer_of_an_assets_files_replaces_what_a_newer_version_wrote() {
         server_copy: false,
         file_name: None,
         found_at: None,
+        records: Vec::new(),
+        longer_history: None,
     };
     assert!(!ws.repair(&finding).unwrap());
     assert_eq!(files_of(lib.path(), id), before);

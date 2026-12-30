@@ -425,6 +425,10 @@ fn keep_attestation(
     asset_id: Uuid,
     cbor: &[u8],
 ) -> Result<bool, AssetVerifyFailure> {
+    // It would start a second set of the photo's files.
+    workspace
+        .ensure_in_place(&asset_id)
+        .map_err(|error| AssetVerifyFailure::new("attestation_store", error.to_string()))?;
     let capture_utc = workspace.asset(&asset_id).map(|asset| asset.capture_utc);
     capsule_library::library::append_attestation(workspace.root(), &asset_id, capture_utc, cbor)
         .map_err(|error| {

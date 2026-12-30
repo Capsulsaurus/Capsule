@@ -22,13 +22,12 @@ use uuid::Uuid;
 
 use super::super::import::{MAX_HELD_STILL_BYTES, allow_decode, read_head};
 use super::super::{
-    AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
+    AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted,
 };
 use super::ahead::{Allowance, Limits, ahead};
 use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_manifests};
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
-use crate::library::load_receipts;
 use crate::utils::paths::write_durable;
 
 /// What a run of [`Workspace::make_missing_derivatives`] found and did.
@@ -289,7 +288,8 @@ impl Workspace {
         if !has(DerivativeRole::Thumbnail) || has(DerivativeRole::Preview) {
             return;
         }
-        let sent = load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
+        let sent = self
+            .receipts_of(asset)
             .map_or(true, |receipts| !receipts.is_empty());
         if sent || !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
             return;
@@ -311,7 +311,7 @@ impl Workspace {
     }
 
     fn derivatives_dir(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc).join("derivatives")
+        self.dir_of(asset).join("derivatives")
     }
 
     /// Whether a derivative of `asset` is this device's to make. Those of an asset another device
@@ -320,9 +320,10 @@ impl Workspace {
         let ours = asset.chain.records().first().is_some_and(|create| {
             create.manifest.core.created_by_device == self.account.device.device_id
         });
-        ours && self
-            .album(&asset.album_id)
-            .is_ok_and(|album| album.write_tier_signer().is_ok())
+        ours && self.is_in_place(&asset.asset_id)
+            && self
+                .album(&asset.album_id)
+                .is_ok_and(|album| album.write_tier_signer().is_ok())
     }
 
     fn job(&self, asset: &AssetState, wanted: Vec<StillVariant>) -> Job {

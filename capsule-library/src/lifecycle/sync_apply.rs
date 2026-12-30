@@ -135,7 +135,6 @@ use super::open::signed_original_extension;
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, media_file_path,
 };
-use crate::library::receipts::load_receipts;
 
 /// One remote feed entry, exactly as a sync feed delivers it: opaque bytes plus the album the
 /// entry claims and the head the receiving catalog already holds. Borrowed rather than owned so
@@ -1032,7 +1031,8 @@ impl Workspace {
         let Some(asset) = self.assets.get(asset_id) else {
             return false;
         };
-        let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
+        let receipts = self
+            .receipts_of(asset)
             .inspect_err(
                 |error| tracing::warn!(%asset_id, %error, "the receipt log could not be read"),
             )
@@ -1698,6 +1698,7 @@ impl Workspace {
             tracing::debug!(%asset_id, "sync-adopt: the held chain already contains the record");
             return Ok(Adoption::AlreadyHeld);
         }
+        self.ensure_in_place(&asset_id)?;
         let follows = held
             .chain
             .head()

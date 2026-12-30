@@ -148,3 +148,42 @@ fn an_original_whose_ending_is_tmp_is_no_debris() {
     assert!(!left.exists());
     assert!(!left_of_it.exists());
 }
+
+/// An original that somebody renamed to `{id}.png.tmp` has the name of a write that did not finish. It
+/// stays while it is the only one, also when its folder has no record of the photo, and such a write
+/// goes when the original is there or its bytes are others.
+#[test]
+fn a_lost_original_with_the_name_of_an_unfinished_write_stays() {
+    let photo = b"\xFF\xD8\xFF the only one";
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(FAR_FUTURE.unsigned_abs());
+    let lib = TempDir::new().unwrap();
+    let mut ws = crate::lifecycle::fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let source = lib.path().join("photo.jpg");
+    fs::write(&source, photo).unwrap();
+    let id = ws.import_asset(album, &source).unwrap();
+    let original = ws.original_path(&id).unwrap();
+    drop(ws);
+    let media = lib.path().join("media");
+    let elsewhere = media.join("other");
+    fs::create_dir(&elsewhere).unwrap();
+    let name = format!("{}.png.tmp", id.simple());
+    let scrub = || scrub_tmp_files_before(&media, old).unwrap();
+
+    for renamed in [original.with_file_name(&name), elsewhere.join(&name)] {
+        fs::rename(&original, &renamed).unwrap();
+        scrub();
+        assert_eq!(fs::read(&renamed).unwrap(), photo);
+        // Of the same size with other bytes, and cut short.
+        for left in [b"\xFF\xD8\xFF the other on".as_slice(), b"\xFF\xD8"] {
+            let half = renamed.with_file_name(format!("{}.jpg.tmp", id.simple()));
+            fs::write(&half, left).unwrap();
+            scrub();
+            assert!(!half.exists());
+        }
+        fs::rename(&renamed, &original).unwrap();
+        fs::write(&renamed, photo).unwrap();
+        scrub();
+        assert!(!renamed.exists() && original.exists());
+    }
+}

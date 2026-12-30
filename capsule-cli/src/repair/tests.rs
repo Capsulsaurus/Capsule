@@ -543,6 +543,7 @@ fn sample_summary(apply: bool, corrected: bool) -> RepairSummary {
         },
         applied: apply,
         corrected: if corrected { vec![asset_id] } else { vec![] },
+        refused: Vec::new(),
         limit_reached: false,
     }
 }

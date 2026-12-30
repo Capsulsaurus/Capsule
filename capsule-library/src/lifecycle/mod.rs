@@ -58,6 +58,7 @@ mod newer_epochs;
 mod open;
 mod organize;
 mod own_directory;
+mod placement;
 mod places;
 mod provenance;
 mod rebase;
@@ -141,6 +142,7 @@ pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
+pub(crate) use self::open::is_lost_original;
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection,
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, PurgeSizes, TrashEntry,
@@ -309,6 +311,35 @@ pub enum LifecycleError {
         "a newer version of Capsule wrote asset {0}: this version shows it and cannot change it"
     )]
     NewerVersion(Uuid),
+    /// The files of this asset are not in the folder they belong in, so it is shown and not changed.
+    /// Nothing was written.
+    #[error(
+        "the files of photo {asset_id} are in {} and belong in {}. It can be seen and exported, and \
+         not changed or deleted, until that folder is moved back with all that is in it",
+        .at.display(),
+        .belongs.display()
+    )]
+    FilesElsewhere {
+        /// The asset.
+        asset_id: Uuid,
+        /// The folder its files are in.
+        at: PathBuf,
+        /// The folder they belong in.
+        belongs: PathBuf,
+    },
+    /// Files of this asset are in several folders, so it is shown and not changed. Nothing was
+    /// written.
+    #[error(
+        "photo {asset_id} has several sets of files, in {folders}. It can be seen and exported, and \
+         not changed or deleted, until one is left. `capsule library check` says which has the \
+         longer history"
+    )]
+    FilesTwice {
+        /// The asset.
+        asset_id: Uuid,
+        /// The folders, for people.
+        folders: String,
+    },
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
     #[error("asset {asset_id}'s provenance does not verify: {why}")]
@@ -902,6 +933,8 @@ pub struct Workspace {
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
     /// The originals a cut import left in the library that could not be put back.
     stranded: Vec<StrandedOriginal>,
+    /// The assets whose files are not in their folder, or not only there. None of them is written.
+    displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
 }
@@ -1058,14 +1091,16 @@ impl Workspace {
     }
 
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
+        self.dir_of(asset)
             .join(format!("{}.provenance.cbor", asset.asset_id.simple()))
     }
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc).join(format!("{}.cbor", asset.asset_id.simple()))
+        self.dir_of(asset)
+            .join(format!("{}.cbor", asset.asset_id.simple()))
     }
     fn media_path(&self, asset: &AssetState) -> PathBuf {
-        media_file_path(&self.root, asset.capture_utc, asset.asset_id, &asset.ext)
+        self.dir_of(asset)
+            .join(format!("{}.{}", asset.asset_id.simple(), asset.ext))
     }
     /// `media/{YYYY}/{YYYY-MM}/{uuid}.metadata.bin` — the **exact** sealed metadata-blob wire
     /// bytes the asset's metadata-bearing manifest commits to via `metadata_blob_hash`
@@ -1079,7 +1114,7 @@ impl Workspace {
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
     fn metadata_blob_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
+        self.dir_of(asset)
             .join(format!("{}.metadata.bin", asset.asset_id.simple()))
     }
     /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.bin` — the **exact** sealed metadata blob
@@ -1097,7 +1132,7 @@ impl Workspace {
     /// cannot take it for the original (its `original_extension` reads only `{uuid}.*` names);
     /// a library without the file reads exactly as before.
     fn create_metadata_blob_path_of(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
+        self.dir_of(asset)
             .join(CREATE_METADATA_DIR)
             .join(format!("{}.bin", asset.asset_id.simple()))
     }

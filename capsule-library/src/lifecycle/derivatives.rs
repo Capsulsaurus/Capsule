@@ -860,7 +860,7 @@ impl Workspace {
         if derivatives.is_empty() {
             return;
         }
-        let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let dir = self.dir_of(asset).join("derivatives");
         if let Err(error) = fs::create_dir_all(&dir) {
             tracing::warn!(
                 asset_id = %asset.asset_id,
@@ -969,7 +969,7 @@ impl Workspace {
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         let album = self.album(&asset.album_id)?;
-        let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let dir = self.dir_of(asset).join("derivatives");
         let stem = asset_id.simple().to_string();
         let bundle = match fs::read(dir.join(format!("{stem}.derivatives.cbor"))) {
             Ok(bundle) => bundle,

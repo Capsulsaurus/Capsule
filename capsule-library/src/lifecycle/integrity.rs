@@ -19,7 +19,6 @@ use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest};
 use capsule_core::doctor::Code;
-use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,10 +28,10 @@ pub use self::originals::{CopiedOriginals, Located, Stray, overlaps_library};
 use self::originals::{METADATA_ENDING, Unclaimed, named_id, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
-use super::open::{month_dir_timestamp, original_extension, read_chain};
-use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
+use super::open::{original_extension, read_chain};
+use super::placement::{is_month_folder, month_folder_of};
+use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
-use crate::library::load_receipts;
 use crate::library::paths::is_sidecar_file_name;
 use crate::utils::paths::write_durable;
 
@@ -71,9 +70,15 @@ pub enum Damage {
     /// What is at the original's place cannot be read, or is a link or another thing that is no
     /// plain file. Whether the original is sound is not known, so nothing replaces it.
     OriginalUnreadable,
+    /// A record of the asset is there and cannot be read, or is a link or another thing that is no
+    /// plain file. Whether it is sound is not known, so it stays.
+    RecordUnreadable,
     /// Records of the asset are in a folder where the library does not look for them. A set of files
     /// is never taken apart, so nothing of it is moved.
     Misplaced,
+    /// The same record of the asset is in several folders. One set may be newer, so neither may be
+    /// moved onto the other.
+    FilesTwice,
     /// The index knows the asset, and no file under `media/` has its name.
     FilesMissing,
 }
@@ -93,7 +98,9 @@ impl Damage {
             Self::OriginalCorrupt => Code::OriginalCorrupt,
             Self::OriginalMissing => Code::OriginalMissing,
             Self::OriginalUnreadable => Code::OriginalUnreadable,
+            Self::RecordUnreadable => Code::RecordUnreadable,
             Self::Misplaced => Code::FilesMisplaced,
+            Self::FilesTwice => Code::FilesTwice,
             Self::FilesMissing => Code::FilesMissing,
         }
     }
@@ -120,9 +127,15 @@ pub struct Finding {
     /// The name the asset was imported with, where its sidecar can be read.
     pub file_name: Option<String>,
     /// For an original that is in the library under another name: where
-    /// ([`Workspace::locate_originals`]). For [`Damage::Misplaced`]: the folder the files are in,
-    /// and [`path`](Self::path) is the one they belong in.
+    /// ([`Workspace::locate_originals`]). For [`Damage::Misplaced`] and [`Damage::FilesTwice`]: the
+    /// folder the files are in, and [`path`](Self::path) is the one they belong in.
     pub found_at: Option<PathBuf>,
+    /// For the same two: the records that are in [`found_at`](Self::found_at), by file name. A whole
+    /// set has a sidecar, a chain and sealed metadata.
+    pub records: Vec<String>,
+    /// For [`Damage::FilesTwice`]: the folder whose chain is the longest. `None` when several are as
+    /// long, or cannot be read.
+    pub longer_history: Option<PathBuf>,
 }
 
 /// What [`Workspace::check`] looked at and found.
@@ -190,6 +203,25 @@ impl Files {
     fn has_record(&self) -> bool {
         self.sidecar || self.chain || self.metadata
     }
+
+    /// Whether both have the same kind of record, so that one would replace the other.
+    fn meets(&self, other: &Self) -> bool {
+        (self.sidecar && other.sidecar)
+            || (self.chain && other.chain)
+            || (self.metadata && other.metadata)
+    }
+
+    fn names(&self, id: &Uuid) -> Vec<String> {
+        [
+            (self.sidecar, "cbor"),
+            (self.chain, "provenance.cbor"),
+            (self.metadata, METADATA_ENDING),
+        ]
+        .into_iter()
+        .filter(|(is_there, _)| *is_there)
+        .map(|(_, ending)| format!("{}.{ending}", id.simple()))
+        .collect()
+    }
 }
 
 /// The files under `media/` by the asset they are named for and their folder.
@@ -228,6 +260,21 @@ fn look(path: &Path) -> Look {
         Err(error) if is_link => Look::NoFile(format!("it is a link that does not open: {error}")),
         Err(error) => Look::NoFile(error.to_string()),
     }
+}
+
+/// `damage` to the record at `path`, unless it is there and cannot be read: then nothing says that it
+/// is damaged.
+fn unless_unread(path: &Path, damage: Damage) -> Damage {
+    let why = match look(path) {
+        Look::Absent => return damage,
+        Look::NoFile(why) => why,
+        Look::File { .. } => match read_whole(path) {
+            Err(error) if error.kind() != ErrorKind::FileTooLarge => error.to_string(),
+            _ => return damage,
+        },
+    };
+    tracing::error!(path = %path.display(), why, "integrity: a record cannot be read");
+    Damage::RecordUnreadable
 }
 
 fn io(what: &str, path: &Path, error: &std::io::Error) -> LifecycleError {
@@ -270,7 +317,9 @@ impl Workspace {
                 continue;
             }
             unclaimed.look_at(self, &entry);
-            if !entry.file_type().is_file() || originals::is_in_side_folder(entry.path()) {
+            // A link to a record counts: the library opens an asset through one.
+            let may_be_record = entry.file_type().is_file() || entry.file_type().is_symlink();
+            if !may_be_record || originals::is_in_side_folder(entry.path()) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy();
@@ -290,7 +339,8 @@ impl Workspace {
         let entries: Vec<_> = found.iter().collect();
         for of_one in entries.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
             let id = of_one[0].0.0;
-            if !self.purged.contains_key(&id) && !self.judge_files(id, of_one, &mut report) {
+            let is_tombstone = self.purged.contains_key(&id) && !self.assets.contains_key(&id);
+            if !is_tombstone && !self.judge_files(id, of_one, &mut report) {
                 displaced.insert(id);
             }
         }
@@ -338,7 +388,7 @@ impl Workspace {
     /// Judge the records of asset `id`, which are in the folders of `of_one`. Returns whether they are
     /// where the library looks for them, so that its original can be judged too.
     ///
-    /// The unit is the whole set of an asset's files. A set in another folder than a month's, or in
+    /// The unit is the whole set of an asset's files. A set in another folder than its own, or in
     /// several, is said to be there, and nothing of it is judged as if the rest were lost.
     fn judge_files(
         &self,
@@ -346,46 +396,65 @@ impl Workspace {
         of_one: &[(&(Uuid, PathBuf), &Files)],
         report: &mut IntegrityReport,
     ) -> bool {
-        let is_known =
-            self.assets.contains_key(&id) || of_one.iter().any(|(_, files)| files.names_asset());
-        let recorded: Vec<&PathBuf> = of_one
+        let held = self.assets.get(&id);
+        let is_known = held.is_some() || of_one.iter().any(|(_, files)| files.names_asset());
+        let recorded: Vec<(&PathBuf, &Files)> = of_one
             .iter()
             .filter(|(_, files)| is_known && files.has_record())
-            .map(|((_, dir), _)| dir)
+            .map(|((_, dir), files)| (dir, *files))
             .collect();
-        let opened_in = self
-            .assets
-            .get(&id)
-            .map(|asset| media_dir(&self.root, asset.capture_utc))
-            .filter(|dir| recorded.contains(&dir));
-        let home = opened_in.or_else(|| match recorded.as_slice() {
-            [only] if self.is_month_folder(only) => Some((*only).clone()),
+        if recorded.is_empty() {
+            for ((_, dir), files) in of_one {
+                if is_month_folder(&self.root, dir) {
+                    self.judge_folder(id, dir, files, report);
+                }
+            }
+            return true;
+        }
+        let belongs = match (held, recorded.as_slice()) {
+            (Some(asset), _) => self.home_folder(asset),
+            (None, [(only, _)]) if is_month_folder(&self.root, only) => (*only).clone(),
+            (None, _) => self.folder_by_sidecar(&id, &recorded),
+        };
+        if let [(only, files)] = recorded.as_slice()
+            && **only == belongs
+        {
+            self.judge_folder(id, only, files, report);
+            return true;
+        }
+        let longer = self.longest_chain(&id, &recorded);
+        for (dir, files) in recorded.iter().filter(|(dir, _)| **dir != belongs) {
+            let is_twice = recorded
+                .iter()
+                .any(|(other, of)| other != dir && of.meets(files));
+            let damage = if is_twice {
+                Damage::FilesTwice
+            } else {
+                Damage::Misplaced
+            };
+            let mut finding = self.finding(id, belongs.clone(), damage, held);
+            finding.found_at = Some((*dir).clone());
+            finding.records = files.names(&id);
+            finding.longer_history = longer.clone().filter(|_| is_twice);
+            finding.file_name = finding.file_name.or_else(|| self.imported_name(dir, &id));
+            report.findings.push(finding);
+        }
+        false
+    }
+
+    /// The folder of `recorded` whose chain of the asset `id` is longer than that of any other.
+    fn longest_chain(&self, id: &Uuid, recorded: &[(&PathBuf, &Files)]) -> Option<PathBuf> {
+        let name = format!("{}.provenance.cbor", id.simple());
+        let mut lengths: Vec<(usize, &PathBuf)> = recorded
+            .iter()
+            .filter(|(_, files)| files.chain)
+            .filter_map(|(dir, _)| Some((read_chain(&dir.join(&name)).ok()?.records().len(), *dir)))
+            .collect();
+        lengths.sort_unstable_by(|a, b| b.cmp(a));
+        match lengths.as_slice() {
+            [(longest, dir), (next, _), ..] if longest > next => Some((*dir).clone()),
             _ => None,
-        });
-        if !recorded.is_empty() {
-            let belongs = home
-                .clone()
-                .unwrap_or_else(|| self.month_folder_of(&id, &recorded));
-            for dir in recorded.iter().filter(|dir| ***dir != belongs) {
-                let mut finding =
-                    self.finding(id, belongs.clone(), Damage::Misplaced, self.assets.get(&id));
-                finding.found_at = Some((*dir).clone());
-                finding.file_name = finding.file_name.or_else(|| self.imported_name(dir, &id));
-                report.findings.push(finding);
-            }
-            if home.is_none() {
-                return false;
-            }
         }
-        for ((_, dir), files) in of_one {
-            if home
-                .as_ref()
-                .map_or_else(|| self.is_month_folder(dir), |home| home == dir)
-            {
-                self.judge_folder(id, dir, files, report);
-            }
-        }
-        true
     }
 
     /// Judge the records of asset `id` in the month's folder `dir`.
@@ -401,49 +470,41 @@ impl Workspace {
         let held = self
             .assets
             .get(&id)
-            .filter(|asset| media_dir(&self.root, asset.capture_utc) == *dir);
+            .filter(|asset| self.dir_of(asset) == *dir);
+        // An asset whose sealed metadata cannot be read does not open, whatever its other files are.
+        let metadata = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+        if held.is_none()
+            && files.metadata
+            && files.names_asset()
+            && unless_unread(&metadata, Damage::MetadataLost) == Damage::RecordUnreadable
+        {
+            let finding = self.finding(id, metadata, Damage::RecordUnreadable, held);
+            report.findings.push(finding);
+            return;
+        }
         if self.metadata_is_lost(dir, &id, files, held) {
-            let path = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+            let damage = unless_unread(&metadata, Damage::MetadataLost);
             report
                 .findings
-                .push(self.finding(id, path, Damage::MetadataLost, held));
+                .push(self.finding(id, metadata, damage, held));
         }
         let damage = match held {
             Some(asset) => self.record_damage(asset),
             None => self.unheld_damage(dir, &id, files),
         };
-        let Some(damage) = damage else {
-            return;
-        };
-        let file = match damage {
-            Damage::OriginalWithoutRecord => original_extension(dir, &id)
-                .map_or_else(String::new, |ext| format!("{}.{ext}", id.simple())),
-            Damage::ChainUnreadable | Damage::ChainRefused => {
-                format!("{}.provenance.cbor", id.simple())
-            }
-            _ => format!("{}.cbor", id.simple()),
-        };
-        report
-            .findings
-            .push(self.finding(id, dir.join(file), damage, held));
+        if let Some((damage, file)) = damage {
+            report.findings.push(self.finding(id, file, damage, held));
+        }
     }
 
-    /// Whether `dir` is `media/{YYYY}/{YYYY-MM}`, where an asset opens whatever its own month is.
-    fn is_month_folder(&self, dir: &Path) -> bool {
-        media_dir(&self.root, month_dir_timestamp(dir)) == dir
-    }
-
-    /// The month's folder the asset `id` belongs in, whose records are in `recorded`: that of its
-    /// capture time, or `media/` when no sidecar says it.
-    fn month_folder_of(&self, id: &Uuid, recorded: &[&PathBuf]) -> PathBuf {
+    /// The folder the asset `id`, which did not open and whose records are in `recorded`, belongs in:
+    /// that of its capture time, or `media/` when no sidecar says it.
+    fn folder_by_sidecar(&self, id: &Uuid, recorded: &[(&PathBuf, &Files)]) -> PathBuf {
         recorded
             .iter()
-            .find_map(|dir| self.read_sidecar(&dir.join(format!("{}.cbor", id.simple()))))
-            .and_then(|sidecar| sidecar.capture_timestamp.parse::<CaptureTime>().ok())
-            .map_or_else(
-                || self.root.join("media"),
-                |time| media_dir(&self.root, time.order().as_second()),
-            )
+            .find_map(|(dir, _)| self.read_sidecar(&dir.join(format!("{}.cbor", id.simple()))))
+            .and_then(|sidecar| month_folder_of(&self.root, &sidecar))
+            .unwrap_or_else(|| self.root.join("media"))
     }
 
     /// Add every asset the index has and no file under `media/` is named for. Nothing is added where a
@@ -509,6 +570,8 @@ impl Workspace {
             server_copy: held.is_some_and(|asset| self.has_receipt(asset)),
             file_name,
             found_at: None,
+            records: Vec::new(),
+            longer_history: None,
         }
     }
 
@@ -585,21 +648,28 @@ impl Workspace {
             .is_ok_and(|blob| Some(hash::hash_bytes(&blob)) == sealing.metadata_blob_hash)
     }
 
-    /// What is wrong with the signed files of an asset this workspace opened, if anything.
-    fn record_damage(&self, asset: &AssetState) -> Option<Damage> {
+    /// What is wrong with the signed files of an asset this workspace opened, if anything, and which
+    /// file.
+    fn record_damage(&self, asset: &AssetState) -> Option<(Damage, PathBuf)> {
         // The file is read again: the held state is what it was when the library opened.
-        let sidecar = match self.read_sidecar(&self.sidecar_path(asset)) {
-            None => return Some(Damage::SidecarUnreadable),
+        let path = self.sidecar_path(asset);
+        let sidecar = match self.read_sidecar(&path) {
+            None => {
+                let damage = unless_unread(&path, Damage::SidecarUnreadable);
+                return Some((damage, path));
+            }
             Some(sidecar) if sidecar.uuid != asset.asset_id || !sidecar.verify(&self.directory) => {
-                return Some(Damage::SidecarRefused);
+                return Some((Damage::SidecarRefused, path));
             }
             Some(sidecar) => sidecar,
         };
-        let Ok(chain) = read_chain(&self.provenance_path(asset)) else {
-            return Some(Damage::ChainUnreadable);
+        let chain_path = self.provenance_path(asset);
+        let Ok(chain) = read_chain(&chain_path) else {
+            let damage = unless_unread(&chain_path, Damage::ChainUnreadable);
+            return Some((damage, chain_path));
         };
         if !is_sealed_in(&sidecar, chain.records()) {
-            return Some(Damage::SidecarRefused);
+            return Some((Damage::SidecarRefused, path));
         }
         self.chain_stands(
             asset.asset_id,
@@ -608,29 +678,37 @@ impl Workspace {
             &self.directory,
         )
         .is_err_and(|fault| !fault.pending)
-        .then_some(Damage::ChainRefused)
+        .then_some((Damage::ChainRefused, chain_path))
     }
 
-    /// What is wrong with files whose asset this workspace could not open.
-    fn unheld_damage(&self, dir: &Path, id: &Uuid, files: &Files) -> Option<Damage> {
+    /// What is wrong with files whose asset this workspace could not open, and which file.
+    fn unheld_damage(&self, dir: &Path, id: &Uuid, files: &Files) -> Option<(Damage, PathBuf)> {
         let simple = id.simple();
+        let path = dir.join(format!("{simple}.cbor"));
         if files.chain {
-            if read_chain(&dir.join(format!("{simple}.provenance.cbor"))).is_err() {
-                return Some(Damage::ChainUnreadable);
+            let chain_path = dir.join(format!("{simple}.provenance.cbor"));
+            if read_chain(&chain_path).is_err() {
+                let damage = unless_unread(&chain_path, Damage::ChainUnreadable);
+                return Some((damage, chain_path));
             }
-            return Some(
-                match self.read_sidecar(&dir.join(format!("{simple}.cbor"))) {
-                    None => Damage::SidecarUnreadable,
-                    Some(_) => Damage::SidecarRefused,
-                },
-            );
+            let damage = match self.read_sidecar(&path) {
+                None => unless_unread(&path, Damage::SidecarUnreadable),
+                Some(_) => Damage::SidecarRefused,
+            };
+            return Some((damage, path));
         }
         if files.sidecar {
-            return Some(Damage::ChainMissing);
+            return Some((Damage::ChainMissing, path));
         }
         // Another month's directory may hold the asset's files: those are its record.
-        (!self.assets.contains_key(id) && original_extension(dir, id).is_some())
-            .then_some(Damage::OriginalWithoutRecord)
+        if self.assets.contains_key(id) {
+            return None;
+        }
+        let ext = original_extension(dir, id)?;
+        Some((
+            Damage::OriginalWithoutRecord,
+            dir.join(format!("{simple}.{ext}")),
+        ))
     }
 
     fn read_sidecar(&self, path: &Path) -> Option<SidecarV1> {
@@ -655,7 +733,7 @@ impl Workspace {
     }
 
     pub(super) fn has_receipt(&self, asset: &AssetState) -> bool {
-        load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
+        self.receipts_of(asset)
             .is_ok_and(|receipts| !receipts.is_empty())
     }
 
@@ -711,6 +789,9 @@ impl Workspace {
         }) {
             return Ok(false);
         }
+        if unless_unread(&finding.path, finding.damage) == Damage::RecordUnreadable {
+            return Ok(false);
+        }
         let Some(album) = chain.records().last().map(|r| r.manifest.core.album_id) else {
             return Ok(false);
         };
@@ -722,6 +803,7 @@ impl Workspace {
                     return Ok(false);
                 }
             };
+        self.ensure_in_place(&id)?;
         if finding.path.exists() {
             self.quarantine(&finding.path, id, finding.damage)?;
         }
@@ -729,7 +811,7 @@ impl Workspace {
             .map_err(|e| io("write", &finding.path, &e))?;
         let asset = self.restore_one_asset(&chain_path, &id.simple().to_string())?;
         self.index_asset_row(&asset)?;
-        self.assets.insert(id, asset);
+        self.hold_restored(asset, dir);
         self.unanchored
             .retain(|unanchored| unanchored.path != finding.path);
         tracing::info!("integrity: the sidecar was rebuilt from the sealed metadata");

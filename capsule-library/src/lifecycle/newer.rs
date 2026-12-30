@@ -109,8 +109,9 @@ impl Workspace {
         self.newer = self.newer_files.iter().copied().chain(assets).collect();
     }
 
-    /// Refuse to edit or purge an asset a newer version wrote, or one of an album whose ledger is not
-    /// in use here: the epoch to sign under is not known then.
+    /// Refuse to edit or purge an asset a newer version wrote, one of an album whose ledger is not in
+    /// use here, because the epoch to sign under is not known then, or one whose files are not in their
+    /// folder ([`ensure_in_place`](Self::ensure_in_place)).
     pub(super) fn ensure_editable(&self, asset_id: &Uuid) -> Result<()> {
         if self.newer.contains(asset_id) {
             tracing::warn!(%asset_id, "lifecycle: a newer version wrote this asset; the edit is refused");
@@ -122,7 +123,7 @@ impl Workspace {
             tracing::warn!(%asset_id, album_id = %asset.album_id, "lifecycle: the album's ledger is not in use; the edit is refused");
             return Err(LifecycleError::AlbumReadOnly(asset.album_id));
         }
-        Ok(())
+        self.ensure_in_place(asset_id)
     }
 
     /// Whether a newer version wrote the files `asset_id` has here, so nothing may replace them.
@@ -130,13 +131,14 @@ impl Workspace {
         self.newer_files.contains(asset_id)
     }
 
-    /// Refuse to write over the files of an asset that a newer version wrote.
+    /// Refuse to write over the files of an asset that a newer version wrote, or that are not in their
+    /// folder.
     pub(super) fn ensure_replaceable(&self, asset_id: &Uuid) -> Result<()> {
         if self.keeps_newer_files(asset_id) {
             tracing::warn!(%asset_id, "lifecycle: a newer version wrote this asset's files; they are kept and the write is refused");
             return Err(LifecycleError::NewerVersion(*asset_id));
         }
-        Ok(())
+        self.ensure_in_place(asset_id)
     }
 }
 

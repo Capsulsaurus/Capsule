@@ -35,6 +35,10 @@ pub struct CheckedFinding {
     /// For an original: the file that holds it, in the library under another name or in the folder
     /// that was searched.
     pub found_at: Option<PathBuf>,
+    /// For files in another folder: the records that are there, by file name.
+    pub records: Vec<String>,
+    /// For files in several folders: the one whose history is the longest, where one is.
+    pub longer_history: Option<PathBuf>,
     /// Whether the photo is shown nowhere because of this.
     pub hidden: bool,
     /// Whether this run settled it.
@@ -223,6 +227,8 @@ fn checked(
         server_copy: finding.server_copy,
         file_name: finding.file_name,
         found_at: finding.found_at,
+        records: finding.records,
+        longer_history: finding.longer_history,
         hidden: !repaired
             && finding.damage != Damage::OriginalWithoutRecord
             && workspace.asset(&finding.asset_id).is_none(),
@@ -298,7 +304,9 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
         Damage::OriginalCorrupt => "the original's bytes have changed",
         Damage::OriginalMissing => "the original is missing",
         Damage::OriginalUnreadable => "the original cannot be read",
+        Damage::RecordUnreadable => "a record cannot be read",
         Damage::Misplaced => "its files are in another folder",
+        Damage::FilesTwice => "it has files in several folders",
         Damage::FilesMissing => "the index knows it, and none of its files is here",
     }
 }
@@ -313,11 +321,12 @@ pub fn render(report: &CheckReport, repair: bool) -> String {
         report.findings.len()
     );
     for found in &report.findings {
-        if found.damage != Damage::Misplaced {
+        if !matches!(found.damage, Damage::Misplaced | Damage::FilesTwice) {
             render_finding(&mut out, found);
         }
     }
     render_misplaced(&mut out, &report.findings);
+    render_twice(&mut out, &report.findings);
     render_strays(&mut out, &report.strays);
     let hidden: BTreeSet<Uuid> = report
         .findings
@@ -409,7 +418,18 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
         Damage::OriginalUnreadable => {
             out.push_str(
                 "  Nothing was put in its place, because it may be sound. Check the disk and the \
-                 file's permissions.\n",
+                 file's permissions first. If the disk cannot read it any more, or it is a link that \
+                 leads nowhere, move it out of the library's folder and run this again with --repair \
+                 --from <FOLDER>, where <FOLDER> has another copy of the photo.\n",
+            );
+            return;
+        }
+        Damage::RecordUnreadable => {
+            out.push_str(
+                "  It was left as it is, because it may be sound. Check the disk and the file's \
+                 permissions first. If the disk cannot read it any more, or it is a link that leads \
+                 nowhere, move it out of the library's folder and put this one file back from a \
+                 backup of the library.\n",
             );
             return;
         }
@@ -422,7 +442,8 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
         }
         Damage::MetadataLost => out.push_str(
             "  It cannot be made again, and without it the photo cannot be backed up or sent to a \
-             server. Put this file back from a backup of the library:\n",
+             server. If somebody renamed it, it is among the files that belong to nothing, below. \
+             Otherwise put this file back from a backup of the library:\n",
         ),
         _ => return,
     }
@@ -435,21 +456,69 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
     let _ = writeln!(out, "    {}", lost.display());
 }
 
+/// How many records make a whole set: the sidecar, the chain and the sealed metadata.
+const WHOLE_SET: usize = 3;
+
 /// The photos whose files are in another folder, by folder: when one was renamed they are many.
 fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
-    let mut folders: BTreeMap<(&Path, &Path), Vec<Uuid>> = BTreeMap::new();
+    let mut folders: BTreeMap<(&Path, &Path), Vec<&CheckedFinding>> = BTreeMap::new();
     for found in findings {
         if let (Damage::Misplaced, Some(at)) = (found.damage, &found.found_at) {
-            let photos = folders.entry((at, &found.path)).or_default();
-            photos.push(found.asset_id);
+            folders.entry((at, &found.path)).or_default().push(found);
         }
     }
     for ((at, belongs), photos) in folders {
+        let (whole, parts): (Vec<_>, Vec<_>) = photos
+            .into_iter()
+            .partition(|photo| photo.records.len() >= WHOLE_SET);
+        if !whole.is_empty() {
+            let _ = writeln!(
+                out,
+                "MISPLACED: the files of {} photo(s) are in {} and belong in {}. They were left as \
+                 they are, and their originals were not checked. These photos can be seen and \
+                 exported, and not changed or deleted. Move or rename the folder back, with all that \
+                 is in it.",
+                whole.len(),
+                at.display(),
+                belongs.display()
+            );
+            if let [only] = whole.as_slice() {
+                let _ = writeln!(out, "  the photo is {}", only.asset_id);
+            }
+        }
+        for photo in parts {
+            let _ = writeln!(
+                out,
+                "MISPLACED: a part of the files of photo {} is in {} and belongs in {}. Its original \
+                 was not checked. Move these back:",
+                photo.asset_id,
+                at.display(),
+                belongs.display()
+            );
+            for record in &photo.records {
+                let _ = writeln!(out, "    {}", at.join(record).display());
+            }
+        }
+    }
+}
+
+/// The photos with the same files in several folders, by folder and by which history is longer. No
+/// advice here moves one set onto another: what is replaced is gone.
+fn render_twice(out: &mut String, findings: &[CheckedFinding]) {
+    let mut folders: BTreeMap<(&Path, &Path, Option<&Path>), Vec<Uuid>> = BTreeMap::new();
+    for found in findings {
+        if let (Damage::FilesTwice, Some(at)) = (found.damage, &found.found_at) {
+            let longer = found.longer_history.as_deref();
+            let photos = folders.entry((at, &found.path, longer)).or_default();
+            photos.push(found.asset_id);
+        }
+    }
+    for ((at, belongs, longer), photos) in folders {
         let _ = writeln!(
             out,
-            "MISPLACED: the files of {} photo(s) are in {} and belong in {}. They were left as they \
-             are, and their originals were not checked. Move or rename the folder back, with all that \
-             is in it.",
+            "TWO SETS: {} photo(s) have files in {} and also in another folder; they belong in {}. \
+             They can be seen and exported, and not changed or deleted, and their originals were not \
+             checked.",
             photos.len(),
             at.display(),
             belongs.display()
@@ -457,6 +526,21 @@ fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
         if let [only] = photos.as_slice() {
             let _ = writeln!(out, "  the photo is {only}");
         }
+        let _ = match longer {
+            Some(longer) => writeln!(
+                out,
+                "  The history in {} is the longer one, so that set is the newer.",
+                longer.display()
+            ),
+            None => writeln!(
+                out,
+                "  Neither history is longer, so nothing here says which set is newer."
+            ),
+        };
+        out.push_str(
+            "  Do not move one set onto the other: that replaces its files. Move the set you do not \
+             want out of the library's folder, keep it, and run this again.\n",
+        );
     }
 }
 

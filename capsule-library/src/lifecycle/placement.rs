@@ -1,0 +1,254 @@
+//! Which folder the files of an asset belong in, and the assets whose files are not there
+//! (design/filesystem/client, L16).
+//!
+//! The month folder of an asset is fixed when its files are first written, and a later correction of
+//! its capture date moves nothing. Every write goes to that folder. Where somebody moved the files, a
+//! write would make a second set of them, and a purge would leave the original where it is, so the
+//! asset is shown and read from where it is, and nothing of it is written.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use capsule_core::cbor::CanonicalError;
+use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::domain::CaptureTime;
+use capsule_core::sidecar::SidecarV1;
+use uuid::Uuid;
+
+use super::open::month_dir_timestamp;
+use super::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir};
+use crate::bounded::read_whole;
+use crate::library::paths::recorded_path_within;
+use crate::library::receipts::read_receipts;
+
+/// Where the files of an asset are that are not in their folder, or not only there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Displaced {
+    /// The folder the asset was opened from.
+    pub(super) at: PathBuf,
+    /// The folder it belongs in.
+    pub(super) belongs: PathBuf,
+    /// The other folders with a set of its files.
+    others: BTreeSet<PathBuf>,
+}
+
+impl Displaced {
+    fn is_home(&self) -> bool {
+        self.at == self.belongs
+    }
+}
+
+/// Whether `dir` is `media/{YYYY}/{YYYY-MM}` of the library at `root`.
+pub(super) fn is_month_folder(root: &Path, dir: &Path) -> bool {
+    media_dir(root, month_dir_timestamp(dir)) == dir
+}
+
+/// The month folder of the capture time `sidecar` signs, or `None` when that is no time.
+pub(super) fn month_folder_of(root: &Path, sidecar: &SidecarV1) -> Option<PathBuf> {
+    let time = sidecar.capture_timestamp.parse::<CaptureTime>().ok()?;
+    Some(media_dir(root, time.order().as_second()))
+}
+
+impl Workspace {
+    /// The folder the files of `asset` are in.
+    pub(super) fn dir_of(&self, asset: &AssetState) -> PathBuf {
+        self.displaced.get(&asset.asset_id).map_or_else(
+            || media_dir(&self.root, asset.capture_utc),
+            |found| found.at.clone(),
+        )
+    }
+
+    /// The custody receipts kept beside the chain of `asset`.
+    pub(super) fn receipts_of(
+        &self,
+        asset: &AssetState,
+    ) -> std::result::Result<Vec<CustodyReceipt>, CanonicalError> {
+        let name = format!("{}.receipts.cbor", asset.asset_id.simple());
+        read_receipts(&self.dir_of(asset).join(name))
+    }
+
+    /// The folder the files of `asset` belong in.
+    pub(super) fn home_folder(&self, asset: &AssetState) -> PathBuf {
+        self.displaced.get(&asset.asset_id).map_or_else(
+            || media_dir(&self.root, asset.capture_utc),
+            |found| found.belongs.clone(),
+        )
+    }
+
+    /// Whether the files of `asset_id` are where the library keeps them, and nowhere else.
+    pub(super) fn is_in_place(&self, asset_id: &Uuid) -> bool {
+        !self.displaced.contains_key(asset_id)
+    }
+
+    /// Refuse to write or remove files of an asset that are not in the folder they belong in, or that
+    /// are in several. A lookup in what [`open`](Self::open) found.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::FilesElsewhere`] and [`LifecycleError::FilesTwice`], which name the folders.
+    pub fn ensure_in_place(&self, asset_id: &Uuid) -> Result<()> {
+        let Some(found) = self.displaced.get(asset_id) else {
+            return Ok(());
+        };
+        tracing::warn!(%asset_id, at = %found.at.display(), belongs = %found.belongs.display(), others = found.others.len(), "lifecycle: this asset's files are not in place; the write is refused");
+        Err(if found.others.is_empty() {
+            LifecycleError::FilesElsewhere {
+                asset_id: *asset_id,
+                at: found.at.clone(),
+                belongs: found.belongs.clone(),
+            }
+        } else {
+            let folders = std::iter::once(&found.at).chain(&found.others);
+            LifecycleError::FilesTwice {
+                asset_id: *asset_id,
+                folders: folders
+                    .map(|dir| dir.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" and in "),
+            }
+        })
+    }
+
+    /// Hold `asset`, which was read from `dir`. Of two sets of one asset the one in its own folder is
+    /// held, and otherwise the one with the longer chain, in whatever order they are found.
+    pub(super) fn hold_restored(&mut self, mut asset: AssetState, dir: &Path) {
+        let asset_id = asset.asset_id;
+        let belongs = self.home_of(dir, &asset);
+        let is_home = belongs == dir;
+        if is_home && media_dir(&self.root, asset.capture_utc) != dir {
+            tracing::debug!(%asset_id, sidecar_capture = %asset.sidecar.capture_timestamp, dir = %dir.display(), "the capture date was corrected; the files stay in their folder");
+            asset.capture_utc = month_dir_timestamp(dir);
+        }
+        if let Some(held) = self.assets.get(&asset_id)
+            && self.dir_of(held) != dir
+        {
+            let is_held_home = self.displaced.get(&asset_id).is_none_or(Displaced::is_home);
+            let goes_first = if is_home == is_held_home {
+                asset.chain.records().len() > held.chain.records().len()
+            } else {
+                is_home
+            };
+            if !goes_first {
+                return;
+            }
+        }
+        if is_home {
+            self.displaced.remove(&asset_id);
+        } else {
+            tracing::debug!(%asset_id, at = %dir.display(), belongs = %belongs.display(), "workspace open: the files of this asset are in another folder; it can be read and not changed");
+            self.displaced.insert(
+                asset_id,
+                Displaced {
+                    at: dir.to_path_buf(),
+                    belongs,
+                    others: BTreeSet::new(),
+                },
+            );
+        }
+        self.assets.insert(asset_id, asset);
+    }
+
+    /// Take note of the folders of `sets` that hold files of an asset beside those it was opened from.
+    pub(super) fn note_other_sets(&mut self, sets: BTreeMap<Uuid, BTreeSet<PathBuf>>) {
+        for (asset_id, mut others) in sets {
+            let Some(asset) = self.assets.get(&asset_id) else {
+                continue;
+            };
+            let at = self.dir_of(asset);
+            others.remove(&at);
+            if others.is_empty() {
+                continue;
+            }
+            let found = self.displaced.entry(asset_id).or_insert_with(|| Displaced {
+                belongs: at.clone(),
+                at,
+                others: BTreeSet::new(),
+            });
+            found.others.append(&mut others);
+        }
+        if !self.displaced.is_empty() {
+            tracing::warn!(
+                assets = self.displaced.len(),
+                "workspace open: files of some assets are not in the folder they belong in; those can \
+                 be read and not changed"
+            );
+        }
+    }
+
+    /// The folder the files of `asset`, which are in `dir`, belong in.
+    ///
+    /// The capture time its sidecar signs names it as long as no later record could have corrected
+    /// that. Otherwise a month's folder is the right one when the index has the original there, when
+    /// the metadata sealed at the import names it, or when neither can be read. All of that is
+    /// looked at only for an asset whose folder is not that of its capture time.
+    pub(super) fn home_of(&self, dir: &Path, asset: &AssetState) -> PathBuf {
+        let signed = month_folder_of(&self.root, &asset.sidecar);
+        if signed.as_deref() == Some(dir) {
+            return dir.to_path_buf();
+        }
+        let sealed = asset
+            .chain
+            .records()
+            .iter()
+            .filter(|record| record.manifest.core.metadata_blob_hash.is_some())
+            .count();
+        if sealed <= 1
+            && let Some(signed) = signed
+        {
+            return signed;
+        }
+        let is_month = is_month_folder(&self.root, dir);
+        let filed = self.filed_in(&asset.asset_id);
+        if is_month && filed.as_deref() == Some(dir) {
+            return dir.to_path_buf();
+        }
+        let near = [Some(dir), signed.as_deref(), filed.as_deref()];
+        let created = self.created_in(near.into_iter().flatten(), asset);
+        if is_month && (created.as_deref() == Some(dir) || (created.is_none() && filed.is_none())) {
+            return dir.to_path_buf();
+        }
+        filed
+            .or(created)
+            .or(signed)
+            .unwrap_or_else(|| self.root.join("media"))
+    }
+
+    /// The month's folder the index has the original of `asset_id` in.
+    fn filed_in(&self, asset_id: &Uuid) -> Option<PathBuf> {
+        let rows = self
+            .library
+            .db
+            .representations_for(&asset_id.to_string())
+            .ok()?;
+        let row = rows.into_iter().find(|row| row.tier == "original")?;
+        let path = recorded_path_within(&self.root, Path::new(&row.path))?;
+        let dir = path.parent()?;
+        is_month_folder(&self.root, dir).then(|| dir.to_path_buf())
+    }
+
+    /// The month folder of the capture time `asset` was created with, by the sealed metadata that its
+    /// first edit kept in one of the folders `near`.
+    fn created_in<'a>(
+        &self,
+        near: impl Iterator<Item = &'a Path>,
+        asset: &AssetState,
+    ) -> Option<PathBuf> {
+        let create = asset.chain.records().get(..1)?;
+        let name = format!("{}.bin", asset.asset_id.simple());
+        near.filter_map(|dir| read_whole(&dir.join(CREATE_METADATA_DIR).join(&name)).ok())
+            .find_map(|blob| {
+                self.open_sealed_sidecar(
+                    asset.asset_id,
+                    create[0].manifest.core.album_id,
+                    create,
+                    &blob,
+                    &self.directory,
+                )
+                .ok()
+            })
+            .and_then(|sidecar| month_folder_of(&self.root, &sidecar))
+    }
+}
+
+#[cfg(test)]
+mod tests;
