@@ -5,6 +5,7 @@ use super::*;
 fn collected() -> Collected {
     Collected {
         folder: "edit".into(),
+        finished: true,
         ..Collected::default()
     }
 }

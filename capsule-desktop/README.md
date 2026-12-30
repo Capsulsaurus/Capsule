@@ -86,6 +86,18 @@ Photos can be looked through and culled while an import runs. `Show New Photos` 
 list that is shown. A stopped import, and one whose source went away, can be continued: files that were
 imported before are not read again.
 
+## Edit in another program
+
+`Edit in Another Program…`, below `Import…`, sends photos to a folder and collects what another program made
+there, as `capsule edit-folder` does. It sends the photos that are selected, or all that the list shows under
+its filter, such as the picks. `Check` shows which file would go to which photo and takes nothing, and
+`Collect Edits` takes them. Each result is stacked with its photo, once `Show New Photos` adds it to the list.
+Files that match no photo, and those that could not be copied or read, are listed with the reason. A run can
+be stopped and repeated.
+
+`Show Photos Still Out` lists the photos that have no result yet. The folder is remembered for each library,
+in `edit-folders.json` in the settings folder of the command line.
+
 ## Videos, places and servers
 
 `O` opens the selected video from the grid too. The player gets a copy, so nothing it does reaches the

@@ -1215,8 +1215,11 @@ impl Gallery {
                 browser.pass_mut().revert_unsaved();
                 is_lost
             }
-            // For the import's page.
-            Event::ImportPlanned(_) | Event::ImportProgress(_) | Event::ImportFinished { .. } => {
+            // For the pages of the import and of the edit folder.
+            Event::ImportPlanned(_)
+            | Event::ImportProgress(_)
+            | Event::ImportFinished { .. }
+            | Event::EditFolder(_) => {
                 return;
             }
         };
@@ -1238,6 +1241,24 @@ impl Gallery {
         if let Some(window) = self.window.upgrade() {
             window.tell(&self.strings.swept(ids.len()));
         }
+    }
+
+    /// What an edit folder can get: the photos that are selected, and all of the list.
+    pub(super) fn chosen(&self) -> (Vec<Uuid>, Vec<Uuid>) {
+        let places = self.selected();
+        let browser = self.browser.borrow();
+        (browser.chosen(&places), browser.all_chosen())
+    }
+
+    /// Show `photos` as a list called `title`.
+    pub(super) fn show_these(&self, title: &str, photos: Vec<Uuid>) {
+        self.forget_search();
+        self.search.set_text("");
+        let found = Found {
+            ids: photos,
+            more: false,
+        };
+        self.show_found(title, Ok(found));
     }
 
     /// Whether the library has no photo to show.

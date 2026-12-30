@@ -210,6 +210,55 @@ fn a_collect_that_was_cut_off_is_finished_and_doubles_nothing() {
     desk.is_settled();
 }
 
+/// Stops after a number of files, and keeps what it heard.
+struct Until(usize, Vec<Far>);
+
+impl Attend for Until {
+    fn settle(&mut self, _: &mut Workspace) {}
+
+    fn between(&mut self, _: &mut Workspace, far: Far) -> ControlFlow<()> {
+        self.1.push(far);
+        if far.files == self.0 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+}
+
+#[test]
+fn a_collect_that_is_stopped_keeps_what_it_has_and_the_next_goes_on() {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    desk.send(&[photo]);
+    let sizes: Vec<u64> = ["x", "yy", "zzz"]
+        .map(|salt| {
+            desk.put(&format!("a_{salt}.png"), &picture(salt));
+            picture(salt).len() as u64
+        })
+        .into();
+    let folder = desk.folder();
+    let mut two = Until(2, Vec::new());
+    let report = desk
+        .ws
+        .collect_edits_beside(&folder, false, &mut two)
+        .unwrap();
+    assert_eq!((report.collected.len(), report.finished), (2, false));
+    assert!(!report.is_complete());
+    // The XMP is read each time.
+    let xmp = desk.files()["a.xmp"].len() as u64;
+    let last = Far {
+        files: 2,
+        total_files: 4,
+        bytes: sizes[0] + sizes[1],
+        total_bytes: sizes.iter().sum::<u64>() + xmp,
+    };
+    assert_eq!((two.1.len(), two.1.last()), (3, Some(&last)));
+    let rest = desk.collect();
+    assert_eq!((rest.collected.len(), rest.already_held), (1, 0));
+    assert!(rest.finished);
+}
+
 #[test]
 fn a_file_of_no_photo_is_named_and_left() {
     let mut desk = Desk::new();

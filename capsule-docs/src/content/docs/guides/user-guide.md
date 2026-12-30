@@ -284,6 +284,9 @@ next collect. Read the report before you delete the folder: a file whose name ma
 not in the library. Look first with `--dry-run`. Leave `capsule-edit.json` in the folder, because without it nothing
 can be collected.
 
+In the Linux app, `Edit in Another Program…` does the same for the photos you selected or for all that a filter
+shows, such as your picks. `Check` is the `--dry-run` of a collect.
+
 A star or a caption that you set in the other program stays in its own file. Capsule does not read it.
 
 ## Delete safely

@@ -212,6 +212,84 @@ fn a_send_that_was_cut_off_is_finished_by_the_same_command() {
     assert_eq!(names(&desk.files()), ["a.png", "a.xmp", "b.png", "b.xmp"]);
 }
 
+/// Gives a photo a star when the first file is written, and only then.
+struct Star(Option<Uuid>);
+
+impl Interlude for Star {
+    fn waiting(&mut self) -> bool {
+        self.0.is_some()
+    }
+
+    fn serve(&mut self, ws: &mut Workspace) {
+        let photo = self.0.take().unwrap();
+        ws.set_rating(&photo, 5).unwrap();
+    }
+}
+
+#[test]
+fn a_photo_that_changes_during_a_send_leaves_as_it_is_then() {
+    let mut desk = Desk::new();
+    let photos = desk.import(&[("a.png", &picture("1"))]);
+    let languages = Languages::new(["en"]).unwrap();
+    let places = Places {
+        finder: &(),
+        languages: &languages,
+    };
+    let folder = desk.folder();
+    // Cut off right after the XMP is there, before the last word on the record.
+    let mut noted = None;
+    let sent = desk.ws.send_to_edit_beside(
+        Desk::order(&photos),
+        &folder,
+        places,
+        &mut OriginalsHere,
+        &mut |event| {
+            if let Event::EntryFinished { path: "a.xmp", .. } = event {
+                noted = Record::read(&folder).unwrap();
+            }
+            ControlFlow::Continue(())
+        },
+        &mut Star(Some(photos[0])),
+    );
+    assert!(sent.unwrap().is_complete());
+    let xmp = &desk.files()["a.xmp"];
+    assert!(String::from_utf8_lossy(xmp).contains("Rating"));
+    let written = capsule_core::crypto::hash::hash_bytes(xmp).to_hex();
+    assert_eq!(noted.unwrap().files["a.xmp"].sha256, written);
+}
+
+#[test]
+fn a_photo_is_out_until_its_picture_or_a_change_of_it_came_back() {
+    let mut desk = Desk::new();
+    let files = ["a", "b", "c", "d"].map(|name| (format!("{name}.png"), picture(name)));
+    let files = files
+        .each_ref()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()));
+    let photos = desk.import(&files);
+    desk.send(&photos);
+    let folder = desk.folder();
+    let out = |desk: &Desk| -> BTreeSet<Uuid> {
+        desk.ws
+            .out_for_editing(&folder)
+            .unwrap()
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(out(&desk), photos.iter().copied().collect());
+    desk.put("a_DxO.png", &picture("edited"));
+    desk.put("b.png", &picture("painted over"));
+    assert!(
+        desk.ws
+            .collect_edits(&folder, false, &|| {})
+            .unwrap()
+            .is_complete()
+    );
+    desk.ws.soft_delete(&photos[2], 30).unwrap();
+    assert_eq!(out(&desk), BTreeSet::from([photos[3]]));
+    let none = desk.ws.out_for_editing(&folder.with_file_name("none"));
+    assert!(matches!(none, Err(EditError::NoRecord(_))));
+}
+
 #[test]
 fn photos_that_are_no_pair_get_names_that_differ_before_the_ending() {
     let mut desk = Desk::new();

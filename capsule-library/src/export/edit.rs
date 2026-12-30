@@ -24,15 +24,18 @@ use super::document;
 use super::names::{self, Taken, Target};
 use super::options::{Container, ExportOptions, Folders, Selection, Sidecars};
 use super::place::{begin, digest};
-use super::plan::{Entry, Part, Place, PlanError, Refusal, Renamed, Role, stem_of};
-use super::run::{self, Event, Failure, Originals, RunError};
+use super::plan::{Entry, Part, Place, Plan, PlanError, Refusal, Renamed, Role, stem_of};
+use super::run::{Event, Failure, Missing, Originals, RunError};
+use crate::import::Interlude;
 use crate::import::scanner::is_os_folder_metadata;
 use crate::lifecycle::{AttachedFile, LifecycleError, Places, Workspace};
 
 mod collect;
 mod whole;
 
-pub use self::collect::{Brought, Collected, FailedFile, Kind, Unmatched, UnmatchedReason};
+pub use self::collect::{
+    Attend, Brought, Collected, FailedFile, Far, Kind, Unmatched, UnmatchedReason,
+};
 
 /// The file that says which asset each file of the folder is of.
 pub const RECORD: &str = "capsule-edit.json";
@@ -242,6 +245,84 @@ impl Sent {
     }
 }
 
+/// A send that is under way.
+struct Sending {
+    plan: Plan,
+    record: Record,
+    report: Sent,
+    /// Writes the files. `None` when there is nothing to write.
+    missing: Option<Missing>,
+}
+
+impl Sending {
+    /// Write the next file. False when there is none, or the run was stopped.
+    fn step(
+        &mut self,
+        workspace: &Workspace,
+        originals: &mut dyn Originals,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<bool, EditError> {
+        let Some(missing) = &mut self.missing else {
+            return Ok(false);
+        };
+        if let Some(entry) = missing.next(&self.plan).filter(|e| e.role == Role::Xmp) {
+            // The photo can have got a star since the plan. Noted first, or a run that is cut off
+            // after the file leaves one that looks like the work of another program.
+            let sha256 = workspace.sha256_of(entry, &self.plan.options);
+            if let Some(filed) = self.record.files.get_mut(&entry.path)
+                && filed.sha256 != sha256
+            {
+                filed.sha256 = sha256;
+                self.record.write(&self.plan.destination)?;
+            }
+        }
+        Ok(missing.step(workspace, &self.plan, originals, on_event)?)
+    }
+
+    /// Note how the files look, and report.
+    fn end(
+        self,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<Sent, EditError> {
+        let Self {
+            plan,
+            mut record,
+            mut report,
+            missing,
+        } = self;
+        let Some(done) = missing else {
+            report.written = plan.entries().map(|entry| entry.path.clone()).collect();
+            return Ok(report);
+        };
+        for written in &done.written {
+            if let Some(filed) = record.files.get_mut(&written.path) {
+                let meta = fs::symlink_metadata(plan.destination.join(&written.path));
+                filed.seen = meta.ok().map(|meta| Seen::of(&meta));
+                filed.sha256.clone_from(&written.sha256);
+            }
+        }
+        record.write(&plan.destination)?;
+        report.finished = done.is_finished(&plan);
+        if report.finished {
+            // It is over, so there is nothing left to stop.
+            let _ = on_event(Event::Finished {
+                files: done.written.len(),
+            });
+        }
+        report.written = done.written.into_iter().map(|file| file.path).collect();
+        report.failed = done.failed;
+        tracing::info!(
+            written = report.written.len(),
+            already_there = report.already_there,
+            refused = report.refused.len(),
+            failed = report.failed.len(),
+            finished = report.finished,
+            "edit folder: sent"
+        );
+        Ok(report)
+    }
+}
+
 /// The options of an archive export into one folder, with the metadata as XMP alone: the JSON is for
 /// Capsule, which has the record here.
 fn options(selection: Selection, include_hidden: bool) -> ExportOptions {
@@ -272,6 +353,44 @@ impl Workspace {
         originals: &mut dyn Originals,
         on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
     ) -> Result<Sent, EditError> {
+        let mut sending = self.begin_sending(order, folder, places, on_event)?;
+        while sending.step(self, originals, on_event)? {}
+        sending.end(on_event)
+    }
+
+    /// [`send_to_edit`](Self::send_to_edit), letting `interlude` use the workspace between two files.
+    /// A file is written with what the library has when its turn comes.
+    ///
+    /// # Errors
+    ///
+    /// As [`send_to_edit`](Self::send_to_edit).
+    #[tracing::instrument(skip_all, fields(dry_run = order.dry_run))]
+    pub fn send_to_edit_beside(
+        &mut self,
+        order: Order,
+        folder: &Path,
+        places: Places<'_>,
+        originals: &mut dyn Originals,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+        interlude: &mut dyn Interlude,
+    ) -> Result<Sent, EditError> {
+        let mut sending = self.begin_sending(order, folder, places, on_event)?;
+        while sending.step(self, originals, on_event)? {
+            if interlude.waiting() {
+                interlude.serve(self);
+            }
+        }
+        sending.end(on_event)
+    }
+
+    /// Plan a send, and note in the folder what it writes.
+    fn begin_sending(
+        &self,
+        order: Order,
+        folder: &Path,
+        places: Places<'_>,
+        on_event: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<Sending, EditError> {
         let Order {
             selection,
             include_hidden,
@@ -345,7 +464,7 @@ impl Workspace {
             entries,
         }];
 
-        let mut report = Sent {
+        let report = Sent {
             folder: folder.to_owned(),
             dry_run,
             finished: true,
@@ -358,35 +477,58 @@ impl Workspace {
             refused: plan.refused.clone(),
             failed: Vec::new(),
         };
-        if dry_run || plan.parts[0].entries.is_empty() {
-            report.written = plan.entries().map(|entry| entry.path.clone()).collect();
-            return Ok(report);
-        }
+        let missing = if dry_run || plan.parts[0].entries.is_empty() {
+            None
+        } else {
+            fs::create_dir_all(folder).map_err(EditError::Folder)?;
+            // Before the files, so that none is ever there that the record does not name.
+            record.write(folder)?;
+            Some(Missing::start(&plan, on_event)?)
+        };
+        Ok(Sending {
+            plan,
+            record,
+            report,
+            missing,
+        })
+    }
 
-        fs::create_dir_all(folder).map_err(EditError::Folder)?;
-        // Before the files, so that none is ever there that the record does not name.
-        record.write(folder)?;
-        let done = run::write_missing(self, &plan, originals, on_event)?;
-        for written in &done.written {
-            if let Some(filed) = record.files.get_mut(&written.path) {
-                let meta = fs::symlink_metadata(folder.join(&written.path));
-                filed.seen = meta.ok().map(|meta| Seen::of(&meta));
-                filed.sha256.clone_from(&written.sha256);
-            }
-        }
-        record.write(folder)?;
-        report.written = done.written.into_iter().map(|file| file.path).collect();
-        report.failed = done.failed;
-        report.finished = done.finished;
-        tracing::info!(
-            written = report.written.len(),
-            already_there = report.already_there,
-            refused = report.refused.len(),
-            failed = report.failed.len(),
-            finished = report.finished,
-            "edit folder: sent"
-        );
-        Ok(report)
+    /// The photos of the edit folder `folder` that nothing came back for yet: no finished picture
+    /// that is stacked with them, and no change of the photo itself. One in the trash is not among
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// The folder or its record cannot be read.
+    pub fn out_for_editing(&self, folder: &Path) -> Result<Vec<Uuid>, EditError> {
+        let record = Record::read(folder)?.ok_or_else(|| EditError::NoRecord(folder.to_owned()))?;
+        let results = record.files.values();
+        let results = results.filter(|filed| filed.what == What::Result);
+        let done: BTreeSet<Uuid> = results
+            .filter_map(|filed| self.stack_of(&filed.asset))
+            .collect();
+        let is_out = |filed: &&Filed| {
+            let asset = self.asset(&filed.asset);
+            filed.what == What::Photo
+                && !self.is_trashed(&filed.asset)
+                && asset.is_some_and(|asset| asset.sidecar.hash.to_hex() == filed.sha256)
+                && self
+                    .stack_of(&filed.asset)
+                    .is_none_or(|stack| !done.contains(&stack))
+        };
+        let out: BTreeSet<Uuid> = record
+            .files
+            .values()
+            .filter(is_out)
+            .map(|filed| filed.asset)
+            .collect();
+        Ok(out.into_iter().collect())
+    }
+
+    /// The stack that `asset` is in.
+    fn stack_of(&self, asset: &Uuid) -> Option<Uuid> {
+        let register = self.asset(asset)?.sidecar.stack_membership.get()?;
+        register.as_ref().map(|member| member.stack_id)
     }
 
     /// Refuse a folder in the library.

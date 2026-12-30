@@ -5,6 +5,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -107,6 +108,8 @@ pub struct Collected {
     pub folder: PathBuf,
     /// Whether nothing was written because that was asked for.
     pub dry_run: bool,
+    /// Whether it ran to its end. The next collect goes on with one that was stopped.
+    pub finished: bool,
     /// The files that are in the library now and were not before.
     pub collected: Vec<Brought>,
     /// How many files are as they were sent or collected.
@@ -128,7 +131,48 @@ impl Collected {
     /// Whether everything in the folder is in the library.
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        self.unfinished.is_empty() && self.unmatched.is_empty() && self.failed.is_empty()
+        self.finished
+            && self.unfinished.is_empty()
+            && self.unmatched.is_empty()
+            && self.failed.is_empty()
+    }
+}
+
+/// How far a collect is, by the files that are not as they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Far {
+    /// The files that are done with.
+    pub files: usize,
+    /// All of them.
+    pub total_files: usize,
+    /// The size of those that are done with.
+    pub bytes: u64,
+    /// The size of all.
+    pub total_bytes: u64,
+}
+
+/// Who is there while a collect runs. The collect holds the [`Workspace`], so a client that goes on
+/// using it does so here, where no file is half done.
+pub trait Attend {
+    /// Wait for a moment. A file that changes meanwhile is still written. Called at most once, and
+    /// not when no file looks new.
+    fn settle(&mut self, workspace: &mut Workspace);
+
+    /// Hear how far it is, before each file and after the last. A break stops the collect, and what
+    /// was collected stays.
+    fn between(&mut self, workspace: &mut Workspace, far: Far) -> ControlFlow<()>;
+}
+
+/// Nobody, but for a wait.
+struct Alone<'a>(&'a dyn Fn());
+
+impl Attend for Alone<'_> {
+    fn settle(&mut self, _: &mut Workspace) {
+        (self.0)();
+    }
+
+    fn between(&mut self, _: &mut Workspace, _: Far) -> ControlFlow<()> {
+        ControlFlow::Continue(())
     }
 }
 
@@ -235,12 +279,27 @@ impl Workspace {
     /// # Errors
     ///
     /// [`EditError`]. What goes wrong for one file is in the report instead.
-    #[tracing::instrument(skip_all, fields(dry_run))]
     pub fn collect_edits(
         &mut self,
         folder: &Path,
         dry_run: bool,
         settle: &dyn Fn(),
+    ) -> Result<Collected, EditError> {
+        self.collect_edits_beside(folder, dry_run, &mut Alone(settle))
+    }
+
+    /// [`collect_edits`](Self::collect_edits) with somebody there, who waits, hears how far it is and
+    /// can stop it.
+    ///
+    /// # Errors
+    ///
+    /// As [`collect_edits`](Self::collect_edits).
+    #[tracing::instrument(skip_all, fields(dry_run))]
+    pub fn collect_edits_beside(
+        &mut self,
+        folder: &Path,
+        dry_run: bool,
+        attendant: &mut dyn Attend,
     ) -> Result<Collected, EditError> {
         let record = Record::read(folder)?;
         let mut run = Collecting {
@@ -261,19 +320,33 @@ impl Workspace {
             filed.is_none_or(|(_, filed)| filed.seen != Some(file.seen))
         };
         if found.iter().any(looks_new) {
-            settle();
+            attendant.settle(run.workspace);
         }
         // The pictures first, since a program writes sidecars for what it made too.
         found.sort_by_key(|file| may_be_sidecar(Path::new(file.name())));
+        let mut far = Far {
+            total_files: found.len(),
+            total_bytes: found.iter().map(|file| file.seen.size).sum(),
+            ..Far::default()
+        };
+        let mut said = attendant.between(run.workspace, far);
         for file in &found {
+            if said.is_break() {
+                break;
+            }
             run.take(file);
+            far.files += 1;
+            far.bytes += file.seen.size;
+            said = attendant.between(run.workspace, far);
         }
+        run.report.finished = far.files == far.total_files;
         let Collecting { record, report, .. } = run;
         if !dry_run && record != before {
             record.write(folder)?;
         }
         tracing::info!(
             collected = report.collected.len(),
+            finished = report.finished,
             unchanged = report.unchanged,
             already_held = report.already_held,
             deleted = report.deleted.len(),
@@ -699,10 +772,7 @@ impl Collecting<'_> {
 
     /// Whether two assets are of one stack.
     fn are_one(&self, a: &Uuid, b: &Uuid) -> bool {
-        let stack = |id: &Uuid| {
-            let register = self.workspace.asset(id)?.sidecar.stack_membership.get()?;
-            register.as_ref().map(|member| member.stack_id)
-        };
+        let stack = |id: &Uuid| self.workspace.stack_of(id);
         a == b || (stack(a).is_some() && stack(a) == stack(b))
     }
 
