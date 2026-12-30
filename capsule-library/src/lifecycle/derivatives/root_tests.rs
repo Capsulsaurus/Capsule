@@ -46,7 +46,7 @@ fn open(root: &Path) -> Workspace {
 /// What can become of the tree, and how it is made usable again where that takes a person.
 type Loss = (&'static str, fn(&Path), fn(&Path));
 
-const LOSSES: [Loss; 5] = [
+const LOSSES: &[Loss] = &[
     ("missing", |root| fs::remove_dir_all(root).unwrap(), |_| ()),
     (
         "empty",
