@@ -437,6 +437,16 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Copy of the records",
+        declared: "{COPY_VERSION}, in `index/`",
+        constants: &[(
+            "COPY_VERSION",
+            "capsule-library/src/lifecycle/record_copy.rs",
+        )],
+        bump: "Layout change",
+        class: "F",
+    },
+    Row {
         scheme: "Album store",
         declared: "{ALBUM_STORE_VERSION}",
         constants: &[(
