@@ -133,6 +133,33 @@ fn a_failure_is_a_stage_and_nothing_is_made_for_nobody() {
     );
 }
 
+/// Whoever listens hears of a file before it is read, so a read that fails takes the time it took.
+#[test]
+fn a_failed_read_is_announced_before_it_and_ends_after_it() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let recorder = Recorder::new(lib.path(), true);
+    ws.observe_import(Some(recorder.clone()));
+
+    assert!(
+        ws.import_asset(album, &lib.path().join("none.jpg"))
+            .is_err()
+    );
+
+    assert_eq!(
+        recorder.stages(),
+        [
+            ImportStage::Queued,
+            ImportStage::Processing,
+            ImportStage::Failed
+        ]
+    );
+    let seen = recorder.seen.lock().unwrap();
+    let times: Vec<u64> = seen.iter().map(|(e, ..)| e.at_us).collect();
+    assert_eq!(times, [0, 0, 1000]);
+}
+
 /// What a crash leaves is swept by the next open, and an event serializes without a path.
 #[test]
 fn a_left_over_provisional_thumbnail_is_swept_on_open() {

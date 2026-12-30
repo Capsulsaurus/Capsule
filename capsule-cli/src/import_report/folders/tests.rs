@@ -39,6 +39,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
         streaming_recommended: None,
         album: None,
         roots: Vec::new(),
+        unread: std::collections::BTreeMap::new(),
     };
     let loose = AlbumRef {
         id: Some(LOOSE),

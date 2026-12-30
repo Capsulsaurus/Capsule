@@ -274,6 +274,65 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
     }
 }
 
+/// The video that a phone writes after a picture is not held with it, and what is made of the picture
+/// is the same. Of a file whose picture has no end to find, all is held.
+#[test]
+fn of_a_jpeg_with_much_after_it_little_more_than_the_picture_is_held() {
+    let dir = TempDir::new().unwrap();
+    let staging = Staging::of(dir.path());
+    let read = |name: &str, bytes: &[u8]| {
+        let src = dir.path().join(name);
+        fs::write(&src, bytes).unwrap();
+        let staged = staging.read(&src, true).unwrap();
+        let allowance = Recorded::default();
+        let (source, peak) = crate::test_heap::peak_during(|| {
+            let watched = Some(Duration::ZERO);
+            ReadSource::read_ahead(staged, &src, Previews::Later, watched, &allowance)
+        });
+        let source = source.unwrap().unwrap();
+        assert_eq!(fs::read(source.copy.path()).unwrap(), bytes);
+        let picture = source.provisional.map(|made| made.unwrap());
+        (source.exif, picture, allowance.asked(), peak)
+    };
+    let photo = jpeg(64, 48, Some(6));
+    let with_video = |photo: &[u8]| [photo, &vec![7; 80 << 20]].concat();
+
+    let (exif, picture, ..) = read("a.jpg", &photo);
+    let (long_exif, long_picture, asked, peak) = read("b.jpg", &with_video(&photo));
+    assert_eq!(long_exif, exif);
+    assert!(picture.is_some());
+    assert_eq!(long_picture, picture);
+    let held = photo.len() as u64 + HELD_AFTER_PICTURE;
+    assert_eq!(asked[0], Asked::Take(held));
+    assert!(peak < 20 << 20, "{peak} bytes were held");
+
+    let endless = with_video(&photo[..photo.len() - 2]);
+    let (.., asked, _) = read("c.jpg", &endless);
+    assert_eq!(asked[0], Asked::Take(endless.len() as u64));
+}
+
+/// The EXIF reader keeps all of a TIFF, and most RAW files are one. It has let go of it before the
+/// file is held for the decoder.
+#[test]
+fn a_tiff_is_held_once() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("a.tiff");
+    // One directory with `Model`, and no picture: what is measured is the file and not its pixels.
+    let mut tiff = b"II\x2A\0\x08\0\0\0\x01\0\x10\x01\x02\0\x04\0\0\0Cap\0\0\0\0\0".to_vec();
+    // Just below a power of two, up to which a buffer grows that does not know its size.
+    tiff.resize((32 << 20) - 4096, 0);
+    fs::write(&src, &tiff).unwrap();
+    let staged = Staging::of(dir.path()).read(&src, true).unwrap();
+    let allowance = Recorded::default();
+    let (source, peak) = crate::test_heap::peak_during(|| {
+        ReadSource::read_ahead(staged, &src, Previews::Later, None, &allowance)
+    });
+    let exif = source.unwrap().unwrap().exif;
+    assert_eq!(exif.camera_id.unwrap().model, "Cap");
+    assert_eq!(allowance.asked()[0], Asked::Take(tiff.len() as u64));
+    assert!(peak < tiff.len() * 5 / 4, "{peak} bytes were held");
+}
+
 /// A video, and a still that this build does not decode, take memory for what is read of them before
 /// it is read, and give all of it back. Where they get none they stop.
 #[test]

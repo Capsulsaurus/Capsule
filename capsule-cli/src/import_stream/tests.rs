@@ -16,6 +16,7 @@ fn the_report_names_what_was_not_taken() {
         streaming_recommended: None,
         album: None,
         roots: vec![],
+        unread: std::collections::BTreeMap::new(),
     };
     let released = |path: &str, left_out, source| StreamedOutcome {
         asset_id: Some(Uuid::from_u128(1)),
@@ -135,6 +136,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         streaming_recommended: None,
         album: None,
         roots: vec![],
+        unread: std::collections::BTreeMap::new(),
     };
     let asset = Uuid::from_u128(1);
     let outcome = |path: &str, state| StreamedOutcome {
@@ -182,6 +184,7 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
         streaming_recommended: None,
         album: None,
         roots: vec![],
+        unread: std::collections::BTreeMap::new(),
     };
     let report = StreamImportReport::new(&plan, &StreamingReport::default());
     let statuses: Vec<_> = report.outcomes.iter().map(|o| o.status).collect();

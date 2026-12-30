@@ -264,3 +264,20 @@ proptest! {
         let _ = list(&path);
     }
 }
+
+/// The local header alone has the time of creation, and a time in UTC. An entry whose header could not
+/// be read does not pass for one without them (pipeline S10).
+#[test]
+fn times_that_could_not_be_read_are_not_absent() {
+    use crate::import::steady::faults::{Op, fail_from};
+
+    let tmp = TempDir::new().unwrap();
+    let zip = archive(&tmp, &[("a.jpg", b"it", CompressionMethod::Stored)]);
+    let entry = zip.join("a.jpg");
+    let file = SourceFile::open(&entry).unwrap();
+    // Right behind the fixed part of the header, for as long as the times are asked for.
+    fail_from(&zip, Op::Read, 30, 4);
+    let error = SourceFile::open(&entry).unwrap_err();
+    assert!(is_unread(&error), "{error}");
+    assert_eq!(SourceFile::open(&entry).unwrap().times(), file.times());
+}

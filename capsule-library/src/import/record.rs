@@ -417,8 +417,8 @@ impl RunRecorder {
         });
     }
 
-    /// Say nothing of the file last begun, because where it is is not settled: the record stays open,
-    /// and the next open finds out.
+    /// Say nothing of the file last begun, because where it is, or whether it is in the library, is not
+    /// settled: the record stays open, and the next open finds out.
     pub(crate) fn leave_open(&mut self) {
         self.unsettled = true;
     }

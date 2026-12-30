@@ -142,6 +142,49 @@ has a display without a graphics card, so what a real screen adds is not measure
 memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
 alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
 
+Large stills, in release builds on the same machine with 31 GB of memory, on btrfs. The peak is the kernel's, the higher
+of two runs. An import held such a file two or three times, and now holds it once, and of a JPEG no more than 16 MiB after
+its picture. Opening the library takes 278 MiB before that. A run that copies is counted from after it, and one that
+relocates with it.
+
+| Imported                                   | Copy, before | Copy, now | Relocate, before | Relocate, now |
+| ------------------------------------------ | ------------ | --------- | ---------------- | ------------- |
+| JPEG of 12 megapixels with 944 MB after it | 1,846 MiB    | 169 MiB   | 1,846 MiB        | 277 MiB       |
+| Four of them in one run                    | 5,482 MiB    | 526 MiB   | 5,468 MiB        | 568 MiB       |
+| TIFF of 34 megapixels, 16 bits, 203 MB     | 610 MiB      | 546 MiB   | 610 MiB          | 545 MiB       |
+| JPEG of 125 megapixels, 66 MB              | 1,284 MiB    | 1,284 MiB | 1,285 MiB        | 1,285 MiB     |
+
+What is left of the TIFF and of the last JPEG is mostly pixels being decoded.
+
+### Opening a library
+
+An open that lists each month's folder once, against the build before it, which listed it again for each photo. Libraries
+of generated files of a few kB, opened with `capsule album default`. The release builds on the same machine, on btrfs,
+with the files in memory already.
+
+| Photos | Listed for each photo  | Listed once            | Runs of each | Load     |
+| ------ | ---------------------- | ---------------------- | ------------ | -------- |
+| 3,000  | 1.53 s, 1.48 to 1.65 s | 0.98 s, 0.96 to 1.02 s | 7            | 20 to 34 |
+| 5,531  | 3.07 s, 2.96 to 3.72 s | 1.54 s, 1.51 to 1.57 s | 7            | 19 to 22 |
+| 9,985  | 6.39 s, 6.26 to 6.41 s | 1.88 s, 1.81 to 1.98 s | 3            | 5 to 16  |
+| 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
+
+Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
+once and at a higher load. An open runs on one core, and its peak memory did not change: 1.6 GiB at 49,996. From the last
+two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
+spinning disk or over a network it takes longer, and that is not measured.
+
+### The start of an import
+
+The time from the command to the first photo in the library, for 40,000 generated files that all have the same size, which
+may all be copies of each other until they are read. The build before went through all of them again for each file. Three
+runs of each, taking turns, with the release builds on the same machine at a load of 6 to 16.
+
+| Going through files of one size | Median | Fastest to slowest |
+| ------------------------------- | ------ | ------------------ |
+| Again for each file             | 113 s  | 110 to 129 s       |
+| Once                            | 2.7 s  | 2.4 to 2.7 s       |
+
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy
@@ -204,6 +247,11 @@ with the library.
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
 `capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
+
+`capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
+open and a check list a folder, and
+`capsule-library/src/import/sources/tests.rs::files_of_one_size_are_not_compared_with_each_other` how many files an import
+looks at to find its order.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it

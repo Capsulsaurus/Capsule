@@ -29,7 +29,8 @@ pub enum ImportStage {
     Signing,
     /// The asset is signed, durable and in the index, with its signed derivatives.
     Done,
-    /// The import of this file failed, and left nothing behind. The run's outcome says why.
+    /// The import of this file failed. The run's outcome says why. Where its signed files were written
+    /// already, the next open has the asset all the same.
     Failed,
 }
 

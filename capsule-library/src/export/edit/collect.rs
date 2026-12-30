@@ -856,9 +856,14 @@ impl Collecting<'_> {
         let read = self
             .workspace
             .read_staged(source, &file.full, watched_from_now(None));
-        let imported =
-            self.workspace
-                .import_read_asset(Uuid::now_v7(), album, &file.full, &options, read)?;
+        let imported = self.workspace.import_read_asset(
+            Uuid::now_v7(),
+            album,
+            &file.full,
+            &options,
+            read,
+            false,
+        )?;
         Ok(imported.asset_id)
     }
 

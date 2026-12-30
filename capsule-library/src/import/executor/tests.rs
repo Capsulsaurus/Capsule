@@ -1256,6 +1256,63 @@ impl crate::import::StageObserver for SpoilsFirstCopy {
     }
 }
 
+/// Spoils the copy of the first file, and the second file itself once that is announced.
+struct SpoilsBoth {
+    first: SpoilsFirstCopy,
+    second: std::path::PathBuf,
+    stages: std::sync::Mutex<Vec<crate::import::StageEvent>>,
+}
+
+impl crate::import::StageObserver for SpoilsBoth {
+    fn now(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn stage(&self, event: crate::import::StageEvent) {
+        self.first.stage(event);
+        let mut stages = self.stages.lock().unwrap();
+        if stages
+            .last()
+            .is_some_and(|last| last.asset_id != event.asset_id)
+        {
+            fs::write(&self.second, vec![8; 100_000]).unwrap();
+        }
+        stages.push(event);
+    }
+}
+
+/// A file that has to be read in its turn is announced before that, and one that then cannot be taken
+/// ends as failed.
+#[test]
+fn a_file_read_in_its_turn_is_announced_first() {
+    use crate::import::ImportStage::{Failed, Processing, Queued};
+
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let photo = vec![7; 100_000];
+    write_files(src.path(), &[("1/a.jpg", &photo), ("2/a.jpg", &photo)]);
+    plan_in_order(src.path(), &["1", "2"]);
+    let mut ws = signed_workspace(lib.path());
+    let observer = std::sync::Arc::new(SpoilsBoth {
+        first: SpoilsFirstCopy {
+            staging: lib.path().join(".library/staging"),
+            spoiled: false.into(),
+        },
+        second: src.path().join("2/a.jpg"),
+        stages: std::sync::Mutex::default(),
+    });
+    ws.observe_import(Some(observer.clone()));
+
+    let summary = import_all(&mut ws, src.path());
+
+    assert_eq!(summary.imported_count(), 0, "{:?}", summary.outcomes);
+    let stages = observer.stages.lock().unwrap();
+    let second = stages.last().unwrap().asset_id;
+    let of_second = stages.iter().filter(|event| event.asset_id == second);
+    let of_second: Vec<_> = of_second.map(|event| event.stage).collect();
+    assert_eq!(of_second, [Queued, Processing, Failed]);
+    assert_ne!(stages[0].asset_id, second);
+}
+
 /// A staged copy that is not what was read is not signed. The second file of the export with the same
 /// bytes was only hashed, so it is read again to stand in (pipeline R1), and is refused if it has
 /// other bytes by then (E10).
@@ -1552,6 +1609,33 @@ fn a_relocation_ends_when_the_disk_dies_after_its_files_moved() {
     assert_eq!(summary.stopped, Some(gone));
     let counts = (summary.imported_count(), summary.error_count());
     assert_eq!((counts, summary.not_reached), ((8, 1), 39));
+}
+
+/// Pipeline S11 and M4: a TIFF is read once more for its EXIF, where it is if the run relocates. A
+/// source that goes away then stops the run like one that goes away before, and the file stays.
+#[cfg(unix)]
+#[test]
+fn a_source_that_goes_away_before_the_exif_of_a_tiff_stops_the_run() {
+    let dir = TempDir::new().unwrap();
+    let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+    let mut ws = signed_workspace(&lib);
+    fs::create_dir_all(&src).unwrap();
+    let mut tiff = b"II\x2A\0\x08\0\0\0".to_vec();
+    tiff.resize(1000, 0);
+    let path = src.join("a.tiff");
+    // The newest is taken first.
+    dated_file(&path, &tiff, 2000);
+    dated_file(&src.join("b.jpg"), b"later", 1000);
+    let config = in_mode(ImportMode::Relocate);
+    let planned = plan(&scan(std::slice::from_ref(&src)).unwrap(), ws.db(), &config).unwrap();
+    faults::lose(&src, &path, faults::Op::Open, 1);
+    let token = CancellationToken::new();
+    let summary = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+    assert_eq!(faults::bytes_read(&path), 1000, "it was read whole before");
+    let gone = SourceGone(src, Some(path.clone()));
+    assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
+    assert_eq!((summary.error_count(), summary.not_reached), (1, 1));
+    assert_eq!(fs::read(&path).unwrap(), tiff);
 }
 
 /// Pipeline S11: the disk of the source dies while the system still lists it from memory. The run
@@ -2678,4 +2762,57 @@ fn what_is_kept_does_not_depend_on_the_threads() {
     ] {
         assert!(import(limits) == alone, "{limits:?}");
     }
+}
+
+/// The time and place in the primary file of a group go before what an exporter's record says of the
+/// others. Where it cannot be read, none of them is signed with the record's (pipeline S10).
+#[test]
+fn a_group_waits_for_a_primary_file_that_does_not_read() {
+    use capsule_core::import::group::group_by_stem;
+
+    use crate::import::ImportRecords;
+    use crate::import::importers::{ExtractedImport, SourceEntry};
+    use crate::import::steady::faults::{Op, fail};
+
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("a.jpg", b"jpeg")]);
+    let run = |ws: &mut Workspace| {
+        let config = ImportConfig {
+            known: ImportRecords::of(lib_dir.path()).known_sources().unwrap(),
+            ..ImportConfig::default()
+        };
+        let files = ["a.jpg", "a.dng"].map(|name| src.path().join(name));
+        let files: Vec<_> = files.into_iter().filter(|path| path.exists()).collect();
+        let extracted = ExtractedImport {
+            entries: vec![SourceEntry {
+                candidate: group_by_stem(&files).remove(0),
+                metadata: ExtractedMetadata::default(),
+            }],
+            embedded_unread: true,
+            ..Default::default()
+        };
+        let index = SourceMetadataIndex::from_extracted(&extracted);
+        let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+        let primary = planned.actions[0].0.primary_path().clone();
+        let token = CancellationToken::new();
+        let summary =
+            execute_with_source_metadata(&planned, ws, &config, &index, noop_event, &token);
+        (primary, summary.unwrap())
+    };
+    let (jpeg, summary) = run(&mut ws);
+    assert_eq!(summary.imported_count(), 1);
+    write_files(src.path(), &[("a.dng", b"raw")]);
+    // The JPEG is as the first run recorded it, and is read for its time and place alone.
+    fail(&jpeg, Op::Open, 4);
+    let (primary, summary) = run(&mut ws);
+    assert_eq!(primary, jpeg);
+    assert_eq!(
+        (summary.imported_count(), summary.error_count()),
+        (0, 1),
+        "{summary:?}"
+    );
+    let (_, summary) = run(&mut ws);
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
 }

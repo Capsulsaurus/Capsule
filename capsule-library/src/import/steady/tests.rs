@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Cursor;
 
 use tempfile::TempDir;
 
@@ -111,4 +112,31 @@ fn a_run_begins_with_the_full_wait() {
     fail(&path, Op::Read, ATTEMPTS);
     assert!(read(&path).is_err());
     assert_eq!(paused(&path), WAITS.iter().sum());
+}
+/// A read that a signal cut short is asked for again by whoever reads, for as long as it says so. To
+/// repeat it from memory would never end.
+#[test]
+fn an_interrupted_read_goes_on() {
+    /// A file whose first read is interrupted, and which fails a test that asks in vain for ever.
+    struct Interrupted(Cursor<Vec<u8>>, u32);
+    impl Read for Interrupted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.1 += 1;
+            if self.1 == 1 {
+                // EINTR
+                return Err(io::Error::from_raw_os_error(4));
+            }
+            self.0.read(buf)
+        }
+    }
+
+    let file = Interrupted(Cursor::new(b"a photo".to_vec()), 0);
+    let read = unless_unread(file, |mut file| {
+        let mut buf = [0; 7];
+        let first = file.read(&mut buf).expect_err("it is passed on");
+        assert_eq!(first.kind(), ErrorKind::Interrupted);
+        assert_eq!(file.read(&mut buf).expect("the next one reads"), 7);
+        buf
+    });
+    assert_eq!(&read.expect("no read failed"), b"a photo");
 }

@@ -25,7 +25,7 @@ use jiff::civil::DateTime;
 use zip::extra_fields::ExtendedTimestamp;
 use zip::{CompressionMethod, ZipArchive};
 
-use crate::import::steady::{SteadyFile, faults, may_pass, retried};
+use crate::import::steady::{SteadyFile, faults, is_unread, may_pass, retried};
 
 /// The size and modification time of an import source, on disk or in an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,7 +455,7 @@ impl EntryReader {
         }
         let field = |at: usize| u64::from(u16::from_le_bytes([header[at], header[at + 1]]));
         let data_start = entry.header_start + 30 + field(26) + field(28);
-        // Only the local header has the time of creation. Times that do not read are not worth
+        // Only the local header has the time of creation. Times that make no sense are not worth
         // the file.
         let mut extra = Vec::new();
         let read = file
@@ -466,6 +466,9 @@ impl EntryReader {
                     .read_to_end(&mut extra)
             });
         if let Err(error) = read {
+            if is_unread(&error) {
+                return Err(error);
+            }
             tracing::debug!(%error, "import: the extra fields of an archive entry do not read");
             extra.clear();
         }
