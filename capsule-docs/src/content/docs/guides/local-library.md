@@ -229,7 +229,32 @@ a reject then, and the next sweep takes it again unless you give it `--pick` or 
 empty --library ./photos` deletes what is in the trash for good and frees its space, unless a snapshot still holds it.
 There is no hurry to do that with an alpha.
 
-## 9. Take your picks out
+## 9. Edit your picks, and take them out
+
+**Never edit a file in `media/`**: a changed file there counts as damaged. Send copies to a folder of their own, and
+collect what your editor makes of them. The folder needs as much room as the photos you send:
+
+```sh
+capsule edit-folder send ./edit --library ./photos --search is:pick --dry-run
+capsule edit-folder send ./edit --library ./photos --search is:pick
+```
+
+Edit the photos in `./edit` with any program. Save each result there under a name that starts like the photo's:
+`IMG_1_edited.jpg` goes back to `IMG_1.NEF`. Leave the file `capsule-edit.json` where it is. Then take the results into
+the library:
+
+```sh
+capsule edit-folder collect ./edit --library ./photos --dry-run
+capsule edit-folder collect ./edit --library ./photos
+```
+
+Each result is stacked with its photo, and the original stays as it was. Both commands write over nothing, and can be run
+again. Read what the second one prints before you delete the folder: a file whose name matches no photo is named there,
+and is not in the library ([](/guides/user-guide/#edit-in-another-program)).
+
+A later `capsule library check` notes that no import record names the results you collected. That is no problem.
+
+To give the picks to a program or a person outside Capsule, export them:
 
 ```sh
 capsule export run --library ./photos --out ./picks --search is:pick --preset archive --dry-run
@@ -239,9 +264,6 @@ capsule export run --library ./photos --out ./picks --search is:pick --preset ar
 This writes a ZIP into `./picks` with the originals under their own names, a folder for each album, and captions, flags
 and dates in files beside them. Without `--preset archive` it is for somebody else: files named by date, and nothing
 beside them. The ZIP needs as much room as the picks.
-
-**To edit a photo, edit an exported copy**, never the file in `media/`: a changed file there counts as damaged. Import
-the edited copy as a photo of its own.
 
 ## When something is wrong
 
