@@ -8,6 +8,7 @@ status: 0
   "assets": 1,
   "cache_pruned": 0,
   "derivatives_to_make": {
+    "maybe_sent": 0,
     "photos": 1,
     "previews_missing": 1,
     "previews_torn": 0,

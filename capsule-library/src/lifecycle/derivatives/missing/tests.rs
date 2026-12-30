@@ -688,6 +688,9 @@ fn nothing_is_signed_after_a_lost_record_until_the_feed_lists_none() {
     lose(&ws);
     ws.note_sent([id]);
     assert_eq!(run(&ws), withheld);
+    // A check does not name a command that would make nothing.
+    let checked = ws.derivatives_to_make(true);
+    assert_eq!((checked.photos, checked.maybe_sent), (0, 1));
 
     // The feed lists the thumbnail and no preview. The new record must not pass for the lost one.
     ws.note_listed(id, [DerivativeRole::Thumbnail]);

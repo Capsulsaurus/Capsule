@@ -63,6 +63,9 @@ pub struct DerivativesToMake {
     pub previews_missing: usize,
     /// Previews that were made and are gone, empty or short.
     pub previews_torn: usize,
+    /// Photos that lack one that is not made, because it may have been sent and the record of it is
+    /// lost.
+    pub maybe_sent: usize,
     /// Photos whose record of thumbnails cannot be read, as one of a newer version. They are left.
     pub unread: usize,
 }
@@ -100,8 +103,8 @@ impl Workspace {
     pub fn derivatives_to_make(&self, content: bool) -> DerivativesToMake {
         let mut to_make = DerivativesToMake::default();
         for asset in self.assets.values() {
-            let gaps = match self.derivative_gaps(asset, content) {
-                Ok(gaps) => gaps,
+            let (gaps, withheld) = match self.derivative_gaps(asset, content) {
+                Ok(found) => found,
                 Err(reason) => {
                     tracing::warn!(asset_id = %asset.asset_id, %reason, "library check: thumbnails not judged");
                     to_make.unread += 1;
@@ -124,6 +127,7 @@ impl Workspace {
             to_make.previews_torn += torn;
             to_make.previews_missing += missing;
             to_make.photos += usize::from(!gaps.is_empty());
+            to_make.maybe_sent += usize::from(withheld);
         }
         tracing::info!(
             ?to_make,

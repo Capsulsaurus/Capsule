@@ -4392,6 +4392,8 @@ async fn check_workspace(
 ) -> Result<()> {
     let repair = options.repair;
     let library = workspace.root().to_path_buf();
+    // So that the check counts what `library previews` would make. What cannot be read is logged.
+    let _ = sent::note(workspace).await;
     let mut report = integrity::check(workspace, options)
         .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
     if repair && !report.originals_wanted().is_empty() {

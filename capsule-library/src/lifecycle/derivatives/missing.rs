@@ -424,7 +424,8 @@ impl Workspace {
     /// The variants of `asset` that [`make_missing_derivatives`](Self::make_missing_derivatives)
     /// would try to make, each with whether a picture of it was made before and is gone or torn.
     /// Without `content` no picture is read, and one is torn when it has not the size that was signed.
-    /// Whether a photo never drawn can be is told by its ending.
+    /// Whether a photo never drawn can be is told by its ending. With it comes whether more is
+    /// missing that is not made because it may have been sent.
     ///
     /// # Errors
     ///
@@ -433,10 +434,10 @@ impl Workspace {
         &self,
         asset: &AssetState,
         content: bool,
-    ) -> std::result::Result<Vec<(DerivativeRole, bool)>, String> {
+    ) -> std::result::Result<(Vec<(DerivativeRole, bool)>, bool), String> {
         if asset_is_deleted(asset) || !self.may_derive(asset) || !self.has_original(&asset.asset_id)
         {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let manifests = stored_manifests(&self.derivatives_dir(asset), asset.asset_id)?;
         let whole = if content {
@@ -449,7 +450,12 @@ impl Workspace {
         let can_be_drawn = StillFormat::detect(&[], &asset.ext).is_some_and(|format| {
             format.is_decodable() && !(asset.is_from_guest() && format.needs_platform_decoder())
         });
-        Ok(missing_from(&whole)
+        let mut missing = missing_from(&whole);
+        let all = missing.len();
+        let lost = self.lost_tiers(asset, &manifests);
+        missing.retain(|(tier, _)| !lost.contains(&tier.role()));
+        let withheld = can_be_drawn && missing.len() < all;
+        let gaps = missing
             .into_iter()
             .map(|(tier, format)| {
                 let was_made = manifests.iter().any(|manifest| {
@@ -458,7 +464,8 @@ impl Workspace {
                 (tier.role(), was_made)
             })
             .filter(|(_, was_made)| *was_made || can_be_drawn)
-            .collect())
+            .collect();
+        Ok((gaps, withheld))
     }
 
     /// Whether the picture of `manifest` is here with the size that was signed, or the original

@@ -39,6 +39,7 @@ fn what_is_to_make_comes_with_its_command_and_a_leftover_with_its_path() {
             photos: 4,
             thumbnails_torn: 3,
             previews_missing: 2,
+            maybe_sent: 5,
             unread: 1,
             ..DerivativesToMake::default()
         },
@@ -50,6 +51,7 @@ fn what_is_to_make_comes_with_its_command_and_a_leftover_with_its_path() {
         "{said}"
     );
     assert!(said.contains("of 1 photo(s) cannot be read"), "{said}");
+    assert!(said.contains("note: 5 photo(s) lack"), "{said}");
 
     assert_eq!(render_leftovers(&[]), "");
     let said = render_leftovers(&[PathBuf::from("/photos/media/left.bin")]);

@@ -116,7 +116,8 @@ pub enum StoppedEarly {
     SourceGone {
         /// The source.
         path: String,
-        /// The file in it whose read failed. If each run ends there, `--exclude` leaves it out.
+        /// A file in it whose read failed, at or near the place where the source went away. If each
+        /// run ends there, `--exclude` leaves it or its folder out.
         file: Option<String>,
     },
     /// The volume of the library had no room for the next file.

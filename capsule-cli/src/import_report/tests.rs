@@ -396,7 +396,7 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         assert!(undone.contains("run the same command again"), "{undone}");
         if kind == "source_gone" {
             assert_eq!(json["stopped"]["file"], "/mnt/bad.jpg");
-            assert!(undone.contains("at /mnt/bad.jpg") && undone.contains("--exclude"));
+            assert!(undone.contains("at or near /mnt/bad.jpg") && undone.contains("--exclude"));
         }
         let line = summary_line(&report);
         assert!(line.contains("Stopped with 4 file(s) to go"), "{line}");

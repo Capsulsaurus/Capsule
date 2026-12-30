@@ -79,6 +79,14 @@ pub(crate) fn render_to_make(to_make: DerivativesToMake, root: &Path) -> String 
             quoted(root)
         );
     }
+    if to_make.maybe_sent > 0 {
+        let _ = writeln!(
+            out,
+            "note: {} photo(s) lack a thumbnail or a preview that may have been sent, with no record \
+             left of it, so it is not made again here. The photos are not affected.",
+            to_make.maybe_sent
+        );
+    }
     if to_make.unread > 0 {
         let _ = writeln!(
             out,

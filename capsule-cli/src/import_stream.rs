@@ -106,8 +106,8 @@ pub struct StreamPause {
     /// The English detail, when there is one. For `source_gone`, the path of the source, and for
     /// `library_gone` that of the library.
     pub detail: Option<String>,
-    /// For `source_gone`, the file whose read failed. If each run ends there, `--exclude` leaves it
-    /// out.
+    /// For `source_gone`, a file whose read failed, at or near the place where the source went away.
+    /// If each run ends there, `--exclude` leaves it or its folder out.
     pub file: Option<String>,
 }
 

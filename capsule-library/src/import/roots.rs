@@ -22,16 +22,18 @@ use crate::library::volume::is_of_the_device;
 )]
 pub struct SourceGone(
     pub PathBuf,
-    /// The file or folder in it whose read failed.
+    /// A file or folder in it whose read failed. Files are read ahead on many threads, so the one that
+    /// takes the disk away can be another that was read at the same time.
     pub Option<PathBuf>,
 );
 
 /// What to do if the source goes away at `file` in every run, as one that a damaged place on a disk
-/// takes off the bus does. No run would come further.
+/// takes off the bus does, or near it. No run would come further.
 #[must_use]
 pub fn way_past(file: &Path) -> String {
     format!(
-        ". It went away at {}. If it does so every time, leave that file out with --exclude",
+        ". It went away at or near {}. If it does so every time, leave out that file, or the folder it \
+         is in, with --exclude",
         file.display()
     )
 }

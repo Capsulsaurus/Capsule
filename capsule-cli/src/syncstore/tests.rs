@@ -160,14 +160,13 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
 /// An asset the feed lists counts as listed though its entry was never verified.
 #[tokio::test]
 async fn an_unverified_entry_is_a_listed_asset() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::now_v7();
     assert!(listed_assets(&db).await.unwrap().is_empty());
     let entries = vec![entry(b"album", asset.as_bytes(), 1, ChangeKind::Created)];
     land_page(&db, &page(entries, 0x11)).await.unwrap();
     assert!(verified_heads(&db).await.unwrap().is_empty());
     assert_eq!(listed_assets(&db).await.unwrap(), [asset]);
-    let _ = std::fs::remove_file(path);
 }
 
 /// A reset for a new sync epoch drops the cursor and the floor and keeps every row (#697).
