@@ -18,6 +18,7 @@
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -686,10 +687,15 @@ impl Decided {
             return None;
         }
         let path = candidate.primary_path();
-        let scanned =
-            |at: &Path, len: u64| scan_embedded(path, at, len).map(|exif| Embedded::of(&exif));
+        let scanned = |at: &Path, len: u64| {
+            let (exif, container_time) = scan_embedded(path, at, len)?;
+            Ok::<_, io::Error>(Embedded::of(&exif).with_container_time(container_time))
+        };
         let says = match self.taken.get(path)? {
-            Taken::Read(_, source) => return Some(Embedded::of(source.exif())),
+            Taken::Read(_, source) => {
+                let container_time = source.container_time().cloned();
+                return Some(Embedded::of(source.exif()).with_container_time(container_time));
+            }
             Taken::Staged(staged, _) if let Ok(copy) = &staged.copy => {
                 scanned(copy.path(), staged.stat.len)
             }

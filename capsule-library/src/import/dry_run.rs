@@ -79,9 +79,13 @@ pub fn foresee(
         }
         // The time in the primary file goes for the others of its candidate too.
         let primary = candidate.primary_path();
-        let primary_dated = candidate.members.len() > 1
-            && copies.embedded_unread()
-            && unless_gone(&plan.roots, primary, outlook(primary))?.is_ok_and(|file| file.dated);
+        let (primary_dated, primary_container_dated) =
+            if candidate.members.len() > 1 && copies.embedded_unread() {
+                unless_gone(&plan.roots, primary, outlook(primary))?
+                    .map_or((false, false), |file| (file.dated, file.container_dated))
+            } else {
+                (false, false)
+            };
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
             let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
                 // It opens, but the plan could not read it to its end.
@@ -102,7 +106,7 @@ pub fn foresee(
                             CaptureSource::Embedded
                         } else if let Some(source) = folded().filter(|it| !it.is_stand_in()) {
                             source
-                        } else if file.container_dated {
+                        } else if file.container_dated || primary_container_dated {
                             CaptureSource::Container
                         } else if let Some(stand_in) = folded() {
                             stand_in

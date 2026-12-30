@@ -265,15 +265,20 @@ where
 }
 
 /// The EXIF of the source `src`, whose `size` bytes are at `at`, with the time of the camera's clock
-/// for a video too.
-pub(crate) fn scan_embedded(src: &Path, at: &Path, size: u64) -> io::Result<ExifExtract> {
+/// for a video too, and what the container of a video states.
+pub(crate) fn scan_embedded(
+    src: &Path,
+    at: &Path,
+    size: u64,
+) -> io::Result<(ExifExtract, Option<ResolvedCapture>)> {
     let ext = source_extension(src);
     if !is_video(&content_type_for(&ext)) {
-        return scan_exif(at, size);
+        return Ok((scan_exif(at, size)?, None));
     }
     let mut file = SourceFile::open(at)?;
     let is_video = is_video_file(&read_head(&mut file)?, &ext);
-    Ok(scan_facts(at, size, file, is_video)?.0)
+    let (exif, video) = scan_facts(at, size, file, is_video)?;
+    Ok((exif, video.container_time))
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
@@ -406,18 +411,19 @@ fn folded_capture(
     (ResolvedCapture::outside(whole), CaptureSource::ImportClock)
 }
 
-/// What an adapter's folded time was taken from: the EXIF of the file this one is an edit of, which
-/// alone says how its offset was found, else the exporter's record, or what that says it only has a
-/// `stand_in` from.
+/// What an adapter's folded time was taken from: `stand_in` where that is given, for a record that
+/// only has a date standing in for one and for the container of the video this file is an edit of.
+/// Else the EXIF of the file this one is an edit of, which says how its offset was found, or the
+/// exporter's record.
 pub(crate) fn folded_source(
     capture: &ResolvedCapture,
     stand_in: Option<CaptureSource>,
 ) -> CaptureSource {
-    if capture.tz.is_some() {
+    stand_in.unwrap_or(if capture.tz.is_some() {
         CaptureSource::Embedded
     } else {
-        stand_in.unwrap_or(CaptureSource::Exporter)
-    }
+        CaptureSource::Exporter
+    })
 }
 
 /// GPS [precedence](folded_capture) at the write site: this file's own EXIF fix wins over the
@@ -756,6 +762,11 @@ impl ReadSource {
     /// What the camera wrote in the file, the time of a video included.
     pub(crate) fn exif(&self) -> &ExifExtract {
         &self.exif
+    }
+
+    /// The time the container of a video states.
+    pub(crate) fn container_time(&self) -> Option<&ResolvedCapture> {
+        self.video.container_time.as_ref()
     }
 
     /// Scan and decode the copy `staged` was made of `src`. With `ahead`, the tiers are encoded as
