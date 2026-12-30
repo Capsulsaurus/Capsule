@@ -60,6 +60,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   and take longer, on all cores. Stop it with Ctrl-C when you need the machine; the next run goes on from
   there. Run it before `capsule push`, which otherwise makes them one photo at a time. After an update it
   also makes what an earlier version could not, such as those of a photo format that is new to Capsule.
+- An extracted Google Takeout among the files, or one of its archives, stops the import before its first file
+  unless you add `--provider takeout`, because its photos would lose their dates and captions. The message
+  names the folders and the commands for both parts ([](/guides/google-photos-migration/)).
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
   would get no preview yet. With `--json` it lists every file. To find duplicates it reads the whole source,

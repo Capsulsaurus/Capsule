@@ -83,7 +83,7 @@ pub(super) fn missing_part(parts: &BTreeSet<Vec<u32>>) -> Option<String> {
 
 /// Whether `name` is the folder every part holds, as an unpacker names it: `Takeout`, and
 /// `Takeout 2` or `Takeout (1)` when there is one already.
-fn is_takeout_folder(name: &OsStr) -> bool {
+pub(in crate::import::importers) fn is_takeout_folder(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_lowercase();
     name.strip_prefix("takeout").is_some_and(|rest| {
         let number = rest.trim_start_matches([' ', '-', '_', '(']);
@@ -94,7 +94,7 @@ fn is_takeout_folder(name: &OsStr) -> bool {
 
 /// Whether `name` is the folder of the photos in an export, which keeps its first word in every
 /// language (`Google Photos`, `Google Fotos`). `Google Drive` is where a user keeps an export.
-fn is_google_folder(name: &OsStr) -> bool {
+pub(in crate::import::importers) fn is_google_folder(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_lowercase();
     name.starts_with("google ") && !name.starts_with("google drive")
 }

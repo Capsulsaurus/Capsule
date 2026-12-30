@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">이 패턴은 사용할 수 없습니다: %s</string>
     <string name="app_import_folders_exclude_field">제외할 항목(예: *.mov 또는 Thumbnails)</string>
     <string name="app_import_folders_exclude_name">%s 제외</string>
+    <string name="app_import_folders_export_as_files">일반 파일로 가져오기</string>
+    <string name="app_import_folders_export_leave_out">내보내기 자료 제외</string>
+    <string name="app_import_folders_failed_export">이 폴더에 Google Takeout 내보내기 자료가 있습니다:\n%1$s\n\n일반 파일로 가져오면 내보내기 자료의 기록에만 있는 날짜, 장소, 설명, 앨범이 사진에서 사라집니다. 이 앱은 그 기록을 읽을 수 없습니다.\n\n여기서는 내보내기 자료를 제외하고 이 창을 닫은 다음, 터미널에서 먼저 가져오세요:\n%2$s\n\n그런 다음 나머지를 여기에서 가져오세요. 나머지를 먼저 가져오면 양쪽에 있는 사진에는 기록의 내용이 들어가지 않습니다.</string>
     <string name="app_import_folders_failed_folder">앨범으로 만들 수 없는 폴더가 있습니다. 이름을 바꾸거나 제외하세요. %s</string>
     <string name="app_import_folders_failed_other">파일을 가져올 수 없습니다: %s</string>
     <string name="app_import_folders_flag">새 사진의 깃발</string>

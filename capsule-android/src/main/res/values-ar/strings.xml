@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">لا يمكن استخدام هذا النمط: %s</string>
     <string name="app_import_folders_exclude_field">استبعاد، مثل ‎*.mov أو Thumbnails</string>
     <string name="app_import_folders_exclude_name">استبعاد %s</string>
+    <string name="app_import_folders_export_as_files">استيراد كملفات عادية</string>
+    <string name="app_import_folders_export_leave_out">استبعاد التصدير</string>
+    <string name="app_import_folders_failed_export">تحتوي هذه المجلدات على تصدير من Google Takeout:\n%1$s\n\nعند استيراده كملفات عادية ستفقد صوره التواريخ والأماكن والتعليقات والألبومات الموجودة في سجلات التصدير فقط. لا يستطيع هذا التطبيق قراءة تلك السجلات.\n\nاستبعد التصدير هنا، وأغلق هذه النافذة، واستورده أولًا في الطرفية:\n%2$s\n\nثم استورد الباقي هنا. إذا استوردت الباقي أولًا، فلن تحصل الصور الموجودة في كليهما على ما تقوله السجلات.</string>
     <string name="app_import_folders_failed_folder">لا يمكن تحويل أحد المجلدات إلى ألبوم. أعد تسميته أو استبعده. %s</string>
     <string name="app_import_folders_failed_other">تعذّر استيراد الملفات: %s</string>
     <string name="app_import_folders_flag">علامة الصور الجديدة</string>

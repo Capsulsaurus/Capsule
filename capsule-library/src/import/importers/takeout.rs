@@ -57,6 +57,8 @@ use crate::import::walk::{Met, walk};
 
 mod layout;
 
+pub(super) use self::layout::{is_google_folder, is_takeout_folder};
+
 /// Minimum shared-prefix length before the truncation fallback will pair a media file with a
 /// truncated JSON sidecar — long enough that unrelated files in the same folder never collide.
 const TRUNCATION_MIN_PREFIX: usize = 16;
@@ -291,6 +293,31 @@ fn strip_supplemental(s: &str) -> &str {
         }
         _ => s,
     }
+}
+
+/// Whether the file at `path` has the name of a record of a photo and of nothing else:
+/// `photo.jpg.supplemental-metadata.json`, cut short after its first two letters at the earliest. The
+/// older `photo.jpg.json` is a name that others use as well.
+pub(super) fn has_supplemental_name(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    let Some(body) = name.strip_suffix(".json") else {
+        return false;
+    };
+    let (body, _) = split_trailing_dup(body);
+    let tail = body.strip_prefix(strip_supplemental(&body));
+    tail.is_some_and(|tail| tail.starts_with(".su"))
+}
+
+/// Whether the file at `path` has the name of an album's manifest, numbered or not.
+pub(super) fn is_album_manifest(path: &Path) -> bool {
+    let name = file_name_lower(path);
+    let stem = name.strip_suffix(".json");
+    stem.is_some_and(|stem| split_trailing_dup(stem).0 == "metadata")
+}
+
+/// Whether the file at `path` is an archive with the name Takeout gives a part of an export.
+pub(super) fn is_part_archive(path: &Path) -> bool {
+    is_zip(path) && PartName::parse(path).is_some()
 }
 
 /// Insert the counter `n` of a repeated name where a media file has it: `photo.jpg` and 1 give

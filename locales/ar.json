@@ -3119,6 +3119,21 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "استيراد كملفات عادية",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "استبعاد التصدير",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "تحتوي هذه المجلدات على تصدير من Google Takeout:\n{folders}\n\nعند استيراده كملفات عادية ستفقد صوره التواريخ والأماكن والتعليقات والألبومات الموجودة في سجلات التصدير فقط. لا يستطيع هذا التطبيق قراءة تلك السجلات.\n\nاستبعد التصدير هنا، وأغلق هذه النافذة، واستورده أولًا في الطرفية:\n{command}\n\nثم استورد الباقي هنا. إذا استوردت الباقي أولًا، فلن تحصل الصور الموجودة في كليهما على ما تقوله السجلات.",
+    "origin": "machine",
+    "source": "77cfb5f358dc4533"
+  },
   "app.import_folders.failed.folder": {
     "message": "لا يمكن تحويل أحد المجلدات إلى ألبوم. أعد تسميته أو استبعده. {detail}",
     "origin": "machine",

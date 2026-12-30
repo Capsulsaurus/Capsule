@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use capsule_app::pass::{Give, StepFlag, Verb};
 use capsule_app::session::ImportFailure;
+use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
@@ -439,6 +440,18 @@ impl Strings {
             ImportFailure::SourceGone(gone) => self.gone(&gone.0),
             ImportFailure::LibraryGone(gone) => self.gone(&gone.0),
             ImportFailure::NoSpace(space) => self.no_space(*space, size),
+            ImportFailure::Export(found) => {
+                let (mut folders, more) = found.folder_lines();
+                if more > 0 {
+                    folders.push(format!("+ {more}"));
+                }
+                let (folders, command) = (folders.join("\n"), foreign_export::command(found));
+                let both = [
+                    ("folders", Value::Str(&folders)),
+                    ("command", Value::Str(&command)),
+                ];
+                self.with("app.import_folders.failed.export", &both)
+            }
             ImportFailure::Folder(error) => {
                 let detail = error.to_string();
                 let detail = [("detail", Value::Str(&detail))];

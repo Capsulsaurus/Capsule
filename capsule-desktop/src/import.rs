@@ -19,10 +19,10 @@ use capsule_cli::import_report::folders::{AlbumRef, FolderReport};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    BadPattern, CancellationToken, DefaultAlbumContext, Exclusions, FileForecast, FolderAlbums,
-    ImportActionPlan, ImportConfig, ImportOutcome, ImportProgressEvent, ImportRecords,
-    KnownSources, ReadSoFar, ReadingStopped, foresee, plan_by_reading_while,
-    scan_paths_with_records,
+    BadPattern, CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FileForecast,
+    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportOutcome,
+    ImportProgressEvent, ImportRecords, KnownSources, ReadSoFar, ReadingStopped, foresee,
+    literally, pattern_of_folder, plan_by_reading_while, scan_paths_with_records,
 };
 use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
@@ -38,6 +38,8 @@ pub struct Request {
     pub folders_as_albums: bool,
     /// The flag of what is new (`--flag`).
     pub flag: CullFlag,
+    /// Whether another service's export is read as ordinary files (`--as-files`).
+    pub as_files: bool,
     /// Whether files that an earlier run recorded are not read again (`--skip-unchanged`).
     pub skip_unchanged: bool,
 }
@@ -52,6 +54,11 @@ impl Request {
         Ok(Import {
             sources: self.sources.clone(),
             exclusions: Exclusions::new(&self.left_out)?,
+            foreign: if self.as_files {
+                ForeignExports::AsFiles
+            } else {
+                ForeignExports::Refuse
+            },
             album: None,
             folders_as_albums: self.folders_as_albums,
             skip_unchanged: self.skip_unchanged,
@@ -74,6 +81,21 @@ impl Request {
         }
         Ok(())
     }
+
+    /// Leave out every folder of `found`. One that is a source itself is taken off the sources.
+    pub fn leave_out_export(&mut self, found: &ExportFound) {
+        for export in &found.exports {
+            if self.sources.contains(&export.folder) {
+                self.sources.retain(|source| *source != export.folder);
+                continue;
+            }
+            let pattern = pattern_of_folder(&export.folder.to_string_lossy());
+            if pattern.is_none_or(|pattern| self.leave_out(pattern).is_err()) {
+                // The next check or import finds it again and says so.
+                tracing::warn!(folder = %export.folder.display(), "no pattern leaves this folder out");
+            }
+        }
+    }
 }
 
 /// The pattern of every file with this extension. `None` for the files without one, which no pattern
@@ -82,14 +104,6 @@ impl Request {
 pub fn pattern_of_type(extension: &str) -> Option<String> {
     let is_known = !extension.is_empty() && !extension.contains(char::REPLACEMENT_CHARACTER);
     is_known.then(|| format!("*.{}", literally(extension)))
-}
-
-/// The pattern of the folder at this absolute path, and all it holds. `None` for one whose name is
-/// not text, which no pattern can write.
-#[must_use]
-pub fn pattern_of_folder(folder: &str) -> Option<String> {
-    let is_text = !folder.contains(char::REPLACEMENT_CHARACTER);
-    is_text.then(|| format!("{}/", literally(folder)))
 }
 
 /// The folders of `report`, each with the files of all folders in it too: what the pattern of that
@@ -123,19 +137,6 @@ pub fn draw_first<T, R>(
 ) -> (Vec<R>, usize) {
     let drawn = items.by_ref().take(most).map(draw).collect();
     (drawn, items.count())
-}
-
-/// A pattern that matches `text` and nothing else.
-fn literally(text: &str) -> String {
-    let mut pattern = String::new();
-    for sign in text.chars() {
-        if matches!(sign, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
-            pattern.extend(['[', sign, ']']);
-        } else {
-            pattern.push(sign);
-        }
-    }
-    pattern
 }
 
 // ── The dry run ──────────────────────────────────────────────────────────────
@@ -243,7 +244,8 @@ fn read(
         .to_import()
         .map_err(|error| ImportFailure::Other(error.to_string()))?;
     all_there(&import.sources).map_err(ImportFailure::SourceGone)?;
-    let (scan, source) = scan_paths_with_records(&import.sources, &import.exclusions)?;
+    let (scan, source) =
+        scan_paths_with_records(&import.sources, &import.exclusions, import.foreign)?;
     let folders = if request.folders_as_albums {
         let folders = FolderAlbums::new(&scan, &import.sources, &look.albums)?;
         Some(folders)

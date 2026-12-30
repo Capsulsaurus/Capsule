@@ -70,8 +70,19 @@ unreadable.
 - Add `--dry-run` to see what would be imported without importing it, and `--exclude '*.mp4'` to leave files
   out. The report names each one. Do not leave out one of the numbered parts: the run stops, because a part
   can hold the captions and dates of photos in the others.
-- Without `--provider takeout`, the Takeout JSON is ignored: originals import, but albums,
+- Without `--provider takeout`, an import that finds an export stops before its first file and names its
+  folders. `--as-files` imports the export as ordinary files all the same: the photos come in, but albums,
   favorites, captions and JSON-only times and locations do not.
+- An export that lies among other files, as on an old drive, takes two runs. **Import the export first.** Of a
+  photo that is in both, the library keeps what the first import says of it:
+
+  ```sh
+  capsule import /mnt/drive/old/Takeout --provider takeout --library ~/capsule-library
+  capsule import /mnt/drive --exclude '/mnt/drive/old/Takeout/' --library ~/capsule-library
+  ```
+
+  The second run may use `--relocate` or `--folders-as-albums`, which an export cannot. A photo that the
+  export brought already then stays where it is.
 - `--move` is refused for an archive, because a file cannot be deleted out of one. Do not use it on
   extracted folders either; copying keeps your fallback intact.
 - Re-running is **idempotent**: existing assets are skipped by content hash. Re-run to resume an

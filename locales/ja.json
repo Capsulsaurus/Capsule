@@ -3119,6 +3119,21 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "通常のファイルとして読み込む",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "書き出しデータを除外",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "これらのフォルダには Google Takeout の書き出しデータがあります:\n{folders}\n\n通常のファイルとして読み込むと、書き出しデータの記録にしかない日付、場所、説明、アルバムが写真から失われます。このアプリはその記録を読み取れません。\n\nここでは書き出しデータを除外し、このウインドウを閉じて、先にターミナルで読み込んでください:\n{command}\n\nその後、残りをここで読み込んでください。残りを先に読み込むと、両方にある写真には記録の内容が付きません。",
+    "origin": "machine",
+    "source": "77cfb5f358dc4533"
+  },
   "app.import_folders.failed.folder": {
     "message": "アルバムにできないフォルダがあります。名前を変更するか、除外してください。{detail}",
     "origin": "machine",

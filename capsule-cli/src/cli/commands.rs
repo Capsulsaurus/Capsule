@@ -120,6 +120,11 @@ pub(crate) enum Commands {
         /// membership) is folded into the imported assets.
         #[arg(long, value_name = "PROVIDER")]
         provider: Option<ImportProviderArg>,
+        /// Read another service's export as ordinary files. Without this or `--provider`, an import
+        /// that finds the records of a Google Takeout export stops before its first file, because the
+        /// photos would lose the dates, places, captions and albums that only the records have
+        #[arg(long, conflicts_with = "provider")]
+        as_files: bool,
         /// Leave out what matches this pattern, and name each file left out. Repeatable. A pattern
         /// without a `/`, such as `*.mov`, matches the name of a file or folder at any depth; one
         /// with a `/` matches the path below the source, or an absolute path. A folder is left out

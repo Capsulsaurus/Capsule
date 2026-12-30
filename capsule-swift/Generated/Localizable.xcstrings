@@ -52441,6 +52441,252 @@
         }
       }
     },
+    "app.import_folders.export.as_files": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استيراد كملفات عادية"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als normale Dateien importieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import as Ordinary Files"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importar como archivos normales"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importer comme fichiers ordinaires"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सामान्य फ़ाइलों के रूप में इंपोर्ट करें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importa come file normali"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通常のファイルとして読み込む"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일반 파일로 가져오기"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importar como arquivos comuns"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Импортировать как обычные файлы"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作为普通文件导入"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以一般檔案匯入"
+          }
+        }
+      }
+    },
+    "app.import_folders.export.leave_out": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استبعاد التصدير"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export auslassen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave Out the Export"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Omitir la exportación"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exclure l’export"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "एक्सपोर्ट छोड़ें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escludi l’esportazione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出しデータを除外"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내보내기 자료 제외"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deixar a exportação de fora"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не импортировать экспорт"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排除导出内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排除匯出內容"
+          }
+        }
+      }
+    },
+    "app.import_folders.failed.export": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحتوي هذه المجلدات على تصدير من Google Takeout:\n%1$@\n\nعند استيراده كملفات عادية ستفقد صوره التواريخ والأماكن والتعليقات والألبومات الموجودة في سجلات التصدير فقط. لا يستطيع هذا التطبيق قراءة تلك السجلات.\n\nاستبعد التصدير هنا، وأغلق هذه النافذة، واستورده أولًا في الطرفية:\n%2$@\n\nثم استورد الباقي هنا. إذا استوردت الباقي أولًا، فلن تحصل الصور الموجودة في كليهما على ما تقوله السجلات."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Ordner enthalten einen Google-Takeout-Export:\n%1$@\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n%2$@\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These folders hold a Google Takeout export:\n%1$@\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export's records have. This app can't read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n%2$@\n\nThen import the rest here. If you import the rest first, photos that are in both don't get what the records say."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estas carpetas contienen una exportación de Google Takeout:\n%1$@\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n%2$@\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ces dossiers contiennent un export Google Takeout :\n%1$@\n\nImportées comme fichiers ordinaires, ses photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches de l’export. Cette app ne peut pas lire ces fiches.\n\nExcluez l’export ici, fermez cette fenêtre et importez-le d’abord dans un terminal :\n%2$@\n\nImportez ensuite le reste ici. Si vous importez d’abord le reste, les photos présentes des deux côtés ne reçoivent pas ce que disent les fiches."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इन फ़ोल्डरों में Google Takeout का एक्सपोर्ट है:\n%1$@\n\nसामान्य फ़ाइलों के रूप में इंपोर्ट करने पर इसकी फ़ोटो वे तारीखें, स्थान, कैप्शन और एल्बम खो देंगी जो केवल एक्सपोर्ट के रिकॉर्ड में हैं। यह ऐप उन रिकॉर्ड को नहीं पढ़ सकता।\n\nयहाँ एक्सपोर्ट को छोड़ दें, यह विंडो बंद करें और पहले उसे टर्मिनल में इंपोर्ट करें:\n%2$@\n\nफिर बाकी को यहाँ इंपोर्ट करें। अगर आप बाकी को पहले इंपोर्ट करते हैं, तो दोनों में मौजूद फ़ोटो को रिकॉर्ड की जानकारी नहीं मिलती।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queste cartelle contengono un’esportazione di Google Takeout:\n%1$@\n\nImportate come file normali, le sue foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede dell’esportazione. Questa app non può leggere quelle schede.\n\nEscludi qui l’esportazione, chiudi questa finestra e importala prima in un terminale:\n%2$@\n\nPoi importa qui il resto. Se importi prima il resto, le foto presenti in entrambi non ricevono i dati delle schede."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのフォルダには Google Takeout の書き出しデータがあります:\n%1$@\n\n通常のファイルとして読み込むと、書き出しデータの記録にしかない日付、場所、説明、アルバムが写真から失われます。このアプリはその記録を読み取れません。\n\nここでは書き出しデータを除外し、このウインドウを閉じて、先にターミナルで読み込んでください:\n%2$@\n\nその後、残りをここで読み込んでください。残りを先に読み込むと、両方にある写真には記録の内容が付きません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 폴더에 Google Takeout 내보내기 자료가 있습니다:\n%1$@\n\n일반 파일로 가져오면 내보내기 자료의 기록에만 있는 날짜, 장소, 설명, 앨범이 사진에서 사라집니다. 이 앱은 그 기록을 읽을 수 없습니다.\n\n여기서는 내보내기 자료를 제외하고 이 창을 닫은 다음, 터미널에서 먼저 가져오세요:\n%2$@\n\n그런 다음 나머지를 여기에서 가져오세요. 나머지를 먼저 가져오면 양쪽에 있는 사진에는 기록의 내용이 들어가지 않습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estas pastas contêm uma exportação do Google Takeout:\n%1$@\n\nImportadas como arquivos comuns, as fotos perderiam as datas, os lugares, as legendas e os álbuns que só estão nos registros da exportação. Este app não consegue ler esses registros.\n\nDeixe a exportação de fora aqui, feche esta janela e importe-a primeiro em um terminal:\n%2$@\n\nDepois importe o resto aqui. Se você importar o resto primeiro, as fotos que estão nos dois não recebem o que os registros dizem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этих папках находится экспорт Google Takeout:\n%1$@\n\nПри импорте как обычных файлов его фото потеряли бы даты, места, подписи и альбомы, которые есть только в записях экспорта. Это приложение не может прочитать эти записи.\n\nИсключите экспорт здесь, закройте это окно и сначала импортируйте его в терминале:\n%2$@\n\nЗатем импортируйте остальное здесь. Если сначала импортировать остальное, фото, которые есть и там и там, не получат данных из записей."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些文件夹包含 Google Takeout 导出内容：\n%1$@\n\n如果作为普通文件导入，其中的照片会丢失只存在于导出记录中的日期、地点、说明和相簿。此应用无法读取这些记录。\n\n请在此处排除导出内容，关闭此窗口，并先在终端中导入：\n%2$@\n\n然后在此处导入其余内容。如果先导入其余内容，两边都有的照片将得不到记录中的信息。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些資料夾包含 Google Takeout 匯出內容：\n%1$@\n\n若以一般檔案匯入，其中的照片會失去只存在於匯出記錄中的日期、地點、說明和相簿。此 App 無法讀取這些記錄。\n\n請在此處排除匯出內容，關閉此視窗，並先在終端機中匯入：\n%2$@\n\n然後在此處匯入其餘內容。若先匯入其餘內容，兩邊都有的照片將得不到記錄中的資訊。"
+          }
+        }
+      }
+    },
     "app.import_folders.failed.folder": {
       "localizations": {
         "ar": {

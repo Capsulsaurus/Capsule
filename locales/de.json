@@ -3119,6 +3119,21 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "Als normale Dateien importieren",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Export auslassen",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Diese Ordner enthalten einen Google-Takeout-Export:\n{folders}\n\nAls normale Dateien importiert, würden seine Fotos die Daten, Orte, Bildunterschriften und Alben verlieren, die nur in den Einträgen des Exports stehen. Diese App kann die Einträge nicht lesen.\n\nLass den Export hier aus, schließe dieses Fenster und importiere ihn zuerst in einem Terminal:\n{command}\n\nImportiere danach hier den Rest. Wenn du den Rest zuerst importierst, bekommen Fotos, die in beidem sind, die Angaben aus den Einträgen nicht.",
+    "origin": "machine",
+    "source": "77cfb5f358dc4533"
+  },
   "app.import_folders.failed.folder": {
     "message": "Ein Ordner kann kein Album werden. Benenne ihn um oder lass ihn aus. {detail}",
     "origin": "machine",

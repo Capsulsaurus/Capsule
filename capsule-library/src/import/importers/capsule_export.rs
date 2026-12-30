@@ -89,7 +89,9 @@ struct Listed {
 
 /// Remove the files that Capsule's own export wrote beside the photos from `files`, and return what
 /// they say. One that describes no file, or that is damaged, is named in `notes`. One that a failing read
-/// kept from being known stays in `files`, and is named with the photo beside it in [`Export::unread`].
+/// kept from being known stays in `files`, and is named with the photo beside it in
+/// [`Export::unread`]. So is one of `known_unread`, the files that an earlier look could not read, unless it
+/// is known now.
 ///
 /// # Errors
 ///
@@ -98,10 +100,16 @@ pub(crate) fn take(
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
     roots: &[SourceRoot],
+    known_unread: &BTreeMap<PathBuf, String>,
 ) -> Result<Export, SourceGone> {
     let mut own: BTreeMap<PathBuf, Own> = BTreeMap::new();
     for path in files.iter() {
-        if let Some(recognised) = recognise(path, roots)? {
+        // Its first bytes can tell what a file is that does not read to its end.
+        let recognised = recognise(path, roots)?.or_else(|| {
+            let reason = known_unread.get(path)?;
+            Some(Own::Unread(reason.clone()))
+        });
+        if let Some(recognised) = recognised {
             own.insert(path.clone(), recognised);
         }
     }

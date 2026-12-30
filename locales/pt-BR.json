@@ -3119,6 +3119,21 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "Importar como arquivos comuns",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Deixar a exportação de fora",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Estas pastas contêm uma exportação do Google Takeout:\n{folders}\n\nImportadas como arquivos comuns, as fotos perderiam as datas, os lugares, as legendas e os álbuns que só estão nos registros da exportação. Este app não consegue ler esses registros.\n\nDeixe a exportação de fora aqui, feche esta janela e importe-a primeiro em um terminal:\n{command}\n\nDepois importe o resto aqui. Se você importar o resto primeiro, as fotos que estão nos dois não recebem o que os registros dizem.",
+    "origin": "machine",
+    "source": "77cfb5f358dc4533"
+  },
   "app.import_folders.failed.folder": {
     "message": "Uma pasta não pode virar álbum. Renomeie-a ou deixe-a de fora. {detail}",
     "origin": "machine",

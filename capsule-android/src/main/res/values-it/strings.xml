@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">Questo modello non può essere usato: %s</string>
     <string name="app_import_folders_exclude_field">Escludi, ad esempio *.mov o Thumbnails</string>
     <string name="app_import_folders_exclude_name">Escludi %s</string>
+    <string name="app_import_folders_export_as_files">Importa come file normali</string>
+    <string name="app_import_folders_export_leave_out">Escludi l’esportazione</string>
+    <string name="app_import_folders_failed_export">Queste cartelle contengono un’esportazione di Google Takeout:\n%1$s\n\nImportate come file normali, le sue foto perderebbero le date, i luoghi, le didascalie e gli album che si trovano solo nelle schede dell’esportazione. Questa app non può leggere quelle schede.\n\nEscludi qui l’esportazione, chiudi questa finestra e importala prima in un terminale:\n%2$s\n\nPoi importa qui il resto. Se importi prima il resto, le foto presenti in entrambi non ricevono i dati delle schede.</string>
     <string name="app_import_folders_failed_folder">Una cartella non può diventare un album. Rinominala o escludila. %s</string>
     <string name="app_import_folders_failed_other">Impossibile importare i file: %s</string>
     <string name="app_import_folders_flag">Contrassegno per le nuove foto</string>

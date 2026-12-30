@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">Ce motif ne peut pas être utilisé : %s</string>
     <string name="app_import_folders_exclude_field">Exclure, par exemple *.mov ou Thumbnails</string>
     <string name="app_import_folders_exclude_name">Exclure %s</string>
+    <string name="app_import_folders_export_as_files">Importer comme fichiers ordinaires</string>
+    <string name="app_import_folders_export_leave_out">Exclure l’export</string>
+    <string name="app_import_folders_failed_export">Ces dossiers contiennent un export Google Takeout :\n%1$s\n\nImportées comme fichiers ordinaires, ses photos perdraient les dates, les lieux, les légendes et les albums qui ne figurent que dans les fiches de l’export. Cette app ne peut pas lire ces fiches.\n\nExcluez l’export ici, fermez cette fenêtre et importez-le d’abord dans un terminal :\n%2$s\n\nImportez ensuite le reste ici. Si vous importez d’abord le reste, les photos présentes des deux côtés ne reçoivent pas ce que disent les fiches.</string>
     <string name="app_import_folders_failed_folder">Un dossier ne peut pas devenir un album. Renommez-le ou excluez-le. %s</string>
     <string name="app_import_folders_failed_other">Impossible d’importer les fichiers : %s</string>
     <string name="app_import_folders_flag">Marque des nouvelles photos</string>

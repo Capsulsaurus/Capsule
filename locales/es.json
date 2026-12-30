@@ -3119,6 +3119,21 @@
     "origin": "machine",
     "source": "ac7244ce5d700471"
   },
+  "app.import_folders.export.as_files": {
+    "message": "Importar como archivos normales",
+    "origin": "machine",
+    "source": "20d48b2d6d09b6a8"
+  },
+  "app.import_folders.export.leave_out": {
+    "message": "Omitir la exportación",
+    "origin": "machine",
+    "source": "5f13d466a38f599f"
+  },
+  "app.import_folders.failed.export": {
+    "message": "Estas carpetas contienen una exportación de Google Takeout:\n{folders}\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n{command}\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.",
+    "origin": "machine",
+    "source": "77cfb5f358dc4533"
+  },
   "app.import_folders.failed.folder": {
     "message": "Una carpeta no puede convertirse en álbum. Cámbiale el nombre u omítela. {detail}",
     "origin": "machine",

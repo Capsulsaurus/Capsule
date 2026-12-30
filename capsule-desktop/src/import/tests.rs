@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 use capsule_app::session::Event;
-use capsule_library::import::SourceGone;
+use capsule_library::import::{FoundExport, SourceGone};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -226,7 +226,8 @@ fn a_pattern_of_a_name_means_that_name_alone() {
     request.leave_out(pattern).unwrap();
     assert_eq!(request.left_out.len(), 1);
     let import = request.to_import().unwrap();
-    let (scan, _) = scan_paths_with_records(&import.sources, &import.exclusions).unwrap();
+    let (scan, _) =
+        scan_paths_with_records(&import.sources, &import.exclusions, import.foreign).unwrap();
     let left: Vec<_> = scan.candidates.iter().collect();
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(format!("{left:?}").contains("other"));
@@ -235,6 +236,24 @@ fn a_pattern_of_a_name_means_that_name_alone() {
     assert_eq!(pattern_of_folder("/a/\u{FFFD}"), None);
     assert!(request.leave_out("a[".to_owned()).is_err());
     assert_eq!(request.left_out.len(), 1);
+}
+
+#[test]
+fn an_export_is_left_out_by_its_folder_or_taken_off_the_sources() {
+    let export = |folder: &str| FoundExport {
+        folder: folder.into(),
+        records: 1,
+        archives: 0,
+    };
+    let mut request = Request {
+        sources: vec!["/mnt/a".into(), "/mnt/b".into()],
+        ..Request::default()
+    };
+    request.leave_out_export(&ExportFound {
+        exports: vec![export("/mnt/a/Takeout [1]"), export("/mnt/b")],
+    });
+    assert_eq!(request.sources, [Path::new("/mnt/a")]);
+    assert_eq!(request.left_out, ["/mnt/a/Takeout [[]1[]]/"]);
 }
 
 #[test]

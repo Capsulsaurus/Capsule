@@ -16,7 +16,8 @@ use capsule_cli::import_report::FileImportStatus;
 use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, ImportExecutionSummary, ImportOutcome, KnownSources, ReadSoFar,
+    CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, KnownSources, ReadSoFar,
+    pattern_of_folder,
 };
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
@@ -352,6 +353,8 @@ impl Importer {
             let mut request = self.request.borrow_mut();
             for folder in folders {
                 if !request.sources.contains(&folder) {
+                    // What was said of the others says nothing of this one.
+                    request.as_files = false;
                     request.sources.push(folder);
                 }
             }
@@ -507,7 +510,12 @@ impl Importer {
                                 importer.draw_checked(&checked.report);
                             }
                             Ok(None) => {}
-                            Err(failure) => importer.tell_failure(&failure),
+                            Err(failure) => {
+                                importer.tell_failure(&failure);
+                                if let ImportFailure::Export(found) = failure {
+                                    importer.ask_about_export(found, Self::begin_check);
+                                }
+                            }
                         }
                     }
                 }
@@ -646,6 +654,12 @@ impl Importer {
                 self.tell_failure(&failure);
                 if failure.can_go_on() {
                     self.offer_to_go_on();
+                }
+                if let ImportFailure::Export(found) = failure {
+                    self.ask_about_export(found, |importer| {
+                        let request = importer.request.borrow().clone();
+                        importer.begin(&request);
+                    });
                 }
             }
         }
@@ -805,6 +819,34 @@ impl Importer {
         self.result.append(&go_on);
     }
 
+    /// Ask what is to be done with an export that was found. `again` does what was asked for before.
+    fn ask_about_export(self: &Rc<Self>, found: ExportFound, again: fn(&Rc<Self>)) {
+        let answers = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        answers.set_halign(Align::Center);
+        let leave_out = pill(&self.say("export.leave_out"));
+        leave_out.connect_clicked(glib::clone!(
+            #[weak(rename_to = importer)]
+            self,
+            move |_| {
+                importer.request.borrow_mut().leave_out_export(&found);
+                importer.clear_result();
+                importer.edited();
+            }
+        ));
+        let as_files = pill(&self.say("export.as_files"));
+        as_files.connect_clicked(glib::clone!(
+            #[weak(rename_to = importer)]
+            self,
+            move |_| {
+                importer.request.borrow_mut().as_files = true;
+                again(&importer);
+            }
+        ));
+        answers.append(&leave_out);
+        answers.append(&as_files);
+        self.result.append(&answers);
+    }
+
     /// Show what an import did.
     fn draw_done(self: &Rc<Self>, title: &str, summary: &ImportExecutionSummary) {
         // Above what the next import is asked for, where it is seen at once.
@@ -864,7 +906,7 @@ impl Importer {
         });
         let folders = import::whole_folders(report);
         self.draw_group("by_folder", folders.iter(), |tally| {
-            let pattern = import::pattern_of_folder(&tally.name);
+            let pattern = pattern_of_folder(&tally.name);
             self.tallied(&tally.name, tally.files, tally.bytes, pattern)
         });
         let failed = report.outcomes.iter();

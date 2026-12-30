@@ -124,6 +124,28 @@ impl Exclusions {
     }
 }
 
+/// The pattern of the folder at this path, which is absolute or below the source, and all it holds.
+/// `None` for one whose name is not text, which no pattern can write.
+#[must_use]
+pub fn pattern_of_folder(folder: &str) -> Option<String> {
+    let is_text = !folder.contains(char::REPLACEMENT_CHARACTER);
+    is_text.then(|| format!("{}/", literally(folder)))
+}
+
+/// A pattern that matches `text` and nothing else.
+#[must_use]
+pub fn literally(text: &str) -> String {
+    let mut pattern = String::new();
+    for sign in text.chars() {
+        if matches!(sign, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            pattern.extend(['[', sign, ']']);
+        } else {
+            pattern.push(sign);
+        }
+    }
+    pattern
+}
+
 /// [`Exclusions`] and the sources they apply to.
 #[derive(Debug, Default)]
 pub(crate) struct Excluder {

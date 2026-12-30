@@ -33,12 +33,13 @@ pub use camera::{
 pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
-pub use exclude::{BadPattern, Exclusions};
+pub use exclude::{BadPattern, Exclusions, literally, pattern_of_folder};
 pub use executor::{
     Interlude, NotEnoughSpace, execute, execute_beside, execute_with_source_metadata,
 };
 pub use executor_cancellation::CancellationToken;
 pub use folders::{FolderAlbum, FolderAlbumError, FolderAlbums};
+pub use importers::signs::{ExportFound, ForeignExports, FoundExport};
 pub use importers::takeout::TakeoutAdapter;
 pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint,

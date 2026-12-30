@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">No se puede usar este patrón: %s</string>
     <string name="app_import_folders_exclude_field">Omitir, por ejemplo *.mov o Thumbnails</string>
     <string name="app_import_folders_exclude_name">Omitir %s</string>
+    <string name="app_import_folders_export_as_files">Importar como archivos normales</string>
+    <string name="app_import_folders_export_leave_out">Omitir la exportación</string>
+    <string name="app_import_folders_failed_export">Estas carpetas contienen una exportación de Google Takeout:\n%1$s\n\nSi se importan como archivos normales, sus fotos perderían las fechas, los lugares, los pies de foto y los álbumes que solo están en los registros de la exportación. Esta app no puede leer esos registros.\n\nOmite aquí la exportación, cierra esta ventana e impórtala primero en un terminal:\n%2$s\n\nDespués importa aquí el resto. Si importas primero el resto, las fotos que estén en ambos no reciben lo que dicen los registros.</string>
     <string name="app_import_folders_failed_folder">Una carpeta no puede convertirse en álbum. Cámbiale el nombre u omítela. %s</string>
     <string name="app_import_folders_failed_other">No se pudieron importar los archivos: %s</string>
     <string name="app_import_folders_flag">Marca para las fotos nuevas</string>

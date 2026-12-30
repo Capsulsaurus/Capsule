@@ -617,6 +617,9 @@
     <string name="app_import_folders_exclude_bad">This pattern can\'t be used: %s</string>
     <string name="app_import_folders_exclude_field">Leave Out, Such as *.mov or Thumbnails</string>
     <string name="app_import_folders_exclude_name">Leave out %s</string>
+    <string name="app_import_folders_export_as_files">Import as Ordinary Files</string>
+    <string name="app_import_folders_export_leave_out">Leave Out the Export</string>
+    <string name="app_import_folders_failed_export">These folders hold a Google Takeout export:\n%1$s\n\nImported as ordinary files, its photos would lose the dates, places, captions and albums that only the export\'s records have. This app can\'t read those records.\n\nLeave the export out here, close this window and import it in a terminal first:\n%2$s\n\nThen import the rest here. If you import the rest first, photos that are in both don\'t get what the records say.</string>
     <string name="app_import_folders_failed_folder">A folder can\'t become an album. Rename it or leave it out. %s</string>
     <string name="app_import_folders_failed_other">The files couldn\'t be imported: %s</string>
     <string name="app_import_folders_flag">Flag for New Photos</string>

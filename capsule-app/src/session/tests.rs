@@ -903,6 +903,9 @@ fn why_an_import_ended_is_told_by_kind() {
     type Cause = Box<dyn std::error::Error + Send + Sync>;
     let gone = SourceGone("/mnt/nas".into(), None);
     let library = capsule_library::library::LibraryGone("/mnt/usb".into());
+    let found = ExportFound {
+        exports: Vec::new(),
+    };
     let space = NotEnoughSpace {
         needed: 2,
         available: 1,
@@ -910,6 +913,7 @@ fn why_an_import_ended_is_told_by_kind() {
     for (cause, failure) in [
         (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),
         (Cause::from(space), ImportFailure::NoSpace(space)),
+        (Cause::from(found.clone()), ImportFailure::Export(found)),
         (
             Cause::from(library.clone()),
             ImportFailure::LibraryGone(library),
@@ -919,7 +923,7 @@ fn why_an_import_ended_is_told_by_kind() {
         let failure_of = ImportFailure::from(cause);
         assert_eq!(failure_of, failure);
         // Once the disk it names is back or has room, the same import goes on.
-        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_));
+        let is_of_a_disk = !matches!(failure, ImportFailure::Other(_) | ImportFailure::Export(_));
         assert_eq!(failure_of.can_go_on(), is_of_a_disk);
     }
 }

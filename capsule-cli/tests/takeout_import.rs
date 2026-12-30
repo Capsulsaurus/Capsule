@@ -340,11 +340,13 @@ impl Fixture {
         library
     }
 
-    /// `capsule import <part-1> <part-2> [--provider takeout] --library <library>`.
+    /// `capsule import <part-1> <part-2> (--provider takeout | --as-files) --library <library>`.
     fn import(&self, library: &Path, provider: bool) -> String {
         let mut args = vec!["import", path(&self.parts[0]), path(&self.parts[1])];
         if provider {
             args.extend_from_slice(&["--provider", "takeout"]);
+        } else {
+            args.push("--as-files");
         }
         args.extend_from_slice(&["--library", path(library), "--passphrase-stdin"]);
         capsule(&self.home, &args)
@@ -571,7 +573,7 @@ fn re_running_the_same_takeout_import_skips_completed_work() {
 /// the import clock rather than the exporter's `photoTakenTime`. This is the state the migration
 /// guide described before this change.
 #[test]
-fn without_the_provider_flag_the_exporter_metadata_is_not_applied() {
+fn as_ordinary_files_the_exporter_metadata_is_not_applied() {
     let fx = fixture();
     let library = fx.library();
 
@@ -621,6 +623,119 @@ fn a_provider_import_announces_its_adapter_and_a_plain_one_does_not() {
         !plain.contains(notice),
         "a plain import must not announce an export adapter\nstdout:\n{plain}"
     );
+}
+
+/// `capsule import <args> --library <library>`, and what it says on stderr.
+fn import_with(home: &Path, library: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let mut all = vec!["import"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["--library", path(library), "--passphrase-stdin"]);
+    let out = spawn(home, &all);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.code(), said)
+}
+
+/// Pipeline S12: nothing is imported from an export that nobody said how to read, whatever else is asked
+/// for, and the message names its folders.
+#[test]
+fn an_export_is_refused_as_ordinary_files_before_the_first_file() {
+    let fx = fixture();
+    let library = fx.library();
+    let parts = [path(&fx.parts[0]), path(&fx.parts[1])];
+    for more in [
+        &[][..],
+        &["--dry-run"],
+        &["--relocate"],
+        &["--relocate", "--dry-run"],
+        &["--json"],
+        &["--stream"],
+    ] {
+        let (code, said) = import_with(&fx.home, &library, &[&parts[..], more].concat());
+        assert_eq!(code, Some(2), "{more:?}: {said}");
+        for part in &fx.parts {
+            let folder = part.join("Takeout");
+            assert!(said.contains(path(&folder)), "{more:?}: {said}");
+        }
+        assert!(said.contains("--provider takeout"), "{more:?}: {said}");
+        assert!(said.contains("--as-files"), "{more:?}: {said}");
+    }
+    assert!(reopen(&library).asset_ids().is_empty());
+    assert!(
+        fx.parts[0]
+            .join("Takeout/Google Photos/Photos from 2021/plain.jpg")
+            .exists()
+    );
+    let both = ["--as-files", "--provider", "takeout"];
+    let (code, _) = import_with(&fx.home, &library, &[&parts[..], &both].concat());
+    assert_eq!(code, Some(2));
+}
+
+/// A drive with photos of its own, one of which is in the export deep inside it as well.
+fn drive(fx: &Fixture) -> (PathBuf, PathBuf) {
+    let drive = fx._scratch.path().join("drive");
+    let export = drive.join("old/backup/Takeout");
+    std::fs::create_dir_all(export.parent().expect("a parent")).expect("a folder");
+    std::fs::rename(fx.parts[0].join("Takeout"), &export).expect("move the export");
+    write(&drive.join("2019/own.jpg"), b"a photo of the drive alone");
+    write(&drive.join("2021/copy.jpg"), &fx.media.plain);
+    (drive, export)
+}
+
+/// Pipeline S12, by the two commands that the message gives.
+#[test]
+fn a_drive_with_an_export_deep_inside_is_imported_in_two_runs() {
+    let fx = fixture();
+    let library = fx.library();
+    let (drive, export) = drive(&fx);
+    let (code, said) = import_with(&fx.home, &library, &[path(&drive), "--relocate"]);
+    assert_eq!(code, Some(2), "{said}");
+    let left_out = format!("{}/", path(&export));
+    assert!(
+        said.contains(&format!(
+            "capsule import '{}' --provider takeout",
+            path(&export)
+        )),
+        "{said}"
+    );
+    assert!(said.contains(&format!("--exclude '{left_out}'")), "{said}");
+
+    let first = [path(&export), "--provider", "takeout"];
+    let (code, said) = import_with(&fx.home, &library, &first);
+    assert_eq!(code, Some(0), "{said}");
+    let then = [path(&drive), "--relocate", "--exclude", &left_out];
+    let (code, said) = import_with(&fx.home, &library, &then);
+    assert_eq!(code, Some(0), "{said}");
+
+    let ws = reopen(&library);
+    asset_for(&ws, b"a photo of the drive alone");
+    assert_eq!(capture_secs(&ws, &fx.media.plain), PLAIN_EXPORTER_TAKEN);
+    // Relocated, left where it is as a duplicate, and copied.
+    assert!(!drive.join("2019/own.jpg").exists());
+    assert!(drive.join("2021/copy.jpg").exists());
+    assert!(
+        export
+            .join("Google Photos/Photos from 2021/plain.jpg")
+            .exists()
+    );
+}
+
+/// Why the message says to import the export first. The date is kept in that order alone.
+#[test]
+fn a_photo_in_both_keeps_what_the_first_import_said_of_it() {
+    let fx = fixture();
+    let library = fx.library();
+    let (drive, export) = drive(&fx);
+    let left_out = format!("{}/", path(&export));
+    let (code, said) = import_with(&fx.home, &library, &[path(&drive), "--exclude", &left_out]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = import_with(
+        &fx.home,
+        &library,
+        &[path(&export), "--provider", "takeout"],
+    );
+    assert_eq!(code, Some(0), "{said}");
+    let ws = reopen(&library);
+    assert_ne!(capture_secs(&ws, &fx.media.plain), PLAIN_EXPORTER_TAKEN);
 }
 
 /// The migration guide's metadata-sampling step, executed as written. The user
