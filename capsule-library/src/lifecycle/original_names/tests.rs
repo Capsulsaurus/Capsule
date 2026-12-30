@@ -1,7 +1,7 @@
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
-use super::counting::{listings, listings_unkept};
+use super::counting::{fail_after, listings, listings_unkept};
 use super::*;
 use crate::exif::ResolvedCapture;
 use crate::library::media_name::{Record, original_name};
@@ -237,4 +237,36 @@ fn only_a_folder_that_was_listed_is_remembered() {
     assert_eq!(names.ending(&month, &id).as_deref(), Some("jpg"));
     names.forget();
     assert_eq!(names.ending(&month, &id).as_deref(), Some("png"));
+}
+
+/// A listing that breaks off gives what it has, and the folder is listed again for the next question. It
+/// is not kept, because the originals it did not get to would count as absent.
+#[test]
+fn a_listing_that_breaks_off_is_not_remembered() {
+    let dir = TempDir::new().unwrap();
+    let ids: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+    for id in &ids {
+        fs::write(dir.path().join(original_name(id, "jpg")), "").unwrap();
+    }
+    let names = OriginalNames::default();
+    let found = || {
+        let is_there = |id: &&Uuid| names.ending(dir.path(), id).is_some();
+        ids.iter().filter(is_there).count()
+    };
+    let found_of = |passes| {
+        let there = ids.iter().filter(|id| {
+            fail_after(Some(passes));
+            names.ending(dir.path(), id).is_some()
+        });
+        let there = there.count();
+        fail_after(None);
+        there
+    };
+    assert_eq!(found_of(4), 4);
+    assert_eq!(
+        listings(found),
+        (6, 1),
+        "all are there once it is listed whole"
+    );
+    assert_eq!(found_of(0), 6, "and it is not listed again");
 }
