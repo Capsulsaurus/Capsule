@@ -108,8 +108,7 @@ impl DerivativeTier {
     /// The JPEG quality of this tier, on libjpeg's scale of 1 to 100.
     pub const fn quality(self) -> u8 {
         match self {
-            Self::Thumbnail => 80,
-            Self::Preview => 80,
+            Self::Thumbnail | Self::Preview => 80,
         }
     }
 }
