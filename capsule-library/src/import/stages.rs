@@ -19,7 +19,7 @@ pub enum ImportStage {
     Queued,
     /// Its metadata is being read and its pixels decoded.
     Processing,
-    /// A provisional thumbnail, an AVIF, is on this device at
+    /// A provisional thumbnail, a JPEG, is on this device at
     /// [`provisional_thumbnail_path`](crate::library::provisional_thumbnail_path). It is unsigned,
     /// never uploaded, and gone by `Done` or `Failed`.
     ThumbnailReady,

@@ -338,10 +338,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.fdeflate]
 opt-level = 3
-# The AV1 encoders behind capsule-core's AVIF derivative variant and its AVIF fixtures (gamut's, two
-# versions of it). Every media test that generates derivatives encodes through it, and an
-# unoptimized AV1 encoder multiplies that cost. It is a leaf codec, so optimizing it changes
-# nothing else's build. The other two hold its transforms and its bit writer.
+# The JPEG encoder behind every still derivative, and the AV1 encoder of the AVIF fixtures (gamut's).
+# Every media test that generates derivatives encodes, and an unoptimized encoder multiplies that
+# cost. They are leaf codecs, so optimizing them changes nothing else's build. The other two hold
+# their transforms and bit writer.
+[profile.dev.package.gamut-jpeg]
+opt-level = 3
 [profile.dev.package.gamut-av1]
 opt-level = 3
 [profile.dev.package.gamut-dsp]

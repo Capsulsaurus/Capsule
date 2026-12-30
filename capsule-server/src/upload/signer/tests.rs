@@ -488,7 +488,7 @@ fn a_derivative_manifest_is_refused_by_the_first_thing_that_is_wrong() {
         ),
         (
             SignerReject::NotAManifest(ManifestFault::UnknownFormat),
-            |core| core.format = "image/jpeg".into(),
+            |core| core.format = "image/png".into(),
         ),
         (
             SignerReject::NotAManifest(ManifestFault::UnknownFormat),

@@ -35,7 +35,7 @@ F1. No page, listing or gate states a hardware minimum before v1 is stable.
 
 F2 (planned #1619). The macOS app supports Apple silicon only.
 
-F3 (planned #1432). Thumbnails also exist as WebP, because Android 8 to 11 has no platform AVIF decoder. The app build makes AVIF alone today, and still builds four Android architectures.
+F3 (planned #1432). Android builds for arm64, and for x86-64 for emulator tests. Today it builds for four architectures.
 
 F4 (planned #1619). Native Android libraries are tested at 4 KB and 16 KB pages.
 

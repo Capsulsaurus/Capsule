@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 
-use gamut_avif_3::AvifEncoder;
+use gamut_avif::AvifEncoder;
 use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
 use gamut_jpeg::JpegEncoder;
 use gamut_jxl::{Container, JxlEncoder};
@@ -665,7 +665,7 @@ fn the_published_format_table_is_what_this_build_does() {
         if format.is_decodable() {
             let decoded = decoded.unwrap_or_else(|e| panic!("{format}: {e}"));
             let small = downscale_rgba8(&decoded.image, 256);
-            encode(&small, DerivativeFormat::Avif, DerivativeTier::Thumbnail)
+            encode(&small, DerivativeFormat::Jpeg, DerivativeTier::Thumbnail)
                 .unwrap_or_else(|e| panic!("a thumbnail of the {format}: {e}"));
         } else {
             let refused = MediaError::UnsupportedFormat {
@@ -699,7 +699,7 @@ fn the_fuzz_workspace_patches_the_same_codecs() {
         table.lines().take_while(|line| !line.is_empty()).collect()
     };
     let root = table(include_str!("../../../Cargo.toml"));
-    assert!(root.iter().any(|line| line.starts_with("gamut-avif ")));
+    assert!(root.iter().any(|line| line.starts_with("gamut-jpeg ")));
     assert_eq!(root, table(include_str!("../../fuzz/Cargo.toml")));
 }
 
@@ -4341,22 +4341,10 @@ fn generate(frame: &RgbaImage, original: &[u8]) -> StillDerivatives {
         .expect("generation succeeds")
 }
 
-/// The formats each generated, non-sentinel tier encodes, in delivery order — stated per build
-/// rather than derived from `is_encodable`, so the assertions below cannot agree with a wrong
-/// predicate by construction.
-fn expected_encoded_formats() -> Vec<DerivativeFormat> {
-    if cfg!(feature = "media-linked-codecs") {
-        vec![DerivativeFormat::Jxl, DerivativeFormat::Avif]
-    } else {
-        vec![DerivativeFormat::Avif]
-    }
-}
-
-/// The thumbnail tier over a source larger than the cap: real bytes in the first format this
-/// build encodes (JXL with libjxl linked, AVIF without), a signed manifest binding their hash,
-/// and the formats this build cannot encode recorded as deferrals rather than silently omitted.
+/// The thumbnail tier over a source larger than the cap: one JPEG, and a signed manifest binding its
+/// hash.
 #[test]
-fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
+fn the_thumbnail_tier_is_one_jpeg() {
     let frame = gradient(512, 384);
     let original = png_bytes(&frame);
     let result = generate(&frame, &original);
@@ -4369,18 +4357,13 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
         .collect();
     assert_eq!(
         thumbnails,
-        expected_encoded_formats(),
-        "the thumbnail tier encodes exactly what this build links, in delivery order"
+        [DerivativeFormat::Jpeg],
+        "one format, whatever the build links"
     );
     let thumb = &result.generated[0];
-    let (first_format, first_still) = if cfg!(feature = "media-linked-codecs") {
-        (DerivativeFormat::Jxl, StillFormat::Jxl)
-    } else {
-        (DerivativeFormat::Avif, StillFormat::Avif)
-    };
     assert_eq!(thumb.tier, DerivativeTier::Thumbnail);
-    assert_eq!(thumb.format, first_format);
-    assert_eq!(thumb.manifest.core.format, first_format.mime());
+    assert_eq!(thumb.format, DerivativeFormat::Jpeg);
+    assert_eq!(thumb.manifest.core.format, "image/jpeg");
     assert_eq!(thumb.manifest.core.role, DerivativeRole::Thumbnail);
     // The manifest commits to the **ciphertext**, not to the plaintext on disk. Re-derive it
     // the way the push path does — from the recorded prefix under the same AMK — and the
@@ -4421,26 +4404,18 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
         "first of its role"
     );
 
-    // The bytes are a real file of that format at the tier's size (probed: an AVIF decodes only
-    // with `media-avif-decode` on a host with an AV1 decoder).
-    assert_eq!(StillFormat::from_bytes(&thumb.bytes), Some(first_still));
-    let probe =
-        rawshift_image::formats::probe_standard_image(&thumb.bytes).expect("the thumbnail probes");
-    assert_eq!((probe.size.width(), probe.size.height()), (256, 192));
-
-    // The gap is per (tier, format), recorded rather than collapsed. WebP is deferred in every
-    // build (its codec is not enabled), while JXL is deferred where `media-linked-codecs` is off,
-    // since libjxl is its only encoder.
-    // The original fits the preview tier, which therefore defers nothing.
-    let expected_deferred = if cfg!(feature = "media-linked-codecs") {
-        vec![(DerivativeTier::Thumbnail, DerivativeFormat::WebP)]
-    } else {
-        vec![
-            (DerivativeTier::Thumbnail, DerivativeFormat::Jxl),
-            (DerivativeTier::Thumbnail, DerivativeFormat::WebP),
-        ]
-    };
-    assert_eq!(result.deferred, expected_deferred);
+    // The bytes are a real JPEG at the tier's size, close to the frame they were made from.
+    assert_eq!(
+        StillFormat::from_bytes(&thumb.bytes),
+        Some(StillFormat::Jpeg)
+    );
+    let back = RawshiftDecoder
+        .decode(&thumb.bytes, "jpg")
+        .expect("the thumbnail decodes");
+    assert_eq!((back.width(), back.height()), (256, 192));
+    let expected = downscale_rgba8(&frame, 256);
+    assert!(mean_error(&back.image, &expected) < 3.0);
+    assert!(result.deferred.is_empty());
 
     // Both signatures verify over the canonical core.
     let (device, write_tier) = signers();
@@ -4457,73 +4432,69 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
     ));
 }
 
-/// The tier's `q=50` reaches the pure-Rust AVIF encoder in every build: the AVIF thumbnail is
-/// smaller than a lossless AVIF of the same downscaled frame.
-#[test]
-fn the_avif_thumbnail_is_lossy_at_the_tier_quality() {
-    let frame = gradient(512, 384);
-    let original = png_bytes(&frame);
-    let result = generate(&frame, &original);
-    let thumb = result
-        .generated
-        .iter()
-        .find(|d| (d.tier, d.format) == (DerivativeTier::Thumbnail, DerivativeFormat::Avif))
-        .expect("every build writes the AVIF thumbnail");
-
-    let expected = downscale_rgba8(&gradient(512, 384), 256);
-    let lossless = encoded(&AvifEncoder::lossless(), &expected);
-    assert!(
-        thumb.bytes.len() < lossless.len(),
-        "the q=50 thumbnail ({} bytes) undercuts the lossless encode ({} bytes)",
-        thumb.bytes.len(),
-        lossless.len()
-    );
+/// Mean absolute difference of two frames of one size, in levels per sample.
+fn mean_error(a: &RgbaImage, b: &RgbaImage) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let pairs = a.rgba.iter().zip(&b.rgba);
+    let total: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+    total as f64 / a.rgba.len() as f64
 }
 
-/// With libjxl linked the tier's `q=50` reaches the codec: the thumbnail is **lossy** — close to
-/// the downscaled frame but not bit-exact. (Not compared by size: libjxl's lossless mode codes a
-/// smooth gradient in fewer bytes than its lossy one.)
-#[cfg(feature = "media-linked-codecs")]
+/// A preview stands for the photo on a screen: hard edges and fine grey texture come back close to
+/// what they were, in every colour.
 #[test]
-fn the_jxl_thumbnail_is_lossy_with_libjxl() {
-    let frame = gradient(512, 384);
-    let original = png_bytes(&frame);
-    let result = generate(&frame, &original);
-    let thumb = &result.generated[0];
-    assert_eq!(
-        (thumb.tier, thumb.format),
-        (DerivativeTier::Thumbnail, DerivativeFormat::Jxl)
-    );
-
+fn a_preview_looks_like_its_photo() {
+    let mut frame = gradient(3200, 400);
+    for (i, px) in frame.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (i as u32 % 3200, i as u32 / 3200);
+        if x / 40 % 2 == y / 40 % 2 {
+            let step = ((x * 7 + y * 13) % 32) as u8;
+            px[..3].iter_mut().for_each(|it| *it = (*it / 2) + step);
+        }
+    }
+    let made = generate(&frame, &png_bytes(&frame));
+    let preview = &made.generated[1];
+    assert_eq!(preview.tier, DerivativeTier::Preview);
     let back = RawshiftDecoder
-        .decode(&thumb.bytes, "jxl")
-        .expect("the lossy thumbnail decodes");
-    let expected = downscale_rgba8(&gradient(512, 384), 256);
-    assert_eq!(
-        (back.image.width, back.image.height),
-        (expected.width, expected.height)
-    );
-    assert_ne!(
-        back.image, expected,
-        "a lossy encode does not reproduce the frame bit-exactly"
-    );
-    let total: u64 = back
-        .image
-        .rgba
-        .iter()
-        .zip(&expected.rgba)
-        .map(|(a, b)| u64::from(a.abs_diff(*b)))
-        .sum();
-    let mean = total as f64 / expected.rgba.len() as f64;
-    assert!(
-        mean < 8.0,
-        "q=50 is still a faithful thumbnail: mean absolute error {mean:.2} per channel"
-    );
+        .decode(&preview.bytes, "jpg")
+        .expect("the preview decodes");
+    let error = mean_error(&back.image, &downscale_rgba8(&frame, 3072));
+    assert!(error < 4.0, "mean error of {error:.2} levels");
 }
 
-/// The tier's JPEG-style quality reaches libjxl as the Butteraugli distance libjxl's own
-/// `JxlEncoderDistanceFromQuality` gives it: the tiers' q=50 and q=70 are 4.6 and 2.8, the two
-/// pieces meet at q=30, and the ends clamp into the `(0.0, 25.0]` range the config accepts.
+/// Every reader takes the file: baseline, 8 bits, 4:2:0, with nothing in it but the picture. libjxl
+/// repacks such a file without loss, which is what a later JPEG XL would be made by.
+#[test]
+fn a_derivative_is_a_plain_baseline_jpeg() {
+    let frame = gradient(3200, 64);
+    for derivative in generate(&frame, &png_bytes(&frame)).generated {
+        let info = gamut_jpeg::JpegStreamInfo::parse(&derivative.bytes).expect("a JPEG header");
+        assert_eq!(info.process(), gamut_jpeg::JpegProcess::Baseline);
+        assert_eq!((info.components(), info.precision()), (3, 8));
+        assert_eq!(
+            info.subsampling(),
+            Some(gamut_jpeg::ChromaSubsampling::Cs420)
+        );
+        assert_eq!(jpeg_segments(&derivative.bytes), [0xE0], "JFIF alone");
+    }
+}
+
+/// The application and comment segments before a JPEG's first scan, by their marker's second byte.
+fn jpeg_segments(bytes: &[u8]) -> Vec<u8> {
+    let mut found = Vec::new();
+    let mut at = 2;
+    while bytes[at] == 0xFF && bytes[at + 1] != 0xDA {
+        let marker = bytes[at + 1];
+        if (0xE0..=0xEF).contains(&marker) || marker == 0xFE {
+            found.push(marker);
+        }
+        at += 2 + usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
+    }
+    found
+}
+
+/// An export's JPEG-style quality reaches libjxl as the Butteraugli distance libjxl's own
+/// `JxlEncoderDistanceFromQuality` gives it: the two pieces meet at q=30, and the ends clamp into the `(0.0, 25.0]` range the config accepts.
 #[cfg(feature = "media-linked-codecs")]
 #[test]
 fn the_jxl_distance_follows_libjxls_quality_mapping() {
@@ -4545,82 +4516,8 @@ fn the_jxl_distance_follows_libjxls_quality_mapping() {
     }
 }
 
-/// With `media-linked-codecs` the JXL master joins the AVIF delivery variant, each real bytes of
-/// the tier's size, and the preview tier is held to its cap in both formats.
-#[cfg(feature = "media-linked-codecs")]
-#[test]
-fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
-    let frame = gradient(3200, 64);
-    let original = png_bytes(&frame);
-    let result = generate(&frame, &original);
-
-    let pairs: Vec<(DerivativeTier, DerivativeFormat)> = result
-        .generated
-        .iter()
-        .map(|d| (d.tier, d.format))
-        .collect();
-    assert_eq!(
-        pairs,
-        vec![
-            (DerivativeTier::Thumbnail, DerivativeFormat::Jxl),
-            (DerivativeTier::Thumbnail, DerivativeFormat::Avif),
-            (DerivativeTier::Preview, DerivativeFormat::Jxl),
-            (DerivativeTier::Preview, DerivativeFormat::Avif),
-        ]
-    );
-    for derivative in &result.generated {
-        assert_eq!(
-            derivative.manifest.core.format,
-            derivative.format.mime(),
-            "the manifest names the format its bytes are in"
-        );
-        assert_eq!(derivative.manifest.core.role, derivative.tier.role());
-    }
-
-    for avif in result
-        .generated
-        .iter()
-        .filter(|d| d.format == DerivativeFormat::Avif)
-    {
-        assert_eq!(
-            StillFormat::from_bytes(&avif.bytes),
-            Some(StillFormat::Avif),
-            "the {} AVIF is an AVIF file",
-            avif.tier
-        );
-        let probe = rawshift_image::formats::probe_standard_image(&avif.bytes)
-            .expect("the AVIF header probes");
-        let size = (probe.size.width(), probe.size.height());
-        match avif.tier {
-            DerivativeTier::Thumbnail => assert_eq!(size, (256, 5)),
-            DerivativeTier::Preview => assert_eq!(size, (3072, 61)),
-        }
-    }
-
-    // The JXL preview has the same size and decodes.
-    let preview = result
-        .generated
-        .iter()
-        .find(|d| (d.tier, d.format) == (DerivativeTier::Preview, DerivativeFormat::Jxl))
-        .expect("a JXL preview");
-    let back = RawshiftDecoder
-        .decode(&preview.bytes, "jxl")
-        .expect("the preview decodes");
-    assert_eq!((back.width(), back.height()), (3072, 61));
-
-    // Each role is its own chain: the AVIF of a tier chains to that tier's JXL.
-    for pair in result.generated.as_chunks::<2>().0 {
-        let link = crate::crypto::hash::hash_bytes(
-            &crate::cbor::to_canonical_vec(&pair[0].manifest).expect("canonical CBOR"),
-        );
-        assert!(pair[0].manifest.core.prior_provenance_hash.is_none());
-        assert_eq!(pair[1].manifest.core.prior_provenance_hash, Some(link));
-    }
-}
-
-/// One encoder refusing one `(tier, format)`, or panicking on it, costs that pair alone: every other
-/// one still ships, and the lost pair is recorded as a deferral beside those with no encoder. Only
-/// a call in which every encode fails is an error.
+/// An encoder refusing one tier, or panicking on it, costs that tier alone: the other still ships, and
+/// the lost one is recorded as a deferral. Only a call in which every encode fails is an error.
 #[test]
 fn a_refused_encode_defers_its_pair_and_keeps_the_rest() {
     let frame = gradient(3200, 64);
@@ -4635,49 +4532,56 @@ fn a_refused_encode_defers_its_pair_and_keeps_the_rest() {
         format,
         detail: "refused by the test".into(),
     };
-    let lost = (DerivativeTier::Preview, DerivativeFormat::Avif);
-    let encodable = |(_, format): &(DerivativeTier, DerivativeFormat)| {
-        expected_encoded_formats().contains(format)
-    };
-    let all: Vec<_> = DerivativeTier::GENERATED
-        .iter()
-        .flat_map(|tier| DerivativeFormat::STILL_DELIVERY_ORDER.map(|format| (*tier, format)))
-        .collect();
-
-    for panics in [false, true] {
-        let result = generate_with(
-            &decoded,
-            DerivativeTier::GENERATED,
-            &ctx,
-            |_, format, tier| {
-                if (tier, format) != lost {
-                    return Ok(vec![1]);
-                }
-                assert!(!panics, "the encoder panics");
-                Err(refusal(format))
-            },
-        )
-        .expect("a single lost pair does not fail the call");
-        let made: Vec<_> = result
-            .generated
-            .iter()
-            .map(|d| (d.tier, d.format))
-            .collect();
-        let kept = |pair: &_| encodable(pair) && *pair != lost;
-        let expected: Vec<_> = all.iter().copied().filter(|pair| kept(pair)).collect();
-        assert_eq!(made, expected, "every other pair is generated");
-        let expected: Vec<_> = all.iter().copied().filter(|pair| !kept(pair)).collect();
-        assert_eq!(result.deferred, expected, "in delivery order");
+    for lost in DerivativeTier::GENERATED {
+        for panics in [false, true] {
+            let result = generate_with(
+                &decoded,
+                DerivativeTier::GENERATED,
+                &ctx,
+                |_, format, tier| {
+                    if tier != *lost {
+                        return Ok(vec![1]);
+                    }
+                    assert!(!panics, "the encoder panics");
+                    Err(refusal(format))
+                },
+            )
+            .expect("a single lost pair does not fail the call");
+            let made: Vec<_> = result.generated.iter().map(|d| d.tier).collect();
+            let kept = DerivativeTier::GENERATED
+                .iter()
+                .filter(|tier| *tier != lost);
+            assert_eq!(made, kept.copied().collect::<Vec<_>>());
+            assert_eq!(result.deferred, [(*lost, DerivativeFormat::Jpeg)]);
+        }
     }
 
     let none = generate_with(&decoded, DerivativeTier::GENERATED, &ctx, |_, format, _| {
         Err(refusal(format))
     });
-    let first = expected_encoded_formats()[0];
-    assert!(
-        matches!(none, Err(MediaError::Encode { format, .. }) if format == first),
-        "the first refusal is reported"
-    );
+    assert_eq!(none.unwrap_err(), refusal(DerivativeFormat::Jpeg));
+}
+
+/// A format that is only read is never written, whatever the build links: asking for one defers it,
+/// and the encoder refuses it.
+#[test]
+fn a_format_that_is_only_read_is_not_made() {
+    let frame = gradient(400, 96);
+    let decoded = RawshiftDecoder
+        .decode(&png_bytes(&frame), "png")
+        .expect("the fixture decodes");
+    for format in [
+        DerivativeFormat::Jxl,
+        DerivativeFormat::Avif,
+        DerivativeFormat::WebP,
+    ] {
+        let wanted = (DerivativeTier::Thumbnail, format);
+        let still = encode_still_derivatives(&decoded, &[wanted]).expect("a deferral, no error");
+        assert!(still.is_empty());
+        assert_eq!(still.deferred(), [wanted]);
+        assert!(encode(&frame, format, DerivativeTier::Thumbnail).is_err());
+        assert_eq!(still_generator(DerivativeTier::Thumbnail, format), None);
+    }
 }
 
 /// A source no larger than the tier's cap takes the signed `original` sentinel — an explicit
@@ -4726,34 +4630,34 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
 }
 
 /// Only what is wanted is encoded, whichever formats that is, and the bytes can be had before they
-/// are signed. A tier the source is within gives its one marker, wanted in one format or in all.
+/// are signed. A tier the source is within gives its marker.
 #[test]
 fn only_the_wanted_variants_are_encoded() {
-    let avif = |tier| (tier, DerivativeFormat::Avif);
+    let jpeg = |tier| (tier, DerivativeFormat::Jpeg);
     let decoded = |width| {
         let png = png_bytes(&gradient(width, 96));
         RawshiftDecoder.decode(&png, "png").unwrap()
     };
-    let one = encode_still_derivatives(&decoded(400), &[avif(DerivativeTier::Thumbnail)]).unwrap();
+    let one = encode_still_derivatives(&decoded(400), &[jpeg(DerivativeTier::Thumbnail)]).unwrap();
     let bytes = one
-        .bytes(DerivativeTier::Thumbnail, DerivativeFormat::Avif)
+        .bytes(DerivativeTier::Thumbnail, DerivativeFormat::Jpeg)
         .expect("it was wanted");
-    assert_eq!(StillFormat::detect(bytes, ""), Some(StillFormat::Avif));
+    assert_eq!(StillFormat::detect(bytes, ""), Some(StillFormat::Jpeg));
     for (tier, format) in still_variants(DerivativeTier::GENERATED) {
-        let wanted = (tier, format) == avif(DerivativeTier::Thumbnail);
+        let wanted = (tier, format) == jpeg(DerivativeTier::Thumbnail);
         assert_eq!(one.bytes(tier, format).is_some(), wanted, "{tier} {format}");
     }
 
     let small = encode_still_derivatives(
         &decoded(200),
         &[
-            avif(DerivativeTier::Thumbnail),
-            avif(DerivativeTier::Preview),
+            jpeg(DerivativeTier::Thumbnail),
+            jpeg(DerivativeTier::Preview),
         ],
     )
     .unwrap();
     for tier in [DerivativeTier::Thumbnail, DerivativeTier::Preview] {
-        assert_eq!(small.bytes(tier, DerivativeFormat::Avif), None);
+        assert_eq!(small.bytes(tier, DerivativeFormat::Jpeg), None);
         assert_eq!(small.bytes(tier, DerivativeFormat::Original), Some(&[][..]));
     }
     let nothing = encode_still_derivatives(&decoded(400), &[]).unwrap();
@@ -4764,11 +4668,8 @@ fn only_the_wanted_variants_are_encoded() {
 /// signatures included — the same append-only link the asset provenance chain uses.
 ///
 /// Exercised through [`sign_derivative`](super::derivative::sign_derivative) rather than
-/// through [`generate_still_derivatives`], and deliberately: a build without
-/// `media-linked-codecs` encodes only AVIF, so there a single call produces one manifest per role
-/// and the multi-link case — the half that can actually be wrong — is unreachable from the
-/// public entry point. (With the feature, `linked_codecs_add_the_avif_variant_and_the_preview_tier`
-/// covers the same link end to end.)
+/// through [`generate_still_derivatives`], and deliberately: a single call produces one manifest per
+/// role, so the multi-link case, the half that can actually be wrong, takes two of them.
 #[test]
 fn manifests_of_one_role_form_an_append_only_chain() {
     let (device, write_tier) = signers();
@@ -4852,26 +4753,13 @@ fn each_tier_starts_its_own_role_chain() {
     )
     .expect("both tiers");
 
-    // The first manifest of each role is the first format this build encodes (the JXL master
-    // where libjxl is linked, else AVIF); a second format follows it in the same role's chain
-    // (covered by `linked_codecs_add_the_avif_variant_and_the_preview_tier`).
-    let first_format = expected_encoded_formats()[0];
-    let masters: Vec<_> = both
+    let roles: Vec<_> = both
         .generated
         .iter()
-        .filter(|d| d.format == first_format)
+        .map(|d| d.manifest.core.role)
         .collect();
-    let roles: Vec<DerivativeRole> = masters.iter().map(|d| d.manifest.core.role).collect();
-    assert_eq!(
-        roles,
-        vec![DerivativeRole::Thumbnail, DerivativeRole::Preview]
-    );
-    assert_eq!(
-        both.generated.len(),
-        2 * expected_encoded_formats().len(),
-        "each tier encodes every format this build links"
-    );
-    for derivative in masters {
+    assert_eq!(roles, [DerivativeRole::Thumbnail, DerivativeRole::Preview]);
+    for derivative in &both.generated {
         assert!(
             derivative.manifest.core.prior_provenance_hash.is_none(),
             "the first manifest of each role starts that role's chain"
@@ -4960,9 +4848,11 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
         "the fixture JPEG must carry the GPS rationals"
     );
 
-    // The control: the same frame through the same JXL backend, given the metadata. It leaks — which is what makes
-    // the assertion below a test of Capsule's strip rather than of a codec that never embeds.
-    let leaky = jxl_bytes(&frame, Some(&located_metadata));
+    // The control: the same frame through the same encoder, given the metadata. It leaks — which is
+    // what makes the assertion below a test of Capsule's strip rather than of a codec that never
+    // embeds.
+    let small = downscale_rgba8(&frame, 256);
+    let leaky = jpeg_bytes(&small, Some(&located_metadata));
     assert!(
         gps_rationals_present(&leaky),
         "the control must leak, or this test is not testing the strip"
@@ -4984,10 +4874,7 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
         ),
     )
     .expect("generation");
-    // Every encoded derivative, in every format and tier this build produces — the AVIF variant
-    // and the preview included, not only the first JXL.
-    let expected = DerivativeTier::GENERATED.len() * expected_encoded_formats().len();
-    assert_eq!(result.generated.len(), expected);
+    assert_eq!(result.generated.len(), DerivativeTier::GENERATED.len());
     for derivative in &result.generated {
         let (tier, format) = (derivative.tier, derivative.format);
         let bytes = &derivative.bytes;
@@ -4997,15 +4884,11 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
         );
         assert!(
             !contains(bytes, b"Exif"),
-            "no EXIF box in the {tier} {format}"
+            "no EXIF segment in the {tier} {format}"
         );
         assert!(
-            !contains(bytes, b"xml "),
-            "no XMP box in the {tier} {format}"
-        );
-        assert!(
-            !contains(bytes, b"jumb"),
-            "no metadata container box in the {tier} {format}"
+            !contains(bytes, b"http://ns.adobe.com/xap"),
+            "no XMP segment in the {tier} {format}"
         );
         assert!(
             !gps_rationals_present(bytes),
@@ -5041,6 +4924,7 @@ fn gps_rationals_present(bytes: &[u8]) -> bool {
 #[test]
 fn the_closed_format_set_round_trips_and_admits_nothing_else() {
     for format in [
+        DerivativeFormat::Jpeg,
         DerivativeFormat::Jxl,
         DerivativeFormat::Avif,
         DerivativeFormat::WebP,
@@ -5051,7 +4935,8 @@ fn the_closed_format_set_round_trips_and_admits_nothing_else() {
     }
     for rejected in [
         "image/future-codec",
-        "image/jpeg",
+        "image/jpg",
+        "IMAGE/JPEG",
         "image/png",
         "IMAGE/WEBP",
         "original ",
@@ -5063,24 +4948,24 @@ fn the_closed_format_set_round_trips_and_admits_nothing_else() {
             "{rejected:?} is outside the closed set"
         );
     }
-    // AVIF — through gamut's pure-Rust AV1 encoder — and the sentinel are produced in every
-    // build. JXL, the table's committed *master* format, only where `media-linked-codecs` links
-    // libjxl; WebP in none, its codec not enabled.
-    assert!(DerivativeFormat::Avif.is_encodable());
-    assert!(DerivativeFormat::Original.is_encodable());
-    assert_eq!(
-        DerivativeFormat::Jxl.is_encodable(),
-        cfg!(feature = "media-linked-codecs")
-    );
-    assert!(!DerivativeFormat::WebP.is_encodable());
+    // One still format and the sentinel are produced, in every build. The others are read.
+    for (format, made) in [
+        (DerivativeFormat::Jpeg, true),
+        (DerivativeFormat::Original, true),
+        (DerivativeFormat::Jxl, false),
+        (DerivativeFormat::Avif, false),
+        (DerivativeFormat::WebP, false),
+    ] {
+        assert_eq!(format.is_encodable(), made, "{format}");
+    }
+    assert_eq!(DerivativeFormat::Jpeg.extension(), Some("jpg"));
 }
 
-/// Every build makes a preview in each format it encodes, holds it to 3072 px, and takes the original
-/// for one that is no larger.
+/// Every build makes a preview, holds it to 3072 px, and takes the original for one that is no larger.
 #[test]
 fn every_build_makes_a_preview() {
     for (width, formats) in [
-        (3073u32, expected_encoded_formats()),
+        (3073u32, vec![DerivativeFormat::Jpeg]),
         (3072, vec![DerivativeFormat::Original]),
     ] {
         let frame = gradient(width, 64);
@@ -5298,8 +5183,8 @@ fn a_signing_fault_is_its_own_variant_not_an_encode_failure() {
 /// a thumbnail extends that role's chain rather than starting a parallel one.
 ///
 /// This is what makes derivative provenance append-only *in time* rather than merely within one
-/// call, and it is the property a `#437` backfill depends on: adding the AVIF variant to an
-/// asset that already has JXL must not fork the record. A forked chain is not something a later
+/// call, and it is the property that a later format depends on: adding a JPEG to an asset
+/// that already has an AVIF must not fork the record. A forked chain is not something a later
 /// run can repair, so it is asserted before the backfill exists.
 #[test]
 fn a_roles_chain_continues_across_generation_runs() {
@@ -5420,114 +5305,92 @@ fn textured(width: u32, height: u32) -> RgbaImage {
 
 /// What each row of settings comes out as from one frame, which for the capped preview is a wider
 /// one. A difference means that the code or the settings changed: raise [`STILL_GENERATOR_VERSION`],
-/// or give the pair its next row of parameters, and record the new values here.
-///
-/// AVIF comes from integer code, so its bytes are compared. libjxl picks its code by the processor,
-/// so a JXL is held to its length within one part in a hundred and to its picture's average within
-/// one level.
+/// or give the pair its next row of parameters, and record the new values here. The encoder is
+/// integer code, so the bytes are the same on every processor.
 #[test]
 fn each_derivative_is_its_golden() {
-    let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
-        (3, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
-            14_936,
-            "1547051d3f77b21792844bb545d83c1ea6fb1d827bce98fab6d00186dd8e9d0f",
-            0,
+    let golden = |tier, params| match (STILL_GENERATOR_VERSION, tier, params) {
+        (4, DerivativeTier::Thumbnail, 1) => (
+            9_620,
+            "d466d6af8d8234bba3e328e9f2e0cba2eed208ba44c04f133cc95cf96a750c90",
         ),
-        (3, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
-            273_038,
-            "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
-            0,
+        (4, DerivativeTier::Preview, 1) => (
+            155_059,
+            "96ade59c473818ef4b2c3bc330c6f24923ae0fdc8fc30f7a39453929c0fd552b",
         ),
-        (3, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
-        (3, DerivativeTier::Preview, DerivativeFormat::Jxl, 2) => (113_785, "", 15_925),
         other => panic!("{other:?} has no golden: record one"),
     };
-    let mean = |image: &RgbaImage| {
-        let sum: u64 = image.rgba.iter().map(|v| u64::from(*v)).sum();
-        (sum * 100 / image.rgba.len() as u64) as i64
-    };
     let mut changed = Vec::new();
-    let mut check_avif = |tier, params, bytes: &[u8]| {
-        let (len, digest, _) = golden(tier, DerivativeFormat::Avif, params);
-        let address = crate::crypto::hash::hash_bytes(bytes).to_hex();
-        if (bytes.len(), address.as_str()) != (len, digest) {
-            let found = bytes.len();
-            changed.push(format!("{tier} avif {params}: {found} bytes, {address}"));
-        }
-    };
-
     // Each tier from the frame its values were recorded from.
-    let mut made = Vec::new();
     for (tier, width) in [
         (DerivativeTier::Thumbnail, 320),
         (DerivativeTier::Preview, 3200),
     ] {
         let frame = textured(width, 200);
-        let mut tiers = generate(&frame, &png_bytes(&frame)).generated;
-        tiers.retain(|it| it.tier == tier);
-        let formats: Vec<_> = tiers.iter().map(|it| it.format).collect();
-        assert_eq!(formats, expected_encoded_formats(), "{tier}");
-        made.extend(tiers);
-    }
-    let mut pictures = Vec::new();
-    for derivative in &made {
-        let (tier, format) = (derivative.tier, derivative.format);
+        let made = generate(&frame, &png_bytes(&frame)).generated;
+        let derivative = made.iter().find(|it| it.tier == tier).expect("the tier");
         let core = &derivative.manifest.core;
         let generator = core.generator.expect("it names its generator");
-        assert_eq!(Some(generator), still_generator(tier, format));
+        assert_eq!(
+            Some(generator),
+            still_generator(tier, DerivativeFormat::Jpeg)
+        );
         assert_eq!(still_standing(core), Some(GeneratorStanding::Current));
-        if format == DerivativeFormat::Avif {
-            check_avif(tier, generator.params, &derivative.bytes);
-            continue;
-        }
-        let (len, _, average) = golden(tier, format, generator.params);
-        let found = derivative.bytes.len();
-        let picture = RawshiftDecoder
-            .decode(&derivative.bytes, "jxl")
-            .expect("our own JXL decodes");
-        let seen = mean(&picture.image);
-        if found.abs_diff(len) * 100 > len || (seen - average).abs() > 100 {
-            pictures.push(format!("{tier} {format}: {found} bytes, average {seen}"));
+        let found = (
+            derivative.bytes.len(),
+            crate::crypto::hash::hash_bytes(&derivative.bytes).to_hex(),
+        );
+        let (len, digest) = golden(tier, generator.params);
+        if found != (len, digest.to_owned()) {
+            changed.push(format!("{tier} {}: {found:?}", generator.params));
         }
     }
-    changed.extend(pictures);
     assert!(changed.is_empty(), "the output changed: {changed:#?}");
 }
 
-/// Earlier builds made previews at the source's resolution. They show more than one made now, so
-/// they are never offered for replacement, whichever of a format's rows has the higher number.
+/// What earlier versions made as JXL and AVIF is outdated, so that a new one may be offered. A preview
+/// they made at the source's resolution shows more than one made now, so it is never offered for
+/// replacement, whichever of a format's rows has the higher number.
 #[test]
-fn a_preview_at_full_resolution_is_never_outdated_by_a_capped_one() {
+fn what_earlier_versions_made_is_outdated_but_for_a_larger_preview() {
     let wide = gradient(3200, 64);
-    let made = generate(&wide, &png_bytes(&wide));
-    let previews = made
-        .generated
-        .iter()
-        .filter(|it| it.tier == DerivativeTier::Preview);
-    let mut formats = Vec::new();
-    for preview in previews {
-        let (capped, source_size) = match preview.format {
-            DerivativeFormat::Jxl => (2, 1),
-            DerivativeFormat::Avif => (1, 2),
-            other => panic!("no preview is made as {other}"),
+    let made = generate(&wide, &png_bytes(&wide)).generated;
+    let still = |version, params| {
+        Some(Generator {
+            family: GeneratorFamily::Still,
+            version,
+            params,
+        })
+    };
+    for derivative in &made {
+        let mut core = derivative.manifest.core.clone();
+        let mut standing = |format: DerivativeFormat, generator| {
+            core.format = format.mime().into();
+            core.generator = generator;
+            still_standing(&core)
         };
-        let mut core = preview.manifest.core.clone();
-        let own = core.generator.expect("it names its generator");
-        assert_eq!(own.params, capped, "{}", preview.format);
-        core.generator = Some(Generator {
-            params: source_size,
-            ..own
-        });
-        let standing = still_standing(&core);
-        assert_eq!(
-            standing,
+        let (outdated, unknown) = (
+            Some(GeneratorStanding::Outdated),
             Some(GeneratorStanding::Unknown),
-            "{}",
-            preview.format
         );
-        formats.push(preview.format);
+        let preview = derivative.tier == DerivativeTier::Preview;
+        for (format, capped, source_size) in [
+            (DerivativeFormat::Jxl, 2, 1),
+            (DerivativeFormat::Avif, 1, 2),
+        ] {
+            assert_eq!(standing(format, None), outdated);
+            let capped = if preview { capped } else { 1 };
+            for version in 1..=3 {
+                assert_eq!(standing(format, still(version, capped)), outdated);
+                if preview {
+                    assert_eq!(standing(format, still(version, source_size)), unknown);
+                }
+            }
+            assert_eq!(standing(format, still(4, capped)), unknown, "a later build");
+            assert_eq!(standing(format, still(3, 3)), unknown, "a later row");
+        }
+        assert_eq!(standing(DerivativeFormat::WebP, still(3, 1)), None);
     }
-    assert_eq!(formats, expected_encoded_formats());
 }
 
 #[test]
@@ -5593,11 +5456,11 @@ fn only_avif_needs_the_platforms_decoder() {
 /// does not flatter the encoder.
 ///
 /// ```sh
-/// cargo test --release -p capsule-core --lib -- --ignored --nocapture measures_an_avif_preview
+/// cargo test --release -p capsule-core --lib -- --ignored --nocapture measures_a_preview
 /// ```
 #[test]
 #[ignore = "a measurement, run by hand"]
-fn measures_an_avif_preview() {
+fn measures_a_preview() {
     let mut frame = gradient(6000, 4000);
     let mut state = 0x9E37_79B9_u32;
     for sample in &mut frame.rgba {
@@ -5608,10 +5471,9 @@ fn measures_an_avif_preview() {
         .decode(&jpeg_bytes(&frame, None), "jpg")
         .expect("the source decodes");
     let encode_all = |frame: &RgbaImage, tier| -> usize {
-        expected_encoded_formats()
-            .into_iter()
-            .map(|format| encode(frame, format, tier).expect("encodes").len())
-            .sum()
+        encode(frame, DerivativeFormat::STILL_MADE, tier)
+            .expect("encodes")
+            .len()
     };
     let capped = |tier: DerivativeTier| {
         let cap = tier.max_long_edge().expect("the tier has a cap");
