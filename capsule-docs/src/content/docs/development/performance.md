@@ -163,7 +163,9 @@ original was lost in 526 cuts of an import that moves its files, 453 second cuts
 of a copying import and 168 while a library was made. The sources had 524 and
 684 files. Of the first two, 366 and 240 were on an earlier build, and the later ones on that of commit `5a7d5a334`, which
 master has gone past since. Most were replayed from the recorded log of the disk, and in a part
-of them the import was run on to its end. ZFS, a disk that says a flush is done when it is not, and a large library are
+of them the import was run on to its end. The tests that repeat this lost no original either, on commit `4c2c56600`
+with 96 files, also on ext4 in a virtual machine: 20 cuts of an import that moves its files, 6 of a copying one, and one
+second cut that fell inside a recovery. ZFS, a disk that says a flush is done when it is not, and a large library are
 not covered: [#2045](https://github.com/Capsulsaurus/Capsule/issues/2045). A thumbnail can still be cut short:
 [#2042](https://github.com/Capsulsaurus/Capsule/issues/2042).
 
