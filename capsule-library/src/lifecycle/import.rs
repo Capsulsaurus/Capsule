@@ -187,8 +187,12 @@ impl Staged {
                 moved => moved,
             },
         };
-        renamed
-            .map_err(|e| LifecycleError::Io(format!("rename into {}: {e}", self.target.display())))
+        renamed.map_err(|e| {
+            LifecycleError::Io(format!("rename into {}: {e}", self.target.display()))
+        })?;
+        #[cfg(test)]
+        crate::utils::power_cut::note(crate::utils::power_cut::Step::Rename(self.tmp, self.target));
+        Ok(())
     }
 
     /// Whether the file at the target has the bytes of the staged one.
@@ -221,7 +225,14 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::library::volume::faults::check(path)?;
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    #[cfg(test)]
+    {
+        use crate::utils::power_cut::{Step, note};
+        note(Step::Write(path.to_owned(), bytes.to_owned()));
+        note(Step::Flush(path.to_owned()));
+    }
+    Ok(())
 }
 
 /// Rename every staged file into place, in order.

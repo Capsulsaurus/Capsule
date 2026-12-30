@@ -206,6 +206,8 @@ fn undo_record(root: &Path, record: &Path) -> Result<usize> {
 /// Remove `record`, durably.
 fn forget(record: &Path) -> Result<()> {
     fs::remove_file(record).map_err(|e| io_error("remove", record, &e))?;
+    #[cfg(test)]
+    crate::utils::power_cut::note(crate::utils::power_cut::Step::Remove(record.to_owned()));
     record.parent().map_or(Ok(()), sync_dir_entries)
 }
 
