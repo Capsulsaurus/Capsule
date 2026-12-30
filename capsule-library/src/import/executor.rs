@@ -301,7 +301,9 @@ fn run_batches(
     }
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
-    let mut decider = Decider::new(config, source).knowing(&rejoined);
+    let mut decider = Decider::new(config, source)
+        .knowing(&rejoined)
+        .holding(workspace.settle_index());
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -389,7 +391,7 @@ fn run_batches(
                 Ok(())
             });
             if let Err(error) = batch {
-                // What was imported is on disk, and the next open puts it in the index.
+                // What was imported is on disk, and the next import or open puts it in the index.
                 let found = volume_trouble(workspace.root(), &error.to_string(), 0);
                 stopped = Some(found.ok_or(error)?.into());
                 break;
@@ -584,13 +586,14 @@ fn in_catalog_batch<T>(
     workspace.db().begin_batch()?;
     let outcome = body(workspace);
     if let Err(e) = workspace.db().commit_batch() {
-        // The bundles are durable; only their rows were lost with the batch, and the next
+        // The bundles are durable; only their rows were lost with the batch, and the next import or
         // `Workspace::open` reconciles them from their sidecars.
+        workspace.note_missing_rows();
         tracing::error!(
             error = %e,
             body_failed = outcome.is_err(),
             "import: catalog batch commit failed; its assets are on disk and are re-indexed \
-             on the next open"
+             by the next import or open"
         );
         return Err(e.into());
     }
@@ -1170,6 +1173,12 @@ fn execute_candidate(
                     LifecycleError::LeftInPlace { reason, .. } => record.left(asset_id, *reason),
                     _ if workspace.may_be_kept(&asset_id) => record.leave_open(),
                     _ => record.failed(asset_id, e.to_string()),
+                }
+                if workspace.asset(&asset_id).is_some() {
+                    // Its files are in the library, so what follows takes it for imported.
+                    decider.made(asset_id);
+                    copies.imported(decision, path, asset_id);
+                    held.imported(path, asset_id);
                 }
                 let next = seen_size(&decided, path);
                 *stopped = trouble_behind(&e, workspace.root(), next).map(Into::into);

@@ -82,6 +82,7 @@ mod upload;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::BackupError;
@@ -967,6 +968,9 @@ pub struct Workspace {
     /// The last asset whose import failed once its signed files were on disk, so that the next open
     /// has it all the same.
     kept_though_failed: Option<Uuid>,
+    /// Whether the index lacks rows it refused or lost since the open
+    /// ([`settle_index`](Self::settle_index)).
+    rows_missing: AtomicBool,
     /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
     /// with the tiers the feed lists of each, where that is known.
     ///
@@ -1269,12 +1273,14 @@ impl Workspace {
 
     /// A second connection to the library's index, for work that reads it on another thread while
     /// this workspace is in use, such as planning an import. What this workspace commits later is
-    /// visible to it. Not for writes: only the workspace writes the index.
+    /// visible to it. Not for writes: only the workspace writes the index. Rows that the index
+    /// refused earlier are written first.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::Db`] when the index cannot be opened.
     pub fn index_reader(&self) -> Result<DatabaseDriver> {
+        self.settle_index();
         DatabaseDriver::open(&self.root.join("index/library.sqlite"))
             .map_err(|error| LifecycleError::Db(error.to_string()))
     }

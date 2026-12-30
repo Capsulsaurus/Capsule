@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use capsule_core::cbor;
@@ -35,6 +36,7 @@ use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_r
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
+use crate::import::planner::CopyKey;
 use crate::library::media_name::{
     NO_ENDING, Record, asset_named, asset_of_record, original_ending, original_name,
 };
@@ -805,6 +807,7 @@ impl Workspace {
             purged: BTreeMap::new(),
             stages: None,
             kept_though_failed: None,
+            rows_missing: AtomicBool::new(false),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1066,6 +1069,7 @@ impl Workspace {
             purged: BTreeMap::new(),
             stages: None,
             kept_though_failed: None,
+            rows_missing: AtomicBool::new(false),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -1369,6 +1373,46 @@ impl Workspace {
         let mut indexed = indexed;
         indexed.extend(reindexed.iter().map(Uuid::to_string));
         self.reconcile_originals(&indexed);
+    }
+
+    /// Note that the index has no row for some of the assets held here.
+    pub(crate) fn note_missing_rows(&self) {
+        self.rows_missing.store(true, Ordering::Relaxed);
+    }
+
+    /// Give the assets a row that the index refused one, or lost it with a batch, since the open. An
+    /// import looks in the index for what the library has, so without this it would store them again.
+    /// Does nothing while no row is missing.
+    ///
+    /// Returns the assets that have none even now, each under what a copy of it is known by
+    /// ([`CopyKey`]).
+    pub(crate) fn settle_index(&self) -> HashMap<CopyKey, Uuid> {
+        if !self.rows_missing.load(Ordering::Relaxed) {
+            return HashMap::new();
+        }
+        self.reconcile_index();
+        let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
+            tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");
+            std::collections::HashSet::new()
+        });
+        let without = self
+            .assets
+            .values()
+            .filter(|asset| !indexed.contains(&asset.asset_id.to_string()));
+        let without: HashMap<CopyKey, Uuid> = without
+            .map(|asset| {
+                let photo = asset.sidecar.photo().and_then(|id| self.assets.get(&id));
+                let photo = photo.map(|photo| photo.sidecar.hash);
+                ((asset.sidecar.hash, photo), asset.asset_id)
+            })
+            .collect();
+        self.rows_missing
+            .store(!without.is_empty(), Ordering::Relaxed);
+        tracing::info!(
+            without = without.len(),
+            "index: wrote the rows that were missing"
+        );
+        without
     }
 
     /// Write the row of every original that is here and has none, of the assets in `indexed`. One whose
