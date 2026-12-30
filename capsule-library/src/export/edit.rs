@@ -119,6 +119,10 @@ struct Filed {
     /// How the file looked then, which spares reading a large picture again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<Seen>,
+    /// Of a photo that was sent and came back with other bytes, the asset those are. `asset` goes on
+    /// naming the photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    came_back: Option<Uuid>,
 }
 
 /// [`RECORD`].
@@ -456,6 +460,7 @@ impl Workspace {
                 },
                 sha256: self.sha256_of(entry, &plan.options),
                 seen: None,
+                came_back: None,
             };
             record.files.insert(entry.path.clone(), filed);
         }
