@@ -970,6 +970,71 @@ fn assert_left_by_inspection(ws: &Workspace, photo: &Path) {
     ));
 }
 
+const MOUNTS: &str = "CAPSULE_TEST_RELOCATE_MOUNTS";
+
+/// The half of the test of mounts that runs where it may mount: run only by that one.
+#[test]
+fn a_child_with_mounts_in_its_source() {
+    let Some(dir) = std::env::var_os(MOUNTS).map(PathBuf::from) else {
+        return;
+    };
+    let source = dir.join("source");
+    // The one mount is an empty file system, and the other shows a folder of the library's own.
+    fs::write(source.join("other/b.jpg"), b"another file system").unwrap();
+    let mut ws = reopen(&dir.join("library"));
+    let summary = relocate(&mut ws, &source);
+    assert_eq!(summary.imported_count(), 1, "{summary:?}");
+    for name in ["other/b.jpg", "bound/c.jpg"] {
+        assert_left(&summary, &source.join(name), LeftInPlace::OtherFilesystem);
+    }
+    assert!(!source.join("a.jpg").exists());
+    assert_eq!(
+        fs::read(source.join("other/b.jpg")).unwrap(),
+        b"another file system"
+    );
+    println!("MOUNTS-TESTED");
+}
+
+/// Another file system deeper in the source, and the library's own bound to a second place there,
+/// are both out of the reach of a rename: their files stay.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_on_a_mount_below_the_source_stay() {
+    let fixture = Fixture::with(&[("a.jpg", b"plain".to_vec())]);
+    let dir = fixture.dir.path();
+    for folder in ["source/other", "source/bound", "behind"] {
+        fs::create_dir(dir.join(folder)).unwrap();
+    }
+    fs::write(dir.join("behind/c.jpg"), b"bound here").unwrap();
+    drop(library(&fixture.library()));
+    let script = "mount -t tmpfs none \"$1/source/other\" && \
+        mount --bind \"$1/behind\" \"$1/source/bound\" || exit 77; shift; exec \"$@\"";
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script, "sh"])
+        .arg(dir)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "import::relocate::tests::a_child_with_mounts_in_its_source",
+            "--nocapture",
+        ])
+        .env(MOUNTS, dir)
+        .output();
+    let Ok(output) = ran else {
+        eprintln!("not run: there is no unshare");
+        return;
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // A system can forbid a user a namespace of their own.
+    if !stdout.contains("running 1 test") {
+        eprintln!("not run: no mount could be made: {stderr}");
+        return;
+    }
+    assert!(stdout.contains("MOUNTS-TESTED"), "{stdout}\n{stderr}");
+    assert_eq!(fs::read(dir.join("behind/c.jpg")).unwrap(), b"bound here");
+}
+
 #[test]
 fn an_archive_is_refused() {
     let fixture = Fixture::new();
