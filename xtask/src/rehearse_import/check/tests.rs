@@ -1,0 +1,97 @@
+use jiff::civil::date;
+
+use super::super::source::Kind;
+use super::*;
+
+const ID: &str = "01a2c46e-0b50-771c-a540-24f9ca14bdbe";
+
+fn file(path: &str, sha256: &str) -> SourceFile {
+    SourceFile {
+        path: path.into(),
+        kind: Kind::Photo,
+        sha256: sha256.into(),
+        bytes: 1,
+        taken: None,
+        modified: date(2024, 1, 1).at(0, 0, 0, 0),
+    }
+}
+
+fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[test]
+fn the_originals_are_told_from_what_is_written_about_them() {
+    let library = tempfile::tempdir().unwrap();
+    let month = library.path().join("media/2024/2024-02");
+    let derivatives = month.join("derivatives");
+    fs::create_dir_all(&derivatives).unwrap();
+    let id = ID.replace('-', "");
+    for own in ["cbor", "provenance.cbor", "metadata.bin", "jpg.tmp"] {
+        fs::write(month.join(format!("{id}.{own}")), own).unwrap();
+    }
+    fs::write(derivatives.join(format!("{id}.thumb.jxl")), "thumb").unwrap();
+    assert!(originals(library.path()).unwrap().is_empty());
+
+    fs::write(month.join(format!("{id}.jpg")), "abc").unwrap();
+    // The SHA-256 of `abc`, from FIPS 180.
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(originals(library.path()).unwrap(), map(&[(ID, abc)]));
+
+    fs::write(month.join(format!("{id}.dop")), "x").unwrap();
+    assert!(originals(library.path()).is_err(), "two for one asset");
+}
+
+#[test]
+fn a_file_is_lost_when_it_is_whole_in_neither_place() {
+    let files = [file("a", "1"), file("b", "2")];
+    let at_source = map(&[("a", "1"), ("b", "2")]);
+    nothing_lost(&files, &at_source, &map(&[])).unwrap();
+    // Moved into the library, or damaged at the source and whole in the library.
+    nothing_lost(&files, &map(&[("a", "1")]), &map(&[(ID, "2")])).unwrap();
+    nothing_lost(&files, &map(&[("a", "1"), ("b", "x")]), &map(&[(ID, "2")])).unwrap();
+    // Gone from both, and damaged at the source.
+    for at_source in [map(&[("a", "1")]), map(&[("a", "1"), ("b", "x")])] {
+        let error = nothing_lost(&files, &at_source, &map(&[])).unwrap_err();
+        assert!(error.to_string().contains("1 file(s)"), "{error}");
+        assert!(error.to_string().ends_with(": b"), "{error}");
+    }
+}
+
+#[test]
+fn a_library_is_whole_with_each_content_once() {
+    let files = [file("a", "1"), file("b", "2"), file("a copy", "1")];
+    whole_library(&files, &map(&[("x", "1"), ("y", "2")])).unwrap();
+    for wrong in [
+        map(&[("x", "1")]),
+        map(&[("x", "1"), ("y", "3")]),
+        map(&[("x", "1"), ("y", "2"), ("z", "2")]),
+        map(&[("x", "1"), ("y", "2"), ("z", "9")]),
+    ] {
+        assert!(whole_library(&files, &wrong).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_source_is_untouched_when_nothing_is_changed_gone_or_new() {
+    let files = [file("a", "1")];
+    source_untouched(&files, &map(&[("a", "1")])).unwrap();
+    for wrong in [map(&[]), map(&[("a", "2")]), map(&[("a", "1"), ("b", "1")])] {
+        assert!(source_untouched(&files, &wrong).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_long_list_of_differences_is_cut() {
+    let many: BTreeMap<String, i32> = (0..9).map(|n| (format!("f{n}"), n)).collect();
+    let error = same("files", &many, &BTreeMap::new())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("9 missing (f0, f1, f2, f3, f4, ...)"),
+        "{error}"
+    );
+}

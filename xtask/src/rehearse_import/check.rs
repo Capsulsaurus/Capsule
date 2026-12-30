@@ -1,0 +1,209 @@
+//! What a rehearsal compares: the originals a library holds, the files it was given, and what it
+//! exported. The files are hashed here, so the library is not asked whether it is whole.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use eyre::{Context, Result, bail, ensure};
+use sha2::{Digest as _, Sha256};
+
+use super::source::SourceFile;
+
+/// The SHA-256 of each file below `root`, by its path there. A `root` that is not there is empty.
+pub(super) fn hashes(root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut paths = Vec::new();
+    files_below(root, &mut paths)?;
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let each = paths.len().div_ceil(workers).max(1);
+    let hashed = std::thread::scope(|scope| {
+        let workers: Vec<_> = paths
+            .chunks(each)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|path| Ok((relative(root, path), hash(path)?)))
+                        .collect::<Result<Vec<_>>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("a hashing thread does not panic"))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    Ok(hashed.into_iter().flatten().collect())
+}
+
+fn files_below(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+    if !folder.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(folder).with_context(|| format!("listing {}", folder.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("listing {}", folder.display()))?;
+        if entry.file_type()?.is_dir() {
+            files_below(&entry.path(), found)?;
+        } else {
+            found.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn hash(path: &Path) -> Result<String> {
+    let read = || -> std::io::Result<String> {
+        let mut hasher = Sha256::new();
+        let mut file = File::open(path)?;
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            match file.read(&mut buffer)? {
+                0 => return Ok(hex::encode(hasher.finalize())),
+                read => hasher.update(&buffer[..read]),
+            }
+        }
+    };
+    read().with_context(|| format!("hashing {}", path.display()))
+}
+
+/// The originals below a library's `media` folder: the hash of each, by the id of its asset.
+pub(super) fn originals(library: &Path) -> Result<BTreeMap<String, String>> {
+    let found = hashes(&library.join("media"))?;
+    let mut originals = BTreeMap::new();
+    for (path, sha256) in found {
+        let Some(asset) = asset_of_original(&path) else {
+            continue;
+        };
+        if originals.insert(asset.clone(), sha256).is_some() {
+            bail!("asset {asset} has two originals");
+        }
+    }
+    Ok(originals)
+}
+
+/// The asset whose original the file at `path` is: `{id}.{ending}`, and none of the files the
+/// library writes about it.
+fn asset_of_original(path: &str) -> Option<String> {
+    let (folder, name) = path.rsplit_once('/')?;
+    if folder.ends_with("derivatives") {
+        return None;
+    }
+    let (id, ending) = name.split_once('.')?;
+    if ["cbor", "bin", "tmp"]
+        .iter()
+        .any(|own| ending.ends_with(own))
+    {
+        return None;
+    }
+    let id: uuid::Uuid = id.parse().ok()?;
+    Some(id.to_string())
+}
+
+/// That each file the rehearsal made is whole in the library or, with `at_source`, still where it
+/// was made.
+pub(super) fn nothing_lost(
+    files: &[SourceFile],
+    at_source: &BTreeMap<String, String>,
+    originals: &BTreeMap<String, String>,
+) -> Result<()> {
+    let held: BTreeSet<&String> = originals.values().collect();
+    let lost: Vec<&str> = files
+        .iter()
+        .filter(|file| at_source.get(&file.path) != Some(&file.sha256))
+        .filter(|file| !held.contains(&file.sha256))
+        .map(|file| file.path.as_str())
+        .collect();
+    ensure!(
+        lost.is_empty(),
+        "{} file(s) are neither whole at the source nor in the library: {}",
+        lost.len(),
+        some(&lost)
+    );
+    Ok(())
+}
+
+/// That a copying import left every source as it was.
+pub(super) fn source_untouched(
+    files: &[SourceFile],
+    at_source: &BTreeMap<String, String>,
+) -> Result<()> {
+    let made: BTreeMap<String, String> = files
+        .iter()
+        .map(|file| (file.path.clone(), file.sha256.clone()))
+        .collect();
+    same("the source", &made, at_source)
+}
+
+/// That the library has each distinct file once, and nothing else.
+pub(super) fn whole_library(
+    files: &[SourceFile],
+    originals: &BTreeMap<String, String>,
+) -> Result<()> {
+    let once = |hashes: Vec<&String>| {
+        let mut counts = BTreeMap::new();
+        for hash in hashes {
+            *counts.entry(hash.clone()).or_insert(0) += 1;
+        }
+        counts
+    };
+    let made: BTreeMap<String, i32> = files.iter().map(|file| (file.sha256.clone(), 1)).collect();
+    same("the originals", &made, &once(originals.values().collect()))
+}
+
+/// That `found` is `wanted`, or an error that names what differs.
+pub(super) fn same<V: PartialEq + std::fmt::Debug>(
+    what: &str,
+    wanted: &BTreeMap<String, V>,
+    found: &BTreeMap<String, V>,
+) -> Result<()> {
+    let missing: Vec<&str> = keys_not_in(wanted, found);
+    let extra: Vec<&str> = keys_not_in(found, wanted);
+    let changed: Vec<String> = wanted
+        .iter()
+        .filter_map(|(key, value)| Some((key, value, found.get(key)?)))
+        .filter(|(_, value, now)| value != now)
+        .map(|(key, value, now)| format!("{key}: {value:?} is now {now:?}"))
+        .collect();
+    let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+    ensure!(
+        missing.is_empty() && extra.is_empty() && changed.is_empty(),
+        "{what}: {} missing ({}), {} too many ({}), {} different ({})",
+        missing.len(),
+        some(&missing),
+        extra.len(),
+        some(&extra),
+        changed.len(),
+        some(&changed)
+    );
+    Ok(())
+}
+
+fn keys_not_in<'a, V>(these: &'a BTreeMap<String, V>, those: &BTreeMap<String, V>) -> Vec<&'a str> {
+    these
+        .keys()
+        .filter(|key| !those.contains_key(*key))
+        .map(String::as_str)
+        .collect()
+}
+
+/// The first few of `items`.
+fn some(items: &[&str]) -> String {
+    const SHOWN: usize = 5;
+    let mut shown = items[..items.len().min(SHOWN)].join(", ");
+    if items.len() > SHOWN {
+        shown.push_str(", ...");
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests;
