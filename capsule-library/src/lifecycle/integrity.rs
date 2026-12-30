@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+pub(super) use self::originals::is_in_side_folder;
 pub use self::originals::{CopiedOriginals, Located, Stray, overlaps_library};
 use self::originals::{Unclaimed, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
@@ -323,7 +324,7 @@ impl Workspace {
             unclaimed.look_at(self, &entry);
             // A link to a record counts: the library opens an asset through one.
             let may_be_record = entry.file_type().is_file() || entry.file_type().is_symlink();
-            if !may_be_record || originals::is_in_side_folder(entry.path()) {
+            if !may_be_record || is_in_side_folder(entry.path()) {
                 continue;
             }
             let (Some((id, name)), Some(dir)) =
@@ -534,13 +535,8 @@ impl Workspace {
         if targets.is_empty() {
             return;
         }
-        for asset in self.assets.values() {
-            let dir = self.dir_of(asset);
-            if let Some(of_one) = targets.get_mut(&dir)
-                && self.home_folder(asset) == dir
-            {
-                of_one.insert(dir);
-            }
+        for (dir, to) in self.where_neighbours_go(&targets.keys().cloned().collect()) {
+            targets.entry(dir).or_default().insert(to);
         }
         for finding in &mut report.findings {
             finding.shares_folder =
@@ -927,6 +923,7 @@ impl Workspace {
         let asset = self.restore_one_asset(&chain_path, id)?;
         self.index_asset_row(&asset)?;
         self.hold_restored(asset, dir);
+        self.settle_apart(&[id]);
         self.unanchored
             .retain(|unanchored| unanchored.path != finding.path);
         tracing::info!("integrity: the sidecar was rebuilt from the sealed metadata");
