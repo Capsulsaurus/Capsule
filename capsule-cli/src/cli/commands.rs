@@ -1031,8 +1031,9 @@ pub(crate) enum LibraryCommands {
     /// Create a new Capsule library
     ///
     /// This asks for no passphrase. The first command that opens the library's keys, such as
-    /// 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new
-    /// one. Every later command needs the same one.
+    /// 'capsule import' or 'capsule auth register', has you choose one and type it twice, or takes
+    /// the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody
+    /// can reset it.
     Init {
         /// Directory for the new library
         path: PathBuf,

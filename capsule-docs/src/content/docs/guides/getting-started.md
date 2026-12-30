@@ -21,7 +21,7 @@ You can look around with throwaway data. Build from source ([](/development/loca
 # An offline tour: seals, restores and verifies one generated image in a temporary directory.
 cargo run -p capsule-cli -- demo
 
-# A local library of copies. The first command that opens it sets its passphrase.
+# A local library of copies. The first command that opens it asks you to choose its passphrase.
 cargo run -p capsule-cli -- library init /tmp/capsule-try --name Try
 cargo run -p capsule-cli -- import ./copies-of-photos --library /tmp/capsule-try
 cargo run -p capsule-cli -- library list --library /tmp/capsule-try

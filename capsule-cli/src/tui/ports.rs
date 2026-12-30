@@ -890,7 +890,7 @@ impl Ports for LocalPorts {
         let (remote, store) = (self.remote.clone(), self.store()?);
         off_loop(move || async move {
             let mut workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             let db = crate::db::init_sqlite()
                 .await
@@ -914,7 +914,7 @@ impl Ports for LocalPorts {
         let (remote, store) = (self.remote.clone(), self.store()?);
         off_loop(move || async move {
             let workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             let options = crate::restore_options(request.scope, request.out);
             remote::restore(&remote, &store, &workspace, &options)
@@ -928,7 +928,7 @@ impl Ports for LocalPorts {
         let (remote, store) = (self.remote.clone(), self.store()?);
         off_loop(move || async move {
             let mut workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             let create = crate::share::CreateRequest {
                 scope: request.scope,
@@ -963,7 +963,7 @@ impl Ports for LocalPorts {
         // Unlocking the library and sealing each file are CPU work: off the async workers.
         off_loop(move || async move {
             let mut workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             crate::import_run::import_sources(
                 &mut workspace,
@@ -989,7 +989,7 @@ impl Ports for LocalPorts {
         off_loop(move || async move {
             let _closed = closed;
             let mut workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             let (run_done, done) = oneshot::channel();
             let forwarder = events.subscribe().map(|subscriber| {
@@ -1037,7 +1037,7 @@ impl Ports for LocalPorts {
         // library's lock with it, as soon as the snapshot is taken.
         off_loop(move || async move {
             let workspace =
-                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                crate::open_used_workspace(&request.library, request.passphrase.expose())
                     .map_err(|e| e.to_string())?;
             Ok(snapshot(&workspace))
         })
@@ -1087,7 +1087,7 @@ impl Ports for LocalPorts {
                 passphrase,
                 edit,
             } = request;
-            let mut workspace = crate::open_workspace_with(&library, passphrase.expose())
+            let mut workspace = crate::open_used_workspace(&library, passphrase.expose())
                 .map_err(|e| e.to_string())?;
             let report = crate::edit::apply(&mut workspace, &edit)
                 .map_err(|error| crate::edit::describe_error(&error))?;

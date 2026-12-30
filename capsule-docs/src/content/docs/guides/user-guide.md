@@ -15,8 +15,9 @@ CLI reference ([](/reference/cli/)) lists them all.
 
 1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
    are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
-   step 3 or an import, takes the one you give it as the new one. It protects the
-   keys that seal what leaves this machine. The commands below that work on a library also take
+   step 3 or an import, asks you to choose one and to type it twice. With `--passphrase-stdin` it takes the one
+   line you send. The passphrase protects the keys that seal what leaves this machine. Nobody can reset it and no
+   command changes it, so write it down before you import. The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at

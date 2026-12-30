@@ -41,7 +41,8 @@ A `capsule` invocation reads at most two pieces of durable state.
   configuration directory. Every networked command reads it, and `capsule reset` removes it.
 
 A command that unseals a library asks for its passphrase, or reads it as one line from stdin with
-`--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. `capsule library info` and
+`--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. A library that was
+never opened has no passphrase yet: the first such command has you choose one and type it twice. `capsule library info` and
 `capsule library rebuild` read nothing sealed and need none.
 
 ## In a script
