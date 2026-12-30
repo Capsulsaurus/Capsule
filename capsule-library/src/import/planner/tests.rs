@@ -159,7 +159,9 @@ fn a_failed_read_is_retried_then_reported_and_a_gone_source_ends_the_plan() {
 
     fs::rename(&source, tmp.path().join("unplugged")).unwrap();
     let error = plan_now().unwrap_err();
-    assert_eq!(error.downcast_ref(), Some(&SourceGone(source)));
+    let SourceGone(at, file) = error.downcast_ref().unwrap();
+    assert_eq!(*at, source);
+    assert!(file.as_ref().unwrap().starts_with(&source));
 }
 
 #[test]

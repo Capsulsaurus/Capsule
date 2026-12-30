@@ -437,6 +437,9 @@ pub(crate) struct Sources<'r, 'p, 's> {
     /// How many files were read, and how many failed as those of a dead disk do.
     read: usize,
     failed: usize,
+    /// Whether something else showed that the disk is there: a file that is as an earlier run
+    /// recorded it, or the library on the same disk.
+    answers: bool,
     /// Files read before their turn, for their hash.
     aside: HashMap<&'p Path, Result<Taken, ReadError>>,
     met: HashSet<Hash32>,
@@ -461,6 +464,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             next: 0,
             read: 0,
             failed: 0,
+            answers: false,
             aside: HashMap::new(),
             met: HashSet::new(),
             room,
@@ -536,10 +540,10 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         (members, lost)
     }
 
-    /// Whether files were to be read and each failed as those of a dead disk do. One an earlier run
-    /// recorded is not read.
+    /// Whether files were to be read and each failed as those of a dead disk do, with nothing that
+    /// shows the disk to be there.
     pub(crate) const fn nothing_read(&self) -> bool {
-        self.failed > 0 && self.read == 0
+        self.failed > 0 && self.read == 0 && !self.answers
     }
 
     /// Why the run ends, if `taken`, the file at `path`, did not read because a disk is gone. One that
@@ -554,7 +558,11 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 self.read += 1;
                 None
             }
-            Ok(Taken::Hashed(_)) | Err(_) => None,
+            Ok(Taken::Hashed(_)) => {
+                self.answers = true;
+                None
+            }
+            Err(_) => None,
         }
     }
 
@@ -562,15 +570,19 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
     ///
     /// A run that relocates moves away the files that read, so that soon only damaged ones may be left
     /// to tell by. Its library is on the same disk, and is tried instead.
-    fn stop_behind(&self, path: &Path, error: &io::Error) -> Option<ImportStop> {
+    fn stop_behind(&mut self, path: &Path, error: &io::Error) -> Option<ImportStop> {
         if let Some(gone) = gone(self.roots, path, error) {
             return Some(ImportStop::SourceGone(gone));
         }
         let root = &self.reader.root;
-        let is_dead = self.reader.volume.is_some()
-            && is_of_the_device(error)
-            && trouble(root) == Some(Trouble::Gone);
-        is_dead.then(|| ImportStop::LibraryGone(LibraryGone(root.clone())))
+        if self.reader.volume.is_none() || !is_of_the_device(error) {
+            return None;
+        }
+        if trouble(root) == Some(Trouble::Gone) {
+            return Some(ImportStop::LibraryGone(LibraryGone(root.clone())));
+        }
+        self.answers = true;
+        None
     }
 }
 

@@ -32,7 +32,7 @@ fn a_source_is_gone_when_it_cannot_be_found_or_another_file_system_is_there() {
     fail(&source, Op::Stat, 4);
     assert_eq!(
         gone(&roots, &photo, &missing()),
-        Some(SourceGone(source.clone()))
+        Some(SourceGone(source.clone(), Some(photo.clone())))
     );
     assert_eq!(
         gone(&roots, &photo, &missing()),
@@ -46,13 +46,16 @@ fn a_source_is_gone_when_it_cannot_be_found_or_another_file_system_is_there() {
         roots[0].device = roots[0].device.map(|device| device + 1);
         assert_eq!(
             gone(&roots, &photo, &missing()),
-            Some(SourceGone(source.clone()))
+            Some(SourceGone(source.clone(), Some(photo.clone())))
         );
         roots[0].device = roots[0].device.map(|device| device - 1);
     }
 
     fs::remove_dir(&source).unwrap();
-    assert_eq!(gone(&roots, &photo, &missing()), Some(SourceGone(source)));
+    assert_eq!(
+        gone(&roots, &photo, &missing()),
+        Some(SourceGone(source, Some(photo)))
+    );
     assert_eq!(
         gone(&roots, Path::new("/elsewhere/photo.jpg"), &missing()),
         None
@@ -66,12 +69,13 @@ fn a_file_is_watched_through_its_folder() {
     let dir = TempDir::new().unwrap();
     let archive = dir.path().join("part.zip");
     fs::write(&archive, b"zip").unwrap();
+    let photo = archive.join("photo.jpg");
     let roots = watch(&archive);
     fs::remove_file(&archive).unwrap();
     assert_eq!(gone(&roots, &archive, &missing()), None);
     assert_eq!(
-        gone(&roots, &archive.join("photo.jpg"), &missing()),
-        Some(SourceGone(archive))
+        gone(&roots, &photo, &missing()),
+        Some(SourceGone(archive, Some(photo)))
     );
 }
 
@@ -115,7 +119,7 @@ fn a_disk_that_reads_no_file_is_gone_though_its_folder_opens() {
     break_disk(&source);
     assert!(fs::read_dir(&source).is_ok());
     let found = gone(&roots, &files[0], &broken());
-    assert_eq!(found, Some(SourceGone(source)));
+    assert_eq!(found, Some(SourceGone(source, Some(files[0].clone()))));
     assert_eq!(
         gone(&roots, &files[0], &missing()),
         None,
@@ -128,7 +132,10 @@ fn a_source_that_cannot_be_listed_is_gone() {
     let (_dir, source, files) = disk();
     let roots = watch(&source);
     fail(&source, Op::List, 4);
-    assert_eq!(gone(&roots, &files[0], &broken()), Some(SourceGone(source)));
+    assert_eq!(
+        gone(&roots, &files[0], &broken()),
+        Some(SourceGone(source, Some(files[0].clone())))
+    );
     assert_eq!(gone(&roots, &files[0], &broken()), None, "it is back");
 }
 
@@ -149,7 +156,7 @@ fn files_that_were_moved_away_do_not_hide_a_dead_disk() {
     }
     break_disk(&source);
     let found = gone(&roots, &files[8], &broken());
-    assert_eq!(found, Some(SourceGone(source)));
+    assert_eq!(found, Some(SourceGone(source, Some(files[8].clone()))));
 }
 
 /// One file that was read more than once is one file, also when it goes bad.

@@ -1182,7 +1182,7 @@ fn a_photo_whose_copies_were_not_all_read_waits_for_the_next_run() {
     faults::fail(&src.join("kept.jpg"), faults::Op::Open, 100);
     faults::fail(&src, faults::Op::Stat, 4);
     let summary = run(&planned, &mut ws);
-    let gone = ImportStop::SourceGone(SourceGone(src.clone()));
+    let gone = ImportStop::SourceGone(SourceGone(src.clone(), Some(src.join("kept.jpg"))));
     assert_eq!(summary.stopped, Some(gone));
     assert_eq!((summary.imported_count(), summary.not_reached), (0, 3));
 
@@ -1422,7 +1422,10 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
     assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
     assert_eq!(
         summary.stopped,
-        Some(ImportStop::SourceGone(SourceGone(share.clone())))
+        Some(ImportStop::SourceGone(SourceGone(
+            share.clone(),
+            Some(paths[1].clone())
+        )))
     );
     assert_eq!(summary.not_reached, 1);
     let records = ImportRecords::of(lib_dir.path());
@@ -1475,6 +1478,41 @@ fn run_in(
 ) -> Result<ImportExecutionSummary, ExecError> {
     let token = CancellationToken::new();
     execute(planned, ws, &in_mode(mode), noop_event, &token)
+}
+
+/// A run that has only a damaged file left to read does not call the disk dead when files were there
+/// unchanged. Without any sign of the disk it says that nothing could be read.
+#[test]
+fn a_damaged_file_beside_unchanged_ones_is_no_dead_disk() {
+    use crate::import::record::ImportRecords;
+
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(&src.path().join("bad"), &[("bad.jpg", b"damaged")]);
+    let bad = src.path().join("bad/bad.jpg");
+    faults::break_disk(&bad);
+    let alone = import_all(&mut ws, &src.path().join("bad"));
+    assert_eq!((alone.error_count(), alone.nothing_read), (1, true));
+
+    dated_file(&src.path().join("1.jpg"), b"one", 2000);
+    dated_file(&src.path().join("2.jpg"), b"second", 2000);
+    let first = import_all(&mut ws, src.path());
+    assert_eq!((first.imported_count(), first.nothing_read), (2, false));
+    let config = ImportConfig {
+        known: ImportRecords::of(lib_dir.path()).known_sources().unwrap(),
+        ..ImportConfig::default()
+    };
+    let read = faults::bytes_read(&src.path().join("1.jpg"));
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let token = CancellationToken::new();
+    let again = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
+    assert_eq!(faults::bytes_read(&src.path().join("1.jpg")), read);
+    assert_eq!((again.error_count(), again.nothing_read), (1, false));
 }
 
 /// Pipeline S11 for a run that relocates: what reads is moved away, so only the library on the same
@@ -1531,7 +1569,8 @@ fn a_source_whose_disk_dies_stops_the_run() {
     }
     faults::break_disk(src.path());
     let summary = run(&planned, &mut ws);
-    let gone = SourceGone(src.path().to_path_buf());
+    let first = planned.actions[0].0.primary_path().clone();
+    let gone = SourceGone(src.path().to_path_buf(), Some(first));
     assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
     assert_eq!((summary.error_count(), summary.not_reached), (1, 7));
 }
@@ -1568,8 +1607,7 @@ fn a_source_with_many_damaged_files_is_imported_to_its_end() {
                 summary.error_count(),
                 summary.nothing_read
             ),
-            // The files that a copy leaves are read again.
-            (None, 40, mode == ImportMode::Relocate),
+            (None, 40, false),
             "{mode:?}"
         );
     }

@@ -54,7 +54,7 @@ pub use record::{
     SeenSource,
 };
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};
-pub use roots::SourceGone;
+pub use roots::{SourceGone, way_past};
 pub use scanner::{
     scan as scan_paths, scan_excluding as scan_paths_excluding,
     scan_with_records as scan_paths_with_records,

@@ -71,7 +71,10 @@ pub(crate) fn walk(
                 let (mut entries, failed) = list(&path);
                 if let Some(error) = failed {
                     // Asked of a file in it, so that the source itself is looked at too.
-                    gone(&watched, &path.join("_"), &error).map_or(Ok(()), Err)?;
+                    if let Some(SourceGone(source, _)) = gone(&watched, &path.join("_"), &error) {
+                        let folder = (path != source).then_some(path);
+                        return Err(SourceGone(source, folder));
+                    }
                     met(Met::UnreadFolder(path, error));
                 }
                 entries.sort_unstable_by(|(a, _), (b, _)| b.cmp(a));

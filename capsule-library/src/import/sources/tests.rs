@@ -107,8 +107,10 @@ fn comparing_the_starts_of_files_can_end_and_leaves_none_out() {
     assert_eq!(sets().unwrap(), [&["a", "c", "d"][..], &["b", "d"]]);
 
     faults::fail(&share, faults::Op::Stat, 100);
-    let gone = ImportStop::SourceGone(SourceGone(share.clone()));
-    assert_eq!(sets().unwrap_err(), gone);
+    let ImportStop::SourceGone(SourceGone(source, Some(_))) = sets().unwrap_err() else {
+        panic!("the source is gone");
+    };
+    assert_eq!(source, share);
 
     cancel.cancel();
     assert_eq!(sets().unwrap_err(), ImportStop::Cancelled);
@@ -188,7 +190,7 @@ fn a_source_that_is_gone_is_noticed_at_the_first_of_a_set() {
     let index = SourceMetadataIndex::empty();
     let mut copies = RunCopies::new(&planned, &index, true);
     let (members, lost) = sources.take(0, &planned.actions[0].0, &mut copies);
-    let gone = ImportStop::SourceGone(SourceGone(share));
+    let gone = ImportStop::SourceGone(SourceGone(share, Some(order.jobs[0].to_path_buf())));
     assert_eq!((members.len(), lost), (1, Some(gone)));
     assert!(sources.nothing_read());
     assert!(faults::paused(order.jobs[0]) > std::time::Duration::ZERO);

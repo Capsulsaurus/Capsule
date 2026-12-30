@@ -799,7 +799,7 @@ fn a_source_that_is_not_there_is_told_and_does_not_stop_the_session() {
         let Event::ImportFinished { outcome, cancelled } = desk.next() else {
             panic!("no end of the import");
         };
-        let gone = ImportFailure::SourceGone(SourceGone(missing));
+        let gone = ImportFailure::SourceGone(SourceGone(missing, None));
         assert_eq!(outcome.unwrap_err(), gone);
         assert!(!cancelled);
     }
@@ -901,7 +901,7 @@ fn an_import_that_skips_unchanged_files_goes_by_their_size_and_time() {
 #[test]
 fn why_an_import_ended_is_told_by_kind() {
     type Cause = Box<dyn std::error::Error + Send + Sync>;
-    let gone = SourceGone("/mnt/nas".into());
+    let gone = SourceGone("/mnt/nas".into(), None);
     let library = capsule_library::library::LibraryGone("/mnt/usb".into());
     let space = NotEnoughSpace {
         needed: 2,

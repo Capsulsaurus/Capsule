@@ -379,7 +379,7 @@ fn a_scan_ends_when_its_source_goes_away_while_live_photos_are_paired() {
 
         lose(tmp.path(), &path, Op::Open, 0);
         let error = scan(&[tmp.path().to_path_buf()]).unwrap_err();
-        let gone = SourceGone(tmp.path().to_path_buf());
+        let gone = SourceGone(tmp.path().to_path_buf(), Some(path));
         assert_eq!(error.downcast_ref(), Some(&gone), "{lost}");
     }
 }

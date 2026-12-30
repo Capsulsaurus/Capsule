@@ -14,7 +14,7 @@ use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
     AssetUploader, CancellationToken, ImportActionPlan, ImportConfig, ImportOutcome,
     SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
-    StreamingOptions, StreamingReport, UploadHalt, execute_streaming,
+    StreamingOptions, StreamingReport, UploadHalt, execute_streaming, way_past,
 };
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
 use capsule_library::lifecycle::{LifecycleError, StreamedImport, Workspace};
@@ -103,6 +103,9 @@ pub struct StreamPause {
     /// The English detail, when there is one. For `source_gone`, the path of the source, and for
     /// `library_gone` that of the library.
     pub detail: Option<String>,
+    /// For `source_gone`, the file whose read failed. If each run ends there, `--exclude` leaves it
+    /// out.
+    pub file: Option<String>,
 }
 
 impl From<&StreamHalt> for StreamPause {
@@ -116,7 +119,11 @@ impl From<&StreamHalt> for StreamPause {
             StreamHalt::LibraryGone(gone) => ("library_gone", Some(gone.0.display().to_string())),
             StreamHalt::NoSpace(space) => ("no_space", Some(space.to_string())),
         };
-        Self { kind, detail }
+        let file = match halt {
+            StreamHalt::SourceGone(gone) => gone.1.as_ref().map(|file| file.display().to_string()),
+            _ => None,
+        };
+        Self { kind, detail, file }
     }
 }
 
@@ -286,9 +293,13 @@ impl StreamImportReport {
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(pause) = &self.paused {
             return Some(format!(
-                "the import paused ({}{}); run the same command again to go on",
+                "the import paused ({}{}); run the same command again to go on{}",
                 pause.kind,
-                pause.detail.as_deref().map_or_default(|d| format!(": {d}"))
+                pause.detail.as_deref().map_or_default(|d| format!(": {d}")),
+                pause
+                    .file
+                    .as_deref()
+                    .map_or_default(|file| way_past(file.as_ref()))
             ));
         }
         if self.errors > 0 {

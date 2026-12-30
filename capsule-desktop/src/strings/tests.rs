@@ -204,7 +204,7 @@ fn bytes(size: u64) -> String {
 
 #[test]
 fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
-    let gone = SourceGone("/mnt/nas".into());
+    let gone = SourceGone("/mnt/nas".into(), None);
     let library = LibraryGone("/mnt/usb".into());
     let space = NotEnoughSpace {
         needed: 4711,

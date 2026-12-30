@@ -18,9 +18,23 @@ use crate::library::volume::is_of_the_device;
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error(
     "the source {} is no longer there, or its disk can no longer be read. Connect it and run the \
-     same command again: what was imported is skipped", .0.display()
+     same command again: what was imported is skipped{}", .0.display(), .1.as_deref().map_or_default(way_past)
 )]
-pub struct SourceGone(pub PathBuf);
+pub struct SourceGone(
+    pub PathBuf,
+    /// The file or folder in it whose read failed.
+    pub Option<PathBuf>,
+);
+
+/// What to do if the source goes away at `file` in every run, as one that a damaged place on a disk
+/// takes off the bus does. No run would come further.
+#[must_use]
+pub fn way_past(file: &Path) -> String {
+    format!(
+        ". It went away at {}. If it does so every time, leave that file out with --exclude",
+        file.display()
+    )
+}
 
 /// What to look at later to tell whether `source` is still there. A file is watched through its
 /// folder, and an archive for the files in it as well. Nothing for a source that is not there now,
@@ -64,7 +78,7 @@ pub(crate) fn gone(roots: &[SourceRoot], path: &Path, error: &io::Error) -> Opti
         reason,
         "import: the source is gone"
     );
-    Some(SourceGone(root.path.clone()))
+    Some(SourceGone(root.path.clone(), Some(path.to_path_buf())))
 }
 
 /// Give back `read`, what came of reading `path`, unless it failed because the source is gone. For

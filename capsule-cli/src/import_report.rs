@@ -11,7 +11,7 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
+use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -113,6 +113,8 @@ pub enum StoppedEarly {
     SourceGone {
         /// The source.
         path: String,
+        /// The file in it whose read failed. If each run ends there, `--exclude` leaves it out.
+        file: Option<String>,
     },
     /// The volume of the library had no room for the next file.
     NoSpace {
@@ -141,6 +143,7 @@ impl From<&ImportStop> for StoppedEarly {
             },
             ImportStop::SourceGone(gone) => Self::SourceGone {
                 path: gone.0.display().to_string(),
+                file: gone.1.as_ref().map(|file| file.display().to_string()),
             },
         }
     }
@@ -307,10 +310,12 @@ impl ImportReport {
                 "The import was stopped with {to_go} file(s) to go; run the same command again to \
                  go on."
             )),
-            Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
+            Some(StoppedEarly::SourceGone { path, file }) => parts.push(format!(
                 "The source {path} is no longer there, or its disk can no longer be read, so the \
                  import stopped with {to_go} file(s) to go. Connect it and run the same command \
-                 again to go on."
+                 again to go on{}.",
+                file.as_deref()
+                    .map_or_default(|file| way_past(file.as_ref()))
             )),
             Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
                 "The library {path} can no longer be read or written, so the import stopped with \
@@ -515,7 +520,7 @@ pub fn summary_line(report: &ImportReport) -> String {
                 report.not_reached
             ));
         }
-        Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
+        Some(StoppedEarly::SourceGone { path, .. }) => parts.push(format!(
             "Stopped with {} file(s) to go, because {path} is no longer there or cannot be read.",
             report.not_reached
         )),

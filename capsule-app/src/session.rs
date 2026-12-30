@@ -451,7 +451,7 @@ pub fn all_there(sources: &[PathBuf]) -> Result<(), SourceGone> {
             && error.kind() != ErrorKind::PermissionDenied
         {
             tracing::error!(source = %source.display(), %error, "import: a source is not there");
-            return Err(SourceGone(source.clone()));
+            return Err(SourceGone(source.clone(), None));
         }
     }
     Ok(())
