@@ -228,13 +228,13 @@ V5. No value is reused or edited, and a patch never changes bytes: one that does
 
 ### Before the Freeze
 
-Nothing is released, so any format may change in place with no bump, reader or migration. Such a change carries the
-`format-break` label, discards test data and re-records the golden fixtures in the same pull request. Overwriting a
+Before the freeze no release holds data that has to be read later, so any format but those of a client library may
+change in place with no bump, reader or migration. Such a change carries the `format-break` label, discards test data and re-records the golden fixtures in the same pull request. Overwriting a
 recorded fixture is legitimate only now.
 
-The formats of a client library are the exception. They are pinned earlier, before the first real photo goes into a
-local library, and from then on a change of one ships with its migration
-([](/design/versioning/#client-library-format)).
+The formats of a client library are the exception, because real libraries exist from the alpha on. They are pinned
+before the first real photo goes into a local library. From then on a change of one comes with a version bump, and with
+a reader or a migration that loses nothing ([](/design/versioning/#client-library-format)).
 
 ### The Freeze
 
