@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "没有拍摄时间，使用文件日期：{count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "已导入，但无法读取图像：{count}",
     "origin": "machine",
@@ -3333,6 +3338,11 @@
     "message": "无法读取或导入：{count}",
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.import_time": {
+    "message": "没有日期，已使用导入时间：{count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
   },
   "app.import_folders.count.imported": {
     "message": "已导入：{count}",

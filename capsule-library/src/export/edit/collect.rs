@@ -302,6 +302,10 @@ impl Workspace {
         attendant: &mut dyn Attend,
     ) -> Result<Collected, EditError> {
         let record = Record::read(folder)?;
+        if !dry_run {
+            // What an earlier collect stored may be in the record, and is then not looked at again.
+            self.settle_index();
+        }
         let mut run = Collecting {
             record: record.ok_or_else(|| EditError::NoRecord(folder.to_owned()))?,
             report: Collected {
@@ -799,15 +803,24 @@ impl Collecting<'_> {
     }
 
     /// The asset with these bytes in the album of `photo`, and whether it is in the trash. One that
-    /// is not goes first.
+    /// is not goes first. An asset whose index row was refused is found too.
     fn held(&self, sha256: &str, photo: &Uuid) -> Result<Option<(Uuid, bool)>, LifecycleError> {
         let ws = &self.workspace;
         let album = ws.asset(photo).map(|photo| photo.album_id);
+        // The index cannot name these, so every asset is looked at.
+        let unindexed = if ws.lacks_rows() {
+            ws.asset_ids()
+        } else {
+            Vec::new()
+        };
+        let unindexed = unindexed.iter().filter_map(|id| ws.asset(id));
+        let unindexed = unindexed.filter(|asset| asset.sidecar.hash.to_hex() == sha256);
         let ids = ws
             .db()
             .ids_by_hash(sha256)
             .map_err(|error| LifecycleError::Db(error.to_string()))?;
         let same = ids.iter().filter_map(|id| ws.asset(&id.parse().ok()?));
+        let same = same.chain(unindexed);
         let mut same: Vec<(bool, Uuid)> = same
             .filter(|asset| Some(asset.album_id) == album && asset.sidecar.photo().is_none())
             .map(|asset| (ws.is_trashed(&asset.asset_id), asset.asset_id))

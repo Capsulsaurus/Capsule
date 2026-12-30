@@ -90,6 +90,34 @@ fn the_bytes_are_left_in_the_file() {
     assert_eq!(check(&reopen(lib.path()), "an open"), edited);
 }
 
+/// An import that fails after the files are written, because the index refuses the rows, holds none of
+/// the bytes either.
+#[test]
+fn a_photo_without_an_index_row_holds_no_bytes_of_its_metadata() {
+    use crate::import::record::tests::refuse_rows;
+
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = library(lib.path(), 1).0;
+    let album = ws.create_album("Refused").unwrap();
+    refuse_rows(&ws);
+    for n in 0..3 {
+        let file = src.path().join(format!("refused-{n}.jpg"));
+        fs::write(&file, format!("refused {n}")).unwrap();
+        ws.import_asset(album, &file)
+            .expect_err("the row is refused");
+    }
+    assert_eq!(ws.assets.len(), 4, "the files are in the library");
+    let held = ws
+        .assets
+        .values()
+        .filter_map(|a| a.metadata_blob.unwritten());
+    assert_eq!(held.map(<[u8]>::len).sum::<usize>(), 0, "bytes held");
+    for id in ws.asset_ids() {
+        let file = fs::read(blob_of(&ws, &id)).unwrap();
+        assert_eq!(ws.sealed_metadata(&id).unwrap(), file);
+    }
+}
+
 /// Sealed metadata that is another one than at the open, or gone, stops everything that would replace
 /// it, leave it behind or send it. Nothing is written over what is there, and once the file is back
 /// all of it works.

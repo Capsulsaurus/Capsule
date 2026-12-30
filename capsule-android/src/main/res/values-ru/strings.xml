@@ -656,10 +656,12 @@
     <string name="app_import_folders_check_running">Проверка файлов…</string>
     <string name="app_import_folders_check_stale">Вы изменили выбор после этой проверки. Проверьте ещё раз, чтобы увидеть, что будет импортировано.</string>
     <string name="app_import_folders_check_stop">Остановить проверку</string>
+    <string name="app_import_folders_count_by_file">С датой своего файла, так как время съёмки в них не указано: %s</string>
     <string name="app_import_folders_count_damaged">Импортировано, но изображение не читается: %s</string>
     <string name="app_import_folders_count_duplicates">Уже в медиатеке или повторяются в папках: %s</string>
     <string name="app_import_folders_count_excluded">Исключено по вашему выбору: %s</string>
     <string name="app_import_folders_count_failed">Не удалось прочитать или импортировать: %s</string>
+    <string name="app_import_folders_count_import_time">Без даты, поэтому получили время импорта: %s</string>
     <string name="app_import_folders_count_imported">Импортировано: %s</string>
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>

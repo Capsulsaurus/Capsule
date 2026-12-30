@@ -2651,6 +2651,10 @@
     "message": "Stop Checking",
     "context": "Button that stops the check."
   },
+  "app.import_folders.count.by_file": {
+    "message": "Dated by their file, because they do not say when they were taken: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files that do not say when they were taken. They get the date of the file itself."
+  },
   "app.import_folders.count.damaged": {
     "message": "Imported, but the picture can't be read: {count}",
     "context": "Line of the report of an import. {count} is a number of files that seem damaged. They are kept as they are."
@@ -2666,6 +2670,10 @@
   "app.import_folders.count.failed": {
     "message": "Could not be read or imported: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files."
+  },
+  "app.import_folders.count.import_time": {
+    "message": "Without a date, so they got the time of the import: {count}",
+    "context": "Line of the report of an import. {count} is a number of files that do not say when they were taken, and whose file has no usable date either."
   },
   "app.import_folders.count.imported": {
     "message": "Imported: {count}",

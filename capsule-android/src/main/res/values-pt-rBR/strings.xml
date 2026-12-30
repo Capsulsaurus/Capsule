@@ -656,10 +656,12 @@
     <string name="app_import_folders_check_running">Verificando os arquivos…</string>
     <string name="app_import_folders_check_stale">Você mudou a escolha depois desta verificação. Verifique de novo para ver o que seria importado.</string>
     <string name="app_import_folders_check_stop">Parar verificação</string>
+    <string name="app_import_folders_count_by_file">Com a data do arquivo, porque não informam quando foram feitos: %s</string>
     <string name="app_import_folders_count_damaged">Importados, mas a imagem não pode ser lida: %s</string>
     <string name="app_import_folders_count_duplicates">Já na biblioteca ou repetidos nas pastas: %s</string>
     <string name="app_import_folders_count_excluded">Deixados de fora como você pediu: %s</string>
     <string name="app_import_folders_count_failed">Não puderam ser lidos ou importados: %s</string>
+    <string name="app_import_folders_count_import_time">Sem data, então receberam a hora da importação: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
     <string name="app_import_folders_count_links">Links para pastas, não seguidos: %s</string>
     <string name="app_import_folders_count_no_preview">Em um formato que o Capsule ainda não mostra: %s</string>

@@ -3314,6 +3314,11 @@
     "origin": "machine",
     "source": "8e8e3b145b381188"
   },
+  "app.import_folders.count.by_file": {
+    "message": "촬영 시간이 없어 파일 날짜를 사용하는 항목: {count}",
+    "origin": "machine",
+    "source": "c034621b595d077f"
+  },
   "app.import_folders.count.damaged": {
     "message": "가져왔지만 이미지를 읽을 수 없음: {count}",
     "origin": "machine",
@@ -3333,6 +3338,11 @@
     "message": "읽거나 가져올 수 없음: {count}",
     "origin": "machine",
     "source": "c45e49fb2ad93b3c"
+  },
+  "app.import_folders.count.import_time": {
+    "message": "날짜가 없어 가져온 시간이 지정된 항목: {count}",
+    "origin": "machine",
+    "source": "a44994409fe33827"
   },
   "app.import_folders.count.imported": {
     "message": "가져옴: {count}",

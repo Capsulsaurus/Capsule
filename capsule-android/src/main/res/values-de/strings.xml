@@ -656,10 +656,12 @@
     <string name="app_import_folders_check_running">Dateien werden geprüft …</string>
     <string name="app_import_folders_check_stale">Du hast die Auswahl nach dieser Prüfung geändert. Prüfe erneut, um zu sehen, was importiert würde.</string>
     <string name="app_import_folders_check_stop">Prüfung stoppen</string>
+    <string name="app_import_folders_count_by_file">Nach ihrer Datei datiert, weil sie keine Aufnahmezeit nennen: %s</string>
     <string name="app_import_folders_count_damaged">Importiert, aber das Bild ist nicht lesbar: %s</string>
     <string name="app_import_folders_count_duplicates">Bereits in der Mediathek oder doppelt in den Ordnern: %s</string>
     <string name="app_import_folders_count_excluded">Wie gewünscht ausgelassen: %s</string>
     <string name="app_import_folders_count_failed">Nicht lesbar oder nicht importierbar: %s</string>
+    <string name="app_import_folders_count_import_time">Ohne Datum, haben daher die Zeit des Imports: %s</string>
     <string name="app_import_folders_count_imported">Importiert: %s</string>
     <string name="app_import_folders_count_links">Verknüpfungen zu Ordnern, nicht verfolgt: %s</string>
     <string name="app_import_folders_count_no_preview">In einem Format, das Capsule noch nicht anzeigen kann: %s</string>

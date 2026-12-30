@@ -1710,12 +1710,19 @@ impl Workspace {
     }
 
     /// Note that `asset`, whose import fails, may be in the library all the same: its chain is there, or
-    /// cannot be looked for.
+    /// cannot be looked for. One whose chain is there is held from here on, so that its bytes are not
+    /// stored a second time.
     fn keep_if_written(&mut self, asset: &AssetState) {
-        if !matches!(self.provenance_path(asset).try_exists(), Ok(false)) {
-            let asset_id = asset.asset_id;
-            tracing::warn!(%asset_id, "import: it failed after its signed files were written; the next open settles it");
-            self.kept_though_failed = Some(asset_id);
+        let written = self.provenance_path(asset).try_exists();
+        if matches!(written, Ok(false)) {
+            return;
+        }
+        let asset_id = asset.asset_id;
+        tracing::warn!(%asset_id, ?written, "import: it failed after its signed files were written; the next open settles it");
+        self.kept_though_failed = Some(asset_id);
+        if matches!(written, Ok(true)) {
+            self.assets.insert_written(asset.clone());
+            self.note_missing_rows();
         }
     }
 
@@ -2269,7 +2276,8 @@ impl Workspace {
                     self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
                 });
             if let Err(error) = indexed {
-                tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next open writes it");
+                tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next import or open writes it");
+                self.note_missing_rows();
             }
         } else if let Err(error) =
             self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)

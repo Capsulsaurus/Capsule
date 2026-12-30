@@ -1060,6 +1060,7 @@ fn photos_are_flagged_while_an_import_runs_which_is_stopped_and_continued() {
     app.press(&app.strings.get("app.import.scan.continue"));
     app.wait_until("the rest", || app.reports("imported") == Some(rest));
     assert_eq!(app.reports("duplicates"), Some(first));
+    assert_eq!(app.reports("by_file"), Some(rest), "they have no date");
     app.window.close();
     assert_eq!(stored(&path, &["one"]), [(CullFlag::Pick, 0, false)]);
 }
