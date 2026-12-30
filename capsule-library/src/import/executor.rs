@@ -1452,6 +1452,14 @@ impl HeldAssets {
         self.imported.push((path.to_owned(), asset));
     }
 
+    /// Forget the held files without a byte. Nothing says that the one in the library is this one.
+    fn leave_out_empty_files(&mut self, workspace: &Workspace) {
+        self.by_path.retain(|(_, id)| {
+            let asset = id.parse().ok().and_then(|id| workspace.asset(&id));
+            asset.is_none_or(|asset| identifies_photo(MemberRole::Primary, &asset.sidecar.hash))
+        });
+    }
+
     /// The member that `asset` holds.
     fn path_of(&self, asset: &Uuid) -> Option<&Path> {
         let new = self.imported.iter().find(|(_, id)| id == asset);
@@ -1516,6 +1524,10 @@ impl HeldAssets {
             Err(error @ LifecycleError::NotAttachable { .. }) => {
                 tracing::info!(%asset_id, %photo, %error, "import: a file is not of the photo beside it; it stays imported on its own");
             }
+            // Its signed files say so, and the next edit, import or open writes the row.
+            Err(error) if !stands_alone(workspace) => {
+                tracing::warn!(%asset_id, %photo, %error, "import: a file is attached to its photo, and the index did not take it yet");
+            }
             Err(error) => {
                 tracing::warn!(%asset_id, %photo, %error, "import: a file could not be attached to its photo; it stays imported on its own");
                 self.not_joined.push(NotJoined {
@@ -1531,7 +1543,8 @@ impl HeldAssets {
 
 /// Put the files of `candidate` together, all of which the library holds, where an earlier run could
 /// not: its files are then assets of their own that were never attached or stacked. What a person took
-/// apart stays apart. Returns those that still cannot be.
+/// apart stays apart, and so does an empty file, which may be of another photo: its bytes are those of
+/// every file that a failed copy left. Returns those that still cannot be.
 ///
 /// # Errors
 ///
@@ -1559,8 +1572,24 @@ pub(crate) fn join_again(
         }
     }
 
+    held.leave_out_empty_files(workspace);
+    stack_held(workspace, candidate, &mut held)?;
+    Ok(held.not_joined)
+}
+
+/// Stack the files of `candidate`, all of which the library holds, unless a person took one out of a
+/// stack.
+///
+/// # Errors
+///
+/// The index rows of a stack could not be written.
+fn stack_held(
+    workspace: &mut Workspace,
+    candidate: &ImportCandidate,
+    held: &mut HeldAssets,
+) -> Result<(), ExecError> {
     let Some(stack_type) = candidate.stack_type else {
-        return Ok(held.not_joined);
+        return Ok(());
     };
     let members: Vec<&AssetState> = candidate
         .members
@@ -1572,13 +1601,29 @@ pub(crate) fn join_again(
     let membership = |asset: &&AssetState| asset.sidecar.stack_membership.get().cloned();
     let was_taken_out = members.iter().any(|asset| membership(asset) == Some(None));
     if was_taken_out || members.iter().all(|asset| membership(asset).is_some()) {
-        return Ok(held.not_joined);
+        return Ok(());
     }
     let albums: std::collections::BTreeSet<Uuid> =
         members.iter().map(|asset| asset.album_id).collect();
     for album_id in albums {
-        join_in_album(workspace, candidate, stack_type, &mut held, album_id, &[])?;
+        join_in_album(workspace, candidate, stack_type, held, album_id, &[])?;
     }
+    Ok(())
+}
+
+/// Stack the files of `candidate`, which a record names as the assets of `decision`. Returns those that
+/// could not be.
+///
+/// # Errors
+///
+/// The index rows of a stack could not be written.
+pub(crate) fn join_as_recorded(
+    workspace: &mut Workspace,
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+) -> Result<Vec<NotJoined>, ExecError> {
+    let mut held = HeldAssets::new(decision);
+    stack_held(workspace, candidate, &mut held)?;
     Ok(held.not_joined)
 }
 
@@ -1670,6 +1715,11 @@ pub(crate) fn join_held_members(
     let Some(stack_type) = candidate.stack_type else {
         return Ok(());
     };
+    // Only a sidecar was new. What it lies beside is then joined as if nothing was.
+    if imported.is_empty() && held.from_run.is_empty() {
+        held.leave_out_empty_files(workspace);
+        return stack_held(workspace, candidate, held);
+    }
     let imported: Vec<(Uuid, MemberRole)> = imported
         .iter()
         .filter_map(|(id, role)| Some((Uuid::parse_str(id).ok()?, *role)))

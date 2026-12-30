@@ -19,7 +19,7 @@ use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
 use uuid::Uuid;
 
-use crate::import::executor::{ExecError, join_again};
+use crate::import::executor::{ExecError, join_as_recorded};
 use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::NotJoined;
 use crate::import::record::{ImportRecords, RecordedGroup, SeenSource, recorded_path};
@@ -284,7 +284,7 @@ impl ApartGroup {
         let decision = ImportDecision::SkipDuplicate {
             held: held.collect(),
         };
-        join_again(workspace, &candidate, &decision)
+        join_as_recorded(workspace, &candidate, &decision)
     }
 }
 
