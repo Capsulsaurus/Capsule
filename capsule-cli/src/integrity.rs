@@ -70,12 +70,35 @@ pub struct CheckReport {
     /// Folders under `media/` that could not be read, and files there that may be a lost original and
     /// could not. What is in them is not known, so the run fails.
     pub unread: Vec<PathBuf>,
+    /// Photos that show as several, because the import that brought their files was cut before it put
+    /// them in one stack.
+    pub pairs_apart: Vec<PairApart>,
     /// Records the library should hold and does not. No repair brings one back.
     pub lost_records: LostRecords,
     /// Thumbnails and previews that `capsule library previews` makes. No damage.
     pub derivatives_to_make: DerivativesToMake,
     /// Files that nothing needs and that harm nothing.
     pub harmless_leftovers: Vec<PathBuf>,
+}
+
+/// Files that came in as one photo, such as a RAW and its JPEG, and are not in one stack. Each is whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PairApart {
+    /// The files.
+    pub files: Vec<FileApart>,
+    /// Whether this run stacked them.
+    pub repaired: bool,
+    /// Why a repair that was asked for did not.
+    pub reason: Option<String>,
+}
+
+/// One file of a [`PairApart`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileApart {
+    /// The asset it is.
+    pub asset_id: Uuid,
+    /// Where it was when it was imported.
+    pub source: PathBuf,
 }
 
 /// What a check does besides looking.
@@ -201,8 +224,23 @@ pub fn check(
             settled.insert((finding.path.clone(), finding.damage), outcome);
         }
     }
+    let groups = workspace.groups_apart();
+    let pairs_apart = groups.iter().map(|group| {
+        let outcome = repair.then(|| workspace.join_group(group));
+        let files = group.members().iter().map(|file| FileApart {
+            asset_id: file.asset_id,
+            source: file.path.clone(),
+        });
+        PairApart {
+            files: files.collect(),
+            repaired: outcome == Some(Ok(())),
+            reason: outcome.and_then(Result::err),
+        }
+    });
+    let pairs_apart = pairs_apart.collect();
     let mut report = CheckReport {
         assets: found.assets,
+        pairs_apart,
         originals_hashed: found.originals_hashed,
         lost_records: workspace.lost_records(),
         derivatives_to_make: workspace.derivatives_to_make(content),
@@ -449,6 +487,7 @@ pub fn render(report: &CheckReport, repair: bool, library: &Path) -> String {
             commands.repair_from()
         );
     }
+    render_pairs_apart(&mut out, &report.pairs_apart, repair, &commands);
     out.push_str(&crate::lost_records::render(&report.lost_records));
     out.push_str(&crate::lost_records::render_leftovers(
         &report.harmless_leftovers,
@@ -766,18 +805,54 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
     }
 }
 
-/// Why the run fails, when damage is left or a record is lost.
+/// The photos that show as several. Nothing of them is damaged.
+fn render_pairs_apart(
+    out: &mut String,
+    pairs: &[PairApart],
+    repair: bool,
+    commands: &Commands<'_>,
+) {
+    for pair in pairs {
+        let files: Vec<_> = (pair.files.iter())
+            .map(|file| format!("{} ({})", file.source.display(), file.asset_id))
+            .collect();
+        let files = files.join(" and ");
+        let _ = match &pair.reason {
+            _ if pair.repaired => writeln!(out, "PUT TOGETHER: {files} are one photo again."),
+            Some(reason) => writeln!(
+                out,
+                "SHOWN APART: {files}. They came in as one photo and could not be put together: \
+                 {reason}. Each file is whole."
+            ),
+            None => writeln!(
+                out,
+                "SHOWN APART: {files}. They came in as one photo, and the import was cut before it \
+                 put them together. Each file is whole."
+            ),
+        };
+    }
+    if !repair && !pairs.is_empty() {
+        let _ = writeln!(out, "To put them together, run:\n    {}", commands.repair());
+    }
+}
+
+/// Why the run fails, when damage is left, a record is lost or a photo shows as several.
 #[must_use]
 pub fn failed_run_reason(report: &CheckReport) -> Option<String> {
     let problems = report.unrepaired().count();
     let lost = report.lost_records.certain();
     let unread = report.unread.len();
-    let left = [(problems, "problem(s)"), (lost, "lost record(s)")]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, what)| format!("{count} {what}"))
-        .collect::<Vec<_>>()
-        .join(" and ");
+    let apart = report.pairs_apart.iter().filter(|pair| !pair.repaired);
+    let left = [
+        (problems, "problem(s)"),
+        (lost, "lost record(s)"),
+        (apart.count(), "photo(s) shown as several"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, what)| format!("{count} {what}"))
+    .collect::<Vec<_>>()
+    .join(" and ");
     match (left.is_empty(), unread) {
         (true, 0) => None,
         (false, 0) => Some(format!("{left} left")),

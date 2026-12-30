@@ -45,7 +45,8 @@ use crate::import::progress::{
     ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportStop, JoinKind, NotJoined,
 };
 use crate::import::record::{GroupText, RunRecorder, RunState, SeenSource};
-use crate::import::rejoin::{Rejoined, rejoin};
+use crate::import::rejoin::{Rejoined, join_apart, recorded_groups, rejoin};
+use crate::import::relocate::steps::{Step, reach};
 use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
@@ -59,7 +60,7 @@ use crate::lifecycle::{
     Watched, Workspace, read_failed, scan_embedded,
 };
 
-type ExecError = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type ExecError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Phase 4 — execute the import plan against `workspace`.
 ///
@@ -266,7 +267,8 @@ fn run_batches(
         ImportMode::Relocate => Some(volume_for(plan, source, workspace.root())?),
         ImportMode::Copy | ImportMode::Move => None,
     };
-    let (plan, rejoined) = rejoin(plan, workspace);
+    let groups = recorded_groups(workspace);
+    let (plan, rejoined) = rejoin(plan, workspace, &groups);
     let plan = plan.as_ref();
     let available = ensure_space(plan, workspace, config)?;
     // What waits in staging must leave most of a small volume to the files that are kept.
@@ -290,7 +292,11 @@ fn run_batches(
         .map_err(|e| format!("cannot start the record of this import: {e}"))?;
     let mut stopped: Option<ImportStop> = None;
     crate::import::steady::begin();
-    let mut summary = ImportExecutionSummary::default();
+    let mut summary = ImportExecutionSummary {
+        not_joined: in_catalog_batch(workspace, |workspace| join_apart(workspace, &groups))?,
+        ..ImportExecutionSummary::default()
+    };
+    drop(groups);
     for (path, note) in &plan.notes {
         let outcome = ImportOutcome::from(note);
         record.skipped(path, plan.seen(path), &outcome);
@@ -1496,15 +1502,16 @@ pub(crate) fn stack_with(
             .map(|(path, role, _)| (path.clone(), *role))
             .collect(),
     };
-    let held = HeldAssets {
+    let mut held = HeldAssets {
         by_path: members
             .iter()
             .map(|(path, _, id)| (path.clone(), id.to_string()))
             .collect(),
         imported: Vec::new(),
         from_run: vec![photo],
+        not_joined: Vec::new(),
     };
-    join_held_members(workspace, &candidate, &held, &[])
+    join_held_members(workspace, &candidate, &mut held, &[])
 }
 
 /// Stack the members just `imported` with the members of `candidate` that were already `held`.
@@ -1648,7 +1655,10 @@ fn join_in_album(
             is_primary,
             next_index + offset,
         );
-        if let Err(e) = workspace.set_stack_membership(id, membership) {
+        let written = reach(Step::Join)
+            .map_err(|error| LifecycleError::Io(error.to_string()))
+            .and_then(|()| workspace.set_stack_membership(id, membership));
+        if let Err(e) = written {
             tracing::warn!(
                 asset_id = %id,
                 stack_id = %stack_id,

@@ -56,6 +56,7 @@ pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,
 };
+pub use rejoin::{ApartGroup, ApartMember};
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};
 pub use roots::{SourceGone, way_past};
 pub use scanner::{
