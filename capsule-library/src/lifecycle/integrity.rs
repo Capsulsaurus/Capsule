@@ -535,13 +535,8 @@ impl Workspace {
         if targets.is_empty() {
             return;
         }
-        for asset in self.assets.values() {
-            let dir = self.dir_of(asset);
-            if let Some(of_one) = targets.get_mut(&dir)
-                && self.home_folder(asset) == dir
-            {
-                of_one.insert(dir);
-            }
+        for (dir, to) in self.where_neighbours_go(&targets.keys().cloned().collect()) {
+            targets.entry(dir).or_default().insert(to);
         }
         for finding in &mut report.findings {
             finding.shares_folder =

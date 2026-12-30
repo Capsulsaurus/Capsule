@@ -377,6 +377,86 @@ fn files_that_are_whole_go_before_a_stale_index() {
     }
 }
 
+/// A label, a star or a flag corrects no date. A month of a culled library that was renamed to another
+/// month is refused photo by photo, and the one advice is to move the folder back, after which all is
+/// well. A corrected photo and an entry made from it among them do not spoil that advice, with the
+/// index or without it.
+#[test]
+fn a_renamed_month_of_flagged_photos_goes_back_whole() {
+    use crate::lifecycle::CullFlag;
+
+    for has_corrected in [false, true] {
+        for is_indexed in [true, false] {
+            let lib = TempDir::new().unwrap();
+            let src = TempDir::new().unwrap();
+            let mut ws = fast_workspace(lib.path());
+            let album = ws.create_album("Trip").unwrap();
+            let ids: Vec<Uuid> = (0..4)
+                .map(|n| {
+                    let file = src.path().join(format!("photo-{n}.jpg"));
+                    fs::write(&file, bytes(n)).unwrap();
+                    ws.import_asset(album, &file).unwrap()
+                })
+                .collect();
+            ws.write_cull(
+                &ids.iter().map(|id| (*id, CullFlag::Pick)).collect(),
+                |_| {},
+            )
+            .unwrap();
+            ws.set_rating(&ids[1], 4).unwrap();
+            ws.tag_add(&ids[2], "coast").unwrap();
+            let mut all = ids.clone();
+            let mut flagged = ids.clone();
+            if has_corrected {
+                let date = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+                ws.correct_imported_capture_timestamp(&ids[3], date)
+                    .unwrap();
+                let other = ws.create_album("Other").unwrap();
+                all.push(ws.add_to_album(&ids[3], other).unwrap().asset_id);
+                flagged.pop();
+            }
+            if !is_indexed {
+                for id in &all {
+                    ws.db().remove_representations(&id.to_string()).unwrap();
+                }
+            }
+            let month = ws.dir_of(ws.asset(&ids[0]).unwrap());
+            drop(ws);
+            let renamed = lib.path().join("media/1999/1999-12");
+            fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+            fs::rename(&month, &renamed).unwrap();
+
+            let before = media(&lib);
+            let mut ws = reopen(&lib);
+            for id in &flagged {
+                assert_refused(&mut ws, id, &[&renamed, &month]);
+            }
+            assert_eq!(media(&lib), before);
+            let findings = ws.check(true).findings;
+            let mut named: Vec<Uuid> = findings.iter().map(|f| f.asset_id).collect();
+            named.sort_unstable();
+            flagged.sort_unstable();
+            assert_eq!(named, flagged);
+            for finding in &findings {
+                assert_eq!(finding.damage, Damage::Misplaced);
+                assert_eq!(finding.path, month);
+                assert_eq!(finding.found_at.as_ref(), Some(&renamed));
+                assert!(!finding.shares_folder, "{has_corrected} {is_indexed}");
+            }
+            drop(ws);
+
+            fs::rename(&renamed, &month).unwrap();
+            let mut ws = reopen(&lib);
+            assert_eq!(ws.check(true).findings, []);
+            for id in &all {
+                ws.tag_add(id, "back").unwrap();
+                assert_eq!(ws.dir_of(ws.asset(id).unwrap()), month);
+            }
+            assert_eq!(ws.check(true).findings, []);
+        }
+    }
+}
+
 /// A month that holds photos in their place is never the folder to move: the check says so of each
 /// photo that does not belong there.
 #[test]
@@ -407,14 +487,13 @@ fn a_folder_that_others_belong_in_is_said_to_be_shared() {
         found[0].shares_folder
     };
     assert!(!shared(&reopen(&lib)));
-    // A photo that was filed in that month, and corrected since.
+    // A photo of that month.
     let mut ws = reopen(&lib);
     let neighbour = src.path().join("neighbour.jpg");
     fs::write(&neighbour, bytes(8)).unwrap();
     let neighbour = ws.import_asset(album, &neighbour).unwrap();
-    ws.tag_add(&neighbour, "coast").unwrap();
-    ws.db()
-        .remove_representations(&neighbour.to_string())
+    let date = ResolvedCapture::outside("1999-12-05T10:00:00Z".parse().unwrap());
+    ws.correct_imported_capture_timestamp(&neighbour, date)
         .unwrap();
     drop(ws);
     copy_set(&month, &wrong, &neighbour);
