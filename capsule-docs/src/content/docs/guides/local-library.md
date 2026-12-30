@@ -157,8 +157,17 @@ is there already is a duplicate: it stays in the album, and keeps the flag, it g
 To import a folder again faster, add `--skip-unchanged`. It does not read files whose size and date are as they were.
 
 **A Google Photos export** needs `--provider takeout`, on the folder with all its parts
-([](/guides/google-photos-migration/)). Without it Capsule takes the export for ordinary files, and does not say so: the
-dates, places and captions that Google keeps in `.json` files are then not read.
+([](/guides/google-photos-migration/)). Without it the import stops before its first file and names the folders, because
+the dates, places and captions that Google keeps in `.json` files would be lost. If the export lies among other photos,
+as on an old drive, import it before them, and leave it out of the second command:
+
+```sh
+capsule import /mnt/drive/old/Takeout --library ./photos --provider takeout
+capsule import /mnt/drive --library ./photos --exclude '/mnt/drive/old/Takeout/'
+```
+
+Keep that order. Of a photo that is in both, the library keeps the date and the caption of the first import. The export
+is copied, so the disk needs room for all its photos and videos, and about a tenth more.
 
 ### If there is no room for a second copy
 
@@ -166,8 +175,8 @@ dates, places and captions that Google keeps in `.json` files are then not read.
 this alpha, use it only on a copy of your photos, while another copy stays untouched on another disk. Read
 [](/guides/user-guide/#import-and-back-up) first.
 
-It refuses a Google Photos export given with `--provider takeout`, a folder that Capsule exported, and a camera, because
-their files belong together with records beside them. Import those by copying, without `--relocate`. If they do not fit at
+It refuses a Google Photos export, a folder that Capsule exported, and a camera, because their files belong together with
+records beside them. Import those by copying, without `--relocate`. If they do not fit at
 once, import one part at a time: name a folder of the export that Capsule wrote, or import into a library on a larger
 disk. Do not split a Google Photos export, because the record of a photo can be in another part than the photo.
 
