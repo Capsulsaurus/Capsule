@@ -67,22 +67,22 @@ fn exif_jpeg(with_offset: bool, salt: &[u8]) -> Vec<u8> {
     jpeg
 }
 
-struct Scratch(std::path::PathBuf);
+pub(super) struct Scratch(std::path::PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("capsule-cli-repair-{}", nanoid::nanoid!()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         Self(dir)
     }
 
-    fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+    pub(super) fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = self.0.join(name);
         std::fs::write(&path, bytes).expect("fixture file");
         path
     }
 
-    fn workspace(&self) -> Workspace {
+    pub(super) fn workspace(&self) -> Workspace {
         let lib = self.0.join("lib");
         std::fs::create_dir_all(&lib).expect("library dir");
         let mut ws =

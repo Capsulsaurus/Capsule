@@ -105,6 +105,18 @@ fn a_repair_that_could_not_read_an_original_is_partial() {
     assert_eq!(status(&summary), 8);
 }
 
+#[test]
+fn a_video_repair_that_left_one_undone_is_partial() {
+    let left = || (uuid::Uuid::nil(), "a reason".to_owned());
+    let mut unread = repair::video::VideoSummary::default();
+    assert_eq!(status(&unread), 0);
+    unread.detection.unreadable.push(left());
+    assert_eq!(status(&unread), 8);
+    let mut refused = repair::video::VideoSummary::default();
+    refused.refused.push(left());
+    assert_eq!(status(&refused), 8);
+}
+
 /// A delete the server refused for good, or could not take yet, is one the run did not deliver. One
 /// that waits for the asset itself is where it should be.
 #[test]
