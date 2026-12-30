@@ -360,9 +360,9 @@ dependencies = [
 
 [[package]]
 name = "chromahash"
-version = "0.7.2"
+version = "0.8.0-rc1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1aea964f982d34fe3e2a68ddc162e4110555962de4d7357a22b5f0256e8c571"
+checksum = "f5e1aac230bde6bf14cf9a5cc96638e2bcdef7338e6495cac5857f7bf6616c92"
 
 [[package]]
 name = "ciborium"

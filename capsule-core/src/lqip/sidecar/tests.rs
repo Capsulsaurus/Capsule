@@ -1,4 +1,4 @@
-use super::{LQIP_FORMAT_V1, Lqip, SidecarLqip, render_sidecar_lqip};
+use super::{LQIP_FORMAT_V2, Lqip, SidecarLqip, render_sidecar_lqip};
 use crate::lqip::{Gamut, RgbaImage};
 
 fn gradient(width: u32, height: u32) -> Vec<u8> {
@@ -29,8 +29,8 @@ fn to_sidecar_carries_payload_version_and_fallback() {
     let record = lqip.to_sidecar();
     assert_eq!(record.chromahash, lqip.as_bytes());
     assert_eq!(record.chromahash.len(), 32);
-    assert_eq!(record.format_version, LQIP_FORMAT_V1);
-    assert_eq!(record.format_version, 1, "format version does not move");
+    assert_eq!(record.format_version, LQIP_FORMAT_V2);
+    assert_eq!(record.format_version, 2);
     assert_eq!(record.dominant_color, lqip.dominant_color());
 }
 
@@ -128,7 +128,7 @@ fn render_sidecar_lqip_decodes_a_recognized_record() {
 fn render_sidecar_lqip_falls_back_to_dominant_color() {
     let future = SidecarLqip {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
-        format_version: LQIP_FORMAT_V1 + 999,
+        format_version: LQIP_FORMAT_V2 + 999,
         dominant_color: [12, 34, 56],
         unknown: Default::default(),
     };
@@ -139,7 +139,7 @@ fn render_sidecar_lqip_falls_back_to_dominant_color() {
 
     let corrupt = SidecarLqip {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
-        format_version: LQIP_FORMAT_V1,
+        format_version: LQIP_FORMAT_V2,
         dominant_color: [65, 66, 67],
         unknown: Default::default(),
     };

@@ -392,8 +392,8 @@ fn classify(error: &MediaError, src: &Path, format: Option<StillFormat>) -> Deri
 /// Compute the sidecar LQIP from a decoded frame.
 ///
 /// From the **full-resolution, orientation-applied** frame, never from the thumbnail:
-/// chromahash consumes the whole frame and band-limits on the read side via `decode_capped`, so
-/// pre-resizing would silently cap fidelity the format can carry ([`capsule_core::lqip`]).
+/// chromahash averages the whole frame down itself, so pre-resizing would change the signed bytes
+/// ([`capsule_core::lqip`]).
 fn lqip_from(decoded: &DecodedImage, src: &Path) -> Option<SidecarLqip> {
     // Guarded because `chromahash` is pre-1.0 too and its own `encode` panics on a zero
     // dimension or a length mismatch. `Lqip::encode` checks both, so this is belt and braces —

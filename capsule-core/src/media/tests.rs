@@ -5181,11 +5181,11 @@ fn a_decoded_frame_encodes_an_lqip_at_the_committed_width() {
     assert_eq!(lqip.as_bytes().len(), 32, "DEFAULT_TIER is 32 bytes");
     assert_eq!(
         lqip.to_sidecar().format_version,
-        crate::lqip::LQIP_FORMAT_V1
+        crate::lqip::LQIP_FORMAT_V2
     );
 
     // The placeholder is computed from the full-resolution frame, not from the thumbnail:
-    // chromahash band-limits on the read side, so pre-resizing would cap fidelity.
+    // chromahash averages the frame down itself, so pre-resizing would change the bytes.
     let thumb = downscale_rgba8(&decoded.image, 256);
     let from_thumb = Lqip::encode(thumb.width, thumb.height, &thumb.rgba, decoded.gamut)
         .expect("a downscaled frame also encodes");

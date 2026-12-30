@@ -207,8 +207,9 @@ fn an_import_records_the_facts_of_a_video_and_of_nothing_else() {
     assert_eq!(other.video, None);
 }
 
-/// A photo read ahead takes memory for the file, for decoding it and for its placeholder, each before
-/// it is used, and is left with the file's own. Where it gets none it stops.
+/// A photo read ahead takes memory for the file and for decoding it, each before it is used, keeps
+/// that of the frame for its placeholder and thumbnail, and gives all of it back. Where it gets none
+/// it stops.
 #[test]
 fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
     let dir = TempDir::new().unwrap();
@@ -219,10 +220,9 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
     let asked = [
         Asked::Take(photo.len() as u64),
         Asked::Take(pixels * 16),
-        // The decoded frame, 4 bytes for each pixel, stays for the placeholder.
+        // The decoded frame, 4 bytes for each pixel, stays for what is made of it.
         Asked::GiveBack(photo.len() as u64 + pixels * 12),
-        Asked::Take(pixels * 80),
-        Asked::GiveBack(pixels * 84),
+        Asked::GiveBack(pixels * 4),
     ];
     let staging = Staging::of(dir.path());
     let read = |allowance: &Recorded| {
@@ -235,7 +235,7 @@ fn a_photo_read_ahead_takes_memory_for_all_it_holds() {
     let source = read(&plenty).expect("it is read");
     assert_eq!(fs::read(source.copy.path()).unwrap(), photo);
     assert_eq!(plenty.asked(), asked);
-    for (granted, asked_until) in [(0, 1), (1, 2), (2, 4)] {
+    for (granted, asked_until) in [(0, 1), (1, 2)] {
         let short = Recorded::granting(granted);
         assert!(read(&short).is_none(), "the run is over");
         assert_eq!(short.asked(), asked[..asked_until]);
