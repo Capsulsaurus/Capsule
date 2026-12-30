@@ -522,7 +522,8 @@ fn encode_with(
         };
         for &(_, format) in of_tier {
             if !format.is_encodable() {
-                tracing::warn!(
+                // Nothing is wrong with the photo: no build encodes WebP, so this is said of each one.
+                tracing::debug!(
                     %tier,
                     %format,
                     "media: no encoder for this (tier, format) in this build; the tier still \

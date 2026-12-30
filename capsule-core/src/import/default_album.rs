@@ -155,7 +155,8 @@ pub fn resolve_default_album(
         // Rule 3 — the terminal rule; import always has a home.
         (derived, ResolutionRule::DerivedDeFacto)
     } else {
-        tracing::warn!("default-album resolution refused: context is not bound to a library");
+        // The caller has the error. A dry run on a new library, which has no keys yet, expects it.
+        tracing::debug!("default-album resolution refused: context is not bound to a library");
         return Err(DefaultAlbumError::Unbound);
     };
 
