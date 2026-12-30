@@ -66,6 +66,7 @@ mod error;
 mod jpeg_end;
 mod rendition;
 mod resize;
+mod srgb;
 mod tiff_bounds;
 // `native`-gated for its caller, as `guarded` below is, and because `rawshift-video` is a dependency
 // of `native` alone.
