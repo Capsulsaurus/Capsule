@@ -195,4 +195,6 @@ BLOB_ROOT=./target/capsule-server-blobs \
 `mise run hooks-uninstall` removes them.
 
 - **pre-commit** runs auto-fixing formatters and linters on staged files and re-stages the fixes.
-- **pre-push** runs read-only checks, tests and `check-commits` (convco).
+- **pre-push** runs read-only checks, tests and `check-commits` (convco). When a Rust file changed, that
+  includes `doc-check-rust`, so a documentation link that does not resolve stops the push. When a file that
+  this site is built from changed, it includes `build-docs`, as the docs job on GitHub does.

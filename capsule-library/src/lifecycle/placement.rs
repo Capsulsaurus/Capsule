@@ -351,6 +351,9 @@ impl Workspace {
     fn assets_by_photo(&self, hashes: impl Iterator<Item = Hash32>) -> HashMap<Hash32, Vec<Uuid>> {
         let mut photos: HashMap<Hash32, Vec<Uuid>> =
             hashes.map(|hash| (hash, Vec::new())).collect();
+        if photos.is_empty() {
+            return photos;
+        }
         for asset in self.assets.values() {
             if let Some(same) = photos.get_mut(&asset.sidecar.hash) {
                 same.push(asset.asset_id);
@@ -359,15 +362,14 @@ impl Workspace {
         photos
     }
 
-    /// The photo that the entry `id` was made from in the end, by way of other entries or not, as far as
+    /// The photo that `entry` was made from in the end, by way of other entries or not, as far as
     /// `same`, the assets with its bytes, has them. An asset that is no entry is its own.
-    fn first_of(&self, id: Uuid, same: &[Uuid]) -> Uuid {
-        let mut first = id;
+    fn first_of<'a>(&'a self, entry: &'a AssetState, same: &[Uuid]) -> &'a AssetState {
+        let mut first = entry;
         // An entry may have been made from an entry. No chain of them is longer than their number.
         for _ in same {
-            let sidecar = &self.assets[&first].sidecar;
-            match same.iter().find(|of| sidecar.is_copy_of(of)) {
-                Some(source) => first = *source,
+            match same.iter().find(|of| first.sidecar.is_copy_of(of)) {
+                Some(source) => first = &self.assets[source],
                 None => break,
             }
         }
@@ -393,8 +395,7 @@ impl Workspace {
         if !entries.is_empty() {
             let photos = self.assets_by_photo(entries.iter().map(|(asset, _)| asset.sidecar.hash));
             for (asset, dir) in entries {
-                let first = self.first_of(asset.asset_id, &photos[&asset.sidecar.hash]);
-                let first = &self.assets[&first];
+                let first = self.first_of(asset, &photos[&asset.sidecar.hash]);
                 let to = if self.is_in_place(&first.asset_id) {
                     self.goes_to(&self.dir_of(first), first)
                 } else {
@@ -406,25 +407,54 @@ impl Workspace {
         gone
     }
 
+    /// Those of `assets` whose files are in their folder, where its date, the index or its import names
+    /// that folder, or does so for the photo that an entry was made from and is filed with. The others
+    /// are displaced, or accepted only because all of their files are there.
+    pub(super) fn with_told_folder<'a>(&self, assets: Vec<&'a AssetState>) -> Vec<&'a AssetState> {
+        let is_told = |asset: &AssetState| {
+            self.is_in_place(&asset.asset_id) && self.names(&self.dir_of(asset), asset)
+        };
+        let (mut told, others): (Vec<_>, Vec<_>) =
+            assets.into_iter().partition(|asset| is_told(asset));
+        let entries: Vec<_> = others
+            .into_iter()
+            .filter(|asset| asset.sidecar.copied_from.is_some())
+            .filter(|asset| self.is_in_place(&asset.asset_id))
+            .collect();
+        let photos = self.assets_by_photo(entries.iter().map(|asset| asset.sidecar.hash));
+        told.extend(entries.into_iter().filter(|entry| {
+            let first = self.first_of(entry, &photos[&entry.sidecar.hash]);
+            self.dir_of(first) == self.dir_of(entry) && is_told(first)
+        }));
+        told
+    }
+
+    /// Whether `asset` is one of [`with_told_folder`](Self::with_told_folder).
+    pub(super) fn folder_is_told(&self, asset: &AssetState) -> bool {
+        !self.with_told_folder(vec![asset]).is_empty()
+    }
+
+    /// Whether the date of `asset`, the index or its import names the folder `dir`.
+    fn names(&self, dir: &Path, asset: &AssetState) -> bool {
+        month_folder_of(&self.root, &asset.sidecar).as_deref() == Some(dir)
+            || self.filed_in(&asset.asset_id).as_deref() == Some(dir)
+            || (asset.sidecar.copied_from.is_none()
+                && self.created_in(std::iter::once(dir), asset).as_deref() == Some(dir))
+    }
+
     /// The folder that what is known of `asset` names, `dir` before any other. `None` for an entry that
     /// only the photo it was made from can tell of.
     fn goes_to(&self, dir: &Path, asset: &AssetState) -> Option<PathBuf> {
-        let signed = month_folder_of(&self.root, &asset.sidecar);
-        let filed = self.filed_in(&asset.asset_id);
-        if [&signed, &filed]
-            .into_iter()
-            .any(|named| named.as_deref() == Some(dir))
-        {
+        if self.names(dir, asset) {
             return Some(dir.to_path_buf());
         }
+        let filed = self.filed_in(&asset.asset_id);
         if asset.sidecar.copied_from.is_some() {
             return filed;
         }
+        let signed = month_folder_of(&self.root, &asset.sidecar);
         let near = [Some(dir), signed.as_deref(), filed.as_deref()];
         let created = self.created_in(near.into_iter().flatten(), asset);
-        if created.as_deref() == Some(dir) {
-            return created;
-        }
         Some(filed.or(created).unwrap_or_else(|| dir.to_path_buf()))
     }
 
@@ -444,9 +474,9 @@ impl Workspace {
         }
         let photos = self.assets_by_photo(lost.iter().map(|(_, hash)| *hash));
         for (id, hash) in lost {
-            let first = self.first_of(id, &photos[&hash]);
-            let belongs = self.home_folder(&self.assets[&first]);
-            if first != id
+            let first = self.first_of(&self.assets[&id], &photos[&hash]);
+            let belongs = self.home_folder(first);
+            if first.asset_id != id
                 && let Some(found) = self.displaced.get_mut(&id)
             {
                 found.belongs = belongs;
