@@ -1402,7 +1402,26 @@ impl Workspace {
 
     /// Record the asset's original in the cache index: exempt from the automatic eviction sweep
     /// when this device is its owner, and the sweep's to take when the server is.
+    ///
+    /// The row also says which folder the asset belongs in, so nothing is written for one whose folder
+    /// only its files name ([`folder_is_told`](Self::folder_is_told)): that would make a guess, or the
+    /// folder that somebody moved it to, look like knowledge.
     pub(super) fn index_original_representation(
+        &self,
+        asset: &AssetState,
+        bytes: usize,
+        owner: OriginalOwner,
+    ) -> Result<()> {
+        if !self.folder_is_told(asset) {
+            tracing::debug!(asset_id = %asset.asset_id, "index: no row for this original; nothing names the folder it is in");
+            return Ok(());
+        }
+        self.write_original_row(asset, bytes, owner)
+    }
+
+    /// The write of [`index_original_representation`](Self::index_original_representation), for an asset
+    /// whose folder is known to be told.
+    pub(super) fn write_original_row(
         &self,
         asset: &AssetState,
         bytes: usize,
