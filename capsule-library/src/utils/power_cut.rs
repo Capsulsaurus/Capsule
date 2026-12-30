@@ -164,6 +164,11 @@ impl Disk {
         Self(held.collect())
     }
 
+    /// The bytes of the file `path`, if it is there.
+    pub(crate) fn get(&self, path: &Path) -> Option<&Vec<u8>> {
+        self.0.get(path)
+    }
+
     /// Write these files, read below `from`, into the empty folder `root`.
     pub(crate) fn put(&self, from: &Path, root: &Path) -> io::Result<()> {
         for (path, held) in &self.0 {

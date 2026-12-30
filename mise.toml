@@ -215,9 +215,9 @@ run = [
 run = [
   "cargo nextest run --locked --workspace",
   # The media code of the app build, which `--workspace` never tests: capsule-cli turns
-  # `media-linked-codecs` on for it, and the two builds make different previews.
+  # `media-linked-codecs` on for it.
   "cargo nextest run --locked -p capsule-core --lib media::",
-  # The same for what the library stores and uploads: AVIF here, the JXL master in `--workspace`.
+  # The same for what the library stores and uploads.
   "cargo nextest run --locked -p capsule-library --lib lifecycle::derivatives lifecycle::upload",
   "cargo nextest run --locked -p capsule-sdk --features ffi",
   "cargo nextest run --locked -p capsule-sdk --features http3",
@@ -348,8 +348,8 @@ done
 #
 # The `--features` mirror the codec set `test-rust`'s `--workspace` build unifies through
 # `capsule-cli`. cargo-mutants tests only the mutated package (`--package capsule-library`), where
-# nothing turns those features on, so without them the library suite runs on the AVIF-only build
-# its JXL-thumbnail tests do not describe and the unmutated baseline fails (#1355).
+# nothing turns those features on, and without them the unmutated baseline would be another build than
+# the one `test-rust` proves (#1355).
 [tasks.mutants]
 description = "Mutation-test the CRDT, transfer, provenance and acceptance code (needs cargo-mutants)"
 run = """

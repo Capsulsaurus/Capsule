@@ -740,7 +740,7 @@
               "kind": "func",
               "name": "provisionalThumbnailPath",
               "signature": "func provisionalThumbnailPath(assetId: String) throws -> String?",
-              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is a JPEG that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -3288,7 +3288,7 @@
               "kind": "case",
               "name": "thumbnailReady",
               "signature": "case thumbnailReady",
-              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names a JPEG on this\ndevice until the asset is done.",
               "members": []
             },
             {
@@ -5916,7 +5916,7 @@
               "kind": "fun",
               "name": "provisionalThumbnailPath",
               "signature": "fun provisionalThumbnailPath(assetId: kotlin.String): kotlin.String?",
-              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is a JPEG that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -8464,7 +8464,7 @@
               "kind": "entry",
               "name": "THUMBNAIL_READY",
               "signature": "THUMBNAIL_READY,",
-              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names a JPEG on this\ndevice until the asset is done.",
               "members": []
             },
             {

@@ -77,7 +77,7 @@ fn the_evidence_logs_beside_a_signed_asset_are_not_unanchored_sidecars() {
     assert!(unanchored_sidecars(lib.path()).is_empty());
 }
 
-/// The derivative bundle the lifecycle writes as `derivatives/{uuid}.derivatives.cbor`
+/// The derivative bundle the lifecycle writes as `{uuid}.derivatives.cbor`
 /// shares the sidecar's `.cbor` suffix too. A library holding one reports no unanchored
 /// sidecar on open, keyless or unlocked, and `rebuild_index` does not read it as one.
 #[test]
@@ -92,7 +92,7 @@ fn a_derivative_bundle_is_not_an_unanchored_sidecar() {
         let id = ws.import_asset(album, &img).unwrap();
         (id, ws.asset(&id).unwrap().capture_utc)
     };
-    let dir = super::super::media_dir(lib.path(), capture).join("derivatives");
+    let dir = crate::lifecycle::media_dir(lib.path(), capture);
     fs::create_dir_all(&dir).unwrap();
     // An empty `Vec<DerivativeManifest>`, the bundle's own encoding.
     fs::write(

@@ -23,8 +23,8 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -50,13 +50,14 @@ use super::{
     AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Previews, Result, Workspace, media_dir,
 };
 use crate::exif::ExifExtract;
-use crate::library::media_name::Record;
-use crate::utils::paths::write_replaceable;
+use crate::utils::paths::{write_durable, write_replaceable};
 
 pub(crate) mod ahead;
 mod missing;
+mod record;
 
 pub use missing::{MissingDerivatives, MissingEvent};
+pub(super) use record::DerivativeRecord;
 
 /// The file under import, as [`prepare_still`](Workspace::prepare_still) needs to see it.
 ///
@@ -216,7 +217,7 @@ pub(super) fn provisional_of(
     let encoded = derived
         .and_then(|derived| derived.pixels.as_ref().ok())
         .and_then(|pixels| pixels.encoded.as_ref().ok())
-        .and_then(|still| still.bytes(DerivativeTier::Thumbnail, DerivativeFormat::Avif));
+        .and_then(|still| still.bytes(DerivativeTier::Thumbnail, DerivativeFormat::STILL_MADE));
     encoded.map_or_else(
         || provisional_thumbnail(decoded),
         |bytes| Ok(bytes.to_vec()),
@@ -447,62 +448,22 @@ pub(super) struct ExistingDerivatives {
     pub(super) sealed: Vec<(AmkVersion, Hash32)>,
 }
 
-/// Read `asset_id`'s persisted derivative bundle, if it has one.
+/// Read `asset_id`'s persisted derivative bundle in the folder `dir`, if it has one.
 ///
 /// A bundle that cannot be read yields the empty answer *and a warning*: treating it as "no
 /// constraints" is the safe direction for the chain (a role restarts) but the unsafe one for keys,
 /// so the warning says which risk is being taken.
 pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDerivatives {
-    let manifests = stored_manifests(dir, asset_id).unwrap_or_else(|reason| {
+    let record = DerivativeRecord::read(dir, asset_id).unwrap_or_else(|reason| {
         tracing::warn!(
             %asset_id,
             %reason,
             "derivatives: unreadable bundle; every role's chain restarts and no key used before can \
              be excluded from the next draw"
         );
-        Vec::new()
+        DerivativeRecord::default()
     });
-    ExistingDerivatives::of(&manifests)
-}
-
-/// The manifests of `asset_id`'s bundle in `dir`, oldest first. None where there is no bundle, or
-/// one that ends before it is complete, as after a crash that left half of it.
-///
-/// # Errors
-///
-/// Why any other bundle cannot be read. It may be whole and from a newer build, so a caller must not
-/// write over it.
-fn stored_manifests(
-    dir: &Path,
-    asset_id: Uuid,
-) -> std::result::Result<Vec<DerivativeManifest>, String> {
-    let path = Record::DerivativeManifests.path_in(dir, &asset_id);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
-    };
-    // A power cut can leave the size of a file without its bytes, which then read as zeros. A bundle
-    // ends in a signature.
-    if bytes.ends_with(&[0; 16]) {
-        tracing::warn!(path = %path.display(), "derivatives: the bundle was cut short; it counts as none");
-        return Ok(Vec::new());
-    }
-    match ciborium::de::from_reader(bytes.as_slice()) {
-        Ok(manifests) => Ok(manifests),
-        Err(ciborium::de::Error::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            tracing::warn!(
-                path = %path.display(),
-                size = bytes.len(),
-                "derivatives: the bundle was cut short; it counts as none"
-            );
-            Ok(Vec::new())
-        }
-        Err(error) => Err(format!(
-            "{} does not decode; it may be from a newer version of Capsule: {error}",
-            path.display()
-        )),
-    }
+    ExistingDerivatives::of(&record.manifests())
 }
 
 impl ExistingDerivatives {
@@ -649,10 +610,8 @@ impl Workspace {
         amk: &Amk,
         original: &AssetEncryption,
     ) -> Result<PreparedStill> {
-        let existing = existing_derivatives(
-            &media_dir(&self.root, capture_utc).join("derivatives"),
-            asset_id,
-        );
+        let month = media_dir(&self.root, capture_utc);
+        let existing = existing_derivatives(&month, asset_id);
         self.sign_still(
             still.derive(Previews::Now),
             asset_id,
@@ -849,8 +808,8 @@ impl Workspace {
         }))
     }
 
-    /// Write the generated derivative bytes plus their signed manifest bundle under the asset's
-    /// media directory: `derivatives/{uuid}.{role}.{ext}` and `{uuid}.derivatives.cbor`.
+    /// Write the generated derivative bytes, `{uuid}.{role}.{ext}` in the tree of the derivatives,
+    /// and their signed manifest bundle, `{uuid}.derivatives.cbor`.
     ///
     /// The layout is the one the upload bundle reader already looks for: since `F5` it composes
     /// a derivative's exact path from the manifest's `(role, format)` pair rather than scanning
@@ -861,8 +820,12 @@ impl Workspace {
     /// never be able to fail an import that has already committed. A write error is therefore
     /// logged and swallowed rather than propagated.
     ///
-    /// Nothing is flushed: that would take three seeks for each photo of an import, and what a power
-    /// cut leaves unfinished counts as missing and is made again.
+    /// The manifests go after those the asset has, if it has any. A record that cannot be read may be
+    /// whole, so it stays, and then nothing is written.
+    ///
+    /// Nothing of a new photo is flushed: that would take three seeks for each photo of an import, and
+    /// what a power cut leaves unfinished counts as missing and is made again. A record that has
+    /// entries already is flushed, so that a power cut leaves it or the new one.
     pub(super) fn persist_derivatives(
         &self,
         asset: &AssetState,
@@ -871,8 +834,24 @@ impl Workspace {
         if derivatives.is_empty() {
             return;
         }
-        let dir = self.dir_of(asset).join("derivatives");
-        if let Err(error) = fs::create_dir_all(&dir) {
+        let home = self.home_folder(asset);
+        let dir = self.pictures_dir(&home);
+        let mut record = match DerivativeRecord::read(&home, asset.asset_id) {
+            Ok(record) => record,
+            Err(reason) => {
+                tracing::warn!(asset_id = %asset.asset_id, %reason, "derivatives: left alone; none was stored");
+                return;
+            }
+        };
+        let write_record = if record.is_empty() {
+            write_replaceable
+        } else {
+            write_durable
+        };
+        let has_picture = derivatives
+            .iter()
+            .any(|made| made.format.extension().is_some());
+        if has_picture && let Err(error) = fs::create_dir_all(&dir) {
             tracing::warn!(
                 asset_id = %asset.asset_id,
                 dir = %dir.display(),
@@ -884,11 +863,11 @@ impl Workspace {
         }
         let stem = asset.asset_id.simple();
 
-        let mut manifests = Vec::with_capacity(derivatives.len());
+        let mut count = 0_usize;
         for derivative in derivatives {
             // The `original` sentinel has no bytes of its own: its manifest *references* the
             // original, whose content address it signs. Writing a byte-for-byte copy under a
-            // thumbnail's name would duplicate a file two directories up and re-expose the
+            // thumbnail's name would duplicate a file of the library and re-expose the
             // original's EXIF — GPS included — as a derivative, where a re-encoded thumbnail is
             // metadata-free by construction. Its manifest still goes into the bundle: that
             // signed marker is the difference between "the original *is* the thumbnail" and
@@ -913,16 +892,20 @@ impl Workspace {
                     "only the byte-free `original` sentinel has no extension"
                 );
             }
-            manifests.push(derivative.manifest.clone());
+            if let Err(error) = record.push(derivative.manifest.clone()) {
+                tracing::warn!(asset_id = %asset.asset_id, %error, "derivatives: a manifest did not serialise; skipping it");
+                continue;
+            }
+            count += 1;
         }
 
-        if manifests.is_empty() {
+        if count == 0 {
             return;
         }
-        match cbor::to_canonical_vec(&manifests) {
+        match record.encode() {
             Ok(bundle) => {
-                let path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
-                if let Err(error) = write_replaceable(&path, &bundle) {
+                let path = DerivativeRecord::path(&home, asset.asset_id);
+                if let Err(error) = write_record(&path, &bundle) {
                     tracing::warn!(
                         asset_id = %asset.asset_id,
                         path = %path.display(),
@@ -934,7 +917,7 @@ impl Workspace {
                 }
                 tracing::debug!(
                     asset_id = %asset.asset_id,
-                    count = manifests.len(),
+                    count,
                     dir = %dir.display(),
                     "derivatives: persisted with their signed manifest bundle"
                 );
@@ -980,19 +963,14 @@ impl Workspace {
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         let album = self.album(&asset.album_id)?;
-        let dir = self.dir_of(asset).join("derivatives");
+        let home = self.home_folder(asset);
+        let dir = self.pictures_dir(&home);
         let stem = asset_id.simple().to_string();
-        let bundle = match fs::read(Record::DerivativeManifests.path_in(&dir, asset_id)) {
-            Ok(bundle) => bundle,
-            Err(error) => {
-                tracing::debug!(%error, "derivatives: no bundle to read one from");
-                return Ok(None);
-            }
-        };
-        let manifests: Vec<DerivativeManifest> = match cbor::from_slice(&bundle) {
-            Ok(manifests) => manifests,
-            Err(error) => {
-                tracing::warn!(%error, "derivatives: the bundle does not decode; none is read");
+        let record = DerivativeRecord::read(&home, *asset_id);
+        let manifests = match record {
+            Ok(record) => record.manifests(),
+            Err(reason) => {
+                tracing::warn!(reason, "derivatives: none is read");
                 return Ok(None);
             }
         };
@@ -1074,6 +1052,9 @@ impl Workspace {
 
 #[cfg(test)]
 mod head_tests;
+
+#[cfg(test)]
+mod root_tests;
 
 #[cfg(test)]
 pub(crate) mod tests;

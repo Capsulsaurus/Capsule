@@ -14,10 +14,10 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
-use crate::lifecycle::derivatives::tests::png;
+use crate::lifecycle::derivatives::tests::{png, record_of};
 use crate::lifecycle::drops::tests::{adopt_avif, import_avif, was_decoded};
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
-use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace, media_dir};
+use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
 
 /// A workspace with one plain (non-decodable) asset imported at the album's first epoch.
 fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {
@@ -47,10 +47,7 @@ fn head_core(ws: &Workspace, asset: &Uuid) -> ManifestCore {
 
 /// The asset's persisted derivative manifests, in the order the bundle holds them.
 fn derivative_manifests(ws: &Workspace, asset: &Uuid) -> Vec<DerivativeManifest> {
-    let state = ws.asset(asset).unwrap();
-    let path = media_dir(ws.root(), state.capture_utc)
-        .join("derivatives")
-        .join(format!("{}.derivatives.cbor", asset.simple()));
+    let path = record_of(ws, asset);
     fs::read(&path).map_or_else(|_| Vec::new(), |b| cbor::from_slice(&b).unwrap())
 }
 

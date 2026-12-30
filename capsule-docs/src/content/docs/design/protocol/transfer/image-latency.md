@@ -64,7 +64,7 @@ L3. A thumbnail is the smallest that passes a fixed quality floor, aims at one S
 
 ## Progressive Preview
 
-A JXL preview can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). With the signed root over the chunks, every chunk that verifies can go to the decoder as it arrives, so no separate signed prefix is needed.
+A preview is a baseline JPEG today, which is drawn from the top down. A JXL can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). With the signed root over the chunks, every chunk that verifies can go to the decoder as it arrives, so no separate signed prefix is needed.
 
 ```mermaid title="Drawing verified chunks (planned)"
 flowchart LR
@@ -103,7 +103,7 @@ W4. Decodes are bounded by cores and heat, one per address and size, with the vi
 
 ## Failure handling
 
-A decoder without JXL gets the AVIF rung ([](/design/thumbnails/#thumbnail-and-preview-formats)). One that cannot flush shows the LQIP or thumbnail until the blob is whole.
+Every device decodes the rungs, because they are JPEG (:rule[design/thumbnails#F2]). A decoder that cannot flush shows the LQIP or thumbnail until the blob is whole.
 
 ## Validation
 

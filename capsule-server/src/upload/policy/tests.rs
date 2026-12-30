@@ -30,7 +30,7 @@ fn the_allow_list_carries_the_opaque_blob_type() {
 
 #[test]
 fn every_committed_derivative_format_is_accepted() {
-    // #470: the ladder encodes the thumbnail tier as JXL, the SDK uploads each derivative
+    // #470: the ladder encoded the thumbnail tier as JXL, the SDK uploaded each derivative
     // with `content_type = derivative.format`, and the server answered
     // `400 error.upload.unsupported_content_type` — so every still larger than the 256 px
     // cap failed. The defect was not the missing string, it was that nothing tied the

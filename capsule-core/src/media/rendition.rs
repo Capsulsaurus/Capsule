@@ -16,7 +16,7 @@ use super::error::MediaError;
 use super::resize::downscale_rgba8;
 use crate::lqip::RgbaImage;
 
-mod icc;
+pub(super) mod icc;
 
 /// What a still can be exported as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,4 +176,4 @@ fn encode_jxl(_: &RgbaImage, _: u8) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

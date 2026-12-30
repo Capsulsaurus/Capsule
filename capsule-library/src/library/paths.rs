@@ -53,6 +53,16 @@ fn date_parts(capture_utc: Option<i64>) -> (u32, u8) {
     }
 }
 
+/// `{tree}/{YYYY}/{YYYY-MM}` of the instant `capture_utc`, in UTC and in seconds.
+pub(crate) fn month_in(tree: &Path, capture_utc: i64) -> PathBuf {
+    let date = jiff::Timestamp::from_second(capture_utc)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
+    tree.join(format!("{:04}", date.year()))
+        .join(format!("{:04}-{:02}", date.year(), date.month()))
+}
+
 /// `media/{YYYY}/{YYYY-MM}/`
 pub fn media_dir(root: &Path, year: u32, month: u8) -> PathBuf {
     root.join("media")
@@ -161,7 +171,7 @@ pub(crate) fn provisional_dir(root: &Path) -> PathBuf {
 /// [`Done`](crate::import::ImportStage::Done) events.
 #[must_use]
 pub fn provisional_thumbnail_path(root: &Path, asset_id: &uuid::Uuid) -> PathBuf {
-    provisional_dir(root).join(format!("{}.avif", asset_id.simple()))
+    provisional_dir(root).join(format!("{}.jpg", asset_id.simple()))
 }
 
 /// Where the before and after of each batch of time corrections is, so it can be undone.

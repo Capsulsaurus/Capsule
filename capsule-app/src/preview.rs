@@ -180,12 +180,10 @@ pub fn decode_preview_from(
     downscaled(&decoded, max_edge)
 }
 
-/// Downscale a decoded frame to `max_edge`, behind the unwind guard.
+/// A decoded frame within `max_edge` and in sRGB, behind the unwind guard.
 fn downscaled(decoded: &media::DecodedImage, max_edge: u32) -> Result<PreviewImage, String> {
-    let image = media::guarded("preview downscale", || {
-        Ok(media::downscale_rgba8(&decoded.image, max_edge))
-    })
-    .map_err(|e| e.to_string())?;
+    let image = media::guarded("preview downscale", || Ok(decoded.srgb_within(max_edge)))
+        .map_err(|e| e.to_string())?;
     Ok(PreviewImage {
         width: image.width,
         height: image.height,

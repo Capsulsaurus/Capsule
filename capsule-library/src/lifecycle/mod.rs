@@ -180,7 +180,9 @@ use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
 use crate::import::{ExtractedRegion, StageObserver};
+use crate::library::derivative_root::DerivativeRoot;
 use crate::library::media_name::{Record, original_name};
+use crate::library::paths::month_in;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -988,6 +990,8 @@ pub struct Workspace {
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
     /// The originals a cut import left in the library that could not be put back.
     stranded: Vec<StrandedOriginal>,
+    /// Where the pictures of the derivatives are.
+    derivatives: DerivativeRoot,
     /// The assets whose files are not in their folder, or not only there. None of them is written.
     displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
@@ -1015,13 +1019,7 @@ fn now_rfc3339() -> String {
 const CREATE_METADATA_DIR: &str = "create-metadata";
 
 fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
-    let date = Timestamp::from_second(capture_utc)
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .date();
-    root.join("media")
-        .join(format!("{:04}", date.year()))
-        .join(format!("{:04}-{:02}", date.year(), date.month()))
+    month_in(&root.join("media"), capture_utc)
 }
 
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}` — an asset's original, nameable before its
@@ -1164,6 +1162,12 @@ impl Workspace {
     /// The copy of the records, to say which of them were written or removed.
     fn record_copy(&self) -> std::sync::MutexGuard<'_, RecordCopy> {
         (self.records.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The folder of the pictures of the thumbnails and previews of the assets that belong in
+    /// `month`, a folder of `media/`.
+    fn pictures_dir(&self, month: &Path) -> PathBuf {
+        self.derivatives.month(open::month_dir_timestamp(month))
     }
 
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {

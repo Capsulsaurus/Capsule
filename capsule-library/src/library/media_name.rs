@@ -1,4 +1,5 @@
-//! What a file name under `media/` says a file is, and the names Capsule writes there.
+//! What a file name under `media/` says a file is, and the names Capsule writes there. Those of the
+//! pictures it makes are in [`derivative_root`](super::derivative_root).
 //!
 //! `{id}.{ext}`, with one dot, is always the user's original, whatever its ending. Everything
 //! Capsule writes has at least two dots, so no ending of a user's file can give an original the
@@ -32,7 +33,7 @@ pub(crate) enum Record {
     SealedMetadata,
     /// The sealed metadata blob the `create` binds, in its own folder.
     CreateMetadata,
-    /// The signed manifests of the thumbnail and the preview, in the folder of those.
+    /// The signed manifests of the derivatives.
     DerivativeManifests,
 }
 
@@ -78,8 +79,6 @@ pub(crate) enum MediaName<'a> {
     Original(&'a str),
     /// A file Capsule keeps about the asset.
     Record(Record),
-    /// The picture of a thumbnail or a preview.
-    Derivative,
     /// What is left of a write of any of these that did not finish. Nothing refers to it.
     Unfinished,
     /// Anything else, such as what another program wrote beside a photo.
@@ -95,7 +94,7 @@ pub(crate) fn classify(name: &str) -> Option<(Uuid, MediaName<'_>)> {
 
 /// The id that `stem` writes the one way Capsule does: 32 digits, in lowercase and without hyphens.
 /// Another program's file can have an id in its name written otherwise.
-fn id_of(stem: &str) -> Option<Uuid> {
+pub(super) fn id_of(stem: &str) -> Option<Uuid> {
     let is_ours = stem.len() == 32
         && stem
             .bytes()
@@ -110,19 +109,12 @@ fn classify_rest(rest: &str) -> MediaName<'_> {
     }
     if let Some(target) = rest.strip_suffix(UNFINISHED) {
         return match classify_rest(target) {
-            MediaName::Original(_) | MediaName::Record(_) | MediaName::Derivative => {
-                MediaName::Unfinished
-            }
+            MediaName::Original(_) | MediaName::Record(_) => MediaName::Unfinished,
             MediaName::Unfinished | MediaName::Unknown => MediaName::Unknown,
         };
     }
-    if let Some(record) = Record::ALL.into_iter().find(|kind| kind.ending() == rest) {
-        return MediaName::Record(record);
-    }
-    match rest.split_once('.') {
-        Some(("thumbnail" | "preview", format)) if !format.contains('.') => MediaName::Derivative,
-        _ => MediaName::Unknown,
-    }
+    let record = Record::ALL.into_iter().find(|kind| kind.ending() == rest);
+    record.map_or(MediaName::Unknown, MediaName::Record)
 }
 
 /// The asset whose original the file at `path` is by its name, when that write did not finish.

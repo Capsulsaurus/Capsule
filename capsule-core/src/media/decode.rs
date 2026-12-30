@@ -115,6 +115,8 @@ use rawshift_image::transforms::orientation::apply_orientation;
 use super::canon::{cr3_ifd0, crw_orientation};
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
+use super::resize::downscale_rgba8;
+use super::srgb::ToSrgb;
 use super::tiff_bounds::{IfdRefusal, IfdWalk, MAX_IFD_DEPTH, check_ifd_bounds};
 use crate::lqip::{Gamut, RgbaImage};
 
@@ -142,9 +144,8 @@ pub struct MediaMetadata {
     /// The gamut [`crate::lqip::Lqip::encode`] is told to interpret the samples in.
     ///
     /// What the file says of itself, by its colour profile or its CICP values, and sRGB where it says
-    /// nothing. It is not yet used beyond the placeholder: a derivative is encoded from the samples
-    /// as they are and tagged sRGB (issue #1811). A RAW frame is sRGB because its development
-    /// ends there.
+    /// nothing. Only the placeholder uses it; a derivative is converted to sRGB by the profile itself
+    /// ([`DecodedImage::srgb_within`]). A RAW frame is sRGB because its development ends there.
     pub gamut: Gamut,
 }
 
@@ -166,11 +167,13 @@ pub struct DecodedImage {
     /// The pixels, `width * height * 4` bytes, alpha uniformly `255`.
     ///
     /// [`crate::lqip::RgbaImage`] rather than a new buffer type: it is already the shape
-    /// [`crate::lqip::Lqip::encode`] and [`downscale_rgba8`](super::downscale_rgba8) take, and
+    /// [`crate::lqip::Lqip::encode`] and [`downscale_rgba8`] take, and
     /// it is unconditional, so no `media`-only type reaches the LQIP contract.
     pub image: RgbaImage,
     /// The source colour space this frame's samples are in.
     pub gamut: Gamut,
+    /// What turns the samples into sRGB's; `None` where they are taken to be that.
+    pub(super) to_srgb: Option<Box<ToSrgb>>,
     /// The EXIF orientation value that was **consumed** — the transform is already applied to
     /// `image`, so a renderer that rotates again is double-applying. `1` when the source
     /// carried no tag.
@@ -188,6 +191,18 @@ impl DecodedImage {
     /// Frame height in pixels, upright.
     pub const fn height(&self) -> u32 {
         self.image.height
+    }
+
+    /// The frame reduced to `max_long_edge` and in sRGB: what is shown, and what a derivative is
+    /// made from. [`Self::image`] has the numbers of the file.
+    #[must_use]
+    pub fn srgb_within(&self, max_long_edge: u32) -> RgbaImage {
+        let mut image = downscale_rgba8(&self.image, max_long_edge);
+        // After the reduction, which leaves far fewer pixels to convert.
+        if let Some(to_srgb) = &self.to_srgb {
+            to_srgb.apply(&mut image);
+        }
+        image
     }
 }
 
@@ -335,6 +350,7 @@ impl Decoder for RawshiftDecoder {
         Ok(DecodedImage {
             image: to_rgba8(&rgb),
             gamut: probed.gamut,
+            to_srgb: to_srgb(bytes, probed.format),
             orientation_applied: probed.orientation.unwrap_or(ORIENTATION_NORMAL),
             format: probed.format,
         })
@@ -1339,6 +1355,7 @@ pub fn decode_embedded_preview(preview: &EmbeddedPreview) -> Result<DecodedImage
         Ok(DecodedImage {
             image: to_rgba8(&rgb),
             gamut: probed.gamut,
+            to_srgb: to_srgb(&preview.jpeg, StillFormat::Jpeg),
             orientation_applied: preview.orientation,
             format,
         })
@@ -1384,6 +1401,18 @@ fn orientation_of(bytes: &[u8], format: StillFormat) -> Option<u16> {
     // anything else, which would leave `orientation_applied` claiming a transform that never
     // happened — so an out-of-range tag is dropped here instead.
     metadata.image.orientation.filter(|o| (1..=8).contains(o))
+}
+
+/// What turns the samples of the still in `bytes` into sRGB's. A RAW is developed to sRGB, and a
+/// profile in it is its preview's.
+fn to_srgb(bytes: &[u8], format: StillFormat) -> Option<Box<ToSrgb>> {
+    if format.is_raw() {
+        return None;
+    }
+    ToSrgb::of(&read_standard_image_metadata(
+        bytes,
+        standard_format(format),
+    ))
 }
 
 /// Map the crate's colour description onto the gamut the LQIP encoder takes.

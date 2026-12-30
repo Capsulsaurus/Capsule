@@ -234,7 +234,7 @@ fn a_derivative_manifest_is_bounded_and_held_to_its_own_schema() {
         Err(ManifestFault::Structural)
     );
     assert_eq!(
-        parsed(&derivative(|core| core.format = "image/jpeg".into())),
+        parsed(&derivative(|core| core.format = "image/png".into())),
         Err(ManifestFault::UnknownFormat)
     );
     // An embedding's format is a grammar of its own.
