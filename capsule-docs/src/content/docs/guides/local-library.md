@@ -8,9 +8,10 @@ This guide takes you from a downloaded archive to a library of your own photos o
 no account and no earlier knowledge of Capsule. Do the steps in their order.
 
 :::caution[This is an alpha]
-**Keep the photos you import, untouched, in the place they come from**, until a server holds a verified copy. Stored
-formats may still change, and you may have to import again. The library made here is a second copy to work in, and never
-the only one.
+**Keep the photos you import, untouched, in the place they come from**, and a second copy of them that you have checked
+on another disk. A later version reads this library, or converts it without loss
+([](/design/versioning/#client-library-format)). An alpha can have faults all the same, so the library made here is a
+copy to work in, and never the only one.
 :::
 
 The alpha does not do these things:
