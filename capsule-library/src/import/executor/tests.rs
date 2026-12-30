@@ -5,7 +5,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::domain::ImportMode;
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_mov};
-use capsule_core::sidecar::CullFlag;
+use capsule_core::sidecar::{CaptureSource, CullFlag};
 use tempfile::TempDir;
 
 use super::*;
@@ -291,13 +291,15 @@ fn an_import_reads_each_source_file_once() {
     assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
 }
 
-/// `count` files of `len` bytes, no two alike, and a run over them within `limits`. `on_event` is
-/// also given how many bytes are in staging. The library's volume has `free` bytes, or what it has.
+/// `count` files of `len` bytes or a little less, no two alike, and a run over them within `limits`. `on_event` is
+/// also given how many bytes are in staging. Only files that are `alike` are of one size, so that
+/// each may be a copy of the others. The library's volume has `free` bytes, or what it has.
 fn import_within(
     limits: Limits,
     free: Option<u64>,
     count: u8,
     len: usize,
+    alike: bool,
     on_event: impl Fn(u64, &[PathBuf]),
 ) {
     let src = TempDir::new().unwrap();
@@ -306,7 +308,11 @@ fn import_within(
         crate::library::space::room::say(lib_dir.path(), free);
     }
     for n in 0..count {
-        fs::write(src.path().join(format!("{n:02}.bin")), vec![n; len]).unwrap();
+        fs::write(
+            src.path().join(format!("{n:02}.bin")),
+            vec![n; if alike { len } else { len - usize::from(n) }],
+        )
+        .unwrap();
     }
     let mut ws = signed_workspace(lib_dir.path());
     let config = ImportConfig::default();
@@ -360,7 +366,7 @@ fn staging_is_bounded() {
         (u64::MAX, Some(10_000), 3000),
     ];
     for (staging, free, most) in cases {
-        import_within(limits(staging), free, 20, 1000, |staged, _| {
+        import_within(limits(staging), free, 20, 1000, true, |staged, _| {
             assert!(
                 staged <= most,
                 "{staged} bytes staged with room for {staging} and {free:?} free"
@@ -378,9 +384,10 @@ fn the_import_starts_before_the_source_is_read_whole() {
         staging: u64::MAX,
     };
     let first = std::cell::Cell::new(true);
-    import_within(limits, None, 12, 1000, |_, order| {
+    import_within(limits, None, 12, 1000, false, |_, order| {
         if first.replace(false) {
-            assert_eq!(faults::bytes_read(&order[0]), 1000);
+            let len = fs::metadata(&order[0]).unwrap().len();
+            assert_eq!(faults::bytes_read(&order[0]), len);
             assert_eq!(faults::bytes_read(&order[11]), 0);
         }
     });
@@ -1080,6 +1087,106 @@ fn another_copy_is_imported_when_the_first_cannot_be() {
         assert_eq!(copies.len(), 1, "the third copy names the second's asset");
         assert_eq!(ws.read_plaintext(&asset).unwrap(), b"it");
     }
+}
+
+/// Identical files `stale.jpg`, `kept.jpg` and `later.jpg` in `src`, of which the middle one has the
+/// date of the photo and the others that of a copying. The newest comes first in a plan.
+pub(crate) fn copies_of_one_photo(src: &Path) {
+    for (name, modified) in [
+        ("stale.jpg", 1_700_000_000),
+        ("kept.jpg", 1_551_675_967),
+        ("later.jpg", 1_600_000_000),
+    ] {
+        dated_file(&src.join(name), b"a scan", modified);
+    }
+}
+
+/// Write `bytes` at `path`, last modified at the second `modified`.
+fn dated_file(path: &Path, bytes: &[u8], modified: u64) {
+    fs::write(path, bytes).unwrap();
+    let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(modified);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+/// Assert that the one asset of `ws` is dated by `kept.jpg` of [`copies_of_one_photo`].
+pub(crate) fn assert_dated_by_the_earliest_copy(ws: &Workspace) {
+    let ids = ws.asset_ids();
+    let [id] = ids[..] else {
+        panic!("{} assets", ids.len());
+    };
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    assert_eq!(sidecar.capture_timestamp, "2019-03-04T05:06:07Z");
+    assert_eq!(sidecar.capture_source, Some(CaptureSource::Filesystem));
+    let times = sidecar.source_times.as_ref().unwrap();
+    assert_eq!(times.modified.as_deref(), Some("2019-03-04T05:06:07Z"));
+    let original = ws.original_path(&id).unwrap();
+    assert!(original.starts_with(ws.root().join("media/2019/2019-03")));
+}
+
+/// Metadata M2: a copy made without its dates has later ones, so of identical files the earliest
+/// date is taken, whichever file is imported and however many threads read them. Each is still read
+/// once.
+#[test]
+fn identical_files_are_dated_by_the_earliest_of_them() {
+    let src = TempDir::new().unwrap();
+    copies_of_one_photo(src.path());
+    for threads in [1, 8] {
+        let lib = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib.path());
+        let config = ImportConfig::default();
+        let planned = plan(
+            &scan(&[src.path().to_path_buf()]).unwrap(),
+            ws.db(),
+            &config,
+        )
+        .unwrap();
+        let first = planned.actions[0].0.primary_path();
+        assert!(first.ends_with("stale.jpg"), "the newest is imported");
+        let read = faults::bytes_read(&src.path().join("kept.jpg"));
+        let summary = execute_batched(
+            &planned,
+            &mut ws,
+            &config,
+            &SourceMetadataIndex::empty(),
+            noop_event,
+            &CancellationToken::new(),
+            IMPORT_BATCH_SIZE,
+            Limits {
+                threads,
+                ..Limits::default()
+            },
+            &mut (),
+        )
+        .unwrap();
+        assert_eq!(summary.dated_by(CaptureSource::Filesystem), 1);
+        assert_eq!(summary.duplicate_count(), 2);
+        assert_dated_by_the_earliest_copy(&ws);
+        assert_eq!(faults::bytes_read(&src.path().join("kept.jpg")), read + 6);
+    }
+}
+
+/// A copy that a later run finds is a duplicate of the photo in the library, whatever its date. The
+/// report names it, and the signed date stays as it is.
+#[test]
+fn a_copy_with_an_earlier_date_in_a_later_run_changes_no_signed_date() {
+    let (first, second) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let lib = TempDir::new().unwrap();
+    dated_file(&first.path().join("stale.jpg"), b"a scan", 1_700_000_000);
+    let mut ws = signed_workspace(lib.path());
+    import_all(&mut ws, first.path());
+    let id = ws.asset_ids()[0];
+    let before = ws.asset(&id).unwrap().sidecar.clone();
+    assert_eq!(before.capture_timestamp, "2023-11-14T22:13:20Z");
+
+    let copy = second.path().join("kept.jpg");
+    dated_file(&copy, b"a scan", 1_551_675_967);
+    let summary = import_all(&mut ws, second.path());
+    let [(path, ImportOutcome::DuplicateSkipped { existing_uuid })] = &summary.outcomes[..] else {
+        panic!("{:?}", summary.outcomes);
+    };
+    assert_eq!((path, existing_uuid), (&copy, &id.to_string()));
+    assert_eq!(ws.asset(&id).unwrap().sidecar, before);
 }
 
 /// Overwrites the first copy that is to be encrypted with other bytes of its length.

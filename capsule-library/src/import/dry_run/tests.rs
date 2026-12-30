@@ -383,3 +383,49 @@ fn the_container_of_a_video_goes_before_a_stand_in_of_its_record() {
         );
     }
 }
+
+/// A file whose own date cannot be true is dated by its copy, in the forecast as in the import.
+#[test]
+fn a_file_without_a_date_is_forecast_by_that_of_its_copy() {
+    use std::io::Write as _;
+
+    let src = TempDir::new().unwrap();
+    let path = src.path().join("takeout-20260101T000000Z-001.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    // Only an archive gives a file no date of creation. The newest comes first in the plan.
+    for (album, year) in [("A", 2100), ("B", 2019)] {
+        let written = zip::DateTime::from_date_and_time(year, 3, 4, 5, 6, 8).unwrap();
+        let options = zip::write::SimpleFileOptions::default().last_modified_time(written);
+        let name = format!("Takeout/Google Photos/{album}/same.jpg");
+        zip.start_file(name, options).unwrap();
+        zip.write_all(b"one photo").unwrap();
+    }
+    zip.finish().unwrap();
+
+    let extracted = TakeoutAdapter::new().extract(&[path]).unwrap();
+    let source = SourceMetadataIndex::from_extracted(&extracted);
+    let scan = extracted.to_scan_result();
+    let (lib, config) = (TempDir::new().unwrap(), ImportConfig::default());
+    let mut ws = library(lib.path());
+    let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+    let forecast = foresee(&decided, &source).unwrap();
+    let foreseen: Vec<_> = forecast
+        .iter()
+        .filter_map(|(path, file)| match file {
+            FileForecast::Import { capture_source, .. } => Some((path, *capture_source)),
+            FileForecast::Skip(_) => None,
+        })
+        .collect();
+    let [(first, Some(CaptureSource::Filesystem))] = foreseen[..] else {
+        panic!("{forecast:?}");
+    };
+    assert!(first.ends_with("A/same.jpg"), "the one without a date");
+
+    let planned = plan(&scan, ws.db(), &config).unwrap();
+    let token = CancellationToken::new();
+    let summary =
+        execute_with_source_metadata(&planned, &mut ws, &config, &source, |_| {}, &token).unwrap();
+    assert_eq!(summary.dated_by(CaptureSource::Filesystem), 1);
+    let sidecar = &ws.asset(&ws.asset_ids()[0]).unwrap().sidecar;
+    assert_eq!(sidecar.capture_timestamp, "2019-03-04T05:06:08");
+}

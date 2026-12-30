@@ -126,7 +126,7 @@ D1. The key is the plaintext digest. Entries of one photo over the same stored o
 
 D2. The user chooses the copy to keep; nothing is merged automatically.
 
-D3. The survivor takes the union of the tags, the highest rating and the earliest capture time, and a caption, place or regions where it has none. A time the user wrote counts before any other, and one that only stands in for a capture time (:rule[design/metadata#A11]) after any other. The others are soft-deleted with signed records, so each can be restored. A caption, place or region of a copy that the survivor does not say is not taken, and the outcome names each such copy and field, because it is gone once that copy is purged.
+D3. The survivor takes the union of the tags, the highest rating and the earliest capture time, and a caption, place or regions where it has none. A time the user wrote counts before any other, and one that only stands in for a capture time (:rule[design/metadata#A11]) after any other. Against one whose source nobody recorded, the earlier counts. The others are soft-deleted with signed records, so each can be restored. A caption, place or region of a copy that the survivor does not say is not taken, and the outcome names each such copy and field, because it is gone once that copy is purged.
 
 D4. The photo stays in every album. In each album a removed copy was in, the survivor gets an entry over its own original before the copy goes, so an interrupted run leaves too much and running it again finishes it.
 

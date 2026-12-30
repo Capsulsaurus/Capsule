@@ -524,8 +524,8 @@ pub(crate) struct FileOutlook {
     pub(crate) dated: bool,
     /// Whether it is a video whose container states a time.
     pub(crate) container_dated: bool,
-    /// Whether the file has a date to fall back on.
-    pub(crate) file_dated: bool,
+    /// The dates of the file.
+    pub(crate) times: FileTimes,
     /// Whether it is a picture or a video in a format this build has no codec for.
     pub(crate) previews_deferred: bool,
 }
@@ -551,7 +551,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
         bytes,
         dated: resolve_timezone(&exif).is_some(),
         container_dated: video.container_time.is_some(),
-        file_dated: SourceTimes::new(times.modified, times.created, Timestamp::now()).is_some(),
+        times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
     })
 }
@@ -710,8 +710,9 @@ pub(crate) struct ReadSource {
     /// The file's bytes, which the import signs and keeps.
     copy: StagedCopy,
     hash: Hash32,
-    /// What the file is dated, from before its bytes were read.
-    times: FileTimes,
+    /// What the file is dated, from before its bytes were read. Of identical files, what the one is
+    /// that dates the photo.
+    pub(crate) times: FileTimes,
     ext: String,
     exif: ExifExtract,
     /// What the container of a video says of it. Nothing for another file.
@@ -748,6 +749,11 @@ impl Still {
 }
 
 impl ReadSource {
+    /// Whether the file itself holds a capture time.
+    pub(crate) fn says_when_taken(&self) -> bool {
+        resolve_timezone(&self.exif).is_some()
+    }
+
     /// [`read`](Self::read) `src` ahead of its turn. `None` where the run is over.
     pub(crate) fn read_ahead(
         staged: StagedSource,

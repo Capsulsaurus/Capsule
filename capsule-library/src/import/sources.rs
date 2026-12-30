@@ -9,11 +9,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::import::scan::ImportCandidate;
 
-use crate::import::archive::{SourceFile, SourceStat};
-use crate::import::enrichment::SourceMetadataIndex;
+use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::executor::{NotEnoughSpace, RunCopies};
+use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig};
+use crate::import::progress::ImportStop;
 use crate::import::record::{KnownSources, SeenSource};
+use crate::import::roots::unless_gone;
 use crate::import::stages::StageObserver;
 use crate::import::staging::{ReadError, StagedSource, Staging};
 use crate::library::available_bytes;
@@ -42,6 +44,16 @@ impl Taken {
                 stat: Some(staged.stat),
                 hash: Some(staged.hash),
             },
+        }
+    }
+
+    /// What the file was dated when it was read. Nothing for one that was not read in this run, whose
+    /// bytes the library holds already.
+    fn times(&self) -> FileTimes {
+        match self {
+            Self::Hashed(_) => FileTimes::default(),
+            Self::Staged(staged, _) => staged.times,
+            Self::Read(_, source) => source.times,
         }
     }
 
@@ -205,7 +217,9 @@ impl<'a> Reader<'a> {
 }
 
 /// The order the files of a plan are read in: that of the plan, except that a file which may be a
-/// copy of one is read right after its candidate, because its exporter's record belongs to both.
+/// copy of one is read right after its candidate, because its exporter's record and its date count for
+/// both.
+#[derive(Default)]
 pub(crate) struct Order<'p> {
     pub(crate) jobs: Vec<&'p Path>,
     /// Where the jobs that candidate `n` has to have been read end.
@@ -215,9 +229,18 @@ pub(crate) struct Order<'p> {
 impl<'p> Order<'p> {
     /// The order for `plan`. Files of one size that come to more than `room` bytes are told apart by
     /// their starts, so that few of them wait in staging for their turn.
-    pub(crate) fn of(plan: &'p ImportActionPlan, alike: bool, room: u64) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Why the run ends before its first file: `cancel` fired, or the source went away meanwhile.
+    pub(crate) fn of(
+        plan: &'p ImportActionPlan,
+        alike: bool,
+        room: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Self, ImportStop> {
         let siblings = if alike {
-            maybe_copies(plan, room)
+            maybe_copies(plan, room, cancel)?
         } else {
             Vec::new()
         };
@@ -239,12 +262,17 @@ impl<'p> Order<'p> {
             }
             ends.push(jobs.len());
         }
-        Self { jobs, ends }
+        Ok(Self { jobs, ends })
     }
 }
 
-/// The sets of files that may be copies of each other.
-fn maybe_copies(plan: &ImportActionPlan, room: u64) -> Vec<Vec<&Path>> {
+/// The sets of files that may be copies of each other. One whose start does not read may be a copy of
+/// any other of its size.
+fn maybe_copies<'p>(
+    plan: &'p ImportActionPlan,
+    room: u64,
+    cancel: &CancellationToken,
+) -> Result<Vec<Vec<&'p Path>>, ImportStop> {
     let mut by_len: HashMap<u64, Vec<&Path>> = HashMap::new();
     let members = plan.actions.iter().flat_map(|(c, _)| &c.members);
     for (path, _) in members {
@@ -253,21 +281,47 @@ fn maybe_copies(plan: &ImportActionPlan, room: u64) -> Vec<Vec<&Path>> {
         }
     }
     by_len.retain(|_, paths| paths.len() > 1);
-    let mut sets = Vec::new();
-    for (len, paths) in by_len {
-        if len.saturating_mul(paths.len() as u64) <= room || len <= HEAD {
-            sets.push(paths);
+    let (mut sets, large): (Vec<_>, Vec<_>) = by_len
+        .into_iter()
+        .partition(|(len, paths)| len.saturating_mul(paths.len() as u64) <= room || *len <= HEAD);
+    let total: usize = large.iter().map(|(_, paths)| paths.len()).sum();
+    if total > 0 {
+        tracing::info!(
+            files = total,
+            "import: comparing the starts of large files of one size"
+        );
+    }
+    let mut compared = 0_usize;
+    for (len, paths) in large {
+        let mut by_head: HashMap<Hash32, Vec<&Path>> = HashMap::new();
+        let mut unread = Vec::new();
+        for path in paths {
+            if cancel.is_cancelled() {
+                return Err(ImportStop::Cancelled);
+            }
+            match unless_gone(&plan.roots, path, head_of(path)).map_err(ImportStop::SourceGone)? {
+                Ok(head) => by_head.entry(head).or_default().push(path),
+                Err(error) => {
+                    tracing::warn!(path = %path.display(), %error, "import: the start of a file does not read; it may be a copy of any of its size");
+                    unread.push(path);
+                }
+            }
+            compared += 1;
+            if compared.is_multiple_of(1000) {
+                tracing::info!(compared, total, "import: comparing the starts of files");
+            }
+        }
+        if by_head.is_empty() {
+            sets.push((len, unread));
             continue;
         }
-        let mut by_head: HashMap<Option<Hash32>, Vec<&Path>> = HashMap::new();
-        for path in paths {
-            by_head.entry(head_of(path).ok()).or_default().push(path);
-        }
-        // One that does not read is told of in its turn.
-        by_head.remove(&None);
-        sets.extend(by_head.into_values().filter(|paths| paths.len() > 1));
+        sets.extend(by_head.into_values().map(|mut paths| {
+            paths.extend(&unread);
+            (len, paths)
+        }));
     }
-    sets
+    let sets = sets.into_iter().map(|(_, paths)| paths);
+    Ok(sets.filter(|paths| paths.len() > 1).collect())
 }
 
 fn head_of(path: &Path) -> io::Result<Hash32> {
@@ -329,7 +383,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             });
             let taken = taken.map(|taken| {
                 if let Some(hash) = taken.seen().hash {
-                    copies.learn(path, hash);
+                    copies.learn(path, hash, taken.times());
                     let len = taken.staged_len();
                     // Small files can be alike and each be wanted, as the edits beside two photos.
                     let again = !self.met.insert(hash) && len > HEAD;
@@ -356,10 +410,10 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
     }
 }
 
-/// Whether the exporter's records are shared among copies, for which they must all be known before
-/// the first is imported.
-pub(crate) fn shares_records(source: &SourceMetadataIndex, config: &ImportConfig) -> bool {
-    !source.is_empty() && !config.force_reimport_duplicates
+/// Whether one asset stands for all copies of a file. They share their exporter's records and their
+/// dates then, so they must all be known before the first is imported.
+pub(crate) const fn shares_copies(config: &ImportConfig) -> bool {
+    !config.force_reimport_duplicates
 }
 
 #[cfg(test)]
