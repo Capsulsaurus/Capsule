@@ -7,7 +7,7 @@
 //! sweep took (`capsule cache fetch`), is restored through [`crate::restore`], which verifies it end to end, into `.library/fetch/`, and handed
 //! to [`Workspace::put_back_original`]. A cut-off fetch resumes there on the next run.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,9 @@ pub struct CheckReport {
     pub strays: Vec<Stray>,
     /// Files and folders of the searched folder that could not be read.
     pub unread_in_folder: usize,
+    /// Folders under `media/` that could not be read, and files there that may be a lost original and
+    /// could not. What is in them is not known, so the run fails.
+    pub unread: Vec<PathBuf>,
 }
 
 /// What a check does besides looking.
@@ -72,11 +75,13 @@ pub struct CheckOptions<'a> {
 }
 
 impl CheckReport {
-    /// The damaged originals not yet put back: what the server is asked for.
+    /// The damaged originals that nothing held, or that were not looked for: what the folder and then
+    /// the server are asked for. One that was found and could not be put here failed on this device,
+    /// and would fail again.
     pub fn originals_wanted(&self) -> BTreeSet<Uuid> {
         self.findings
             .iter()
-            .filter(|found| found.damage.is_original() && !found.repaired)
+            .filter(|found| found.damage.is_original() && !found.repaired && found.reason.is_none())
             .map(|found| found.asset_id)
             .collect()
     }
@@ -84,7 +89,7 @@ impl CheckReport {
     /// Record that no original could be fetched, and why.
     pub fn originals_unavailable(&mut self, reason: &str) {
         for found in &mut self.findings {
-            if found.damage.is_original() && !found.repaired {
+            if found.damage.is_original() && !found.repaired && found.reason.is_none() {
                 found.reason = Some(reason.to_owned());
             }
         }
@@ -167,6 +172,10 @@ pub fn check(
         let mut returned = workspace.return_originals(located);
         for finding in &found.findings {
             let outcome = match finding.damage {
+                Damage::OriginalWithoutRecord if !found.unread.is_empty() => Err(
+                    "a folder could not be read, and the records of this photo may be in it"
+                        .to_owned(),
+                ),
                 Damage::OriginalWithoutRecord => settle(workspace, finding),
                 damage if damage.is_original() => match returned.remove(&finding.asset_id) {
                     Some(outcome) => outcome.map_err(|error| error.to_string()),
@@ -181,6 +190,7 @@ pub fn check(
         assets: found.assets,
         originals_hashed: found.originals_hashed,
         strays: found.strays,
+        unread: found.unread,
         ..CheckReport::default()
     };
     for finding in found.findings {
@@ -192,7 +202,8 @@ pub fn check(
     if let Some(from) = from.filter(|_| repair) {
         report.look_in(workspace, from);
     }
-    if repair {
+    // What cannot be seen may hold the files of an asset whose entries would go.
+    if repair && report.unread.is_empty() {
         report.cache_pruned = workspace.prune_cache_entries()?;
     }
     Ok(report)
@@ -286,6 +297,9 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
         Damage::MetadataLost => "the sealed metadata is missing or damaged",
         Damage::OriginalCorrupt => "the original's bytes have changed",
         Damage::OriginalMissing => "the original is missing",
+        Damage::OriginalUnreadable => "the original cannot be read",
+        Damage::Misplaced => "its files are in another folder",
+        Damage::FilesMissing => "the index knows it, and none of its files is here",
     }
 }
 
@@ -299,8 +313,11 @@ pub fn render(report: &CheckReport, repair: bool) -> String {
         report.findings.len()
     );
     for found in &report.findings {
-        render_finding(&mut out, found);
+        if found.damage != Damage::Misplaced {
+            render_finding(&mut out, found);
+        }
     }
+    render_misplaced(&mut out, &report.findings);
     render_strays(&mut out, &report.strays);
     let hidden: BTreeSet<Uuid> = report
         .findings
@@ -313,6 +330,13 @@ pub fn render(report: &CheckReport, repair: bool) -> String {
             out,
             "{} photo(s) stay hidden, marked HIDDEN above. Their files are untouched.",
             hidden.len()
+        );
+    }
+    for path in &report.unread {
+        let _ = writeln!(
+            out,
+            "COULD NOT BE READ: {}. What is in it was not checked.",
+            path.display()
         );
     }
     if report.unread_in_folder > 0 {
@@ -382,6 +406,20 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
             "  Its history is lost: which album it was in, who changed it, and whether it was in \
              the trash. So it is not shown. Put this file back from a backup of the library:\n",
         ),
+        Damage::OriginalUnreadable => {
+            out.push_str(
+                "  Nothing was put in its place, because it may be sound. Check the disk and the \
+                 file's permissions.\n",
+            );
+            return;
+        }
+        Damage::FilesMissing => {
+            out.push_str(
+                "  They may be there under another name: look at the files that belong to nothing, \
+                 below. Otherwise put them back from a backup of the library.\n",
+            );
+            return;
+        }
         Damage::MetadataLost => out.push_str(
             "  It cannot be made again, and without it the photo cannot be backed up or sent to a \
              server. Put this file back from a backup of the library:\n",
@@ -395,6 +433,31 @@ fn render_finding(out: &mut String, found: &CheckedFinding) {
         _ => found.path.clone(),
     };
     let _ = writeln!(out, "    {}", lost.display());
+}
+
+/// The photos whose files are in another folder, by folder: when one was renamed they are many.
+fn render_misplaced(out: &mut String, findings: &[CheckedFinding]) {
+    let mut folders: BTreeMap<(&Path, &Path), Vec<Uuid>> = BTreeMap::new();
+    for found in findings {
+        if let (Damage::Misplaced, Some(at)) = (found.damage, &found.found_at) {
+            let photos = folders.entry((at, &found.path)).or_default();
+            photos.push(found.asset_id);
+        }
+    }
+    for ((at, belongs), photos) in folders {
+        let _ = writeln!(
+            out,
+            "MISPLACED: the files of {} photo(s) are in {} and belong in {}. They were left as they \
+             are, and their originals were not checked. Move or rename the folder back, with all that \
+             is in it.",
+            photos.len(),
+            at.display(),
+            belongs.display()
+        );
+        if let [only] = photos.as_slice() {
+            let _ = writeln!(out, "  the photo is {only}");
+        }
+    }
 }
 
 /// How many files that belong to nothing are named to a person. `--json` names all.
@@ -420,8 +483,15 @@ fn render_strays(out: &mut String, strays: &[Stray]) {
 /// Why the run fails, when damage is left.
 #[must_use]
 pub fn failed_run_reason(report: &CheckReport) -> Option<String> {
-    let left = report.unrepaired().count();
-    (left > 0).then(|| format!("{left} damaged file(s) left"))
+    let (left, unread) = (report.unrepaired().count(), report.unread.len());
+    match (left, unread) {
+        (0, 0) => None,
+        (left, 0) => Some(format!("{left} damaged file(s) left")),
+        (0, unread) => Some(format!("{unread} folder(s) or file(s) could not be read")),
+        (left, unread) => Some(format!(
+            "{left} damaged file(s) left, and {unread} folder(s) or file(s) could not be read"
+        )),
+    }
 }
 
 /// The quarantine as people read it.

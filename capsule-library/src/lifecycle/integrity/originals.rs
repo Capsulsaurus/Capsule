@@ -14,7 +14,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use super::{Damage, Files, Finding, IntegrityReport, hash_file, io as io_error};
+use super::{Damage, Finding, Found, IntegrityReport, OriginalState, hash_file, io as io_error};
 use crate::import::relocate::{Identity, rename_in};
 use crate::library::paths::{SIBLING_LOG_SUFFIXES, is_sidecar_file_name};
 use crate::lifecycle::import::{create_dir_durable, sync_dir_entries};
@@ -22,9 +22,6 @@ use crate::lifecycle::open::is_foreign;
 use crate::lifecycle::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir,
 };
-
-/// How deep below `media/` the files of an asset are: year, month, file.
-pub(super) const FILE_DEPTH: usize = 3;
 
 /// A file under `media/` that belongs to nothing in the library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -44,7 +41,9 @@ pub struct Located(Vec<LocatedOriginal>);
 struct LocatedOriginal {
     asset_id: Uuid,
     path: PathBuf,
-    identity: Identity,
+    /// The file as it was read, to be renamed. `None` for the original of another asset with the same
+    /// bytes, which is copied.
+    identity: Option<Identity>,
 }
 
 /// What [`Workspace::copy_originals_from`] did.
@@ -132,65 +131,73 @@ fn is_record(name: &str) -> bool {
         || name.ends_with(&format!(".{METADATA_ENDING}"))
 }
 
+/// Whether `path` is in one of the folders the library makes in a month's folder for more files of its
+/// assets.
+pub(super) fn is_in_side_folder(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == "derivatives" || dir == CREATE_METADATA_DIR)
+}
+
 /// The files of a walk under `media/` that may belong to nothing.
 #[derive(Default)]
 pub(super) struct Unclaimed {
     strays: Vec<Stray>,
-    /// Files in a folder with the name of an asset that is not open there. Whether they belong to it
-    /// is known once the whole folder was seen.
-    named: Vec<(Uuid, Stray)>,
+    /// Files with the name of an asset that is not open in their folder. Whether they belong to it is
+    /// known once all of `media/` was seen.
+    named: Vec<Named>,
+}
+
+struct Named {
+    id: Uuid,
+    /// Whether it is about the asset, by its name or folder, and so cannot be an original.
+    is_about: bool,
+    stray: Stray,
 }
 
 impl Unclaimed {
     /// Look at one file, and keep it unless it plainly belongs to an asset of `workspace`.
     pub(super) fn look_at(&mut self, workspace: &Workspace, entry: &walkdir::DirEntry) {
         let name = entry.file_name().to_string_lossy();
-        let stray = || Stray {
+        let stray = Stray {
             path: entry.path().to_path_buf(),
-            bytes: entry.metadata().map_or(0, |meta| meta.len()),
+            bytes: 0,
         };
-        let dir = entry.path().parent().unwrap_or(&workspace.root);
-        let Some((id, rest)) = name
+        let named = name
             .split_once('.')
-            .and_then(|(stem, rest)| Some((named_id(stem)?, rest)))
-        else {
-            self.strays.push(stray());
+            .and_then(|(stem, rest)| Some((named_id(stem)?, rest)));
+        let Some((id, rest)) = named else {
+            self.strays.push(sized(stray, entry));
             return;
         };
-        if entry.depth() != FILE_DEPTH {
-            let is_kept = entry.depth() == FILE_DEPTH + 1
-                && dir
-                    .file_name()
-                    .is_some_and(|dir| dir == "derivatives" || dir == CREATE_METADATA_DIR);
-            if !is_kept {
-                self.strays.push(stray());
-            }
-            return;
-        }
         // What a write left, which a later open removes; `{id}.tmp` is an original.
         let is_leftover = Path::new(rest).extension().is_some_and(|ext| ext == "tmp");
         if is_leftover || workspace.purged.contains_key(&id) || workspace.keeps_newer_files(&id) {
             return;
         }
-        match workspace.assets.get(&id) {
-            Some(asset) if media_dir(&workspace.root, asset.capture_utc) == dir => {
-                // Another program may write `{id}.xmp` beside a photo, and that is the photo's.
-                let is_its_own = is_record(&name)
-                    || is_foreign(rest)
-                    || entry.path() == workspace.media_path(asset);
-                if !is_its_own {
-                    self.strays.push(stray());
-                }
-            }
-            _ => self.named.push((id, stray())),
+        // Another program may write `{id}.xmp` beside a photo, and that is the photo's.
+        let is_about = is_in_side_folder(entry.path()) || is_record(&name) || is_foreign(rest);
+        if let Some(asset) = workspace.assets.get(&id)
+            && (is_about || entry.path() == workspace.media_path(asset))
+        {
+            return;
         }
+        self.named.push(Named {
+            id,
+            is_about,
+            stray: sized(stray, entry),
+        });
     }
 
-    /// The files that belong to nothing, by path. `found` is what each folder holds of each asset,
-    /// and `findings` what was already said of a file.
+    /// The files that belong to nothing, by path. `found` is where the records of each asset are, and
+    /// `findings` what was already said of a file.
+    ///
+    /// No record of a known asset is one, wherever it lies, and neither is an original that lies with
+    /// records of its asset. One that lies alone in another folder is, so that it can be found.
     pub(super) fn settle(
         self,
-        found: &BTreeMap<(PathBuf, Uuid), Files>,
+        workspace: &Workspace,
+        found: &Found,
         findings: &[Finding],
     ) -> Vec<Stray> {
         let reported: HashSet<&Path> = findings
@@ -199,22 +206,76 @@ impl Unclaimed {
             .map(|finding| finding.path.as_path())
             .collect();
         let mut strays = self.strays;
-        strays.extend(self.named.into_iter().filter_map(|(id, stray)| {
-            let dir = stray.path.parent()?.to_path_buf();
-            let has_record = found
-                .get(&(dir, id))
-                .is_some_and(|files| files.sidecar || files.chain);
-            (!has_record && !reported.contains(stray.path.as_path())).then_some(stray)
+        strays.extend(self.named.into_iter().filter_map(|named| {
+            let Named {
+                id,
+                is_about,
+                stray,
+            } = named;
+            let of_one = || {
+                found
+                    .range((id, PathBuf::new())..)
+                    .take_while(|((other, _), _)| *other == id)
+            };
+            let recorded: Vec<&Path> = of_one()
+                .filter(|(_, files)| files.has_record())
+                .map(|((_, dir), _)| dir.as_path())
+                .collect();
+            let opened_in = workspace
+                .assets
+                .get(&id)
+                .map(|asset| media_dir(&workspace.root, asset.capture_utc));
+            let dir = stray.path.parent()?;
+            let is_known = opened_in.is_some() || of_one().any(|(_, files)| files.names_asset());
+            let belongs = if is_known {
+                is_about || (recorded.contains(&dir) && opened_in.as_deref() != Some(dir))
+            } else {
+                reported.contains(stray.path.as_path())
+            };
+            (!belongs).then_some(stray)
         }));
         strays.sort_by(|a, b| a.path.cmp(&b.path));
         strays
     }
 }
 
+fn sized(stray: Stray, entry: &walkdir::DirEntry) -> Stray {
+    Stray {
+        bytes: entry.metadata().map_or(0, |meta| meta.len()),
+        ..stray
+    }
+}
+
+/// Whether the folder `from` is the library at `root`, lies in it or holds it, whatever links they are
+/// named through. A search for lost originals in there would find the library's own.
+///
+/// # Errors
+///
+/// One of them could not be looked at.
+pub fn overlaps_library(root: &Path, from: &Path) -> io::Result<bool> {
+    let from = fs::canonicalize(from)?;
+    // `media/` may be a link to another disk.
+    for own in [
+        root.to_path_buf(),
+        root.join("media"),
+        root.join(".library"),
+    ] {
+        let own = match fs::canonicalize(own) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            own => own?,
+        };
+        if own.starts_with(&from) || from.starts_with(&own) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Workspace {
     /// Look for the lost and damaged originals of `report` in the library itself: among the files
     /// that belong to nothing, the originals that are damaged, because two may be swapped, and the
-    /// quarantine, where a repair that was cut may have left one.
+    /// quarantine, where a repair that was cut may have left one. Then a sound original of another
+    /// asset that has the same bytes will do, to copy.
     ///
     /// Reads only. Each finding whose original is found gets its [`found_at`](Finding::found_at),
     /// and that file is no longer reported as one that belongs to nothing.
@@ -238,13 +299,14 @@ impl Workspace {
                 .map(|finding| finding.path.clone())
         };
         let held = self.quarantined().into_iter().map(|held| held.file);
-        let candidates = report
+        let candidates: Vec<PathBuf> = report
             .strays
             .iter()
             .map(|stray| stray.path.clone())
             .chain(of(Damage::OriginalWithoutRecord))
             .chain(of(Damage::OriginalCorrupt))
-            .chain(held);
+            .chain(held)
+            .collect();
         for path in candidates {
             if wanted.0.is_empty() {
                 break;
@@ -260,7 +322,8 @@ impl Workspace {
                 Ok(Some(digest)) => digest,
                 Ok(None) => continue,
                 Err(error) => {
-                    tracing::warn!(path = %path.display(), %error, "integrity: a file that may be a lost original could not be read");
+                    tracing::error!(path = %path.display(), %error, "integrity: a file that may be a lost original could not be read");
+                    report.unread.push(path);
                     continue;
                 }
             };
@@ -273,9 +336,10 @@ impl Workspace {
             located.0.push(LocatedOriginal {
                 asset_id,
                 path,
-                identity: Identity::of(&meta),
+                identity: Some(Identity::of(&meta)),
             });
         }
+        self.locate_twins(&wanted, &mut located);
         let places: HashMap<Uuid, &Path> = located
             .0
             .iter()
@@ -301,6 +365,46 @@ impl Workspace {
         located
     }
 
+    /// For each original still in `wanted`, take that of another asset with the same bytes: one that
+    /// is about to be put back, or one that is sound.
+    fn locate_twins(&self, wanted: &Wanted, located: &mut Located) {
+        if wanted.0.is_empty() {
+            return;
+        }
+        let mut twins: HashMap<Hash32, PathBuf> = HashMap::new();
+        for found in &located.0 {
+            if let Some(asset) = self.assets.get(&found.asset_id) {
+                twins.insert(asset.sidecar.hash, self.media_path(asset));
+            }
+        }
+        for asset in self.assets.values() {
+            let digest = asset.sidecar.hash;
+            let is_wanted = signed_size(asset)
+                .and_then(|size| wanted.0.get(&size))
+                .and_then(|digests| digests.get(&digest))
+                .is_some_and(|assets| !assets.contains(&asset.asset_id));
+            if is_wanted
+                && !twins.contains_key(&digest)
+                && matches!(self.original_state(asset), OriginalState::Sound)
+            {
+                twins.insert(digest, self.media_path(asset));
+            }
+        }
+        for (digest, assets) in wanted.0.values().flatten() {
+            let Some(path) = twins.get(digest) else {
+                continue;
+            };
+            for asset_id in assets {
+                tracing::info!(%asset_id, path = %path.display(), "integrity: another photo has the bytes of a lost original");
+                located.0.push(LocatedOriginal {
+                    asset_id: *asset_id,
+                    path: path.clone(),
+                    identity: None,
+                });
+            }
+        }
+    }
+
     /// Rename each original of `located` to where it belongs. What is there goes to quarantine
     /// first, and when that is itself an original of `located`, it is taken from there. The answer
     /// holds what became of each.
@@ -310,11 +414,19 @@ impl Workspace {
     #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
     pub fn return_originals(&self, located: Located) -> BTreeMap<Uuid, Result<()>> {
         let mut moved = HashMap::new();
-        located
-            .0
-            .into_iter()
-            .map(|found| (found.asset_id, self.return_original(&found, &mut moved)))
-            .collect()
+        // A copy may be of one that is only now put back, so those come first.
+        let (renames, copies): (Vec<_>, Vec<_>) =
+            (located.0.into_iter()).partition(|found| found.identity.is_some());
+        let mut returned = BTreeMap::new();
+        for found in renames {
+            let outcome = self.return_original(&found, &mut moved);
+            returned.insert(found.asset_id, outcome);
+        }
+        for found in copies {
+            let outcome = self.put_back_original(&found.asset_id, &found.path);
+            returned.insert(found.asset_id, outcome.map(|_| ()));
+        }
+        returned
     }
 
     fn return_original(
@@ -329,13 +441,19 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         let signed = asset.sidecar.hash;
         let target = self.media_path(asset);
-        if self.has_sound_original(asset) {
+        let state = self.original_state(asset);
+        if matches!(state, OriginalState::Sound) {
             return Ok(());
         }
         let from = moved.get(&found.path).unwrap_or(&found.path).clone();
         let meta = fs::symlink_metadata(&from).map_err(|e| io_error("look at", &from, &e))?;
         // It was hashed just now. Only one that was written to since is read again.
-        let is_unwritten = cfg!(unix) && found.identity.is_unwritten(&Identity::of(&meta));
+        let is_unwritten = cfg!(unix)
+            && (found.identity.as_ref())
+                .is_some_and(|read| read.is_unwritten(&Identity::of(&meta)));
+        if !meta.is_file() {
+            return Err(LifecycleError::OriginalMismatch(asset_id));
+        }
         if !is_unwritten && hash_file(&from).map_err(|e| io_error("read", &from, &e))? != signed {
             return Err(LifecycleError::OriginalMismatch(asset_id));
         }
@@ -346,8 +464,7 @@ impl Workspace {
         fs::File::open(&from)
             .and_then(|file| file.sync_all())
             .map_err(|e| io_error("fsync", &from, &e))?;
-        if fs::symlink_metadata(&target).is_ok() {
-            let held = self.quarantine(&target, asset_id, Damage::OriginalCorrupt)?;
+        if let Some(held) = self.clear_place(asset, &state)? {
             moved.insert(target.clone(), held);
         }
         let dir = media_dir(&self.root, asset.capture_utc);
@@ -411,12 +528,16 @@ impl Workspace {
                 let Some(asset) = self.assets.get(&asset_id) else {
                     continue;
                 };
-                let placed = if self.has_sound_original(asset) {
-                    Ok(())
-                } else {
-                    self.place_verified(asset, path).map(|_| ())
+                let placed = match self.original_state(asset) {
+                    OriginalState::Sound => Ok(()),
+                    state => self.place_verified(asset, path, &state).map(|_| ()),
                 };
                 match &placed {
+                    // It was written to since it was read.
+                    Err(LifecycleError::OriginalMismatch(_)) => {
+                        copied.unread += 1;
+                        continue;
+                    }
                     Ok(()) => {
                         tracing::info!(%asset_id, from = %path.display(), "integrity: a lost original was copied in");
                         left.settle(size, &digest, asset_id);
@@ -425,7 +546,11 @@ impl Workspace {
                         tracing::error!(%asset_id, from = %path.display(), %error, "integrity: a lost original was found and could not be copied in");
                     }
                 }
-                copied.found.insert(asset_id, (path.to_path_buf(), placed));
+                // Of several failures the first says what is wrong.
+                let is_news = placed.is_ok() || !copied.found.contains_key(&asset_id);
+                if is_news {
+                    copied.found.insert(asset_id, (path.to_path_buf(), placed));
+                }
             }
         }
         tracing::info!(

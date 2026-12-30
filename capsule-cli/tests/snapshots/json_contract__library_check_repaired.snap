@@ -23,6 +23,7 @@ status: 0
   "originals_hashed": 1,
   "schema": 1,
   "strays": [],
+  "unread": [],
   "unread_in_folder": 0
 }
 --- stderr ---

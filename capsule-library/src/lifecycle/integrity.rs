@@ -12,22 +12,24 @@ mod originals;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest};
 use capsule_core::doctor::Code;
+use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-pub use self::originals::{CopiedOriginals, Located, Stray};
+pub use self::originals::{CopiedOriginals, Located, Stray, overlaps_library};
 use self::originals::{METADATA_ENDING, Unclaimed, named_id, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
-use super::open::{original_extension, read_chain};
+use super::open::{month_dir_timestamp, original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::load_receipts;
@@ -66,6 +68,14 @@ pub enum Damage {
     OriginalCorrupt,
     /// The original should be on this device and is not.
     OriginalMissing,
+    /// What is at the original's place cannot be read, or is a link or another thing that is no
+    /// plain file. Whether the original is sound is not known, so nothing replaces it.
+    OriginalUnreadable,
+    /// Records of the asset are in a folder where the library does not look for them. A set of files
+    /// is never taken apart, so nothing of it is moved.
+    Misplaced,
+    /// The index knows the asset, and no file under `media/` has its name.
+    FilesMissing,
 }
 
 impl Damage {
@@ -82,6 +92,9 @@ impl Damage {
             Self::MetadataLost => Code::MetadataLost,
             Self::OriginalCorrupt => Code::OriginalCorrupt,
             Self::OriginalMissing => Code::OriginalMissing,
+            Self::OriginalUnreadable => Code::OriginalUnreadable,
+            Self::Misplaced => Code::FilesMisplaced,
+            Self::FilesMissing => Code::FilesMissing,
         }
     }
 
@@ -107,7 +120,8 @@ pub struct Finding {
     /// The name the asset was imported with, where its sidecar can be read.
     pub file_name: Option<String>,
     /// For an original that is in the library under another name: where
-    /// ([`Workspace::locate_originals`]).
+    /// ([`Workspace::locate_originals`]). For [`Damage::Misplaced`]: the folder the files are in,
+    /// and [`path`](Self::path) is the one they belong in.
     pub found_at: Option<PathBuf>,
 }
 
@@ -125,6 +139,9 @@ pub struct IntegrityReport {
     /// Every file under `media/` that belongs to nothing, by path. It is no damage, and no repair
     /// touches one that is not a lost original.
     pub strays: Vec<Stray>,
+    /// Every folder under `media/` that could not be read, and every file that may be a lost
+    /// original and could not. What is in them is not known.
+    pub unread: Vec<PathBuf>,
 }
 
 /// Why a file is in quarantine, and where it was.
@@ -163,6 +180,56 @@ struct Files {
     metadata: bool,
 }
 
+impl Files {
+    /// Whether they show that there is an asset of this id. Sealed metadata alone opens nothing.
+    fn names_asset(&self) -> bool {
+        self.sidecar || self.chain
+    }
+
+    /// Whether they are records that an asset is opened from, which stay together.
+    fn has_record(&self) -> bool {
+        self.sidecar || self.chain || self.metadata
+    }
+}
+
+/// The files under `media/` by the asset they are named for and their folder.
+type Found = BTreeMap<(Uuid, PathBuf), Files>;
+
+/// What is at the place of an original.
+enum OriginalState {
+    Absent,
+    Sound,
+    Changed,
+    /// It is not known, for this reason. Nothing may replace it.
+    Unknown(String),
+}
+
+/// What the file system says of a path, before a byte is read.
+enum Look {
+    Absent,
+    File { size: u64, is_link: bool },
+    NoFile(String),
+}
+
+fn look(path: &Path) -> Look {
+    let is_link = match fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Look::Absent;
+        }
+        Err(error) => return Look::NoFile(error.to_string()),
+    };
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Look::File {
+            size: meta.len(),
+            is_link,
+        },
+        Ok(_) => Look::NoFile("it is not a plain file".to_owned()),
+        Err(error) if is_link => Look::NoFile(format!("it is a link that does not open: {error}")),
+        Err(error) => Look::NoFile(error.to_string()),
+    }
+}
+
 fn io(what: &str, path: &Path, error: &std::io::Error) -> LifecycleError {
     LifecycleError::Io(format!("{what} {}: {error}", path.display()))
 }
@@ -187,13 +254,15 @@ impl Workspace {
     pub fn check_within(&self, budget: Option<u64>) -> IntegrityReport {
         let mut left = budget;
         let mut report = IntegrityReport::default();
-        let mut found: BTreeMap<(PathBuf, Uuid), Files> = BTreeMap::new();
+        let mut found = Found::new();
         let mut unclaimed = Unclaimed::default();
         for entry in WalkDir::new(self.root.join("media")).min_depth(1) {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    tracing::warn!(%error, "integrity: a part of media/ could not be read");
+                    tracing::error!(%error, "integrity: a part of media/ could not be read");
+                    let path = error.path().unwrap_or(&self.root);
+                    report.unread.push(path.to_path_buf());
                     continue;
                 }
             };
@@ -201,7 +270,7 @@ impl Workspace {
                 continue;
             }
             unclaimed.look_at(self, &entry);
-            if entry.depth() != originals::FILE_DEPTH || !entry.file_type().is_file() {
+            if !entry.file_type().is_file() || originals::is_in_side_folder(entry.path()) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy();
@@ -211,58 +280,29 @@ impl Workspace {
             let (Some(id), Some(dir)) = (named_id(stem), entry.path().parent()) else {
                 continue;
             };
-            let files = found.entry((dir.to_path_buf(), id)).or_default();
+            let files = found.entry((id, dir.to_path_buf())).or_default();
             files.sidecar |= is_sidecar_file_name(&name);
             files.chain |= rest == "provenance.cbor";
             files.metadata |= rest == METADATA_ENDING;
         }
-        for ((dir, id), files) in &found {
-            if self.purged.contains_key(id) {
-                continue;
+        // Assets whose files are not where they are looked for: of these nothing else is judged.
+        let mut displaced = HashSet::new();
+        let entries: Vec<_> = found.iter().collect();
+        for of_one in entries.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
+            let id = of_one[0].0.0;
+            if !self.purged.contains_key(&id) && !self.judge_files(id, of_one, &mut report) {
+                displaced.insert(id);
             }
-            // What a newer version wrote reads as nothing here, and is no damage. Read from the
-            // files, not from what `open` found: they may have been damaged since.
-            if !self.assets.contains_key(id)
-                && let Some(newer) = newer_files(dir, &id.simple().to_string())
-            {
-                tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
-                continue;
-            }
-            let held = self
-                .assets
-                .get(id)
-                .filter(|asset| media_dir(&self.root, asset.capture_utc) == *dir);
-            if self.metadata_is_lost(dir, id, files, held) {
-                report.findings.push(self.finding(
-                    *id,
-                    dir.join(format!("{}.{METADATA_ENDING}", id.simple())),
-                    Damage::MetadataLost,
-                    held,
-                ));
-            }
-            let Some(damage) = (match held {
-                Some(asset) => self.record_damage(asset),
-                None => self.unheld_damage(dir, id, files),
-            }) else {
-                continue;
-            };
-            let file = match damage {
-                Damage::OriginalWithoutRecord => original_extension(dir, id)
-                    .map_or_else(String::new, |ext| format!("{}.{ext}", id.simple())),
-                Damage::ChainUnreadable | Damage::ChainRefused => {
-                    format!("{}.provenance.cbor", id.simple())
-                }
-                _ => format!("{}.cbor", id.simple()),
-            };
-            report
-                .findings
-                .push(self.finding(*id, dir.join(file), damage, held));
         }
-        report.strays = unclaimed.settle(&found, &report.findings);
+        report.strays = unclaimed.settle(self, &found, &report.findings);
+        self.find_indexed_without_files(&found, &mut report);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
         assets.sort_unstable_by_key(|asset| asset.asset_id);
         for asset in assets {
             report.assets += 1;
+            if displaced.contains(&asset.asset_id) {
+                continue;
+            }
             if let Some(damage) = self.original_damage(asset, &mut left, &mut report) {
                 report.findings.push(self.finding(
                     asset.asset_id,
@@ -289,9 +329,148 @@ impl Workspace {
             hashed = report.originals_hashed,
             damaged = report.findings.len(),
             strays = report.strays.len(),
+            unread = report.unread.len(),
             "integrity: checked"
         );
         report
+    }
+
+    /// Judge the records of asset `id`, which are in the folders of `of_one`. Returns whether they are
+    /// where the library looks for them, so that its original can be judged too.
+    ///
+    /// The unit is the whole set of an asset's files. A set in another folder than a month's, or in
+    /// several, is said to be there, and nothing of it is judged as if the rest were lost.
+    fn judge_files(
+        &self,
+        id: Uuid,
+        of_one: &[(&(Uuid, PathBuf), &Files)],
+        report: &mut IntegrityReport,
+    ) -> bool {
+        let is_known =
+            self.assets.contains_key(&id) || of_one.iter().any(|(_, files)| files.names_asset());
+        let recorded: Vec<&PathBuf> = of_one
+            .iter()
+            .filter(|(_, files)| is_known && files.has_record())
+            .map(|((_, dir), _)| dir)
+            .collect();
+        let opened_in = self
+            .assets
+            .get(&id)
+            .map(|asset| media_dir(&self.root, asset.capture_utc))
+            .filter(|dir| recorded.contains(&dir));
+        let home = opened_in.or_else(|| match recorded.as_slice() {
+            [only] if self.is_month_folder(only) => Some((*only).clone()),
+            _ => None,
+        });
+        if !recorded.is_empty() {
+            let belongs = home
+                .clone()
+                .unwrap_or_else(|| self.month_folder_of(&id, &recorded));
+            for dir in recorded.iter().filter(|dir| ***dir != belongs) {
+                let mut finding =
+                    self.finding(id, belongs.clone(), Damage::Misplaced, self.assets.get(&id));
+                finding.found_at = Some((*dir).clone());
+                finding.file_name = finding.file_name.or_else(|| self.imported_name(dir, &id));
+                report.findings.push(finding);
+            }
+            if home.is_none() {
+                return false;
+            }
+        }
+        for ((_, dir), files) in of_one {
+            if home
+                .as_ref()
+                .map_or_else(|| self.is_month_folder(dir), |home| home == dir)
+            {
+                self.judge_folder(id, dir, files, report);
+            }
+        }
+        true
+    }
+
+    /// Judge the records of asset `id` in the month's folder `dir`.
+    fn judge_folder(&self, id: Uuid, dir: &Path, files: &Files, report: &mut IntegrityReport) {
+        // What a newer version wrote reads as nothing here, and is no damage. Read from the
+        // files, not from what `open` found: they may have been damaged since.
+        if !self.assets.contains_key(&id)
+            && let Some(newer) = newer_files(dir, &id.simple().to_string())
+        {
+            tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
+            return;
+        }
+        let held = self
+            .assets
+            .get(&id)
+            .filter(|asset| media_dir(&self.root, asset.capture_utc) == *dir);
+        if self.metadata_is_lost(dir, &id, files, held) {
+            let path = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+            report
+                .findings
+                .push(self.finding(id, path, Damage::MetadataLost, held));
+        }
+        let damage = match held {
+            Some(asset) => self.record_damage(asset),
+            None => self.unheld_damage(dir, &id, files),
+        };
+        let Some(damage) = damage else {
+            return;
+        };
+        let file = match damage {
+            Damage::OriginalWithoutRecord => original_extension(dir, &id)
+                .map_or_else(String::new, |ext| format!("{}.{ext}", id.simple())),
+            Damage::ChainUnreadable | Damage::ChainRefused => {
+                format!("{}.provenance.cbor", id.simple())
+            }
+            _ => format!("{}.cbor", id.simple()),
+        };
+        report
+            .findings
+            .push(self.finding(id, dir.join(file), damage, held));
+    }
+
+    /// Whether `dir` is `media/{YYYY}/{YYYY-MM}`, where an asset opens whatever its own month is.
+    fn is_month_folder(&self, dir: &Path) -> bool {
+        media_dir(&self.root, month_dir_timestamp(dir)) == dir
+    }
+
+    /// The month's folder the asset `id` belongs in, whose records are in `recorded`: that of its
+    /// capture time, or `media/` when no sidecar says it.
+    fn month_folder_of(&self, id: &Uuid, recorded: &[&PathBuf]) -> PathBuf {
+        recorded
+            .iter()
+            .find_map(|dir| self.read_sidecar(&dir.join(format!("{}.cbor", id.simple()))))
+            .and_then(|sidecar| sidecar.capture_timestamp.parse::<CaptureTime>().ok())
+            .map_or_else(
+                || self.root.join("media"),
+                |time| media_dir(&self.root, time.order().as_second()),
+            )
+    }
+
+    /// Add every asset the index has and no file under `media/` is named for. Nothing is added where a
+    /// folder could not be read, because its files may be in there.
+    fn find_indexed_without_files(&self, found: &Found, report: &mut IntegrityReport) {
+        if !report.unread.is_empty() {
+            return;
+        }
+        let indexed = match self.library.db.asset_ids() {
+            Ok(indexed) => indexed,
+            Err(error) => {
+                tracing::error!(%error, "integrity: the index could not be read");
+                report.unread.push(self.root.join("index"));
+                return;
+            }
+        };
+        let named: HashSet<Uuid> = found.keys().map(|(id, _)| *id).collect();
+        for id in indexed.iter().filter_map(|id| Uuid::parse_str(id).ok()) {
+            if named.contains(&id) || self.assets.contains_key(&id) || self.purged.contains_key(&id)
+            {
+                continue;
+            }
+            let media = self.root.join("media");
+            report
+                .findings
+                .push(self.finding(id, media, Damage::FilesMissing, None));
+        }
     }
 
     /// Check the original of one asset, as [`check`](Self::check) does: for one that only opened
@@ -321,9 +500,7 @@ impl Workspace {
             Some(asset) => asset.sidecar.original_filename.clone(),
             None => path
                 .parent()
-                .map(|dir| dir.join(format!("{}.cbor", asset_id.simple())))
-                .and_then(|sidecar| self.read_sidecar(&sidecar))
-                .and_then(|sidecar| sidecar.original_filename),
+                .and_then(|dir| self.imported_name(dir, &asset_id)),
         };
         Finding {
             asset_id,
@@ -335,6 +512,12 @@ impl Workspace {
         }
     }
 
+    /// The name asset `id` was imported with, by its sidecar in `dir`.
+    fn imported_name(&self, dir: &Path, id: &Uuid) -> Option<String> {
+        self.read_sidecar(&dir.join(format!("{}.cbor", id.simple())))?
+            .original_filename
+    }
+
     /// What is wrong with the original of `asset`, if anything. Its size alone tells some damage; its
     /// bytes are read only where `left` says how many still may be.
     fn original_damage(
@@ -344,14 +527,26 @@ impl Workspace {
         report: &mut IntegrityReport,
     ) -> Option<Damage> {
         let path = self.media_path(asset);
-        if !path.is_file() {
-            return self
-                .should_hold_original(asset)
-                .then_some(Damage::OriginalMissing);
-        }
-        let size = path.metadata().map_or(0, |meta| meta.len());
+        let (size, is_link) = match look(&path) {
+            Look::Absent => {
+                return self
+                    .should_hold_original(asset)
+                    .then_some(Damage::OriginalMissing);
+            }
+            Look::NoFile(why) => {
+                tracing::error!(asset_id = %asset.asset_id, path = %path.display(), why, "integrity: an original cannot be read");
+                return Some(Damage::OriginalUnreadable);
+            }
+            Look::File { size, is_link } => (size, is_link),
+        };
+        // What a link leads to is not the library's to set aside.
+        let changed = if is_link {
+            Damage::OriginalUnreadable
+        } else {
+            Damage::OriginalCorrupt
+        };
         if signed_size(asset).is_some_and(|signed| signed != size) {
-            return Some(Damage::OriginalCorrupt);
+            return Some(changed);
         }
         let left = left.as_mut()?;
         let Some(after) = left.checked_sub(size) else {
@@ -360,8 +555,14 @@ impl Workspace {
         };
         *left = after;
         report.originals_hashed += 1;
-        let is_sound = hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash);
-        (!is_sound).then_some(Damage::OriginalCorrupt)
+        match hash_file(&path) {
+            Ok(found) if found == asset.sidecar.hash => None,
+            Ok(_) => Some(changed),
+            Err(error) => {
+                tracing::error!(asset_id = %asset.asset_id, path = %path.display(), %error, "integrity: an original cannot be read");
+                Some(Damage::OriginalUnreadable)
+            }
+        }
     }
 
     /// Whether the sealed metadata that belongs beside a chain or a sidecar is missing, or not what
@@ -554,31 +755,85 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        if self.has_sound_original(asset) {
+        let state = self.original_state(asset);
+        if matches!(state, OriginalState::Sound) {
             return Ok(false);
         }
-        if hash_file(src).map_err(|e| io("read", src, &e))? != asset.sidecar.hash {
+        let is_original = match look(src) {
+            Look::File { size, .. } if signed_size(asset).is_none_or(|signed| signed == size) => {
+                hash_file(src).map_err(|e| io("read", src, &e))? == asset.sidecar.hash
+            }
+            Look::File { .. } => false,
+            Look::Absent => return Err(io("read", src, &ErrorKind::NotFound.into())),
+            Look::NoFile(why) => {
+                return Err(LifecycleError::Io(format!("read {}: {why}", src.display())));
+            }
+        };
+        if !is_original {
             return Err(LifecycleError::OriginalMismatch(*asset_id));
         }
-        self.place_verified(asset, src)
+        self.place_verified(asset, src, &state)
     }
 
-    fn has_sound_original(&self, asset: &AssetState) -> bool {
+    /// What is at the place of `asset`'s original. It is read only when it has the signed size.
+    fn original_state(&self, asset: &AssetState) -> OriginalState {
         let path = self.media_path(asset);
-        path.exists() && hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash)
+        let (size, is_link) = match look(&path) {
+            Look::Absent => return OriginalState::Absent,
+            Look::NoFile(why) => return OriginalState::Unknown(why),
+            Look::File { size, is_link } => (size, is_link),
+        };
+        let is_sound = if signed_size(asset).is_some_and(|signed| signed != size) {
+            false
+        } else {
+            match hash_file(&path) {
+                Ok(found) => found == asset.sidecar.hash,
+                Err(error) => return OriginalState::Unknown(error.to_string()),
+            }
+        };
+        match (is_sound, is_link) {
+            (true, _) => OriginalState::Sound,
+            (false, true) => OriginalState::Unknown("it is a link to another file".to_owned()),
+            (false, false) => OriginalState::Changed,
+        }
     }
 
-    /// Set aside what is at the place of `asset`'s original and copy `src` there, which the caller
-    /// has just hashed. The copy is hashed too, before it gets its name.
-    fn place_verified(&self, asset: &AssetState, src: &Path) -> Result<bool> {
+    /// Set aside what is at the place of `asset`'s original, which is in `state`, and return where it
+    /// is now.
+    ///
+    /// # Errors
+    ///
+    /// Nothing was moved: what is there could not be read, or a newer version wrote it, or the move
+    /// failed.
+    fn clear_place(&self, asset: &AssetState, state: &OriginalState) -> Result<Option<PathBuf>> {
+        let path = self.media_path(asset);
+        match state {
+            OriginalState::Absent => Ok(None),
+            OriginalState::Changed | OriginalState::Sound => {
+                self.ensure_replaceable(&asset.asset_id)?;
+                self.quarantine(&path, asset.asset_id, Damage::OriginalCorrupt)
+                    .map(Some)
+            }
+            OriginalState::Unknown(why) => Err(LifecycleError::Io(format!(
+                "{} is in the way and was left: {why}",
+                path.display()
+            ))),
+        }
+    }
+
+    /// Clear the place of `asset`'s original, which is in `state` and not sound, and copy `src` there,
+    /// which the caller has just hashed. The copy is hashed too, before it gets its name.
+    fn place_verified(
+        &self,
+        asset: &AssetState,
+        src: &Path,
+        state: &OriginalState,
+    ) -> Result<bool> {
         let (asset_id, signed) = (&asset.asset_id, asset.sidecar.hash);
-        let path = self.media_path(asset);
         let owner = self
             .recorded_owner(asset_id)
             .unwrap_or_else(|| self.owner_once_fetched(asset));
-        if path.exists() {
-            self.quarantine(&path, *asset_id, Damage::OriginalCorrupt)?;
-        }
+        self.clear_place(asset, state)?;
         let bytes = self.place_original_from(asset, src, signed)?;
         self.index_original_representation(
             asset,

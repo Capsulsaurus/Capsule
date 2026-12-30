@@ -327,3 +327,88 @@ fn a_missing_index_folder_names_the_command_that_rebuilds_it() {
     assert!(out.status.success(), "{out:?}");
     fx.assert_sound();
 }
+
+/// A renamed month's folder: one line for all its photos, none of them called lost, and `--from` a
+/// folder with copies brings no second originals.
+#[test]
+fn a_renamed_month_folder_is_named_once_and_left() {
+    let fx = Fixture::new();
+    let month = fx.places[0].parent().expect("a month").to_path_buf();
+    let renamed = month.with_file_name("holiday");
+    std::fs::rename(&month, &renamed).expect("rename");
+    let source = fx.scratch.path().join("source");
+    let before = files(&fx.library());
+    let (ok, shown) = fx.check(&["--repair", "--from", source.to_str().expect("UTF-8")]);
+    assert!(!ok);
+    assert_eq!(shown.matches("MISPLACED").count(), 1, "{shown}");
+    assert!(shown.contains("2 photo(s)"), "{shown}");
+    assert!(shown.contains(renamed.to_str().expect("UTF-8")), "{shown}");
+    assert!(shown.contains(month.to_str().expect("UTF-8")), "{shown}");
+    assert!(!shown.contains("ONLY COPY") && !shown.contains("belong to nothing"));
+    assert_eq!(files(&fx.library()), before);
+    std::fs::rename(&renamed, &month).expect("rename back");
+    fx.assert_sound();
+}
+
+/// What failed on this device is the reason that is shown, not that nobody is signed in.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_is_the_reason_given() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = Fixture::new();
+    let month = fx.places[0].parent().expect("a month");
+    std::fs::rename(&fx.places[0], month.join("holiday.png")).expect("rename");
+    let mode = |mode| {
+        std::fs::set_permissions(month, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    mode(0o555);
+    let can_write = std::fs::write(month.join("probe"), b"").is_ok();
+    let (ok, shown) = fx.check(&["--repair"]);
+    mode(0o755);
+    if can_write {
+        return; // The superuser writes everywhere.
+    }
+    assert!(!ok);
+    assert!(shown.contains("not repaired: "), "{shown}");
+    assert!(!shown.contains("auth login"), "{shown}");
+    let (ok, _) = fx.check(&["--repair"]);
+    assert!(ok);
+    fx.assert_sound();
+}
+
+/// A folder that cannot be read fails the run and is named, and the rest of the report is given.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_fails_the_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = Fixture::new();
+    let closed = fx.library().join("media/1999");
+    std::fs::create_dir(&closed).expect("a folder");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let is_open = std::fs::read_dir(&closed).is_ok();
+    // Its records may be in there, so it is not set aside.
+    let lone = fx.places[0].with_file_name(format!("{}.jpg", Uuid::now_v7().simple()));
+    std::fs::write(&lone, b"whose?").expect("an original");
+    let (ok, shown) = fx.check(&["--repair"]);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    if is_open {
+        return; // The superuser reads everything.
+    }
+    assert!(!ok);
+    assert!(shown.contains("2 assets checked"), "{shown}");
+    let line = format!("COULD NOT BE READ: {}", closed.display());
+    assert!(shown.contains(&line), "{shown}");
+    std::fs::remove_file(&lone).expect("it was left");
+    fx.assert_sound();
+}
+
+#[test]
+fn the_library_itself_is_no_folder_to_copy_from() {
+    let fx = Fixture::new();
+    let media = fx.library().join("media");
+    for from in [media.as_path(), fx.scratch.path()] {
+        let from = from.to_str().expect("UTF-8");
+        let (ok, shown) = fx.check(&["--repair", "--from", from]);
+        assert!(!ok && shown.is_empty(), "{shown}");
+    }
+}

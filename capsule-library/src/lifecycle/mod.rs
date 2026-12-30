@@ -134,6 +134,7 @@ pub(crate) use self::import::{
 };
 pub use self::integrity::{
     CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,
+    overlaps_library,
 };
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};

@@ -656,6 +656,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if let Some(from) = from.as_deref().filter(|from| !from.is_dir()) {
                     return Err(usage(format!("--from: {} is no folder.", from.display())));
                 }
+                if let Some(from) = from.as_deref()
+                    && capsule_library::lifecycle::overlaps_library(&library, from)
+                        .map_err(|e| eyre!("Looking at {} failed: {e}", from.display()))?
+                {
+                    return Err(usage(format!(
+                        "--from: {} is the library, lies in it or contains it. Name a folder apart \
+                         from it; the library itself is always searched.",
+                        from.display()
+                    )));
+                }
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
                 let options = integrity::CheckOptions {
                     content,

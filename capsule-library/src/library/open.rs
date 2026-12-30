@@ -16,28 +16,30 @@ use crate::sidecar_io::{read_library_config, read_library_version, write_library
 /// needed, and updates `last_opened_at`. A library on a network filesystem is opened with a
 /// warning in the log.
 pub fn open_library(root: &Path) -> Result<Library, LibraryError> {
-    open_library_at(root, now_secs(), &Filesystem::of(root))
+    open_library_at(root, now_secs(), &Filesystem::of(root), IndexFolder::Needed)
 }
 
 /// [`open_library`] to rebuild its index: a library without its `index/` folder gets an empty one,
 /// where `open_library` refuses with [`LibraryError::IndexMissing`].
 pub fn open_library_to_rebuild(root: &Path) -> Result<Library, LibraryError> {
-    // Only in a folder that is a library, which the open then reads whole.
-    if root.join(".library/version.cbor").is_file() && !root.join(INDEX_DIR).exists() {
-        tracing::warn!(root = %root.display(), "the index folder is missing; making a new one");
-        std::fs::create_dir(root.join(INDEX_DIR))?;
-        crate::utils::paths::sync_dir(root)?;
-    }
-    open_library(root)
+    open_library_at(root, now_secs(), &Filesystem::of(root), IndexFolder::Made)
 }
 
 const INDEX_DIR: &str = "index";
+
+/// What an open does about a library without its `index/` folder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexFolder {
+    Needed,
+    Made,
+}
 
 /// [`open_library`] at `now`, in Unix seconds, on `filesystem`.
 fn open_library_at(
     root: &Path,
     now: i64,
     filesystem: &Filesystem,
+    index: IndexFolder,
 ) -> Result<Library, LibraryError> {
     // 1. Read and validate version.
     let version_path = root.join(".library/version.cbor");
@@ -67,7 +69,13 @@ fn open_library_at(
 
     // 3. Open DB. A catalog stamped newer than this build is the
     //    one open failure with its own recovery (update the app), so it keeps its type.
-    if !root.join(INDEX_DIR).is_dir() {
+    let index_dir = root.join(INDEX_DIR);
+    if index == IndexFolder::Made && !index_dir.exists() {
+        tracing::warn!(root = %root.display(), "the index folder is missing; making a new one");
+        std::fs::create_dir(&index_dir)?;
+        crate::utils::paths::sync_dir(root)?;
+    }
+    if !index_dir.is_dir() {
         return Err(LibraryError::IndexMissing(root.to_path_buf()));
     }
     let db_path = root.join("index/library.sqlite");

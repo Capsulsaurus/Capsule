@@ -134,6 +134,12 @@ fn check_library(report: &mut Report, workspace: &Workspace, options: Options) {
             checked.originals_hashed
         );
         report.cut_short("library", reason, found);
+    } else if !checked.unread.is_empty() {
+        let reason = format!(
+            "{} folder(s) or file(s) of the library could not be read",
+            checked.unread.len()
+        );
+        report.cut_short("library", reason, found);
     } else {
         report.completed("library", found);
     }
