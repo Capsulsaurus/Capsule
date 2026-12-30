@@ -13,7 +13,7 @@ pub(crate) mod document;
 mod job;
 pub(crate) mod names;
 mod options;
-mod place;
+pub(crate) mod place;
 mod plan;
 mod run;
 

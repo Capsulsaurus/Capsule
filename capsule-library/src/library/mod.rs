@@ -8,6 +8,7 @@ pub(crate) mod key_pins;
 #[allow(clippy::module_inception)]
 pub(crate) mod library;
 pub(crate) mod lock;
+pub(crate) mod media_name;
 pub(crate) mod moderation_evidence;
 pub(crate) mod open;
 pub(crate) mod paths;

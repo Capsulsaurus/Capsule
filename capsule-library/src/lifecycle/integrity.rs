@@ -26,6 +26,7 @@ use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::load_receipts;
+use crate::library::media_name::{MediaName, Record, asset_named, classify_path, original_name};
 use crate::utils::paths::write_durable;
 
 /// The one version of a quarantine note this build writes and reads.
@@ -169,16 +170,14 @@ impl Workspace {
             .filter_map(std::result::Result::ok)
             .filter(|entry| entry.file_type().is_file())
         {
-            let name = entry.file_name().to_string_lossy();
-            let Some((stem, rest)) = name.split_once('.') else {
-                continue;
-            };
-            let (Ok(id), Some(dir)) = (Uuid::parse_str(stem), entry.path().parent()) else {
+            let (Some((id, name)), Some(dir)) =
+                (classify_path(entry.path()), entry.path().parent())
+            else {
                 continue;
             };
             let files = found.entry((dir.to_path_buf(), id)).or_default();
-            files.sidecar |= rest == "cbor";
-            files.chain |= rest == "provenance.cbor";
+            files.sidecar |= name == MediaName::Record(Record::Sidecar);
+            files.chain |= name == MediaName::Record(Record::Chain);
         }
         for ((dir, id), files) in &found {
             if self.purged.contains_key(id) {
@@ -187,7 +186,7 @@ impl Workspace {
             // What a newer version wrote reads as nothing here, and is no damage. Read from the
             // files, not from what `open` found: they may have been damaged since.
             if !self.assets.contains_key(id)
-                && let Some(newer) = newer_files(dir, &id.simple().to_string())
+                && let Some(newer) = newer_files(dir, id)
             {
                 tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
                 continue;
@@ -204,11 +203,9 @@ impl Workspace {
             };
             let file = match damage {
                 Damage::OriginalWithoutRecord => original_extension(dir, id)
-                    .map_or_else(String::new, |ext| format!("{}.{ext}", id.simple())),
-                Damage::ChainUnreadable | Damage::ChainRefused => {
-                    format!("{}.provenance.cbor", id.simple())
-                }
-                _ => format!("{}.cbor", id.simple()),
+                    .map_or_else(String::new, |ext| original_name(id, &ext)),
+                Damage::ChainUnreadable | Damage::ChainRefused => Record::Chain.file_name(id),
+                _ => Record::Sidecar.file_name(id),
             };
             report.findings.push(Finding {
                 asset_id: *id,
@@ -298,17 +295,14 @@ impl Workspace {
 
     /// What is wrong with files whose asset this workspace could not open.
     fn unheld_damage(&self, dir: &Path, id: &Uuid, files: &Files) -> Option<Damage> {
-        let simple = id.simple();
         if files.chain {
-            if read_chain(&dir.join(format!("{simple}.provenance.cbor"))).is_err() {
+            if read_chain(&Record::Chain.path_in(dir, id)).is_err() {
                 return Some(Damage::ChainUnreadable);
             }
-            return Some(
-                match self.read_sidecar(&dir.join(format!("{simple}.cbor"))) {
-                    None => Damage::SidecarUnreadable,
-                    Some(_) => Damage::SidecarRefused,
-                },
-            );
+            return Some(match self.read_sidecar(&Record::Sidecar.path_in(dir, id)) {
+                None => Damage::SidecarUnreadable,
+                Some(_) => Damage::SidecarRefused,
+            });
         }
         if files.sidecar {
             return Some(Damage::ChainMissing);
@@ -364,10 +358,9 @@ impl Workspace {
         match finding.damage {
             Damage::OriginalWithoutRecord => {
                 let dir = finding.path.parent().unwrap_or(&self.root);
-                let recorded = ["cbor", "provenance.cbor"].iter().any(|ext| {
-                    dir.join(format!("{}.{ext}", finding.asset_id.simple()))
-                        .exists()
-                });
+                let recorded = [Record::Sidecar, Record::Chain]
+                    .iter()
+                    .any(|record| record.path_in(dir, &finding.asset_id).exists());
                 if recorded || self.assets.contains_key(&finding.asset_id) {
                     return Ok(false);
                 }
@@ -385,8 +378,8 @@ impl Workspace {
         let Some(dir) = finding.path.parent() else {
             return Ok(false);
         };
-        let chain_path = dir.join(format!("{}.provenance.cbor", id.simple()));
-        let blob_path = dir.join(format!("{}.metadata.bin", id.simple()));
+        let chain_path = Record::Chain.path_in(dir, &id);
+        let blob_path = Record::SealedMetadata.path_in(dir, &id);
         let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), read_whole(&blob_path)) else {
             tracing::error!("integrity: no sealed metadata here to rebuild the sidecar from");
             return Ok(false);
@@ -412,7 +405,7 @@ impl Workspace {
         }
         write_durable(&finding.path, &sidecar.to_canonical_vec())
             .map_err(|e| io("write", &finding.path, &e))?;
-        let asset = self.restore_one_asset(&chain_path, &id.simple().to_string())?;
+        let asset = self.restore_one_asset(&chain_path, id)?;
         self.index_asset_row(&asset)?;
         self.assets.insert(id, asset);
         self.unanchored
@@ -556,8 +549,7 @@ impl Workspace {
         for entry in WalkDir::new(self.root.join("media")) {
             // A tree that cannot be listed whole says nothing about what is absent from it.
             let entry = entry.map_err(|e| LifecycleError::Io(e.to_string()))?;
-            let name = entry.file_name().to_string_lossy();
-            on_disk.extend(name.split('.').next().and_then(|s| Uuid::parse_str(s).ok()));
+            on_disk.extend(asset_named(entry.path()));
         }
         let mut pruned = 0;
         let cache = self.root.join("index");

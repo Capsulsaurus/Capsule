@@ -40,12 +40,12 @@ const WAYS: [Way; 3] = [rename_to_free_name, link_and_unlink, look_and_rename];
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`] when there is something at `to`.
-pub(super) fn move_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
     let mut last = io::Error::from(io::ErrorKind::Unsupported);
     for way in WAYS.iter().skip(ways_skipped()) {
         match way(from, to) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-                tracing::trace!(%error, "export: the destination has no such move");
+                tracing::trace!(%error, "the file system has no such move; trying the next");
                 last = error;
             }
             ended => return ended,
@@ -81,7 +81,7 @@ fn link_and_unlink(from: &Path, to: &Path) -> io::Result<()> {
     step();
     // The file has its name, whatever comes of the other one, which the next file removes.
     if let Err(error) = fs::remove_file(from) {
-        tracing::warn!(%error, "export: the temporary name of a finished file stays for now");
+        tracing::warn!(%error, "the temporary name of a finished file stays for now");
     }
     Ok(())
 }

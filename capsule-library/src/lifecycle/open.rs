@@ -35,6 +35,10 @@ use super::{
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
+use crate::library::media_name::{
+    MediaName, NO_ENDING, Record, asset_named, asset_of_record, classify_path, original_ending,
+    original_name,
+};
 use crate::utils::paths::write_durable;
 
 /// A device is treated as added far in the past so any import timestamp postdates it.
@@ -109,12 +113,7 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
         if !path.is_file() {
             continue;
         }
-        // The signed sidecar is exactly `{uuid}.cbor`; the sibling `{uuid}.provenance.cbor`,
-        // `{uuid}.receipts.cbor` and `{uuid}.attestations.cbor` logs and the
-        // `derivatives/{uuid}.derivatives.cbor` bundle carry no OR-sets and must not be parsed
-        // as sidecars.
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !crate::library::paths::is_sidecar_file_name(&name) {
+        if asset_of_record(path, Record::Sidecar).is_none() {
             continue;
         }
         let bytes = match read_whole(path) {
@@ -149,10 +148,9 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
     max
 }
 
-/// The extension of an asset's **original** media file in `dir`: the sibling named
-/// `{uuid}.{ext}` that is not one of the sidecar / provenance / receipts / attestations /
-/// metadata-blob artifacts the lifecycle writes beside it. Of several, one that is a picture or a
-/// video goes before one that is not, which an editor may have written beside it. Where the asset's
+/// The extension of an asset's **original** media file in `dir`, which is named `{uuid}.{ext}` with
+/// one dot. Of several, one that is a picture or a video goes before one that is not, which an
+/// editor may have written beside it. Where the asset's
 /// sidecar is known, [`signed_original_extension`] tells them apart.
 pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> {
     original_extensions(dir, asset_id).into_iter().next()
@@ -169,11 +167,13 @@ pub(super) fn original_extension(dir: &Path, asset_id: &Uuid) -> Option<String> 
 pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Option<String> {
     let mut found = original_extensions(dir, &sidecar.uuid);
     let imported = sidecar.original_filename.as_deref().map(Path::new);
-    let imported = imported
-        .and_then(Path::extension)
-        .map(|ext| ext.to_string_lossy().to_lowercase());
+    let imported = imported.map(original_ending);
+    // The recorded name is cleaned, so a source whose own ending the library does not keep can have one
+    // there that it would.
     let is_filed = |ext: &String| {
-        imported.as_ref() == Some(ext) || is_extension_of(&sidecar.content_type, ext)
+        imported.as_ref() == Some(ext)
+            || is_extension_of(&sidecar.content_type, ext)
+            || ext == NO_ENDING
     };
     if let [only] = found.as_slice()
         && is_filed(only)
@@ -182,7 +182,7 @@ pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Opti
     }
     found.sort_by_key(|ext| (!is_filed(ext), imported.as_ref() != Some(ext)));
     let signed = found.iter().find(|ext| {
-        let path = dir.join(format!("{}.{ext}", sidecar.uuid.simple()));
+        let path = dir.join(original_name(&sidecar.uuid, ext));
         let digest = fs::File::open(path).and_then(hash_reader);
         digest.is_ok_and(|digest| digest == sidecar.hash)
     });
@@ -202,26 +202,16 @@ fn is_foreign(ext: &str) -> bool {
 /// The extension of every file that may be the original of `asset_id`: pictures and videos first,
 /// then by name, whatever order the directory lists them in.
 fn original_extensions(dir: &Path, asset_id: &Uuid) -> Vec<String> {
-    let prefix = format!("{}.", asset_id.simple());
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for entry in entries.filter_map(std::result::Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(ext) = name.strip_prefix(&prefix) else {
-            continue;
-        };
-        if matches!(
-            ext,
-            "cbor" | "provenance.cbor" | "receipts.cbor" | "attestations.cbor" | "metadata.bin"
-        ) || std::path::Path::new(ext)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("tmp"))
+        if let Some((id, MediaName::Original(ext))) = classify_path(&entry.path())
+            && id == *asset_id
         {
-            continue;
+            found.push(ext.to_owned());
         }
-        found.push(ext.to_string());
     }
     found.sort_by_cached_key(|ext| (is_foreign(ext), ext.clone()));
     found
@@ -264,12 +254,9 @@ pub(super) fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
 /// headed by a `delete`, and has neither a sidecar nor an original beside it. `None` for
 /// anything else, which is damage (a lost sidecar of a live, restored or trashed asset, a
 /// corrupt chain) rather than a purge.
-fn purged_chain(provenance_path: &Path, stem: &str) -> Option<(Uuid, ProvenanceChain)> {
+fn purged_chain(provenance_path: &Path, asset_id: Uuid) -> Option<(Uuid, ProvenanceChain)> {
     let dir = provenance_path.parent()?;
-    let asset_id = Uuid::parse_str(stem).ok()?;
-    if provenance_path
-        .with_file_name(format!("{stem}.cbor"))
-        .exists()
+    if Record::Sidecar.path_in(dir, &asset_id).exists()
         || original_extension(dir, &asset_id).is_some()
     {
         return None;
@@ -312,19 +299,16 @@ fn made_by_an_account(root: &Path) -> Result<Option<PathBuf>> {
     for entry in WalkDir::new(&media) {
         // A folder that cannot be read may hold assets, so the library is not taken for unused.
         let entry = entry.map_err(|e| LifecycleError::Io(e.to_string()))?;
-        let name = entry.file_name().to_string_lossy();
-        let stem = name.split('.').next().unwrap_or_default();
-        if !entry.file_type().is_dir() && Uuid::parse_str(stem).is_ok() {
+        if !entry.file_type().is_dir() && asset_named(entry.path()).is_some() {
             return Ok(Some(entry.into_path()));
         }
     }
     Ok(None)
 }
 
-/// The asset at `provenance_path` and what of it a newer version wrote.
-fn newer_asset(provenance_path: &Path, stem: &str) -> Option<(Uuid, NewerVersion)> {
-    let asset_id = Uuid::parse_str(stem).ok()?;
-    Some((asset_id, newer_files(provenance_path.parent()?, stem)?))
+/// What a newer version wrote of the asset at `provenance_path`.
+fn newer_asset(provenance_path: &Path, asset_id: &Uuid) -> Option<NewerVersion> {
+    newer_files(provenance_path.parent()?, asset_id)
 }
 
 impl Workspace {
@@ -1121,11 +1105,10 @@ impl Workspace {
             if !path.is_file() {
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let Some(stem) = name.strip_suffix(".provenance.cbor") else {
+            let Some(named) = asset_of_record(path, Record::Chain) else {
                 continue;
             };
-            match self.resume_purge(path, stem) {
+            match self.resume_purge(path, named) {
                 Ok(Some((asset_id, chain))) => {
                     purged += 1;
                     self.purged.insert(asset_id, chain);
@@ -1138,7 +1121,7 @@ impl Workspace {
                     "workspace open: could not finish an interrupted purge; the next open retries"
                 ),
             }
-            match self.restore_one_asset(path, stem) {
+            match self.restore_one_asset(path, named) {
                 Ok(asset) => {
                     restored += 1;
                     tracing::trace!(asset_id = %asset.asset_id, album_id = %asset.album_id, "asset restored");
@@ -1153,15 +1136,15 @@ impl Workspace {
                 // sidecar beside it is that record, not damage. Anything else falls through to
                 // the warning below.
                 Err(e) => {
-                    if let Some((asset_id, chain)) = purged_chain(path, stem) {
+                    if let Some((asset_id, chain)) = purged_chain(path, named) {
                         purged += 1;
                         tracing::trace!(provenance = %path.display(), %asset_id, records = chain.records().len(), restore_error = %e, "workspace open: purged asset; only its provenance chain is kept");
                         self.purged.insert(asset_id, chain);
-                    } else if let Some((asset_id, newer)) = newer_asset(path, stem) {
-                        tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
-                        self.keep_newer(asset_id);
-                        let album = path.parent().and_then(|dir| album_of_unread(dir, stem));
-                        self.newer_unread.insert(asset_id, album);
+                    } else if let Some(newer) = newer_asset(path, &named) {
+                        tracing::info!(asset_id = %named, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
+                        self.keep_newer(named);
+                        let album = path.parent().and_then(|dir| album_of_unread(dir, &named));
+                        self.newer_unread.insert(named, album);
                     } else {
                         skipped += 1;
                         tracing::warn!(
@@ -1193,7 +1176,7 @@ impl Workspace {
             .filter(|found| {
                 matches!(found.shape, UnanchoredShape::SignedWithoutChain { schema } if schema > SIDECAR_SCHEMA_V1)
             })
-            .filter_map(|found| found.asset_id)
+            .map(|found| found.asset_id)
             .collect();
         for asset_id in newer {
             self.keep_newer(asset_id);
@@ -1201,7 +1184,7 @@ impl Workspace {
         for found in &self.unanchored {
             tracing::warn!(
                 sidecar = %found.path.display(),
-                asset_id = ?found.asset_id,
+                asset_id = %found.asset_id,
                 shape = ?found.shape,
                 "workspace open: sidecar with no provenance chain; the asset is invisible"
             );
@@ -1297,10 +1280,8 @@ impl Workspace {
     pub(super) fn restore_one_asset(
         &self,
         provenance_path: &Path,
-        stem: &str,
+        asset_id: Uuid,
     ) -> Result<AssetState> {
-        let asset_id = Uuid::parse_str(stem)
-            .map_err(|e| LifecycleError::NotFound(format!("asset id in {stem}: {e}")))?;
         let dir = provenance_path
             .parent()
             .ok_or_else(|| LifecycleError::Io("provenance file has no parent".into()))?;
@@ -1315,7 +1296,7 @@ impl Workspace {
         let album_id = head.core.album_id;
 
         // (2) The signed sidecar.
-        let sidecar_bytes = read_whole(&dir.join(format!("{}.cbor", asset_id.simple())))
+        let sidecar_bytes = read_whole(&Record::Sidecar.path_in(dir, &asset_id))
             .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
         let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
@@ -1355,8 +1336,7 @@ impl Workspace {
             capture_utc = from_dir;
         }
 
-        // (4) The original's extension: the sibling that is neither a sidecar, a provenance
-        // chain, a receipt log, nor the sealed metadata blob. An asset whose original is not on
+        // (4) The original's extension. An asset whose original is not on
         // this device is not damaged: it opens as itself, under the extension its original
         // would be placed with.
         let ext = signed_original_extension(dir, &sidecar).unwrap_or_else(|| {
@@ -1368,7 +1348,7 @@ impl Workspace {
         // keys were durable never persisted it. Such an asset reads and verifies fine; only
         // `export_backup` and upload need the blob, and both fail loudly on the empty value
         // rather than shipping a wrong one.
-        let blob_path = dir.join(format!("{}.metadata.bin", asset_id.simple()));
+        let blob_path = Record::SealedMetadata.path_in(dir, &asset_id);
         let metadata_blob = match read_whole(&blob_path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

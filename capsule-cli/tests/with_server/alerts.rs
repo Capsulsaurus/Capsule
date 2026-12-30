@@ -214,7 +214,6 @@ fn sidecar_under(folder: &Path) -> Option<PathBuf> {
             return sidecar_under(&path);
         }
         let name = path.file_name()?.to_str()?;
-        let stem = name.strip_suffix(".cbor")?;
-        (!stem.contains('.')).then(|| path.clone())
+        name.ends_with(".sidecar.cbor").then(|| path.clone())
     })
 }

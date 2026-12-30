@@ -1,6 +1,6 @@
 //! Sidecars that no provenance chain anchors.
 //!
-//! [`Workspace::open`] restores an asset from its `.provenance.cbor`; a `{uuid}.cbor` under
+//! [`Workspace::open`] restores an asset from its `.provenance.cbor`; a `{uuid}.sidecar.cbor` under
 //! `media/` with no chain beside it is invisible to every signed operation — it cannot be
 //! verified, exported, or uploaded. Such a file is debris: the signed sidecar of a write that
 //! died after the sidecar rename and before the chain rename (the chain lands last, so a
@@ -17,8 +17,9 @@ use walkdir::WalkDir;
 
 use super::Workspace;
 use crate::bounded::read_whole;
+use crate::library::media_name::{Record, asset_of_record};
 
-/// The shape of a `{uuid}.cbor` under `media/` that no `.provenance.cbor` anchors.
+/// The shape of a `{uuid}.sidecar.cbor` under `media/` that no `.provenance.cbor` anchors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnanchoredShape {
     /// A signed sidecar whose chain is missing — a write interrupted before its chain landed
@@ -36,28 +37,28 @@ pub enum UnanchoredShape {
 /// cannot see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnanchoredSidecar {
-    /// The `{uuid}.cbor` file.
+    /// The `{uuid}.sidecar.cbor` file.
     pub path: PathBuf,
-    /// The asset id its stem names, when the stem parses as one.
-    pub asset_id: Option<Uuid>,
+    /// The asset it is named for.
+    pub asset_id: Uuid,
     /// Which shape the bytes have.
     pub shape: UnanchoredShape,
 }
 
-/// Every `{uuid}.cbor` under `root/media` — the sidecars, never the sibling
-/// `.provenance.cbor` / `.receipts.cbor` / `.attestations.cbor` logs or the
-/// `.derivatives.cbor` bundle. The same filter `rebuild_index` and the add-id sweep apply.
-fn sidecar_files(root: &Path) -> Vec<PathBuf> {
+/// Every sidecar under `root/media` with the asset it is named for.
+fn sidecar_files(root: &Path) -> Vec<(PathBuf, Uuid)> {
     let media = root.join("media");
     if !media.exists() {
         return Vec::new();
     }
-    let mut out: Vec<PathBuf> = WalkDir::new(&media)
+    let mut out: Vec<(PathBuf, Uuid)> = WalkDir::new(&media)
         .into_iter()
         .filter_map(std::result::Result::ok)
         .filter(|e| e.path().is_file())
-        .filter(|e| crate::library::paths::is_sidecar_file_name(&e.file_name().to_string_lossy()))
-        .map(|e| e.path().to_path_buf())
+        .filter_map(|e| {
+            let asset_id = asset_of_record(e.path(), Record::Sidecar)?;
+            Some((e.into_path(), asset_id))
+        })
         .collect();
     // Deterministic order regardless of directory-walk order.
     out.sort();
@@ -68,19 +69,11 @@ fn sidecar_files(root: &Path) -> Vec<PathBuf> {
 /// shape, in path order. Used by [`Workspace::open`] to report them.
 pub(super) fn find_unanchored(root: &Path) -> Vec<UnanchoredSidecar> {
     let mut out = Vec::new();
-    for path in sidecar_files(root) {
-        let Some(stem) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".cbor"))
-        else {
-            continue;
-        };
+    for (path, asset_id) in sidecar_files(root) {
         let dir = path.parent().unwrap_or(root);
-        if dir.join(format!("{stem}.provenance.cbor")).exists() {
+        if Record::Chain.path_in(dir, &asset_id).exists() {
             continue;
         }
-        let asset_id = Uuid::parse_str(stem).ok();
         let shape = match read_whole(&path) {
             Ok(bytes) => match shape::probe(&bytes) {
                 SidecarShape::Signed { schema } => UnanchoredShape::SignedWithoutChain { schema },

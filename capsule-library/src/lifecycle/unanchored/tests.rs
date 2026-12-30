@@ -19,7 +19,7 @@ fn fast_params() -> Argon2Params {
 }
 
 /// A retired unsigned pre-signed-path record, as its serializer wrote it, at
-/// `media/1970/1970-01/{id}.cbor` beside a `{id}.jpg` original. Returns the sidecar path.
+/// `media/1970/1970-01/{id}.sidecar.cbor` beside a `{id}.jpg` original. Returns the sidecar path.
 fn write_retired_unsigned(root: &Path, id: Uuid) -> PathBuf {
     let text = |s: &str| Value::Text(s.to_string());
     let map = Value::Map(vec![
@@ -40,7 +40,7 @@ fn write_retired_unsigned(root: &Path, id: Uuid) -> PathBuf {
     .unwrap();
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(&map, &mut bytes).unwrap();
-    let path = dir.join(format!("{}.cbor", id.simple()));
+    let path = dir.join(format!("{}.sidecar.cbor", id.simple()));
     fs::write(&path, &bytes).unwrap();
     path
 }
@@ -134,7 +134,7 @@ fn a_retired_unsigned_sidecar_is_reported_unknown_and_left_alone() {
         ws.unanchored_sidecars(),
         [UnanchoredSidecar {
             path: path.clone(),
-            asset_id: Some(retired),
+            asset_id: retired,
             shape: UnanchoredShape::Unknown,
         }]
     );
@@ -179,9 +179,7 @@ fn a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar() {
         found.iter().map(|u| u.shape).collect::<Vec<_>>(),
         vec![UnanchoredShape::SignedWithoutChain { schema: 1 }]
     );
-    let id = found[0]
-        .asset_id
-        .expect("the sidecar is named by its asset id");
+    let id = found[0].asset_id;
     let dir = found[0].path.parent().unwrap();
     assert!(
         !dir.join(format!("{}.provenance.cbor", id.simple()))
@@ -257,7 +255,7 @@ fn keyless_scan_agrees_with_open() {
     fs::write(
         lib.path()
             .join("media/1970/1970-01")
-            .join(format!("{}.cbor", junk.simple())),
+            .join(format!("{}.sidecar.cbor", junk.simple())),
         b"not cbor",
     )
     .unwrap();
@@ -269,8 +267,8 @@ fn keyless_scan_agrees_with_open() {
             .map(|u| (u.asset_id, u.shape))
             .collect::<Vec<_>>(),
         vec![
-            (Some(retired), UnanchoredShape::Unknown),
-            (Some(junk), UnanchoredShape::Unknown),
+            (retired, UnanchoredShape::Unknown),
+            (junk, UnanchoredShape::Unknown),
         ]
     );
     let mut sorted: Vec<PathBuf> = keyless.iter().map(|u| u.path.clone()).collect();

@@ -2464,7 +2464,7 @@ fn library_check_json_reports_repairs_and_lists_the_quarantine() {
         let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
         let id = ws.asset_ids()[0];
         let original = ws.original_path(&id).expect("its original");
-        original.with_file_name(format!("{}.cbor", id.simple()))
+        original.with_file_name(format!("{}.sidecar.cbor", id.simple()))
     };
     std::fs::write(&sidecar, b"torn").expect("damage it");
     let verb = |verb: &str, extra: &[&str]| {

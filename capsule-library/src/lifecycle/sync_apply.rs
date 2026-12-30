@@ -1733,7 +1733,7 @@ impl Workspace {
                 superseded = self.hold_superseded(held)?;
                 let expected = facts.sidecar.as_ref().map_or(held.sidecar.hash, |s| s.hash);
                 Some(
-                    self.place_original_from(held, plaintext, expected)
+                    self.replace_original_from(held, plaintext, expected)
                         .inspect_err(|_| self.restore_superseded())?,
                 )
             }
