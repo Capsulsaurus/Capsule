@@ -1,12 +1,17 @@
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use capsule_core::sidecar::LibraryConfigCbor;
+use uuid::Uuid;
 
 use crate::library::error::LibraryError;
-use crate::library::media_name::{MediaName, classify_path};
+use crate::library::media_name::{
+    MediaName, Record, asset_of_record, classify_path, unfinished_original,
+};
 use crate::library::paths::provisional_dir;
+use crate::lifecycle::is_lost_original;
 
 const SCRUB_INTERVAL_SECS: i64 = 7 * 86400;
 const TMP_AGE_SECS: u64 = 5 * 60;
@@ -65,12 +70,47 @@ pub(crate) fn startup_scrub(
     Ok(())
 }
 
-/// Removes the unfinished writes whose mtime is before `stale_cutoff`. An original from `x.tmp`, and a
-/// `.tmp` file that Capsule did not write, are none.
+/// Which files with the name of an unfinished write are the lost original of a photo, by the folder
+/// that has the photo's sidecar. The rest of `media/` is listed only when one lies without its sidecar,
+/// and once.
+#[derive(Default)]
+struct LostOriginals(Option<HashMap<Uuid, PathBuf>>);
+
+impl LostOriginals {
+    fn has(&mut self, media: &Path, path: &Path) -> bool {
+        let Some(asset_id) = unfinished_original(path) else {
+            return false;
+        };
+        let beside = path
+            .parent()
+            .filter(|dir| Record::Sidecar.path_in(dir, &asset_id).exists());
+        let dir = beside.or_else(|| {
+            let all = self.0.get_or_insert_with(|| sidecar_folders(media));
+            all.get(&asset_id).map(PathBuf::as_path)
+        });
+        dir.is_some_and(|dir| is_lost_original(path, dir, &asset_id))
+    }
+}
+
+/// The folder of each sidecar in `media`.
+fn sidecar_folders(media: &Path) -> HashMap<Uuid, PathBuf> {
+    walkdir::WalkDir::new(media)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let id = asset_of_record(entry.path(), Record::Sidecar)?;
+            Some((id, entry.path().parent()?.to_path_buf()))
+        })
+        .collect()
+}
+
+/// Removes the unfinished writes whose mtime is before `stale_cutoff`. An original from `x.tmp`, a
+/// `.tmp` file that Capsule did not write, and a lost original that was renamed, are none.
 pub(crate) fn scrub_unfinished_before(
     dir: &Path,
     stale_cutoff: SystemTime,
 ) -> Result<(), LibraryError> {
+    let mut lost = LostOriginals::default();
     for entry in walkdir::WalkDir::new(dir)
         .into_iter()
         .filter_map(Result::ok)
@@ -84,7 +124,18 @@ pub(crate) fn scrub_unfinished_before(
         }
         match path.metadata().and_then(|m| m.modified()) {
             Ok(mtime) if mtime < stale_cutoff => {
-                let _ = fs::remove_file(path);
+                if lost.has(dir, path) {
+                    tracing::warn!(path = %path.display(), "scrub: this is the lost original of a photo under another name; it stays");
+                    continue;
+                }
+                match fs::remove_file(path) {
+                    Ok(()) => {
+                        tracing::info!(path = %path.display(), "scrub: removed what a write left");
+                    }
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "scrub: could not remove what a write left");
+                    }
+                }
             }
             _ => {}
         }

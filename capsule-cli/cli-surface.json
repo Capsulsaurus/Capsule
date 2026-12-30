@@ -4778,7 +4778,7 @@
       "name": "library",
       "subcommands": [
         {
-          "about": "Check every asset's files for damage, and with --repair put back what can be: a damaged sidecar from its sealed metadata, a damaged original from the server. Damaged files are moved to quarantine, never deleted. Exits non-zero while damage is left",
+          "about": "Check every asset's files for damage, and with --repair put back what can be",
           "args": [
             {
               "help": "Path to the Capsule library",
@@ -4811,6 +4811,18 @@
               "takes_value": false
             },
             {
+              "help": "With --repair, look for lost and damaged originals in this folder too, whatever they are called there, and copy them in. The folder is only read",
+              "id": "from",
+              "long": "from",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DIR"
+              ]
+            },
+            {
               "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",
@@ -4829,6 +4841,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Check every asset's files for damage, and with --repair put back what can be\n\nA damaged sidecar is made again from its sealed metadata. A lost or damaged original is looked for by its content: under another name in the library, then in the folder of --from, then on the server. Damaged files are moved to quarantine, and nothing is deleted or replaced. Files in the media folder that belong to nothing are listed and stay. Exits non-zero while damage is left.",
           "name": "check"
         },
         {

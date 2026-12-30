@@ -194,8 +194,8 @@ pub fn detect(ws: &Workspace) -> Detection {
 ///
 /// # Errors
 ///
-/// [`RepairError::Lifecycle`] when a write fails for another reason than that this version may not
-/// edit the asset. What was written before it stays.
+/// [`RepairError::Lifecycle`] when a write fails for another reason than that the asset may not be
+/// edited here, by this version or where its files are. What was written before it stays.
 #[tracing::instrument(skip(ws))]
 pub fn run(ws: &mut Workspace, request: RepairRequest) -> Result<VideoSummary, RepairError> {
     let mut summary = VideoSummary {
@@ -217,7 +217,12 @@ pub fn run(ws: &mut Workspace, request: RepairRequest) -> Result<VideoSummary, R
         }
         match ws.record_imported_video(asset_id, video.clone()) {
             Ok(()) => summary.corrected.push(*asset_id),
-            Err(error @ (LifecycleError::NewerVersion(_) | LifecycleError::AlbumReadOnly(_))) => {
+            Err(
+                error @ (LifecycleError::NewerVersion(_)
+                | LifecycleError::AlbumReadOnly(_)
+                | LifecycleError::FilesElsewhere { .. }
+                | LifecycleError::FilesTwice { .. }),
+            ) => {
                 tracing::warn!(%asset_id, %error, "repair: the video may not be edited; left as it is");
                 summary.refused.push((*asset_id, error.to_string()));
             }

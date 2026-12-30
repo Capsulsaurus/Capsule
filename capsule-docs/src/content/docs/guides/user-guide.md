@@ -129,8 +129,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   another library brings each photo with its caption, labels, rating, date and place. Add
   `--folders-as-albums` to `import` to get the albums back.
 - `capsule library check --content` re-reads every photo in the library and reports files that were
-  damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
-  record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
+  damaged or lost. With `--repair` it puts back what it can: a lost or damaged photo from elsewhere in the library, from a
+  folder you name or from the server ([](#something-is-missing-or-renamed)), and a damaged record from its
+  sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
@@ -268,6 +269,53 @@ walk are in the library; once they are gone, so is that context.
 
   Then delete `.library/imports/<run id>.jsonl` in the library for each of them, while Capsule is not running. This
   forgets where every photo of those imports came from, and changes no photo.
+
+## Something is missing or renamed
+
+If a file in the library's folder was renamed, moved, damaged or deleted, Capsule can often put it back. None
+of this needs a server or an account. Do not delete or move anything in the library's folder before you have
+done step 1: a file that looks like rubbish may be a photo.
+
+1. See what is wrong. This changes nothing. It reads every photo, which is slow for a big library. Without
+   `--content` it is much faster and finds what is missing or has another size, but not every damaged file.
+
+   ```sh
+   capsule library check --library ./photos --content
+   ```
+
+   A photo that was only renamed, or moved inside `media/`, is found by its content, and the check says
+   where it is.
+2. Put back what the library, or your server if you use one, still holds. Renamed and swapped photos get their own names again.
+
+   ```sh
+   capsule library check --library ./photos --content --repair
+   ```
+
+3. If photos are still lost and you may have them in another folder or on another disk, look there. They are
+   found whatever they are called, and copied. That folder is only read.
+
+   ```sh
+   capsule library check --library ./photos --content --repair --from /mnt/old-disk
+   ```
+
+- Nothing is deleted or replaced. A damaged file is set aside first, and
+  `capsule library quarantine --library ./photos` lists those.
+- If a repair is cut off, run the same command again.
+- If a whole folder of `media/` was renamed or moved, the check says where it is and where it belongs, and
+  moves nothing. Move the folder back with everything in it, then check again. Until then you can see and
+  export its photos, and Capsule refuses to change or delete them. If only some photos in a folder are in the
+  wrong place, the check says so and names their files. Move only those.
+- If the check says that a photo has two sets of files, it also says which has the longer history. Never move
+  one onto the other. Move the one you do not want out of the library's folder, keep it, and check again.
+- If a file or a folder cannot be read, the check says so and leaves it. Look at the disk and the permissions
+  first. If the disk cannot read a photo any more, or the file is a link that leads nowhere, move that file
+  out of the library's folder yourself. It then counts as lost, and step 3 brings it back from another copy.
+- Files in `media/` that belong to no photo are listed and stay where they are.
+- A photo marked `HIDDEN` is not shown in Capsule until its files are back. What is left of them is untouched.
+- If the check says that the `index/` folder is missing, run `capsule library rebuild ./photos`.
+- A photo whose `.provenance.cbor` file is lost stays hidden, and Capsule cannot make that file again. The
+  check names it. Put it back from a backup of the library's folder. The same goes for a lost `.metadata.bin`
+  file: that photo is still shown, but it cannot be backed up or sent to a server.
 
 ## Share
 

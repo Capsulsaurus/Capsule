@@ -49,6 +49,7 @@
 //! [`Workspace::set_capture_timestamp`] lives in its own register beside that value and stays
 //! the effective instant, so the repair neither reports it as broken nor overwrites it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use capsule_core::domain::CaptureTime;
@@ -159,6 +160,8 @@ pub struct RepairSummary {
     pub applied: bool,
     /// The assets corrected, in the order they were written. Empty on a dry run.
     pub corrected: Vec<Uuid>,
+    /// The assets this library may not change now, each with the reason. The rest are corrected.
+    pub refused: Vec<(Uuid, String)>,
     /// Whether `--limit` stopped the run before every affected asset was corrected.
     pub limit_reached: bool,
 }
@@ -316,8 +319,16 @@ pub fn run(ws: &mut Workspace, request: RepairRequest) -> Result<RepairSummary, 
         ..Default::default()
     };
     if request.apply {
-        summary.corrected = apply(ws, &detection.affected, request.limit)?;
-        summary.limit_reached = summary.corrected.len() < detection.affected.len();
+        let ids = detection.affected.iter().map(|item| item.asset_id);
+        let (editable, refused) = ws.split_editable(ids);
+        let editable: BTreeSet<Uuid> = editable.into_iter().collect();
+        let mut affected = detection.affected.clone();
+        affected.retain(|item| editable.contains(&item.asset_id));
+        summary.corrected = apply(ws, &affected, request.limit)?;
+        summary.limit_reached = summary.corrected.len() < affected.len();
+        summary.refused = (refused.into_iter())
+            .map(|photo| (photo.asset_id, photo.reason))
+            .collect();
     }
     summary.detection = detection;
     Ok(summary)
@@ -344,6 +355,11 @@ pub fn document(summary: &RepairSummary) -> serde_json::Value {
         .iter()
         .map(|(id, reason)| serde_json::json!({ "asset_id": id, "error": reason }))
         .collect();
+    let refused: Vec<_> = summary
+        .refused
+        .iter()
+        .map(|(id, reason)| serde_json::json!({ "asset_id": id, "error": reason }))
+        .collect();
     serde_json::json!({
         "applied": summary.applied,
         "scanned": found.scanned,
@@ -355,6 +371,7 @@ pub fn document(summary: &RepairSummary) -> serde_json::Value {
         "unreadable": unreadable,
         "in_trash": found.trashed,
         "corrected": summary.corrected,
+        "refused": refused,
         "limit_reached": summary.limit_reached,
     })
 }
@@ -419,6 +436,13 @@ pub fn render(request: RepairRequest, summary: &RepairSummary) -> String {
     for (asset_id, reason) in &detection.unreadable {
         line(
             format!("  {asset_id}: original could not be read ({reason}); skipped")
+                .red()
+                .to_string(),
+        );
+    }
+    for (asset_id, reason) in &summary.refused {
+        line(
+            format!("  {asset_id}: could not be changed ({reason}); skipped")
                 .red()
                 .to_string(),
         );

@@ -56,9 +56,8 @@ use super::derivatives::{
 };
 use super::entries::WrappedCreate;
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
-use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
+use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
-use crate::library::load_receipts;
 use crate::library::media_name::Record;
 
 /// Why [`Workspace::reseal_create`] refused an asset. Each is a state in which writing a new
@@ -152,7 +151,8 @@ impl Workspace {
         if old.action != Action::Create || old.prior_provenance_hash.is_some() {
             return Err(refuse(ResealRefusal::NotALoneCreate));
         }
-        let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
+        let receipts = self
+            .receipts_of(asset)
             .map_err(|e| LifecycleError::Cbor(format!("reading the receipt log: {e}")))?;
         if !receipts.is_empty() {
             return Err(refuse(ResealRefusal::Published));
@@ -175,7 +175,7 @@ impl Workspace {
         );
 
         // Every sealing this `file_id` has had: the old original's and every old derivative's.
-        let derivative_dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let derivative_dir = self.dir_of(asset).join("derivatives");
         let ExistingDerivatives {
             sealed: mut history,
             ..

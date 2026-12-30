@@ -17,7 +17,7 @@ use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
 use crate::lifecycle::derivatives::tests::png;
 use crate::lifecycle::drops::tests::{adopt_avif, import_avif, was_decoded};
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
-use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace, media_dir};
 
 /// A workspace with one plain (non-decodable) asset imported at the album's first epoch.
 fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {
