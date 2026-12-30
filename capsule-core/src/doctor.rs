@@ -181,6 +181,8 @@ table! {
     ChainUnreadable = "chain_unreadable", UserAction, Some("Restore the library's files from a backup");
     /// A chain does not verify.
     ChainRefused = "chain_refused", UserAction, Some("Restore the library's files from a backup");
+    /// The sealed metadata is missing, or is not what the chain commits to.
+    MetadataLost = "metadata_lost", UserAction, Some("Restore the library's files from a backup");
     /// An original that belongs here is not here.
     OriginalMissing = "original_missing", AtRisk, Some(REPAIR);
     /// An original's bytes are not the signed ones.

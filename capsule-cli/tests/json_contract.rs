@@ -3575,7 +3575,9 @@ fn doctor_json_exits_by_what_it_found_and_names_no_file() {
     assert_eq!(status(&report, "library"), "cut_short");
 
     let original = original_under(&scratch.library().join("media"));
-    std::fs::write(&original, b"rot").expect("damage it");
+    // As many bytes as before, which only reading them tells from the original.
+    let rot = vec![b'r'; std::fs::read(&original).expect("the original").len()];
+    std::fs::write(&original, &rot).expect("damage it");
     let (code, report) = doctor(&scratch, &[]);
     assert_eq!(
         code,
@@ -3590,7 +3592,7 @@ fn doctor_json_exits_by_what_it_found_and_names_no_file() {
     assert_eq!(found["subject"], asset.as_str());
     assert_eq!(found["command"], "capsule library check --content --repair");
     assert!(!report.to_string().contains(".jpg"), "{report:#}");
-    assert_eq!(std::fs::read(&original).expect("still there"), b"rot");
+    assert_eq!(std::fs::read(&original).expect("still there"), rot);
 
     // Neither of these says anything about a library.
     let nowhere = scratch.0.join("nowhere");

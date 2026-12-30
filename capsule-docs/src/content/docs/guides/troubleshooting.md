@@ -190,7 +190,9 @@ deleting can remove the context you need to recover.
    `capsule trash list --library <path>` shows them, and
    `capsule trash restore --library <path> --asset <id>` brings one back, with or without a server
    ([](/guides/user-guide/#delete-safely)).
-3. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
+3. A photo that was renamed, moved or damaged in the library's folder can often be put back without a server:
+   [](/guides/user-guide/#something-is-missing-or-renamed).
+4. A lost device or key has its own procedures: [](/design/backup-recovery/#recovery-paths).
 
 If data is lost or corrupted, report it as a bug with the output of each step. Losing or
 corrupting data is a defect, whatever its cause.

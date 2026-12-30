@@ -7,6 +7,9 @@ audit:
   digest: sha256:39d94bd88e5873e4ec1eaf609c269274701937aefabc6aab8b10bbd50fd7ce0c
   basis: sha256:8e21c5501bd143542207bb5af6eb69270922e820d49d73c3e4d12fc62a0a1f01
 governs:
+  - capsule-library/src/lifecycle/integrity.rs
+  - capsule-library/src/lifecycle/integrity
+  - capsule-cli/src/integrity.rs
   - capsule-library/src/lifecycle/duplicates.rs
   - capsule-library/src/library/scrub.rs
   - capsule-library/src/library/rebuild.rs
@@ -21,9 +24,9 @@ A photo library lives for decades on disks that fail, under apps that are killed
 
 ## Risk
 
-A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
+A crash between two files of one photo. A row for a file that is gone, or a file with no row. An original that somebody renamed, or moved to another folder. A sidecar nobody can parse. An original whose bytes silently changed.
 
-Nothing looks for the last two by itself yet: a user has to ask for the check (:rule[C2]). An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
+Nothing looks for the last three by itself yet: a user has to ask for the check (:rule[C2]). An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
 
 ## Atomic Writes and Crash Recovery
 
@@ -79,7 +82,13 @@ L1. Opening refuses a library whose version is missing or whose catalog is newer
 
 L2. A sidecar that does not decode as the signed shape is reported and skipped, never indexed and never touched. A sidecar that its chain does not seal is left out the same way (:rule[design/metadata#P3]). A sidecar whose chain is missing or unreadable is reported and left, and never indexed: nothing then says whether the photo was in the trash, and a guess could show it again.
 
-L3. On opening, every sidecar parses and names its own file, and every chain walks from `create` to head. `capsule library check` also verifies each sidecar's signature and each record of each chain, and finds originals with no record and originals missing from the device that owns them. Verifying takes a signature check per record, so it is not part of opening. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
+L3. On opening, every sidecar parses and names its own file, and every chain walks from `create` to head. `capsule library check` also verifies each sidecar's signature and each record of each chain, and finds sealed metadata that is missing or not what the chain commits to, originals with no record, originals of another size than the signed one, and originals missing from the device that owns them. Verifying takes a signature check per record, so it is not part of opening. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
+
+L4. `capsule library check` names every file under `media/` that belongs to nothing in the library. Such a file is no damage: it does not fail the check, and no repair moves or deletes it, because it may be the user's. A file that another program wrote about a photo, such as `{asset id}.xmp`, belongs to that photo.
+
+L5. A library whose `index/` folder is gone is not opened. The refusal names `capsule library rebuild`, which makes the folder again.
+
+L6. The check marks each photo that is hidden by its damage, with the name it was imported under. For a lost chain it names the missing file, and says that the album, the edits and whether the photo was in the trash are lost with it. Writing such a history again is [#2033](https://github.com/Capsulsaurus/Capsule/issues/2033).
 
 :::
 
@@ -111,9 +120,15 @@ R4. An asset whose original is not on this device is not a fault. It opens, is l
 
 R5. An original with no sidecar, a sidecar that will not parse, one whose signature fails and one that its chain does not seal are kept byte for byte in quarantine with the reason, and shown. A sidecar is moved only once its replacement is in hand: the one the chain commits to, opened from the sealed metadata beside it. Without that it is left and reported. A sidecar with no chain is only reported.
 
-R6. A corrupt or missing original that the server holds is fetched again and verified before the damaged one is moved to quarantine. Its derivatives stay: they are bound to the same digest. If no server receipt is held for it, this may have been the only copy, and that is shown loudly. Each file is looked at again before anything of it moves, so an old report never costs healthy data.
+R6. A corrupt or missing original that neither :rule[R8] nor :rule[R9] brings back, and that the server holds, is fetched again and verified before the damaged one is moved to quarantine. Its derivatives stay: they are bound to the same digest. If no server receipt is held for it, this may have been the only copy, and that is shown loudly. Each file is looked at again before anything of it moves, so an old report never costs healthy data.
 
 R7. Every repair is logged.
+
+R8. A lost or damaged original is first looked for in the library itself, without a server: among the files that belong to nothing, among the other damaged originals, because two may be swapped, and in quarantine. What identifies it is its signed size and then its signed digest, never its name, and no file is hashed that has the size of no lost original. The check says where it is. The repair renames it to its place, with a rename that refuses to replace, and flushes both folders. A damaged file that is there goes to quarantine first. A repair that is cut leaves each file whole in one of the places the next one looks in.
+
+R9. With `--from`, a repair then looks for what is still lost in a folder the user names, by the same size and digest. The file is copied, and the copy is hashed before it gets its name. The folder is only read, and links in it are not followed.
+
+R10. Sealed metadata that is lost is only reported. It cannot be sealed again to the bytes its chain names, and the photo cannot be uploaded or backed up without it.
 
 :::
 
@@ -138,6 +153,12 @@ D4. The photo stays in every album. In each album a removed copy was in, the sur
 - Write order: `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar`, `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_sidecar_rename_leaves_nothing_unanchored`. For an original that is relocated: `capsule-library/src/import/relocate/tests.rs::a_kill_at_any_step_loses_no_file_and_the_next_run_goes_on`, `capsule-library/src/import/relocate/tests.rs::a_failure_at_any_step_loses_no_file`.
 - Bundle rewrites: `capsule-library/src/lifecycle/commit/tests.rs::a_crash_between_renames_is_undone_on_open`, `capsule-library/src/lifecycle/commit/tests.rs::a_failed_edit_puts_every_file_back`, `capsule-library/src/lifecycle/commit/tests.rs::a_stack_edit_is_all_or_none`, `capsule-library/src/lifecycle/commit/tests.rs::an_unreadable_record_refuses_edits_and_stays`, `capsule-library/src/lifecycle/rebase/tests.rs::records_made_again_land_together_without_the_original`.
 - Integrity: `capsule-library/src/lifecycle/integrity/tests.rs::a_rotten_original_is_quarantined_and_put_back`, `capsule-library/src/lifecycle/integrity/tests.rs::a_damaged_sidecar_is_rebuilt_from_the_sealed_metadata`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`, `capsule-library/src/lifecycle/integrity/tests.rs::another_devices_sidecar_is_sound_and_rebuilt_as_it_signed_it`, `capsule-library/src/lifecycle/integrity/tests.rs::an_original_without_a_record_is_set_aside_whole`, `capsule-library/src/lifecycle/integrity/tests.rs::only_the_cache_of_an_unknown_asset_is_pruned`, `capsule-cli/src/restore/tests.rs::a_library_check_fetches_damaged_originals_back`.
+- Files that belong to nothing: :rule[L4]: `capsule-library/src/lifecycle/integrity/originals/tests.rs::only_files_that_belong_to_nothing_are_reported`, `capsule-cli/tests/library_damage.rs::a_file_that_belongs_to_nothing_is_listed_and_stays`.
+- A lost index: :rule[L5]: `capsule-cli/tests/library_damage.rs::a_missing_index_folder_names_the_command_that_rebuilds_it`.
+- Hidden photos: :rule[L6]: `capsule-cli/tests/library_damage.rs::a_photo_without_its_history_is_named_as_hidden`.
+- Originals that are elsewhere in the library: :rule[R8]: `capsule-library/src/lifecycle/integrity/originals/tests.rs::a_renamed_and_a_moved_original_are_found_by_their_bytes`, `capsule-library/src/lifecycle/integrity/originals/tests.rs::two_swapped_originals_are_put_back`, `capsule-library/src/lifecycle/integrity/originals/tests.rs::a_repair_that_was_cut_is_finished_by_the_next`, `capsule-library/src/lifecycle/integrity/originals/tests.rs::nothing_is_replaced_and_a_file_that_changed_is_not_taken`, `capsule-library/src/lifecycle/integrity/originals/tests.rs::a_file_is_read_only_when_a_lost_original_has_its_size`, `capsule-cli/tests/library_damage.rs::a_renamed_original_is_named_and_then_renamed_back`, `capsule-cli/tests/library_damage.rs::two_swapped_originals_get_their_own_names_back`.
+- Originals from another folder: :rule[R9]: `capsule-library/src/lifecycle/integrity/originals/tests.rs::lost_originals_are_copied_from_another_folder`, `capsule-cli/tests/library_damage.rs::lost_originals_come_back_from_another_folder`.
+- Lost sealed metadata: :rule[R10]: `capsule-library/src/lifecycle/integrity/originals/tests.rs::lost_sealed_metadata_is_reported`, `capsule-cli/tests/library_damage.rs::a_lost_metadata_file_is_reported`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
 - Deduplication: :rule[D3] and :rule[D4]: `capsule-library/src/lifecycle/duplicates/tests.rs::the_copy_kept_is_in_every_album_with_all_that_was_written`, `capsule-library/src/lifecycle/duplicates/tests.rs::only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies`, `capsule-library/src/lifecycle/duplicates/tests.rs::a_stand_in_date_is_never_written_as_a_correction`, `capsule-library/src/lifecycle/duplicates/tests.rs::what_was_not_taken_from_a_copy_is_named`.

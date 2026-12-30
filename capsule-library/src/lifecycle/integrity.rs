@@ -5,7 +5,10 @@
 //! file again first and leaves one that is sound, so a report that has aged, or an index that is
 //! behind, never costs healthy data. What fails validation is moved to `.library/quarantine/`
 //! before anything takes its place, and only [`Workspace::discard_quarantined`], which a person
-//! asks for, removes it.
+//! asks for, removes it. An original that is only somewhere else is found by its digest
+//! ([`originals`]).
+
+mod originals;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -20,12 +23,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+pub use self::originals::{CopiedOriginals, Located, Stray};
+use self::originals::{METADATA_ENDING, Unclaimed, named_id, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::load_receipts;
+use crate::library::paths::is_sidecar_file_name;
 use crate::utils::paths::write_durable;
 
 /// The one version of a quarantine note this build writes and reads.
@@ -53,6 +59,9 @@ pub enum Damage {
     ChainUnreadable,
     /// A record of the chain does not verify.
     ChainRefused,
+    /// The sealed metadata is missing, or is not what the chain commits to. It cannot be sealed
+    /// again.
+    MetadataLost,
     /// The original's bytes are not the ones its sidecar signs.
     OriginalCorrupt,
     /// The original should be on this device and is not.
@@ -70,9 +79,16 @@ impl Damage {
             Self::ChainMissing => Code::ChainMissing,
             Self::ChainUnreadable => Code::ChainUnreadable,
             Self::ChainRefused => Code::ChainRefused,
+            Self::MetadataLost => Code::MetadataLost,
             Self::OriginalCorrupt => Code::OriginalCorrupt,
             Self::OriginalMissing => Code::OriginalMissing,
         }
+    }
+
+    /// Whether what is lost is the original of an asset, which another copy of it repairs.
+    #[must_use]
+    pub const fn is_original(self) -> bool {
+        matches!(self, Self::OriginalCorrupt | Self::OriginalMissing)
     }
 }
 
@@ -88,6 +104,11 @@ pub struct Finding {
     /// For an original: whether this library holds the server's receipt for the asset. Without
     /// one, this may have been the only copy.
     pub server_copy: bool,
+    /// The name the asset was imported with, where its sidecar can be read.
+    pub file_name: Option<String>,
+    /// For an original that is in the library under another name: where
+    /// ([`Workspace::locate_originals`]).
+    pub found_at: Option<PathBuf>,
 }
 
 /// What [`Workspace::check`] looked at and found.
@@ -101,6 +122,9 @@ pub struct IntegrityReport {
     pub cut_short: bool,
     /// Every damaged file, by asset.
     pub findings: Vec<Finding>,
+    /// Every file under `media/` that belongs to nothing, by path. It is no damage, and no repair
+    /// touches one that is not a lost original.
+    pub strays: Vec<Stray>,
 }
 
 /// Why a file is in quarantine, and where it was.
@@ -136,6 +160,7 @@ pub struct Quarantined {
 struct Files {
     sidecar: bool,
     chain: bool,
+    metadata: bool,
 }
 
 fn io(what: &str, path: &Path, error: &std::io::Error) -> LifecycleError {
@@ -148,8 +173,9 @@ fn hash_file(path: &Path) -> std::io::Result<Hash32> {
 
 impl Workspace {
     /// Check every asset's files: its sidecar decodes, names it and is signed, its chain
-    /// verifies record by record, nothing lies about without a record, and no original this
-    /// device should hold is missing. With `content`, hash each original here against the digest
+    /// verifies record by record, its sealed metadata is what the chain commits to, nothing lies
+    /// about without a record, and no original this device should hold is missing or of another size
+    /// than the signed one. With `content`, hash each original here against the digest
     /// its sidecar signs, which reads every byte of the library.
     pub fn check(&self, content: bool) -> IntegrityReport {
         self.check_within(content.then_some(u64::MAX))
@@ -162,23 +188,33 @@ impl Workspace {
         let mut left = budget;
         let mut report = IntegrityReport::default();
         let mut found: BTreeMap<(PathBuf, Uuid), Files> = BTreeMap::new();
-        for entry in WalkDir::new(self.root.join("media"))
-            .min_depth(3)
-            .max_depth(3)
-            .into_iter()
-            .filter_map(std::result::Result::ok)
-            .filter(|entry| entry.file_type().is_file())
-        {
+        let mut unclaimed = Unclaimed::default();
+        for entry in WalkDir::new(self.root.join("media")).min_depth(1) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::warn!(%error, "integrity: a part of media/ could not be read");
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            unclaimed.look_at(self, &entry);
+            if entry.depth() != originals::FILE_DEPTH || !entry.file_type().is_file() {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy();
             let Some((stem, rest)) = name.split_once('.') else {
                 continue;
             };
-            let (Ok(id), Some(dir)) = (Uuid::parse_str(stem), entry.path().parent()) else {
+            let (Some(id), Some(dir)) = (named_id(stem), entry.path().parent()) else {
                 continue;
             };
             let files = found.entry((dir.to_path_buf(), id)).or_default();
-            files.sidecar |= rest == "cbor";
+            files.sidecar |= is_sidecar_file_name(&name);
             files.chain |= rest == "provenance.cbor";
+            files.metadata |= rest == METADATA_ENDING;
         }
         for ((dir, id), files) in &found {
             if self.purged.contains_key(id) {
@@ -196,6 +232,14 @@ impl Workspace {
                 .assets
                 .get(id)
                 .filter(|asset| media_dir(&self.root, asset.capture_utc) == *dir);
+            if self.metadata_is_lost(dir, id, files, held) {
+                report.findings.push(self.finding(
+                    *id,
+                    dir.join(format!("{}.{METADATA_ENDING}", id.simple())),
+                    Damage::MetadataLost,
+                    held,
+                ));
+            }
             let Some(damage) = (match held {
                 Some(asset) => self.record_damage(asset),
                 None => self.unheld_damage(dir, id, files),
@@ -210,44 +254,23 @@ impl Workspace {
                 }
                 _ => format!("{}.cbor", id.simple()),
             };
-            report.findings.push(Finding {
-                asset_id: *id,
-                path: dir.join(file),
-                damage,
-                server_copy: held.is_some_and(|asset| self.has_receipt(asset)),
-            });
+            report
+                .findings
+                .push(self.finding(*id, dir.join(file), damage, held));
         }
+        report.strays = unclaimed.settle(&found, &report.findings);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
         assets.sort_unstable_by_key(|asset| asset.asset_id);
         for asset in assets {
             report.assets += 1;
-            let path = self.media_path(asset);
-            let damage = if path.is_file() {
-                let Some(left) = &mut left else {
-                    continue;
-                };
-                let size = path.metadata().map_or(0, |meta| meta.len());
-                let Some(after) = left.checked_sub(size) else {
-                    report.cut_short = true;
-                    continue;
-                };
-                *left = after;
-                report.originals_hashed += 1;
-                match hash_file(&path) {
-                    Ok(found) if found == asset.sidecar.hash => continue,
-                    _ => Damage::OriginalCorrupt,
-                }
-            } else if self.should_hold_original(asset) {
-                Damage::OriginalMissing
-            } else {
-                continue;
-            };
-            report.findings.push(Finding {
-                asset_id: asset.asset_id,
-                path,
-                damage,
-                server_copy: self.has_receipt(asset),
-            });
+            if let Some(damage) = self.original_damage(asset, &mut left, &mut report) {
+                report.findings.push(self.finding(
+                    asset.asset_id,
+                    self.media_path(asset),
+                    damage,
+                    Some(asset),
+                ));
+            }
         }
         report
             .findings
@@ -265,9 +288,100 @@ impl Workspace {
             assets = report.assets,
             hashed = report.originals_hashed,
             damaged = report.findings.len(),
+            strays = report.strays.len(),
             "integrity: checked"
         );
         report
+    }
+
+    /// Check the original of one asset, as [`check`](Self::check) does: for one that only opened
+    /// once its record was repaired. What it finds is added to `report`.
+    pub fn check_original(&self, asset_id: &Uuid, content: bool, report: &mut IntegrityReport) {
+        let Some(asset) = self.assets.get(asset_id) else {
+            return;
+        };
+        report.assets += 1;
+        let mut left = content.then_some(u64::MAX);
+        if let Some(damage) = self.original_damage(asset, &mut left, report) {
+            let path = self.media_path(asset);
+            let finding = self.finding(*asset_id, path, damage, Some(asset));
+            report.findings.push(finding);
+        }
+    }
+
+    /// The finding of `damage` to the file at `path`, of an asset that is `held` when it opened.
+    fn finding(
+        &self,
+        asset_id: Uuid,
+        path: PathBuf,
+        damage: Damage,
+        held: Option<&AssetState>,
+    ) -> Finding {
+        let file_name = match held {
+            Some(asset) => asset.sidecar.original_filename.clone(),
+            None => path
+                .parent()
+                .map(|dir| dir.join(format!("{}.cbor", asset_id.simple())))
+                .and_then(|sidecar| self.read_sidecar(&sidecar))
+                .and_then(|sidecar| sidecar.original_filename),
+        };
+        Finding {
+            asset_id,
+            path,
+            damage,
+            server_copy: held.is_some_and(|asset| self.has_receipt(asset)),
+            file_name,
+            found_at: None,
+        }
+    }
+
+    /// What is wrong with the original of `asset`, if anything. Its size alone tells some damage; its
+    /// bytes are read only where `left` says how many still may be.
+    fn original_damage(
+        &self,
+        asset: &AssetState,
+        left: &mut Option<u64>,
+        report: &mut IntegrityReport,
+    ) -> Option<Damage> {
+        let path = self.media_path(asset);
+        if !path.is_file() {
+            return self
+                .should_hold_original(asset)
+                .then_some(Damage::OriginalMissing);
+        }
+        let size = path.metadata().map_or(0, |meta| meta.len());
+        if signed_size(asset).is_some_and(|signed| signed != size) {
+            return Some(Damage::OriginalCorrupt);
+        }
+        let left = left.as_mut()?;
+        let Some(after) = left.checked_sub(size) else {
+            report.cut_short = true;
+            return None;
+        };
+        *left = after;
+        report.originals_hashed += 1;
+        let is_sound = hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash);
+        (!is_sound).then_some(Damage::OriginalCorrupt)
+    }
+
+    /// Whether the sealed metadata that belongs beside a chain or a sidecar is missing, or not what
+    /// the chain of the asset, when it is `held`, commits to.
+    fn metadata_is_lost(
+        &self,
+        dir: &Path,
+        id: &Uuid,
+        files: &Files,
+        held: Option<&AssetState>,
+    ) -> bool {
+        if !files.metadata {
+            return files.sidecar || files.chain;
+        }
+        let Some(sealing) = held.and_then(|asset| sealing_manifest(asset.chain.records())) else {
+            return false;
+        };
+        let path = dir.join(format!("{}.{METADATA_ENDING}", id.simple()));
+        !read_whole(&path)
+            .is_ok_and(|blob| Some(hash::hash_bytes(&blob)) == sealing.metadata_blob_hash)
     }
 
     /// What is wrong with the signed files of an asset this workspace opened, if anything.
@@ -440,14 +554,25 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        let signed = asset.sidecar.hash;
-        let path = self.media_path(asset);
-        if path.exists() && hash_file(&path).is_ok_and(|found| found == signed) {
+        if self.has_sound_original(asset) {
             return Ok(false);
         }
-        if hash_file(src).map_err(|e| io("read", src, &e))? != signed {
+        if hash_file(src).map_err(|e| io("read", src, &e))? != asset.sidecar.hash {
             return Err(LifecycleError::OriginalMismatch(*asset_id));
         }
+        self.place_verified(asset, src)
+    }
+
+    fn has_sound_original(&self, asset: &AssetState) -> bool {
+        let path = self.media_path(asset);
+        path.exists() && hash_file(&path).is_ok_and(|found| found == asset.sidecar.hash)
+    }
+
+    /// Set aside what is at the place of `asset`'s original and copy `src` there, which the caller
+    /// has just hashed. The copy is hashed too, before it gets its name.
+    fn place_verified(&self, asset: &AssetState, src: &Path) -> Result<bool> {
+        let (asset_id, signed) = (&asset.asset_id, asset.sidecar.hash);
+        let path = self.media_path(asset);
         let owner = self
             .recorded_owner(asset_id)
             .unwrap_or_else(|| self.owner_once_fetched(asset));
@@ -460,7 +585,7 @@ impl Workspace {
             usize::try_from(bytes).unwrap_or(usize::MAX),
             owner,
         )?;
-        tracing::info!(bytes, ?owner, "integrity: the original was put back");
+        tracing::info!(%asset_id, bytes, ?owner, "integrity: the original was put back");
         Ok(true)
     }
 

@@ -95,6 +95,14 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
                 format!("its index is version {found}, and this Capsule reads {supported}"),
             )),
         )),
+        LifecycleError::Library(LibraryError::IndexMissing(_)) => Ok((
+            "its index folder is missing",
+            Some(Found::new(
+                Code::IndexInconsistent,
+                "the library",
+                "its index folder is missing; its photos are not in it",
+            )),
+        )),
         LifecycleError::Library(LibraryError::Locked { .. }) => {
             Ok(("another process has it open", None))
         }

@@ -1059,9 +1059,12 @@ pub(crate) enum LibraryCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Check every asset's files for damage, and with --repair put back what can be: a damaged
-    /// sidecar from its sealed metadata, a damaged original from the server. Damaged files are
-    /// moved to quarantine, never deleted. Exits non-zero while damage is left
+    /// Check every asset's files for damage, and with --repair put back what can be
+    ///
+    /// A damaged sidecar is made again from its sealed metadata. A lost or damaged original is looked
+    /// for by its content: under another name in the library, then in the folder of --from, then on
+    /// the server. Damaged files are moved to quarantine, and nothing is deleted or replaced. Files in
+    /// the media folder that belong to nothing are listed and stay. Exits non-zero while damage is left.
     Check {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
@@ -1072,6 +1075,10 @@ pub(crate) enum LibraryCommands {
         /// Repair what is found. Without this flag nothing is changed
         #[arg(long)]
         repair: bool,
+        /// With --repair, look for lost and damaged originals in this folder too, whatever they are
+        /// called there, and copy them in. The folder is only read
+        #[arg(long, value_name = "DIR", requires = "repair")]
+        from: Option<PathBuf>,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]

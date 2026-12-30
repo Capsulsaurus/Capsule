@@ -194,8 +194,29 @@ pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Opti
         .cloned()
 }
 
+/// The extension an original that is not here is placed with: the one it was imported with when that
+/// is one of its type's, or a plain one for a type that has none of its own, so that a photo that
+/// comes back has the name it had. Otherwise the one of its type.
+fn absent_original_extension(sidecar: &SidecarV1) -> String {
+    let of_type = extension_for(&sidecar.content_type);
+    let imported = sidecar.original_filename.as_deref().map(Path::new);
+    let imported = imported
+        .and_then(Path::extension)
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    imported
+        .filter(|ext| {
+            is_extension_of(&sidecar.content_type, ext)
+                || (of_type == extension_for("")
+                    && !matches!(ext.as_str(), "cbor" | "tmp")
+                    && !is_foreign(ext)
+                    && ext.len() <= 8
+                    && ext.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        })
+        .unwrap_or_else(|| of_type.to_owned())
+}
+
 /// Whether a file with the extension `ext` may be one another program wrote about a photo.
-fn is_foreign(ext: &str) -> bool {
+pub(super) fn is_foreign(ext: &str) -> bool {
     may_be_sidecar(Path::new(&format!("original.{ext}")))
 }
 
@@ -1361,7 +1382,7 @@ impl Workspace {
         // would be placed with.
         let ext = signed_original_extension(dir, &sidecar).unwrap_or_else(|| {
             tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
-            extension_for(&sidecar.content_type).to_owned()
+            absent_original_extension(&sidecar)
         });
 
         // (5) The sealed metadata blob. Absence is tolerated: libraries written before album

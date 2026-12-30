@@ -480,7 +480,7 @@ fn a_stray_file_is_never_opened_as_the_original() {
     fs::remove_file(&original).unwrap();
     fs::remove_file(original.with_file_name(format!("{name}.gif"))).unwrap();
     let ws = Workspace::open(root.path(), b"passphrase", FAST_PARAMS).unwrap();
-    assert_eq!(ws.asset(&photo).unwrap().ext, "jpeg");
+    assert_eq!(ws.asset(&photo).unwrap().ext, "jpg");
     assert!(!ws.has_original(&photo));
 }
 

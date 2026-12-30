@@ -132,7 +132,9 @@ pub(crate) use self::import::{
     ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, source_extension,
     watched_from_now,
 };
-pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
+pub use self::integrity::{
+    CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,
+};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;

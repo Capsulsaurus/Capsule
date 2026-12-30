@@ -1684,7 +1684,7 @@ fn an_asset_whose_original_is_not_here_is_held_and_named_by_an_export() {
     };
 
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
-    assert_eq!(ws.asset(&gone).expect("the asset is held").ext, "jpeg");
+    assert_eq!(ws.asset(&gone).expect("the asset is held").ext, "jpg");
     assert!(ws.has_original(&kept) && !ws.has_original(&gone));
     assert_eq!(ws.assets_without_original(), vec![gone]);
     assert!(matches!(

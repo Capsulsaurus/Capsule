@@ -95,20 +95,21 @@ A purged row keeps its chain head and names no blob, because the purge took them
 
 Each row is a finding of [](/design/filesystem/maintenance/#repair).
 
-| Finding                   | Class | Command                                    | State                                          |
-| ------------------------- | ----- | ------------------------------------------ | ---------------------------------------------- |
-| `bundle_unindexed`        | S     | —                                          | Built                                          |
-| `index_inconsistent`      | U     | `capsule library rebuild`                  | Built                                          |
-| `original_without_record` | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5] |
-| `sidecar_unreadable`      | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5] |
-| `sidecar_refused`         | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5] |
-| `chain_missing`           | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5] |
-| `chain_unreadable`        | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5] |
-| `chain_refused`           | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5] |
-| `original_missing`        | S→X   | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R6] |
-| `original_corrupt`        | S→X   | `capsule library check --content --repair` | Built; :rule[design/filesystem/maintenance#R6] |
-| `capture_time_fault`      | U     | `capsule repair capture-time`              | Built                                          |
-| `catalog_newer`           | U     | Update Capsule                             | Built                                          |
+| Finding                   | Class | Command                                    | State                                           |
+| ------------------------- | ----- | ------------------------------------------ | ----------------------------------------------- |
+| `bundle_unindexed`        | S     | —                                          | Built                                           |
+| `index_inconsistent`      | U     | `capsule library rebuild`                  | Built                                           |
+| `original_without_record` | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5]  |
+| `sidecar_unreadable`      | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5]  |
+| `sidecar_refused`         | U     | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R5]  |
+| `chain_missing`           | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5]  |
+| `chain_unreadable`        | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5]  |
+| `chain_refused`           | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R5]  |
+| `metadata_lost`           | U     | Restore the library's files from a backup  | Built; :rule[design/filesystem/maintenance#R10] |
+| `original_missing`        | S→X   | `capsule library check --repair`           | Built; :rule[design/filesystem/maintenance#R6]  |
+| `original_corrupt`        | S→X   | `capsule library check --content --repair` | Built; :rule[design/filesystem/maintenance#R6]  |
+| `capture_time_fault`      | U     | `capsule repair capture-time`              | Built                                           |
+| `catalog_newer`           | U     | Update Capsule                             | Built                                           |
 
 ## Client: Transfer, Keys, Sync, Backup
 

@@ -1259,7 +1259,15 @@ async fn a_library_check_fetches_damaged_originals_back() {
     std::fs::remove_file(path(&fx.workspace, &fx.assets[1])).unwrap();
     std::fs::remove_file(path(&fx.workspace, &fx.assets[2])).unwrap();
 
-    let mut report = crate::integrity::check(&mut fx.workspace, true, true).unwrap();
+    let mut report = crate::integrity::check(
+        &mut fx.workspace,
+        crate::integrity::CheckOptions {
+            content: true,
+            repair: true,
+            from: None,
+        },
+    )
+    .unwrap();
     let wanted = report.originals_wanted();
     assert_eq!(wanted.len(), 3);
     let out = Scratch::new("check-out");
