@@ -4,7 +4,7 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
 use capsule_core::media::video::fixtures::mov;
 
-use super::super::tests::Scratch;
+use super::super::tests::{FAST_KDF, Scratch};
 use super::*;
 
 const APPLY: RepairRequest = RepairRequest {
@@ -223,6 +223,47 @@ fn a_refused_video_holds_up_no_other_and_the_limit_counts_what_was_written() {
     assert_eq!(second.corrected, ids[3..]);
     assert!(!second.limit_reached);
     assert_eq!(video_of(&ws, ids[0]), None);
+}
+
+/// A video whose files are in the wrong folder, or in two, is refused by name, and the others are
+/// recorded.
+#[test]
+fn a_video_that_is_not_in_its_folder_holds_up_no_other() {
+    for is_twice in [false, true] {
+        let scratch = Scratch::new();
+        let mut ws = scratch.workspace();
+        let ids: Vec<Uuid> = (0..2)
+            .map(|n| import_as_before(&scratch, &mut ws, &format!("{n}.mov"), &clip(n)))
+            .collect();
+        let month = ws.original_path(&ids[0]).expect("an original");
+        let month = month.parent().expect("a month").to_path_buf();
+        let root = ws.root().to_path_buf();
+        drop(ws);
+        let elsewhere = root.join("media/holiday");
+        std::fs::create_dir(&elsewhere).expect("a folder");
+        for entry in std::fs::read_dir(&month).expect("the month") {
+            let from = entry.expect("an entry").path();
+            let name = from.file_name().expect("a name").to_owned();
+            if name
+                .to_string_lossy()
+                .starts_with(&ids[0].simple().to_string())
+            {
+                std::fs::copy(&from, elsewhere.join(name)).expect("copy");
+                if !is_twice {
+                    std::fs::remove_file(&from).expect("remove");
+                }
+            }
+        }
+        let mut ws = Workspace::open(&root, b"pw", FAST_KDF).expect("open");
+        let request = RepairRequest {
+            apply: true,
+            limit: None,
+        };
+        let summary = run(&mut ws, request).expect("apply");
+        assert_eq!(summary.corrected, ids[1..]);
+        assert_eq!(summary.refused.len(), 1);
+        assert_eq!(summary.refused[0].0, ids[0]);
+    }
 }
 
 /// A write that fails for any other reason stops the run there, and what was written stays.

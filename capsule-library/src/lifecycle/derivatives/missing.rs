@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::super::import::{MAX_HELD_STILL_BYTES, allow_decode, read_head};
 use super::super::upload::{derivative_role_name, read_derivative_bytes};
 use super::super::{
-    AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
+    AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted,
 };
 use super::ahead::{Allowance, Limits, ahead};
 use super::{
@@ -425,7 +425,7 @@ impl Workspace {
     }
 
     fn derivatives_dir(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc).join("derivatives")
+        self.dir_of(asset).join("derivatives")
     }
 
     /// Whether a derivative of `asset` is this device's to make. Those of an asset another device
@@ -434,9 +434,10 @@ impl Workspace {
         let ours = asset.chain.records().first().is_some_and(|create| {
             create.manifest.core.created_by_device == self.account.device.device_id
         });
-        ours && self
-            .album(&asset.album_id)
-            .is_ok_and(|album| album.write_tier_signer().is_ok())
+        ours && self.is_in_place(&asset.asset_id)
+            && self
+                .album(&asset.album_id)
+                .is_ok_and(|album| album.write_tier_signer().is_ok())
     }
 
     fn job(&self, asset: &AssetState, lacks: Lacks) -> Job {

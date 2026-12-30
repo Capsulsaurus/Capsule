@@ -130,7 +130,7 @@ impl Workspace {
             let Some(asset) = self.assets.get(&held.asset_id) else {
                 continue;
             };
-            if asset.sidecar.hash != held.hash {
+            if asset.sidecar.hash != held.hash || !self.is_in_place(&held.asset_id) {
                 continue;
             }
             let original = self.media_path(asset);

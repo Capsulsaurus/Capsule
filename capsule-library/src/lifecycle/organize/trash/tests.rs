@@ -9,7 +9,7 @@ use super::*;
 use crate::db::rows::CachedRepresentationRow;
 use crate::library::{open_library, rebuild_index};
 use crate::lifecycle::import::{WriteFault, with_write_fault};
-use crate::lifecycle::{FAST_PARAMS, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, fast_workspace, media_dir};
 
 /// A workspace with `n` plain (non-decodable) assets imported into one album.
 fn library(lib: &TempDir, src: &TempDir, n: usize) -> (Workspace, Vec<Uuid>) {

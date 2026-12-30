@@ -5,17 +5,21 @@
 
 use std::fs::File;
 use std::io::{Read as _, Write as _};
-use std::os::fd::{FromRawFd as _, OwnedFd};
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use capsule_e2e::{PASSWORD, Server};
 
 const CHOSEN: &str = "a passphrase typed twice alike";
 
 /// How long a command may take. One that asks for more than the test answers would wait for ever.
-const BOUND: Duration = Duration::from_secs(120);
+/// Less than the runner gives a test, so that the failure says what was on the screen.
+const BOUND: Duration = Duration::from_secs(90);
+
+/// How long one look at the terminal waits for the command to write something.
+const LOOK_MILLIS: libc::c_int = 5;
 
 /// The two ends of a new pseudo-terminal: the test's, and the command's.
 fn terminal() -> (File, OwnedFd) {
@@ -49,21 +53,33 @@ fn capsule(home: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// Kill `child` after [`BOUND`], so that a prompt nobody answers fails the test.
-fn bound(child: &Child) -> std::sync::mpsc::Sender<()> {
-    let pid = i32::try_from(child.id()).expect("a process id");
-    let (done, waits) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        if waits.recv_timeout(BOUND) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            // SAFETY: `kill` takes no pointers, and the child is not reaped before `done` is dropped.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    });
-    done
+/// Whether `terminal` has something to read, or was closed at its other end, within [`LOOK_MILLIS`].
+fn is_readable(terminal: &File) -> bool {
+    let mut looked_at = libc::pollfd {
+        fd: terminal.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: the pointer is to one `pollfd`, which is as many as the count says.
+    unsafe { libc::poll(&raw mut looked_at, 1, LOOK_MILLIS) > 0 }
 }
 
-/// Run `capsule` at a terminal, type each of `answers` once its prompt is on the screen, and give
-/// back everything the screen showed. The command has to succeed.
+/// Whether `terminal` shows what is typed. A prompt for a secret turns that off after it is on the
+/// screen, and discards what was typed before.
+fn echoes(terminal: &File) -> bool {
+    let mut settings = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: `tcgetattr` writes a whole `termios` to the pointer when it returns 0.
+    let settings = unsafe {
+        let read = libc::tcgetattr(terminal.as_raw_fd(), settings.as_mut_ptr());
+        assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+        settings.assume_init()
+    };
+    settings.c_lflag & libc::ECHO != 0
+}
+
+/// Run `capsule` at a terminal, type each of `answers` once its prompt is on the screen and
+/// the command listens, and give back everything the screen showed. The command has to succeed
+/// within [`BOUND`].
 fn at_a_terminal(home: &Path, args: &[&str], answers: &[(&str, &str)]) -> String {
     typed_into(capsule(home, args), answers)
 }
@@ -77,18 +93,32 @@ fn typed_into(mut command: Command, answers: &[(&str, &str)]) -> String {
     // The command holds the far end until it is dropped, and the screen ends when nobody does.
     drop(command);
     drop(theirs);
-    let guard = bound(&child);
+    let deadline = Instant::now() + BOUND;
 
     let mut screen = String::new();
     let mut read_to = 0;
     let mut answers = answers.iter();
     let mut next = answers.next();
     let mut buffer = [0; 4096];
-    // The read fails with `EIO` once the command has closed its end.
-    while let Ok(read @ 1..) = ours.read(&mut buffer) {
-        screen.push_str(&String::from_utf8_lossy(&buffer[..read]));
-        while let Some((prompt, answer)) = next
+    loop {
+        if Instant::now() >= deadline {
+            child.kill().expect("kill capsule");
+            child.wait().expect("wait for capsule");
+            let awaited = next.map(|(prompt, _)| prompt);
+            panic!("not done after {BOUND:?}; next prompt: {awaited:?}; on the screen:\n{screen}");
+        }
+        if is_readable(&ours) {
+            // The read fails with `EIO` once the command has closed its end.
+            let Ok(read @ 1..) = ours.read(&mut buffer) else {
+                break;
+            };
+            screen.push_str(&String::from_utf8_lossy(&buffer[..read]));
+        }
+        // The command turns echo on again before it writes the next prompt. So with that prompt on
+        // the screen, echo that is off is off for its answer.
+        if let Some((prompt, answer)) = next
             && let Some(at) = screen[read_to..].find(&format!("{prompt}: "))
+            && !echoes(&ours)
         {
             read_to += at + prompt.len();
             writeln!(ours, "{answer}").expect("type an answer");
@@ -96,7 +126,6 @@ fn typed_into(mut command: Command, answers: &[(&str, &str)]) -> String {
         }
     }
     let status = child.wait().expect("wait for capsule");
-    drop(guard);
     assert!(status.success(), "{status}:\n{screen}");
     assert_eq!(next, None, "the command never asked:\n{screen}");
     screen

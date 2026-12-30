@@ -133,7 +133,7 @@ impl Workspace {
             self.album(album)
                 .is_ok_and(|album| album.write_tier_signer().is_ok())
         };
-        if self.keeps_newer_files(heir) || !writes(&entry.album_id) {
+        if self.ensure_replaceable(heir).is_err() || !writes(&entry.album_id) {
             tracing::warn!(%source, %heir, "an edit waits on an entry that left its album: this device cannot write the one it goes to");
             return Ok(None);
         }

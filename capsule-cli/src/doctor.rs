@@ -95,6 +95,14 @@ fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Opti
                 format!("its index is version {found}, and this Capsule reads {supported}"),
             )),
         )),
+        LifecycleError::Library(LibraryError::IndexMissing(_)) => Ok((
+            "its index folder is missing",
+            Some(Found::new(
+                Code::IndexInconsistent,
+                "the library",
+                "its index folder is missing; its photos are not in it",
+            )),
+        )),
         LifecycleError::Library(LibraryError::Locked { .. }) => {
             Ok(("another process has it open", None))
         }
@@ -129,6 +137,12 @@ fn check_library(report: &mut Report, workspace: &Workspace, options: Options) {
         let reason = format!(
             "the budget was spent after {} original(s); give a larger --budget to hash more",
             checked.originals_hashed
+        );
+        report.cut_short("library", reason, found);
+    } else if !checked.unread.is_empty() {
+        let reason = format!(
+            "{} folder(s) or file(s) of the library could not be read",
+            checked.unread.len()
         );
         report.cut_short("library", reason, found);
     } else {

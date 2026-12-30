@@ -41,8 +41,12 @@ pub fn load_receipts(
     uuid: &Uuid,
     capture_utc: Option<i64>,
 ) -> Result<Vec<CustodyReceipt>, CanonicalError> {
-    let path = receipts_path(root, uuid, capture_utc);
-    match fs::read(&path) {
+    read_receipts(&receipts_path(root, uuid, capture_utc))
+}
+
+/// [`load_receipts`] of the log at `path`.
+pub(crate) fn read_receipts(path: &Path) -> Result<Vec<CustodyReceipt>, CanonicalError> {
+    match fs::read(path) {
         Ok(bytes) if bytes.is_empty() => Ok(Vec::new()),
         Ok(bytes) => cbor::from_slice(&bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),

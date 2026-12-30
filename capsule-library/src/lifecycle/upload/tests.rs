@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::lifecycle::derivatives::tests::png;
 use crate::lifecycle::derivatives::without_codecs;
+use crate::lifecycle::media_dir;
 
 /// The fast-Argon2 cost the lifecycle suite uses; the production tier would dominate runtime.
 const FAST: Argon2Params = Argon2Params {

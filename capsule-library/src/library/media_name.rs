@@ -125,6 +125,15 @@ fn classify_rest(rest: &str) -> MediaName<'_> {
     }
 }
 
+/// The asset whose original the file at `path` is by its name, when that write did not finish.
+pub(crate) fn unfinished_original(path: &Path) -> Option<Uuid> {
+    let target = path.file_name()?.to_str()?.strip_suffix(UNFINISHED)?;
+    match classify(target)? {
+        (asset_id, MediaName::Original(_)) => Some(asset_id),
+        _ => None,
+    }
+}
+
 /// The asset the file at `path` is named for, whatever it is of it.
 pub(crate) fn asset_named(path: &Path) -> Option<Uuid> {
     id_of(path.file_name()?.to_str()?.split('.').next()?)

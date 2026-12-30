@@ -30,9 +30,7 @@ use walkdir::WalkDir;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::seen_albums::SEEN_FILE;
 use super::unanchored::{UnanchoredShape, find_unanchored};
-use super::{
-    AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, now_rfc3339,
-};
+use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
@@ -195,9 +193,50 @@ pub(super) fn signed_original_extension(dir: &Path, sidecar: &SidecarV1) -> Opti
         .cloned()
 }
 
-/// Whether a file with the extension `ext` may be one another program wrote about a photo.
-fn is_foreign(ext: &str) -> bool {
-    may_be_sidecar(Path::new(&format!("original.{ext}")))
+/// Whether the file at `path`, whose name is that of a write to an original of `asset_id` that did not
+/// finish, is that original itself, renamed: it is not in `dir`, beside the asset's records, and the
+/// file has its signed size and digest. So is one that cannot be told apart from it.
+pub(crate) fn is_lost_original(path: &Path, dir: &Path, asset_id: &Uuid) -> bool {
+    if original_extension(dir, asset_id).is_some() {
+        return false;
+    }
+    let sidecar = read_whole(&Record::Sidecar.path_in(dir, asset_id))
+        .ok()
+        .and_then(|bytes| SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).ok());
+    let Some(sidecar) = sidecar else {
+        return true;
+    };
+    let size = fs::metadata(path).map(|meta| meta.len()).ok();
+    let signed = read_chain(&Record::Chain.path_in(dir, asset_id)).ok();
+    let signed = signed
+        .as_ref()
+        .and_then(|chain| chain.records().last())
+        .map(|head| head.manifest.core.plaintext_size);
+    if let (Some(size), Some(signed)) = (size, signed)
+        && size != signed
+    {
+        return false;
+    }
+    let digest = fs::File::open(path).and_then(hash_reader);
+    digest.map_or(true, |digest| digest == sidecar.hash)
+}
+
+/// The extension an original that is not here is placed with: the one an import gives a file of the
+/// name it was imported with ([`original_ending`]), so that a photo that comes back has the name it
+/// had. That name may be an exporter's title, so for a type that has endings of its own it counts only
+/// when it is one of those. Otherwise the one of its type.
+fn absent_original_extension(sidecar: &SidecarV1) -> String {
+    let of_type = extension_for(&sidecar.content_type);
+    let imported = sidecar.original_filename.as_deref().map(Path::new);
+    imported
+        .map(original_ending)
+        .filter(|ext| is_extension_of(&sidecar.content_type, ext) || of_type == extension_for(""))
+        .unwrap_or_else(|| of_type.to_owned())
+}
+
+/// Whether the file at `path` may be one another program wrote about a photo.
+pub(super) fn is_foreign(path: &Path) -> bool {
+    may_be_sidecar(path)
 }
 
 /// The extension of every file that may be the original of `asset_id`: pictures and videos first,
@@ -214,7 +253,12 @@ fn original_extensions(dir: &Path, asset_id: &Uuid) -> Vec<String> {
             found.push(ext.to_owned());
         }
     }
-    found.sort_by_cached_key(|ext| (is_foreign(ext), ext.clone()));
+    found.sort_by_cached_key(|ext| {
+        (
+            is_foreign(Path::new(&format!("original.{ext}"))),
+            ext.clone(),
+        )
+    });
     found
 }
 
@@ -776,6 +820,7 @@ impl Workspace {
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
             stranded: Vec::new(),
+            displaced: BTreeMap::new(),
         })
     }
 
@@ -1024,6 +1069,7 @@ impl Workspace {
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
             stranded: std::mem::take(&mut unfinished.stranded),
+            displaced: BTreeMap::new(),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
@@ -1130,6 +1176,10 @@ impl Workspace {
         let mut restored = 0usize;
         let mut skipped = 0usize;
         let mut purged = 0usize;
+        // The folder of each chain, and the assets that have one in several.
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let mut chains: HashMap<Uuid, usize> = HashMap::new();
+        let mut sets: BTreeMap<Uuid, BTreeSet<PathBuf>> = BTreeMap::new();
         for entry in WalkDir::new(&media)
             .into_iter()
             .filter_map(std::result::Result::ok)
@@ -1141,6 +1191,17 @@ impl Workspace {
             let Some(named) = asset_of_record(path, Record::Chain) else {
                 continue;
             };
+            let Some(dir) = path.parent() else {
+                continue;
+            };
+            if folders.last().is_none_or(|last| last != dir) {
+                folders.push(dir.to_path_buf());
+            }
+            let here = folders.len() - 1;
+            if let Some(first) = chains.insert(named, here) {
+                let of_one = sets.entry(named).or_default();
+                of_one.extend([folders[first].clone(), folders[here].clone()]);
+            }
             match self.resume_purge(path, named) {
                 Ok(Some((asset_id, chain))) => {
                     purged += 1;
@@ -1162,7 +1223,7 @@ impl Workspace {
                         tracing::info!(asset_id = %asset.asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
                         self.keep_newer(asset.asset_id);
                     }
-                    self.assets.insert(asset.asset_id, asset);
+                    self.hold_restored(asset, dir);
                 }
                 // A purge keeps the chain, ends it with a `delete`, and removes the sidecar and
                 // the original (`Workspace::purge`): a chain headed by a `delete` with no
@@ -1214,6 +1275,14 @@ impl Workspace {
         for asset_id in newer {
             self.keep_newer(asset_id);
         }
+        for found in &self.unanchored {
+            if let Some(dir) = found.path.parent() {
+                sets.entry(found.asset_id)
+                    .or_default()
+                    .insert(dir.to_path_buf());
+            }
+        }
+        self.note_other_sets(sets);
         for found in &self.unanchored {
             tracing::warn!(
                 sidecar = %found.path.display(),
@@ -1348,33 +1417,19 @@ impl Workspace {
             ));
         }
 
-        // (3) `capture_utc` decides which media directory every subsequent write for this asset
-        // resolves to, so it must reproduce the directory the files were actually found in. The
-        // sidecar's own capture timestamp is the value the import used; if it disagrees with the
-        // directory (a library written by an older build), fall back to the directory itself so
-        // the paths keep resolving, and say so.
-        let mut capture_utc = sidecar
+        // (3) The capture time the import filed the asset under. Where the files are in another
+        // folder, `hold_restored` says whether that one is theirs.
+        let capture_utc = sidecar
             .capture_timestamp
             .parse::<CaptureTime>()
             .map_or(0, |time| time.order().as_second());
-        if media_dir(&self.root, capture_utc) != dir {
-            let from_dir = month_dir_timestamp(dir);
-            tracing::warn!(
-                asset_id = %asset_id,
-                sidecar_capture = %sidecar.capture_timestamp,
-                dir = %dir.display(),
-                "asset's capture timestamp does not resolve to its own media directory; \
-                 using the directory's month so its files stay reachable"
-            );
-            capture_utc = from_dir;
-        }
 
         // (4) The original's extension. An asset whose original is not on
         // this device is not damaged: it opens as itself, under the extension its original
         // would be placed with.
         let ext = signed_original_extension(dir, &sidecar).unwrap_or_else(|| {
             tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
-            extension_for(&sidecar.content_type).to_owned()
+            absent_original_extension(&sidecar)
         });
 
         // (5) The sealed metadata blob. Absence is tolerated: libraries written before album

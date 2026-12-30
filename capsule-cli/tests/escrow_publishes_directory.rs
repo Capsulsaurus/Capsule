@@ -198,6 +198,7 @@ impl Cli {
             if !typed
                 && printed.contains(TYPE_BACK_PROMPT)
                 && let Some(secret) = shown_secret(&printed)
+                && !echoes(&writer)
             {
                 writer
                     .write_all(format!("{secret}\r").as_bytes())
@@ -270,6 +271,19 @@ fn open_pty() -> (OwnedFd, OwnedFd) {
     let fds = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
     assert!(fds.0.as_raw_fd() >= 0 && fds.1.as_raw_fd() >= 0);
     fds
+}
+
+/// Whether `terminal` shows what is typed. A prompt for a secret turns that off after it is on the
+/// screen, and discards what was typed before.
+fn echoes(terminal: &File) -> bool {
+    let mut settings = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: `tcgetattr` writes a whole `termios` to the pointer when it returns 0.
+    let settings = unsafe {
+        let read = libc::tcgetattr(terminal.as_raw_fd(), settings.as_mut_ptr());
+        assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+        settings.assume_init()
+    };
+    settings.c_lflag & libc::ECHO != 0
 }
 
 /// Everything the PTY master yields, chunk by chunk, on a thread of its own; the channel closes

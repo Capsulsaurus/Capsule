@@ -30,10 +30,9 @@ use capsule_core::derivative_format::{
 use uuid::Uuid;
 
 use super::derivatives::local_tiers;
-use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
+use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
-use crate::library::load_receipts;
 use crate::library::media_name::Record;
 use crate::utils::paths::{sync_dir, sync_file};
 
@@ -634,6 +633,8 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        // The receipts of an upload are kept beside the chain.
+        self.ensure_in_place(asset_id)?;
         self.make_missing_before_upload(asset);
         let album = self.album(&asset.album_id)?;
         let create_record = asset
@@ -880,7 +881,8 @@ impl Workspace {
             sent.contains_key(id)
         };
         noted(&asset.asset_id)
-            || load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
+            || self
+                .receipts_of(asset)
                 .map_or(true, |receipts| !receipts.is_empty())
     }
 
@@ -983,7 +985,7 @@ impl Workspace {
     /// Beside the blobs it returns the signed manifests a receiver opens them with (#556): one
     /// for each blob it keeps, canonically encoded. A manifest whose derivative is skipped is skipped with it.
     fn derivative_blobs(&self, asset: &AssetState, album: &AlbumKeys, epoch: u32) -> DerivativeSet {
-        let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
+        let dir = self.dir_of(asset).join("derivatives");
         let stem = asset.asset_id.simple().to_string();
         let bundle_path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
         let Ok(bytes) = fs::read(&bundle_path) else {
@@ -1098,7 +1100,7 @@ impl Workspace {
         if set.manifests.is_empty() {
             return Ok(());
         }
-        let month = media_dir(&self.root, asset.capture_utc);
+        let month = self.dir_of(asset);
         let dir = month.join("derivatives");
         let stem = asset.asset_id.simple().to_string();
         let pictures = set.blobs.iter().filter_map(|blob| {
