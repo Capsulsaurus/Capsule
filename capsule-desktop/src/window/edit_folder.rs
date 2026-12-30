@@ -323,11 +323,12 @@ impl Editor {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let (said, has_new) = match self.model.borrow().last() {
-            Some(Ok(report)) => (self.strings.edit_done(report), report.has_new()),
-            Some(Err(error)) => (vec![self.strings.edit_error(error)], false),
+        let said = match self.model.borrow().last() {
+            Some(Ok(report)) => self.strings.edit_done(report),
+            Some(Err(error)) => vec![self.strings.edit_error(error)],
             None => return,
         };
+        let has_new = self.model.borrow().may_have_new();
         // Beside the photos, where the page is not seen.
         if self.page.borrow().is_none() {
             window.tell(&said.join(" · "));

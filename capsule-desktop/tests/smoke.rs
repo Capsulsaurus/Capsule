@@ -1268,6 +1268,31 @@ fn photos_go_to_an_edit_folder_and_what_was_made_of_them_comes_back() {
     app.wait_for(&edits.display().to_string());
 }
 
+/// The record is written last: what came in before that failed is offered all the same.
+#[gtk4::test]
+fn pictures_of_a_collect_that_failed_can_be_shown() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let edits = scratch.path().join("edits");
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    app.press(&app.edit_say("open"));
+    app.window.edit_in(edits.clone());
+    app.press(&app.edit_count("send.shown", 1));
+    app.wait_for(&app.edit_count("count.sent", 2));
+    write_photo(&edits.join("one_DxO.png"));
+    std::fs::create_dir_all(edits.join(".capsule-edit.json.tmp/full")).unwrap();
+    app.press(&app.edit_say("collect"));
+    app.pages().pop();
+    let show_new = app.import_say("show_new");
+    app.wait_until("the button", || {
+        let buttons = app.shown::<gtk4::Button>().into_iter();
+        let mut labels = buttons.filter_map(|button| button.label());
+        labels.any(|label| label.as_str() == show_new)
+    });
+    app.window.close();
+}
+
 #[gtk4::test]
 fn a_collect_is_stopped_and_a_window_that_is_closed_ends_one() {
     let scratch = TempDir::new().unwrap();

@@ -156,6 +156,44 @@ fn photos_are_sent_checked_and_collected_and_lie_with_their_originals() {
     assert_eq!(repeated.left.len(), 1);
 }
 
+/// The record is written last, so the pictures are in the library when that fails.
+#[test]
+fn a_collect_that_fails_at_its_record_may_have_brought_something() {
+    let mut app = App::new();
+    app.run(Task::Send(app.photos[..2].to_vec()));
+    app.put("photo-0_DxO.png", &picture("edited"));
+    // Its temporary file cannot be made where a folder with something in it has the name.
+    let in_the_way = app.scratch.path("edit").join(".capsule-edit.json.tmp");
+    fs::create_dir_all(in_the_way.join("full")).expect("a folder");
+    let count = |ws: &mut Workspace| ws.asset_ids().len();
+    let before = app.ask(count);
+    let fail = |app: &mut App, task: Task| {
+        app.model.begin(&app.session, task).expect("a start");
+        while app.model.running().is_some() {
+            if let Event::EditFolder(told) = app.events.recv().expect("the session goes on") {
+                app.model.hear(told);
+            }
+        }
+        assert!(
+            matches!(app.model.last(), Some(Err(_))),
+            "{:?}",
+            app.model.last()
+        );
+        app.model.may_have_new()
+    };
+    assert!(fail(&mut app, Task::Collect));
+    assert_eq!(app.ask(count), before + 1);
+    let all = app.photos.clone();
+    assert!(!fail(&mut app, Task::Send(all)), "a send brings nothing");
+
+    // The next says whether it did.
+    fs::remove_dir_all(in_the_way).expect("a folder");
+    app.run(Task::Collect);
+    assert!(!app.model.may_have_new());
+    fs::remove_file(app.scratch.path("edit").join("capsule-edit.json")).expect("a record");
+    assert!(!fail(&mut app, Task::Collect), "it was refused");
+}
+
 #[test]
 fn a_photo_that_cannot_be_copied_is_named_and_the_rest_is_sent() {
     let mut app = App::with(|ws, photos| {

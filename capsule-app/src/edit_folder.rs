@@ -460,6 +460,7 @@ pub struct EditFolder {
     folder: Option<PathBuf>,
     running: Option<Running>,
     last: Option<Result<Report, EditError>>,
+    may_have_new: bool,
 }
 
 impl EditFolder {
@@ -477,6 +478,7 @@ impl EditFolder {
             folder,
             running: None,
             last: None,
+            may_have_new: false,
         }
     }
 
@@ -532,15 +534,34 @@ impl EditFolder {
                 }
             }
             Told::Done(outcome) => {
-                self.running = None;
+                let which = self.running.take().map(|running| running.which);
+                self.may_have_new = match &outcome {
+                    Ok(report) => report.has_new(),
+                    // Refused before anything was looked at.
+                    Err(
+                        EditError::NoRecord(_)
+                        | EditError::BadRecord(_)
+                        | EditError::InLibrary(_)
+                        | EditError::Occupied(_),
+                    ) => false,
+                    // The pictures go in one after the other, and what fails can come after them.
+                    Err(_) => which == Some(Which::Collect),
+                };
                 self.last = Some(outcome);
             }
         }
     }
 
+    /// Whether the last run brought the library something new, or may have before it failed.
+    #[must_use]
+    pub const fn may_have_new(&self) -> bool {
+        self.may_have_new
+    }
+
     /// The session is over, so nothing more is told.
     pub fn lose_session(&mut self) {
-        if self.running.take().is_some() {
+        if let Some(running) = self.running.take() {
+            self.may_have_new = running.which == Which::Collect;
             let error = io::Error::other("the library stopped working");
             self.last = Some(Err(EditError::Folder(error)));
         }
