@@ -29,10 +29,10 @@ use capsule_core::derivative_format::{
 };
 use uuid::Uuid;
 
+use super::derivatives::DerivativeRecord;
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
-use crate::library::media_name::Record;
 use crate::utils::paths::{sync_dir, sync_file};
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
@@ -985,20 +985,14 @@ impl Workspace {
     /// Beside the blobs it returns the signed manifests a receiver opens them with (#556): one
     /// for each blob it keeps, canonically encoded. A manifest whose derivative is skipped is skipped with it.
     fn derivative_blobs(&self, asset: &AssetState, album: &AlbumKeys, epoch: u32) -> DerivativeSet {
-        let dir = self.dir_of(asset).join("derivatives");
+        let home = self.home_folder(asset);
+        let dir = self.pictures_dir(&home);
         let stem = asset.asset_id.simple().to_string();
-        let bundle_path = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
-        let Ok(bytes) = fs::read(&bundle_path) else {
-            return DerivativeSet::default();
-        };
-        let manifests: Vec<DerivativeManifest> = match cbor::from_slice(&bytes) {
-            Ok(m) => m,
-            Err(e) => {
-                tracing::warn!(
-                    path = %bundle_path.display(),
-                    error = %e,
-                    "upload bundle: undecodable derivative manifest bundle; skipping derivatives"
-                );
+        let record = DerivativeRecord::read(&home, asset.asset_id);
+        let manifests = match record {
+            Ok(record) => record.manifests(),
+            Err(reason) => {
+                tracing::warn!(asset_id = %asset.asset_id, reason, "upload bundle: skipping derivatives");
                 return DerivativeSet::default();
             }
         };
@@ -1091,21 +1085,31 @@ impl Workspace {
         if set.manifests.is_empty() {
             return Ok(());
         }
-        let month = self.dir_of(asset);
-        let dir = month.join("derivatives");
+        let home = self.home_folder(asset);
+        let dir = self.pictures_dir(&home);
         let stem = asset.asset_id.simple().to_string();
         let pictures = set.blobs.iter().filter_map(|blob| {
             derivative_path(&dir, &stem, derivative_role_name(blob.role), &blob.format)
         });
-        let record = Record::DerivativeManifests.path_in(&dir, &asset.asset_id);
+        let record = DerivativeRecord::path(&home, asset.asset_id);
         let flush = |path: &Path, sync: fn(&Path) -> io::Result<()>| {
             sync(path).map_err(|e| LifecycleError::Io(format!("flush {}: {e}", path.display())))
         };
         for path in pictures.chain([record]) {
             flush(&path, sync_file)?;
         }
-        flush(&dir, sync_dir)?;
-        flush(&month, sync_dir)?;
+        flush(&home, sync_dir)?;
+        if set.blobs.is_empty() {
+            return Ok(());
+        }
+        // With the folders above it, any of which an import may have made.
+        let root = self.derivatives.path();
+        for folder in dir.ancestors().take_while(|above| above.starts_with(root)) {
+            flush(folder, sync_dir)?;
+        }
+        if let Some(above) = root.parent() {
+            flush(above, sync_dir)?;
+        }
         tracing::trace!(asset_id = %asset.asset_id, "upload bundle: derivatives flushed");
         Ok(())
     }
@@ -1156,10 +1160,8 @@ pub(super) fn derivative_role_name(role: DerivativeRole) -> &'static str {
 /// The persisted bytes of one derivative, addressed by **(role, format)** rather than by role
 /// alone.
 ///
-/// Role alone was ambiguous the moment a tier could carry more than one format: with a JXL and
-/// an AVIF thumbnail side by side, a prefix match would take whichever sorted first and then
-/// content-address it against the *other* manifest, so both would be skipped as mismatched.
-/// `#437` lands exactly that pair, so this is a latent break rather than a hypothetical one.
+/// A later version may give a tier a second format. A match by role alone would then take whichever
+/// file sorts first, and check it against the other manifest.
 ///
 /// Returns `None` for any `format` outside the closed set — including the embedding-role
 /// grammar, which has no still extension. The caller has already skipped both cases, so reaching

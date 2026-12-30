@@ -107,6 +107,8 @@ struct Asset {
     attached_to: Option<Uuid>,
     /// The digest of the thumbnail that is stored for it.
     thumbnail: Option<String>,
+    /// The digest of the preview that is stored for it.
+    preview: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,7 +170,10 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
     let original = ws.original_path(id).unwrap();
     let folder = original.parent().unwrap();
     let folder = folder.strip_prefix(ws.root().join("media")).unwrap();
-    let thumbnail = ws.stored_derivative(id, DerivativeRole::Thumbnail).unwrap();
+    let stored = |role| {
+        let stored = ws.stored_derivative(id, role).unwrap();
+        stored.map(|picture| hash_bytes(&picture.bytes).to_hex())
+    };
     Asset {
         file_name: sidecar.original_filename.clone(),
         sha256: sidecar.hash.to_hex(),
@@ -204,7 +209,8 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
         trashed: ws.is_trashed(id),
         stack: stack_of(ws, id),
         attached_to: ws.photo_of(id),
-        thumbnail: thumbnail.map(|thumbnail| hash_bytes(&thumbnail.bytes).to_hex()),
+        thumbnail: stored(DerivativeRole::Thumbnail),
+        preview: stored(DerivativeRole::Preview),
     }
 }
 
@@ -476,10 +482,7 @@ fn a_path_of_the_table_names_its_files_and_no_others() {
     let original = "media/{YYYY}/{YYYY-MM}/{uuid}.{ext}";
     assert!(names(original, "media/2024/2024-07/0190ab.jpg"));
     assert!(!names(original, "media/2024/2024-07/0190ab.receipts.cbor"));
-    assert!(!names(
-        original,
-        "media/2024/2024-07/derivatives/0190ab.jpg"
-    ));
+    assert!(!names(original, "media/2024/2024-07/more/0190ab.jpg"));
     assert!(names(
         "media/…/{uuid}.sidecar.cbor",
         "media/2024/2024-07/0190ab.sidecar.cbor"
@@ -697,6 +700,12 @@ fn write_library(root: &Path, photos: &Path) {
         &jpeg_taken(400, 300, "2022:02:03 04:05:06"),
     );
     source(photos, "undated.png", &png(300, 280));
+    // Larger than a preview, so that it has a picture for each tier.
+    source(
+        photos,
+        "coast.jpg",
+        &jpeg_taken(3200, 64, "2022:02:06 04:05:06"),
+    );
     source(photos, "clip.mov", &mov(*b"hvc1", 600, 20, 3000));
     // Originals with the endings of files Capsule writes.
     for name in ["notes.cbor", "notes.tmp", "notes.bin"] {
@@ -728,6 +737,13 @@ fn write_library(root: &Path, photos: &Path) {
     source(&moved, "cliff.jpg", &cliff);
     import(&mut ws, &moved, ImportMode::Relocate);
     assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
+
+    // The previews, which an import leaves for later.
+    let previews = ws
+        .make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .unwrap();
+    // The two raws have no picture inside that decodes.
+    assert_eq!((previews.previews, previews.failed.len()), (1, 2));
 
     let harbour = asset_named(&ws, "harbour.jpg");
     ws.set_caption(&harbour, "Boats").unwrap();

@@ -180,7 +180,9 @@ use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
 use crate::import::{ExtractedRegion, StageObserver};
+use crate::library::derivative_root::DerivativeRoot;
 use crate::library::media_name::{Record, original_name};
+use crate::library::paths::month_in;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -830,12 +832,12 @@ pub struct SignedImportOptions {
 /// When the preview of an imported still is made. Its thumbnail is always made at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Previews {
-    /// At import, for a caller that has nobody to make it later.
+    /// At import, so that no original is read again for it.
     #[default]
     Now,
-    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest:
-    /// a preview takes far longer than everything else an import does. A still that is its own
-    /// preview is marked so at import all the same.
+    /// By [`Workspace::make_missing_derivatives`], or before the asset's first upload at the latest,
+    /// for a user who is short of time or room. A still that is its own preview is marked so at import
+    /// all the same.
     Later,
 }
 
@@ -857,8 +859,11 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
-    /// Whether the preview was left for later, as [`SignedImportOptions::previews`] asked.
+    /// Whether there is no preview yet: it was left for later, as [`SignedImportOptions::previews`]
+    /// asked, or it could not be written.
     pub preview_to_make: bool,
+    /// Why its thumbnail or preview is not on disk although it was made.
+    pub pictures_not_written: Option<String>,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,
@@ -988,6 +993,8 @@ pub struct Workspace {
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
     /// The originals a cut import left in the library that could not be put back.
     stranded: Vec<StrandedOriginal>,
+    /// Where the pictures of the derivatives are.
+    derivatives: DerivativeRoot,
     /// The assets whose files are not in their folder, or not only there. None of them is written.
     displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
@@ -1017,13 +1024,7 @@ fn now_rfc3339() -> String {
 const CREATE_METADATA_DIR: &str = "create-metadata";
 
 fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
-    let date = Timestamp::from_second(capture_utc)
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .date();
-    root.join("media")
-        .join(format!("{:04}", date.year()))
-        .join(format!("{:04}-{:02}", date.year(), date.month()))
+    month_in(&root.join("media"), capture_utc)
 }
 
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}` — an asset's original, nameable before its
@@ -1166,6 +1167,12 @@ impl Workspace {
     /// The copy of the records, to say which of them were written or removed.
     fn record_copy(&self) -> std::sync::MutexGuard<'_, RecordCopy> {
         (self.records.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The folder of the pictures of the thumbnails and previews of the assets that belong in
+    /// `month`, a folder of `media/`.
+    fn pictures_dir(&self, month: &Path) -> PathBuf {
+        self.derivatives.month(open::month_dir_timestamp(month))
     }
 
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {

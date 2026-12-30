@@ -491,20 +491,21 @@ fn preview_request(original: PathBuf, ext: &str) -> PreviewRequest {
 /// Neither the preview pane nor the label editor gives a guest's AVIF to the platform's decoder.
 #[tokio::test]
 async fn local_previews_leave_a_guests_avif_undecoded() {
-    use capsule_core::media::{
-        RawshiftDecoder, StillFormat, decode_guarded, provisional_thumbnail,
-    };
+    use capsule_core::media::StillFormat;
+    use gamut_avif::AvifEncoder;
+    use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
 
     let scratch = Scratch::new();
     let ports =
         LocalPorts::new(Some(scratch.session_path())).with_picker(Some(Picker::halfblocks()));
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(64, 32, image::Rgba([1, 2, 3, 255]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .expect("encode a PNG");
-    let decoded = decode_guarded(&RawshiftDecoder, &png.into_inner(), "png").expect("decodes");
+    let pixels = [90; 64 * 32 * 3];
+    let size = Dimensions::new(64, 32).expect("a size");
+    let image = ImageRef::<Rgb8>::new(&pixels, size).expect("its pixels");
+    let mut avif = Vec::new();
+    AvifEncoder::lossy(90)
+        .encode_image(image, &mut avif)
+        .expect("an AVIF");
     let original = scratch.0.join("photo.avif");
-    let avif = provisional_thumbnail(&decoded).expect("every build makes AVIF");
     std::fs::write(&original, avif).expect("write the original");
 
     let own = preview_request(original, "avif");

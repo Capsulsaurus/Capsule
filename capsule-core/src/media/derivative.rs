@@ -30,30 +30,15 @@
 //! tree. The other two resolve through the import above, and spelling them out as well would be
 //! a redundant target.
 //!
-//! # What this build encodes
+//! # What a build encodes
 //!
-//! It depends on the opt-in `media-linked-codecs` feature (issue #437), which links native
-//! encoders and is therefore kept out of `default` — the mobile FFI and the cross targets build
-//! without it:
+//! Every build makes each tier once, as [`DerivativeFormat::STILL_MADE`], by gamut's pure-Rust JPEG
+//! encoder. The other still formats are in the closed set to be read. Asking for one of them, or a
+//! frame that the encoder refuses, gives a per-`(tier, format)` deferral on
+//! [`StillDerivatives::deferred`] and a warning, so the gap is countable rather than invisible.
 //!
-//! | Build | Tiers | Formats |
-//! | --- | --- | --- |
-//! | `media-linked-codecs` (the CLI) | thumbnail, preview at 3072 px | **lossy** JXL (libjxl), AVIF (gamut) |
-//! | `media` alone (mobile FFI, cross targets) | thumbnail, preview at 3072 px | AVIF (gamut) |
-//!
-//! The AVIF encoder is gamut's pure-Rust AV1 intra encoder, so every `media` build writes the
-//! AVIF variant at the tier's quality. The only JPEG XL encoder gamut has is libjxl, a C++ build,
-//! so without the feature the JXL master is not written at all and is recorded as a deferral until
-//! gamut has a pure-Rust JXL encoder.
-//!
-//! Every build holds the preview to 3072 px on its long edge: the encoders' time grows with the
-//! pixels, an import pays it for every photo, and zooming further reads the original.
-//!
-//! WebP — the table's last-resort delivery variant — is **not enabled in either build**:
-//! gamut's WebP encoder is pure Rust, but turning it on is its own change. Each
-//! missing pair is recorded as a per-`(tier, format)` deferral on
-//! [`StillDerivatives::deferred`] and warned once, so the gap is countable rather than
-//! invisible.
+//! The preview is held to 3072 px on its long edge: the encoder's time grows with the pixels, and
+//! zooming further reads the original.
 //!
 //! [`DerivativeManifest`]: crate::crypto::provenance::DerivativeManifest
 //! [`DerivativeCore::sign`]: crate::crypto::provenance::DerivativeCore::sign
@@ -61,13 +46,12 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use gamut_avif::AvifEncoder;
-use gamut_core_2::{Dimensions, EncodeImage, ImageRef, Rgb8};
+use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
+use gamut_jpeg::{JpegEncoder, Process};
 use uuid::Uuid;
 
 use super::decode::DecodedImage;
 use super::error::MediaError;
-use super::resize::downscale_rgba8;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{AssetEncryption, NONCE_PREFIX_LEN};
 use crate::crypto::hash::Hash32;
@@ -82,9 +66,9 @@ use crate::lqip::RgbaImage;
 /// A derivative tier from the tier table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivativeTier {
-    /// Grid display: long edge capped at 256 px, q=50.
+    /// Grid display: long edge capped at 256 px.
     Thumbnail,
-    /// Lightbox / single-asset view: long edge capped at 3072 px, q=70.
+    /// Lightbox / single-asset view: long edge capped at 3072 px.
     Preview,
 }
 
@@ -120,11 +104,10 @@ impl DerivativeTier {
         }
     }
 
-    /// Lossy encoder quality for this tier, on the 0..=100 scale every backend here uses.
-    pub const fn quality(self) -> f32 {
+    /// The JPEG quality of this tier, on libjpeg's scale of 1 to 100.
+    pub const fn quality(self) -> u8 {
         match self {
-            Self::Thumbnail => 50.0,
-            Self::Preview => 70.0,
+            Self::Thumbnail | Self::Preview => 80,
         }
     }
 }
@@ -134,22 +117,33 @@ impl DerivativeTier {
 ///
 /// Raise it when any of them changes what comes out, which `each_derivative_is_its_golden` notices.
 /// A change of `still_params` alone does not raise it.
-pub const STILL_GENERATOR_VERSION: u16 = 3;
+pub const STILL_GENERATOR_VERSION: u16 = 4;
+
+/// The last version that made JXL and AVIF. No later one signed either.
+const LAST_VERSION_OF_JXL_AND_AVIF: u16 = 3;
+
+/// The first version that made a JPEG.
+const FIRST_VERSION_OF_JPEG: u16 = 4;
 
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
-/// quality and the encoder's effort.
+/// quality and the encoder's effort. `None` for a format that is not made.
 ///
 /// A row is never changed, and its number is never used again. New settings take the next free number
-/// of their own `(tier, format)`. A preview has two rows in each format, one held to 3072 px and one
-/// at the source's resolution, which only earlier builds made ([`is_source_size_preview`]). For AVIF
-/// they are 1 and 2, so its next row is 3. For JXL they are 2 and 1.
+/// of their own `(tier, format)`, which for the formats no longer made comes after [`retired_rows`].
 const fn still_params(tier: DerivativeTier, format: DerivativeFormat) -> Option<u16> {
     match (tier, format) {
-        (DerivativeTier::Preview, DerivativeFormat::Jxl) => Some(2),
-        (
-            DerivativeTier::Thumbnail | DerivativeTier::Preview,
-            DerivativeFormat::Jxl | DerivativeFormat::Avif | DerivativeFormat::WebP,
-        ) => Some(1),
+        (DerivativeTier::Thumbnail | DerivativeTier::Preview, DerivativeFormat::Jpeg) => Some(1),
+        _ => None,
+    }
+}
+
+/// How many rows of settings earlier versions used for a still tier in a format that is made no
+/// longer. A preview had two in each format, one held to 3072 px and one at the source's resolution
+/// ([`is_source_size_preview`]).
+const fn retired_rows(tier: DerivativeTier, format: DerivativeFormat) -> Option<u16> {
+    match (tier, format) {
+        (DerivativeTier::Thumbnail, DerivativeFormat::Jxl | DerivativeFormat::Avif) => Some(1),
+        (DerivativeTier::Preview, DerivativeFormat::Jxl | DerivativeFormat::Avif) => Some(2),
         _ => None,
     }
 }
@@ -191,8 +185,8 @@ pub enum GeneratorStanding {
     Unknown,
 }
 
-/// Judge the generator of the still derivative `core` describes. `None` for one this build makes no
-/// such derivative of: an embedding, a video preview, or the `original` marker.
+/// Judge the generator of the still derivative `core` describes. `None` for what no still generator
+/// ever made: an embedding, a video preview, the `original` marker or a WebP.
 #[must_use]
 pub fn still_standing(core: &DerivativeCore) -> Option<GeneratorStanding> {
     let tier = match core.role {
@@ -201,15 +195,21 @@ pub fn still_standing(core: &DerivativeCore) -> Option<GeneratorStanding> {
         DerivativeRole::Embedding => return None,
     };
     let format = DerivativeFormat::parse(&core.format)?;
-    let current = still_generator(tier, format)?;
+    let (versions, rows) = match still_params(tier, format) {
+        Some(params) => (FIRST_VERSION_OF_JPEG..=STILL_GENERATOR_VERSION, params),
+        None => (
+            1..=LAST_VERSION_OF_JXL_AND_AVIF,
+            retired_rows(tier, format)?,
+        ),
+    };
     let Some(made_by) = core.generator else {
         return Some(GeneratorStanding::Outdated);
     };
-    let listed = made_by.family == current.family
-        && (1..=current.version).contains(&made_by.version)
-        && (1..=current.params).contains(&made_by.params)
+    let listed = made_by.family == GeneratorFamily::Still
+        && versions.contains(&made_by.version)
+        && (1..=rows).contains(&made_by.params)
         && !is_source_size_preview(tier, format, made_by.params);
-    Some(if made_by == current {
+    Some(if still_generator(tier, format) == Some(made_by) {
         GeneratorStanding::Current
     } else if listed {
         GeneratorStanding::Outdated
@@ -320,7 +320,7 @@ pub struct DerivativeContext<'a> {
     /// signed bytes.
     ///
     /// A role's manifests are append-only **across time**, not merely within one call: a
-    /// backfill that adds the AVIF variant to an asset that already has a JXL thumbnail extends
+    /// backfill that adds a JPEG to an asset that already has an AVIF thumbnail extends
     /// that role's chain rather than starting a second one. Empty on a create, which is why the
     /// import path passes an empty map; a regeneration reads it off the persisted bundle.
     pub prior_heads: &'a HashMap<DerivativeRole, Hash32>,
@@ -370,12 +370,10 @@ pub struct StillDerivatives {
 ///   `format = "original"` manifest is signed as a *reference* to the original blob (no bytes,
 ///   nothing encrypted, committing to [`DerivativeContext::original`]) — the
 ///   redundant-derivative sentinel from the contract, never a re-encode;
-/// - otherwise the frame is downscaled to the tier, encoded to each encodable format of
-///   [`DerivativeFormat::STILL_DELIVERY_ORDER`], and **encrypted** through
-///   [`DerivativeContext::sealer`] before its manifest is signed over the ciphertext's address;
-///   the formats with no encoder here are recorded as deferrals, and so is any single pair whose
-///   encoder refuses or panics on the frame — the tier's other formats, and the other tiers,
-///   still run.
+/// - otherwise the frame is downscaled to the tier, encoded as [`DerivativeFormat::STILL_MADE`],
+///   and **encrypted** through [`DerivativeContext::sealer`] before its manifest is signed over the
+///   ciphertext's address; a tier whose encoder refuses or panics on the frame is recorded as a
+///   deferral, and the other tiers still run.
 ///
 /// Manifests of the same role are hash-chained in generation order, so a role's derivative
 /// provenance is append-only exactly like the asset's.
@@ -421,12 +419,12 @@ pub(super) fn generate_with(
 /// One variant of a still: a tier in a format.
 pub type StillVariant = (DerivativeTier, DerivativeFormat);
 
-/// Every variant the tier table commits `tiers` to, in the order they are made.
+/// Every variant that is made of `tiers`, in order: each tier once.
 #[must_use]
 pub fn still_variants(tiers: &[DerivativeTier]) -> Vec<StillVariant> {
     tiers
         .iter()
-        .flat_map(|tier| DerivativeFormat::STILL_DELIVERY_ORDER.map(|format| (*tier, format)))
+        .map(|tier| (*tier, DerivativeFormat::STILL_MADE))
         .collect()
 }
 
@@ -461,11 +459,6 @@ impl EncodedStill {
     #[must_use]
     pub fn deferred(&self) -> &[StillVariant] {
         &self.deferred
-    }
-
-    /// Drop what was made of `tier`, so that none of it is signed.
-    pub fn leave_out(&mut self, tier: DerivativeTier) {
-        self.encoded.retain(|(made, _, _)| *made != tier);
     }
 }
 
@@ -516,29 +509,23 @@ fn encode_with(
             continue;
         }
 
-        let work = match tier.max_long_edge() {
-            Some(cap) => downscale_rgba8(&decoded.image, cap),
-            None => decoded.image.clone(),
-        };
+        let work = decoded.srgb_within(tier.max_long_edge().unwrap_or(u32::MAX));
         for &(_, format) in of_tier {
             if !format.is_encodable() {
                 tracing::warn!(
                     %tier,
                     %format,
-                    "media: no encoder for this (tier, format) in this build; the tier still \
-                     ships its encodable variants and this pair is backfillable"
+                    "media: no derivative is made in this format; the pair is deferred"
                 );
                 out.deferred.push((tier, format));
                 continue;
             }
-            // Guarded: the encoders here are a pre-1.0 Rust crate or a C/C++ library behind
-            // a pre-1.0 binding, and a panic inside one must not abort an import that may hold the
+            // Guarded: a panic inside an encoder must not abort an import that may hold the
             // only copy of a file. The stage name makes a caught unwind attributable to the encoder
             // rather than to the decoder that ran before it.
             //
-            // A refusal here is **this pair's** failure, not the asset's: one encoder can refuse a
-            // frame that the other takes. The pair is recorded as a deferral — backfillable like
-            // any other — and the tier's remaining formats still run. Only a call that produced
+            // A refusal here is **this pair's** failure, not the asset's. The pair is recorded as a deferral — backfillable like
+            // any other — and the remaining pairs still run. Only a call that produced
             // nothing at all reports the failure, below, so an asset with no renderable derivative
             // is still counted as one somebody should look at.
             match super::decode::guarded("encode", || encode(&work, format, tier)) {
@@ -615,21 +602,24 @@ pub fn sign_still_derivatives(
 }
 
 /// A thumbnail of `decoded` to show on this device until the signed derivatives exist: the
-/// thumbnail tier as AVIF, which every build encodes. Unsigned and unencrypted, so it is never
+/// thumbnail tier as it is always made. Unsigned and unencrypted, so it is never
 /// stored as a derivative and never leaves the device.
 ///
 /// # Errors
 ///
 /// [`MediaError::Encode`] or [`MediaError::DecoderPanic`] when the encoder refuses the frame.
 pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaError> {
-    let (tier, format) = (DerivativeTier::Thumbnail, DerivativeFormat::Avif);
+    let (tier, format) = (DerivativeTier::Thumbnail, DerivativeFormat::STILL_MADE);
     super::decode::guarded("provisional thumbnail", || {
         let cap = tier.max_long_edge().unwrap_or(u32::MAX);
-        encode(&downscale_rgba8(&decoded.image, cap), format, tier)
+        encode(&decoded.srgb_within(cap), format, tier)
     })
 }
 
 /// Encode a tier-sized RGBA8 frame to `format`, at the tier's quality.
+///
+/// A baseline JPEG with 4:2:0 chroma and Huffman tables of its own. It holds no profile, which every
+/// viewer takes as sRGB, the space the frame is in.
 ///
 /// No derivative carries metadata: the source's EXIF holds a GPS fix, and a thumbnail is the
 /// derivative served widest. A test asserts the absence.
@@ -638,51 +628,33 @@ pub(super) fn encode(
     format: DerivativeFormat,
     tier: DerivativeTier,
 ) -> Result<Vec<u8>, MediaError> {
-    match format {
-        #[cfg(feature = "media-linked-codecs")]
-        DerivativeFormat::Jxl => encode_jxl(frame, tier),
-        DerivativeFormat::Avif => encode_avif(frame, tier),
-        // Unreachable: `is_encodable` gates the call, and `Original` never routes here at all
-        // (it carries no bytes). Kept as a typed refusal rather than a panic so a future
-        // widening that forgets an arm degrades to a reported failure. Reported as
-        // `Encode { format }` and not `UnsupportedFormat`, because the latter names a
-        // `StillFormat` and there is no still format at fault here — the caller asked for a
-        // *derivative* format this build cannot write, and the message has to say which.
-        #[cfg(not(feature = "media-linked-codecs"))]
-        DerivativeFormat::Jxl => Err(no_encoder(format)),
-        DerivativeFormat::WebP
-        | DerivativeFormat::Mp4
-        | DerivativeFormat::SegmentIndex
-        | DerivativeFormat::Segment
-        | DerivativeFormat::Original => Err(no_encoder(format)),
+    let refused = |detail: String| MediaError::Encode { format, detail };
+    if format != DerivativeFormat::STILL_MADE {
+        // `is_encodable` gates the call, so nothing asks. Reported as `Encode { format }`, because
+        // `UnsupportedFormat` names the format of a source.
+        return Err(refused("no derivative is made in this format".to_owned()));
     }
+    let rgb = rgb8(frame);
+    let mut bytes = Vec::new();
+    Dimensions::new(frame.width, frame.height)
+        .and_then(|size| ImageRef::<Rgb8>::new(&rgb, size))
+        .and_then(|image| {
+            JpegEncoder::new()
+                .with_quality(tier.quality())
+                .with_process(Process::Optimized)
+                .encode_image(image, &mut bytes)
+        })
+        .map_err(|e| refused(e.to_string()))?;
+    Ok(bytes)
 }
 
-fn no_encoder(format: DerivativeFormat) -> MediaError {
-    MediaError::Encode {
-        format,
-        detail: "this build links no encoder for this derivative format".to_string(),
-    }
-}
-
-/// The lossy master: libjxl, at the Butteraugli distance libjxl's own
-/// `JxlEncoderDistanceFromQuality` gives the tier's JPEG-style quality (`jxl_distance`).
-#[cfg(feature = "media-linked-codecs")]
-fn encode_jxl(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
-    jxl_at_quality(frame, tier.quality()).map_err(|e| MediaError::Encode {
-        format: DerivativeFormat::Jxl,
-        detail: e.to_string(),
-    })
-}
-
-/// `frame` as a lossy JXL that declares sRGB and carries no metadata. Effort 7 is libjxl's own
-/// default.
+/// `frame` as a lossy JXL that declares sRGB and carries no metadata, for an export. Effort 7 is
+/// libjxl's own default.
 #[cfg(feature = "media-linked-codecs")]
 pub(super) fn jxl_at_quality(
     frame: &RgbaImage,
     quality: f32,
 ) -> Result<Vec<u8>, gamut_core::Error> {
-    use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb8};
     use gamut_jxl::{Distance, Effort, JxlEncoder};
 
     let rgb = rgb8(frame);
@@ -694,30 +666,8 @@ pub(super) fn jxl_at_quality(
     Ok(bytes)
 }
 
-/// The delivery variant, in every `media` build, by gamut's pure-Rust encoder. The release is an
-/// earlier one than rawshift decodes with, so it takes that release's `gamut_core_2`. The later
-/// encoder takes about 15 times as long at its fastest setting and 60 times at its default (the pin
-/// comment in `capsule-core/Cargo.toml`).
-///
-/// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70).
-fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
-    let refused = |e: gamut_core_2::Error| MediaError::Encode {
-        format: DerivativeFormat::Avif,
-        detail: e.to_string(),
-    };
-    let rgb = rgb8(frame);
-    let size = Dimensions::new(frame.width, frame.height).map_err(refused)?;
-    let image = ImageRef::<Rgb8>::new(&rgb, size).map_err(refused)?;
-    let mut bytes = Vec::new();
-    AvifEncoder::lossy(tier.quality() as u8)
-        .encode_image(image, &mut bytes)
-        .map_err(refused)?;
-    Ok(bytes)
-}
-
 /// The Butteraugli distance libjxl's `JxlEncoderDistanceFromQuality` gives a JPEG-style
-/// `quality`, since gamut's encoder takes a distance. q=50 is 4.6 and q=70 is 2.8; the result is
-/// clamped into the `(0.0, 25.0]` range `Distance` accepts.
+/// `quality`, since gamut's encoder takes a distance. The result is clamped into the `(0.0, 25.0]` range `Distance` accepts.
 #[cfg(feature = "media-linked-codecs")]
 pub(super) fn jxl_distance(quality: f32) -> f32 {
     let distance = if quality >= 100.0 {
@@ -747,11 +697,9 @@ pub(super) fn rgb8(frame: &RgbaImage) -> Vec<u8> {
 /// are separate arguments because they are separate artefacts: only one of them ever crosses the
 /// network, and only the other is ever painted locally.
 ///
-/// `pub(super)` so the module's tests can exercise the chaining directly. That is not test
-/// convenience for its own sake: a build without `media-linked-codecs` encodes exactly one still
-/// format, so there a single call to [`generate_still_derivatives`] produces one manifest per
-/// role and the multi-link case — the part of the chain that can actually be wrong — is
-/// unreachable through the public entry point.
+/// `pub(super)` so the module's tests can exercise the chaining directly: one call to
+/// [`generate_still_derivatives`] makes one manifest per role, so a chain of several links, the part
+/// that can actually be wrong, is unreachable through it.
 pub(super) fn sign_derivative(
     ctx: &DerivativeContext<'_>,
     tier: DerivativeTier,

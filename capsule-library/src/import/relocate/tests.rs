@@ -35,6 +35,8 @@ use crate::library::space::room;
 use crate::lifecycle::derivative_fixtures::jpeg;
 use crate::lifecycle::{Unwritable, Workspace};
 
+mod previews;
+
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
@@ -502,11 +504,16 @@ fn a_child_that_is_killed_at_a_step() {
             let mut ws = reopen(dir);
             cut_at(step, Cut::Kill, || relocate(&mut ws, source)).1
         }
+        "copy" => {
+            let mut ws = reopen(dir);
+            let copy = || import(&mut ws, source, ImportMode::Copy).unwrap();
+            cut_at(step, Cut::Kill, copy).1
+        }
         "open" => cut_at(step, Cut::Kill, || drop(reopen(dir))).1,
-        "copy" | "stream" => {
+        "copy files" | "stream files" => {
             let mut ws = reopen(dir);
             ws.observe_import(Some(Arc::new(KillAfter(AtomicUsize::new(step)))));
-            if phase == "copy" {
+            if phase == "copy files" {
                 import(&mut ws, source, ImportMode::Copy).unwrap();
             } else {
                 stream(&mut ws, source);
@@ -756,7 +763,7 @@ fn a_photograph_in_three_files_is_shown_by_its_jpeg_after_kills() {
 /// files are in the library. The JPEG may also come only after the kill.
 #[test]
 fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
-    for phase in ["copy", "stream"] {
+    for phase in ["copy files", "stream files"] {
         for (at_first, held) in [(3, 1), (3, 2), (2, 1)] {
             let when = format!("{phase}, {held} of {at_first} held");
             let files = triple();
@@ -770,14 +777,14 @@ fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
 
             let mut ws = reopen(&fixture.library());
             assert_eq!(ws.asset_ids().len(), held, "{when}");
-            if phase == "copy" {
+            if phase == "copy files" {
                 let summary = import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
                 assert_eq!(summary.not_joined, [], "{when}");
             } else {
                 assert_eq!(stream(&mut ws, &fixture.source()).not_joined, [], "{when}");
             }
             assert_eq!(shown(&ws).0, 1, "{when}");
-            if phase == "stream" {
+            if phase == "stream files" {
                 // The index lacks members of the stack until it is rebuilt (#2098).
                 drop(ws);
                 fs::remove_file(fixture.library().join("index/library.sqlite")).unwrap();
@@ -789,6 +796,74 @@ fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
             assert_eq!(shown(&ws), (1, vec![3]), "{when}");
             assert_eq!(shown_for_good(ws), ["a.jpg"], "{when}");
         }
+    }
+}
+
+/// Import `source` through one of the three ways in, with every row of a photo that is shown refused
+/// when `is_refused`.
+fn import_as(mode: &str, ws: &mut Workspace, source: &Path, is_refused: bool) {
+    if is_refused {
+        let refuse = "CREATE TRIGGER refuse_shown BEFORE INSERT ON assets
+                      WHEN NEW.is_stack_hidden = 0
+                      BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
+        ws.db().connection().execute_batch(refuse).unwrap();
+    }
+    match mode {
+        "copy" => drop(import(ws, source, ImportMode::Copy).unwrap()),
+        "relocate" => drop(relocate(ws, source)),
+        _ => drop(stream(ws, source)),
+    }
+    if is_refused {
+        let allow = "DROP TRIGGER refuse_shown";
+        ws.db().connection().execute_batch(allow).unwrap();
+    }
+}
+
+fn standing(ws: &Workspace) -> Vec<String> {
+    let said = said(ws).into_iter();
+    said.filter(|(_, (_, role, _))| role.as_deref() == Some("Primary"))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// A file whose index row is refused is in the library all the same, and stands for its stack. The file
+/// after it does not stand for it too, and the index has a row for each of them.
+#[test]
+fn a_file_whose_row_is_refused_stands_for_its_stack_alone() {
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&triple());
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(shown(&ws), (1, vec![3]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
+/// A RAW whose row was refused gives its place to the JPEG that a later import finds.
+#[test]
+fn a_raw_whose_row_is_refused_gives_its_place_to_a_later_jpeg() {
+    let files = [("a.arw", b"raw".to_vec()), ("a.jpg", b"jpeg".to_vec())];
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&files[..1]);
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 1, "{mode}");
+
+        fixture.write(files[1].0, &files[1].1, 3);
+        // Beside the JPEG for the import to see that the two are one photograph.
+        if mode == "relocate" {
+            fixture.write(files[0].0, &files[0].1, 3);
+        }
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 2, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
     }
 }
 
@@ -1933,7 +2008,8 @@ fn the_room_asked_for_is_that_of_the_records() {
     ];
     let fixture = Fixture::with(&files);
     let mut ws = library(&fixture.library());
-    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE;
+    let previews = 3 * 400_000 / 8;
+    let needed = RELOCATION_FLOOR + 3 * RELOCATION_PER_FILE + previews;
     room::say(&fixture.library(), needed - 1);
     let error = import(&mut ws, &fixture.source(), ImportMode::Relocate).unwrap_err();
     let space = *error.downcast::<NotEnoughSpace>().unwrap();

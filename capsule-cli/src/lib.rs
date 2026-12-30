@@ -24,8 +24,8 @@ use capsule_library::import::{
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, StrandedOriginal,
-    Workspace,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews,
+    StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
@@ -408,9 +408,13 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::Imported {
             derivatives,
             capture_source,
+            pictures_not_written,
             ..
         } => {
             let previews = match derivatives {
+                _ if pictures_not_written.is_some() => {
+                    Some("original kept; its thumbnail or preview could not be written")
+                }
                 DerivativeStatus::DeferredNoCodec => {
                     Some("previews deferred: no codec in this build")
                 }
@@ -426,7 +430,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             } else {
                 format!("✓ {msg} ({})", notes.join("; "))
             };
-            if *derivatives == DerivativeStatus::DecodeFailed {
+            if *derivatives == DerivativeStatus::DecodeFailed || pictures_not_written.is_some() {
                 line.yellow()
             } else {
                 line.green()
@@ -772,6 +776,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             relocate,
             force,
             skip_unchanged,
+            no_previews,
             passphrase_stdin,
             push,
             staged,
@@ -803,6 +808,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     relocate,
                     force,
                     skip_unchanged,
+                    no_previews,
                     passphrase_stdin,
                     json,
                 });
@@ -854,6 +860,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 folders,
                 cull: flag.into(),
                 import_mode: import_mode(r#move, relocate),
+                previews: when_previews(no_previews),
                 force_reimport_duplicates: force,
                 known: if skip_unchanged {
                     ImportRecords::of(ws.root())
@@ -3372,6 +3379,15 @@ fn import_mode(moves: bool, relocates: bool) -> ImportMode {
         (true, _) => ImportMode::Relocate,
         (false, true) => ImportMode::Move,
         (false, false) => ImportMode::Copy,
+    }
+}
+
+/// When an import with this flag makes the previews.
+fn when_previews(no_previews: bool) -> Previews {
+    if no_previews {
+        Previews::Later
+    } else {
+        Previews::Now
     }
 }
 

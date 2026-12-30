@@ -9,7 +9,6 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
@@ -26,10 +25,9 @@ use super::super::{
     AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted,
 };
 use super::ahead::{Allowance, Limits, ahead};
-use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_manifests};
+use super::{DerivativeRecord, ExistingDerivatives, Sealing, StillSource, decode_still};
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
-use crate::library::media_name::Record;
 use crate::utils::paths::write_durable;
 
 /// What a run of [`Workspace::make_missing_derivatives`] found and did.
@@ -226,8 +224,9 @@ impl Workspace {
             if asset_is_deleted(asset) {
                 continue;
             }
-            let lacks = stored_manifests(&self.derivatives_dir(asset), asset_id)
-                .map(|manifests| self.lacks(asset, &manifests));
+            let lacks = self
+                .derivative_record(asset)
+                .map(|record| self.lacks(asset, &record));
             if lacks
                 .as_ref()
                 .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
@@ -273,10 +272,10 @@ impl Workspace {
         match made {
             Made::Encoded(encoded) => {
                 let asset = &self.assets[&job.asset_id];
-                match stored_manifests(&self.derivatives_dir(asset), job.asset_id) {
-                    Ok(manifests) => {
+                match self.derivative_record(asset) {
+                    Ok(record) => {
                         let Kept { roles, refused } =
-                            self.keep_encoded(asset, manifests, &job.lacks.anew, encoded)?;
+                            self.keep_encoded(asset, record, &job.lacks.anew, encoded)?;
                         let has = |role| usize::from(roles.contains(&role));
                         report.made += usize::from(!roles.is_empty());
                         report.thumbnails += has(DerivativeRole::Thumbnail);
@@ -304,18 +303,19 @@ impl Workspace {
     /// server takes the derivatives of an asset with its create, and no client sends one afterwards
     /// once the photo was edited. A failure costs the preview and not the upload, so it is logged.
     pub(in crate::lifecycle) fn make_missing_before_upload(&self, asset: &AssetState) {
-        let manifests = match stored_manifests(&self.derivatives_dir(asset), asset.asset_id) {
-            Ok(manifests) => manifests,
+        let record = match self.derivative_record(asset) {
+            Ok(record) => record,
             Err(reason) => {
                 tracing::warn!(asset_id = %asset.asset_id, %reason, "derivatives: left alone");
                 return;
             }
         };
+        let manifests = record.manifests();
         let has = |role| manifests.iter().any(|m| m.core.role == role);
         if has(DerivativeRole::Thumbnail) && self.is_known_sent(asset) {
             return;
         }
-        let mut lacks = self.lacks(asset, &manifests);
+        let mut lacks = self.lacks(asset, &record);
         if has(DerivativeRole::Thumbnail) {
             // A format that the import could not make of a tier it did make is left to a run.
             lacks.wanted.retain(|(tier, _)| {
@@ -338,7 +338,7 @@ impl Workspace {
         let job = self.job(asset, lacks);
         let kept = match job.work(&()) {
             Made::Encoded(encoded) => self
-                .keep_encoded(asset, manifests, &job.lacks.anew, encoded)
+                .keep_encoded(asset, record, &job.lacks.anew, encoded)
                 .map(drop),
             Made::Failed(reason) => Err(LifecycleError::Io(reason)),
             Made::NoCodec | Made::NotAPicture | Made::Withheld | Made::GivenUp => Ok(()),
@@ -352,12 +352,14 @@ impl Workspace {
         }
     }
 
-    /// What `asset` has not got, by its `manifests` and the pictures that are whole.
+    /// What `asset` has not got, by its `record` and the pictures that are whole. A tier that a newer
+    /// version went on with is that version's to complete.
     ///
     /// A tier with a picture that is not whole is made anew as long as nobody else has seen its
     /// chain. A second manifest after the old one would send the picture twice, or link to one that
     /// is not sent. Once others may have the chain, it goes on.
-    fn lacks(&self, asset: &AssetState, manifests: &[DerivativeManifest]) -> Lacks {
+    fn lacks(&self, asset: &AssetState, record: &DerivativeRecord) -> Lacks {
+        let manifests = &record.manifests();
         let mut whole = self.whole_ones(asset, manifests);
         let mut anew: Vec<DerivativeRole> = Vec::new();
         for DerivativeManifest { core, .. } in manifests {
@@ -382,11 +384,13 @@ impl Workspace {
             };
             is_tier && of_role.all(is_ours_to_make)
         });
+        anew.retain(|role| !record.is_newer(*role));
         if !anew.is_empty() && self.may_be_sent(asset) {
             anew.clear();
         }
         whole.retain(|manifest| !anew.contains(&manifest.core.role));
         let mut wanted = missing_from(&whole);
+        wanted.retain(|(tier, _)| !record.is_newer(tier.role()));
         let missing = wanted.len();
         let lost = self.lost_tiers(asset, manifests);
         wanted.retain(|(tier, _)| !lost.contains(&tier.role()));
@@ -407,7 +411,7 @@ impl Workspace {
         let Ok(album) = self.album(&asset.album_id) else {
             return manifests.to_vec();
         };
-        let dir = self.derivatives_dir(asset);
+        let dir = self.pictures_dir(&self.home_folder(asset));
         let stem = asset.asset_id.simple().to_string();
         let is_whole = |manifest: &&DerivativeManifest| {
             let core = &manifest.core;
@@ -439,7 +443,8 @@ impl Workspace {
         {
             return Ok((Vec::new(), false));
         }
-        let manifests = stored_manifests(&self.derivatives_dir(asset), asset.asset_id)?;
+        let record = self.derivative_record(asset)?;
+        let manifests = record.manifests();
         let whole = if content {
             self.whole_ones(asset, &manifests)
         } else {
@@ -451,6 +456,7 @@ impl Workspace {
             format.is_decodable() && !(asset.is_from_guest() && format.needs_platform_decoder())
         });
         let mut missing = missing_from(&whole);
+        missing.retain(|(tier, _)| !record.is_newer(tier.role()));
         let all = missing.len();
         let lost = self.lost_tiers(asset, &manifests);
         missing.retain(|(tier, _)| !lost.contains(&tier.role()));
@@ -478,14 +484,18 @@ impl Workspace {
                 let stem = asset.asset_id.simple();
                 let name = derivative_role_name(core.role);
                 let picture = self
-                    .derivatives_dir(asset)
+                    .pictures_dir(&self.home_folder(asset))
                     .join(format!("{stem}.{name}.{ending}"));
                 fs::metadata(picture).is_ok_and(|meta| meta.len() == core.plaintext_size)
             })
     }
 
-    fn derivatives_dir(&self, asset: &AssetState) -> PathBuf {
-        self.dir_of(asset).join("derivatives")
+    /// What is recorded of the derivatives of `asset`.
+    fn derivative_record(
+        &self,
+        asset: &AssetState,
+    ) -> std::result::Result<DerivativeRecord, String> {
+        DerivativeRecord::read(&self.home_folder(asset), asset.asset_id)
     }
 
     /// Whether a derivative of `asset` is this device's to make. Those of an asset another device
@@ -537,47 +547,17 @@ impl Workspace {
         lost
     }
 
-    /// The tiers of `anew` that lose a sound picture if they are replaced, because the encoder made
-    /// none in that format this time (`refused`).
-    fn tiers_that_stay(
-        &self,
-        asset: &AssetState,
-        manifests: &[DerivativeManifest],
-        anew: &[DerivativeRole],
-        refused: &[StillVariant],
-    ) -> Vec<DerivativeTier> {
-        if anew.is_empty() || refused.is_empty() {
-            return Vec::new();
-        }
-        let whole = self.whole_ones(asset, manifests);
-        let is_lost = |(tier, format): &&StillVariant| {
-            anew.contains(&tier.role())
-                && whole
-                    .iter()
-                    .any(|m| m.core.role == tier.role() && m.core.format == format.mime())
-        };
-        let stay = refused.iter().filter(is_lost);
-        stay.map(|(tier, _)| *tier).collect()
-    }
-
-    /// Seal, sign and store `encoded` after `manifests`, which are all `asset` has, and in the place
+    /// Seal, sign and store `encoded` after the manifests of `record`, which are all `asset` has, and in the place
     /// of those of the tiers `anew`. Returns what was kept, and what the encoder refused.
-    ///
-    /// A tier of `anew` with a sound picture in a format that the encoder refused stays as it is.
     fn keep_encoded(
         &self,
         asset: &AssetState,
-        mut manifests: Vec<DerivativeManifest>,
+        mut record: DerivativeRecord,
         anew: &[DerivativeRole],
-        mut encoded: EncodedStill,
+        encoded: EncodedStill,
     ) -> Result<Kept> {
         let asset_id = asset.asset_id;
-        let stay = self.tiers_that_stay(asset, &manifests, anew, encoded.deferred());
-        for tier in &stay {
-            tracing::warn!(%asset_id, %tier, "derivatives: a sound one could not be made again; its tier stays");
-            encoded.leave_out(*tier);
-        }
-        let goes = |role| anew.contains(&role) && !stay.iter().any(|tier| tier.role() == role);
+        let manifests = record.manifests();
         let album = self.album(&asset.album_id)?;
         let epoch = album.current_epoch;
         let amk = Amk::from_bytes(album.amks[&epoch]);
@@ -598,11 +578,12 @@ impl Workspace {
             },
             spent: asset.chain.spent_originals(AmkVersion(epoch)),
         };
-        let dir = self.derivatives_dir(asset);
+        let home = self.home_folder(asset);
+        let dir = self.pictures_dir(&home);
         // No key of a manifest that goes is drawn again either.
         let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
-        manifests.retain(|manifest| !goes(manifest.core.role));
-        let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&manifests);
+        record.remove(|role| anew.contains(&role));
+        let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&record.manifests());
         let existing = ExistingDerivatives { heads, sealed };
         let made = self
             .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?
@@ -620,11 +601,11 @@ impl Workspace {
                 refused,
             });
         }
-        fs::create_dir_all(&dir).map_err(|e| write_error(&dir, &e))?;
         let stem = asset_id.simple();
         let mut roles = Vec::new();
         for derivative in made.generated {
             if let Some(ext) = derivative.format.extension() {
+                fs::create_dir_all(&dir).map_err(|e| write_error(&dir, &e))?;
                 let path = dir.join(format!("{stem}.{}.{ext}", derivative.tier.role_name()));
                 write_durable(&path, &derivative.bytes).map_err(|e| write_error(&path, &e))?;
             }
@@ -632,12 +613,15 @@ impl Workspace {
                 derivative.format != DerivativeFormat::Original || derivative.bytes.is_empty()
             );
             roles.push(derivative.tier.role());
-            manifests.push(derivative.manifest);
+            record
+                .push(derivative.manifest)
+                .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         }
         // Last, and whole: until it names them, the files above are nobody's and are made again.
-        let path = Record::DerivativeManifests.path_in(&dir, &asset_id);
-        let bundle =
-            cbor::to_canonical_vec(&manifests).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+        let path = DerivativeRecord::path(&home, asset_id);
+        let bundle = record
+            .encode()
+            .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         write_durable(&path, &bundle).map_err(|e| write_error(&path, &e))?;
         tracing::debug!(%asset_id, ?roles, "derivatives: missing ones made");
         Ok(Kept { roles, refused })

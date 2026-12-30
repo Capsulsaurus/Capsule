@@ -743,6 +743,10 @@ where
                     halted = Some(ImportStop::from(found).into());
                     break;
                 }
+                // As in the bulk executor: the next file must not get the same place in the stack.
+                if role != MemberRole::Sidecar && workspace.asset(&asset_id).is_some() {
+                    imported_members.push((asset_id.to_string(), role));
+                }
                 outcomes.push(StreamedOutcome {
                     asset_id: None,
                     source_path: path.clone(),

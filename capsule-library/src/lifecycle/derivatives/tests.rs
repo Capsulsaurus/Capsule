@@ -12,41 +12,19 @@ use tempfile::TempDir;
 use super::super::{DerivativeStatus, SignedImportOptions, Workspace, fast_workspace};
 use super::*;
 
-/// Delivery formats this build encodes: AVIF, plus the JXL master under `capsule-core`'s
-/// `media-linked-codecs`.
-///
-/// Read from what core encodes rather than from a `cfg!` here: the codec feature is
-/// `capsule-core`'s, and a workspace build can turn it on through another dependent (the CLI)
-/// without turning on this crate's pass-through of the same name.
-fn delivery_formats_encoded() -> usize {
-    if DerivativeFormat::Jxl.is_encodable() {
-        2
-    } else {
-        1
-    }
-}
+/// The extension of what this build writes for each tier.
+const MADE: &str = "jpg";
 
-/// The format this build writes first for a tier, and its file extension: the JXL master where
-/// its encoder is linked, AVIF otherwise.
-///
-/// Named here rather than read from the delivery order, so a build that starts writing another
-/// format first fails the tests that use it.
-fn first_format() -> (DerivativeFormat, &'static str) {
-    if DerivativeFormat::Jxl.is_encodable() {
-        (DerivativeFormat::Jxl, "jxl")
-    } else {
-        (DerivativeFormat::Avif, "avif")
-    }
-}
-
-/// Manifests a still between the two caps yields: a thumbnail in every encoded delivery format, and
-/// the `original` marker for the preview.
-fn manifests_per_midsize_still() -> usize {
-    delivery_formats_encoded() + 1
-}
+/// Manifests a still between the two caps yields: a thumbnail, and the `original` marker for the
+/// preview.
+const MANIFESTS_PER_MIDSIZE_STILL: usize = 2;
 
 /// A deterministic RGB gradient, `width` x `height`, encoded with one of gamut's encoders.
-fn encoded(encoder: &impl EncodeImage<Rgb8>, width: u32, height: u32) -> Vec<u8> {
+pub(in crate::lifecycle) fn encoded(
+    encoder: &impl EncodeImage<Rgb8>,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
     let (w, h) = (width as usize, height as usize);
     let mut data = Vec::with_capacity(w * h * 3);
     for y in 0..h {
@@ -124,7 +102,18 @@ fn sidecar_of(root: &Path, asset_id: Uuid) -> SidecarV1 {
     panic!("no sidecar for {asset_id}");
 }
 
-/// The derivatives directory for the bucket holding `asset_id`'s files.
+/// The folder of the pictures of `asset_id`.
+pub(crate) fn pictures_of(ws: &Workspace, asset_id: &Uuid) -> std::path::PathBuf {
+    ws.pictures_dir(&ws.dir_of(ws.asset(asset_id).unwrap()))
+}
+
+/// The record of the derivatives of `asset_id`.
+pub(crate) fn record_of(ws: &Workspace, asset_id: &Uuid) -> std::path::PathBuf {
+    let dir = ws.dir_of(ws.asset(asset_id).unwrap());
+    DerivativeRecord::path(&dir, *asset_id)
+}
+
+/// [`pictures_of`], from the library directory alone.
 fn derivatives_dir(root: &Path, asset_id: Uuid) -> std::path::PathBuf {
     let mut stack = vec![root.join("media")];
     let name = format!("{}.sidecar.cbor", asset_id.simple());
@@ -134,7 +123,8 @@ fn derivatives_dir(root: &Path, asset_id: Uuid) -> std::path::PathBuf {
             if path.is_dir() {
                 stack.push(path);
             } else if entry.file_name() == std::ffi::OsString::from(&name) {
-                return dir.join("derivatives");
+                let months = crate::library::derivative_root::DerivativeRoot::of_library(root);
+                return months.month(crate::lifecycle::open::month_dir_timestamp(&dir));
             }
         }
     }
@@ -162,10 +152,8 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
     );
     assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
     assert_eq!(
-        receipt.deferred_formats,
-        (DerivativeFormat::STILL_DELIVERY_ORDER.len() - delivery_formats_encoded()) as u32,
-        "the thumbnail's formats with no encoder are deferred: WebP, and JXL without \
-             `media-linked-codecs`. The original is the preview, which defers nothing"
+        receipt.deferred_formats, 0,
+        "each tier has one format, and every build makes it"
     );
 
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
@@ -194,7 +182,7 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
 }
 
 /// **Issue #588, through the real import.** An AVIF original imports `Decoded` on any host, with
-/// pixel dimensions, a placeholder and a JXL thumbnail. The source AVIF comes from gamut's encoder
+/// pixel dimensions, a placeholder and a thumbnail. The source AVIF comes from gamut's encoder
 /// because the suite commits no binary fixtures.
 #[cfg(feature = "media-linked-codecs")]
 #[test]
@@ -218,9 +206,10 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     assert!(sidecar.verify(ws.device_directory()));
 
     let stem = receipt.asset_id.simple().to_string();
-    let thumb = derivatives_dir(lib.path(), receipt.asset_id).join(format!("{stem}.thumbnail.jxl"));
+    let thumb =
+        derivatives_dir(lib.path(), receipt.asset_id).join(format!("{stem}.thumbnail.{MADE}"));
     let decoded = capsule_core::media::RawshiftDecoder
-        .decode(&fs::read(&thumb).unwrap(), "jxl")
+        .decode(&fs::read(&thumb).unwrap(), MADE)
         .expect("the thumbnail decodes");
     assert_eq!((decoded.width(), decoded.height()), (256, 192));
 }
@@ -265,9 +254,8 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
     let stem = receipt.asset_id.simple().to_string();
-    let (format, extension) = first_format();
-    let thumb = dir.join(format!("{stem}.thumbnail.{extension}"));
-    let bundle_path = dir.join(format!("{stem}.derivatives.cbor"));
+    let thumb = dir.join(format!("{stem}.thumbnail.{MADE}"));
+    let bundle_path = record_of(&ws, &receipt.asset_id);
     assert!(thumb.is_file(), "thumbnail bytes at {}", thumb.display());
     assert!(bundle_path.is_file(), "a manifest bundle beside them");
 
@@ -275,7 +263,7 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(&bundle_path).unwrap()).expect("the bundle decodes");
     // The thumbnail in the build's first format leads.
-    assert_eq!(manifests.len(), manifests_per_midsize_still());
+    assert_eq!(manifests.len(), MANIFESTS_PER_MIDSIZE_STILL);
     let core = &manifests[0].core;
     assert_ne!(
         core.ciphertext_hash,
@@ -289,13 +277,13 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     assert_eq!(core.source_asset_id, receipt.asset_id);
     assert_eq!(
         verify_derivative_format(&manifests[0]),
-        Ok(Some(format)),
+        Ok(Some(DerivativeFormat::STILL_MADE)),
         "the persisted format is inside the closed set, and the one this build writes"
     );
 
     // The bytes really are a 256 px picture of that format.
     let decoded = capsule_core::media::RawshiftDecoder
-        .decode(&bytes, extension)
+        .decode(&bytes, MADE)
         .expect("the persisted thumbnail decodes");
     assert_eq!((decoded.width(), decoded.height()), (256, 192));
 }
@@ -321,21 +309,14 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     assert_eq!(receipt.deferred_formats, 0, "a sentinel defers nothing");
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
-    let stem = receipt.asset_id.simple().to_string();
 
-    let files: Vec<String> = fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(
-        files,
-        vec![format!("{stem}.derivatives.cbor")],
+    assert!(
+        !dir.exists(),
         "the sentinels write their manifests and no derivative bytes"
     );
 
     let manifests: Vec<DerivativeManifest> =
-        cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
+        cbor::from_slice(&fs::read(record_of(&ws, &receipt.asset_id)).unwrap())
             .expect("the bundle decodes");
     let roles: Vec<DerivativeRole> = manifests.iter().map(|m| m.core.role).collect();
     assert_eq!(roles, [DerivativeRole::Thumbnail, DerivativeRole::Preview]);
@@ -372,7 +353,7 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     }
 }
 
-/// A still over both caps gets a file for each tier in each format this build encodes, and the
+/// A still over both caps gets one file for each tier, in the one format this build makes, and the
 /// preview on disk is held to its cap.
 #[test]
 fn a_large_still_persists_a_preview_held_to_the_cap() {
@@ -383,63 +364,51 @@ fn a_large_still_persists_a_preview_held_to_the_cap() {
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
     let stem = receipt.asset_id.simple().to_string();
-    let mut previews = 0;
-    for format in DerivativeFormat::STILL_DELIVERY_ORDER {
-        let extension = format.extension().expect("a delivery format has one");
-        for tier in ["thumbnail", "preview"] {
-            let file = dir.join(format!("{stem}.{tier}.{extension}"));
-            assert_eq!(file.is_file(), format.is_encodable(), "{}", file.display());
-        }
-        if format.is_encodable() {
-            let bytes = fs::read(dir.join(format!("{stem}.preview.{extension}"))).unwrap();
-            let decoded = capsule_core::media::RawshiftDecoder
-                .decode(&bytes, extension)
-                .expect("the persisted preview decodes");
-            assert_eq!((decoded.width(), decoded.height()), (3072, 61), "{format}");
-            previews += 1;
-        }
-    }
-    assert_eq!(previews, delivery_formats_encoded());
+    let files = fs::read_dir(&dir).unwrap().flatten();
+    let mut files: Vec<_> = files
+        .map(|file| file.file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    let made = ["preview", "thumbnail"].map(|tier| format!("{stem}.{tier}.{MADE}"));
+    assert_eq!(files, made);
+    let decoded = capsule_core::media::RawshiftDecoder
+        .decode(&fs::read(dir.join(&made[0])).unwrap(), MADE)
+        .expect("the persisted preview decodes");
+    assert_eq!((decoded.width(), decoded.height()), (3072, 61));
 }
 
-/// A stored derivative is read back in the first format this build writes, and only while its file
-/// is the one its manifest signed for.
+/// A stored derivative is read back only while its file is the one its manifest signed for.
 #[test]
 fn a_stored_derivative_is_read_back_while_its_file_is_the_signed_one() {
     let lib = TempDir::new().unwrap();
     let src = TempDir::new().unwrap();
     let (mut ws, album) = workspace(lib.path());
     let id = import(&mut ws, album, src.path(), "wide.png", &png(3200, 64)).asset_id;
-    let (format, extension) = first_format();
     let dir = derivatives_dir(lib.path(), id);
-    let file =
-        |tier: &str, extension: &str| dir.join(format!("{}.{tier}.{extension}", id.simple()));
+    let file = |tier: &str| dir.join(format!("{}.{tier}.{MADE}", id.simple()));
 
     for (role, tier) in [
         (DerivativeRole::Thumbnail, "thumbnail"),
         (DerivativeRole::Preview, "preview"),
     ] {
         let stored = ws.stored_derivative(&id, role).unwrap().expect("held");
-        assert_eq!((stored.role, stored.format), (role, format));
-        assert_eq!(stored.bytes, fs::read(file(tier, extension)).unwrap());
+        assert_eq!(
+            (stored.role, stored.format),
+            (role, DerivativeFormat::STILL_MADE)
+        );
+        assert_eq!(stored.bytes, fs::read(file(tier)).unwrap());
     }
 
-    // The next format this build wrote stands in for a file that was changed.
-    fs::write(file("preview", extension), b"not what was signed").unwrap();
-    let next = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
-    let next = next.map(|stored| stored.format);
-    let other = (delivery_formats_encoded() == 2).then_some(DerivativeFormat::Avif);
-    assert_eq!(next, other);
-
-    for format in DerivativeFormat::STILL_DELIVERY_ORDER {
-        let _ = fs::remove_file(file("thumbnail", format.extension().unwrap()));
-    }
+    fs::write(file("preview"), b"not what was signed").unwrap();
+    let changed = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
+    assert_eq!(changed, None);
+    fs::remove_file(file("thumbnail")).unwrap();
     let gone = ws
         .stored_derivative(&id, DerivativeRole::Thumbnail)
         .unwrap();
     assert_eq!(gone, None, "a manifest without its file");
 
-    fs::write(dir.join(format!("{}.derivatives.cbor", id.simple())), b"?").unwrap();
+    fs::write(record_of(&ws, &id), b"?").unwrap();
     let torn = ws.stored_derivative(&id, DerivativeRole::Preview).unwrap();
     assert_eq!(torn, None, "a bundle that does not decode");
 }
@@ -653,19 +622,21 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
     let dir = derivatives_dir(lib.path(), asset_id);
     let stem = asset_id.simple().to_string();
     let manifests: Vec<DerivativeManifest> =
-        cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
+        cbor::from_slice(&fs::read(record_of(&ws, &asset_id)).unwrap())
             .expect("the bundle decodes");
-    assert_eq!(manifests.len(), manifests_per_midsize_still());
+    assert_eq!(manifests.len(), MANIFESTS_PER_MIDSIZE_STILL);
     assert_eq!(manifests[0].core.source_asset_id, asset_id);
-    let (format, extension) = first_format();
-    assert_eq!(verify_derivative_format(&manifests[0]), Ok(Some(format)));
+    assert_eq!(
+        verify_derivative_format(&manifests[0]),
+        Ok(Some(DerivativeFormat::STILL_MADE))
+    );
     assert_ne!(
         manifests[0].core.nonce_prefix,
         adopted.manifest.core.nonce_prefix
     );
     assert!(
-        dir.join(format!("{stem}.thumbnail.{extension}")).is_file(),
-        "a {format} thumbnail on disk"
+        dir.join(format!("{stem}.thumbnail.{MADE}")).is_file(),
+        "a {MADE} thumbnail on disk"
     );
 
     // The asset still verifies, its index row carries the dimensions, and a push bundle
@@ -734,9 +705,7 @@ fn an_undecodable_drop_still_adopts_with_the_reason_reported() {
         assert!(sidecar.lqip.is_none());
         assert!(sidecar.dimensions.is_none(), "no pixels and no EXIF");
         assert!(
-            !derivatives_dir(lib.path(), asset_id)
-                .join(format!("{}.derivatives.cbor", asset_id.simple()))
-                .exists(),
+            !record_of(&ws, &asset_id).exists(),
             "no derivative bundle for an asset with no derivatives"
         );
         assert_eq!(

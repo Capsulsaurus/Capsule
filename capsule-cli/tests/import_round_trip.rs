@@ -229,6 +229,12 @@ fn fixture() -> Fixture {
 
 // ── Reading the library back from disk ───────────────────────────────────────
 
+/// The folder of the pictures of the photos in `month`, a folder of `media/`.
+fn pictures_of(library: &Path, month: &Path) -> PathBuf {
+    let month = month.strip_prefix(library.join("media"));
+    library.join("derivatives").join(month.expect("in media/"))
+}
+
 /// The `media/{YYYY}/{YYYY-MM}` bucket and asset id of the library's single asset, found by its
 /// provenance chain — the per-asset anchor `Workspace::open` and `rebuild_index` both key off.
 fn sole_asset_on_disk(library: &Path) -> (PathBuf, Uuid) {
@@ -336,27 +342,21 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
         "the stored original must be the bytes that were imported"
     );
 
-    // ── The signed derivatives, in `media/{YYYY}/{YYYY-MM}/derivatives/`. ──
+    // ── The signed record of the derivatives, beside the other records. ──
     //
     // The fixture is 8×8, well inside both tiers' caps, so each tier is satisfied by the signed
     // `format = "original"` sentinel — the contract's redundant-derivative rule.
     // A sentinel *references* the original, so what lands is its signed manifest and no bytes:
     // copying them would put this fixture's EXIF, GPS fix included, into a derivative blob.
-    let derivatives = bucket.join("derivatives");
-    let bundle = derivatives.join(format!("{simple}.derivatives.cbor"));
+    let derivatives = pictures_of(&fx.library, &bucket);
+    let bundle = bucket.join(format!("{simple}.derivatives.cbor"));
     assert!(
         bundle.is_file(),
         "a signed derivative-manifest bundle must exist in {}",
-        derivatives.display()
+        bucket.display()
     );
-    let derivative_files: Vec<String> = std::fs::read_dir(&derivatives)
-        .expect("read the derivatives directory")
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(
-        derivative_files,
-        vec![format!("{simple}.derivatives.cbor")],
+    assert!(
+        !derivatives.exists(),
         "the sentinels write their manifests and no derivative bytes"
     );
 
@@ -673,6 +673,7 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],
@@ -716,15 +717,25 @@ fn previews_are_made_when_what_was_sent_cannot_be_read() {
     drop(ws);
     assert_eq!(made(&make()), (0, 1, 0, 2), "the record names a thumbnail");
 
-    let derivatives = sole_asset_on_disk(&fx.library).0.join("derivatives");
-    std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
+    let (month, id) = sole_asset_on_disk(&fx.library);
+    let derivatives = pictures_of(&fx.library, &month);
+    std::fs::remove_dir_all(&derivatives).expect("take the pictures away");
+    assert_eq!(
+        made(&make()),
+        (1, 1, 0, 2),
+        "the record is there, so its chains go on"
+    );
+    std::fs::remove_dir_all(&derivatives).expect("take the pictures away");
+    std::fs::remove_file(month.join(format!("{}.derivatives.cbor", id.simple())))
+        .expect("and the record");
     assert_eq!(made(&make()), (0, 0, 1, 2), "no chain is begun again");
 
     std::fs::remove_file(fx.library.join(".library/directory.seen.cbor")).expect("no account");
     assert_eq!(made(&make()), (1, 1, 0, 0), "nothing was ever sent");
 }
 
-/// An import makes the thumbnail and says that the preview is still to make; the command makes it.
+/// An import with `--no-previews` makes the thumbnail and says that the preview is still to make; the
+/// command makes it.
 /// A photo with neither, as a build without its codec leaves one, gains both. A run with nothing to
 /// do changes no file.
 #[test]
@@ -745,6 +756,7 @@ fn the_previews_command_makes_what_an_import_left() {
             path(&fx.source),
             "--library",
             path(&fx.library),
+            "--no-previews",
             "--passphrase-stdin",
             "--json",
         ],
@@ -775,7 +787,7 @@ fn the_previews_command_makes_what_an_import_left() {
     assert_eq!(derivative_tiers(&fx.library), (thumbnails, thumbnails, 1));
 
     let (bucket, asset_id) = sole_asset_on_disk(&fx.library);
-    let derivatives = bucket.join("derivatives");
+    let derivatives = pictures_of(&fx.library, &bucket);
     std::fs::remove_dir_all(&derivatives).expect("take the derivatives away");
     let made = make();
     assert_eq!(
@@ -2249,7 +2261,7 @@ fn a_check_after_a_power_cut_names_the_command_for_torn_thumbnails() {
     let previews = [&["library", "previews"], &library[..]].concat();
     fx.run(&previews, true);
     let is_thumbnail = |file: &PathBuf| path(file).contains(".thumbnail.");
-    let thumbnails: Vec<PathBuf> = files_of(&fx.library.join("media"))
+    let thumbnails: Vec<PathBuf> = files_of(&fx.library)
         .into_iter()
         .filter(is_thumbnail)
         .collect();
@@ -2750,4 +2762,34 @@ fn synthetic_jpeg() -> Vec<u8> {
 
     jpeg.extend_from_slice(&[0xFF, 0xD9]); // EOI
     jpeg
+}
+
+/// An import that cannot write the pictures ends well, because the photo is stored whole, and says so
+/// with the reason. The command it names makes them once the place is free.
+#[test]
+fn an_import_that_cannot_write_the_pictures_says_so() {
+    let fx = fixture();
+    let photo = capsule_e2e::fixtures::large_synthetic_jpeg();
+    std::fs::write(fx.source.join("photo.jpg"), photo).expect("write a large photo");
+    let in_the_way = fx.library.join("derivatives");
+    let _ = std::fs::remove_dir_all(&in_the_way);
+    std::fs::write(&in_the_way, b"no folder").expect("a file in the way");
+    let library = ["--library", path(&fx.library), "--passphrase-stdin"];
+    let import = [&["import", path(&fx.source), "--json"], &library[..]].concat();
+    let report: serde_json::Value =
+        serde_json::from_str(&fx.run(&import, true)).expect("one JSON document");
+    assert_eq!(
+        (count(&report, "imported"), count(&report, "errors")),
+        (1, 0)
+    );
+    assert_eq!(count(&report, "pictures_not_written"), 1);
+    let file = &report["outcomes"][0];
+    assert_eq!(file["derivatives"], "not_written");
+    let reason = file["pictures_not_written"].as_str().expect("the reason");
+    assert!(reason.contains(path(&in_the_way)), "{reason}");
+
+    std::fs::remove_file(&in_the_way).expect("clear the way");
+    fx.run(&[&["library", "previews"], &library[..]].concat(), true);
+    let (thumbnails, _, _) = derivative_tiers(&fx.library);
+    assert!(thumbnails > 0);
 }

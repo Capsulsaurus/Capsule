@@ -15,7 +15,7 @@ pub fn synthetic_jpeg() -> Vec<u8> {
 }
 
 /// A 512×512 still of the same construction: past the thumbnail tier's long-edge cap, so the
-/// media stack decodes it and encodes a real JXL thumbnail for the upload ladder's T1 — the
+/// media stack decodes it and encodes a real thumbnail for the upload ladder's T1 — the
 /// still E2E case 2 pushes.
 #[must_use]
 pub fn large_synthetic_jpeg() -> Vec<u8> {

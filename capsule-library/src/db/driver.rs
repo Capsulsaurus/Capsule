@@ -404,6 +404,17 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// Remove a stack and the rows of its members.
+    pub(crate) fn delete_stack(&self, stack_id: &str) -> Result<(), rusqlite::Error> {
+        for delete in [
+            "DELETE FROM stack_members WHERE stack_id = ?1",
+            "DELETE FROM asset_stacks WHERE id = ?1",
+        ] {
+            self.conn.execute(delete, [stack_id])?;
+        }
+        Ok(())
+    }
+
     /// Write a member of a stack. One that left the stack by its register still has its row, which
     /// is written over when it comes back.
     pub fn insert_stack_member(&self, row: &StackMemberRow) -> Result<(), rusqlite::Error> {

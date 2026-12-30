@@ -2,6 +2,7 @@ pub(crate) mod attestations;
 pub(crate) mod auth_gate;
 pub(crate) mod cache;
 pub(crate) mod cut_off;
+pub(crate) mod derivative_root;
 pub(crate) mod error;
 pub(crate) mod filesystem;
 pub(crate) mod init;

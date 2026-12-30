@@ -156,7 +156,7 @@ pub struct IntegrityReport {
     pub cut_short: bool,
     /// Every damaged file, by asset.
     pub findings: Vec<Finding>,
-    /// Every file under `media/` that belongs to nothing, by path. It is no damage, and no repair
+    /// Every file under `media/` and then `derivatives/` that belongs to nothing, by path. It is no damage, and no repair
     /// touches one that is not a lost original.
     pub strays: Vec<Stray>,
     /// Every folder under `media/` that could not be read, and every file that may be a lost
@@ -353,6 +353,7 @@ impl Workspace {
         }
         self.note_shared_folders(&mut report);
         report.strays = unclaimed.settle(self, &found, &report.findings);
+        report.strays.extend(self.stray_derivatives());
         self.find_indexed_without_files(&found, &mut report);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
         assets.sort_unstable_by_key(|asset| asset.asset_id);

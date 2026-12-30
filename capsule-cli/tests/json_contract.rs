@@ -1751,10 +1751,13 @@ fn trash_json_names_an_asset_whose_files_cannot_be_read() {
             .expect("its original")
     };
     // A file in the place of the directory cannot be listed, whoever runs the test.
-    let derivatives = original.with_file_name("derivatives");
-    if derivatives.exists() {
-        std::fs::remove_dir_all(&derivatives).expect("remove the derivatives");
-    }
+    let media = library.join("media");
+    let month = original
+        .parent()
+        .and_then(|dir| dir.strip_prefix(media).ok());
+    let derivatives = library.join("derivatives").join(month.expect("its month"));
+    let _ = std::fs::remove_dir_all(&derivatives);
+    std::fs::create_dir_all(derivatives.parent().expect("a year")).expect("make the year");
     std::fs::write(&derivatives, b"").expect("block the directory");
 
     let listed = run_json(&scratch, &["trash", "list"]);

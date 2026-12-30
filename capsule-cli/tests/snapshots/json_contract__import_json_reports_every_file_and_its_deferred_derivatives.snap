@@ -33,6 +33,7 @@ status: 0
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/clip.mp4",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "imported"
     },
@@ -46,6 +47,7 @@ status: 0
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/empty",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "imported"
     },
@@ -59,6 +61,7 @@ status: 0
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/iphone.heic",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "imported"
     },
@@ -72,10 +75,12 @@ status: 0
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/scan.pdf",
+      "pictures_not_written": null,
       "preview_to_make": false,
       "status": "imported"
     }
   ],
+  "pictures_not_written": 0,
   "planned": 4,
   "planned_bytes": 65,
   "previews_to_make": 0,

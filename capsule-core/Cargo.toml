@@ -24,14 +24,11 @@ native = ["mls", "media", "dep:rawshift-image-metadata", "dep:rawshift-video"]
 # gamut crates encode. Implied by `native`, so the CLI, the tests and the mobile FFI all carry
 # decoders; **excluded** from the `wasm32-unknown-unknown` sealing build (`--no-default-features`),
 # to which the whole stack is irrelevant. Every enabled codec is pure Rust and links no C, which
-# is what keeps the mobile cross-builds working — see the dependency's own comment for why WebP
-# is not among them. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
+# is what keeps the mobile cross-builds working. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
 # placeholder must not depend on which client imported the photo.
 media = [
     "dep:rawshift-image",
-    "dep:gamut-avif",
     "dep:gamut-core",
-    "dep:gamut-core-2",
     "dep:gamut-icc",
     "dep:gamut-isobmff",
     "dep:gamut-jpeg",
@@ -43,14 +40,11 @@ media = [
 # and every `rust-cross` target build, so keeping it out of it is what keeps those builds pure
 # Rust. `capsule-cli` enables it — the stabilize-first consumer that runs on real libraries.
 #
-# - `gamut-jxl` — the **lossy** JXL master: the reference C++ libjxl, built from source and
+# - `gamut-jxl` — an export as JPEG XL: the reference C++ libjxl, built from source and
 #   statically linked by `gamut-jxl-sys` (cmake plus a C++17 toolchain on the build host; no
-#   bindgen). It is the only JXL encoder gamut has, so without this feature the JXL master
-#   is a recorded deferral. Built from source rather than a system libjxl because no build host Capsule targets ships one reliably.
+#   bindgen). It is the only JXL encoder gamut has. No derivative is made with it. Built from source rather than a system libjxl because no build host Capsule targets ships one reliably.
 #   libjxl and its bundled highway, brotli and skcms are BSD-3 / MIT / Apache-2.0:
 #   attribution-only.
-#
-# The AVIF delivery variant needs no feature: `gamut-avif` below is a pure-Rust AV1 encoder.
 #
 # HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
 # decoder libde265 are both LGPL-3.0, which .claude/rules/dependencies.md and `deny.toml` exclude
@@ -141,9 +135,7 @@ libm = "0.2.16"
 # *portability* decision. Every codec below is gamut's, pure Rust, unless it says otherwise:
 #
 # - `jpeg-decode` / `png-decode` — the two formats every library holds.
-# - `jxl-decode`    — jxl-rs through `gamut-jxl`. `image/jxl` is the tier table's committed
-#                     *master* format, but gamut's only encoder for it is libjxl, the opt-in
-#                     `media-linked-codecs` feature above.
+# - `jxl-decode`    — jxl-rs through `gamut-jxl`.
 # - `avif-decode` / `webp-decode` / `tiff-decode` — the other gamut decoders.
 # - `gif-decode` / `ppm-decode` — the `gif` crate (MIT or Apache-2.0) and `zune-ppm` (MIT,
 #                     Apache-2.0 or Zlib), which upstream keeps as exceptions to its gamut
@@ -186,7 +178,7 @@ rawshift-image-metadata = { workspace = true, features = ["exif"], optional = tr
 # `symphonia-format-mkv` (MPL-2.0, linked unmodified, in `NOTICE`), and `avi` adds no other crate.
 # Refused: `mxf`, which no import takes for a video.
 rawshift-video = { workspace = true, features = ["mp4", "mkv", "avi"], optional = true }
-# The encoders of a plaintext export (`media::rendition`) and, for JXL, of the master derivative,
+# The encoders of a plaintext export (`media::rendition`) and, for JPEG, of the still derivatives,
 # called directly because rawshift only decodes. They are the crates rawshift decodes with, at the
 # commit `[patch.crates-io]` in the root manifest names. `gamut-icc` writes the sRGB profile of an
 # export whose source has none. `gamut-isobmff` is not an encoder: it is the box reader rawshift opens
@@ -198,18 +190,6 @@ gamut-isobmff = { version = "4.0.0", optional = true }
 gamut-jpeg = { version = "1.0.0", optional = true }
 gamut-jxl = { version = "1.0.0", default-features = false, features = ["encode"], optional = true }
 gamut-png = { version = "1.0.0", optional = true }
-# The AVIF delivery variant's encoder, the one derivative encoder in every `media` build, so the
-# mobile FFI writes AVIF thumbnails.
-# It is an old release on purpose (issue #1924): the encoder of the gamut commit rawshift decodes with
-# takes about 60 times as long at its default effort and 15 times at its fastest, for about half the
-# bytes. Move to a later one when it is as fast. It never sees a file from outside, only pixels.
-# The two versions are exact: another one may be slow or write other bytes. `[patch.crates-io]` does
-# not reach them, because its gamut crates are later major versions. The AV1 encoder itself,
-# `gamut-av1` 0.4.1, comes in through `gamut-avif`, and only `Cargo.lock` holds its version. If it
-# moves, `each_derivative_is_its_golden` (`src/media/tests.rs`) fails on other AVIF bytes, but no
-# test notices a slower encoder: time one before accepting an update.
-gamut-avif = { version = "=1.1.0", optional = true }
-gamut-core-2 = { package = "gamut-core", version = "=2.0.1", optional = true }
 # `schema` feature only. Never enable `preserve_order`: feature unification would turn on
 # serde_json's and reorder every committed JSON artifact in the workspace.
 schemars = { version = "1.2.3", optional = true, features = ["uuid1"] }
@@ -330,8 +310,8 @@ ring = { workspace = true }
 # The encoders the fixtures need and the shipping graph does not. Cargo unifies features per build,
 # so a `cargo build` without `media-linked-codecs` links no JXL encoder. Here it adds libjxl (cmake
 # and a C++ toolchain), which a workspace build links anyway through `capsule-cli`'s
-# `media-linked-codecs`. The AVIF fixtures come from the release rawshift decodes with, because the
-# shipped encoder cannot write the EXIF that some of them carry. `flate2` deflates a TIFF strip.
+# `media-linked-codecs`. The AVIF fixtures come from the release rawshift decodes with. `flate2`
+# deflates a TIFF strip.
 flate2 = "1.1.10"
-gamut-avif-3 = { package = "gamut-avif", version = "3.0.0" }
+gamut-avif = "3.0.0"
 gamut-jxl = { version = "1.0.0", default-features = false, features = ["encode"] }
