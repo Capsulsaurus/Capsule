@@ -259,7 +259,7 @@ impl Workspace {
             .recorded_owner(asset_id)
             .unwrap_or(OriginalOwner::Device);
         self.link_original(&media, &entry)?;
-        self.write_staged_asset(&entry, None)?;
+        self.write_staged_asset(&entry, super::import::OriginalToWrite::Placed)?;
         self.persist_derivatives(&entry, &derivatives);
         self.index_asset_with_original(
             &entry,

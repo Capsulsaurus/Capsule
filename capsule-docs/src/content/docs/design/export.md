@@ -32,7 +32,7 @@ T2. An export writes no ciphertext and changes no asset, metadata or provenance.
 
 T3. A remote original is verified against its content address before its plaintext is used, and every original's plaintext against its signed digest while it is written. An entry that fails is never left looking complete.
 
-T4. Names are generated and never taken verbatim from metadata, so nothing is written outside the destination.
+T4. A name from metadata is used only once it is known to be one plain name (:rule[N4]), so nothing is written outside the destination.
 
 T5 (planned #1614). Renditions of bytes that came from elsewhere decode only where [](/design/clients/#sandboxed-decoder) allows.
 
@@ -92,7 +92,7 @@ A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB ar
 
 O1. The plan counts the originals whose place came from the file itself, and the run warns before it starts. It also says how many videos leave as they came in, because nothing reads a place out of a video. A search that was read otherwise than typed, or that stopped early, is a warning too, since a misspelt exclusion excludes nothing. Removing what a file embeds needs a rendition kind, whose output carries its colour profile and no other metadata.
 
-O2. A Live Photo's still and clip, and a RAW and its JPEG, form one file group: one name stem, one folder, one archive part, never split. "Still only" drops the clip, and "primary only" keeps each stack's primary.
+O2. A Live Photo's still and clip, and a RAW and its JPEG, form one file group: one folder, one archive part, never split. They share one name stem, unless they were imported under names with two. "Still only" drops the clip, and "primary only" keeps each stack's primary.
 
 O3. Coarse location is the grid of [](/design/metadata/privacy/#coarse-location). Strip removes location from the sidecars. A rendition never holds one.
 
@@ -110,15 +110,15 @@ O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a stati
 
 :::rules[Names]{complete}
 
-N1. One plan always gives the same names. The extension of a rendition is its kind's. An original's is the one the library keeps it under, never the text of the imported name.
+N1. One plan always gives the same names. An original that leaves under its imported name (:rule[N2]) has exactly that name, in the same case and with the same ending, or with none if it has none. There are two exceptions: a name the destination cannot hold (:rule[N4]) and a name that is taken (:rule[N5]). The plan and the report list each original that has another name than it was imported with, and why. A rendition keeps what is before the ending and has the ending of its kind. Under any other name an original has the ending of its content type.
 
 N2. `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHMMSS` when none is recorded or the name may not leave. The share preset uses the capture time unless this export keeps the names.
 
 N3. `title` is the first line of the caption, or else `original`. `sequential` is the prefix with a zero-padded counter, oldest first. `id` is the asset id.
 
-N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped (`nul.txt` is `nul_.txt`), and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
+N4. A name is NFC and UTF-8. An imported name is written as it is where the destination can hold it. An archive, a network drive and a Windows filesystem (FAT, exFAT, NTFS) hold a name that every common system takes. A folder on a Unix filesystem holds any other too, but for one with a `/`, a `\`, a control character or a character that turns text around. No name of more than 220 bytes is held, so that the endings of its sidecars fit. In a name that is not held, and in any that is not an imported one, each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped (`nul.txt` is `nul_.txt`), and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
 
-N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains a space and `(2)`, then `(3)`, shared by a file group. No two files of a plan have one path, sidecars, the checksums and the manifest included.
+N5. Collisions are resolved in plan order, and neither case nor the way an accent is written tells two names apart. A later one gains a space and `(2)`, then `(3)`, before its ending, shared by a file group. Imported names are compared whole, so `a.jpg` and `a.png` both stay. Names that Capsule makes up are compared without their extension. No two files of a plan have one path, sidecars, the checksums and the manifest included.
 
 N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset is written once. A photo in several albums is written once per album when folders are albums, and else once. A copy of the whole library that is not in album folders lists every album in the JSON sidecar, and any other export only the asset's own.
 
@@ -132,11 +132,11 @@ N7. A file's modification time is its effective capture time, in a ZIP as the UT
 
 S1. A sidecar is made from the stripped copy and never from the library's own.
 
-S2. XMP is `{stem}.xmp`, or `{name}.{ext}.xmp` where two files share a stem. It carries caption, title, labels, rating, effective capture time, location and, when kept, regions as Metadata Working Group regions.
+S2. XMP is `{stem}.xmp`, or `{name}.{ext}.xmp` where two photos share a stem or the user's own file has the first name. It carries caption, title, labels, rating, effective capture time, location and, when kept, regions as Metadata Working Group regions.
 
 S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, what the imported one was taken from, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest. The format is its first key.
 
-S4. Another program's files attached to a photo leave beside its original as they are, and the options for what these sidecars hold do not touch them (:rule[design/organization#F6]).
+S4. Another program's files attached to a photo leave beside its original as they are, under their imported names. Where that name would not say which photo a file is of, it is named after the photo, so `a.jpg.dop` goes with `a (2).jpg` as `a (2).jpg.dop`. That is a rename the report lists (:rule[N1]). An import attaches the file again, and the options for what these sidecars hold do not touch them (:rule[design/organization#F6]).
 
 :::
 
@@ -204,9 +204,9 @@ R12. An export writes over no file, on its first run or a resumed one. One in th
 
 :::rules[The export command]{complete}
 
-L1. `capsule export` reaches every option, and `resume`, `list` and `cancel` act on jobs. A dry run prints entries, bytes, parts, refusals and warnings, and writes nothing. The backup artifact is another command.
+L1. `capsule export` reaches every option, and `resume`, `list` and `cancel` act on jobs. A dry run prints entries, bytes, parts, refusals, renamed originals and warnings, and writes nothing. The backup artifact is another command.
 
-L2. `--json` prints one report on standard output: job, outcomes and what was stripped.
+L2. `--json` prints one report on standard output: job, outcomes, renamed originals and what was stripped.
 
 L3. Progress goes to standard error. Plain progress is a whole line every few seconds, with no spinner, cursor movement or colour, and JSON progress is one event per line.
 
@@ -246,8 +246,8 @@ I5. A sidecar does not say whether a value was stripped, was removed by the user
 
 - Reading: `capsule-library/src/import/archive/tests.rs::an_entry_that_is_not_what_it_declares_is_refused`, `capsule-library/src/import/archive/tests.rs::names_never_leave_the_archive_and_never_merge`, `capsule-library/src/import/archive/tests.rs::arbitrary_bytes_never_panic`.
 
-- Attached files: :rule[S4]: `capsule-library/src/lifecycle/attachments/tests.rs::an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back`.
-- Names: `capsule-library/src/export/names/tests.rs::a_component_is_a_name_every_file_system_takes`, `no_text_leaves_its_folder` and `names_that_differ_in_case_alone_are_the_same_name` in the same file, and `capsule-library/src/export/tests.rs::every_selection_and_scheme_has_its_names`.
+- Attached files: :rule[S4]: `capsule-library/src/lifecycle/attachments/tests.rs::an_export_writes_the_files_beside_their_photo_and_an_import_takes_them_back`, `capsule-library/src/lifecycle/attachments/tests.rs::an_exported_file_is_named_after_its_photo`.
+- Names: `capsule-library/src/export/names/tests.rs::a_component_is_a_name_every_file_system_takes`, `no_text_leaves_its_folder`, `names_that_differ_in_case_alone_are_the_same_name`, `an_imported_name_is_kept_where_the_target_holds_it` and `an_archive_and_a_windows_filesystem_take_portable_names` in the same file, and `capsule-library/src/export/tests.rs::every_selection_and_scheme_has_its_names`, `capsule-library/src/export/tests.rs::an_archive_gives_originals_the_names_they_came_with`, `capsule-library/src/export/tests.rs::a_name_that_is_taken_is_said_to_be`, `capsule-cli/tests/import_round_trip.rs::awkward_names_come_through_a_copying_import`.
 - What leaves: `capsule-library/src/export/tests.rs::the_share_preset_takes_away_what_the_archive_preset_keeps`, `capsule-library/src/export/tests.rs::hidden_and_trashed_photos_stay_unless_the_hidden_ones_are_asked_for`, `capsule-library/src/export/tests.rs::a_rendition_is_smaller_and_what_cannot_be_rendered_is_refused`, `capsule-library/src/lifecycle/drops/tests.rs::an_exported_avif_of_a_guest_reaches_no_platform_decoder`.
 - Groups and parts: `capsule-library/src/export/tests.rs::a_pair_shares_one_name_and_one_archive`, `capsule-library/src/export/tests.rs::no_two_files_of_a_plan_share_a_path`.
 - Formats: `capsule-library/src/export/archive/tests.rs::a_zip_streams_its_entries_and_keeps_both_times`, `a_zip_of_more_entries_than_the_old_field_holds_is_read_back` and `a_tar_keeps_long_names_and_old_dates` in the same file. `archives_past_four_gigabytes_open_in_other_tools` there writes 8 GiB and is run by hand: Info-ZIP, 7-Zip and Python read the result.

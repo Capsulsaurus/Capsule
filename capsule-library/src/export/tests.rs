@@ -261,7 +261,7 @@ fn every_selection_and_scheme_has_its_names() {
         let plan = plan(ws, options, Path::new("/nowhere"));
         plan.entries().map(|e| e.path.clone()).collect::<Vec<_>>()
     };
-    let original = ["IMG_1.png", "img_1 (2).png", "IMG_2.png", "x.png"];
+    let original = ["IMG_1.PNG", "img_1 (2).png", "IMG_2.png", "x.png"];
     assert_eq!(names(ws, &|_| {}), original);
     let trip = lib.album;
     assert_eq!(
@@ -292,7 +292,7 @@ fn every_selection_and_scheme_has_its_names() {
     );
     assert_eq!(
         names(ws, &|o| o.folders = Folders::AlbumMonth)[0],
-        "Trip/2024/06/IMG_1.png"
+        "Trip/2024/06/IMG_1.PNG"
     );
     assert_eq!(
         names(ws, &|o| o.folders = Folders::Day)[1],
@@ -331,8 +331,8 @@ fn a_pair_shares_one_name_and_one_archive() {
     let expected = [
         "shot.dng",
         "shot.dng.xmp",
-        "shot.png",
-        "shot.png.xmp",
+        "a.png",
+        "a.png.xmp",
         "b.png",
         "b.xmp",
         "c.png",
@@ -805,6 +805,110 @@ fn a_video_is_said_to_be_unexamined() {
         (plan.with_embedded_location, plan.videos_unexamined),
         (0, 1)
     );
+}
+
+/// The archive preset gives every original back under the name it came with. Two photos of one stem
+/// have different names, and then each has sidecars named after its whole name.
+#[test]
+fn an_archive_gives_originals_the_names_they_came_with() {
+    let names = [
+        "holiday.jpg",
+        "UPPER.Final.PNG",
+        "README",
+        ".hidden",
+        "holiday.PNG",
+        "x.json",
+        "trailing.",
+    ];
+    let lib = library(&names);
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.folders = Folders::None;
+    let zipped = plan(&lib.ws, options.clone(), Path::new("/nowhere"));
+    let photos = |plan: &Plan| {
+        let photos = plan.entries().filter(|entry| entry.role == Role::Original);
+        photos.map(|entry| entry.path.clone()).collect::<Vec<_>>()
+    };
+    let mut portable = names;
+    portable[6] = "trailing";
+    assert_eq!(photos(&zipped), portable);
+    let said = |plan: &Plan| {
+        let renamed = plan.renamed.iter();
+        renamed
+            .map(|file| (file.imported.clone(), file.path.clone(), file.reason))
+            .collect::<Vec<_>>()
+    };
+    let shortened = ("trailing.".into(), "trailing".into(), RenameReason::NotHeld);
+    assert_eq!(said(&zipped), [shortened]);
+    let of = |at: usize| {
+        let its = zipped
+            .entries()
+            .filter(|entry| entry.asset == lib.photos[at]);
+        its.map(|entry| entry.path.as_str()).collect::<Vec<_>>()
+    };
+    let long = ["holiday.jpg", "holiday.jpg.xmp", "holiday.jpg.json"];
+    assert_eq!(of(0), long);
+    let short = ["UPPER.Final.PNG", "UPPER.Final.xmp", "UPPER.Final.PNG.json"];
+    assert_eq!(of(1), short);
+    assert_eq!(of(2), ["README", "README.xmp", "README.json"]);
+    assert_eq!(of(3), [".hidden", ".hidden.xmp", ".hidden.json"]);
+
+    // What the names promise is what is written.
+    let out = TempDir::new().unwrap();
+    options.container = Container::Folder;
+    let plain = plan(&lib.ws, options.clone(), out.path());
+    let report = run(&lib.ws, &plain);
+    assert!(report.is_complete());
+    assert_eq!(report.renamed, plain.renamed);
+    let files = tree(out.path());
+    for (n, path) in (1_u16..).zip(photos(&plain)) {
+        assert_eq!(files[&path], png(n * 1000), "{path}");
+    }
+
+    // A converted copy has the ending of its format, and is no renamed original.
+    options.kind = Kind::Png;
+    options.container = Container::Zip;
+    options.sidecars = Sidecars::default();
+    let converted = plan(&lib.ws, options, Path::new("/nowhere"));
+    let converted_names = paths(&converted);
+    assert_eq!(converted_names[..2], ["holiday.png", "UPPER.Final.png"]);
+    assert_eq!(converted_names[4], "holiday (2).png");
+    assert_eq!(converted.renamed, []);
+}
+
+/// Under another name, a file of a type Capsule has no word for keeps the ending it has in the
+/// library, however long that is.
+#[test]
+fn an_unknown_type_keeps_its_ending_under_another_name() {
+    let mut lib = library(&[]);
+    let source = TempDir::new().unwrap();
+    for ending in ["0123456789abcdef", "0123456789abcdefg"] {
+        let path = source.path().join(format!("scan.{ending}"));
+        fs::write(&path, ending).unwrap();
+        lib.ws.import_asset(lib.album, &path).unwrap();
+    }
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.folders = Folders::None;
+    options.sidecars = Sidecars::default();
+    options.names = NameScheme::Sequential("s".into());
+    let plan = plan(&lib.ws, options, Path::new("/nowhere"));
+    let mut endings: Vec<_> = paths(&plan).iter().map(|path| &path[3..]).collect();
+    endings.sort_unstable();
+    assert_eq!(endings, ["0123456789abcdef", "bin"]);
+}
+
+/// Of two names that differ in case alone the later one gets a number, and the plan says so.
+#[test]
+fn a_name_that_is_taken_is_said_to_be() {
+    let lib = library(&["IMG_1.JPG", "img_1.jpg", "IMG_1.png", "SHA256SUMS"]);
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.folders = Folders::None;
+    options.sidecars = Sidecars::default();
+    let plan = plan(&lib.ws, options, Path::new("/nowhere"));
+    let expected = ["IMG_1.JPG", "img_1 (2).jpg", "IMG_1.png", "SHA256SUMS (2)"];
+    assert_eq!(paths(&plan), expected);
+    let renamed: Vec<_> = plan.renamed.iter().map(|r| (r.asset, r.reason)).collect();
+    let clash = RenameReason::Clash;
+    assert_eq!(renamed, [(lib.photos[1], clash), (lib.photos[3], clash)]);
 }
 
 /// A RAW and a JPEG of one stem have sidecars named for their files, which a lone photo's may
