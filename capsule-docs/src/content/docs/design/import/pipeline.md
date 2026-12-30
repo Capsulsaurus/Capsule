@@ -162,7 +162,7 @@ E3. The local commit never deletes a source. Move mode releases one only as :rul
 
 E4. Execution reports progress for each candidate, with its outcome.
 
-E5. Each stage of a file reports its own typed event, named by asset: queued, processing, thumbnail ready, encrypting, signing, then done or failed (:rule[development/performance#M7]). Uploading is the transfer's to report, blob by blob.
+E5. Each stage of a file reports its own typed event, named by asset: queued, processing, thumbnail ready, encrypting, signing, then done or failed (:rule[development/performance#M7]). The first two are sent before the file is read. For a file read ahead of its turn they are sent in its turn, with the time at which its reading began. Uploading is the transfer's to report, blob by blob.
 
 E6. While someone listens, a still that decodes is shown before its original is sealed: a thumbnail is written inside the library and announced. It is unsigned, is never uploaded, indexed or listed as a derivative, and is deleted when the import of the file ends, when the signed derivative stands in for it. What a crash leaves is swept at the next open.
 

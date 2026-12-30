@@ -1256,6 +1256,63 @@ impl crate::import::StageObserver for SpoilsFirstCopy {
     }
 }
 
+/// Spoils the copy of the first file, and the second file itself once that is announced.
+struct SpoilsBoth {
+    first: SpoilsFirstCopy,
+    second: std::path::PathBuf,
+    stages: std::sync::Mutex<Vec<crate::import::StageEvent>>,
+}
+
+impl crate::import::StageObserver for SpoilsBoth {
+    fn now(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn stage(&self, event: crate::import::StageEvent) {
+        self.first.stage(event);
+        let mut stages = self.stages.lock().unwrap();
+        if stages
+            .last()
+            .is_some_and(|last| last.asset_id != event.asset_id)
+        {
+            fs::write(&self.second, vec![8; 100_000]).unwrap();
+        }
+        stages.push(event);
+    }
+}
+
+/// A file that has to be read in its turn is announced before that, and one that then cannot be taken
+/// ends as failed.
+#[test]
+fn a_file_read_in_its_turn_is_announced_first() {
+    use crate::import::ImportStage::{Failed, Processing, Queued};
+
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let photo = vec![7; 100_000];
+    write_files(src.path(), &[("1/a.jpg", &photo), ("2/a.jpg", &photo)]);
+    plan_in_order(src.path(), &["1", "2"]);
+    let mut ws = signed_workspace(lib.path());
+    let observer = std::sync::Arc::new(SpoilsBoth {
+        first: SpoilsFirstCopy {
+            staging: lib.path().join(".library/staging"),
+            spoiled: false.into(),
+        },
+        second: src.path().join("2/a.jpg"),
+        stages: std::sync::Mutex::default(),
+    });
+    ws.observe_import(Some(observer.clone()));
+
+    let summary = import_all(&mut ws, src.path());
+
+    assert_eq!(summary.imported_count(), 0, "{:?}", summary.outcomes);
+    let stages = observer.stages.lock().unwrap();
+    let second = stages.last().unwrap().asset_id;
+    let of_second = stages.iter().filter(|event| event.asset_id == second);
+    let of_second: Vec<_> = of_second.map(|event| event.stage).collect();
+    assert_eq!(of_second, [Queued, Processing, Failed]);
+    assert_ne!(stages[0].asset_id, second);
+}
+
 /// A staged copy that is not what was read is not signed. The second file of the export with the same
 /// bytes was only hashed, so it is read again to stand in (pipeline R1), and is refused if it has
 /// other bytes by then (E10).

@@ -646,8 +646,18 @@ where
             .as_ref()
             .filter(|_| path != candidate.primary_path());
         let enrichment = crate::import::executor::member_enrichment(copies, path, primary);
+        // Its reading is announced before it begins, under the id the asset gets.
+        let asset_id = Uuid::now_v7();
+        let in_turn = decided.read_in_turn(path);
+        let is_announced = in_turn.is_some();
+        if let Some(began) = in_turn {
+            workspace.announce(asset_id, began);
+        }
         let read = match decided.source(path, reader, workspace) {
             Err(NotRead::NoSpace(space)) => {
+                if is_announced {
+                    workspace.give_up(asset_id);
+                }
                 halted = Some(StreamHalt::NoSpace(space));
                 break;
             }
@@ -662,9 +672,11 @@ where
             None => destinations.of(candidate),
         };
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
-        let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, decided.seen(path), asset_id, None) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
+            if is_announced {
+                workspace.give_up(asset_id);
+            }
             let next = seen_size(&decided, path);
             if let Some(found) = volume_trouble(workspace.root(), &e.to_string(), next) {
                 halted = Some(ImportStop::from(found).into());
@@ -700,6 +712,7 @@ where
                 previews: Previews::Now,
             },
             read,
+            is_announced,
         ) {
             Ok(i) => i,
             Err(e) => {

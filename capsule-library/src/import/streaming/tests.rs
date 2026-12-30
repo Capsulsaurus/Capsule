@@ -1552,3 +1552,52 @@ fn a_streamed_file_that_fails_after_it_was_written_is_settled_by_the_next_open()
     assert_eq!(run.files[0].outcome, RecordedOutcome::Imported);
     assert_eq!(ws.asset_ids(), [run.files[0].asset_id.unwrap()]);
 }
+
+/// Removes the staged copy of a file once its processing is announced.
+struct TakesTheCopy {
+    staging: std::path::PathBuf,
+    stages: std::sync::Mutex<Vec<crate::import::ImportStage>>,
+}
+
+impl crate::import::StageObserver for TakesTheCopy {
+    fn now(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn stage(&self, event: crate::import::StageEvent) {
+        self.stages.lock().unwrap().push(event.stage);
+        if event.stage == crate::import::ImportStage::Processing {
+            for copy in fs::read_dir(&self.staging).unwrap() {
+                fs::remove_file(copy.unwrap().path()).unwrap();
+            }
+        }
+    }
+}
+
+/// A file read in its turn is announced before it is decoded: taken away between the two, it makes no
+/// thumbnail.
+#[test]
+fn a_streamed_file_is_announced_before_it_is_read() {
+    use crate::import::ImportStage::{Failed, Processing, Queued};
+
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let picture = crate::lifecycle::derivative_fixtures::jpeg(64, 48, None);
+    fs::write(src.path().join("a.jpg"), picture).unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let observer = std::sync::Arc::new(TakesTheCopy {
+        staging: lib.path().join(".library/staging"),
+        stages: std::sync::Mutex::default(),
+    });
+    ws.observe_import(Some(observer.clone()));
+
+    let report = stream(&mut ws, src.path());
+
+    assert!(
+        matches!(report.outcomes[0].state, StreamedState::ImportFailed(_)),
+        "{report:?}"
+    );
+    assert_eq!(
+        *observer.stages.lock().unwrap(),
+        [Queued, Processing, Failed]
+    );
+}

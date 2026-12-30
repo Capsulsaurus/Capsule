@@ -1523,11 +1523,11 @@ impl Workspace {
             ..SignedImportOptions::default()
         };
         let src = Path::new(file_name);
+        let asset_id = Uuid::now_v7();
         let watched = watched_from_now(self.stage_observer());
+        self.announce(asset_id, watched);
         let read = self.read_staged(staged, src, watched);
-        let asset_id = self
-            .import_read_asset(Uuid::now_v7(), album_id, src, &opts, read)?
-            .asset_id;
+        self.import_read_asset(asset_id, album_id, src, &opts, read, true)?;
         tracing::info!(asset_id = %asset_id, "imported in-memory bytes as a signed asset");
         Ok(asset_id)
     }
@@ -1565,11 +1565,12 @@ impl Workspace {
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
         let watched = watched_from_now(self.stage_observer());
+        self.announce(asset_id, watched);
         let read = Staging::of(&self.root)
             .read(src, true)
             .map_err(|error| read_failed(src, error))
             .and_then(|staged| self.read_staged(staged, src, watched));
-        self.import_read_asset(asset_id, album_id, src, opts, read)
+        self.import_read_asset(asset_id, album_id, src, opts, read, true)
     }
 
     /// Take a `staged` file as far as it goes without the workspace, on this thread.
@@ -1584,7 +1585,23 @@ impl Workspace {
             .map_err(|error| read_failed(src, error.into()))
     }
 
-    /// [`import_asset_as`](Self::import_asset_as) of a `src` that was `read` already.
+    /// Say that the file which becomes `asset_id` is taken up, `at` that time or now. For a file read in
+    /// its turn this comes before the reading, so that whoever listens hears of it while it lasts.
+    pub(crate) fn announce(&self, asset_id: Uuid, at: Watched) {
+        // One moment: the file is waited for no longer, and its work begins.
+        let at = at.or_else(|| watched_from_now(self.stage_observer()));
+        self.stage_at(asset_id, ImportStage::Queued, at);
+        self.stage_at(asset_id, ImportStage::Processing, at);
+    }
+
+    /// Say that nothing more comes of `asset_id`, which was [announced](Self::announce) and whose import does
+    /// not begin.
+    pub(crate) fn give_up(&self, asset_id: Uuid) {
+        self.stage(asset_id, ImportStage::Failed);
+    }
+
+    /// [`import_asset_as`](Self::import_asset_as) of a `src` that was `read` already, and that
+    /// `is_announced` if its reading was announced by [`announce`](Self::announce).
     pub(crate) fn import_read_asset(
         &mut self,
         asset_id: Uuid,
@@ -1592,11 +1609,12 @@ impl Workspace {
         src: &Path,
         opts: &SignedImportOptions,
         read: Result<ReadSource>,
+        is_announced: bool,
     ) -> Result<SignedImport> {
-        // The clock is read where the work was done, which may be a while before its turn.
-        let began = read.as_ref().ok().and_then(|read| read.began);
-        self.stage_at(asset_id, ImportStage::Queued, began);
-        self.stage_at(asset_id, ImportStage::Processing, began);
+        if !is_announced {
+            // Read ahead. The clock was read where the work was done, a while before its turn.
+            self.announce(asset_id, read.as_ref().ok().and_then(|read| read.began));
+        }
         let request = CreateRequest {
             asset_id,
             album_id,
@@ -2263,11 +2281,12 @@ impl Workspace {
         opts: SignedImportOptions,
     ) -> Result<StreamedImport> {
         let watched = watched_from_now(self.stage_observer());
+        self.announce(asset_id, watched);
         let read = Staging::of(&self.root)
             .read(src, true)
             .map_err(|error| read_failed(src, error))
             .and_then(|staged| self.read_staged(staged, src, watched));
-        self.import_read_streaming(asset_id, album_id, src, opts, read)
+        self.import_read_streaming(asset_id, album_id, src, opts, read, true)
     }
 
     /// [`import_asset_streaming`](Self::import_asset_streaming) of a `src` that was `read` already.
@@ -2278,6 +2297,7 @@ impl Workspace {
         src: &Path,
         opts: SignedImportOptions,
         read: Result<ReadSource>,
+        is_announced: bool,
     ) -> Result<StreamedImport> {
         let opts = SignedImportOptions {
             defer_source_release: true,
@@ -2286,8 +2306,14 @@ impl Workspace {
         let move_source = opts.move_source;
         // Listed before the import commits: a process killed right after that has listed what the
         // next run is to release. An entry whose import never commits leaves the list then.
-        self.list_streamed(&asset_id)?;
-        let imported = self.import_read_asset(asset_id, album_id, src, &opts, read)?;
+        if let Err(error) = self.list_streamed(&asset_id) {
+            if is_announced {
+                self.give_up(asset_id);
+            }
+            return Err(error);
+        }
+        let imported =
+            self.import_read_asset(asset_id, album_id, src, &opts, read, is_announced)?;
         Ok(StreamedImport {
             asset_id,
             left_out: imported.left_out,

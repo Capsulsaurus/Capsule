@@ -53,8 +53,8 @@ use crate::library::volume::{Trouble, elsewhere_full, readable, trouble_of};
 use crate::library::{LibraryGone, available_bytes};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{
-    LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Workspace,
-    read_failed, scan_embedded,
+    LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions, Watched,
+    Workspace, read_failed, scan_embedded,
 };
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -922,6 +922,19 @@ impl Decided {
         .ok()
     }
 
+    /// When the reading of the member at `path` began, where some of it is left to do in its turn.
+    /// `None` for one that was read ahead, or could not be.
+    pub(crate) fn read_in_turn(&self, path: &Path) -> Option<Watched> {
+        if self.unread.contains_key(path) {
+            return None;
+        }
+        match self.taken.get(path) {
+            Some(Taken::Read(..)) => None,
+            Some(Taken::Staged(staged, watched)) if staged.copy.is_ok() => Some(*watched),
+            _ => Some(None),
+        }
+    }
+
     /// Take the member at `path` to import it.
     pub(crate) fn source(
         &mut self,
@@ -1016,8 +1029,18 @@ fn execute_candidate(
         let membership = stack_membership(stack, *role, is_primary, seq);
         let other = path != candidate.primary_path();
         let enrichment = member_enrichment(copies, path, primary.as_ref().filter(|_| other));
+        // Its reading is announced before it begins, under the id the asset gets.
+        let asset_id = Uuid::now_v7();
+        let in_turn = decided.read_in_turn(path);
+        let is_announced = in_turn.is_some();
+        if let Some(began) = in_turn {
+            workspace.announce(asset_id, began);
+        }
         let read = match decided.source(path, reader, workspace) {
             Err(NotRead::NoSpace(space)) => {
+                if is_announced {
+                    workspace.give_up(asset_id);
+                }
                 *stopped = Some(ImportStop::NoSpace(space));
                 break;
             }
@@ -1029,6 +1052,9 @@ fn execute_candidate(
         };
         // It was looked at and stays, so no import of it begins.
         if let Err(LifecycleError::LeftInPlace { reason, .. }) = &read {
+            if is_announced {
+                workspace.give_up(asset_id);
+            }
             let outcome = ImportOutcome::LeftInPlace(*reason);
             record.skipped(path, decided.seen(path), &outcome);
             outcomes.push((path.clone(), outcome));
@@ -1058,7 +1084,6 @@ fn execute_candidate(
         };
 
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
-        let asset_id = Uuid::now_v7();
         let group = if relocates {
             GroupText::of(
                 candidate,
@@ -1070,6 +1095,9 @@ fn execute_candidate(
         };
         if let Err(e) = record.importing(path, decided.seen(path), asset_id, group) {
             tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
+            if is_announced {
+                workspace.give_up(asset_id);
+            }
             outcomes.push((
                 path.clone(),
                 ImportOutcome::CorruptUnreadable(unrecorded(workspace.root(), &e)),
@@ -1083,7 +1111,7 @@ fn execute_candidate(
             continue;
         }
 
-        match workspace.import_read_asset(asset_id, album_id, path, &opts, read) {
+        match workspace.import_read_asset(asset_id, album_id, path, &opts, read, is_announced) {
             Ok(receipt) => {
                 decider.made(asset_id);
                 if receipt.flushed {
