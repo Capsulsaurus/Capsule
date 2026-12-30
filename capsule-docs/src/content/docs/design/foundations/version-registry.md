@@ -234,8 +234,8 @@ Nothing is released, so any format may change in place with no bump, reader or m
 `format-break` label, discards test data and re-records the golden fixtures in the same pull request. Overwriting a
 recorded fixture is legitimate only now.
 
-The formats of a client library are the exception. They are pinned earlier, before the first real photo goes into a
-local library, and from then on a change of one ships with its migration
+The formats of a client library are the exception. They are pinned since library version 4, before the first real photo goes into a
+local library, and a change of one ships with its migration
 ([](/design/versioning/#client-library-format)).
 
 ### The Freeze

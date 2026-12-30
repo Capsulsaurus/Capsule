@@ -5,9 +5,8 @@
 //! build that wrote it read back from it. They use throwaway keys and generated photos. Every test
 //! here runs over every one of them, on a copy.
 //!
-//! [`record_the_golden_library`] writes the pair named [`NEWEST`]. Record it again only while no
-//! library that a person keeps can have its format; after that, a change of a format gives
-//! [`NEWEST`] another name and leaves the older pairs as they are.
+//! [`record_the_golden_library`] writes the pair named [`NEWEST`]. A pair in [`PINNED`] is
+//! never recorded again: a change of a format gives [`NEWEST`] another name.
 #![expect(
     clippy::unwrap_used,
     reason = "a failed step names itself by its line, and the test ends there"
@@ -50,6 +49,14 @@ use uuid::Uuid;
 
 /// The golden library [`record_the_golden_library`] writes.
 const NEWEST: &str = "alpha-2";
+
+/// The golden libraries of the pinned formats, with the SHA-256 of the archive and of what was read in
+/// it (design/versioning, rules L1 and L6). Entries are added and never changed.
+const PINNED: [(&str, &str, &str); 1] = [(
+    "alpha-2",
+    "69f9ae3c40ac8b2f3395b93b8935b00bc1a0162e856a25488f6fe805aa836317",
+    "2f8574cd743667bb216724b90a4a4ea7efe10bdb706378d3cda0a8fc0ac7dde5",
+)];
 
 /// It opens nothing but the golden libraries.
 const PASSPHRASE: &[u8] = b"golden library passphrase";
@@ -579,6 +586,18 @@ fn the_newest_golden_library_has_the_library_version_of_this_build() {
         .unwrap();
     let version = read_library_version(&golden.root().join(".library/version.cbor")).unwrap();
     assert_eq!(version.version, CURRENT_LIBRARY_VERSION);
+}
+
+/// A library that somebody keeps may have a pinned format, so nobody records it again.
+#[test]
+fn a_pinned_golden_library_is_as_it_was_recorded() {
+    for (name, archive, contents) in PINNED {
+        for (ending, recorded) in [("tar.gz", archive), ("json", contents)] {
+            let file = golden_dir().join(format!("{name}.{ending}"));
+            let now = hash_bytes(&fs::read(&file).unwrap()).to_hex();
+            assert_eq!(now, recorded, "{}", file.display());
+        }
+    }
 }
 
 /// Until a layout migrator exists, an older library is refused like a newer one. Neither is changed.
