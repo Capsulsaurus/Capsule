@@ -29,7 +29,6 @@ use capsule_core::derivative_format::{
 };
 use uuid::Uuid;
 
-use super::derivatives::local_tiers;
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, original_error};
 use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
@@ -1007,17 +1006,8 @@ impl Workspace {
             blobs: Vec::with_capacity(manifests.len()),
             manifests: Vec::with_capacity(manifests.len()),
         };
-        let local = local_tiers(&manifests);
         for manifest in manifests {
             let role_name = derivative_role_name(manifest.core.role);
-            if local.contains(&manifest.core.role) {
-                tracing::info!(
-                    asset_id = %asset.asset_id,
-                    role = role_name,
-                    "upload bundle: this tier was made again after its record was lost; it stays here"
-                );
-                continue;
-            }
 
             // The marker stays here. A receiver reads from the sidecar's dimensions that the
             // original is this tier. `debug!`, because an expected absence logged as a warning

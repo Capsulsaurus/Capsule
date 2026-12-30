@@ -69,8 +69,10 @@ fn a_photo_made_in_part_is_a_partial_failure() {
 fn what_no_run_can_make_is_said() {
     let mut other = report();
     (other.no_codec, other.not_pictures, other.elsewhere) = (3, 2, 1);
+    other.maybe_sent = 5;
     let text = render(&other);
     assert!(text.contains("3 without one until a build has their codec."));
     assert!(text.contains("2 that are no pictures."));
     assert!(text.contains("1 whose original is not on this device"));
+    assert!(text.contains("5 that may have been sent, with no record left"));
 }

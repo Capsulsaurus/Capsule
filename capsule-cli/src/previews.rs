@@ -48,6 +48,9 @@ pub(crate) struct PreviewsReport {
     pub not_pictures: usize,
     /// Photos whose original is not on this device, or that another device added.
     pub elsewhere: usize,
+    /// Photos that may have been sent and have no record of which pictures were. The next push makes
+    /// what the server does not have.
+    pub maybe_sent: usize,
     /// Photos the run did not come to before it was stopped.
     pub remaining: usize,
     /// Photos that could not be done, or not in full.
@@ -65,6 +68,7 @@ impl From<MissingDerivatives> for PreviewsReport {
             no_codec: run.no_codec,
             not_pictures: run.not_pictures,
             elsewhere: run.elsewhere,
+            maybe_sent: run.maybe_sent,
             remaining: run.remaining,
             failed: failed
                 .map(|(asset_id, reason)| FailedPhoto { asset_id, reason })
@@ -112,6 +116,11 @@ fn render(report: &PreviewsReport) -> String {
     say(
         report.elsewhere,
         "whose original is not on this device, or that another device added.",
+    );
+    say(
+        report.maybe_sent,
+        "that may have been sent, with no record left of which pictures were; the next push makes \
+         what the server does not have.",
     );
     for photo in &report.failed {
         lines.push(format!("{}: {}", photo.asset_id, photo.reason));

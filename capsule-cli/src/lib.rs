@@ -682,10 +682,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
                 let sent = sent::known(ws.device_id()).await;
-                ws.note_sent(sent.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "previews: every photo counts as sent");
-                    ws.asset_ids()
-                }));
+                ws.note_sent(sent.map_err(|error| {
+                    eyre!("What was sent before cannot be read, so no previews are made: {error}")
+                })?);
                 previews::make(&ws, &library, json)?;
             }
             LibraryCommands::Quarantine {

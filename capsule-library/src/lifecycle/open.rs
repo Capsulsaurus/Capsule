@@ -263,8 +263,8 @@ fn original_extensions(dir: &Path, asset_id: &Uuid) -> Vec<String> {
 }
 
 /// The UTC timestamp of the first instant of the `{YYYY}/{YYYY-MM}` bucket `dir` names — a value
-/// that provably resolves back to `dir` through [`media_dir`], used as the fallback when an
-/// asset's recorded capture time does not.
+/// that provably resolves back to `dir` through [`media_dir`](super::media_dir), used
+/// as the fallback when an asset's recorded capture time does not.
 pub(super) fn month_dir_timestamp(dir: &Path) -> i64 {
     let parse = || -> Option<i64> {
         let name = dir.file_name()?.to_string_lossy().into_owned();

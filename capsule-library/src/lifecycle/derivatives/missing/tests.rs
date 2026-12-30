@@ -43,6 +43,7 @@ fn everything() -> Lacks {
     Lacks {
         wanted: missing_from(&[]),
         anew: Vec::new(),
+        withheld: false,
     }
 }
 
@@ -388,6 +389,7 @@ fn a_refused_variant_is_reported_and_the_others_are_kept() {
     assert!(avif.is_encodable() && !webp.is_encodable());
     let settle = |wanted: Vec<StillVariant>| {
         let lacks = Lacks {
+            withheld: false,
             wanted,
             anew: Vec::new(),
         };
@@ -453,9 +455,7 @@ fn tear_thumbnail(ws: &Workspace, id: Uuid, ext: &str) {
 /// bytes are the AVIF's, which only a decoder would notice.
 fn with_a_sound_webp(ws: &Workspace, id: Uuid) -> DerivativeManifest {
     let of_avif = |m: &DerivativeManifest| m.core.format == DerivativeFormat::Avif.mime();
-    let mut avif = stored(ws, id).into_iter().find(of_avif).unwrap();
-    // It is the first of the record, so it begins the chain.
-    avif.core.prior_provenance_hash = None;
+    let avif = stored(ws, id).into_iter().find(of_avif).unwrap();
     let mut webp = avif.clone();
     webp.core.format = DerivativeFormat::WebP.mime().to_owned();
     fs::copy(thumbnail_of(ws, id, "avif"), thumbnail_of(ws, id, "webp")).unwrap();
@@ -609,6 +609,7 @@ fn a_tier_stays_when_the_encoder_refuses_a_sound_format_of_it() {
 
         let tier = DerivativeTier::Thumbnail;
         let lacks = Lacks {
+            withheld: false,
             wanted: vec![(tier, avif), (tier, webp)],
             anew: vec![tier.role()],
         };
@@ -666,55 +667,89 @@ fn an_upload_cut_before_its_receipt_begins_no_second_chain() {
     }
 }
 
-/// A photo that may be sent and lost its record of derivatives gets its pictures again for this
-/// device alone: a chain begun for them could be a second one. Once the feed is read and lists none
-/// of a tier, that tier is begun properly and sent.
+/// A photo that may be sent and lost its record of derivatives gets no new chain, which could be a
+/// second one. Once the feed is read and lists none of a tier, that tier is begun and sent.
 #[test]
-fn pictures_made_after_a_lost_record_stay_here_until_the_feed_lists_none() {
+fn nothing_is_signed_after_a_lost_record_until_the_feed_lists_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    let withheld = MissingDerivatives {
+        maybe_sent: 1,
+        ..MissingDerivatives::default()
+    };
+    let lose = |ws: &Workspace| {
+        fs::remove_file(record_of(ws, id)).unwrap();
+        assert_eq!(run(ws), withheld);
+        assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+        assert_eq!(stored(ws, id), []);
+    };
+    ws.upload_bundle(&id).unwrap();
+    lose(&ws);
+    ws.note_sent([id]);
+    assert_eq!(run(&ws), withheld);
+
+    // The feed lists the thumbnail and no preview. The new record must not pass for the lost one.
+    ws.note_listed(id, [DerivativeRole::Thumbnail]);
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Preview));
+    assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+    ws.note_sent([id]);
+    assert_eq!(run(&ws), withheld);
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), sent(&bundle));
+
+    // That bundle may have arrived, so what the feed listed before it no longer counts.
+    lose(&ws);
+
+    // The feed lists neither.
+    ws.note_listed(id, []);
+    let bundle = ws.upload_bundle(&id).unwrap();
+    assert_eq!(sent(&bundle), both_tiers());
+    assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+    assert_eq!(run(&ws).complete, 1);
+}
+
+/// A thumbnail begun beside a preview that others have would make a record that passes for a whole
+/// one, and a preview begun after it would be a second one.
+#[test]
+fn no_thumbnail_is_begun_beside_a_lost_preview() {
     let dir = tempfile::tempdir().unwrap();
     let (mut ws, album) = workspace(&dir.path().join("library"));
     let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
     ws.upload_bundle(&id).unwrap();
     fs::remove_file(record_of(&ws, id)).unwrap();
+    ws.note_listed(id, [DerivativeRole::Preview]);
+    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+    assert_eq!(run(&ws).maybe_sent, 1);
+}
 
-    run(&ws);
-    assert_eq!(held(&ws, id), both_tiers());
-    for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
-        assert!(
-            ws.stored_derivative(&id, role).unwrap().is_some(),
-            "{role:?}"
-        );
+/// Photos that never left the library get all their pictures back, whatever became of the folder.
+#[test]
+fn a_library_that_was_never_uploaded_gets_every_picture_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let ids = [40, 41, 42].map(|height| {
+        let photo = jpeg(3200, height, None);
+        import(&mut ws, album, dir.path(), &format!("{height}.jpg"), &photo)
+    });
+    assert_eq!(run(&ws).previews, 3);
+    for id in ids {
+        let folder = ws.derivatives_dir(&ws.assets[&id]);
+        if folder.exists() {
+            fs::remove_dir_all(folder).unwrap();
+        }
     }
-    assert!(!is_linked(&ws, album, id, &stored(&ws, id)));
-    let local = stored(&ws, id);
-    let bundle = ws.upload_bundle(&id).unwrap();
-    assert_eq!(
-        (sent(&bundle).len(), bundle.derivative_manifests.len()),
-        (0, 0)
-    );
 
-    // What is made of them later stays with them.
-    tear_thumbnail(&ws, id, "avif");
-    run(&ws);
-    assert!(stored(&ws, id).len() > local.len());
-    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
-
-    // The feed lists the thumbnail and no preview.
-    ws.note_listed(id, [DerivativeRole::Thumbnail]);
-    let bundle = ws.upload_bundle(&id).unwrap();
-    assert_eq!(sent(&bundle), one_tier(DerivativeRole::Preview));
-    let preview: Vec<_> = stored(&ws, id)
-        .into_iter()
-        .filter(|m| m.core.role == DerivativeRole::Preview)
-        .collect();
-    assert!(is_linked(&ws, album, id, &preview));
-    let again = ws.upload_bundle(&id).unwrap();
-    assert_eq!(again.derivative_manifests, bundle.derivative_manifests);
-
-    // That bundle may have arrived, so what the feed listed before it no longer counts.
-    fs::remove_file(record_of(&ws, id)).unwrap();
-    run(&ws);
-    assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), []);
+    let report = run(&ws);
+    assert_eq!((report.thumbnails, report.previews), (3, 3), "{report:?}");
+    assert_eq!((report.maybe_sent, report.failed.len()), (0, 0));
+    for id in ids {
+        for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+            assert!(ws.stored_derivative(&id, role).unwrap().is_some());
+        }
+        assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+        assert_eq!(sent(&ws.upload_bundle(&id).unwrap()), both_tiers());
+    }
 }
 
 /// The feed says that a photo has no thumbnail there, so a chain made for it is the first.

@@ -26,9 +26,7 @@ use super::super::{
     AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted,
 };
 use super::ahead::{Allowance, Limits, ahead};
-use super::{
-    ExistingDerivatives, Sealing, StillSource, decode_still, local_tiers, stored_manifests,
-};
+use super::{ExistingDerivatives, Sealing, StillSource, decode_still, stored_manifests};
 use crate::exif::ExifExtract;
 use crate::import::CancellationToken;
 use crate::library::media_name::Record;
@@ -53,6 +51,9 @@ pub struct MissingDerivatives {
     /// Photos whose original is not on this device, or that another device added. That device's
     /// derivatives come from the server.
     pub elsewhere: usize,
+    /// Photos that may have been sent and whose record of derivatives does not say what was. The next
+    /// push that reads the feed makes what the server does not have.
+    pub maybe_sent: usize,
     /// Photos nothing could be made of, or not everything, and why.
     pub failed: Vec<(Uuid, String)>,
     /// Photos a cancelled run did not come to.
@@ -86,6 +87,9 @@ struct Lacks {
     wanted: Vec<StillVariant>,
     /// The tiers whose manifests are replaced by those of `wanted`, and not continued.
     anew: Vec<DerivativeRole>,
+    /// Whether more is missing that must not be made, because it may have been sent
+    /// ([`Workspace::lost_tiers`]).
+    withheld: bool,
 }
 
 /// What became of one [`Job`] before it was signed.
@@ -93,6 +97,8 @@ enum Made {
     Encoded(EncodedStill),
     NoCodec,
     NotAPicture,
+    /// All it lacks may have been sent.
+    Withheld,
     Failed(String),
     /// The run ended first.
     GivenUp,
@@ -146,6 +152,9 @@ impl Job {
                 return Ok(Made::NoCodec);
             }
             Some(_) => {}
+        }
+        if self.lacks.wanted.is_empty() {
+            return Ok(Made::Withheld);
         }
         if size > MAX_HELD_STILL_BYTES {
             return Ok(Made::Failed("the file is too large to decode".to_owned()));
@@ -219,7 +228,10 @@ impl Workspace {
             }
             let lacks = stored_manifests(&self.derivatives_dir(asset), asset_id)
                 .map(|manifests| self.lacks(asset, &manifests));
-            if lacks.as_ref().is_ok_and(|lacks| lacks.wanted.is_empty()) {
+            if lacks
+                .as_ref()
+                .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
+            {
                 report.complete += 1;
             } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
                 report.elsewhere += 1;
@@ -248,6 +260,7 @@ impl Workspace {
             made = report.made,
             no_codec = report.no_codec,
             elsewhere = report.elsewhere,
+            maybe_sent = report.maybe_sent,
             failed = report.failed.len(),
             remaining = report.remaining,
             "derivatives: the missing ones were made"
@@ -268,6 +281,7 @@ impl Workspace {
                         report.made += usize::from(!roles.is_empty());
                         report.thumbnails += has(DerivativeRole::Thumbnail);
                         report.previews += has(DerivativeRole::Preview);
+                        report.maybe_sent += usize::from(job.lacks.withheld);
                         if !refused.is_empty() {
                             report.failed.push((job.asset_id, made_in_part(&refused)));
                         }
@@ -277,6 +291,7 @@ impl Workspace {
             }
             Made::NoCodec => report.no_codec += 1,
             Made::NotAPicture => report.not_pictures += 1,
+            Made::Withheld => report.maybe_sent += 1,
             Made::Failed(reason) => report.failed.push((job.asset_id, reason)),
             // Only a run that is over gives a job up, and this one is not.
             Made::GivenUp => report.remaining += 1,
@@ -296,60 +311,37 @@ impl Workspace {
                 return;
             }
         };
-        // With no record at all a power cut may have taken it. One that names no thumbnail is whole.
         let has = |role| manifests.iter().any(|m| m.core.role == role);
-        if !manifests.is_empty() && !has(DerivativeRole::Thumbnail) {
+        if has(DerivativeRole::Thumbnail) && self.is_known_sent(asset) {
             return;
         }
-        if self.send_local_tiers(asset, &manifests) {
+        let mut lacks = self.lacks(asset, &manifests);
+        if has(DerivativeRole::Thumbnail) {
+            // A format that the import could not make of a tier it did make is left to a run.
+            lacks.wanted.retain(|(tier, _)| {
+                let role = tier.role();
+                lacks.anew.contains(&role) || !has(role)
+            });
+        } else if self.may_be_sent(asset) {
+            // The record may have been lost. What the feed does not list is made now, and sent.
+            lacks.wanted.retain(|(tier, _)| !has(tier.role()));
+        } else if !manifests.is_empty() {
+            // The import could make no thumbnail of it.
             return;
         }
-        // An earlier bundle may have carried a record that is gone now.
-        if self.is_known_sent(asset) || (manifests.is_empty() && self.may_be_sent(asset)) {
+        if lacks.wanted.is_empty() {
             return;
         }
         if !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
             return;
         }
-        let mut lacks = self.lacks(asset, &manifests);
-        // A format that the import could not make of a tier it did make is left to a run.
-        lacks.wanted.retain(|(tier, _)| {
-            let role = tier.role();
-            lacks.anew.contains(&role) || !has(role)
-        });
-        if lacks.wanted.is_empty() {
-            return;
-        }
-        self.make_before_upload(asset, manifests, lacks);
-    }
-
-    /// Begin a chain that can be sent for each tier that was kept local and that the feed turned out
-    /// not to list. Returns whether there was one.
-    fn send_local_tiers(&self, asset: &AssetState, manifests: &[DerivativeManifest]) -> bool {
-        let mut anew = local_tiers(manifests);
-        anew.retain(|tier| self.is_listed_without(&asset.asset_id, *tier));
-        if anew.is_empty() || !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
-            return false;
-        }
-        let mut wanted = missing_from(&[]);
-        wanted.retain(|(tier, _)| anew.contains(&tier.role()));
-        self.make_before_upload(asset, manifests.to_vec(), Lacks { wanted, anew });
-        true
-    }
-
-    fn make_before_upload(
-        &self,
-        asset: &AssetState,
-        manifests: Vec<DerivativeManifest>,
-        lacks: Lacks,
-    ) {
         let job = self.job(asset, lacks);
         let kept = match job.work(&()) {
             Made::Encoded(encoded) => self
                 .keep_encoded(asset, manifests, &job.lacks.anew, encoded)
                 .map(drop),
             Made::Failed(reason) => Err(LifecycleError::Io(reason)),
-            Made::NoCodec | Made::NotAPicture | Made::GivenUp => Ok(()),
+            Made::NoCodec | Made::NotAPicture | Made::Withheld | Made::GivenUp => Ok(()),
         };
         if let Err(error) = kept {
             tracing::warn!(
@@ -394,8 +386,13 @@ impl Workspace {
             anew.clear();
         }
         whole.retain(|manifest| !anew.contains(&manifest.core.role));
+        let mut wanted = missing_from(&whole);
+        let missing = wanted.len();
+        let lost = self.lost_tiers(asset, manifests);
+        wanted.retain(|(tier, _)| !lost.contains(&tier.role()));
         Lacks {
-            wanted: missing_from(&whole),
+            withheld: wanted.len() < missing,
+            wanted,
             anew,
         }
     }
@@ -451,22 +448,30 @@ impl Workspace {
         }
     }
 
-    /// The tiers whose first chain a server or another device may have though the record, which is
-    /// `manifests`, does not know it, because an earlier record was lost ([`local_tiers`]).
+    /// The tiers a server or another device may have of `asset` without its record, which is
+    /// `manifests`, naming them: they were sent, and the record was lost since. Nothing of them is
+    /// signed, because receivers refuse a second chain.
+    ///
+    /// A record is flushed before anything is sent, so one that was not lost names all that was. One
+    /// made after a loss must not pass for it. So a record is taken for whole when it names a
+    /// thumbnail, and a thumbnail is begun only where that leaves no other tier unaccounted for.
     fn lost_tiers(
         &self,
         asset: &AssetState,
         manifests: &[DerivativeManifest],
     ) -> Vec<DerivativeRole> {
-        // A record that was not lost names all that was sent: it was flushed before.
-        let is_lost = manifests.is_empty() || !local_tiers(manifests).is_empty();
-        if !is_lost || !self.may_be_sent(asset) {
+        let is_named = |role| manifests.iter().any(|m| m.core.role == role);
+        if is_named(DerivativeRole::Thumbnail) || !self.may_be_sent(asset) {
             return Vec::new();
         }
         let tiers = DerivativeTier::GENERATED.iter().map(|tier| tier.role());
-        tiers
-            .filter(|tier| !self.is_listed_without(&asset.asset_id, *tier))
-            .collect()
+        let mut lost: Vec<_> = tiers
+            .filter(|role| !is_named(*role) && !self.is_listed_without(&asset.asset_id, *role))
+            .collect();
+        if !lost.is_empty() && !lost.contains(&DerivativeRole::Thumbnail) {
+            lost.push(DerivativeRole::Thumbnail);
+        }
+        lost
     }
 
     /// The tiers of `anew` that lose a sound picture if they are replaced, because the encoder made
@@ -533,16 +538,8 @@ impl Workspace {
         let dir = self.derivatives_dir(asset);
         // No key of a manifest that goes is drawn again either.
         let ExistingDerivatives { sealed, .. } = ExistingDerivatives::of(&manifests);
-        let lost = self.lost_tiers(asset, &manifests);
         manifests.retain(|manifest| !goes(manifest.core.role));
-        let ExistingDerivatives { mut heads, .. } = ExistingDerivatives::of(&manifests);
-        let create = asset.chain.records().first();
-        let create = create
-            .expect("a provenance chain is never empty")
-            .record_hash();
-        for tier in lost {
-            heads.entry(tier).or_insert(create);
-        }
+        let ExistingDerivatives { heads, .. } = ExistingDerivatives::of(&manifests);
         let existing = ExistingDerivatives { heads, sealed };
         let made = self
             .sign_encoded(encoded, asset_id, asset.album_id, sealing, existing)?
