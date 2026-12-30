@@ -1,7 +1,7 @@
 //! Shared helpers for the tests that read the CLI database's rows directly: the sync store's,
 //! peering state's and peer sync's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use capsule_sdk::sync::SyncPage;
 
@@ -15,6 +15,25 @@ pub(crate) async fn open(path: &Path) -> LocalDb {
     LocalDb::open_async(path.to_path_buf())
         .await
         .expect("opens and migrates the CLI database")
+}
+
+/// The place of a database file in a folder of its own. The folder goes when this is dropped, after a
+/// failed test too, with the `-wal` and `-shm` files that SQLite keeps beside the database.
+pub(crate) struct TempDb(tempfile::TempDir);
+
+impl TempDb {
+    pub(crate) fn new() -> Self {
+        Self(tempfile::tempdir().expect("a temporary folder"))
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        self.0.path().join("cli.sqlite")
+    }
+
+    /// A fresh connection to the file: what a restarted process opens.
+    pub(crate) async fn connect(&self) -> LocalDb {
+        open(&self.path()).await
+    }
 }
 
 /// Run raw SQL, as a test does to corrupt or probe the store.

@@ -7,27 +7,7 @@ use std::path::PathBuf;
 use capsule_sdk::sync::{BlobManifest, ChangeKind, FeedEntry, SyncCursor, SyncPage};
 
 use super::*;
-use crate::db::test_support::{exec, land_page, open, tombstone_row, tombstone_rows};
-
-/// A migrated SQLite file, removed when dropped.
-struct TempDb(PathBuf);
-
-impl TempDb {
-    fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("capsule-cli-peering-{}.sqlite", Uuid::new_v4())))
-    }
-
-    /// A fresh connection to the file: what a restarted process opens.
-    async fn connect(&self) -> LocalDb {
-        open(&self.0).await
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
+use crate::db::test_support::{TempDb, exec, land_page, tombstone_row, tombstone_rows};
 
 const DEVICE: Uuid = Uuid::from_u128(0xD1);
 
@@ -147,7 +127,7 @@ struct StateDir(PathBuf);
 
 impl StateDir {
     fn beside(file: &TempDb) -> Self {
-        Self(file.0.with_extension("peer"))
+        Self(file.path().with_extension("peer"))
     }
 }
 
@@ -316,7 +296,7 @@ async fn a_corrupt_stored_floor_is_refused() {
 #[tokio::test]
 async fn a_legacy_floor_file_is_adopted_once_and_a_corrupt_one_refused() {
     let file = TempDb::new();
-    let legacy = file.0.with_extension("directory_version");
+    let legacy = file.path().with_extension("directory_version");
     std::fs::write(&legacy, "11\n").expect("writes");
     let versions = DbDirectoryVersions::open(file.connect().await, DEVICE)
         .await

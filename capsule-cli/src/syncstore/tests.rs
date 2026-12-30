@@ -7,17 +7,14 @@ use capsule_core::crypto::provenance::{ASSET_MANIFEST_VERSION, KeyMode, Manifest
 use capsule_sdk::sync::{BlobManifest, FeedEntry};
 
 use super::*;
-use crate::db::test_support::{
-    land_page, open as connect, synced_rows, tombstone_row, tombstone_rows,
-};
+use crate::db::test_support::{TempDb, land_page, synced_rows, tombstone_row, tombstone_rows};
 use crate::peering_state::load_tombstones;
 
-async fn temp_db() -> (LocalDb, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "capsule-cli-syncstore-{}.sqlite",
-        nanoid::nanoid!()
-    ));
-    (connect(&path).await, path)
+/// A new database and its file, which has to outlive it.
+async fn temp_db() -> (TempDb, LocalDb) {
+    let file = TempDb::new();
+    let db = file.connect().await;
+    (file, db)
 }
 
 fn ts(text: &str) -> Timestamp {
@@ -128,7 +125,7 @@ fn page(entries: Vec<FeedEntry>, cursor_tag: u8) -> SyncPage {
 /// derived per-album high-water marks across a simulated process restart.
 #[tokio::test]
 async fn persist_then_reload_round_trips_cursor_and_high_water() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let album_a = b"album-a".to_vec();
     let album_b = b"album-b".to_vec();
 
@@ -158,14 +155,12 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
     let listed = list_assets(&db, false).await.unwrap();
     assert_eq!(listed.len(), 3);
     assert!(listed.iter().all(|row| !row.tombstoned));
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// A reset for a new sync epoch drops the cursor and the floor and keeps every row (#697).
 #[tokio::test]
 async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let album = b"album-e".to_vec();
     let held = page(
         vec![
@@ -200,8 +195,6 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
     );
     finish_resync(&db).await.unwrap();
     assert!(!is_resyncing(&db).await.unwrap());
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// A metadata update advances the same asset row (upsert, not duplicate), and a
@@ -209,7 +202,7 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
 /// toward the album high-water mark.
 #[tokio::test]
 async fn upsert_advances_and_delete_tombstones() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let album = b"album".to_vec();
 
     let p1 = page(vec![entry(&album, b"x", 1, ChangeKind::Created)], 0x21);
@@ -239,13 +232,11 @@ async fn upsert_advances_and_delete_tombstones() {
     // The high-water mark still reflects the delete's sequence.
     let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
 async fn a_delete_whose_window_has_closed_is_a_tombstone_after_a_restart() {
-    let (db, path) = temp_db().await;
+    let (file, db) = temp_db().await;
     let closed = Uuid::from_u128(1);
     let open = Uuid::from_u128(2);
     let by_text = Uuid::from_u128(3);
@@ -287,7 +278,7 @@ async fn a_delete_whose_window_has_closed_is_a_tombstone_after_a_restart() {
     );
     drop(db);
 
-    let db = connect(&path).await;
+    let db = file.connect().await;
     assert_eq!(
         load_tombstones(&db).await.unwrap(),
         BTreeSet::from([closed, by_text]),
@@ -298,12 +289,11 @@ async fn a_delete_whose_window_has_closed_is_a_tombstone_after_a_restart() {
         retention_stored(&rows, open),
         Some(ts("2026-03-01T00:00:00Z").as_second())
     );
-    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
 async fn a_restore_inside_the_window_clears_the_deadline_and_leaves_no_tombstone() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(4);
     let deleted = page(
         vec![delete(
@@ -331,14 +321,13 @@ async fn a_restore_inside_the_window_clears_the_deadline_and_leaves_no_tombstone
         "a restored asset is out of the sweep however late it runs"
     );
     assert!(tombstone_rows(&db).await.is_empty());
-    let _ = std::fs::remove_file(path);
 }
 
 /// A device back after a deadline drains a delete on one page and its on-time restore on a
 /// later one. Landing the first page must not tombstone the asset: the sweep waits for the head.
 #[tokio::test]
 async fn a_restore_on_a_later_page_beats_a_deadline_passed_on_the_device_clock() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(14);
     let deleted = page(
         vec![delete(
@@ -375,12 +364,11 @@ async fn a_restore_on_a_later_page_beats_a_deadline_passed_on_the_device_clock()
         tombstone_rows(&db).await.is_empty(),
         "an on-time restore leaves no tombstone, however late the device comes back"
     );
-    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
 async fn a_window_closes_at_its_deadline_and_not_before() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(5);
     let deleted = page(
         vec![delete(
@@ -422,12 +410,11 @@ async fn a_window_closes_at_its_deadline_and_not_before() {
     let rows = synced_rows(&db).await;
     assert_eq!(retention_stored(&rows, asset), None);
     assert_eq!(load_tombstones(&db).await.unwrap(), BTreeSet::from([asset]));
-    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
 async fn the_sweep_judges_at_the_latest_server_clock_reading_in_the_page() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(6);
     let other = Uuid::from_u128(7);
     let landed = page(
@@ -458,7 +445,6 @@ async fn the_sweep_judges_at_the_latest_server_clock_reading_in_the_page() {
         ts("2026-03-01T00:00:00Z").to_string(),
         "the purge is recorded at the time it was judged at"
     );
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -481,7 +467,7 @@ fn an_unparsable_changed_at_is_no_server_clock_reading() {
 /// The server's purge signal alone records the tombstone, at the time the sweep judges (#885).
 #[tokio::test]
 async fn a_device_first_syncing_after_a_purge_records_its_tombstone() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let purged = Uuid::from_u128(15);
     let by_text = Uuid::from_u128(16);
     let mut by_text_entry = FeedEntry {
@@ -522,14 +508,13 @@ async fn a_device_first_syncing_after_a_purge_records_its_tombstone() {
         None,
         "a recorded purge leaves the sweep"
     );
-    let _ = std::fs::remove_file(path);
 }
 
 /// The signal outranks the record: a purged tombstone is recorded even when the delete record it
 /// still carries names a deadline this device's clock has not reached.
 #[tokio::test]
 async fn the_purge_signal_closes_a_window_the_device_clock_holds_open() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(17);
     let landed = page(
         vec![FeedEntry {
@@ -551,14 +536,13 @@ async fn the_purge_signal_closes_a_window_the_device_clock_holds_open() {
         1
     );
     assert_eq!(load_tombstones(&db).await.unwrap(), BTreeSet::from([asset]));
-    let _ = std::fs::remove_file(path);
 }
 
 /// The signal means something only on a tombstone: a live entry carrying it stays live and out
 /// of the sweep.
 #[tokio::test]
 async fn the_purge_signal_on_a_live_entry_records_nothing() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(18);
     let landed = page(
         vec![FeedEntry {
@@ -575,7 +559,6 @@ async fn the_purge_signal_on_a_live_entry_records_nothing() {
         0
     );
     assert!(load_tombstones(&db).await.unwrap().is_empty());
-    let _ = std::fs::remove_file(path);
 }
 
 /// A tombstone with no manifest and no purge signal: a server that predates serving the record
@@ -583,7 +566,7 @@ async fn the_purge_signal_on_a_live_entry_records_nothing() {
 /// purge, so neither records a permanent tombstone, exactly as before the signal existed.
 #[tokio::test]
 async fn a_delete_served_without_a_manifest_stays_in_trash() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(8);
     let landed = page(
         vec![delete(asset, 1, Vec::new(), "2026-01-01T00:00:00Z")],
@@ -600,12 +583,11 @@ async fn a_delete_served_without_a_manifest_stays_in_trash() {
     let rows = synced_rows(&db).await;
     assert!(rows[0].tombstoned, "the asset is in trash");
     assert_eq!(retention_stored(&rows, asset), None);
-    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
 async fn a_delete_this_device_cannot_read_stays_in_trash() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let unreadable = Uuid::from_u128(9);
     let foreign = Uuid::from_u128(10);
     let not_a_delete = Uuid::from_u128(11);
@@ -655,7 +637,6 @@ async fn a_delete_this_device_cannot_read_stays_in_trash() {
         rows.iter()
             .all(|row| row.tombstoned && row.retention_until.is_none())
     );
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -671,7 +652,7 @@ fn a_whole_second_deadline_is_kept_as_it_is() {
 /// asset's position: a held delete is still a delete, at the deadline it signed.
 #[tokio::test]
 async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(0x99);
     let deletion = delete(
         asset,
@@ -736,7 +717,6 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
             .map(|held| held.hash),
         Some(head)
     );
-    let _ = std::fs::remove_file(path);
 }
 
 /// The store holds `asset` from a newer version, over `verified`, an entry it had applied.
@@ -836,7 +816,7 @@ async fn what_a_newer_version_made_is_let_go_only_by_what_follows_it() {
         ),
     ];
     for (case, held, next, verdict, expected) in cases {
-        let (db, path) = temp_db().await;
+        let (_file, db) = temp_db().await;
         hold_newer(&db, with(1, first.clone()), with(2, held.clone())).await;
         let landing = Landing {
             kept: false,
@@ -852,7 +832,6 @@ async fn what_a_newer_version_made_is_let_go_only_by_what_follows_it() {
         assert_eq!(newer, usize::from(!expected.is_empty()), "{case}");
         let state = load_sync_state(&db).await.unwrap();
         assert_eq!(state.high_water(b"album"), Some(3), "{case}");
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -888,7 +867,7 @@ async fn the_entries_of_one_asset_on_a_page_land_each_by_its_own_verdict() {
         ([applies, waits], vec![&second], Some(&first)),
     ];
     for (landings, held, head) in cases {
-        let (db, path) = temp_db().await;
+        let (_file, db) = temp_db().await;
         let applied = persist_page(&db, &both, &landings).await.unwrap();
         assert_eq!(applied, usize::from(head.is_some()));
         let held: Vec<_> = held
@@ -901,14 +880,13 @@ async fn the_entries_of_one_asset_on_a_page_land_each_by_its_own_verdict() {
         assert_eq!(verified.map(|head| head.record), head.and_then(served_head));
         let state = load_sync_state(&db).await.unwrap();
         assert_eq!(state.high_water(b"album"), Some(2));
-        let _ = std::fs::remove_file(path);
     }
 }
 
 /// An entry this version can read after an update, but cannot verify yet, stays a newer version's.
 #[tokio::test]
 async fn a_newer_versions_entry_says_what_it_waits_for() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(0x56);
     let made = |seq| FeedEntry {
         manifest_cbor: record(asset, Action::MetadataUpdate, None),
@@ -930,14 +908,13 @@ async fn a_newer_versions_entry_says_what_it_waits_for() {
         .await
         .unwrap();
     assert!(unverified(&db).await.unwrap().is_empty());
-    let _ = std::fs::remove_file(path);
 }
 
 /// The window of a verified delete has closed, and a newer version's record is held beside it: it
 /// may be the restore, so no purge is recorded, until the server states one.
 #[tokio::test]
 async fn an_elapsed_window_is_no_purge_while_a_newer_record_is_held() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(0x57);
     let until = Some("2026-03-01T00:00:00Z");
     let deletion = delete(
@@ -964,14 +941,13 @@ async fn an_elapsed_window_is_no_purge_while_a_newer_record_is_held() {
     };
     land_page(&db, &page(vec![purge], 0x43)).await.unwrap();
     assert_eq!(record_elapsed_purges(&db, at).await.unwrap(), 1);
-    let _ = std::fs::remove_file(path);
 }
 
 /// A verified head is remembered with the wrapped key it binds, so that the record after it can be
 /// held to M6. A replace that leaves the wrapped key leaves its binding too.
 #[tokio::test]
 async fn a_verified_head_is_remembered_with_its_wrapped_key() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(5);
     let mut wrapped = core(asset, Action::MetadataUpdate, None);
     wrapped.key_mode = KeyMode::Wrapped;
@@ -1002,14 +978,13 @@ async fn a_verified_head_is_remembered_with_its_wrapped_key() {
         assert_eq!(held, VerifiedHead::of(&record));
         assert_eq!(held.wrapped_key.is_some(), binds);
     }
-    let _ = std::fs::remove_file(path);
 }
 
 /// The user drops one held entry by its hash. What verified, the marks and the other entries stay,
 /// and an asset with several is asked which.
 #[tokio::test]
 async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(0x58).to_string();
     let with = |seq, manifest_cbor: Vec<u8>| FeedEntry {
         manifest_cbor,
@@ -1060,14 +1035,13 @@ async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
     // The position of a dropped entry is still a floor.
     let state = load_sync_state(&db).await.unwrap();
     assert_eq!(state.high_water(b"album"), Some(3));
-    let _ = std::fs::remove_file(path);
 }
 
 /// Of two entries a newer version made, dropping the first opens nothing. It is the newer entries
 /// left that keep the photo closed: one that waits for something else does not.
 #[tokio::test]
 async fn the_warning_of_a_drop_counts_only_what_a_newer_version_made() {
-    let (db, path) = temp_db().await;
+    let (_file, db) = temp_db().await;
     let asset = Uuid::from_u128(0x57);
     let held = |seq, at: &str| {
         let mut core = core(asset, Action::MetadataUpdate, None);
@@ -1093,7 +1067,6 @@ async fn the_warning_of_a_drop_counts_only_what_a_newer_version_made() {
         assert_eq!((forgotten.left, forgotten.newer_left), left);
         assert_eq!(forgotten.opened().is_some(), opens, "entry {at}");
     }
-    let _ = std::fs::remove_file(path);
 }
 
 mod model;
