@@ -3079,6 +3079,11 @@
     "origin": "machine",
     "source": "c7302795d589258c"
   },
+  "app.import_folders.count.not_joined": {
+    "message": "가져왔지만 해당 사진과 따로 표시됨: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
+  },
   "app.import_folders.count.not_reached": {
     "message": "중단 전에 처리하지 못함: {count}",
     "origin": "machine",
@@ -3178,6 +3183,11 @@
     "message": "가져오지 못한 항목",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "사진과 따로 있는 항목",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.open": {
     "message": "가져오기…",

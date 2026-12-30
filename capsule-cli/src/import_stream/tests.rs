@@ -1,6 +1,6 @@
 use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
-use capsule_library::import::{PlanCounts, StreamedOutcome};
+use capsule_library::import::{JoinKind, NotJoined, PlanCounts, StreamedOutcome};
 
 use super::*;
 
@@ -41,6 +41,7 @@ fn the_report_names_what_was_not_taken() {
             released("/src/a/3.jpg", vec![], CaptureSource::ImportClock),
         ],
         halted: None,
+        not_joined: Vec::new(),
         nothing_read: false,
     };
     run.outcomes[0].attributes = vec!["user.xdg.tags".to_owned()];
@@ -153,6 +154,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
             outcome("/src/b.jpg", StreamedState::Duplicate),
         ],
         halted: None,
+        not_joined: Vec::new(),
         nothing_read: false,
     };
     let report = StreamImportReport::new(&plan, &run);
@@ -201,4 +203,35 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
         summary_line(&report)
             .ends_with("1 left out by --exclude. 1 link(s) to a folder not followed.")
     );
+}
+
+/// As without `--stream`, a file that is not with the photo beside it makes the run partial.
+#[test]
+fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
+    let run = StreamingReport {
+        not_joined: vec![NotJoined {
+            path: "/src/a.arw".into(),
+            asset_id: Uuid::from_u128(9),
+            kind: JoinKind::Stack,
+            reason: "the disk said no".to_owned(),
+        }],
+        ..StreamingReport::default()
+    };
+    let plan = ImportActionPlan {
+        actions: vec![],
+        counts: PlanCounts::default(),
+        notes: vec![],
+        seen: std::collections::HashMap::new(),
+        streaming_recommended: None,
+        album: None,
+        roots: vec![],
+        unread: std::collections::BTreeMap::new(),
+    };
+    let report = StreamImportReport::new(&plan, &run);
+    let told = report.failed_run_reason().expect("it is partial");
+    assert!(told.contains("shown by themselves"), "{told}");
+    assert!(summary_line(&report).contains(&told));
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["not_joined"][0]["kind"], "stack");
+    assert_eq!(json["not_joined"][0]["path"], "/src/a.arw");
 }

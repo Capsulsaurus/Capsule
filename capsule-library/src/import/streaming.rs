@@ -38,7 +38,7 @@ use crate::import::executor::{
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
-use crate::import::progress::{ImportOutcome, ImportStop};
+use crate::import::progress::{ImportOutcome, ImportStop, NotJoined};
 use crate::import::record::{RunRecorder, RunState};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
@@ -227,6 +227,8 @@ impl From<UploadHalt> for StreamHalt {
 pub struct StreamingReport {
     /// Per-file outcomes in window order.
     pub outcomes: Vec<StreamedOutcome>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub not_joined: Vec<NotJoined>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
@@ -494,6 +496,7 @@ where
                     record: &mut record,
                     reader: &reader,
                     decider: &mut decider,
+                    not_joined: &mut report.not_joined,
                 };
                 stream_candidate(workspace, step, &opts, &on_event)
             });
@@ -572,6 +575,7 @@ struct Step<'r, 'p> {
     record: &'r mut RunRecorder,
     reader: &'r Reader<'r>,
     decider: &'r mut Decider<'p>,
+    not_joined: &'r mut Vec<NotJoined>,
 }
 
 /// Import → upload → verify → release each member of `candidate` in turn. A multi-file candidate
@@ -596,6 +600,7 @@ where
         record,
         reader,
         decider,
+        not_joined,
     } = step;
     let StreamingOptions {
         config,
@@ -610,6 +615,9 @@ where
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {
+        let apart = crate::import::executor::join_again(workspace, candidate, decision)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
+        not_joined.extend(apart);
         return Ok(CandidateFlow::Done(outcomes));
     }
     let move_source = matches!(config.import_mode, ImportMode::Move);
@@ -800,9 +808,15 @@ where
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
     if stack.is_none() {
-        crate::import::executor::join_held_members(workspace, candidate, &held, &imported_members)
-            .map_err(|e| StreamingError::Db(e.to_string()))?;
+        crate::import::executor::join_held_members(
+            workspace,
+            candidate,
+            &mut held,
+            &imported_members,
+        )
+        .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
+    not_joined.append(&mut held.not_joined);
 
     Ok(match halted {
         Some(reason) => CandidateFlow::Halt(reason, outcomes),

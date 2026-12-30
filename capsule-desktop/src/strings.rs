@@ -423,6 +423,7 @@ impl Strings {
             ("not_reached", summary.not_reached),
             ("duplicates", summary.duplicate_count()),
             ("failed", summary.error_count()),
+            ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),
             ("unpaired", summary.sidecar_without_pair_count()),

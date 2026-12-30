@@ -3079,6 +3079,11 @@
     "origin": "machine",
     "source": "c7302795d589258c"
   },
+  "app.import_folders.count.not_joined": {
+    "message": "読み込み済みだが対応する写真と別に表示されるもの: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
+  },
   "app.import_folders.count.not_reached": {
     "message": "停止までに処理されなかったもの: {count}",
     "origin": "machine",
@@ -3178,6 +3183,11 @@
     "message": "読み込まれなかったもの",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "写真と別になっているもの",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.open": {
     "message": "読み込む…",

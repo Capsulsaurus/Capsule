@@ -468,6 +468,8 @@ pub fn summary_lines(report: &CameraImportReport) -> Vec<String> {
         ));
     }
     lines.push(import_report::summary_line(&report.import));
+    let apart = report.import.not_joined.iter();
+    lines.extend(apart.map(|file| format!("  ✗ {}", file.line())));
     lines
 }
 

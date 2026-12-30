@@ -3079,6 +3079,11 @@
     "origin": "machine",
     "source": "c7302795d589258c"
   },
+  "app.import_folders.count.not_joined": {
+    "message": "Импортировано, но показано отдельно от своего фото: {count}",
+    "origin": "machine",
+    "source": "c88c8cf642b61c91"
+  },
   "app.import_folders.count.not_reached": {
     "message": "Не обработано до остановки: {count}",
     "origin": "machine",
@@ -3178,6 +3183,11 @@
     "message": "Не импортировано",
     "origin": "machine",
     "source": "dbec198778529401"
+  },
+  "app.import_folders.not_joined": {
+    "message": "Отдельно от своего фото",
+    "origin": "machine",
+    "source": "26a8f79868deb3d6"
   },
   "app.import_folders.open": {
     "message": "Импортировать…",

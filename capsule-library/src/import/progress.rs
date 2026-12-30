@@ -145,10 +145,35 @@ pub enum ImportStop {
     LibraryGone(LibraryGone),
 }
 
+/// What a file belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    /// It is a file of a photo, such as a sidecar.
+    Photo,
+    /// It is a member of a stack, such as the RAW of a JPEG.
+    Stack,
+}
+
+/// A file that is in the library but not with the photo beside it, because the record that puts them
+/// together could not be written. It is shown by itself. The next import of both tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotJoined {
+    /// The file in the source.
+    pub path: PathBuf,
+    /// The asset that holds it.
+    pub asset_id: Uuid,
+    /// What it was to be joined to.
+    pub kind: JoinKind,
+    /// Why it was not.
+    pub reason: String,
+}
+
 /// Summary of an import run.
 #[derive(Debug, Clone, Default)]
 pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
+    /// The files that could not be put with the photo beside them. Each has its outcome as well.
+    pub not_joined: Vec<NotJoined>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.

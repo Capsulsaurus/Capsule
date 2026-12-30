@@ -367,6 +367,7 @@ async fn import_streaming(
         }
         print_folders(report.folder_albums.as_ref());
         println!("{}", import_stream::summary_line(report).green());
+        print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
             for outcome in moved.outcomes.iter().filter(|o| !o.released) {
@@ -374,6 +375,13 @@ async fn import_streaming(
             }
         }
     })
+}
+
+/// Name each file that an import could not put with the photo beside it.
+fn print_not_joined(files: &[import_report::NotJoinedFile]) {
+    for file in files {
+        println!("{}", format!("✗ {}", file.line()).red());
+    }
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -918,6 +926,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 } else {
                     println!("{}", import_report::summary_line(report).green());
                 }
+                print_not_joined(&report.not_joined);
             });
 
             // The executor never deletes a Move source: the local copy is not custody

@@ -609,6 +609,7 @@
     <string name="app_import_folders_count_imported">已导入：%s</string>
     <string name="app_import_folders_count_links">指向文件夹的链接（未跟随）：%s</string>
     <string name="app_import_folders_count_no_preview">Capsule 尚无法显示的格式：%s</string>
+    <string name="app_import_folders_count_not_joined">已导入，但与所属照片分开显示：%s</string>
     <string name="app_import_folders_count_not_reached">停止前未处理：%s</string>
     <string name="app_import_folders_count_undated">没有日期，将使用导入时间：%s</string>
     <string name="app_import_folders_count_unpaired">没有对应照片的元数据文件：%s</string>
@@ -626,6 +627,7 @@
     <string name="app_import_folders_more">此处未显示：%s</string>
     <string name="app_import_folders_no_extension">无扩展名</string>
     <string name="app_import_folders_not_imported">未导入</string>
+    <string name="app_import_folders_not_joined">未与所属照片在一起</string>
     <string name="app_import_folders_open">导入…</string>
     <string name="app_import_folders_planning">正在浏览文件夹…</string>
     <string name="app_import_folders_progress">%1$s/%2$s 个文件</string>

@@ -2463,6 +2463,10 @@
     "message": "In a format Capsule can't show yet: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files. They are imported all the same."
   },
+  "app.import_folders.count.not_joined": {
+    "message": "Imported, but shown apart from the photo they belong to: {count}",
+    "context": "Line of the report of an import. {count} is a number of files, such as sidecars or the RAW of a JPEG, that are in the library and could not be joined to the photo they lay beside."
+  },
   "app.import_folders.count.not_reached": {
     "message": "Not reached before it stopped: {count}",
     "context": "Line of the report of an import that stopped early. {count} is a number of files."
@@ -2542,6 +2546,10 @@
   "app.import_folders.not_imported": {
     "message": "Not Imported",
     "context": "Heading over the files that could not be read or imported, each with the reason."
+  },
+  "app.import_folders.not_joined": {
+    "message": "Not with Their Photo",
+    "context": "Heading over the files that were imported but could not be joined to the photo they belong to, each with the reason."
   },
   "app.import_folders.open": {
     "message": "Import…",

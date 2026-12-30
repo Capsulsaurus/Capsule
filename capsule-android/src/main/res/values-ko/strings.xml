@@ -609,6 +609,7 @@
     <string name="app_import_folders_count_imported">가져옴: %s</string>
     <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
     <string name="app_import_folders_count_no_preview">Capsule이 아직 표시할 수 없는 형식: %s</string>
+    <string name="app_import_folders_count_not_joined">가져왔지만 해당 사진과 따로 표시됨: %s</string>
     <string name="app_import_folders_count_not_reached">중단 전에 처리하지 못함: %s</string>
     <string name="app_import_folders_count_undated">날짜가 없어 가져온 시간이 지정될 항목: %s</string>
     <string name="app_import_folders_count_unpaired">사진이 없는 메타데이터 파일: %s</string>
@@ -626,6 +627,7 @@
     <string name="app_import_folders_more">여기에 표시되지 않음: %s</string>
     <string name="app_import_folders_no_extension">확장자 없음</string>
     <string name="app_import_folders_not_imported">가져오지 못한 항목</string>
+    <string name="app_import_folders_not_joined">사진과 따로 있는 항목</string>
     <string name="app_import_folders_open">가져오기…</string>
     <string name="app_import_folders_planning">폴더를 살펴보는 중…</string>
     <string name="app_import_folders_progress">파일 %2$s개 중 %1$s개</string>
