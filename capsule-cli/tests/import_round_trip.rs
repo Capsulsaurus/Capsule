@@ -2036,6 +2036,17 @@ fn an_import_names_an_original_that_an_earlier_one_stranded() {
     assert!(error.contains("Create the folder"), "{error}");
     assert_eq!(std::fs::read(&kept).expect("whole"), fx.image);
 
+    // A command that opens the library its own way names it too, before it asks for a session.
+    let escrow = [
+        "auth",
+        "escrow",
+        "--passphrase-stdin",
+        "--library",
+        path(&fx.library),
+    ];
+    let notice = String::from_utf8_lossy(&spawn(&fx.home, &escrow, true).stderr).into_owned();
+    assert!(notice.contains(path(&kept)), "{notice}");
+
     std::fs::create_dir(photos.join("trip")).expect("create");
     let report: serde_json::Value =
         serde_json::from_str(&fx.run(&args, true)).expect("one JSON document");

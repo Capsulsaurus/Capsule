@@ -1870,6 +1870,7 @@ async fn auth_register(
             },
         )?,
     );
+    warn_unanchored(&workspace);
 
     progress(json, "Creating your Capsule account…".green());
     let registered = match remote::auth_register(&remote, &store, &mut workspace, &email, &password)
@@ -2499,6 +2500,7 @@ async fn auth_escrow(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
     );
+    warn_unanchored(&workspace);
 
     let current = match current {
         CurrentSecret::NotGiven => None,

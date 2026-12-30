@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind, Read as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
@@ -16,7 +16,7 @@ use crate::import::planner::{ImportActionPlan, ImportConfig};
 use crate::import::progress::ImportStop;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
-use crate::import::relocate::Volume;
+use crate::import::relocate::{LeftInPlace, Volume};
 use crate::import::roots::unless_gone;
 use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
@@ -92,6 +92,10 @@ pub(crate) struct Reader<'a> {
     /// The first job found with each hash.
     met: Mutex<HashMap<Hash32, usize>>,
     observer: Option<Arc<dyn StageObserver>>,
+    /// The order of a run that relocates, which says of what files there may be copies.
+    order: Option<&'a Order<'a>>,
+    /// The hash and dates of files that stay where they are and may be copies of one that does not.
+    stayed: Mutex<HashMap<PathBuf, (Hash32, FileTimes)>>,
 }
 
 impl<'a> Reader<'a> {
@@ -112,7 +116,39 @@ impl<'a> Reader<'a> {
             held: workspace.originals().map(|(hash, _)| hash).collect(),
             met: Mutex::default(),
             observer: workspace.shared_observer(),
+            order: None,
+            stayed: Mutex::default(),
         }
+    }
+
+    /// The same reader, which also hashes a file that a relocation leaves where it is, if by `order`
+    /// it may be a copy of another: the earliest date of identical files counts, wherever they stay.
+    pub(crate) fn dating_by(mut self, order: &'a Order<'a>) -> Self {
+        self.order = Some(order);
+        self
+    }
+
+    /// Hash the file at `path`, which stays where it is, for the date of its copies.
+    fn note_dates(&self, path: &Path, over: &dyn Fn() -> bool) {
+        if !self.order.is_some_and(|order| order.alike.contains(path)) {
+            return;
+        }
+        match self.staging.read_until(path, false, over) {
+            Ok(Some(read)) => {
+                let mut stayed = self.stayed.lock().unwrap_or_else(PoisonError::into_inner);
+                stayed.insert(path.to_path_buf(), (read.hash, read.times));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "import: a file that stays does not read; its date does not count for its copies");
+            }
+        }
+    }
+
+    /// What was noted of the file at `path`, which stays where it is.
+    fn dates_of_stayed(&self, path: &Path) -> Option<(Hash32, FileTimes)> {
+        let mut stayed = self.stayed.lock().unwrap_or_else(PoisonError::into_inner);
+        stayed.remove(path)
     }
 
     /// The file at `path`, from the record of an earlier run. Only one whose bytes the library
@@ -140,7 +176,13 @@ impl<'a> Reader<'a> {
         over: &dyn Fn() -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         match self.volume {
-            Some(volume) => self.staging.read_in_place(path, volume, over),
+            Some(volume) => {
+                let read = self.staging.read_in_place(path, volume, over);
+                if matches!(&read, Err(ReadError::Left(why)) if *why != LeftInPlace::NotAFile) {
+                    self.note_dates(path, over);
+                }
+                read
+            }
             None => self.staging.read_until(path, keep, over),
         }
     }
@@ -261,6 +303,8 @@ pub(crate) struct Order<'p> {
     pub(crate) jobs: Vec<&'p Path>,
     /// Where the jobs that candidate `n` has to have been read end.
     ends: Vec<usize>,
+    /// The files that may be copies of another.
+    alike: HashSet<&'p Path>,
 }
 
 impl<'p> Order<'p> {
@@ -305,7 +349,8 @@ impl<'p> Order<'p> {
             }
             ends.push(jobs.len());
         }
-        Ok(Self { jobs, ends })
+        let alike = groups_of.into_keys().collect();
+        Ok(Self { jobs, ends, alike })
     }
 }
 
@@ -424,6 +469,11 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 self.reader
                     .read(path, own || SourceStat::of(path).is_ok_and(fits))
             });
+            if matches!(taken, Err(ReadError::Left(_)))
+                && let Some((hash, times)) = self.reader.dates_of_stayed(path)
+            {
+                copies.learn(path, hash, times);
+            }
             let taken = taken.map(|taken| {
                 if let Some(hash) = taken.seen().hash {
                     copies.learn(path, hash, taken.times());

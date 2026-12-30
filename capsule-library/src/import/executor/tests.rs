@@ -1166,6 +1166,23 @@ fn identical_files_are_dated_by_the_earliest_of_them() {
     }
 }
 
+/// A video whose container says when it was taken needs no date of a copy, and keeps its own as what
+/// its file was dated.
+#[test]
+fn a_video_dated_by_its_container_keeps_the_times_of_its_own_file() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let video = capsule_core::media::video::fixtures::mov_recorded(3_729_215_167, None);
+    dated_file(&src.path().join("new.mov"), &video, 1_700_000_000);
+    dated_file(&src.path().join("old.mov"), &video, 1_551_675_967);
+    let mut ws = signed_workspace(lib.path());
+    let summary = import_all(&mut ws, src.path());
+    assert_eq!(summary.dated_by(CaptureSource::Container), 1);
+    let sidecar = &ws.asset(&ws.asset_ids()[0]).unwrap().sidecar;
+    assert_eq!(sidecar.original_filename.as_deref(), Some("new.mov"));
+    let times = sidecar.source_times.as_ref().unwrap();
+    assert_eq!(times.modified.as_deref(), Some("2023-11-14T22:13:20Z"));
+}
+
 /// A copy that a later run finds is a duplicate of the photo in the library, whatever its date. The
 /// report names it, and the signed date stays as it is.
 #[test]
