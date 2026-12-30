@@ -261,7 +261,8 @@ impl Workspace {
         self.link_original(&media, &entry)?;
         self.write_staged_asset(&entry, super::import::OriginalToWrite::Placed)?;
         self.persist_derivatives(&entry, &derivatives);
-        if self.folder_is_told(&entry) {
+        // The entry is filed with its source, so what tells the folder of the one tells the other's.
+        if self.folder_is_told(&source) {
             let bytes = usize::try_from(original.plaintext_size).unwrap_or(usize::MAX);
             self.index_asset_with_original(&entry, bytes, owner)?;
         } else {

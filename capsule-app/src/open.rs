@@ -56,7 +56,7 @@ impl Opener<'_> {
         // An album's keys are durable, so this finds the one made before and never replaces it.
         let default_album = ws.default_album_id();
         ws.ensure_album(default_album, DEFAULT_ALBUM_NAME)
-            .map_err(OpenError::DefaultAlbum)?;
+            .map_err(|error| OpenError::DefaultAlbum(error.or_of_the_volume(library)))?;
         tracing::info!(assets = ws.asset_ids().len(), "library opened");
         Ok(ws)
     }

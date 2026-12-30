@@ -4909,7 +4909,7 @@
               "takes_value": false
             }
           ],
-          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', has you choose one and type it twice, or takes the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody can reset it.",
+          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', has you choose one and type it twice, or takes the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody can reset it.\n\nIt refuses a folder that is not empty, and changes nothing in it. That is also so after this command was cut off: remove the folder, then run it again.",
           "name": "init"
         },
         {
@@ -5111,6 +5111,45 @@
             }
           ],
           "name": "rebuild"
+        },
+        {
+          "about": "Write the library's config again when it is lost or damaged",
+          "args": [
+            {
+              "help": "Path to the library",
+              "id": "path",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "The library's name. Its folder's name by default",
+              "id": "name",
+              "long": "name",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Write the library's config again when it is lost or damaged\n\n'.library/config.cbor' holds the library's name, and when it was last opened and scrubbed. Without it no command opens the library, though no photo and no key is in it. This writes a new one and changes nothing else. A config that is sound, or that a newer Capsule wrote, stays as it is, and the command fails.",
+          "name": "repair-config"
         }
       ]
     },

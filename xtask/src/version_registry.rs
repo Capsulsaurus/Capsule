@@ -411,10 +411,13 @@ const STORAGE: &[Row] = &[
     },
     Row {
         scheme: "Library config",
-        declared: "a literal in the file",
-        constants: &[],
-        bump: "None stated",
-        class: "—",
+        declared: "{LIBRARY_CONFIG_VERSION}",
+        constants: &[(
+            "LIBRARY_CONFIG_VERSION",
+            "capsule-core/src/sidecar/library_config.rs",
+        )],
+        bump: "Non-additive change",
+        class: "R",
     },
     Row {
         scheme: "Catalog",

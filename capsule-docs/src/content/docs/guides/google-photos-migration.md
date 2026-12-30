@@ -167,4 +167,5 @@ shows what Capsule reads from a source file.
 ## After you've verified
 
 Once counts, hashes and samples check out and you have used both side by side, you can wind down
-Google Photos. Keep the Takeout archive and a backup of your library so you can replay the import.
+Google Photos. Keep the Takeout archive, so that you can import again, and a copy of the whole library folder, which holds
+the only keys to it ([](/guides/user-guide/#what-to-copy-elsewhere)).

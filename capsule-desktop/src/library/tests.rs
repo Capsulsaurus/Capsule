@@ -59,6 +59,16 @@ fn a_folder_with_something_in_it_is_refused_and_left_alone() {
 }
 
 #[test]
+fn a_library_whose_making_was_cut_off_is_refused_and_left_alone() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("lib");
+    init_library(&path, "Photos").unwrap().close().unwrap();
+    fs::remove_file(path.join(".library/version.cbor")).unwrap();
+    assert_eq!(next_step(&path, Intent::Open), Err(Refusal::NoLibrary));
+    assert_eq!(next_step(&path, Intent::Create), Err(Refusal::NotEmpty));
+}
+
+#[test]
 fn a_library_without_a_passphrase_is_given_one() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Photos");

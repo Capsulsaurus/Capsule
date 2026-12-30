@@ -11,7 +11,7 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop};
+use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -92,6 +92,9 @@ pub struct FileImportOutcome {
     /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
     /// `rating` or `xmp`, once for each. The original keeps it.
     pub not_taken: Vec<&'static str>,
+    /// The names of the extended attributes of the file that the library's copy does not have, such as
+    /// `user.xdg.tags`.
+    pub attributes_not_taken: Vec<String>,
     /// For a file that `--relocate` left where it is, why, in one word: `symbolic_link`,
     /// `hard_linked`, `not_a_file`, `other_owner`, `folder_not_writable`, `other_filesystem`,
     /// `other_library`, `never_imported` or `with_primary`.
@@ -113,6 +116,9 @@ pub enum StoppedEarly {
     SourceGone {
         /// The source.
         path: String,
+        /// A file in it whose read failed, at or near the place where the source went away. If each
+        /// run ends there, `--exclude` leaves it or its folder out.
+        file: Option<String>,
     },
     /// The volume of the library had no room for the next file.
     NoSpace {
@@ -120,6 +126,11 @@ pub enum StoppedEarly {
         needed: u64,
         /// What was free.
         available: u64,
+    },
+    /// The library could no longer be read or written: its disk was pulled or has failed.
+    LibraryGone {
+        /// The library.
+        path: String,
     },
 }
 
@@ -131,8 +142,12 @@ impl From<&ImportStop> for StoppedEarly {
                 available: space.available,
             },
             ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::LibraryGone(gone) => Self::LibraryGone {
+                path: gone.0.display().to_string(),
+            },
             ImportStop::SourceGone(gone) => Self::SourceGone {
                 path: gone.0.display().to_string(),
+                file: gone.1.as_ref().map(|file| file.display().to_string()),
             },
         }
     }
@@ -192,6 +207,8 @@ pub struct ImportReport {
     /// Imported files with an XMP packet that was refused or is in a format it is not read from.
     /// Whether it holds a caption, keyword or rating is not known.
     pub xmp_not_read: usize,
+    /// Imported files with extended attributes that the library's copy does not have.
+    pub attributes_not_taken: usize,
     /// Imported files that nothing says the capture time of, which are dated by their file. Files
     /// attached to a photo are not counted, here and in `undated`.
     pub dated_by_filesystem: usize,
@@ -203,6 +220,8 @@ pub struct ImportReport {
     pub stopped: Option<StoppedEarly>,
     /// Files a run that stopped did not come to. They are not in `outcomes`.
     pub not_reached: usize,
+    /// Files were to be read and each failed as those of a dead disk do.
+    pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
     /// One entry per source file the run reached, sorted by path.
@@ -242,11 +261,19 @@ impl ImportReport {
             formats_deferred: summary.deferred_format_count(),
             text_not_taken: text.not_taken,
             xmp_not_read: text.not_read,
+            attributes_not_taken: summary
+                .outcomes
+                .iter()
+                .filter(|(_, outcome)| {
+                    matches!(outcome, ImportOutcome::Imported { attributes, .. } if !attributes.is_empty())
+                })
+                .count(),
             dated_by_filesystem: summary.dated_by(CaptureSource::Filesystem),
             undated: summary.dated_by(CaptureSource::ImportClock),
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
+            nothing_read: summary.nothing_read,
             stranded: Vec::new(),
             outcomes,
         }
@@ -279,6 +306,9 @@ impl ImportReport {
         if self.errors > 0 {
             parts.push(format!("{} file(s) could not be imported.", self.errors));
         }
+        if self.nothing_read && self.stopped.is_none() {
+            parts.push(NOTHING_READ.to_owned());
+        }
         if self.left_in_place > 0 {
             parts.push(format!(
                 "{} file(s) could not be moved in place and are where they were.",
@@ -293,16 +323,24 @@ impl ImportReport {
                 "The import was stopped with {to_go} file(s) to go; run the same command again to \
                  go on."
             )),
-            Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-                "The source {path} is no longer there, so the import stopped with {to_go} file(s) \
-                 to go. Connect it and run the same command again to go on."
+            Some(StoppedEarly::SourceGone { path, file }) => parts.push(format!(
+                "The source {path} is no longer there, or its disk can no longer be read, so the \
+                 import stopped with {to_go} file(s) to go. Connect it and run the same command \
+                 again to go on{}.",
+                file.as_deref()
+                    .map_or_default(|file| way_past(file.as_ref()))
+            )),
+            Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+                "The library {path} can no longer be read or written, so the import stopped with \
+                 {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
             Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
-                "The next file needs {} and the library's volume has {} free, so the import \
-                 stopped with {to_go} file(s) to go. Free some space and run the same command \
-                 again to go on.",
+                "The import needs {} and the library's volume has {} free, so it stopped with \
+                 {to_go} file(s) to go. Free at least {} more and run the same command again to go \
+                 on.",
                 human_bytes(*needed),
-                human_bytes(*available)
+                human_bytes(*available),
+                human_bytes(needed.saturating_sub(*available))
             )),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -323,6 +361,10 @@ impl ImportReport {
         filed.collect()
     }
 }
+
+/// What is said when files were to be read and none could be.
+pub(crate) const NOTHING_READ: &str = "Nothing could be read from the source. Its disk may have \
+     failed or be disconnected: connect it again and run the same command again.";
 
 /// Why an exporter's sidecar reached no file.
 pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
@@ -396,6 +438,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         preview_to_make: false,
         deferred_formats: 0,
         not_taken: Vec::new(),
+        attributes_not_taken: Vec::new(),
         left_because: None,
         capture_source: None,
         error: None,
@@ -408,6 +451,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             preview_to_make,
             left_out,
             capture_source,
+            attributes,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
@@ -415,6 +459,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
             line.capture_source = *capture_source;
+            line.attributes_not_taken.clone_from(attributes);
             line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
@@ -491,8 +536,12 @@ pub fn summary_line(report: &ImportReport) -> String {
                 report.not_reached
             ));
         }
-        Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because {path} is no longer there.",
+        Some(StoppedEarly::SourceGone { path, .. }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} is no longer there or cannot be read.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(
@@ -530,8 +579,20 @@ pub fn summary_line(report: &ImportReport) -> String {
         not_read: report.xmp_not_read,
     };
     parts.extend(text.sentences());
+    parts.extend(attributes_left(report.attributes_not_taken));
     parts.extend(stand_in_dates(report.dated_by_filesystem, report.undated));
     parts.join(" ")
+}
+
+/// How many files have extended attributes that stayed with their sources, as a sentence a person
+/// reads.
+pub(crate) fn attributes_left(files: usize) -> Option<String> {
+    (files > 0).then(|| {
+        format!(
+            "{files} with extended attributes, such as a file manager's tags, that the library does \
+             not have; '--json' names them."
+        )
+    })
 }
 
 /// How many files have a date that says nothing of when the photo was taken, as the sentences a

@@ -14,11 +14,13 @@ status: 8
     }
   ],
   "made": 0,
+  "maybe_sent": 0,
   "no_codec": 0,
   "not_pictures": 0,
   "previews": 0,
   "remaining": 0,
   "schema": 1,
+  "sent_unread": [],
   "thumbnails": 0
 }
 --- stderr ---

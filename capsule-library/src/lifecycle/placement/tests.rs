@@ -277,6 +277,34 @@ fn a_lost_index_learns_the_folder_of_an_entry_from_its_photo() {
     );
 }
 
+/// Once its photo is purged, nothing but the index names the folder of an entry with a corrected date.
+/// Without the index it can be edited where it is, and a loss of its original that the server has is
+/// not told.
+#[test]
+fn a_lost_index_forgets_the_folder_of_an_entry_whose_photo_was_purged() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, [one, _], month) = library(&lib);
+    let corrected = ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());
+    ws.correct_imported_capture_timestamp(&one, corrected)
+        .unwrap();
+    let album = ws.create_album("Other").unwrap();
+    let entry = ws.add_to_album(&one, album).unwrap().asset_id;
+    crate::lifecycle::reseal::tests::record_receipt(&ws, entry);
+    ws.soft_delete(&one, 30).unwrap();
+    ws.purge(&one).unwrap();
+    assert_eq!(ws.filed_in(&entry), Some(month.clone()));
+    drop(ws);
+    lose_index(&lib);
+
+    let mut ws = reopen(&lib);
+    assert_eq!(ws.filed_in(&entry), None);
+    assert_eq!(ws.dir_of(ws.asset(&entry).unwrap()), month);
+    ws.tag_add(&entry, "coast").unwrap();
+    assert_eq!(ws.check(true).findings, []);
+    fs::remove_file(ws.original_path(&entry).unwrap()).unwrap();
+    assert_eq!(ws.check(true).findings, []);
+}
+
 /// An entry made while the month of its photo has another name does not record that folder for its own,
 /// and has a row once the month is back.
 #[test]

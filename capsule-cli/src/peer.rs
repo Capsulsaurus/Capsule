@@ -844,6 +844,9 @@ impl Origin<'_> {
     ) -> Result<SealedHandOff, PeerFailure> {
         let subject = || asset_id.to_string();
         let refused = |error: DelegationError| PeerFailure::delegation(subject(), &error);
+        if ledger.get(asset_id).is_some() {
+            self.workspace.note_sent([*asset_id]);
+        }
         let bundle = self
             .workspace
             .upload_bundle(asset_id)
@@ -2036,6 +2039,20 @@ pub fn delegated_for_push(device: Uuid) -> BTreeSet<Uuid> {
         PeerState::for_device(device)
             .and_then(|state| delegated_assets(&state, &SystemBootClock::default())),
     )
+}
+
+/// The assets `device` handed to another device, whatever became of each hand-off since.
+///
+/// # Errors
+///
+/// [`PeerError`] when the ledger cannot be read.
+pub fn handed_off(device: Uuid) -> Result<Vec<Uuid>, PeerError> {
+    PeerState::for_device(device).and_then(|state| handed_off_by(&state))
+}
+
+fn handed_off_by(state: &PeerState) -> Result<Vec<Uuid>, PeerError> {
+    let ledger = state.load_ledger()?;
+    Ok(ledger.delegations().map(|d| d.asset_id).collect())
 }
 
 /// The push's skip set from reading the ledger: what it read, or nothing when it could not.

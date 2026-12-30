@@ -3,6 +3,7 @@
 //! upload policy — is `capsule_core::import`, re-exported here so callers name one path.
 
 pub(crate) mod archive;
+pub(crate) mod attributes;
 pub(crate) mod camera;
 pub(crate) mod dry_run;
 pub(crate) mod enrichment;
@@ -54,12 +55,13 @@ pub use record::{
     SeenSource,
 };
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};
-pub use roots::SourceGone;
+pub use roots::{SourceGone, way_past};
 pub use scanner::{
     scan as scan_paths, scan_excluding as scan_paths_excluding,
     scan_with_records as scan_paths_with_records,
 };
 pub use stages::{ImportStage, StageEvent, StageObserver};
+pub(crate) use steady::may_pass;
 pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,

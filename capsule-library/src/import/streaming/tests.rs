@@ -1098,9 +1098,10 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
         "{:?}",
         report.outcomes[0]
     );
-    let gone = SourceGone(src.path().to_path_buf());
+    let gone = SourceGone(src.path().to_path_buf(), Some(in_order[1].clone()));
     assert_eq!(report.halted, Some(StreamHalt::SourceGone(gone)));
-    assert_eq!(report.outcomes.len(), 2, "the last file is not come to");
+    // The second may have been a copy of it, and was not read, so the run ends with the first.
+    assert_eq!(report.outcomes.len(), 1);
     assert!(ws.asset_ids().is_empty());
 }
 

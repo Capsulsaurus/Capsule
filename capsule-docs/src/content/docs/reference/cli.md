@@ -42,8 +42,8 @@ A `capsule` invocation reads at most two pieces of durable state.
 
 A command that unseals a library asks for its passphrase, or reads it as one line from stdin with
 `--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. A library that was
-never opened has no passphrase yet: the first such command has you choose one and type it twice. `capsule library info` and
-`capsule library rebuild` read nothing sealed and need none.
+never opened has no passphrase yet: the first such command has you choose one and type it twice. `capsule library info`,
+`capsule library rebuild` and `capsule library repair-config` read nothing sealed and need none.
 
 ## In a script
 
@@ -96,8 +96,8 @@ kept because the server does not hold it yet, a file that `import --relocate` co
 Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An import that stopped early is
 `partial` too. Its document says why under `stopped`, whose `kind` is `cancelled` after a Ctrl-C,
-`source_gone` when the source went away and `no_space` when the next file did not fit, and counts
-the files left under `not_reached`; with `--stream` the reason is under `paused`. An export or import
+`source_gone` when the source went away or its disk failed, with a file at or near which it went away under `file`, `no_space` when the library's volume is
+full and `library_gone` when the library can no longer be read or written, and counts the files left under `not_reached`; with `--stream` the reason is under `paused`. An export or import
 that a second Ctrl-C cuts off before it can stop is also `partial`, without its document; its message
 says how to go on with it.
 

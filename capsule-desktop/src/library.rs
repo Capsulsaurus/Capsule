@@ -97,7 +97,8 @@ impl From<LibraryError> for Refusal {
             },
             LibraryError::NetworkFilesystem { kind, .. } => Self::NetworkFilesystem { kind },
             LibraryError::AlreadyExists(_) | LibraryError::DirectoryNotEmpty => Self::NotEmpty,
-            LibraryError::CatalogTooNew { .. } => Self::Newer,
+            LibraryError::NoLibrary(_) | LibraryError::Unfinished(_) => Self::NoLibrary,
+            LibraryError::CatalogTooNew { .. } | LibraryError::ConfigTooNew { .. } => Self::Newer,
             LibraryError::VersionMismatch { found, expected } if found > expected => Self::Newer,
             other => Self::Other(other.to_string()),
         }

@@ -472,8 +472,8 @@ fn read_plan(
                 }
                 None => SourceFile::open(path).and_then(hash_reader),
             };
-            if hash.is_err() {
-                gone(&plan.roots, path).map_or(Ok(()), Err)?;
+            if let Err(error) = &hash {
+                gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
             }
             let read = SeenSource {
                 stat,
@@ -527,11 +527,12 @@ fn in_order(
     let members = scan.candidates.iter().flat_map(|c| &c.source_paths);
     let mut seen = HashMap::new();
     for path in members.chain(notes.iter().map(|(path, _)| path)) {
-        let stat = SourceStat::of(path).ok();
-        if stat.is_none() {
+        let stat = SourceStat::of(path);
+        if let Err(error) = &stat {
             // A source that went away would fail each file for itself, after a wait for each.
-            gone(&scan.roots, path).map_or(Ok(()), Err)?;
+            gone(&scan.roots, path, error).map_or(Ok(()), Err)?;
         }
+        let stat = stat.ok();
         seen.insert(path.clone(), SeenSource { stat, hash: None });
     }
     let mut ordered: Vec<_> = scan

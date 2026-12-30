@@ -7,6 +7,15 @@ status: 0
 {
   "assets": 1,
   "cache_pruned": 0,
+  "derivatives_to_make": {
+    "maybe_sent": 0,
+    "photos": 1,
+    "previews_missing": 1,
+    "previews_torn": 0,
+    "thumbnails_missing": 1,
+    "thumbnails_torn": 0,
+    "unread": 0
+  },
   "findings": [
     {
       "asset_id": "[ASSET_ID]",
@@ -23,6 +32,15 @@ status: 0
       "shares_folder": false
     }
   ],
+  "harmless_leftovers": [],
+  "lost_records": {
+    "album_documents": [],
+    "albums_without_document": [],
+    "create_metadata": [],
+    "not_in_an_import_record": [],
+    "stack_documents": [],
+    "unread": []
+  },
   "originals_hashed": 1,
   "schema": 1,
   "strays": [],

@@ -222,7 +222,8 @@ async fn e2e_case_17_every_original_round_trips_whatever_the_codecs_support() {
 }
 
 /// A photo that was uploaded without its derivatives, as a build without its codec leaves one, gains
-/// them later: the next push sends them for the asset the server has, and custody covers them.
+/// them later. Nothing here says that none were sent, so none is signed until a push has read the
+/// feed. That push makes them and sends them for the asset the server has, and custody covers them.
 #[tokio::test]
 async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
     let server = Server::boot().await;
@@ -232,7 +233,11 @@ async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
         .workspace
         .original_path(&asset_id)
         .expect("its original");
-    std::fs::remove_dir_all(original.with_file_name("derivatives")).expect("it has none");
+    let derivatives = original.with_file_name("derivatives");
+    std::fs::remove_dir_all(&derivatives).expect("it has none");
+    // A push makes what a photo lacks before its first upload. A file in the place of the folder
+    // lets it make none.
+    std::fs::write(&derivatives, b"").expect("none can be made");
 
     let signed_in = device.login_again(&server).await;
     let home = tempfile::tempdir().expect("a temp CLI home");
@@ -255,12 +260,13 @@ async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
     .await
     .expect("the first push runs");
     assert_eq!(first.verified_assets, 1, "{first:#?}");
+    std::fs::remove_file(&derivatives).expect("they can be made again");
 
-    let made = device
+    let early = device
         .workspace
         .make_missing_derivatives(&CancellationToken::new(), |_| ())
         .expect("the run ends");
-    assert_eq!((made.thumbnails, made.previews), (1, 1), "{made:?}");
+    assert_eq!((early.made, early.maybe_sent), (0, 1), "{early:?}");
     let second = remote::push(
         &remote,
         &store,
@@ -274,6 +280,11 @@ async fn e2e_case_17_derivatives_made_after_the_upload_follow_it() {
         second.receipts > first.receipts,
         "the server holds the derivatives too: {second:#?}"
     );
+    let after = device
+        .workspace
+        .make_missing_derivatives(&CancellationToken::new(), |_| ())
+        .expect("the run ends");
+    assert_eq!((after.complete, after.maybe_sent), (1, 0), "{after:?}");
 }
 
 /// The original types the client declares by name must stay inside the server's default closed

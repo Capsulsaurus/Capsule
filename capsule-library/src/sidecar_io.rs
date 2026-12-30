@@ -1,9 +1,11 @@
 use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, ErrorKind};
 use std::path::Path;
 
-use capsule_core::sidecar::{LibraryConfigCbor, LibraryVersionCbor};
+use capsule_core::sidecar::{LibraryConfigCbor, LibraryConfigError, LibraryVersionCbor};
 
+use crate::bounded::read_whole;
+use crate::library::LibraryError;
 use crate::utils::paths::write_durable;
 
 pub fn read_library_version(
@@ -24,12 +26,28 @@ pub fn write_library_version(
     Ok(())
 }
 
-pub fn read_library_config(
-    path: &Path,
-) -> Result<LibraryConfigCbor, Box<dyn std::error::Error + Send + Sync>> {
-    let file = fs::File::open(path)?;
-    let cfg = ciborium::de::from_reader(BufReader::new(file))?;
-    Ok(cfg)
+/// Read the config at `path`, and say which way it is not there to be read.
+pub fn read_library_config(path: &Path) -> Result<LibraryConfigCbor, LibraryError> {
+    let unreadable = |why: &str| LibraryError::ConfigUnreadable {
+        path: path.to_owned(),
+        why: why.to_owned(),
+    };
+    let bytes = match read_whole(path) {
+        Ok(bytes) if bytes.is_empty() => return Err(unreadable("is empty")),
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(unreadable("is missing")),
+        Err(e) => return Err(LibraryError::Io(e)),
+    };
+    LibraryConfigCbor::from_slice(&bytes).map_err(|error| match error {
+        LibraryConfigError::Newer { found } => LibraryError::ConfigTooNew {
+            path: path.to_owned(),
+            found,
+        },
+        LibraryConfigError::Unreadable(why) => {
+            tracing::warn!(path = %path.display(), why, "library config: it does not decode");
+            unreadable("is damaged")
+        }
+    })
 }
 
 pub fn write_library_config(

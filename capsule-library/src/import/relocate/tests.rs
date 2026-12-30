@@ -812,6 +812,37 @@ fn a_file_that_stays_dates_its_copy_that_goes() {
     assert_eq!(faults::bytes_read(&other), unread, "no other has its size");
 }
 
+/// The same when the source goes before the file that stays is read: its copy does not go without the
+/// date.
+#[test]
+fn a_copy_does_not_go_before_the_file_that_stays_was_read() {
+    let fixture = Fixture::new();
+    let photo = b"a scan".to_vec();
+    let kept = fixture.write("kept.jpg", &photo, 0);
+    let later = fixture.write("later.jpg", &photo, 500);
+    fs::hard_link(&kept, fixture.dir.path().join("second-name")).unwrap();
+    let mut ws = library(&fixture.library());
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        ..ImportConfig::default()
+    };
+    let scan = scan_paths(&[fixture.source()]).unwrap();
+    let plan = plan(&scan, ws.db(), &config).unwrap();
+    faults::fail(&kept, faults::Op::Read, 4);
+    faults::fail(&fixture.source(), faults::Op::Stat, 4);
+    let summary = execute(&plan, &mut ws, &config, |_| {}, &CancellationToken::new()).unwrap();
+    assert!(
+        matches!(summary.stopped, Some(ImportStop::SourceGone(_))),
+        "{summary:?}"
+    );
+    assert_eq!(summary.imported_count(), 0);
+    assert_eq!(fs::read(&later).unwrap(), photo);
+
+    assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 1);
+    let sidecar = &ws.asset(&ws.asset_ids()[0]).unwrap().sidecar;
+    assert_eq!(sidecar.capture_timestamp, "2020-09-13T12:26:40Z");
+}
+
 /// The signed name is cleaned. The record of the run has the path as it was, bytes included.
 #[cfg(target_os = "linux")]
 #[test]

@@ -24,6 +24,26 @@ pub(crate) fn sync_dir(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Flush a file that was written without it, such as by [`write_replaceable`]. Its name is flushed
+/// with the directory ([`sync_dir`]).
+pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
+    // Windows flushes only through a handle that may write.
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(path)?
+        .sync_all()?;
+    #[cfg(test)]
+    FLUSHED.with_borrow_mut(|flushed| flushed.push(path.to_owned()));
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`sync_file`] flushed on this thread. A test cannot cut the power to see it.
+    pub(crate) static FLUSHED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Appends `.tmp` to any path.
 ///
 /// The write-then-rename partner for atomic file replacement: write to `tmp_path(p)`, fsync,
@@ -55,6 +75,7 @@ pub(crate) fn write_replaceable(path: &Path, bytes: &[u8]) -> std::io::Result<()
 /// and a rename without the flush can publish an empty file after a power cut.
 pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    crate::library::volume::faults::check(path)?;
     let tmp = tmp_path(path);
     let mut file = std::fs::File::create(&tmp)?;
     file.write_all(bytes)?;

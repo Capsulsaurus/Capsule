@@ -456,6 +456,17 @@ impl EncodedStill {
             .find(|(t, f, _)| (*t, *f) == (tier, format))
             .map(|(_, _, bytes)| &bytes[..])
     }
+
+    /// The wanted variants there are no bytes of, as [`StillDerivatives::deferred`].
+    #[must_use]
+    pub fn deferred(&self) -> &[StillVariant] {
+        &self.deferred
+    }
+
+    /// Drop what was made of `tier`, so that none of it is signed.
+    pub fn leave_out(&mut self, tier: DerivativeTier) {
+        self.encoded.retain(|(made, _, _)| *made != tier);
+    }
 }
 
 /// Encode the `wanted` variants of `decoded`, as [`generate_still_derivatives`] describes. A tier

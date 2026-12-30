@@ -29,8 +29,12 @@ use capsule_core::import::scan::ImportCandidate;
 use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
+use crate::import::attributes;
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes};
+use crate::import::executor::{
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes, seen_size, trouble_behind,
+    volume_trouble,
+};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
@@ -40,7 +44,10 @@ use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
-use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
+use crate::library::volume::elsewhere_full;
+use crate::library::{
+    LibraryGone, ReleaseDecision, RetainReason, StorageVerifier, available_bytes,
+};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
 /// What files read before their turn may take in staging, beside the candidate in the window. It is
@@ -150,6 +157,9 @@ pub struct StreamedOutcome {
     /// For an imported file, what its capture time was taken from. `None` for one attached to a
     /// photo.
     pub capture_source: Option<CaptureSource>,
+    /// For an imported file, the names of the extended attributes the source has and the library
+    /// does not.
+    pub attributes: Vec<String>,
 }
 
 /// What became of one file in the streaming window.
@@ -187,6 +197,8 @@ pub enum StreamHalt {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+    /// The library's volume does not take writes any more.
+    LibraryGone(LibraryGone),
 }
 
 impl From<ImportStop> for StreamHalt {
@@ -195,6 +207,7 @@ impl From<ImportStop> for StreamHalt {
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::SourceGone(gone) => Self::SourceGone(gone),
             ImportStop::NoSpace(space) => Self::NoSpace(space),
+            ImportStop::LibraryGone(gone) => Self::LibraryGone(gone),
         }
     }
 }
@@ -216,6 +229,8 @@ pub struct StreamingReport {
     pub outcomes: Vec<StreamedOutcome>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub nothing_read: bool,
 }
 
 impl StreamingReport {
@@ -325,6 +340,47 @@ where
     U: AssetUploader,
     V: StorageVerifier,
 {
+    run_window(plan, workspace, opts, &on_event).or_else(|error| {
+        // A run that the library's volume did not let begin ends as one stopped by it later does.
+        let reason = halt_of(error, workspace.root())?;
+        on_event(StreamingEvent::Halted {
+            reason: reason.clone(),
+        });
+        Ok(StreamingReport {
+            halted: Some(reason),
+            ..StreamingReport::default()
+        })
+    })
+}
+
+/// Why the window halts if `error` comes of the volume of the library at `root`.
+///
+/// # Errors
+///
+/// `error`, if it does not.
+fn halt_of(error: StreamingError, root: &Path) -> Result<StreamHalt, StreamingError> {
+    let (StreamingError::Import(message) | StreamingError::Db(message)) = &error else {
+        return Err(error);
+    };
+    match volume_trouble(root, message, 0) {
+        Some(found) => Ok(ImportStop::from(found).into()),
+        None => Err(match elsewhere_full(root, message, 0) {
+            Some(told) => StreamingError::Import(told),
+            None => error,
+        }),
+    }
+}
+
+fn run_window<U, V>(
+    plan: &ImportActionPlan,
+    workspace: &mut Workspace,
+    opts: StreamingOptions<'_, U, V>,
+    on_event: impl Fn(StreamingEvent),
+) -> Result<StreamingReport, StreamingError>
+where
+    U: AssetUploader,
+    V: StorageVerifier,
+{
     // Every field is a shared reference or a `u64`, so this copies out of `opts` rather than
     // moving it; the struct is handed to `stream_candidate` whole below.
     let StreamingOptions {
@@ -398,6 +454,7 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
+    crate::import::steady::begin();
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
@@ -411,7 +468,7 @@ where
         report.halted = Some(reason);
         Order::default()
     });
-    let mut sources = Sources::new(&reader, &order, None, ASIDE_BYTES);
+    let mut sources = Sources::new(&reader, &order, &plan.roots, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
         if report.is_halted() {
             break;
@@ -424,22 +481,25 @@ where
             break;
         }
         let taken = sources.take(index, candidate, &mut copies);
-        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace)
-            .map_err(|e| StreamingError::Db(e.to_string()))?;
-        let flow = stream_candidate(
-            workspace,
-            Step {
-                destinations: &mut destinations,
-                candidate,
-                decided,
-                copies: &mut copies,
-                record: &mut record,
-                reader: &reader,
-                decider: &mut decider,
-            },
-            &opts,
-            &on_event,
-        )?;
+        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace);
+        let flow = decided
+            .map_err(|e| StreamingError::Db(e.to_string()))
+            .and_then(|decided| {
+                let step = Step {
+                    destinations: &mut destinations,
+                    candidate,
+                    decided,
+                    copies: &mut copies,
+                    record: &mut record,
+                    reader: &reader,
+                    decider: &mut decider,
+                };
+                stream_candidate(workspace, step, &opts, &on_event)
+            });
+        let flow = match flow {
+            Ok(flow) => flow,
+            Err(error) => CandidateFlow::Halt(halt_of(error, workspace.root())?, Vec::new()),
+        };
         match flow {
             CandidateFlow::Done(outs) => report.outcomes.extend(outs),
             CandidateFlow::Halt(reason, outs) => {
@@ -452,6 +512,7 @@ where
             }
         }
     }
+    report.nothing_read = sources.nothing_read();
 
     record.end(if report.is_halted() {
         RunState::Stopped
@@ -486,6 +547,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         state,
         left_out: Vec::new(),
         capture_source: None,
+        attributes: Vec::new(),
     }
 }
 
@@ -543,7 +605,7 @@ where
     let known = decided.settled(candidate, record);
     let mut outcomes: Vec<StreamedOutcome> = known.into_iter().map(settled).collect();
     if let Some(gone) = decided.gone.take() {
-        return Ok(CandidateFlow::Halt(StreamHalt::SourceGone(gone), outcomes));
+        return Ok(CandidateFlow::Halt(gone.into(), outcomes));
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {
@@ -603,12 +665,21 @@ where
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, decided.seen(path), asset_id, None) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
+            let next = seen_size(&decided, path);
+            if let Some(found) = volume_trouble(workspace.root(), &e.to_string(), next) {
+                halted = Some(ImportStop::from(found).into());
+                break;
+            }
             outcomes.push(StreamedOutcome {
                 asset_id: None,
                 source_path: path.clone(),
-                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(&e)),
+                state: StreamedState::ImportFailed(crate::import::executor::unrecorded(
+                    workspace.root(),
+                    &e,
+                )),
                 left_out: Vec::new(),
                 capture_source: None,
+                attributes: Vec::new(),
             });
             continue;
         }
@@ -633,12 +704,18 @@ where
             Ok(i) => i,
             Err(e) => {
                 record.failed(asset_id, e.to_string());
+                let next = seen_size(&decided, path);
+                if let Some(found) = trouble_behind(&e, workspace.root(), next) {
+                    halted = Some(ImportStop::from(found).into());
+                    break;
+                }
                 outcomes.push(StreamedOutcome {
                     asset_id: None,
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
                     left_out: Vec::new(),
                     capture_source: None,
+                    attributes: Vec::new(),
                 });
                 continue;
             }
@@ -655,6 +732,13 @@ where
             imported_members.push((imported.asset_id.to_string(), *role));
         }
 
+        // Before the release, which can delete a source that is moved.
+        let attributes = if copies.are_staged() {
+            Vec::new()
+        } else {
+            attributes::names_at(path)
+        };
+
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.
         if let Err(halt) = uploader.upload(workspace, &imported) {
@@ -665,6 +749,7 @@ where
                 state: StreamedState::UploadHalted,
                 left_out: imported.left_out,
                 capture_source: photo.is_none().then_some(imported.capture_source),
+                attributes,
             });
             halted = Some(halt.into());
             break;
@@ -679,6 +764,7 @@ where
             state,
             left_out: imported.left_out,
             capture_source: photo.is_none().then_some(imported.capture_source),
+            attributes,
         });
     }
 

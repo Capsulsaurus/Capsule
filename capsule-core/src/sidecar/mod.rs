@@ -32,7 +32,7 @@ pub use entry::{CopiedFrom, link};
 pub use export::{ExportPrivacy, sidecar_for_export};
 pub use gps_capture::GpsCapture;
 pub use label::{LabelError, MAX_LABEL_BYTES, normalize_label};
-pub use library_config::LibraryConfigCbor;
+pub use library_config::{LIBRARY_CONFIG_VERSION, LibraryConfigCbor, LibraryConfigError};
 pub use library_version::LibraryVersionCbor;
 pub use rebase::Fork;
 pub use region::{

@@ -1034,6 +1034,9 @@ pub(crate) enum LibraryCommands {
     /// 'capsule import' or 'capsule auth register', has you choose one and type it twice, or takes
     /// the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody
     /// can reset it.
+    ///
+    /// It refuses a folder that is not empty, and changes nothing in it. That is also so after this
+    /// command was cut off: remove the folder, then run it again.
     Init {
         /// Directory for the new library
         path: PathBuf,
@@ -1056,6 +1059,22 @@ pub(crate) enum LibraryCommands {
     Rebuild {
         /// Path to the library
         path: PathBuf,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write the library's config again when it is lost or damaged
+    ///
+    /// '.library/config.cbor' holds the library's name, and when it was last opened and scrubbed.
+    /// Without it no command opens the library, though no photo and no key is in it. This writes a
+    /// new one and changes nothing else. A config that is sound, or that a newer Capsule wrote, stays
+    /// as it is, and the command fails.
+    RepairConfig {
+        /// Path to the library
+        path: PathBuf,
+        /// The library's name. Its folder's name by default
+        #[arg(long)]
+        name: Option<String>,
         /// Print the outcome as one JSON document on stdout
         #[arg(long)]
         json: bool,

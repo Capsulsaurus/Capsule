@@ -9,6 +9,7 @@ use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
+use crate::library::LibraryGone;
 use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
 /// Outcome for a single imported file.
@@ -37,6 +38,9 @@ pub enum ImportOutcome {
         /// What its capture time was taken from. `None` for a file attached to a photo, whose own
         /// date dates no photo.
         capture_source: Option<CaptureSource>,
+        /// The names of the extended attributes the source has and the library's copy does not, such
+        /// as the tags of a file manager. Empty for a file that was relocated, which keeps them.
+        attributes: Vec<String>,
     },
     DuplicateSkipped {
         existing_uuid: String,
@@ -137,6 +141,8 @@ pub enum ImportStop {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+    /// The library's volume does not take writes any more.
+    LibraryGone(LibraryGone),
 }
 
 /// Summary of an import run.
@@ -150,6 +156,9 @@ pub struct ImportExecutionSummary {
     /// How many files of the plan a run that stopped did not come to. They have no outcome, and the
     /// next run of the same import takes them.
     pub not_reached: usize,
+    /// Whether files were to be read and each failed as those of a dead disk do. Then the disk may be
+    /// dead without having been known by it, as none of its files was read before.
+    pub nothing_read: bool,
 }
 
 impl ImportExecutionSummary {

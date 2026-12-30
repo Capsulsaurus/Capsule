@@ -83,6 +83,7 @@ fn test_startup_scrub_skipped_if_recent() {
         library_name: "test".to_string(),
         last_opened_at: now,
         last_scrubbed_at: Some(now - 60), // 60 s ago — well under the 7-day threshold
+        unknown: Vec::new(),
     };
 
     startup_scrub(tmp.path(), &mut config, now).unwrap();
@@ -106,6 +107,7 @@ fn test_startup_scrub_runs_if_never_scrubbed() {
         library_name: "test".to_string(),
         last_opened_at: now,
         last_scrubbed_at: None,
+        unknown: Vec::new(),
     };
 
     startup_scrub(tmp.path(), &mut config, now).unwrap();
@@ -130,6 +132,7 @@ fn test_startup_scrub_updates_timestamp_if_overdue() {
         library_name: "test".to_string(),
         last_opened_at: now,
         last_scrubbed_at: Some(now - 8 * 86400), // 8 days ago → overdue
+        unknown: Vec::new(),
     };
 
     startup_scrub(tmp.path(), &mut config, now).unwrap();

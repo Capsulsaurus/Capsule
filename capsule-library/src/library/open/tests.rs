@@ -20,17 +20,19 @@ fn test_open_initialized_library() {
 }
 
 #[test]
-fn test_open_missing_version_returns_corrupt() {
+fn a_library_that_lost_its_version_file_is_refused() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
 
-    // Create minimal dir structure but no version.cbor
-    std::fs::create_dir_all(root.join(".library")).unwrap();
+    // Something no unfinished library has.
+    init_library(&root, "T").unwrap().close().unwrap();
+    std::fs::write(root.join(".library/account.cbor"), b"keys").unwrap();
+    std::fs::remove_file(root.join(".library/version.cbor")).unwrap();
 
     let result = open_library(&root);
     assert!(
-        matches!(result, Err(LibraryError::CorruptVersion(_))),
-        "expected CorruptVersion"
+        matches!(result, Err(LibraryError::VersionMissing(_))),
+        "expected VersionMissing"
     );
 }
 
@@ -143,13 +145,114 @@ fn only_a_library_on_a_network_filesystem_opens_with_a_warning() {
     }
 }
 
+fn config_of(root: &Path) -> std::path::PathBuf {
+    root.join(".library/config.cbor")
+}
+
+/// A library in use, so that nothing takes it for an unfinished one.
+fn used_library(tmp: &TempDir) -> std::path::PathBuf {
+    let root = tmp.path().join("lib");
+    init_library(&root, "T").unwrap().close().unwrap();
+    std::fs::write(root.join(".library/account.cbor"), b"keys").unwrap();
+    root
+}
+
+#[test]
+fn a_library_without_its_config_says_so_and_opens_once_it_is_written_again() {
+    let tmp = TempDir::new().unwrap();
+    let root = used_library(&tmp);
+    let lost: [(&str, Option<&[u8]>); 3] = [
+        ("is missing", None),
+        ("is empty", Some(b"")),
+        ("is damaged", Some(&[0; 40])),
+    ];
+    for (why, left) in lost {
+        std::fs::remove_file(config_of(&root)).unwrap();
+        if let Some(bytes) = left {
+            std::fs::write(config_of(&root), bytes).unwrap();
+        }
+        let Err(refused) = open_library(&root) else {
+            panic!("{why}: it opened");
+        };
+        assert!(
+            matches!(refused, LibraryError::ConfigUnreadable { .. }),
+            "{why}: {refused:?}"
+        );
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert_eq!(std::fs::read(config_of(&root)).ok().as_deref(), left);
+
+        repair_config(&root, "Found again").unwrap();
+        let library = open_library(&root).unwrap();
+        assert_eq!(library.config().library_name, "Found again");
+    }
+}
+
+#[test]
+fn a_sound_config_and_a_newer_one_are_left_alone() {
+    let tmp = TempDir::new().unwrap();
+    let root = used_library(&tmp);
+    let sound = std::fs::read(config_of(&root)).unwrap();
+    assert!(matches!(
+        repair_config(&root, "Other"),
+        Err(LibraryError::ConfigSound(_))
+    ));
+    assert_eq!(std::fs::read(config_of(&root)).unwrap(), sound);
+
+    let mut newer = read_library_config(&config_of(&root)).unwrap();
+    newer.schema_version = 9;
+    write_library_config(&config_of(&root), &newer).unwrap();
+    let newer = std::fs::read(config_of(&root)).unwrap();
+    let catalog = std::fs::read(root.join("index/library.sqlite")).unwrap();
+    assert!(matches!(
+        open_library(&root),
+        Err(LibraryError::ConfigTooNew { found: 9, .. })
+    ));
+    assert!(matches!(
+        repair_config(&root, "Other"),
+        Err(LibraryError::ConfigTooNew { found: 9, .. })
+    ));
+    assert_eq!(std::fs::read(config_of(&root)).unwrap(), newer);
+    assert_eq!(
+        std::fs::read(root.join("index/library.sqlite")).unwrap(),
+        catalog
+    );
+}
+
+#[test]
+fn opening_keeps_the_config_entries_it_does_not_know() {
+    let tmp = TempDir::new().unwrap();
+    let root = used_library(&tmp);
+    let mut config = read_library_config(&config_of(&root)).unwrap();
+    config.unknown = vec![("colour".into(), "blue".into())];
+    write_library_config(&config_of(&root), &config).unwrap();
+
+    open_library(&root).unwrap().close().unwrap();
+
+    let after = read_library_config(&config_of(&root)).unwrap();
+    assert_eq!(after.unknown, config.unknown);
+}
+
+#[test]
+fn a_folder_without_a_library_is_told_to_have_none() {
+    let tmp = TempDir::new().unwrap();
+    for root in [tmp.path().to_path_buf(), tmp.path().join("nowhere")] {
+        assert!(matches!(
+            open_library(&root),
+            Err(LibraryError::NoLibrary(_))
+        ));
+        assert!(matches!(
+            repair_config(&root, "None"),
+            Err(LibraryError::NoLibrary(_))
+        ));
+    }
+}
+
 /// Only a rebuild makes the index folder, and only in a library it may open: a refused one and a
 /// locked one stay as they are.
 #[test]
 fn only_a_rebuild_of_a_library_it_may_open_makes_the_index_folder() {
     let tmp = TempDir::new().unwrap();
-    let root = tmp.path().join("lib");
-    init_library(&root, "T").unwrap().close().unwrap();
+    let root = used_library(&tmp);
     let index = root.join(INDEX_DIR);
     std::fs::remove_dir_all(&index).unwrap();
 

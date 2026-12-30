@@ -945,7 +945,7 @@ fn an_export_that_goes_away_stops_the_run_at_any_read() {
                 match TakeoutAdapter::new().extract(&[tmp.path().to_path_buf()]) {
                     Ok(_) => true,
                     Err(AdapterError::Gone(gone)) => {
-                        assert_eq!(gone, SourceGone(tmp.path().to_path_buf()));
+                        assert_eq!(gone.0, tmp.path());
                         false
                     }
                     Err(other) => panic!("{name}, {op:?} after {passes}: {other:?}"),

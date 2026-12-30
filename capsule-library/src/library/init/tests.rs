@@ -88,18 +88,61 @@ fn a_failure_before_the_lock_is_held_removes_nothing() {
     assert_eq!(library.config().library_name, "winner");
 }
 
+/// An `init` that fails once it holds the lock, after `meanwhile` was done to its folders.
+#[cfg(unix)]
+fn fail_under_the_lock(root: &Path, meanwhile: impl FnOnce()) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let failed = init_with(root, "unlucky", Filesystem::Unidentified, |root| {
+        make_skeleton(root)?;
+        meanwhile();
+        // Where the database goes, and no file can be made.
+        let sealed = fs::Permissions::from_mode(0o555);
+        fs::set_permissions(root.join("index"), sealed).map_err(LibraryError::Io)
+    });
+    assert!(matches!(failed, Err(LibraryError::Db(_))));
+}
+
 /// One after it is this call's own, and leaves nothing half made.
+#[cfg(unix)]
 #[test]
 fn a_failure_under_the_lock_removes_what_was_made() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
-    let failed = init_with(&root, "unlucky", Filesystem::Unidentified, |root| {
-        make_skeleton(root)?;
-        // Where the database goes.
-        fs::create_dir(root.join("index/library.sqlite")).map_err(LibraryError::Io)
-    });
-    assert!(matches!(failed, Err(LibraryError::Db(_))));
+    fail_under_the_lock(&root, || {});
     assert!(!root.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_under_the_lock_leaves_what_another_program_put_there() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("lib");
+    let others = ["notes.txt", "media/holiday.jpg", ".library/other"];
+    fail_under_the_lock(&root, || {
+        for other in others {
+            fs::write(root.join(other), b"kept").unwrap();
+        }
+    });
+    for other in others {
+        assert_eq!(fs::read(root.join(other)).unwrap(), b"kept", "{other}");
+    }
+    assert!(!root.join("index").exists());
+    assert!(!root.join(".library/lock").exists());
+}
+
+/// Nor is a file with the catalog's name, which this call did not make.
+#[test]
+fn a_catalog_that_came_in_meanwhile_is_left() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("lib");
+    let failed = init_with(&root, "late", Filesystem::Unidentified, |root| {
+        make_skeleton(root)?;
+        fs::write(root.join("index/library.sqlite"), b"my notes").map_err(LibraryError::Io)
+    });
+    assert!(matches!(failed, Err(LibraryError::DirectoryNotEmpty)));
+    let notes = fs::read(root.join("index/library.sqlite")).unwrap();
+    assert_eq!(notes, b"my notes");
 }
 
 /// Two processes creating one library: the one that finds it made, or being made, leaves it be.

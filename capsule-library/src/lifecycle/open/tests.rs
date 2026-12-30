@@ -1923,3 +1923,23 @@ fn a_library_whose_photos_cannot_be_looked_at_is_not_taken_for_unused() {
     assert!(matches!(refused, LifecycleError::Io(_)), "{refused:?}");
     assert!(!lib.path().join(".library/account.cbor").exists());
 }
+
+/// What fails to be written on the way, whatever says so, is told as the disk that is full or gone.
+#[test]
+fn a_library_on_a_full_or_dead_disk_says_so_when_it_is_opened() {
+    use crate::library::volume::faults::{BROKEN, FULL, fail};
+
+    let lib = TempDir::new().unwrap();
+    drop(crate::library::init::init_library(lib.path(), "Photos").unwrap());
+    for (code, says) in [(FULL, "is full"), (BROKEN, "cannot be read or written")] {
+        fail(lib.path(), code, 0);
+        let refused = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS)
+            .map(drop)
+            .unwrap_err();
+        let told = refused.to_string();
+        assert!(matches!(refused, LifecycleError::Volume(_)), "{refused:?}");
+        assert!(told.contains(says) && !told.contains("os error"), "{told}");
+    }
+    fail(lib.path(), FULL, u32::MAX);
+    Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+}

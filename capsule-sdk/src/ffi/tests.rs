@@ -1189,11 +1189,10 @@ fn has_upload_guard(workspace: &FfiWorkspace, asset: &str) -> bool {
         .unwrap()
 }
 
-/// **`upload_blobs` leaves no guard behind.** It materialises every blob, so nothing
-/// re-derives the original from that bundle again, and the guard its build recorded is
-/// released before the blobs are returned.
+/// **`upload_blobs` leaves the guard behind.** It does not learn whether the blobs were sent, and
+/// the guard is what tells the library later that they may have been.
 #[tokio::test]
-async fn ffi_upload_blobs_releases_the_source_guard() {
+async fn ffi_upload_blobs_keeps_the_mark_that_the_asset_may_be_sent() {
     let lib = tempfile::TempDir::new().unwrap();
     let workspace = enroll(lib.path());
     let album = workspace.create_album("Trip".into()).unwrap();
@@ -1209,8 +1208,8 @@ async fn ffi_upload_blobs_releases_the_source_guard() {
     let blobs = workspace.upload_blobs(asset.clone()).unwrap();
     assert!(blobs.iter().any(|blob| blob.tier == "original"));
     assert!(
-        !has_upload_guard(&workspace, &asset),
-        "the materialised blobs need no guard"
+        has_upload_guard(&workspace, &asset),
+        "nobody says what becomes of the blobs, so the asset counts as sent"
     );
 }
 

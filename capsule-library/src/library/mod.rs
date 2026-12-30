@@ -1,6 +1,7 @@
 pub(crate) mod attestations;
 pub(crate) mod auth_gate;
 pub(crate) mod cache;
+pub(crate) mod cut_off;
 pub(crate) mod error;
 pub(crate) mod filesystem;
 pub(crate) mod init;
@@ -17,6 +18,7 @@ pub(crate) mod receipts;
 pub(crate) mod scrub;
 pub(crate) mod space;
 pub(crate) mod storage_verify;
+pub(crate) mod volume;
 
 pub use attestations::{
     AttestationStoreError, StorageAttestation, append_attestation, load_attestation_log,
@@ -39,7 +41,7 @@ pub use moderation_evidence::{
     ModerationEvidenceError, keep_moderation_record, load_moderation_evidence,
     moderation_evidence_path,
 };
-pub use open::{open_library, open_library_to_rebuild};
+pub use open::{open_library, open_library_to_rebuild, repair_config};
 pub use paths::{
     ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path,
     provisional_thumbnail_path, receipts_path, sidecar_path, thumbnail_path, tmp_path,
@@ -55,3 +57,4 @@ pub use storage_verify::{
     BlobRole, BlobVerdict, DeepResult, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,
     StorageVerifier, VerifierError, release_blobs, release_move_source, release_owned_original,
 };
+pub use volume::{LibraryGone, readable, volume_failure};
