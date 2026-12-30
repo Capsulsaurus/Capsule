@@ -1926,6 +1926,57 @@ async fn a_delete_refused_for_a_file_that_does_not_read_may_be_tried_again() {
     assert!(!refused.permanent, "{refused:?}");
 }
 
+/// So is one that is refused because what an earlier write left cannot be settled yet.
+#[tokio::test]
+async fn a_delete_refused_for_an_unsettled_write_may_be_tried_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        other,
+        ..
+    } = escrow_run().await;
+    let commits = _scratch.0.join("library/.library/commits");
+    std::fs::create_dir_all(&commits).expect("a folder");
+    std::fs::write(commits.join("left.cbor"), b"not read by this build").expect("a record");
+    let request = request(TrashAction::Delete, other);
+    let now = "2026-10-01T00:00:00Z".parse().expect("a timestamp");
+    let refused = prepare_trash_op(&mut ws, &other, &request, None, now).expect_err("refused");
+    assert!(refused.message.contains("commit record"), "{refused:?}");
+    assert!(!refused.permanent, "{refused:?}");
+}
+
+/// A file that does not go with its photo is named by `trash`, the run is partial, and the same command
+/// again takes it along once it can be written.
+#[test]
+fn a_trash_run_names_a_file_that_stays_and_takes_it_along_later() {
+    use crate::left_behind::tests::{held, status};
+
+    let mut held = held();
+    let ws = &mut held.ws;
+    let delete = request(TrashAction::Delete, held.photo);
+    let restore = request(TrashAction::TrashRestore, held.photo);
+    for (request, in_trash) in [(&delete, false), (&restore, true)] {
+        ws.hold_newer(vec![held.file]);
+        let left = trash_in_library(ws, request);
+        assert_eq!((left.local, left.failed), (1, 0));
+        assert_eq!(left.left_behind.len(), 1, "{:?}", request.action);
+        assert_eq!(left.left_behind[0].in_trash, in_trash);
+        assert_eq!(status(&left), 8);
+
+        ws.hold_newer(vec![]);
+        let records = chain_len(ws, &held.photo);
+        let again = trash_in_library(ws, request);
+        assert_eq!((again.local, again.left_behind.len()), (1, 0));
+        assert_eq!(status(&again), 0);
+        assert_eq!(ws.is_trashed(&held.file), !in_trash);
+        assert_eq!(
+            chain_len(ws, &held.photo),
+            records,
+            "the photo is not signed again"
+        );
+    }
+}
+
 /// A library of two albums against the escrow mock, which refuses one album's escrow as
 /// full: one asset in each album, and a resumed session against the mock.
 struct EscrowRun {

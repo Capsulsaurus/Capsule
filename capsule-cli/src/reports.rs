@@ -5,8 +5,8 @@
 use crate::failure::{Failure, Kind};
 use crate::output::{Report, complete};
 use crate::{
-    cache, camera_import, export, import_report, import_stream, integrity, peer, reannounce,
-    remote, repair, restore, status, verify,
+    cache, camera_import, export, import_report, import_stream, integrity, left_behind, peer,
+    reannounce, remote, repair, restore, status, verify,
 };
 
 complete!(
@@ -126,8 +126,13 @@ impl Report for export::DryRun<'_> {
 
 impl Report for repair::RepairSummary {
     fn shortfall(&self) -> Option<Failure> {
-        failed_parts(self.detection.unreadable.len(), |unreadable| {
-            format!("{unreadable} original(s) could not be read, so their times were not checked.")
+        let unread = self.detection.unreadable.len();
+        let refused = self.refused.len();
+        failed_parts(unread + refused, |_| {
+            format!(
+                "{unread} original(s) could not be read, so their times were not checked, and \
+                 {refused} photo(s) could not be changed, so they are as they were."
+            )
         })
     }
 }
@@ -207,6 +212,7 @@ impl Report for remote::TrashSummary {
                 self.outcomes.len()
             )
         })
+        .or_else(|| left_behind::sentence(&self.left_behind).map(Failure::partial))
     }
 }
 

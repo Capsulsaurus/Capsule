@@ -1186,7 +1186,11 @@ impl Gallery {
                 stored,
                 refused,
             } => {
-                self.browser.borrow_mut().pass_mut().settle(serial, &stored);
+                let left_out: Vec<_> = refused.iter().map(|photo| photo.asset_id).collect();
+                let mut browser = self.browser.borrow_mut();
+                browser
+                    .pass_mut()
+                    .settle_without(serial, &stored, &left_out);
                 !refused.is_empty()
             }
             Event::NotSaved {

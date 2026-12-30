@@ -458,9 +458,13 @@ impl Workspace {
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::NotInTrash`] for one
     /// that is not in the trash, and [`LifecycleError::RetentionElapsed`] at or after its signed
-    /// `retention_until`. A refusal signs nothing.
+    /// `retention_until`. A refusal signs nothing. A photo that is back already and
+    /// [left files behind](Self::left_behind) is not refused: it brings those.
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, now = %now))]
     pub fn restore_at(&mut self, asset_id: &Uuid, now: Timestamp) -> Result<()> {
+        if !self.is_trashed(asset_id) && self.bring_left_behind(asset_id)? {
+            return Ok(());
+        }
         let entry = self.require_trashed(asset_id)?;
         if !entry.is_restorable_at(now) {
             let until = entry.retention_until.unwrap_or_default().to_string();

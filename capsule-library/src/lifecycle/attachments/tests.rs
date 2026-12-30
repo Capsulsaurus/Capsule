@@ -283,6 +283,127 @@ fn files_follow_their_photo_to_the_trash_and_back() {
     assert!(!lib.ws.is_trashed(&lib.holding("b.dop")));
 }
 
+/// The file `id`'s sealed metadata, taken away until it is put back.
+struct Lost {
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl Lost {
+    fn take(ws: &Workspace, id: &Uuid) -> Self {
+        let path = ws.metadata_blob_path(ws.asset(id).unwrap());
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        Self { path, bytes }
+    }
+
+    fn put_back(self) {
+        fs::write(self.path, self.bytes).unwrap();
+    }
+}
+
+fn left(ws: &Workspace, photo: &Uuid) -> Vec<(Uuid, bool)> {
+    let left = ws.left_behind(&[*photo]).into_iter();
+    left.map(|file| (file.asset_id, file.in_trash)).collect()
+}
+
+/// A file that cannot come back with its photo is named for as long as it stays in the trash. Restoring
+/// the photo again, whichever way, or any other write of the photo brings it back.
+#[test]
+fn a_file_left_in_the_trash_is_named_and_comes_back_later() {
+    type Again = fn(&mut Workspace, &Uuid);
+    let again: [(&str, Again); 4] = [
+        ("a restore", |ws, photo| ws.restore(photo).unwrap()),
+        ("a bulk restore", |ws, photo| {
+            let changed = ws.apply_bulk(&[*photo], BulkVerb::Restore, true).unwrap();
+            assert_eq!(changed, [], "the photo is back already");
+        }),
+        ("an edit", |ws, photo| {
+            ws.set_caption(photo, "back").unwrap();
+        }),
+        ("a second trip", |ws, photo| {
+            ws.soft_delete(photo, 30).unwrap();
+            ws.restore(photo).unwrap();
+        }),
+    ];
+    for (what, again) in again {
+        let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+        let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+        lib.ws.soft_delete(&photo, 30).unwrap();
+        assert_eq!(left(&lib.ws, &photo), [], "{what}");
+        let lost = Lost::take(&lib.ws, &file);
+        lib.ws.restore(&photo).unwrap();
+        assert!(!lib.ws.is_trashed(&photo) && lib.ws.is_trashed(&file));
+        let named = lib.ws.left_behind(&[photo]);
+        assert_eq!(named.len(), 1, "{what}");
+        assert_eq!((named[0].asset_id, named[0].photo), (file, photo));
+        assert_eq!(named[0].name.as_deref(), Some("a.dop"));
+        assert!(named[0].reason.contains("sealed metadata"), "{named:?}");
+        // It cannot be brought back yet, and stays named.
+        lib.ws.restore(&photo).unwrap();
+        assert_eq!(left(&lib.ws, &photo), [(file, true)], "{what}");
+
+        lost.put_back();
+        again(&mut lib.ws, &photo);
+        assert!(!lib.ws.is_trashed(&file), "{what}");
+        assert_eq!(left(&lib.ws, &photo), [], "{what}");
+        assert_eq!(lib.ws.verify(&file).unwrap(), VerifyOutcome::Accept);
+        assert!(lib.ws.restore(&photo).is_err(), "{what}: nothing is left");
+    }
+}
+
+/// A file that stays out of the trash its photo went to is named, and goes there when the photo is put
+/// there again.
+#[test]
+fn a_file_left_out_of_the_trash_is_named_and_follows_later() {
+    let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+    let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+    let lost = Lost::take(&lib.ws, &file);
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    assert_eq!(left(&lib.ws, &photo), [(file, false)]);
+    // What another device put in the trash is that device's to take the file along to.
+    let asked_by = |device: &Uuid| {
+        let turn = Turn::of(lib.ws.asset(&photo).unwrap(), false, device).unwrap();
+        turn.wants(lib.ws.asset(&file).unwrap())
+    };
+    assert!(asked_by(&lib.ws.account.device.device_id));
+    assert!(!asked_by(&Uuid::from_u128(1)));
+    lost.put_back();
+    let changed = lib.ws.apply_bulk(&[photo], BulkVerb::Trash(None), true);
+    assert_eq!(changed.unwrap(), [], "the photo is there already");
+    assert!(lib.ws.is_trashed(&file));
+    let window = |id: &Uuid| lib.ws.trash_entry(id).unwrap().retention_until;
+    assert_eq!(window(&photo), window(&file));
+    lib.ws.restore(&photo).unwrap();
+    assert!(!lib.ws.is_trashed(&file), "they come back together");
+}
+
+/// Only what was left behind follows later: not a file the user put in the trash, or took out of it,
+/// alone.
+#[test]
+fn a_write_of_a_photo_moves_no_file_the_user_moved() {
+    let mut lib = Fixture::with(&["a.arw", "a.dop", "a.xmp"]);
+    let (photo, dop, xmp) = (
+        lib.holding("a.arw"),
+        lib.holding("a.dop"),
+        lib.holding("a.xmp"),
+    );
+    lib.ws.soft_delete(&xmp, 30).unwrap();
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    lib.ws.restore(&photo).unwrap();
+    lib.ws.soft_delete(&dop, 30).unwrap();
+    assert_eq!(left(&lib.ws, &photo), []);
+    lib.ws.set_caption(&photo, "an edit").unwrap();
+    assert!(lib.ws.is_trashed(&dop) && lib.ws.is_trashed(&xmp));
+
+    lib.ws.restore(&dop).unwrap();
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    lib.ws.restore(&dop).unwrap();
+    assert_eq!(left(&lib.ws, &photo), []);
+    lib.ws.set_caption(&photo, "in the trash").unwrap();
+    assert!(!lib.ws.is_trashed(&dop));
+}
+
 /// A file whose photo is gone for good is shown, so that nothing is out of reach.
 #[test]
 fn a_file_whose_photo_is_gone_is_shown() {

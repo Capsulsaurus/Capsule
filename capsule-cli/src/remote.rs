@@ -66,6 +66,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::LocalDb;
+use crate::left_behind::{self, LeftFile};
 use crate::peering_state::PeeringStateError;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::server_wait;
@@ -4368,6 +4369,8 @@ pub struct TrashSummary {
     pub failed: usize,
     /// One entry per asset, in the order given.
     pub outcomes: Vec<TrashOutcome>,
+    /// The files that did not go where their photo went, to the trash or back.
+    pub left_behind: Vec<LeftFile>,
 }
 
 impl TrashSummary {
@@ -4380,6 +4383,7 @@ impl TrashSummary {
             local: 0,
             failed: 0,
             outcomes: Vec::new(),
+            left_behind: Vec::new(),
         }
     }
 
@@ -4478,6 +4482,7 @@ fn trash_in_library(workspace: &mut Workspace, request: &TrashRequest) -> TrashS
             },
         );
     }
+    summary.left_behind = left_behind::of(workspace, &request.assets);
     tracing::info!(
         local = summary.local,
         failed = summary.failed,
@@ -4554,6 +4559,7 @@ async fn trash_with(
         };
         summary.push(outcome);
     }
+    summary.left_behind = left_behind::of(workspace, &request.assets);
     tracing::info!(
         applied = summary.applied,
         held = summary.held,
@@ -4801,6 +4807,14 @@ fn prepare_trash_op(
         permanent: true,
         retention_until: None,
     };
+    let unsigned = |error: &LifecycleError| TrashFailure {
+        permanent: !may_pass(error),
+        ..local("library", error.to_string())
+    };
+    // A photo that is where it is asked to be may have left files behind, which are brought now.
+    let is_there = workspace.is_trashed(asset_id) == (request.action == TrashAction::Delete);
+    let brought =
+        is_there && (workspace.bring_left_behind(asset_id)).map_err(|error| unsigned(&error))?;
     let Some(asset) = workspace.asset(asset_id) else {
         return Err(local(
             "not_found",
@@ -4814,7 +4828,7 @@ fn prepare_trash_op(
         .map(|record| record.manifest.core.action);
     let retention_until = trashed_until(asset);
     let wanted = request.action.action();
-    if head == Some(wanted) {
+    if head == Some(wanted) || brought {
         // A delete head keeps the window it was signed with: `retain_days` signs only a fresh
         // delete, and a second delete over the first would not chain onto the server's head.
         tracing::debug!(%asset_id, action = ?wanted, retention_until = ?retention_until, "trash: the head already is this record; resending it");
@@ -4857,11 +4871,7 @@ fn prepare_trash_op(
                 workspace.restore_judged(asset_id)
             }
         };
-        signed.map_err(|error| TrashFailure {
-            // The file may be back, or read, the next time.
-            permanent: !matches!(error, LifecycleError::MetadataChanged { .. }),
-            ..local("library", error.to_string())
-        })?;
+        signed.map_err(|error| unsigned(&error))?;
         tracing::info!(%asset_id, action = ?wanted, "trash: signed the record in the library");
     }
     let asset = workspace.asset(asset_id).ok_or_else(|| {
@@ -4873,6 +4883,19 @@ fn prepare_trash_op(
     Ok(PreparedTrashOp {
         retention_until: trashed_until(asset),
     })
+}
+
+/// Whether the same write can go through later: the disk, the index or a file was at fault, or what an
+/// earlier write left could not be settled yet, and not what was asked for.
+fn may_pass(error: &LifecycleError) -> bool {
+    matches!(
+        error,
+        LifecycleError::MetadataChanged { .. }
+            | LifecycleError::Io(_)
+            | LifecycleError::Cbor(_)
+            | LifecycleError::Db(_)
+            | LifecycleError::Library(_)
+    )
 }
 
 /// The signed retention floor of the latest `delete` in `asset`'s chain: the one a restore

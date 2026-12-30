@@ -117,7 +117,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::attachments::AttachedFile;
+pub use self::attachments::{AttachedFile, LeftBehind};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
 pub(crate) use self::derivatives::ahead;

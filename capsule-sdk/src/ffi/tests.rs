@@ -3675,6 +3675,44 @@ fn ffi_sync_apply_refuses_an_asset_this_device_purged() {
 
 /// A delete whose window has already closed is expired, refuses a restore with the server's
 /// own code and floor, and purges without a re-issue.
+/// An app hears of a file that could not go to the trash with its photo, and the same call again takes
+/// it along.
+#[test]
+fn ffi_names_a_file_that_was_left_behind() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let (workspace, _, asset) = labelled_fixture(lib.path());
+    let photo: uuid::Uuid = asset.parse().unwrap();
+    let file = workspace
+        .with(|ws| {
+            let source = lib.path().with_extension("dop");
+            std::fs::write(&source, "settings").unwrap();
+            let album = ws.asset(&photo).unwrap().album_id;
+            let file = ws.import_asset(album, &source).unwrap();
+            std::fs::remove_file(&source).unwrap();
+            ws.set_attachment(&file, Some(photo)).unwrap();
+            ws.hold_newer(vec![file]);
+            Ok(file)
+        })
+        .unwrap();
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    let left = workspace.files_left_behind(vec![asset.clone()]).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (&left[0].asset_id, &left[0].photo),
+        (&file.to_string(), &asset)
+    );
+    assert!(!left[0].in_trash);
+
+    let hold_none = |ws: &mut capsule_library::lifecycle::Workspace| {
+        ws.hold_newer(vec![]);
+        Ok(())
+    };
+    workspace.with(hold_none).unwrap();
+    workspace.delete_asset(asset.clone(), 30).unwrap();
+    assert_eq!(workspace.files_left_behind(vec![asset]).unwrap(), []);
+    assert_eq!(workspace.trash().unwrap().len(), 2);
+}
+
 #[test]
 fn ffi_trash_refuses_a_restore_after_retention_until() {
     let lib = tempfile::TempDir::new().unwrap();

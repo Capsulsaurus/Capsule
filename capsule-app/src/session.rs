@@ -164,7 +164,7 @@ pub enum Event {
     Swept {
         /// The photos that are in the trash now.
         ids: Vec<Uuid>,
-        /// Photos this device may not change.
+        /// Photos this device may not change, and files that did not go with their photo.
         refused: Vec<Refused>,
         /// What stopped it before the end.
         error: Option<WriteError>,
@@ -631,7 +631,8 @@ impl Desk {
                 // A verdict that was never written left nothing to put back.
                 let written = self.written.get(&undo.of).map_or(&[][..], Vec::as_slice);
                 let outcome = put_back(ws, &undo, written);
-                if outcome.is_ok() {
+                // One that left a photo out can be asked for again.
+                if matches!(&outcome, Ok((_, refused)) if refused.is_empty()) {
                     self.written.remove(&undo.of);
                 }
                 report(undo.serial, outcome, emit);
@@ -836,10 +837,12 @@ fn sweep(ws: &mut Workspace, asked: &Sweep, cap: usize) -> Event {
     if let Err(error) = &done {
         tracing::warn!(swept = ids.len(), %error, "session: the sweep stopped");
     }
+    let left = ws.left_behind(&ids).into_iter().map(Refused::from);
+    let refused: Vec<Refused> = refused.into_iter().map(Refused::from).chain(left).collect();
     tracing::info!(swept = ids.len(), refused = refused.len(), "session: swept");
     Event::Swept {
         ids,
-        refused: refused.into_iter().map(Refused::from).collect(),
+        refused,
         error: done.err(),
     }
 }

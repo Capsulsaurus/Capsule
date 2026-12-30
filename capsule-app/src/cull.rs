@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{ImportRecords, RecordError, RecordedOutcome};
 use capsule_library::lifecycle::{
-    BULK_CAP, CullSelection, LifecycleError, Places, Uneditable, Workspace,
+    BULK_CAP, CullSelection, LeftBehind, LifecycleError, Places, Uneditable, Workspace,
 };
 use jiff::civil::Date;
 use thiserror::Error;
@@ -124,6 +124,21 @@ impl From<Uneditable> for Refused {
     }
 }
 
+impl From<LeftBehind> for Refused {
+    /// A file that a sweep left out of the trash.
+    fn from(file: LeftBehind) -> Self {
+        Self {
+            asset_id: file.asset_id,
+            reason: format!(
+                "the file {} did not go to the trash with its photo {}: {}",
+                file.name.unwrap_or_default(),
+                file.photo,
+                file.reason
+            ),
+        }
+    }
+}
+
 /// What one invocation did, or with a dry run would do: the flags written, the filtered view as it
 /// stood **before** any sweep, and what the sweep moved to trash.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -140,7 +155,7 @@ pub struct CullSummary {
     pub kept: usize,
     /// How many assets chosen with `--asset` are in the trash, and were left as they are.
     pub in_trash: usize,
-    /// Assets this device may not change.
+    /// Assets this device may not change, and files that did not go to the trash with their photo.
     pub refused: Vec<Refused>,
     /// What there is to know about how the photos were chosen.
     pub remarks: Vec<String>,
@@ -425,6 +440,8 @@ pub fn apply(
         });
     }
     summary.applied = true;
+    let left = ws.left_behind(&summary.swept).into_iter();
+    summary.refused.extend(left.map(Refused::from));
     tracing::info!(flagged, swept, retain_days = ?request.retain_days, "cull: done");
     Ok(summary)
 }

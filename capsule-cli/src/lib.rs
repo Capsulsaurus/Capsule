@@ -85,6 +85,7 @@ pub mod import_stream;
 mod imports;
 pub mod info;
 pub mod integrity;
+mod left_behind;
 mod library;
 mod lost_records;
 pub mod metadata_time;
@@ -4477,6 +4478,7 @@ async fn trash_workspace(
         for outcome in summary.failures() {
             eprintln!("{}", remote::trash_failure_line(outcome).red());
         }
+        left_behind::show(&summary.left_behind);
     })
 }
 

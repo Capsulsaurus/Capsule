@@ -161,7 +161,8 @@ impl Workspace {
     }
 
     /// Do what [`plan_bulk`](Self::plan_bulk) answers, one signed record per photo, all written as
-    /// one: a failure or a crash leaves every photo as it was. Returns what changed.
+    /// one: a failure or a crash leaves every photo as it was. Returns what changed. A named photo that
+    /// is as asked already takes the files along that it [left behind](Self::left_behind).
     ///
     /// # Errors
     ///
@@ -195,6 +196,14 @@ impl Workspace {
                 changes: changes.len(),
                 cap,
             });
+        }
+        if matches!(verb, BulkVerb::Trash(_) | BulkVerb::Restore) {
+            // Those that are as asked already change nothing, and may have files that are not.
+            for id in named {
+                if self.is_trashed(id) == matches!(verb, BulkVerb::Trash(_)) {
+                    self.bring_left_behind(id)?;
+                }
+            }
         }
         let mut next = Vec::with_capacity(changes.len());
         for BulkChange { asset_id, .. } in &changes {
