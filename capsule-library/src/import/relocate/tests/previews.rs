@@ -63,7 +63,6 @@ fn assert_copy_goes_on(
     files: &[(&str, Vec<u8>)],
     expected: &(Said, (usize, Vec<usize>)),
     when: &str,
-    refused_rows: bool,
 ) {
     let sources_are_whole = || {
         for (name, bytes) in files {
@@ -82,10 +81,7 @@ fn assert_copy_goes_on(
     assert_eq!(said(&ws), expected.0, "{when}");
     let (photos, members) = shown(&ws);
     assert_eq!(photos, expected.1.0, "{when}");
-    if !refused_rows {
-        // A stack row that the index refused is not written again (#2098).
-        assert_eq!(members, expected.1.1, "{when}");
-    }
+    assert_eq!(members, expected.1.1, "{when}");
     assert_sound(&ws, when);
     sources_are_whole();
 }
@@ -96,12 +92,11 @@ fn assert_mode_goes_on(
     files: &[(&str, Vec<u8>)],
     expected: &(Said, (usize, Vec<usize>)),
     when: &str,
-    refused_rows: bool,
 ) {
     if mode == ImportMode::Relocate {
         assert_goes_on(fixture, files, expected, when);
     } else {
-        assert_copy_goes_on(fixture, files, expected, when, refused_rows);
+        assert_copy_goes_on(fixture, files, expected, when);
     }
 }
 
@@ -150,7 +145,7 @@ fn a_kill_at_any_step_of_an_import_with_previews_loses_nothing() {
             }
             let when = format!("{mode:?} killed at step {step}, {at}");
             assert_all_whole(&fixture, &files, &when);
-            assert_mode_goes_on(mode, &fixture, &files, &expected, &when, false);
+            assert_mode_goes_on(mode, &fixture, &files, &expected, &when);
             // Only the photo in hand can lack its pictures.
             assert_pictures_are_made_good(&fixture, 1, &when);
             true
@@ -190,8 +185,7 @@ fn a_failure_at_any_step_of_an_import_with_previews_loses_nothing() {
                     assert_eq!(summary.pictures_not_written(), 1, "{when}");
                 }
                 drop(ws);
-                let refused_rows = *at == Step::Index || cut != Cut::Fail;
-                assert_mode_goes_on(mode, &fixture, &files, &expected, &when, refused_rows);
+                assert_mode_goes_on(mode, &fixture, &files, &expected, &when);
                 assert_pictures_are_made_good(&fixture, SHOWN, &when);
                 true
             });
@@ -225,7 +219,7 @@ fn a_cancelled_import_leaves_no_photo_without_its_preview() {
         assert_eq!((summary.imported_count(), summary.not_reached), (1, 1));
         assert_eq!(with_pictures(&ws).len(), 1, "{mode:?}");
         drop(ws);
-        assert_mode_goes_on(mode, &fixture, files, &expected, "cancelled", false);
+        assert_mode_goes_on(mode, &fixture, files, &expected, "cancelled");
         assert_eq!(with_pictures(&reopen(&fixture.library())).len(), 2);
     }
 }

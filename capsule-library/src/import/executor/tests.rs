@@ -3252,11 +3252,11 @@ fn the_first_imported_member_stands_for_the_stack() {
     let one = [("id".to_owned(), MemberRole::Primary)];
     for (is_stacked, declared, imported, role) in [
         (true, MemberRole::Primary, &[][..], MemberRole::Primary),
-        (true, MemberRole::Raw, &[], MemberRole::Primary),
+        (true, MemberRole::Raw, &[][..], MemberRole::Primary),
         (true, MemberRole::Primary, &one, MemberRole::Alternate),
         (true, MemberRole::Raw, &one, MemberRole::Raw),
-        (true, MemberRole::Sidecar, &[], MemberRole::Sidecar),
-        (false, MemberRole::Raw, &[], MemberRole::Raw),
+        (true, MemberRole::Sidecar, &[][..], MemberRole::Sidecar),
+        (false, MemberRole::Raw, &[][..], MemberRole::Raw),
         (false, MemberRole::Primary, &one, MemberRole::Primary),
     ] {
         assert_eq!(role_in_stack(is_stacked, declared, imported), role);

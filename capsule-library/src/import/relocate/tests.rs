@@ -799,6 +799,74 @@ fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
     }
 }
 
+/// Import `source` through one of the three ways in, with every row of a photo that is shown refused
+/// when `is_refused`.
+fn import_as(mode: &str, ws: &mut Workspace, source: &Path, is_refused: bool) {
+    if is_refused {
+        let refuse = "CREATE TRIGGER refuse_shown BEFORE INSERT ON assets
+                      WHEN NEW.is_stack_hidden = 0
+                      BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;";
+        ws.db().connection().execute_batch(refuse).unwrap();
+    }
+    match mode {
+        "copy" => drop(import(ws, source, ImportMode::Copy).unwrap()),
+        "relocate" => drop(relocate(ws, source)),
+        _ => drop(stream(ws, source)),
+    }
+    if is_refused {
+        let allow = "DROP TRIGGER refuse_shown";
+        ws.db().connection().execute_batch(allow).unwrap();
+    }
+}
+
+fn standing(ws: &Workspace) -> Vec<String> {
+    let said = said(ws).into_iter();
+    said.filter(|(_, (_, role, _))| role.as_deref() == Some("Primary"))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// A file whose index row is refused is in the library all the same, and stands for its stack. The file
+/// after it does not stand for it too, and the index has a row for each of them.
+#[test]
+fn a_file_whose_row_is_refused_stands_for_its_stack_alone() {
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&triple());
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 3, "{mode}");
+        assert_eq!(shown(&ws), (1, vec![3]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
+/// A RAW whose row was refused gives its place to the JPEG that a later import finds.
+#[test]
+fn a_raw_whose_row_is_refused_gives_its_place_to_a_later_jpeg() {
+    let files = [("a.arw", b"raw".to_vec()), ("a.jpg", b"jpeg".to_vec())];
+    for mode in ["copy", "relocate", "stream"] {
+        let fixture = Fixture::with(&files[..1]);
+        let mut ws = library(&fixture.library());
+        import_as(mode, &mut ws, &fixture.source(), true);
+        assert_eq!(ws.asset_ids().len(), 1, "{mode}");
+
+        fixture.write(files[1].0, &files[1].1, 3);
+        // Beside the JPEG for the import to see that the two are one photograph.
+        if mode == "relocate" {
+            fixture.write(files[0].0, &files[0].1, 3);
+        }
+        import_as(mode, &mut ws, &fixture.source(), false);
+        assert_eq!(ws.asset_ids().len(), 2, "{mode}");
+        assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode}");
+        assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
 /// A library with a pair whose halves were both relocated and whose stack could not be written.
 fn with_a_pair_apart(fixture: &Fixture) -> Workspace {
     let split = |fixture: &Fixture| {

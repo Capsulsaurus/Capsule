@@ -1290,6 +1290,11 @@ fn execute_candidate(
                 if stopped.is_some() {
                     break;
                 }
+                // Kept with the place in the stack that it was signed with, so the next file does not
+                // get the same one, in its register or in the index.
+                if role != MemberRole::Sidecar && workspace.asset(&asset_id).is_some() {
+                    imported.push((asset_id.to_string(), role));
+                }
             }
         }
     }
@@ -1983,9 +1988,9 @@ fn import_error_outcome(root: &Path, e: &LifecycleError) -> ImportOutcome {
     }
 }
 
-/// What the next file of a candidate is in its stack, after the members `imported`. The first that is
-/// imported stands for the stack, and no other: a member behind a file that could not be imported
-/// would be shown nowhere.
+/// What the next file of a candidate is in its stack, after the members `imported`. The first that gets
+/// into the library stands for the stack, and no other: a member behind a file that could not be
+/// imported would be shown nowhere.
 pub(crate) fn role_in_stack(
     is_stacked: bool,
     declared: MemberRole,
