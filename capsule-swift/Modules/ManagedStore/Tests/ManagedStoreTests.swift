@@ -27,6 +27,15 @@ struct ManagedLibraryLayoutTests {
         #expect(sidecar == layout.sidecarFile(uuid: "abc", captureDate: date))
     }
 
+    @Test("an original keeps an ending of 1 to 16 ASCII letters and digits", arguments: [
+        ("a.JPG", "jpg"), ("holiday.old.jpg", "jpg"), ("a.0123456789abcdef", "0123456789abcdef"),
+        ("a.0123456789abcdefg", "bin"), ("a.jpg:1 ?*", "bin"), ("a.\u{E9}", "bin"),
+        ("README", "bin"), ("trailing.", "bin"), (".hidden", "bin"),
+    ])
+    func originalEnding(name: String, ending: String) {
+        #expect(ManagedLibraryLayout.originalEnding(ofFileNamed: name) == ending)
+    }
+
     @Test("the skeleton directories all live under the root")
     func skeletonDirectories() {
         #expect(layout.skeletonDirectories.count == 4)

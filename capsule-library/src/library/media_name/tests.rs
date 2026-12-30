@@ -81,7 +81,19 @@ fn what_another_program_wrote_is_unknown_or_named_for_no_asset() {
     for name in ["photo.tmp", ".DS_Store", "abc.sidecar.cbor", "abc", ""] {
         assert_eq!(classify(name), None, "{name}");
     }
-    let bare = id().simple().to_string();
+    let id = Uuid::from_u128(0x0190_abcd_ef00_7000_8000_0000_0000_0001);
+    let ways = [
+        id.hyphenated().to_string(),
+        id.simple().to_string().to_uppercase(),
+        id.braced().to_string(),
+        id.urn().to_string(),
+    ];
+    for way in ways {
+        let name = format!("{way}.jpg");
+        assert_eq!(classify(&name), None, "{name}");
+        assert_eq!(asset_named(Path::new(&name)), None, "{name}");
+    }
+    let bare = id.simple().to_string();
     assert_eq!(classify(&bare), None);
 }
 

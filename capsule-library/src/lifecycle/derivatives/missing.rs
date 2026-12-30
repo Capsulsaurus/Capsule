@@ -21,6 +21,7 @@ use capsule_core::media::{
 use uuid::Uuid;
 
 use super::super::import::{MAX_HELD_STILL_BYTES, allow_decode, read_head};
+use super::super::upload::{derivative_role_name, read_derivative_bytes};
 use super::super::{
     AssetState, DerivativeStatus, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
@@ -209,7 +210,7 @@ impl Workspace {
                 continue;
             }
             let wanted = stored_manifests(&self.derivatives_dir(asset), asset_id)
-                .map(|manifests| missing_from(&manifests));
+                .map(|manifests| missing_from(&self.whole_ones(asset, &manifests)));
             if wanted.as_ref().is_ok_and(Vec::is_empty) {
                 report.complete += 1;
             } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
@@ -286,8 +287,9 @@ impl Workspace {
                 return;
             }
         };
-        let has = |role| manifests.iter().any(|m| m.core.role == role);
-        if !has(DerivativeRole::Thumbnail) || has(DerivativeRole::Preview) {
+        let whole = self.whole_ones(asset, &manifests);
+        let has = |of: &[DerivativeManifest], role| of.iter().any(|m| m.core.role == role);
+        if !has(&manifests, DerivativeRole::Thumbnail) || has(&whole, DerivativeRole::Preview) {
             return;
         }
         let sent = load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
@@ -295,7 +297,7 @@ impl Workspace {
         if sent || !self.may_derive(asset) || !self.has_original(&asset.asset_id) {
             return;
         }
-        let mut wanted = missing_from(&manifests);
+        let mut wanted = missing_from(&whole);
         wanted.retain(|(tier, _)| tier.role() == DerivativeRole::Preview);
         let kept = match self.job(asset, wanted).work(&()) {
             Made::Encoded(encoded) => self.keep_encoded(asset, manifests, encoded).map(drop),
@@ -309,6 +311,30 @@ impl Workspace {
                 "derivatives: no preview for this photo; it is uploaded without one"
             );
         }
+    }
+
+    /// Those of `manifests` whose picture is here and is the one that was signed. An import does not
+    /// flush the pictures, so a power cut can leave one short or empty.
+    fn whole_ones(
+        &self,
+        asset: &AssetState,
+        manifests: &[DerivativeManifest],
+    ) -> Vec<DerivativeManifest> {
+        let Ok(album) = self.album(&asset.album_id) else {
+            return manifests.to_vec();
+        };
+        let dir = self.derivatives_dir(asset);
+        let stem = asset.asset_id.simple().to_string();
+        let is_whole = |manifest: &&DerivativeManifest| {
+            let core = &manifest.core;
+            let name = derivative_role_name(core.role);
+            is_original_marker(manifest)
+                || read_derivative_bytes(&dir, &stem, name, &core.format).is_some_and(|bytes| {
+                    self.derivative_ciphertext(asset, album, album.current_epoch, manifest, &bytes)
+                        .is_some()
+                })
+        };
+        manifests.iter().filter(is_whole).cloned().collect()
     }
 
     fn derivatives_dir(&self, asset: &AssetState) -> PathBuf {

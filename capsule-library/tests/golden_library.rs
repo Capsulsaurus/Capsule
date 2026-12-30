@@ -698,6 +698,10 @@ fn write_library(root: &Path, photos: &Path) {
     );
     source(photos, "undated.png", &png(300, 280));
     source(photos, "clip.mov", &mov(*b"hvc1", 600, 20, 3000));
+    // Originals with the endings of files Capsule writes.
+    for name in ["notes.cbor", "notes.tmp", "notes.bin"] {
+        source(photos, name, format!("the original {name}").as_bytes());
+    }
     source(
         photos,
         "trashed.jpg",

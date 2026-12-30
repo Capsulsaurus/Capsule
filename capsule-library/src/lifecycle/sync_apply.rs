@@ -131,10 +131,7 @@ use capsule_core::sidecar::shape::newer_schema;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::open::signed_original_extension;
-use super::{
-    AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, media_file_path,
-};
+use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace};
 use crate::library::receipts::load_receipts;
 
 /// One remote feed entry, exactly as a sync feed delivers it: opaque bytes plus the album the
@@ -1659,23 +1656,14 @@ impl Workspace {
     /// The library original of a newly adopted asset, placed from `plaintext`. An original the
     /// library already holds under the asset's name — one an app placed before the workspace
     /// adopted synced assets — is kept when it is the signed original, under its own extension,
-    /// and removed when it is not.
+    /// and set aside in quarantine when it is not.
     fn place_adopted_original(&self, asset: &mut AssetState, plaintext: &Path) -> Result<u64> {
-        let dir = media_dir(&self.root, asset.capture_utc);
-        if let Some(found) = signed_original_extension(&dir, &asset.sidecar) {
-            let held = media_file_path(&self.root, asset.capture_utc, asset.asset_id, &found);
-            let (digest, len) = std::fs::File::open(&held)
-                .map_err(|e| LifecycleError::Io(format!("open {}: {e}", held.display())))
-                .and_then(hash_ciphertext_from)?;
-            if digest == asset.sidecar.hash {
-                tracing::debug!(asset_id = %asset.asset_id, ext = %found, "sync-adopt: keeping the signed original already in the library");
-                asset.ext = found;
-                return Ok(len);
-            }
-            tracing::warn!(asset_id = %asset.asset_id, ext = %found, "sync-adopt: removing a file under the asset's name that is not its signed original");
-            std::fs::remove_file(&held)
-                .map_err(|e| LifecycleError::Io(format!("remove {}: {e}", held.display())))?;
+        if let Some((found, len)) = self.original_in_place(asset) {
+            tracing::debug!(asset_id = %asset.asset_id, ext = %found, "sync-adopt: keeping the signed original already in the library");
+            asset.ext = found;
+            return Ok(len);
         }
+        self.set_aside_other_originals(asset)?;
         self.place_original_from(asset, plaintext, asset.sidecar.hash)
     }
 
