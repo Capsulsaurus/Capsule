@@ -13,7 +13,7 @@ fn bytes(n: usize) -> Vec<u8> {
 }
 
 /// A library of `count` photos in one month's folder, with that folder.
-fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
+pub(in crate::lifecycle) fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
     let src = TempDir::new().unwrap();
     let mut ws = fast_workspace(root);
     let album = ws.create_album("Trip").unwrap();
@@ -28,13 +28,13 @@ fn library(root: &Path, count: usize) -> (Workspace, Vec<Uuid>, PathBuf) {
     (ws, ids, month)
 }
 
-fn reopen(root: &Path) -> Workspace {
+pub(in crate::lifecycle) fn reopen(root: &Path) -> Workspace {
     Workspace::open(root, b"passphrase", FAST_PARAMS).unwrap()
 }
 
 /// All that an open of the library at `root` holds and a check of it finds, and every file below
 /// `media/`, with the place of the library left out.
-fn told(ws: &Workspace, root: &Path) -> Vec<String> {
+pub(in crate::lifecycle) fn told(ws: &Workspace, root: &Path) -> Vec<String> {
     let mut told: Vec<String> = ws
         .assets
         .values()
@@ -73,7 +73,7 @@ fn told(ws: &Workspace, root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(in crate::lifecycle) fn copy_tree(from: &Path, to: &Path) {
     for entry in WalkDir::new(from).into_iter().map(Result::unwrap) {
         let at = to.join(entry.path().strip_prefix(from).unwrap());
         if entry.file_type().is_dir() {
@@ -99,7 +99,7 @@ fn carry(from: &Path, to: &Path, id: &Uuid, moves: bool, are: impl Fn(&str) -> b
 }
 
 /// A closed library with a photo for each thing that can be wrong with the files of one.
-fn damaged_library(root: &Path) {
+pub(in crate::lifecycle) fn damaged_library(root: &Path) {
     let (mut ws, ids, month) = library(root, 19);
     let other = ws.create_album("Other").unwrap();
     let corrected = || ResolvedCapture::outside("2011-07-03T10:00:00Z".parse().unwrap());

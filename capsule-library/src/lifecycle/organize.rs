@@ -19,7 +19,7 @@ use super::album::{
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
 mod bulk;
-mod trash;
+pub(super) mod trash;
 
 pub use bulk::{
     BULK_CAP, BulkChange, BulkVerb, CULL_BATCH, CullChange, CullPlan, CullSelection, Uneditable,

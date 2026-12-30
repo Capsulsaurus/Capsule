@@ -24,6 +24,8 @@ fn held(count: usize) -> (usize, usize) {
         for n in 0..count {
             ws.import_asset(album, &file(n)).unwrap();
         }
+        // What is gathered for the copy of the records does not grow with the library.
+        ws.record_copy().write_out();
     });
     drop(ws);
     let open = |root: &Path| Workspace::open(root, b"passphrase", FAST_PARAMS).unwrap();

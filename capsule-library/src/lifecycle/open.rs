@@ -1,10 +1,10 @@
 //! Workspace construction and opening: account create/unlock, device-directory publication,
 //! and the injected client / still-encoder seams.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::{fs, io};
 
 use capsule_core::cbor;
 use capsule_core::content_type::{extension_for, is_extension_of};
@@ -16,7 +16,7 @@ use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::provenance::{
-    Action, NewerVersion, ProvenanceChain, ProvenanceRecord, sealing_manifest,
+    Action, ProvenanceChain, ProvenanceRecord, sealing_manifest,
 };
 use capsule_core::domain::CaptureTime;
 use capsule_core::import::group::may_be_sidecar;
@@ -29,18 +29,20 @@ use walkdir::WalkDir;
 
 use super::held_assets::HeldAssets;
 use super::newer::{album_of_unread, newer_files, newer_record};
+use super::organize::trash::purges_begun;
 use super::original_names::OriginalNames;
+use super::record_copy::{RecordCopy, Verdict};
+use super::record_files::{self, Listed, RecordSet, Records};
 use super::seen_albums::SEEN_FILE;
-use super::unanchored::{UnanchoredShape, find_unanchored};
+use super::unanchored::UnanchoredShape;
 use super::{
-    AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, Workspace, now_rfc3339,
+    AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, UnanchoredSidecar,
+    Workspace, now_rfc3339,
 };
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
-use crate::library::media_name::{
-    NO_ENDING, Record, asset_named, asset_of_record, original_ending, original_name,
-};
+use crate::library::media_name::{NO_ENDING, Record, asset_named, original_ending, original_name};
 use crate::utils::paths::write_durable;
 
 /// A device is treated as added far in the past so any import timestamp postdates it.
@@ -78,17 +80,12 @@ impl std::fmt::Debug for HardwareDekBinding {
 /// How far past the highest counter read the next one starts when a sidecar did not read.
 const UNREAD_COUNTER_GAP: u64 = 1 << 32;
 
-/// Recover `device`'s `add_id` high-water mark by sweeping the signed sidecars under
-/// `root/media` — the maximum `add_id.counter` this device has ever written, across every
-/// `AddId`-bearing OR-set of every sidecar.
+/// Recovers `device`'s `add_id` high-water mark from the signed sidecars an open reads: the maximum
+/// `add_id.counter` this device has ever written, across every `AddId`-bearing OR-set of every
+/// sidecar under `media/`, whether its asset opens or not (SSoT: [Metadata — Add-id Binding § Counter
+/// durability across restarts]).
 ///
-/// `None` means the device provably issued nothing: no sidecar on disk bears its `device_id` in
-/// any OR-set, so [`Counter::reseed_from_max`] may safely reset to zero. Anything else is one
-/// past the maximum, which is what makes the counter monotonic over the `device_id`'s lifetime
-/// rather than merely within one process (SSoT: [Metadata — Add-id Binding § Counter durability
-/// across restarts]).
-///
-/// The sweep reads the sidecars **without re-verifying their signatures**, for the same reason
+/// The sidecars are taken **without re-verifying their signatures**, for the same reason
 /// [`rebuild_index`](crate::library::rebuild_index) does not: these are the device's own
 /// local plaintext files, and the value recovered is only ever a *floor* on the next counter.
 /// A sidecar that does not read may have carried this
@@ -96,58 +93,66 @@ const UNREAD_COUNTER_GAP: u64 = 1 << 32;
 /// one library issues, so no counter it could have carried is issued again.
 ///
 /// [Metadata — Add-id Binding § Counter durability across restarts]: https://docs/design/metadata/#add-id-binding
-#[tracing::instrument(skip_all, fields(root = %root.display(), device = %device))]
-fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
-    let media = root.join("media");
-    if !media.exists() {
-        tracing::debug!("add-id reseed: no media directory; device has issued nothing");
-        return None;
+struct IssuedCounters {
+    device: Uuid,
+    max: Option<u64>,
+    scanned: usize,
+    skipped: usize,
+}
+
+impl IssuedCounters {
+    fn of(device: Uuid) -> Self {
+        Self {
+            device,
+            max: None,
+            scanned: 0,
+            skipped: 0,
+        }
     }
 
-    let mut max: Option<u64> = None;
-    let mut scanned = 0usize;
-    let mut skipped = 0usize;
-    for entry in WalkDir::new(&media)
-        .into_iter()
-        .filter_map(std::result::Result::ok)
-    {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if asset_of_record(path, Record::Sidecar).is_none() {
-            continue;
-        }
-        let bytes = match read_whole(path) {
-            Ok(b) => b,
-            Err(e) => {
-                skipped += 1;
-                tracing::warn!(sidecar = %path.display(), error = %e, "add-id reseed: unreadable sidecar; skipping");
-                continue;
+    /// Take every `AddId`-bearing OR-set of `sidecar` into account: user and AI tags and each
+    /// region's labels. The LWW registers (caption, rating, cull, hidden, stack) stamp
+    /// `(ts, device_id)` and issue no `add_id`.
+    fn count(&mut self, sidecar: &SidecarV1) {
+        self.scanned += 1;
+        self.max = self.max.max(sidecar.max_add_counter_for(&self.device));
+    }
+
+    /// [`count`](Self::count) the sidecar of an asset that did not open, as it was `read` in `dir`.
+    fn count_read(&mut self, dir: &Path, asset_id: &Uuid, read: &io::Result<Vec<u8>>) {
+        let decoded = (read.as_ref())
+            .map_err(ToString::to_string)
+            .and_then(|bytes| SidecarV1::from_canonical_slice(bytes, SIDECAR_SCHEMA_V1));
+        match decoded {
+            Ok(sidecar) => self.count(&sidecar),
+            Err(error) => {
+                self.skipped += 1;
+                tracing::warn!(dir = %dir.display(), %asset_id, error, "add-id reseed: a sidecar that does not read; skipping");
             }
+        }
+    }
+
+    /// The highest counter that may have been issued. `None` means the device provably issued
+    /// nothing: no sidecar on disk bears its `device_id` in any OR-set, so
+    /// [`Counter::reseed_from_max`] may safely reset to zero. Anything else is one past the maximum,
+    /// which is what makes the counter monotonic over the `device_id`'s lifetime rather than merely
+    /// within one process.
+    fn highest(&self) -> Option<u64> {
+        let (scanned, skipped) = (self.scanned, self.skipped);
+        let highest = if skipped > 0 {
+            let past = self.max.unwrap_or(0).saturating_add(UNREAD_COUNTER_GAP);
+            tracing::warn!(
+                skipped,
+                max_issued = past,
+                "add-id reseed: unread sidecars; the counter starts past any they could carry"
+            );
+            Some(past)
+        } else {
+            self.max
         };
-        match SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1) {
-            Ok(sidecar) => {
-                scanned += 1;
-                // Every `AddId`-bearing OR-set on the sidecar — user and AI tags and each
-                // region's labels. The LWW registers (caption, rating, cull, hidden, stack)
-                // stamp `(ts, device_id)` and issue no `add_id`.
-                if let Some(candidate) = sidecar.max_add_counter_for(device) {
-                    max = Some(max.map_or(candidate, |m: u64| m.max(candidate)));
-                }
-            }
-            Err(e) => {
-                skipped += 1;
-                tracing::warn!(sidecar = %path.display(), error = %e, "add-id reseed: undecodable sidecar; skipping");
-            }
-        }
+        tracing::debug!(scanned, skipped, max_issued = ?highest, "add-id reseed: complete");
+        highest
     }
-    if skipped > 0 {
-        max = Some(max.unwrap_or(0).saturating_add(UNREAD_COUNTER_GAP));
-        tracing::warn!(skipped, max_issued = ?max, "add-id reseed: unread sidecars; the counter starts past any they could carry");
-    }
-    tracing::debug!(scanned, skipped, max_issued = ?max, "add-id reseed: sidecar sweep complete");
-    max
 }
 
 /// The extension of an asset's **original** media file in `dir`, which is named `{uuid}.{ext}` with
@@ -272,9 +277,13 @@ pub(super) fn month_dir_timestamp(dir: &Path) -> i64 {
 /// Read a `{uuid}.provenance.cbor` file, replayed through `append` so the chain's own link
 /// invariants are re-checked rather than assumed.
 pub(super) fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
-    let bytes = fs::read(provenance_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
+    decode_chain(&fs::read(provenance_path).map_err(|e| LifecycleError::Io(e.to_string()))?)
+}
+
+/// [`read_chain`] of the bytes of such a file.
+fn decode_chain(bytes: &[u8]) -> Result<ProvenanceChain> {
     let records: Vec<ProvenanceRecord> =
-        cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+        cbor::from_slice(bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
     let mut chain = ProvenanceChain::new();
     for rec in records {
         chain
@@ -284,22 +293,22 @@ pub(super) fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
     Ok(chain)
 }
 
-/// The asset id and kept chain of a purged asset: a provenance chain that reads whole, is
+/// The kept chain of a purged asset, whose files in `dir` have `records`: a provenance chain that reads whole, is
 /// headed by a `delete`, and has neither a sidecar nor an original beside it. `None` for
 /// anything else, which is damage (a lost sidecar of a live, restored or trashed asset, a
 /// corrupt chain) rather than a purge.
 fn purged_chain(
-    provenance_path: &Path,
+    dir: &Path,
     asset_id: Uuid,
+    records: &Records,
     names: &OriginalNames,
-) -> Option<(Uuid, ProvenanceChain)> {
-    let dir = provenance_path.parent()?;
+) -> Option<ProvenanceChain> {
     if Record::Sidecar.path_in(dir, &asset_id).exists() || names.ending(dir, &asset_id).is_some() {
         return None;
     }
-    let chain = read_chain(provenance_path).ok()?;
+    let chain = decode_chain(records.chain.as_ref().ok()?).ok()?;
     let headed_by_delete = chain.records().last()?.manifest.core.action == Action::Delete;
-    headed_by_delete.then_some((asset_id, chain))
+    headed_by_delete.then_some(chain)
 }
 
 /// Where the library at `root` keeps its account: the sealed master key, identity and device keys.
@@ -371,9 +380,17 @@ fn file_of_an_asset(root: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// What a newer version wrote of the asset at `provenance_path`.
-fn newer_asset(provenance_path: &Path, asset_id: &Uuid) -> Option<NewerVersion> {
-    newer_files(provenance_path.parent()?, asset_id)
+/// What an open has gone through so far of the record files under `media/`.
+struct Restoring {
+    listed: Listed,
+    /// Of all that is done until these are let go, only finishing a purge changes `media/`.
+    names: OriginalNames,
+    /// The assets whose purge was begun. `None` when that could not be listed.
+    purging: Option<HashSet<Uuid>>,
+    issued: IssuedCounters,
+    restored: usize,
+    skipped: usize,
+    purged: usize,
 }
 
 impl Workspace {
@@ -784,6 +801,7 @@ impl Workspace {
         // provably issued no `add_id`, so it starts at zero with no sweep — the one case the
         // add-id durability rule licenses a reset. Every *re*-open goes through
         // [`open`](Self::open), which reseeds from the sidecars on disk.
+        let records = RecordCopy::open(root, &account.device.device_id);
         let counter = Counter::new(account.device.device_id);
         Ok(Self {
             root: root.to_path_buf(),
@@ -796,6 +814,7 @@ impl Workspace {
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
             assets: HeldAssets::default(),
+            records: Mutex::new(records),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
@@ -1035,17 +1054,8 @@ impl Workspace {
         // extension of the account's published one — survives the close.
         let directory = Self::restore_directory(root, &account, &dsk_public, built);
         let user_id = account.user_id;
-        // Reseed the `add_id` counter to one past the maximum this device has ever
-        // written, recovered from its own signed sidecars. Without this a reopened library
-        // reissues counters from zero and aliases two distinct OR-set adds.
-        let device_id = account.device.device_id;
-        let mut counter = Counter::new(device_id);
-        counter.reseed_from_max(sweep_max_add_counter(root, &device_id));
-        tracing::info!(
-            device = %device_id,
-            next_add_counter = counter.peek(),
-            "workspace open: add-id counter reseeded"
-        );
+        // `restore_assets` reseeds it, before anything can add.
+        let counter = Counter::new(account.device.device_id);
         let mut ws = Self {
             root: root.to_path_buf(),
             account,
@@ -1057,6 +1067,7 @@ impl Workspace {
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
             assets: HeldAssets::default(),
+            records: Mutex::default(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
@@ -1165,7 +1176,8 @@ impl Workspace {
     /// The provenance chain is the per-asset anchor: one `{uuid}.provenance.cbor` is one managed
     /// asset, and its head manifest names the owning album. The sidecar, the sealed metadata blob,
     /// and the original bytes are read from its siblings; the queryable index row supplies only
-    /// stack placement, which lives nowhere else.
+    /// stack placement, which lives nowhere else. The records come from the [copy](RecordCopy) of
+    /// those that did not change since it was made, and from their files otherwise.
     ///
     /// The filesystem, not the SQLite index, is the source of truth here for the same
     /// recovery-first reason [`rebuild_index`](crate::library::rebuild_index) exists: an
@@ -1173,106 +1185,93 @@ impl Workspace {
     /// gone. A missing or undecodable piece for one asset is a `warn` and a skip — never a failed
     /// open, which would take the whole library down for one bad file.
     fn restore_assets(&mut self) {
+        let device_id = self.account.device.device_id;
         let media = self.root.join("media");
         if !media.exists() {
+            tracing::debug!(
+                "workspace open: no media directory; there is no asset, and no add-id was issued"
+            );
             return;
         }
-        let mut restored = 0usize;
-        let mut skipped = 0usize;
-        let mut purged = 0usize;
-        // The folder of each chain, and the assets that have one in several.
-        let mut folders: Vec<PathBuf> = Vec::new();
-        let mut chains: HashMap<Uuid, usize> = HashMap::new();
+        let mut pass = Restoring {
+            listed: record_files::list(&media),
+            names: OriginalNames::default(),
+            purging: purges_begun(&self.root),
+            issued: IssuedCounters::of(device_id),
+            restored: 0,
+            skipped: 0,
+            purged: 0,
+        };
+        // The folders of each asset that has a chain in several.
         let mut sets: BTreeMap<Uuid, BTreeSet<PathBuf>> = BTreeMap::new();
-        // Of all that is done until these are let go, only finishing a purge changes `media/`.
-        let names = OriginalNames::default();
-        for entry in WalkDir::new(&media)
-            .into_iter()
-            .filter_map(std::result::Result::ok)
-        {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(named) = asset_of_record(path, Record::Chain) else {
-                continue;
-            };
-            let Some(dir) = path.parent() else {
-                continue;
-            };
-            if folders.last().is_none_or(|last| last != dir) {
-                folders.push(dir.to_path_buf());
-            }
-            let here = folders.len() - 1;
-            if let Some(first) = chains.insert(named, here) {
-                let of_one = sets.entry(named).or_default();
-                of_one.extend([folders[first].clone(), folders[here].clone()]);
-            }
-            let resumed = self.resume_purge(path, named);
-            if !matches!(resumed, Ok(None)) {
-                names.forget();
-            }
-            match resumed {
-                Ok(Some((asset_id, chain))) => {
-                    purged += 1;
-                    self.purged.insert(asset_id, chain);
-                    continue;
-                }
-                Ok(None) => {}
-                Err(e) => tracing::warn!(
-                    provenance = %path.display(),
-                    error = %e,
-                    "workspace open: could not finish an interrupted purge; the next open retries"
-                ),
-            }
-            match self.restore_one_asset(path, named, &names) {
-                Ok(asset) => {
-                    restored += 1;
-                    tracing::trace!(asset_id = %asset.asset_id, album_id = %asset.album_id, "asset restored");
-                    if let Some(newer) = newer_record(asset.chain.records()) {
-                        tracing::info!(asset_id = %asset.asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
-                        self.keep_newer(asset.asset_id);
-                    }
-                    self.hold_restored(asset, dir, &names);
-                }
-                // A purge keeps the chain, ends it with a `delete`, and removes the sidecar and
-                // the original (`Workspace::purge`): a chain headed by a `delete` with no
-                // sidecar beside it is that record, not damage. Anything else falls through to
-                // the warning below.
-                Err(e) => {
-                    if let Some((asset_id, chain)) = purged_chain(path, named, &names) {
-                        purged += 1;
-                        tracing::trace!(provenance = %path.display(), %asset_id, records = chain.records().len(), restore_error = %e, "workspace open: purged asset; only its provenance chain is kept");
-                        self.purged.insert(asset_id, chain);
-                    } else if let Some(newer) = newer_asset(path, &named) {
-                        tracing::info!(asset_id = %named, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
-                        self.keep_newer(named);
-                        let album = path.parent().and_then(|dir| album_of_unread(dir, &named));
-                        self.newer_unread.insert(named, album);
-                    } else {
-                        skipped += 1;
-                        tracing::warn!(
-                            provenance = %path.display(),
-                            error = %e,
-                            "workspace open: could not restore this asset; skipping it"
-                        );
-                    }
-                }
+        let with_chain: Vec<&RecordSet> = (pass.listed.sets.iter())
+            .filter(|set| set.seen.chain.is_there())
+            .collect();
+        for of_one in with_chain.chunk_by(|a, b| a.asset_id == b.asset_id) {
+            if of_one.len() > 1 {
+                let folders = of_one
+                    .iter()
+                    .map(|set| pass.listed.folders[set.folder].clone());
+                sets.insert(of_one[0].asset_id, folders.collect());
             }
         }
+
+        let mut copy = RecordCopy::open(&self.root, &device_id);
+        let mut left = self.restore_copied(&mut pass, &mut copy, &media);
+        let from_copy = pass.listed.sets.len() - left.len();
+        // The sidecars no chain anchors. A signed sidecar without one is a write interrupted before its
+        // chain landed; anything else is torn, foreign, or a retired unsigned record. None is
+        // restorable here — open must not author signed records unasked — so each is recorded and
+        // named, never silently dropped.
+        let mut unanchored = Vec::new();
+        left.sort_unstable_by_key(|at| pass.listed.sets[*at].inode);
+        for at in left {
+            let set = &pass.listed.sets[at];
+            let asset_id = set.asset_id;
+            let has_chain = set.seen.chain.is_there();
+            if !has_chain && !set.seen.sidecar.is_there() {
+                continue;
+            }
+            let dir = pass.listed.folders[set.folder].clone();
+            let (records, states) = Records::read_known(&dir, &asset_id);
+            if has_chain {
+                if self.restore_set(&mut pass, at, &records) {
+                    copy.add(&dir, asset_id, states, &records);
+                }
+                continue;
+            }
+            pass.issued.count_read(&dir, &asset_id, &records.sidecar);
+            if !Record::Chain.path_in(&dir, &asset_id).exists() {
+                let path = Record::Sidecar.path_in(&dir, &asset_id);
+                unanchored.push(UnanchoredSidecar::of(path, asset_id, &records.sidecar));
+            }
+        }
+        // In one order, whatever order they were listed in.
+        unanchored.sort_by(|a, b| a.path.cmp(&b.path));
+        self.unanchored = unanchored;
+        copy.write_out();
+        if pass.listed.is_whole {
+            copy.compact();
+        }
+        self.records = Mutex::new(copy);
         tracing::info!(
-            restored,
-            skipped,
-            purged,
+            restored = pass.restored,
+            skipped = pass.skipped,
+            purged = pass.purged,
             newer = self.newer.len(),
+            from_copy,
             "workspace open: assets restored from disk"
         );
+        // Without this a reopened library reissues counters from zero and aliases two distinct OR-set
+        // adds.
+        self.counter.reseed_from_max(pass.issued.highest());
+        tracing::info!(
+            device = %device_id,
+            next_add_counter = self.counter.peek(),
+            "workspace open: add-id counter reseeded"
+        );
+        let names = pass.names;
 
-        // Second pass: the sidecars no chain anchors. A signed sidecar without one is a write
-        // interrupted before its chain landed; anything else is torn, foreign, or a retired
-        // unsigned record. None is restorable here — open must not author signed records
-        // unasked — so each is recorded and named, never silently dropped.
-        self.unanchored = find_unanchored(&self.root);
         // One of a newer schema is a newer version's all the same: nothing may be written over it.
         let newer: Vec<Uuid> = self
             .unanchored
@@ -1307,6 +1306,113 @@ impl Workspace {
                 "workspace open: sidecars with no provenance chain found; left untouched"
             );
         }
+    }
+
+    /// Restore what `copy` has of the sets of `pass` and what did not change since. Returns the places
+    /// of the others.
+    fn restore_copied(
+        &mut self,
+        pass: &mut Restoring,
+        copy: &mut RecordCopy,
+        media: &Path,
+    ) -> Vec<usize> {
+        let folders: HashMap<String, usize> = (pass.listed.folders.iter().enumerate())
+            .filter_map(|(at, dir)| {
+                let folder = dir.strip_prefix(media).ok()?.to_str()?;
+                Some((folder.to_owned(), at))
+            })
+            .collect();
+        let mut is_done = vec![false; pass.listed.sets.len()];
+        copy.read(pass.listed.is_whole, |entry| {
+            let sets = &pass.listed.sets;
+            let at = (folders.get(&entry.folder)).and_then(|folder| {
+                sets.binary_search_by_key(&(entry.asset_id, *folder), |set| {
+                    (set.asset_id, set.folder)
+                })
+                .ok()
+            });
+            let Some(at) = at.filter(|at| !is_done[*at] && sets[*at].is_still(&entry.states))
+            else {
+                return Verdict::Stale;
+            };
+            is_done[at] = true;
+            if self.restore_set(pass, at, &entry.into_records()) {
+                Verdict::Taken
+            } else {
+                Verdict::Stale
+            }
+        });
+        (0..is_done.len()).filter(|at| !is_done[*at]).collect()
+    }
+
+    /// Restore the asset of the set at `at` of `pass`, whose files have `records`. Returns whether
+    /// those files are still there: a purge that was begun is finished here.
+    fn restore_set(&mut self, pass: &mut Restoring, at: usize, records: &Records) -> bool {
+        let set = &pass.listed.sets[at];
+        let (asset_id, has_sidecar) = (set.asset_id, set.seen.sidecar.is_there());
+        let dir = &pass.listed.folders[set.folder];
+        let path = Record::Chain.path_in(dir, &asset_id);
+        if (pass.purging.as_ref()).is_none_or(|purging| purging.contains(&asset_id)) {
+            let resumed = self.resume_purge(&path, asset_id);
+            if !matches!(resumed, Ok(None)) {
+                pass.names.forget();
+            }
+            match resumed {
+                Ok(Some((asset_id, chain))) => {
+                    pass.purged += 1;
+                    self.purged.insert(asset_id, chain);
+                    if has_sidecar {
+                        pass.issued.count_read(dir, &asset_id, &records.sidecar);
+                    }
+                    return false;
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    provenance = %path.display(),
+                    error = %e,
+                    "workspace open: could not finish an interrupted purge; the next open retries"
+                ),
+            }
+        }
+        let error = match self.restore_one_asset(dir, asset_id, records, &pass.names) {
+            Ok(asset) => {
+                pass.restored += 1;
+                tracing::trace!(%asset_id, album_id = %asset.album_id, "asset restored");
+                if let Some(newer) = newer_record(asset.chain.records()) {
+                    tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
+                    self.keep_newer(asset_id);
+                }
+                pass.issued.count(&asset.sidecar);
+                self.hold_restored(asset, dir, &pass.names);
+                return true;
+            }
+            Err(error) => error,
+        };
+        if has_sidecar {
+            pass.issued.count_read(dir, &asset_id, &records.sidecar);
+        }
+        // A purge keeps the chain, ends it with a `delete`, and removes the sidecar and
+        // the original (`Workspace::purge`): a chain headed by a `delete` with no
+        // sidecar beside it is that record, not damage. Anything else falls through to
+        // the warning below.
+        if let Some(chain) = purged_chain(dir, asset_id, records, &pass.names) {
+            pass.purged += 1;
+            tracing::trace!(provenance = %path.display(), %asset_id, records = chain.records().len(), restore_error = %error, "workspace open: purged asset; only its provenance chain is kept");
+            self.purged.insert(asset_id, chain);
+        } else if let Some(newer) = newer_files(dir, &asset_id) {
+            tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
+            self.keep_newer(asset_id);
+            let album = album_of_unread(dir, &asset_id);
+            self.newer_unread.insert(asset_id, album);
+        } else {
+            pass.skipped += 1;
+            tracing::warn!(
+                provenance = %path.display(),
+                %error,
+                "workspace open: could not restore this asset; skipping it"
+            );
+        }
+        true
     }
 
     /// Index every restored asset the catalog has no `assets` row for.
@@ -1420,16 +1526,15 @@ impl Workspace {
 
     pub(super) fn restore_one_asset(
         &self,
-        provenance_path: &Path,
+        dir: &Path,
         asset_id: Uuid,
+        records: &Records,
         names: &OriginalNames,
     ) -> Result<AssetState> {
-        let dir = provenance_path
-            .parent()
-            .ok_or_else(|| LifecycleError::Io("provenance file has no parent".into()))?;
+        let unread = |e: &io::Error| LifecycleError::Io(e.to_string());
 
         // (1) The provenance chain — the anchor.
-        let chain = read_chain(provenance_path)?;
+        let chain = decode_chain(records.chain.as_ref().map_err(unread)?)?;
         let head = &chain
             .records()
             .last()
@@ -1438,9 +1543,9 @@ impl Workspace {
         let album_id = head.core.album_id;
 
         // (2) The signed sidecar.
-        let sidecar_bytes = read_whole(&Record::Sidecar.path_in(dir, &asset_id))
-            .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
-        let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
+        let sidecar_bytes =
+            (records.sidecar.as_ref()).map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
+        let sidecar = SidecarV1::from_canonical_slice(sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
         if sidecar.uuid != asset_id {
             return Err(LifecycleError::Cbor(format!(
@@ -1476,10 +1581,9 @@ impl Workspace {
         // keys were durable never persisted it. Such an asset reads and verifies fine; only
         // `export_backup` and upload need the blob, and both fail loudly on the empty value
         // rather than shipping a wrong one.
-        let blob_path = Record::SealedMetadata.path_in(dir, &asset_id);
-        let metadata_blob = match read_whole(&blob_path) {
-            Ok(b) => SealedMetadata::new(b).written(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        let metadata_blob = match &records.sealed {
+            Ok(sealed) => sealed.clone(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 tracing::warn!(
                     asset_id = %asset_id,
                     "no sealed metadata blob on disk (asset written before sealed metadata existed); it cannot be exported or \

@@ -65,6 +65,8 @@ mod placement;
 mod places;
 mod provenance;
 mod rebase;
+mod record_copy;
+mod record_files;
 mod recovery_copy;
 mod relocate;
 mod reseal;
@@ -154,6 +156,7 @@ pub use self::organize::{
     Uneditable, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
+use self::record_copy::RecordCopy;
 pub use self::relocate::StrandedOriginal;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
@@ -910,6 +913,8 @@ pub struct Workspace {
     /// album, kept so that the next write of the keystore carries it.
     refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
     assets: HeldAssets,
+    /// The copy of the records in `media/` that the next open reads.
+    records: Mutex<RecordCopy>,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via
     /// [`create_album_group`](Self::create_album_group) / [`join_album_group`](Self::join_album_group);
@@ -1148,6 +1153,12 @@ impl Workspace {
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
         Record::Chain.path_in(&self.dir_of(asset), &asset.asset_id)
     }
+
+    /// The copy of the records, to say which of them were written or removed.
+    fn record_copy(&self) -> std::sync::MutexGuard<'_, RecordCopy> {
+        (self.records.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
         Record::Sidecar.path_in(&self.dir_of(asset), &asset.asset_id)
     }

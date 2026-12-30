@@ -9,6 +9,7 @@
 //! state, so each is reported — by `open`, and keylessly by [`unanchored_sidecars`] — and
 //! never touched.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::sidecar::shape::{self, SidecarShape};
@@ -45,6 +46,27 @@ pub struct UnanchoredSidecar {
     pub shape: UnanchoredShape,
 }
 
+impl UnanchoredSidecar {
+    /// The sidecar at `path`, probed for its shape by what was `read` from it.
+    pub(super) fn of(path: PathBuf, asset_id: Uuid, read: &io::Result<Vec<u8>>) -> Self {
+        let shape = match read {
+            Ok(bytes) => match shape::probe(bytes) {
+                SidecarShape::Signed { schema } => UnanchoredShape::SignedWithoutChain { schema },
+                SidecarShape::Unknown => UnanchoredShape::Unknown,
+            },
+            Err(e) => {
+                tracing::warn!(sidecar = %path.display(), error = %e, "unreadable sidecar file");
+                UnanchoredShape::Unknown
+            }
+        };
+        Self {
+            path,
+            asset_id,
+            shape,
+        }
+    }
+}
+
 /// Every sidecar under `root/media` with the asset it is named for.
 fn sidecar_files(root: &Path) -> Vec<(PathBuf, Uuid)> {
     let media = root.join("media");
@@ -66,29 +88,16 @@ fn sidecar_files(root: &Path) -> Vec<(PathBuf, Uuid)> {
 }
 
 /// The sidecars under `root/media` with no `.provenance.cbor` sibling, each probed for its
-/// shape, in path order. Used by [`Workspace::open`] to report them.
-pub(super) fn find_unanchored(root: &Path) -> Vec<UnanchoredSidecar> {
+/// shape, in path order. [`Workspace::open`] finds the same in its one walk.
+fn find_unanchored(root: &Path) -> Vec<UnanchoredSidecar> {
     let mut out = Vec::new();
     for (path, asset_id) in sidecar_files(root) {
         let dir = path.parent().unwrap_or(root);
         if Record::Chain.path_in(dir, &asset_id).exists() {
             continue;
         }
-        let shape = match read_whole(&path) {
-            Ok(bytes) => match shape::probe(&bytes) {
-                SidecarShape::Signed { schema } => UnanchoredShape::SignedWithoutChain { schema },
-                SidecarShape::Unknown => UnanchoredShape::Unknown,
-            },
-            Err(e) => {
-                tracing::warn!(sidecar = %path.display(), error = %e, "unreadable sidecar file");
-                UnanchoredShape::Unknown
-            }
-        };
-        out.push(UnanchoredSidecar {
-            path,
-            asset_id,
-            shape,
-        });
+        let read = read_whole(&path);
+        out.push(UnanchoredSidecar::of(path, asset_id, &read));
     }
     out
 }
