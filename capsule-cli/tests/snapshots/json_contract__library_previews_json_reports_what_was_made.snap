@@ -20,6 +20,7 @@ status: 8
   "previews": 0,
   "remaining": 0,
   "schema": 1,
+  "sent_unread": [],
   "thumbnails": 0
 }
 --- stderr ---

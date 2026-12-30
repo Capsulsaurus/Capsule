@@ -681,11 +681,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                let sent = sent::known(ws.device_id()).await;
-                ws.note_sent(sent.map_err(|error| {
-                    eyre!("What was sent before cannot be read, so no previews are made: {error}")
-                })?);
-                previews::make(&ws, &library, json)?;
+                let unread = sent::note(&ws).await;
+                previews::make(&ws, &library, unread, json)?;
             }
             LibraryCommands::Quarantine {
                 library,

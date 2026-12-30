@@ -1,4 +1,5 @@
 use tempfile::TempDir;
+use uuid::Uuid;
 
 use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
@@ -42,6 +43,33 @@ fn an_older_directory_of_the_own_account_is_refused_across_a_restart() {
     // The same one again, signed again, is no news.
     ws.note_published_directory(&at_version(&ws, 5, "b"))
         .unwrap();
+}
+
+/// Each mark an account leaves is enough by itself, so that no photo counts as never sent on a
+/// guess.
+#[test]
+fn a_library_is_on_no_server_until_anything_says_that_it_may_be() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    assert!(ws.is_on_no_server());
+
+    let pins = attestation_key_pins_path(dir.path());
+    fs::write(&pins, b"not to be read").unwrap();
+    assert!(!ws.is_on_no_server(), "a pinned server key");
+    fs::remove_file(&pins).unwrap();
+    assert!(ws.is_on_no_server());
+
+    ws.note_published_directory(&ws.device_directory().clone())
+        .unwrap();
+    assert!(!ws.is_on_no_server(), "a published directory");
+    fs::remove_file(ws.seen_directory_path()).unwrap();
+    assert!(ws.is_on_no_server());
+
+    ws.bind_account_id(Uuid::now_v7()).unwrap();
+    assert!(!ws.is_on_no_server(), "an account's id");
+    drop(ws);
+    let ws = Workspace::open(dir.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(!ws.is_on_no_server(), "after a restart");
 }
 
 /// A device's own directory runs ahead of the server's when a publish fails. What the server still

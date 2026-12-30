@@ -16,6 +16,7 @@ use capsule_core::crypto::keys::DeviceDirectory;
 use serde::{Deserialize, Serialize};
 
 use super::{LifecycleError, Result, Workspace};
+use crate::library::attestation_key_pins_path;
 use crate::utils::paths::write_durable;
 
 /// The file under `.library/`.
@@ -106,6 +107,20 @@ impl Workspace {
             });
         }
         Ok(Some(offered))
+    }
+
+    /// Whether this library is known to have no account on any server, so that nothing of it was
+    /// ever sent. Each of these says that it may have one: a published directory it took, a server
+    /// key it pinned, another device, and a directory past the first version, since taking an
+    /// account's id signs a new one. So does a file that cannot be looked for.
+    #[must_use]
+    pub fn is_on_no_server(&self) -> bool {
+        let absent = |path: PathBuf| matches!(path.try_exists(), Ok(false));
+        let core = &self.directory.core;
+        core.directory_version == 1
+            && core.devices.len() == 1
+            && absent(self.seen_directory_path())
+            && absent(attestation_key_pins_path(&self.root))
     }
 
     fn seen_directory(&self) -> Result<Option<SeenDirectory>> {

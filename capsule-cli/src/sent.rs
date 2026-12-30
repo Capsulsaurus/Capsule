@@ -4,28 +4,72 @@
 //!
 //! [`Workspace::note_sent`]: capsule_library::lifecycle::Workspace::note_sent
 
-use eyre::Result;
+use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
 
 use crate::{db, peer, syncstore};
 
-/// The assets that `device` handed to another or that a feed listed to it.
-///
-/// # Errors
-///
-/// The ledger or the stored feed cannot be read.
-pub(crate) async fn known(device: Uuid) -> Result<Vec<Uuid>> {
-    let mut sent = peer::handed_off(device)?;
-    let db = db::init_sqlite().await?;
-    sent.extend(syncstore::listed_assets(&db).await?);
-    Ok(sent)
+/// What is known outside the library.
+#[derive(Debug, Default)]
+struct Known {
+    /// The assets that were handed to another device or that a feed listed to this one.
+    sent: Vec<Uuid>,
+    /// What could not be read, and why.
+    unread: Vec<String>,
 }
 
-/// [`known`] before a push, which goes on without it: the library knows by itself of its receipts and
-/// of each bundle it built. A push with `--force` reads no feed, so this is all it is told.
+impl Known {
+    /// Of `device`. One source that cannot be read does not hide the other.
+    async fn read(device: Uuid) -> Self {
+        let mut known = Self::default();
+        known.take(
+            "the ledger of what was handed to other devices",
+            peer::handed_off(device),
+        );
+        known.take("the CLI's database", listed().await);
+        known
+    }
+
+    fn take<E: std::fmt::Display>(&mut self, what: &str, read: Result<Vec<Uuid>, E>) {
+        match read {
+            Ok(sent) => self.sent.extend(sent),
+            Err(error) => {
+                tracing::warn!(%error, what, "what was sent before could not be read in full");
+                self.unread.push(format!("{what} ({error})"));
+            }
+        }
+    }
+}
+
+async fn listed() -> eyre::Result<Vec<Uuid>> {
+    let db = db::init_sqlite().await?;
+    Ok(syncstore::listed_assets(&db).await?)
+}
+
+/// Tell `ws` what was sent, before the pictures it lacks are made. Returns what could not be read:
+/// every photo is then noted as sent, so that no second chain is begun. A library that is on no
+/// server sent nothing, so nothing is missing there and none is noted on a guess.
+pub(crate) async fn note(ws: &Workspace) -> Vec<String> {
+    let known = Known::read(ws.device_id()).await;
+    note_known(ws, known)
+}
+
+fn note_known(ws: &Workspace, known: Known) -> Vec<String> {
+    ws.note_sent(known.sent);
+    if known.unread.is_empty() {
+        return Vec::new();
+    }
+    if ws.is_on_no_server() {
+        tracing::info!("the library has no account; nothing of it counts as sent");
+        return Vec::new();
+    }
+    ws.note_sent(ws.asset_ids());
+    known.unread
+}
+
+/// What was sent, before a push. It goes on without what cannot be read: the library knows by itself
+/// of its receipts and of each bundle it built. A push with `--force` reads no feed, so this is all
+/// it is told.
 pub(crate) async fn known_for_push(device: Uuid) -> Vec<Uuid> {
-    known(device).await.unwrap_or_else(|error| {
-        tracing::warn!(%error, "push: what was sent before could not be read; it is not noted");
-        Vec::new()
-    })
+    Known::read(device).await.sent
 }
