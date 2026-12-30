@@ -10,7 +10,7 @@ audit:
 <!-- pre-release-only -->
 
 :::caution[Not ready for your photos]
-Capsule is closed for internal testing for the coming months. Nothing is released, stored formats may change
+Capsule is closed for internal testing for the coming months. There is no stable release, stored formats may change
 incompatibly until they are frozen, and recovery is not complete. Do not import anything you would mind losing, and do not run a server for
 other people. This page changes when the testing ends.
 :::
@@ -35,6 +35,9 @@ This library is local, and you can back it up to a server later with a new accou
 A library keeps your originals and their metadata **in plaintext on your own disk**, so that it stays readable without
 Capsule ([](/design/filesystem/client/)). Encryption protects what leaves the device. Use your operating system's disk
 encryption for the rest.
+
+To try the command line on copies of your own photos, on a Linux computer and without a server, follow
+[](/guides/local-library/).
 
 Next: the everyday commands ([](/guides/user-guide/)), every option ([](/reference/cli/)), or the design and what it
 does not defend ([](/design/threat-model/)).

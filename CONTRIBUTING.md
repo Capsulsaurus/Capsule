@@ -116,3 +116,25 @@ package (`mise run set-version` / the `xtask` crate).
    **release.yml**: it builds the `capsule` CLI binaries (Linux/macOS, Windows best-effort)
    and the server image, publishes a GitHub Release (the tag is created as part of this), tags
    the image on GHCR, then freezes that release's docs as the `docs/vX.Y` branch.
+
+### A pre-release of the command line
+
+**pre-release.yml** publishes the `capsule` CLI for Linux and nothing else: an archive for x86_64 and one for aarch64,
+their SBOMs, the checksums and the attestation. The release is marked as a pre-release and never as the latest one. A
+tag starts it, and only the maintainer pushes one:
+
+1. Take a commit of `master` whose CI passed. The tag is a pre-release of the version in `Cargo.toml`, which stays as it
+   is: `v0.1.0-alpha.1` for `0.1.0`. The workflow refuses any other tag, and a commit that is not on `master`.
+2. Try the archive first. This builds it from a checkout without changes, and runs the binary in it:
+
+   ```bash
+   cargo build --locked --release -p capsule-cli
+   scripts/cli-archive.sh target/release/capsule v0.1.0-alpha.1 x86_64-unknown-linux-gnu dist
+   ```
+
+   Then follow [the guide](https://capsule.justinchung.net/guides/local-library/) with it, on generated files.
+3. Push the tag: `git tag v0.1.0-alpha.1 <commit>`, then `git push origin v0.1.0-alpha.1`.
+4. Follow the guide again on the published archive. If it fails, delete the release and publish the next number: a tag
+   that people may have fetched is not moved.
+
+The text of the release is `.github/pre-release-notes.md`.

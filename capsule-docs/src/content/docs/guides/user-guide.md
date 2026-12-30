@@ -9,7 +9,8 @@ audit:
 
 This guide covers the `capsule` CLI, the reference client. Read [](/guides/getting-started/) first:
 Capsule is not ready for real data. `capsule <command> --help` is authoritative for flags; the
-CLI reference ([](/reference/cli/)) lists them all.
+CLI reference ([](/reference/cli/)) lists them all. To go through a first import step by step, without a server, see
+[](/guides/local-library/).
 
 ## Set up
 
@@ -97,6 +98,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   of copying them, so it needs almost no free space. It is for a collection too large to be on the disk
   twice. **Have another copy of the files first.** Afterwards the library holds the only copy on that
   disk, and emptying its trash deletes it for good.
+  - It refuses a Google Photos export given with `--provider takeout`, a folder that Capsule exported, an archive
+    and a camera. Import those without `--relocate`, which copies them.
   - The files and the library must be on the same file system. The library must not be inside the folder
     you import, nor the folder inside the library.
   - Close every program that has the files open, and stop sync tools that write to the folder.

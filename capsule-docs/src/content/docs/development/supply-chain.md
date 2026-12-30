@@ -10,11 +10,13 @@ governs:
   - .github/dependabot.yml
   - .github/workflows/ci.yml
   - .github/workflows/release.yml
+  - .github/workflows/pre-release.yml
   - gradle/libs.versions.toml
   - gradle/verification-metadata.xml
   - scripts/locked-cargo-check.sh
   - mise-tasks/audit-deps
   - scripts/release-assets.sh
+  - scripts/cli-archive.sh
 ---
 
 A dependency runs with the same access to plaintext and keys as Capsule's own code. This page says how one is admitted
@@ -105,8 +107,9 @@ Gradle command verifies against `gradle/verification-metadata.xml`. After a chan
 `mise run gradle-checksums` adds what is missing, and the added lines are reviewed like any other change.
 
 `scripts/release-assets.sh` completes a release's files, and refuses an archive without its licence texts or a binary
-that does not name its crates. The release workflow itself has not run since it gained these steps: no release has been
-cut.
+that does not name its crates. A pre-release of the command line goes through the same script, after
+`scripts/cli-archive.sh` has packed the binary and run it. The release workflow has not run since it gained these steps,
+and no run of the pre-release workflow is recorded here.
 
 ## Gaps
 
