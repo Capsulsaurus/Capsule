@@ -8,12 +8,16 @@
 //!
 //! A folder's name alone is no sign. Once a record is found, the names and what else is there say which
 //! folder is the export ([`Survey::place`]). An import with the provider takes a folder with all it
-//! holds, so no folder is named that holds ordinary files too. Records in such a one are named one by one.
+//! holds, so a folder is named only when most photos in it are the export's, and it has nothing that the
+//! provider would read wrongly. Records in any other are named one by one.
+//!
+//! A source can be a drive, so nothing here goes through all files again for each file, record, folder or
+//! source. The tests count the steps ([`steps`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read as _};
 use std::ops::Bound;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use capsule_core::import::group::may_be_sidecar;
 use capsule_core::import::scan::{ScanNote, SourceRoot};
@@ -22,8 +26,9 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use super::takeout::{
-    Marked, NameOf, export_folder, is_album_manifest, is_own_file, is_part_archive, name_of_record,
-    record_stem, stems,
+    ManifestDate, Marked, NameOf, can_be_cut_to, can_be_translated_manifest, export_folder,
+    is_album_manifest, is_own_file, is_part_archive, name_of_record, record_stem, stems,
+    title_of_whole_manifest, whole_stems,
 };
 use crate::import::archive::SourceFile;
 use crate::import::exclude::{literally, pattern_of_folder};
@@ -58,7 +63,7 @@ pub enum ForeignExports {
 /// A Google Takeout export, or a part of one, that can be imported as one by its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundExport {
-    /// The folder that holds it and nothing else, or an archive of it.
+    /// The folder that holds it, or an archive of it. It is absolute.
     pub path: PathBuf,
     /// How many records of photos and albums it holds. None are counted in an archive.
     pub records: usize,
@@ -86,8 +91,8 @@ impl FoundExport {
 pub struct ExportFound {
     /// What can be imported as an export, in the order of the paths.
     pub exports: Vec<FoundExport>,
-    /// Records in folders that hold ordinary files as well. No folder can be named for them, because
-    /// the ordinary files would be read as part of the export. Not both lists are empty.
+    /// Records in folders of ordinary files, by their absolute paths. No folder can be named for them,
+    /// because the ordinary files would be read as part of the export. Not both lists are empty.
     pub loose: Vec<PathBuf>,
 }
 
@@ -164,12 +169,7 @@ struct Record {
 struct Album {
     title: String,
     access: Option<String>,
-    date: Option<AlbumDate>,
-}
-
-#[derive(Deserialize)]
-struct AlbumDate {
-    timestamp: String,
+    date: Option<ManifestDate>,
 }
 
 /// What a JSON file is, by what it holds and its name.
@@ -179,8 +179,12 @@ enum Json {
     Record,
     /// The manifest of an album, with all that an older export writes in it.
     Album,
-    /// A `metadata.json` with this title and nothing else to tell it by.
-    Titled(String),
+    /// A `metadata.json` with this title and no date of an album. Other programs write such files.
+    Titled {
+        title: String,
+        /// It says who may see something, as an album's does.
+        has_access: bool,
+    },
     /// Something else.
     Other,
 }
@@ -213,6 +217,7 @@ pub(crate) fn refuse(
     let excluded: Vec<PathBuf> = excluded.map(|(path, _)| path.clone()).collect();
     let beside = beside_single_files(files, sources);
     let mut survey = Survey::new(files, &excluded, &beside, sources);
+    let beside = &beside.files;
     let mut unread = Unread::default();
     for path in files.iter().filter(|path| is_json(path)) {
         match unless_gone(roots, path, look_at(path))? {
@@ -220,18 +225,22 @@ pub(crate) fn refuse(
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "import scan: a JSON file could not be read");
                 let photos = survey.described_by(path);
+                let photos = photos.into_iter();
                 let photos = photos.map(|photo| (photo.to_path_buf(), path.clone()));
                 unread.beside.extend(photos);
                 unread.json.insert(path.clone(), error.to_string());
             }
         }
     }
-    for path in excluded.iter().chain(&beside).filter(|path| is_json(path)) {
-        if !survey.has_a_photo_for(path) {
+    for path in excluded.iter().chain(beside).filter(|path| is_json(path)) {
+        let has_a_photo = survey.has_a_photo_for(path);
+        let can_be_album = can_be_translated_manifest(path) && survey.has_photos_beside(path);
+        if !has_a_photo && !can_be_album {
             continue;
         }
         match unless_gone(roots, path, look_at(path))? {
-            Ok(json) => survey.add(path, json, false),
+            Ok(json) if has_a_photo || json == Json::Album => survey.add(path, json, false),
+            Ok(_) => {}
             // Leaving it out is how a photo is imported whose record never reads.
             Err(error) => {
                 tracing::debug!(path = %path.display(), %error, "import scan: a JSON file that is not to be imported could not be read");
@@ -255,12 +264,20 @@ fn is_json(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
 }
 
-/// The files beside those that are sources themselves (`capsule import Trip/*.jpg`), and not in `files`.
-fn beside_single_files(files: &[PathBuf], sources: &[PathBuf]) -> Vec<PathBuf> {
+/// What is in the folder of a file that is a source itself, and is no source.
+#[derive(Debug, Default)]
+struct Beside {
+    files: Vec<PathBuf>,
+    /// What is in them is not known.
+    folders: Vec<PathBuf>,
+}
+
+/// What is beside the files that are sources themselves (`capsule import Trip/*.jpg`), and not in `files`.
+fn beside_single_files(files: &[PathBuf], sources: &[PathBuf]) -> Beside {
     let known: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
     let single = sources.iter().filter(|source| known.contains(&***source));
     let folders: BTreeSet<&Path> = single.map(|source| folder_of(source)).collect();
-    let mut beside = Vec::new();
+    let mut beside = Beside::default();
     for folder in folders {
         let here = if folder.as_os_str().is_empty() {
             Path::new(".")
@@ -274,10 +291,17 @@ fn beside_single_files(files: &[PathBuf], sources: &[PathBuf]) -> Vec<PathBuf> {
                 continue;
             }
         };
-        let paths = entries
-            .flatten()
-            .map(|entry| folder.join(entry.file_name()));
-        beside.extend(paths.filter(|path| !known.contains(path.as_path())));
+        for entry in entries.flatten() {
+            let path = folder.join(entry.file_name());
+            if known.contains(path.as_path()) {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                beside.folders.push(path);
+            } else {
+                beside.files.push(path);
+            }
+        }
     }
     beside
 }
@@ -286,14 +310,37 @@ fn folder_of(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }
 
+/// Whether `path` is `folder` or in it. The folder of a file that was given by its bare name is empty, which
+/// [`Path::starts_with`] takes for the start of every path.
+fn is_in(path: &Path, folder: &Path) -> bool {
+    if folder.as_os_str().is_empty() {
+        let start = path.components().next();
+        return !path.has_root() && start != Some(Component::ParentDir);
+    }
+    path.starts_with(folder)
+}
+
+/// `path` as it is from any folder.
+fn whole(path: &Path) -> PathBuf {
+    let whole = if path.as_os_str().is_empty() {
+        std::env::current_dir()
+    } else {
+        std::path::absolute(path)
+    };
+    whole.unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// The sources with all that is in them, and the signs among it.
 struct Survey<'a> {
-    sources: &'a [PathBuf],
-    /// Every file, imported or not. A folder beside a file that is a source counts as one, since what is
-    /// in it is not known.
+    sources: HashSet<&'a Path>,
+    /// Every file, imported or not, and the folders beside a file that is a source.
     all: BTreeSet<&'a Path>,
+    /// Those folders. What is in them is not known.
+    unknown: HashSet<&'a Path>,
     /// The files to import that are no JSON, by their folder.
     photos: HashMap<&'a Path, Vec<&'a Path>>,
+    /// The same of each folder that was asked for, by the names their records can have.
+    by_stem: HashMap<&'a Path, BTreeMap<String, Vec<&'a Path>>>,
     signs: BTreeMap<&'a Path, Json>,
     /// What the records of each folder say their photos are named.
     described: HashMap<&'a Path, HashSet<String>>,
@@ -313,18 +360,21 @@ impl<'a> Survey<'a> {
     fn new(
         files: &'a [PathBuf],
         excluded: &'a [PathBuf],
-        beside: &'a [PathBuf],
+        beside: &'a Beside,
         sources: &'a [PathBuf],
     ) -> Self {
         let mut photos: HashMap<&Path, Vec<&Path>> = HashMap::new();
         for file in files.iter().filter(|file| !is_json(file)) {
             photos.entry(folder_of(file)).or_default().push(file);
         }
-        let all = files.iter().chain(excluded).chain(beside);
+        let all = files.iter().chain(excluded).chain(&beside.files);
+        let all = all.chain(&beside.folders);
         Self {
-            sources,
+            sources: sources.iter().map(PathBuf::as_path).collect(),
             all: all.map(PathBuf::as_path).collect(),
+            unknown: beside.folders.iter().map(PathBuf::as_path).collect(),
             photos,
+            by_stem: HashMap::new(),
             signs: BTreeMap::new(),
             described: HashMap::new(),
             albums: HashSet::new(),
@@ -332,20 +382,45 @@ impl<'a> Survey<'a> {
     }
 
     /// The files to import that the JSON file at `path` can be the record of, by its name.
-    fn described_by(&self, path: &'a Path) -> impl Iterator<Item = &'a Path> {
-        let beside = self.photos.get(folder_of(path)).into_iter().flatten();
-        let stem = record_stem(path);
-        let is_album = is_album_manifest(path);
-        beside.copied().filter(move |photo| {
-            is_album
-                || stem
-                    .as_ref()
-                    .is_some_and(|stem| stems(photo).contains(stem))
+    fn described_by(&mut self, path: &'a Path) -> Vec<&'a Path> {
+        if is_album_manifest(path) {
+            let beside = self.photos.get(folder_of(path));
+            return beside.cloned().unwrap_or_default();
+        }
+        let Some(stem) = record_stem(path) else {
+            return Vec::new();
+        };
+        let photos = self.stems_in(folder_of(path));
+        with_stem(photos, &stem).collect()
+    }
+
+    fn has_a_photo_for(&mut self, path: &'a Path) -> bool {
+        if is_album_manifest(path) {
+            return self.has_photos_beside(path);
+        }
+        record_stem(path).is_some_and(|stem| {
+            let photos = self.stems_in(folder_of(path));
+            with_stem(photos, &stem).next().is_some()
         })
     }
 
-    fn has_a_photo_for(&self, path: &'a Path) -> bool {
-        self.described_by(path).next().is_some()
+    /// Whether a photo to import is in the folder of the file at `path`.
+    fn has_photos_beside(&self, path: &Path) -> bool {
+        self.photos.contains_key(folder_of(path))
+    }
+
+    /// The photos to import in `folder`, by their [`whole_stems`].
+    fn stems_in(&mut self, folder: &'a Path) -> &BTreeMap<String, Vec<&'a Path>> {
+        self.by_stem.entry(folder).or_insert_with(|| {
+            let mut by_stem: BTreeMap<String, Vec<&Path>> = BTreeMap::new();
+            for photo in self.photos.get(folder).into_iter().flatten() {
+                steps::one();
+                for stem in whole_stems(photo) {
+                    by_stem.entry(stem).or_default().push(photo);
+                }
+            }
+            by_stem
+        })
     }
 
     fn add(&mut self, path: &'a Path, json: Json, is_imported: bool) {
@@ -371,28 +446,25 @@ impl<'a> Survey<'a> {
                 .is_some_and(|known| stems(file).iter().any(|stem| known.contains(stem)))
     }
 
-    /// Whether an import with the provider would wrongly take `file` for a part of an export.
-    fn is_ordinary(&self, file: &Path) -> bool {
-        if is_json(file) {
-            return !self.signs.contains_key(file) && !is_own_file(file);
-        }
-        !is_own_file(file) && (may_be_sidecar(file) || !self.is_described(file))
-    }
-
     /// Everything in `folder`, at any depth. A path comes right before those in it.
     fn below<'s>(&'s self, folder: &'s Path) -> impl Iterator<Item = &'a Path> + 's {
         let from = (Bound::Included(folder), Bound::Unbounded);
-        let from = self.all.range::<Path, _>(from);
-        from.copied()
-            .take_while(move |path| path.starts_with(folder))
+        let from = self.all.range::<Path, _>(from).copied();
+        // Every path starts with the empty one, and those of other places are among them.
+        let within = from.take_while(move |path| path.starts_with(folder));
+        within
+            .inspect(|_| steps::one())
+            .filter(move |path| is_in(path, folder))
     }
 
     /// The exporter's own folder around `path`, in the innermost source that holds it.
     fn marked(&self, path: &'a Path) -> Option<Marked<'a>> {
-        let holds = |source: &&PathBuf| path != source.as_path() && path.starts_with(source);
-        let source = self.sources.iter().filter(holds);
-        let source = source.max_by_key(|source| source.components().count());
-        export_folder(folder_of(path), source.map(PathBuf::as_path))
+        let mut above = path.ancestors().skip(1);
+        let source = above.find(|folder| {
+            steps::one();
+            self.sources.contains(folder)
+        });
+        export_folder(folder_of(path), source)
     }
 
     /// Whether `folder`, which is named like that of Google's photos, holds more of them than of
@@ -404,46 +476,80 @@ impl<'a> Survey<'a> {
         theirs.len() >= others.len()
     }
 
-    /// The exporter's folder that `path` is a sign in.
-    fn exporters_folder(&self, path: &'a Path) -> Option<&'a Path> {
+    /// The exporter's folder that `path` is a sign in. `known` has what [`Self::is_of_google`] said of a
+    /// folder, which holds many signs.
+    fn exporters_folder(
+        &self,
+        path: &'a Path,
+        known: &mut HashMap<&'a Path, bool>,
+    ) -> Option<&'a Path> {
         match self.marked(path)? {
             Marked::Takeout(folder) => Some(folder),
-            Marked::Google(folder) => self.is_of_google(folder).then_some(folder),
+            Marked::Google(folder) => {
+                let is_googles = known.entry(folder);
+                let is_googles = is_googles.or_insert_with(|| self.is_of_google(folder));
+                is_googles.then_some(folder)
+            }
         }
     }
 
-    /// Whether `folder` holds photos of an export and nothing else, so that it is one without the
-    /// exporter's own folders around it.
-    fn is_whole(&self, folder: &'a Path) -> bool {
-        self.below(folder).all(|file| {
-            !self.is_ordinary(file) && !is_part_archive(file) && self.marked(file).is_none()
-        })
+    /// Whether `folder` is an export without the exporter's own folders around it: a record speaks of most
+    /// photos in it and in each folder below, since an export has some without one. A file that the provider
+    /// would read wrongly makes it an ordinary folder, and so does an export of its own in it.
+    fn is_an_export(&self, folder: &'a Path) -> bool {
+        // How many photos of each folder have a record, and how many have none.
+        let mut photos: HashMap<&Path, (usize, usize)> = HashMap::new();
+        for file in self.below(folder) {
+            if self.marked(file).is_some() || self.unknown.contains(file) || is_part_archive(file) {
+                return false;
+            }
+            if is_own_file(file) || self.signs.contains_key(file) {
+                continue;
+            }
+            if is_json(file) || may_be_sidecar(file) {
+                return false;
+            }
+            let (with, without) = photos.entry(folder_of(file)).or_default();
+            *(if self.is_described(file) {
+                with
+            } else {
+                without
+            }) += 1;
+        }
+        photos
+            .values()
+            .all(|(with, without)| *without == 0 || with > without)
     }
 
-    /// Whether a `metadata.json` in `folder` that only has a `title` is the manifest of an album. Many
-    /// programs write such a file.
-    fn is_titled_album(&self, path: &'a Path, title: &str) -> bool {
-        let letters = |text: &str| -> String {
-            let letters = text.chars().filter(|sign| sign.is_alphanumeric());
-            letters.flat_map(char::to_lowercase).collect()
+    /// Whether a `metadata.json` with this title and no date is the manifest of an album. Many programs write
+    /// such a file.
+    fn is_titled_album(&self, path: &'a Path, title: &str, has_access: bool) -> bool {
+        // The folder of an album has its title, cut short and without some signs.
+        let is_of_its_folder = || {
+            let letters = |text: &str| -> String {
+                let letters = text.chars().filter(|sign| sign.is_alphanumeric());
+                letters.flat_map(char::to_lowercase).collect()
+            };
+            let folder = folder_of(path).file_name().unwrap_or_default();
+            let folder = letters(&folder.to_string_lossy());
+            !folder.is_empty() && letters(title).starts_with(&folder)
         };
         match self.marked(path) {
             Some(Marked::Takeout(_)) => true,
-            // The folder of an album has its title, cut short and without some signs.
-            Some(Marked::Google(_)) => {
-                let folder = folder_of(path).file_name().unwrap_or_default();
-                let folder = letters(&folder.to_string_lossy());
-                !folder.is_empty() && letters(title).starts_with(&folder)
-            }
-            None => false,
+            Some(Marked::Google(_)) => is_of_its_folder(),
+            None => has_access && self.has_photos_beside(path) && is_of_its_folder(),
         }
     }
 
     fn found(mut self) -> Option<ExportFound> {
         let titled = self.signs.iter().filter_map(|(path, json)| match json {
-            Json::Titled(title) if !self.is_titled_album(path, title) => Some(*path),
+            Json::Titled { title, has_access }
+                if !self.is_titled_album(path, title, *has_access) =>
+            {
+                Some(*path)
+            }
             // An album without a photo beside its manifest loses nothing, but in a part of an export.
-            Json::Album if self.marked(path).is_none() && !self.has_a_photo_for(path) => {
+            Json::Album if self.marked(path).is_none() && !self.has_photos_beside(path) => {
                 Some(*path)
             }
             _ => None,
@@ -457,11 +563,13 @@ impl<'a> Survey<'a> {
 
         let mut exports: BTreeMap<PathBuf, FoundExport> = BTreeMap::new();
         let mut loose = Vec::new();
+        let mut googles = HashMap::new();
         let archives = self.photos.values().flatten().copied();
         for archive in archives.filter(|file| is_part_archive(file)) {
-            let path = self.exporters_folder(archive).unwrap_or(archive);
-            exports.entry(path.to_owned()).or_insert(FoundExport {
-                path: path.to_owned(),
+            let path = self.exporters_folder(archive, &mut googles);
+            let path = path.unwrap_or(archive);
+            exports.entry(whole(path)).or_insert(FoundExport {
+                path: whole(path),
                 records: 0,
                 is_archive: path == archive,
             });
@@ -470,7 +578,9 @@ impl<'a> Survey<'a> {
         let mut places: HashMap<&Path, Place> = HashMap::new();
         for path in self.signs.keys().copied() {
             let folder = folder_of(path);
-            let place = places.entry(folder).or_insert_with(|| self.place(path));
+            let place = places
+                .entry(folder)
+                .or_insert_with(|| self.place(path, &mut googles));
             match place {
                 Place::In(export) => {
                     let export = exports
@@ -482,7 +592,7 @@ impl<'a> Survey<'a> {
                         });
                     export.records += 1;
                 }
-                Place::Loose => loose.push(path.to_owned()),
+                Place::Loose => loose.push(whole(path)),
             }
         }
         let is_any = !exports.is_empty() || !loose.is_empty();
@@ -492,18 +602,52 @@ impl<'a> Survey<'a> {
         })
     }
 
-    /// Where the sign at `path` is: in the exporter's own folder, in a folder of nothing but an export,
+    /// Where the sign at `path` is: in the exporter's own folder, in a folder that is an export without it,
     /// or among other files.
-    fn place(&self, path: &'a Path) -> Place {
-        if let Some(folder) = self.exporters_folder(path) {
-            return Place::In(folder.to_owned());
+    fn place(&self, path: &'a Path, googles: &mut HashMap<&'a Path, bool>) -> Place {
+        if let Some(folder) = self.exporters_folder(path, googles) {
+            return Place::In(whole(folder));
         }
         let folder = folder_of(path);
-        if self.is_whole(folder) {
-            Place::In(folder.to_owned())
+        if self.is_an_export(folder) {
+            Place::In(whole(folder))
         } else {
             Place::Loose
         }
+    }
+}
+
+/// Those of `photos` that a record named `stem` can be of: of the whole name, or of its start when the
+/// record's was cut short.
+fn with_stem<'s, 'a>(
+    photos: &'s BTreeMap<String, Vec<&'a Path>>,
+    stem: &'s str,
+) -> impl Iterator<Item = &'a Path> + 's {
+    let from = (Bound::Included(stem), Bound::Unbounded);
+    let from = photos.range::<str, _>(from).take_while(move |(known, _)| {
+        steps::one();
+        *known == stem || (can_be_cut_to(stem) && known.starts_with(stem))
+    });
+    from.flat_map(|(_, photos)| photos.iter().copied())
+}
+
+/// How many files a search looked at, for the tests to count. Nothing of it is in a build that is not a
+/// test.
+mod steps {
+    #[cfg(test)]
+    thread_local! {
+        static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        #[cfg(test)]
+        TAKEN.set(TAKEN.get() + 1);
+    }
+
+    /// The count of this thread since the last call.
+    #[cfg(test)]
+    pub(super) fn taken() -> usize {
+        TAKEN.replace(0)
     }
 }
 
@@ -554,13 +698,17 @@ fn what_is(path: &Path, name: NameOf, bytes: &[u8]) -> Json {
         let Ok(album) = serde_json::from_slice::<Album>(bytes) else {
             return Json::Other;
         };
-        let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        let is_dated = album.date.is_some_and(|date| is_number(&date.timestamp));
-        return if is_dated || album.access.is_some() {
+        return if album.date.is_some_and(|date| date.is_exporters()) {
             Json::Album
         } else {
-            Json::Titled(album.title)
+            Json::Titled {
+                title: album.title,
+                has_access: album.access.is_some(),
+            }
         };
+    }
+    if can_be_translated_manifest(path) && title_of_whole_manifest(bytes).is_some() {
+        return Json::Album;
     }
     let is_record = match serde_json::from_slice::<Record>(bytes) {
         Ok(record) => record.taken.is_some(),

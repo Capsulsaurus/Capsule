@@ -102,8 +102,14 @@ impl Drop for ScratchDir {
 /// Run the real binary once, with the CLI's config/data/cache directories redirected into the
 /// scratch home so no spawn touches the developer's own.
 fn spawn(home: &Path, args: &[&str]) -> Output {
+    spawn_in(home, home, args)
+}
+
+/// The same, run in `folder`.
+fn spawn_in(folder: &Path, home: &Path, args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_capsule"))
         .args(args)
+        .current_dir(folder)
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "off")
         .env("LC_ALL", "en_US.UTF-8")
@@ -759,6 +765,39 @@ fn a_record_is_found_however_it_is_given() {
         }
     }
     assert_eq!(missed, [] as [&str; 0]);
+}
+
+/// Pipeline S12: `cd Trip`, then `capsule import *.jpg`. The command the message gives works from any folder.
+#[test]
+fn photos_that_are_given_by_bare_names_are_named_by_their_real_folder() {
+    let fx = fixture();
+    let library = fx.library();
+    let trip = fx._scratch.path().join("Trip");
+    let text = r#"{"title":"a.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#;
+    for name in ["a.jpg", "b.jpg"] {
+        write(&trip.join(name), name.as_bytes());
+        write(&trip.join(format!("{name}.json")), text.as_bytes());
+    }
+    let args = [
+        "import",
+        "a.jpg",
+        "b.jpg",
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+    ];
+    let out = spawn_in(&trip, &fx.home, &args);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    let command = format!("capsule import '{}' --provider takeout", path(&trip));
+    assert!(said.contains(&format!("\n  {}\n", path(&trip))), "{said}");
+    assert!(said.contains(&command), "{said}");
+    // Both photos are in it, so there is nothing to import after it.
+    assert!(!said.contains("--exclude"), "{said}");
+
+    let (code, said) = import_with(&fx.home, &library, &[path(&trip), "--provider", "takeout"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(capture_secs(&reopen(&library), b"b.jpg"), 1_000_000_000);
 }
 
 /// A folder beside the export whose name differs in the case alone is imported by the second run.

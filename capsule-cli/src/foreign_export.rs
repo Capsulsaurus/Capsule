@@ -44,8 +44,10 @@ pub(crate) fn ways_on(found: &ExportFound, sources: &[PathBuf], library: &Path) 
              the library's disk needs room for all its photos and videos, and about a tenth more:\n  \
              {command}"
         ));
-        let is_export =
-            |source: &PathBuf| found.exports.iter().any(|e| source.starts_with(&e.path));
+        let is_export = |source: &PathBuf| {
+            let source = whole(source);
+            found.exports.iter().any(|e| source.starts_with(&e.path))
+        };
         if !sources.iter().all(is_export) {
             let patterns = found.exports.iter().filter_map(FoundExport::pattern);
             let left_out: Vec<String> = patterns
@@ -76,8 +78,11 @@ fn capitalised(text: &str) -> String {
 
 /// `path` as a shell takes it for one word, from any folder.
 fn quoted(path: &Path) -> String {
-    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    word(&whole.to_string_lossy())
+    word(&whole(path).to_string_lossy())
+}
+
+fn whole(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn word(text: &str) -> String {

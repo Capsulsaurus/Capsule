@@ -403,6 +403,30 @@ fn split_archive_reunites_media_and_sidecar() {
     assert_eq!(m.albums, vec!["Trip".to_string()]);
 }
 
+/// An album whose only sign is `Metadaten.json`. One with a title alone is not told from other JSON.
+#[test]
+fn an_albums_manifest_is_read_under_a_translated_name() {
+    let dir = TempDir::new().unwrap();
+    let album = |folder: &str, held: &[u8]| {
+        let folder = dir.path().join("Takeout/Google Fotos").join(folder);
+        write(&folder.join("Metadaten.json"), held);
+        write(&folder.join("a.jpg"), folder.to_str().unwrap().as_bytes());
+    };
+    album(
+        "Rom",
+        br#"{"title":"Rom 2019","access":"protected","date":{"timestamp":"1"}}"#,
+    );
+    album("Bonn", br#"{"title":"Bonn"}"#);
+    let extracted = TakeoutAdapter::new()
+        .extract(&[dir.path().to_path_buf()])
+        .unwrap();
+    let albums = |rel: &str| meta(&extracted, dir.path(), rel).albums.clone();
+    assert_eq!(albums("Rom/a.jpg"), ["Rom 2019"]);
+    assert_eq!(albums("Bonn/a.jpg"), [] as [&str; 0]);
+    let noted: Vec<&PathBuf> = extracted.notes.iter().map(|(path, _)| path).collect();
+    assert!(matches!(noted[..], [one] if one.ends_with("Bonn/Metadaten.json")));
+}
+
 #[test]
 fn extraction_is_deterministic_across_runs() {
     let tmp = TempDir::new().unwrap();
