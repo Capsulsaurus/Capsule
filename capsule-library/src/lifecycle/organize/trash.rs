@@ -9,7 +9,7 @@
 //!
 //! [Organization — Deletion State Machine]: https://docs/design/organization/#deletion-state-machine
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -26,10 +26,11 @@ use super::super::open::read_chain;
 use super::super::original_names::OriginalNames;
 use super::super::placement::is_month_folder;
 use super::super::provenance::Deletion;
+use super::super::record_files::Records;
 use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted,
 };
-use crate::library::media_name::{Record, original_name};
+use crate::library::media_name::{Record, asset_named, original_name};
 use crate::library::paths::{
     ThumbnailSize, meta_cache_path, recorded_path_within, thumbnail_path, transcode_h264_path,
     transcode_live_path,
@@ -281,6 +282,22 @@ pub fn fetch_staging_name(asset_id: &Uuid, ciphertext_hash: &str) -> String {
 fn purge_marker(root: &Path, asset_id: &Uuid) -> PathBuf {
     let dir = root.join(".library").join(PURGING_DIR);
     dir.join(asset_id.simple().to_string())
+}
+
+/// The assets with such a marker in the library at `root`, or `None` when that cannot be told.
+pub(in crate::lifecycle) fn purges_begun(root: &Path) -> Option<HashSet<Uuid>> {
+    let marked = match fs::read_dir(root.join(".library").join(PURGING_DIR)) {
+        Ok(marked) => marked,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(HashSet::new()),
+        Err(error) => {
+            tracing::warn!(%error, "purge: the markers could not be listed; each asset is asked for");
+            return None;
+        }
+    };
+    marked
+        .map(|entry| Some(asset_named(&entry.ok()?.path())))
+        .collect::<Option<Vec<_>>>()
+        .map(|named| named.into_iter().flatten().collect())
 }
 
 /// Remove a marker whose purge is finished or void. A failure leaves it for the next open,
@@ -838,6 +855,7 @@ impl Workspace {
         for path in self.record_files(dir, asset_id)? {
             remove_if_present(&path, &mut removed)?;
         }
+        self.record_copy().forget(asset_id);
         Ok(removed)
     }
 
@@ -927,13 +945,14 @@ impl Workspace {
         }
         // Whoever moved the files since may have left the original, or a second set, elsewhere.
         let names = OriginalNames::default();
-        let is_home = match self.restore_one_asset(provenance, asset_id, &names) {
-            Ok(asset) => {
-                self.home_of(dir, &asset, &names) == dir && !self.is_apart(dir, &asset, &names)
-            }
-            // The sidecar goes after the original, so what is left here is not much.
-            Err(_) => is_month_folder(&self.root, dir),
-        };
+        let is_home =
+            match self.restore_one_asset(dir, asset_id, &Records::read(dir, &asset_id), &names) {
+                Ok(asset) => {
+                    self.home_of(dir, &asset, &names) == dir && !self.is_apart(dir, &asset, &names)
+                }
+                // The sidecar goes after the original, so what is left here is not much.
+                Err(_) => is_month_folder(&self.root, dir),
+            };
         if !is_home {
             tracing::warn!(dir = %dir.display(), "purge: the files of an asset whose purge was begun are in another folder; it waits until they are back");
             return Ok(None);

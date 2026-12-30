@@ -45,6 +45,20 @@ impl SealedMetadata {
         }))
     }
 
+    /// What is held of a blob that is in its file: its content address and its length.
+    pub(super) fn held(&self) -> Option<(Hash32, u64)> {
+        self.0.as_ref().map(|blob| (blob.hash, blob.len))
+    }
+
+    /// The blob of which `held` was taken.
+    pub(super) fn of_held(held: Option<(Hash32, u64)>) -> Self {
+        Self(held.map(|(hash, len)| Blob {
+            hash,
+            len,
+            unwritten: None,
+        }))
+    }
+
     /// The bytes that are to be written to the asset's file, if there are any.
     pub(super) fn unwritten(&self) -> Option<&[u8]> {
         self.0.as_ref()?.unwritten.as_deref()
