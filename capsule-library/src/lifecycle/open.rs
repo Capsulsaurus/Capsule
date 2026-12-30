@@ -1503,13 +1503,15 @@ impl Workspace {
     /// the ids already restored in memory; no file is re-read unless its id is missing. A
     /// failure is a `warn`, never a failed open — the bundles are intact and the next open
     /// retries.
+    ///
+    /// Returns the assets that had no row. Their search words and place are not written here.
     #[tracing::instrument(skip_all, fields(root = %self.root.display(), restored = self.assets.len()))]
-    pub(super) fn reconcile_index(&self) {
+    pub(super) fn reconcile_index(&self) -> Vec<Uuid> {
         let indexed = match self.library.db.asset_ids() {
             Ok(ids) => ids,
             Err(e) => {
                 tracing::warn!(error = %e, "reconcile: could not list indexed assets; skipping");
-                return;
+                return Vec::new();
             }
         };
         let missing: Vec<&AssetState> = self
@@ -1523,8 +1525,9 @@ impl Workspace {
                 "reconcile: every restored asset has an index row"
             );
             self.reconcile_originals(&indexed);
-            return;
+            return Vec::new();
         }
+        let had_none = missing.iter().map(|asset| asset.asset_id).collect();
         for asset in &missing {
             tracing::debug!(
                 asset_id = %asset.asset_id,
@@ -1541,7 +1544,7 @@ impl Workspace {
                     error = %e,
                     "reconcile: re-indexing unindexed bundles failed; the next open retries"
                 );
-                return;
+                return had_none;
             }
         };
         tracing::info!(
@@ -1552,6 +1555,7 @@ impl Workspace {
         let mut indexed = indexed;
         indexed.extend(reindexed.iter().map(Uuid::to_string));
         self.reconcile_originals(&indexed);
+        had_none
     }
 
     /// Bring the rows of edited assets in line with their signed files. An edit writes the files first,
@@ -1666,7 +1670,8 @@ impl Workspace {
         if !self.lacks_rows() {
             return HashMap::new();
         }
-        self.reconcile_index();
+        let had_none = self.reconcile_index();
+        self.refused_rows().extend(had_none);
         let is_in_line = self.write_refused_rows() & self.reconcile_edits();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
             tracing::warn!(%error, "index: could not list the indexed assets; none counts as indexed");

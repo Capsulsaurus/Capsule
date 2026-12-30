@@ -487,3 +487,49 @@ fn the_next_edit_writes_all_rows_that_were_refused() {
     assert_eq!(tags, ["boats"]);
     assert!(!ws.lacks_rows());
 }
+
+/// A photo whose first row the index refused, or lost with a batch, gets all its rows with the next
+/// edit, and not only the one that lists it.
+#[test]
+fn the_next_edit_writes_all_rows_of_a_photo_that_had_none() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+
+    for case in ["added", "moved", "lost with a batch"] {
+        let lib = TempDir::new().unwrap();
+        let (mut ws, _, photos) = workspace(&lib, 2);
+        let (one, two) = (photos[0], photos[1]);
+        let family = ws.create_album("Family").unwrap();
+        ws.set_caption(&one, "harbour").unwrap();
+        ws.set_location(&one, PARIS.0, PARIS.1, GpsDatum::Wgs84)
+            .unwrap();
+        if case == "lost with a batch" {
+            ws.db().begin_batch().unwrap();
+        } else {
+            refuse_rows(&ws);
+        }
+        let entry = if case == "moved" {
+            ws.move_to_album(&one, family).unwrap().asset_id
+        } else {
+            ws.add_to_album(&one, family).unwrap().asset_id
+        };
+        if case == "lost with a batch" {
+            ws.db().connection().execute_batch("ROLLBACK").unwrap();
+            ws.note_missing_rows();
+        } else {
+            allow_rows(&ws);
+        }
+        assert!(ws.db().find_by_uuid(&entry.to_string()).unwrap().is_none());
+
+        ws.set_rating(&two, 3).unwrap();
+        // A photo in two albums is one hit, so the album is named.
+        let found = ids(&search(&ws, "in:Family harbour"));
+        assert_eq!(found, [entry], "{case}: its words");
+        let place = LocationRow::project(&ws.assets[&entry].sidecar, false).unwrap();
+        assert_eq!(
+            ws.db().location_rows().unwrap().remove(&entry),
+            Some(place.columns()),
+            "{case}: its place"
+        );
+        assert!(!ws.lacks_rows(), "{case}");
+    }
+}
