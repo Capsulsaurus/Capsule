@@ -49,6 +49,7 @@ use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
+use crate::import::steady::waits_on;
 use crate::library::volume::{Trouble, elsewhere_full, readable, trouble_of};
 use crate::library::{LibraryGone, available_bytes};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
@@ -921,10 +922,7 @@ impl Decided {
             Ok(says) => Some(says),
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "import: the time and place in a primary file do not read; nothing of its group is imported");
-                let reason = format!(
-                    "the time and place in {} could not be read: {error}",
-                    path.display()
-                );
+                let reason = waits_on(path, &error.to_string());
                 for (path, _) in self.taken.drain() {
                     self.unread.insert(path, ReadError::Unknown(reason.clone()));
                 }

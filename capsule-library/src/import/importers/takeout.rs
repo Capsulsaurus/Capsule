@@ -52,7 +52,7 @@ use crate::import::importers::{
 };
 use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
-use crate::import::steady::is_unread;
+use crate::import::steady::{is_unread, waits_on};
 use crate::import::walk::{Met, walk};
 
 mod layout;
@@ -742,7 +742,7 @@ impl ExportWalk {
         if let Err(error) = &read
             && is_unread(error)
         {
-            let reason = format!("{} could not be read: {error}", path.display());
+            let reason = waits_on(&path, &error.to_string());
             self.unread_albums.push((folder, reason));
             let note = ScanNote::UnreadableSidecar(error.to_string());
             self.noted.push((path, note));
@@ -971,8 +971,7 @@ impl ExportWalk {
                     && (media.file_name == named || starts_alike(sidecar, media))
                 {
                     let reason = sidecar.unreadable.as_deref().unwrap_or_default();
-                    let reason = format!("{} could not be read: {reason}", sidecar.path.display());
-                    pairs.unread.insert(i, reason);
+                    pairs.unread.insert(i, waits_on(&sidecar.path, reason));
                 }
             }
         }
@@ -1104,7 +1103,9 @@ impl ExportWalk {
                         Ok(same) => same,
                         Err(error) => {
                             let reason = format!(
-                                "whether {} and {} are the same could not be read: {error}",
+                                "whether {} and {} are the same could not be read: {error}. Run \
+                                 the same command again. If one of them never reads, leave it out \
+                                 with --exclude",
                                 record.path.display(),
                                 of.path.display()
                             );

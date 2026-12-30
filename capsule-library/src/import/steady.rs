@@ -302,6 +302,15 @@ pub(crate) fn is_unread(error: &io::Error) -> bool {
     )
 }
 
+/// Why a file waits for `other`, which could not be read for `reason`, and what to do about it.
+pub(crate) fn waits_on(other: &Path, reason: &str) -> String {
+    format!(
+        "{} could not be read: {reason}. Run the same command again. If that file never reads, leave \
+         it out with --exclude, and this one is imported without it",
+        other.display()
+    )
+}
+
 /// What `parse` makes of `file`, unless a read of the file failed.
 ///
 /// A parser takes a failed read for the end of what there is, or for a damaged file. What it then says

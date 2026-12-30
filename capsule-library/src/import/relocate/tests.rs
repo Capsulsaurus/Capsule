@@ -405,36 +405,47 @@ fn a_video_whose_container_does_not_read_is_not_imported_without_its_facts() {
     assert!(refused.to_string().contains("a.mov"), "{refused}");
 }
 
-/// A clip whose identifier could not be read stays, and joins its still in the next run, although that
-/// one was moved away meanwhile.
+/// Where the identifier of one half of a Live Photo could not be read, the other half waits too, as
+/// their name does not say that they belong together. The next run pairs them by identifier, or not.
 #[test]
-fn a_clip_that_could_not_be_read_joins_its_still_later() {
+fn a_half_of_a_live_photo_waits_for_the_other_and_not_for_its_name() {
     let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
-    let files = [
-        ("IMG_1.HEIC", iphone_heic(id)),
-        ("IMG_1.MOV", iphone_mov(id)),
+    let other = "7F0C5D1A-93B2-4E8A-8C44-5D2E6B1F9A30";
+    let video = mov_recorded(0, Some("2021-05-06T07:08:09+0200"));
+    let cases = [
+        (
+            "the right one",
+            iphone_heic(id),
+            iphone_mov(id),
+            (1, vec![2]),
+        ),
+        ("another", iphone_heic(id), iphone_mov(other), (2, vec![])),
+        ("none", iphone_heic(id), video, (2, vec![])),
     ];
-    for mode in [ImportMode::Relocate, ImportMode::Copy] {
-        let fixture = Fixture::with(&files);
-        let clip = fixture.source().join("IMG_1.MOV");
-        let mut ws = library(&fixture.library());
-        // As often as the scan asks, so that the import itself could read it.
-        faults::fail(&clip, Op::Open, 4);
-        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
-        assert_eq!(
-            (summary.imported_count(), summary.error_count()),
-            (1, 1),
-            "{summary:?}"
-        );
-        assert!(matches!(
-            outcome_of(&summary, &clip),
-            ImportOutcome::CorruptUnreadable(why) if why.contains("Live Photo")
-        ));
-        assert!(clip.is_file());
+    for (case, still, clip, wanted) in cases {
+        let files = [("IMG_1.HEIC", still), ("IMG_1.MOV", clip)];
+        for lost in ["IMG_1.MOV", "IMG_1.HEIC"] {
+            for mode in [ImportMode::Relocate, ImportMode::Copy] {
+                let case = format!("{case}, {lost}, {mode:?}");
+                let fixture = Fixture::with(&files);
+                let mut ws = library(&fixture.library());
+                // As often as the scan asks, so that the import itself could read it.
+                faults::fail(&fixture.source().join(lost), Op::Open, 4);
+                let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+                // A clip that says it is none belongs to no still.
+                let free = usize::from(case.starts_with("none") && lost == "IMG_1.HEIC");
+                assert_eq!(
+                    (summary.imported_count(), summary.error_count()),
+                    (free, 2 - free),
+                    "{case}: {summary:?}"
+                );
+                assert!(fixture.source().join(lost).is_file());
 
-        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
-        assert_eq!(summary.imported_count(), 1, "{summary:?}");
-        assert_eq!(shown(&ws), (1, vec![2]), "{mode:?}");
+                let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+                assert_eq!(summary.imported_count(), 2 - free, "{case}: {summary:?}");
+                assert_eq!(shown(&ws), wanted, "{case}");
+            }
+        }
     }
 }
 

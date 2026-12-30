@@ -370,11 +370,13 @@ fn a_scan_ends_when_its_source_goes_away_while_live_photos_are_paired() {
         let path = tmp.path().join(lost);
         fail(&path, Op::Open, 4);
         let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
-        let unread: Vec<&PathBuf> = scanned.unread.keys().collect();
-        assert_eq!(unread, [&path]);
-        assert_eq!(scanned.candidates.len(), 1, "{lost}");
-        let kind = scanned.candidates[0].stack_type;
-        assert_eq!(kind, Some(StackType::LivePhoto), "{lost}");
+        // The other may be its half, which only the identifier would say.
+        assert_eq!(scanned.unread.len(), 2, "{lost}");
+        assert_eq!(scanned.candidates.len(), 2, "{lost}");
+        for (other, reason) in &scanned.unread {
+            let names = reason.contains(lost) && reason.contains("--exclude");
+            assert_eq!(names, *other != path, "{reason}");
+        }
 
         let scanned = scan(&[tmp.path().to_path_buf()]).unwrap();
         assert!(scanned.unread.is_empty(), "{lost}");

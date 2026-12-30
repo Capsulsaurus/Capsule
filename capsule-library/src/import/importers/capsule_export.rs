@@ -41,7 +41,7 @@ use crate::export::names::{MANIFEST, SUMS};
 use crate::import::archive::{SourceFile, read_bounded};
 use crate::import::importers::{ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint};
 use crate::import::roots::{SourceGone, unless_gone};
-use crate::import::steady::is_unread;
+use crate::import::steady::{is_unread, waits_on};
 use crate::lifecycle::MAX_RATING;
 
 /// The largest sidecar that is read. A real one is a few kilobytes.
@@ -147,8 +147,7 @@ pub(crate) fn take(
                 });
                 for file in its_twins.chain([photo]) {
                     if present.contains(file.as_path()) {
-                        let reason = format!("{} could not be read: {reason}", path.display());
-                        export.unread.insert(file, reason);
+                        export.unread.insert(file, waits_on(&path, &reason));
                     }
                 }
                 export.unread.insert(path, reason);
@@ -175,16 +174,19 @@ pub(crate) fn take(
         let found = exported.len();
         if found > 1
             && !roles.contains_key(&path)
-            && unread.iter().any(|manifest| {
+            && let Some(manifest) = unread.iter().find(|manifest| {
                 let folder = manifest.parent().unwrap_or(Path::new(""));
                 path.starts_with(folder)
             })
         {
-            let reason = "the manifest that says whether it is the export's own could not be read";
+            let reason = waits_on(
+                manifest,
+                "it would say which XMP files are the export's own",
+            );
             let in_doubt = exported.iter().cloned();
             export
                 .unread
-                .extend(in_doubt.map(|twin| (twin, reason.to_owned())));
+                .extend(in_doubt.map(|twin| (twin, reason.clone())));
         }
         let mut its_files = twins_among(exported, &path, &roles);
         if !roles.contains_key(&path) {

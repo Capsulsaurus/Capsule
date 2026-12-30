@@ -9,7 +9,7 @@ use capsule_core::exif::live_photo::{clip_live_photo_id, still_live_photo_id};
 use capsule_core::import::scan::SourceRoot;
 
 use crate::import::roots::{SourceGone, unless_gone};
-use crate::import::steady::{Noting, SteadyFile, unless_unread};
+use crate::import::steady::{Noting, SteadyFile, unless_unread, waits_on};
 
 /// The still and the clip of one Live Photo.
 pub(super) struct Pair {
@@ -23,7 +23,7 @@ pub(super) struct Pair {
 pub(super) struct Found {
     /// The Live Photos, by identifier. Each file is in one at most.
     pub(super) pairs: Vec<Pair>,
-    /// The files whose identifier could not be read, with the reason.
+    /// The files whose identifier could not be read, and those that may belong to one, with the reason.
     pub(super) unread: BTreeMap<PathBuf, String>,
 }
 
@@ -34,9 +34,9 @@ pub(super) struct Found {
 ///
 /// The stills are read only if there may be a clip for them to belong to.
 ///
-/// Where the identifier of one file could not be read, it is paired with the other of its folder and
-/// name that has one and no partner. So the run knows of both, and joins this file to the other when a
-/// later one can read it.
+/// Where the identifier of one file could not be read, the other of its folder and name waits with it,
+/// if that has one and no partner. A name is no proof that they belong together, and the first to be
+/// imported would be signed as if it stood alone.
 ///
 /// # Errors
 ///
@@ -81,43 +81,39 @@ pub(super) fn pairs_read_by(
                 }),
         );
     }
-    let paired: HashSet<PathBuf> = pairs
+    let paired: HashSet<&PathBuf> = pairs
         .iter()
-        .flat_map(|pair| [pair.still.clone(), pair.clip.clone()])
+        .flat_map(|pair| [&pair.still, &pair.clip])
         .collect();
-    let beside_unread = |unread: &BTreeMap<PathBuf, String>, known: &Identified| {
-        let mut left: HashMap<Place, (String, PathBuf)> = HashMap::new();
-        for (identifier, paths) in &known.found {
-            for path in paths.iter().filter(|path| !paired.contains(*path)) {
-                let known = (identifier.clone(), path.clone());
-                if has_extension(path, &["heic", "heif"]) {
-                    left.insert(place(path), known);
-                } else {
-                    left.entry(place(path)).or_insert(known);
-                }
+    let mut waiting = BTreeMap::new();
+    for (unread, known) in [(&clips.unread, &stills), (&stills.unread, &clips)] {
+        let places: HashMap<Place, (&PathBuf, &String)> = unread
+            .iter()
+            .map(|(path, error)| (place(path), (path, error)))
+            .collect();
+        for path in known.found.values().flatten() {
+            if !paired.contains(path)
+                && let Some((other, error)) = places.get(&place(path))
+            {
+                tracing::warn!(path = %path.display(), other = %other.display(), "import scan: the other half of a Live Photo may be a file that could not be read; both wait");
+                let reason = format!(
+                    "it is half of a Live Photo, and the other half may be a file that did not \
+                     read. {}",
+                    waits_on(other, error)
+                );
+                waiting.insert(path.clone(), reason);
             }
         }
-        let partners: Vec<_> = unread
-            .keys()
-            .filter_map(|path| Some((path.clone(), left.remove(&place(path))?)))
-            .collect();
-        partners
-    };
-    let of_clips = beside_unread(&clips.unread, &stills).into_iter();
-    pairs.extend(of_clips.map(|(clip, (identifier, still))| Pair {
-        identifier,
-        still,
-        clip,
+    }
+    let own = clips.unread.into_iter().chain(stills.unread);
+    waiting.extend(own.map(|(path, error)| {
+        let reason = format!("whether it is part of a Live Photo could not be read: {error}");
+        (path, reason)
     }));
-    let of_stills = beside_unread(&stills.unread, &clips).into_iter();
-    pairs.extend(of_stills.map(|(still, (identifier, clip))| Pair {
-        identifier,
-        still,
-        clip,
-    }));
-    let mut unread = clips.unread;
-    unread.extend(stills.unread);
-    Ok(Found { pairs, unread })
+    Ok(Found {
+        pairs,
+        unread: waiting,
+    })
 }
 
 /// The folder of a file and its name without the ending, in whichever case it is written.
@@ -132,6 +128,7 @@ fn place(path: &Path) -> Place {
 #[derive(Default)]
 struct Identified {
     found: BTreeMap<String, Vec<PathBuf>>,
+    /// Those that could not be read, with the error.
     unread: BTreeMap<PathBuf, String>,
 }
 
@@ -168,9 +165,7 @@ fn by_identifier(
                     %error,
                     "import scan: the Live Photo identifier could not be read; the file is not imported in this run"
                 );
-                let reason =
-                    format!("whether it is part of a Live Photo could not be read: {error}");
-                identified.unread.insert(path.clone(), reason);
+                identified.unread.insert(path.clone(), error.to_string());
             }
         }
     }

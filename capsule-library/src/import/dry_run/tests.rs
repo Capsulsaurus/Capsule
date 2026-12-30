@@ -440,7 +440,7 @@ fn a_file_the_scan_could_not_read_is_foretold_as_unreadable() {
 
     let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
     for (lost, wanted) in [
-        ("a.mov", ["imported", "unreadable"]),
+        ("a.mov", ["unreadable", "unreadable"]),
         ("a.heic", ["unreadable", "unreadable"]),
     ] {
         let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
