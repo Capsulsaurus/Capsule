@@ -195,13 +195,6 @@ pub(crate) fn streaming_dir(root: &Path) -> PathBuf {
     root.join(".library").join("streaming")
 }
 
-/// `.library/trash/{uuid}.{ext}`
-pub fn trash_path(root: &Path, uuid: &Uuid, ext: &str) -> PathBuf {
-    root.join(".library")
-        .join("trash")
-        .join(format!("{}.{}", uuid.simple(), ext))
-}
-
 // `tmp_path` encodes no library layout, so it lives in `crate::utils::paths` where
 // `capsule_core::sidecar` can reach it without depending on `library`. Re-exported here so
 // `library::paths::tmp_path` and `library::tmp_path` keep resolving for existing callers.
