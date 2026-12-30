@@ -230,6 +230,9 @@ a reject then, and the next sweep takes it again unless you give it `--pick` or 
 empty --library ./photos` deletes what is in the trash for good and frees its space, unless a snapshot still holds it.
 There is no hurry to do that with an alpha.
 
+The `rsync` of step 6 has no `--delete` on purpose: it removes nothing from the copy. A photo that you deleted for good
+stays there, in the trash of the copy, so `capsule library check` counts more photos in the copy than in the library.
+
 ## 9. Edit your picks, and take them out
 
 **Never edit a file in `media/`**: a changed file there counts as damaged. Send copies to a folder of their own, and
