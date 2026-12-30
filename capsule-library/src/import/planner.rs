@@ -351,7 +351,7 @@ impl ImportActionPlan {
 /// already is known once their bytes are, so each decision is
 /// [`Undecided`](ImportDecision::Undecided) and the import makes it, from the copy it makes of the
 /// file. [`plan_by_reading`] makes them now. A source that goes away meanwhile ends the plan with
-/// [`SourceGone`](crate::import::SourceGone).
+/// [`SourceGone`].
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,

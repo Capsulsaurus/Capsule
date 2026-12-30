@@ -512,7 +512,9 @@ fn the_copies_of_a_photo_that_waits_wait_with_it() {
             // What was foretold to be imported, how many assets the import then made, how many files it
             // did not take, and what dates the library.
             let mut run = || {
-                let extracted = TakeoutAdapter::new().extract(&[src.clone()]).unwrap();
+                let extracted = TakeoutAdapter::new()
+                    .extract(std::slice::from_ref(&src))
+                    .unwrap();
                 let source = SourceMetadataIndex::from_extracted(&extracted);
                 let scan = extracted.to_scan_result();
                 let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
@@ -563,7 +565,7 @@ fn the_copies_of_a_photo_that_waits_wait_with_it() {
 
             fail(&record, Op::Read, 4);
             let (foretold, made, _) = run();
-            assert_eq!(foretold, [other.clone()], "{case}");
+            assert_eq!(foretold, std::slice::from_ref(&other), "{case}");
             assert_eq!(made, (1, 2), "{case}");
             assert!(photo.is_file() && copy.is_file(), "{case}");
 

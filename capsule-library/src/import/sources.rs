@@ -196,7 +196,6 @@ impl<'a> Reader<'a> {
                     // One that stays is told of as that.
                     Some(reason) => volume
                         .inspect(path)
-                        .map_err(ReadError::from)
                         .and_then(|_| self.read_waiting(path, reason, over)),
                     None => self.staging.read_in_place(path, volume, over),
                 };
