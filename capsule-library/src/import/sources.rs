@@ -10,7 +10,7 @@ use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::import::scan::ImportCandidate;
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
-use crate::import::executor::{NotEnoughSpace, RunCopies};
+use crate::import::executor::{NotEnoughSpace, RunCopies, shortfall};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig};
 use crate::import::progress::ImportStop;
@@ -20,7 +20,6 @@ use crate::import::relocate::{LeftInPlace, Volume};
 use crate::import::roots::unless_gone;
 use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
-use crate::library::available_bytes;
 use crate::lifecycle::ahead::{Allowance, Results};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, Watched, Workspace, read_failed, watched_from_now,
@@ -282,12 +281,13 @@ impl<'a> Reader<'a> {
             }
         };
         if let Err(error) = &staged.copy
-            && error.kind() == ErrorKind::StorageFull
+            && matches!(
+                error.kind(),
+                ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+            )
         {
-            let needed = staged.stat.len;
-            let available = available_bytes(workspace.root()).unwrap_or(0);
-            tracing::error!(needed, available, "import: the library's volume is full");
-            return Err(NotRead::NoSpace(NotEnoughSpace { needed, available }));
+            let space = shortfall(workspace.root(), staged.stat.len);
+            return Err(NotRead::NoSpace(space));
         }
         workspace
             .read_staged(staged, path, watched)

@@ -49,7 +49,7 @@ pub(crate) fn walk(
         let kind = match kind_of(&path, known, path == source) {
             Ok(kind) => kind,
             Err(error) => {
-                gone(&watched, &path).map_or(Ok(()), Err)?;
+                gone(&watched, &path, &error).map_or(Ok(()), Err)?;
                 met(Met::Unknown(path, error));
                 continue;
             }
@@ -70,7 +70,7 @@ pub(crate) fn walk(
                 let (mut entries, failed) = list(&path);
                 if let Some(error) = failed {
                     // Asked of a file in it, so that the source itself is looked at too.
-                    gone(&watched, &path.join("_")).map_or(Ok(()), Err)?;
+                    gone(&watched, &path.join("_"), &error).map_or(Ok(()), Err)?;
                     met(Met::UnreadFolder(path, error));
                 }
                 entries.sort_unstable_by(|(a, _), (b, _)| b.cmp(a));

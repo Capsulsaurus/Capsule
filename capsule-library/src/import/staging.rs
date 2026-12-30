@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::relocate::{InPlace, LeftInPlace, Volume};
 use crate::library::available_bytes;
+use crate::library::volume::faults;
 
 /// How much is read at a time.
 const BUFFER: usize = 256 * 1024;
@@ -215,6 +216,7 @@ impl Staging {
 
     /// An empty copy that `len` bytes have room for.
     fn create(&self, len: u64) -> io::Result<(StagedCopy, File)> {
+        faults::check(&self.0)?;
         fs::create_dir_all(&self.0)?;
         // Not worth a disk that is filled to the brim first. Where the space cannot be asked for,
         // the write finds out.

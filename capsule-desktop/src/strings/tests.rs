@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use capsule_library::import::SourceGone;
+use capsule_library::library::LibraryGone;
+
 use super::*;
 
 fn account() -> Account {
@@ -202,6 +205,7 @@ fn bytes(size: u64) -> String {
 #[test]
 fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
     let gone = SourceGone("/mnt/nas".into());
+    let library = LibraryGone("/mnt/usb".into());
     let space = NotEnoughSpace {
         needed: 4711,
         available: 42,
@@ -210,10 +214,12 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
         let strings = Strings::for_languages([locale]);
         for (stop, facts) in [
             (ImportStop::SourceGone(gone.clone()), &["/mnt/nas"][..]),
+            (ImportStop::LibraryGone(library.clone()), &["/mnt/usb"]),
             (ImportStop::NoSpace(space), &["<4711>", "<42>"]),
         ] {
             let failure = match &stop {
                 ImportStop::NoSpace(space) => ImportFailure::NoSpace(*space),
+                ImportStop::LibraryGone(gone) => ImportFailure::LibraryGone(gone.clone()),
                 _ => ImportFailure::SourceGone(gone.clone()),
             };
             let summary = ImportExecutionSummary {

@@ -60,6 +60,7 @@ pub use scanner::{
     scan_with_records as scan_paths_with_records,
 };
 pub use stages::{ImportStage, StageEvent, StageObserver};
+pub(crate) use steady::may_pass;
 pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,

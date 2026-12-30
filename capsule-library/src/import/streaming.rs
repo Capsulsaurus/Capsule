@@ -30,7 +30,10 @@ use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::executor::{Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes};
+use crate::import::executor::{
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, VolumeTrouble, held_sizes, seen_size,
+    trouble_behind, volume_trouble,
+};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
@@ -40,7 +43,9 @@ use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
-use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
+use crate::library::{
+    LibraryGone, ReleaseDecision, RetainReason, StorageVerifier, available_bytes,
+};
 use crate::lifecycle::{LifecycleError, Previews, SignedImportOptions, StreamedImport, Workspace};
 
 /// What files read before their turn may take in staging, beside the candidate in the window. It is
@@ -127,6 +132,14 @@ pub enum StreamingError {
     #[error("streamed import: {0}")]
     Import(String),
 
+    /// The library's volume is full.
+    #[error(transparent)]
+    NoSpace(NotEnoughSpace),
+
+    /// The library's volume does not take writes any more.
+    #[error(transparent)]
+    LibraryGone(LibraryGone),
+
     /// A library-index write (dropping a released owned-original row) failed.
     #[error("index write: {0}")]
     Db(String),
@@ -187,6 +200,8 @@ pub enum StreamHalt {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+    /// The library's volume does not take writes any more.
+    LibraryGone(LibraryGone),
 }
 
 impl From<ImportStop> for StreamHalt {
@@ -195,6 +210,7 @@ impl From<ImportStop> for StreamHalt {
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::SourceGone(gone) => Self::SourceGone(gone),
             ImportStop::NoSpace(space) => Self::NoSpace(space),
+            ImportStop::LibraryGone(gone) => Self::LibraryGone(gone),
         }
     }
 }
@@ -316,6 +332,28 @@ pub struct StreamingOptions<'a, U: AssetUploader, V: StorageVerifier> {
     )
 )]
 pub fn execute_streaming<U, V>(
+    plan: &ImportActionPlan,
+    workspace: &mut Workspace,
+    opts: StreamingOptions<'_, U, V>,
+    on_event: impl Fn(StreamingEvent),
+) -> Result<StreamingReport, StreamingError>
+where
+    U: AssetUploader,
+    V: StorageVerifier,
+{
+    run_window(plan, workspace, opts, on_event).map_err(|error| {
+        let (StreamingError::Import(message) | StreamingError::Db(message)) = &error else {
+            return error;
+        };
+        match volume_trouble(workspace.root(), message, 0) {
+            Some(VolumeTrouble::Full(space)) => StreamingError::NoSpace(space),
+            Some(VolumeTrouble::Gone(gone)) => StreamingError::LibraryGone(gone),
+            None => error,
+        }
+    })
+}
+
+fn run_window<U, V>(
     plan: &ImportActionPlan,
     workspace: &mut Workspace,
     opts: StreamingOptions<'_, U, V>,
@@ -603,6 +641,11 @@ where
         let asset_id = Uuid::now_v7();
         if let Err(e) = record.importing(path, decided.seen(path), asset_id, None) {
             tracing::error!(path = %path.display(), error = %e, "streaming import: a file could not be recorded, so it is not imported");
+            let next = seen_size(&decided, path);
+            if let Some(found) = volume_trouble(workspace.root(), &e.to_string(), next) {
+                halted = Some(ImportStop::from(found).into());
+                break;
+            }
             outcomes.push(StreamedOutcome {
                 asset_id: None,
                 source_path: path.clone(),
@@ -633,6 +676,11 @@ where
             Ok(i) => i,
             Err(e) => {
                 record.failed(asset_id, e.to_string());
+                let next = seen_size(&decided, path);
+                if let Some(found) = trouble_behind(&e, workspace.root(), next) {
+                    halted = Some(ImportStop::from(found).into());
+                    break;
+                }
                 outcomes.push(StreamedOutcome {
                     asset_id: None,
                     source_path: path.clone(),

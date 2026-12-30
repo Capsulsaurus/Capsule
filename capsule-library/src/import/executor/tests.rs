@@ -1425,6 +1425,133 @@ fn a_source_that_disappears_stops_the_run_and_the_next_goes_on() {
     );
 }
 
+/// Eight photos of different sizes, and the plan to import them in `mode`.
+fn planned_photos(src: &Path, ws: &Workspace, mode: ImportMode) -> ImportActionPlan {
+    let names: Vec<String> = (0..8).map(|n| format!("{n}.jpg")).collect();
+    for (n, name) in names.iter().enumerate() {
+        write_files(src, &[(name, &vec![b'x'; 100 + n])]);
+    }
+    let config = in_mode(mode);
+    plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap()
+}
+
+fn in_mode(import_mode: ImportMode) -> ImportConfig {
+    ImportConfig {
+        import_mode,
+        ..ImportConfig::default()
+    }
+}
+
+fn run_in(
+    mode: ImportMode,
+    planned: &ImportActionPlan,
+    ws: &mut Workspace,
+) -> Result<ImportExecutionSummary, ExecError> {
+    let token = CancellationToken::new();
+    execute(planned, ws, &in_mode(mode), noop_event, &token)
+}
+
+/// Pipeline S11: the disk of the source dies while the system still lists it from memory. The run
+/// stops at the first file and does not wait for each of the others.
+#[test]
+fn a_source_whose_disk_dies_stops_the_run() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    faults::break_disk(src.path());
+    let summary = run(&planned, &mut ws);
+    let gone = SourceGone(src.path().to_path_buf());
+    assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
+    assert_eq!((summary.error_count(), summary.not_reached), (1, 7));
+}
+
+/// Pipeline P8 and S11: a volume of the library that fills up or fails at any write stops the run
+/// and says so, in one way, whichever write it was. Nothing is reported as a broken file, and the
+/// next run finishes.
+#[cfg(unix)]
+#[test]
+fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
+    use crate::library::volume::faults::{BROKEN, FULL, fail};
+
+    for mode in [ImportMode::Copy, ImportMode::Relocate] {
+        for code in [FULL, BROKEN] {
+            for passes in [0, 1, 2, 5, 13] {
+                let case = format!("{mode:?} {code} after {passes}");
+                let dir = TempDir::new().unwrap();
+                let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+                let mut ws = signed_workspace(&lib);
+                let planned = planned_photos(&src, &ws, mode);
+                fail(&lib, code, passes);
+                let stopped = match run_in(mode, &planned, &mut ws) {
+                    Ok(summary) => {
+                        assert_eq!(summary.error_count(), 0, "{case}: {summary:?}");
+                        let done = summary.imported_count() + summary.not_reached;
+                        assert_eq!(done, 8, "{case}");
+                        summary.stopped.expect(&case)
+                    }
+                    Err(error) => match error.downcast::<NotEnoughSpace>() {
+                        Ok(space) => ImportStop::NoSpace(*space),
+                        Err(error) => ImportStop::LibraryGone(*error.downcast().expect(&case)),
+                    },
+                };
+                match stopped {
+                    ImportStop::NoSpace(space) if code == FULL => {
+                        assert!(space.needed > space.available, "{case}");
+                        assert!(space.to_string().contains("free at least"));
+                    }
+                    ImportStop::LibraryGone(gone) if code == BROKEN => {
+                        assert_eq!(gone, LibraryGone(lib.clone()), "{case}");
+                    }
+                    other => panic!("{case}: {other:?}"),
+                }
+
+                fail(&lib, code, u32::MAX);
+                drop(ws);
+                let kdf = Argon2Params {
+                    mem_kib: 64,
+                    t_cost: 1,
+                    p_cost: 1,
+                };
+                let mut ws = Workspace::open(&lib, b"passphrase", kdf).unwrap();
+                let config = in_mode(mode);
+                let planned = plan(&scan(&[src]).unwrap(), ws.db(), &config).unwrap();
+                let summary = run_in(mode, &planned, &mut ws).unwrap();
+                assert_eq!((summary.stopped, ws.asset_ids().len()), (None, 8), "{case}");
+            }
+        }
+    }
+}
+
+/// The catalog finds the volume full by itself, and says it in the words of SQLite.
+#[test]
+fn a_catalog_that_is_full_is_told_like_any_full_volume() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
+    let db = ws.db().connection();
+    // A few rows would fit in the pages there are, so each brings more than fits.
+    db.execute_batch(
+        "CREATE TABLE filler (bytes BLOB);
+         CREATE TRIGGER fill AFTER INSERT ON assets
+         BEGIN INSERT INTO filler VALUES (zeroblob(1000000)); END;
+         PRAGMA max_page_count = 1",
+    )
+    .unwrap();
+    let space = match run_in(ImportMode::Copy, &planned, &mut ws) {
+        Ok(summary) => {
+            assert_eq!(summary.error_count(), 0);
+            match summary.stopped {
+                Some(ImportStop::NoSpace(space)) => space,
+                other => panic!("{other:?}"),
+            }
+        }
+        Err(error) => *error.downcast::<NotEnoughSpace>().unwrap(),
+    };
+    assert!(space.needed > space.available);
+}
+
 /// The time left goes by bytes: those of each candidate add up to what the start announced, for
 /// files that are imported and for duplicates alike.
 #[test]

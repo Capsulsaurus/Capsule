@@ -509,10 +509,10 @@ impl RunRecorder {
         }
         #[cfg(test)]
         if tests::write_fails() {
-            // Half a line, as a full disk leaves it.
+            // Half a line, as a full disk leaves it. The disk itself is not at fault here.
             self.file.write_all(&bytes[..bytes.len() / 2])?;
             self.torn = true;
-            return Err(io::ErrorKind::StorageFull.into());
+            return Err(io::Error::other("the test fails this line"));
         }
         let written = self.file.write_all(&bytes);
         self.torn = written.is_err();

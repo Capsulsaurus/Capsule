@@ -97,9 +97,11 @@ pub struct StreamFileOutcome {
 /// Why a run stopped before the last file. The same command goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamPause {
-    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled`, `source_gone` or `no_space`.
+    /// `disconnected`, `quota_exhausted`, `transport`, `cancelled`, `source_gone`, `no_space`
+    /// or `library_gone`.
     pub kind: &'static str,
-    /// The English detail, when there is one. For `source_gone`, the path of the source.
+    /// The English detail, when there is one. For `source_gone`, the path of the source, and for
+    /// `library_gone` that of the library.
     pub detail: Option<String>,
 }
 
@@ -111,6 +113,7 @@ impl From<&StreamHalt> for StreamPause {
             StreamHalt::Transport(detail) => ("transport", Some(detail.clone())),
             StreamHalt::Cancelled => ("cancelled", None),
             StreamHalt::SourceGone(gone) => ("source_gone", Some(gone.0.display().to_string())),
+            StreamHalt::LibraryGone(gone) => ("library_gone", Some(gone.0.display().to_string())),
             StreamHalt::NoSpace(space) => ("no_space", Some(space.to_string())),
         };
         Self { kind, detail }

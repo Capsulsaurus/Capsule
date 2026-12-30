@@ -121,6 +121,11 @@ pub enum StoppedEarly {
         /// What was free.
         available: u64,
     },
+    /// The library could no longer be read or written: its disk was pulled or has failed.
+    LibraryGone {
+        /// The library.
+        path: String,
+    },
 }
 
 impl From<&ImportStop> for StoppedEarly {
@@ -131,6 +136,9 @@ impl From<&ImportStop> for StoppedEarly {
                 available: space.available,
             },
             ImportStop::Cancelled => Self::Cancelled,
+            ImportStop::LibraryGone(gone) => Self::LibraryGone {
+                path: gone.0.display().to_string(),
+            },
             ImportStop::SourceGone(gone) => Self::SourceGone {
                 path: gone.0.display().to_string(),
             },
@@ -294,15 +302,21 @@ impl ImportReport {
                  go on."
             )),
             Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-                "The source {path} is no longer there, so the import stopped with {to_go} file(s) \
-                 to go. Connect it and run the same command again to go on."
+                "The source {path} is no longer there, or its disk can no longer be read, so the \
+                 import stopped with {to_go} file(s) to go. Connect it and run the same command \
+                 again to go on."
+            )),
+            Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+                "The library {path} can no longer be read or written, so the import stopped with \
+                 {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
             Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
-                "The next file needs {} and the library's volume has {} free, so the import \
-                 stopped with {to_go} file(s) to go. Free some space and run the same command \
-                 again to go on.",
+                "The import needs {} and the library's volume has {} free, so it stopped with \
+                 {to_go} file(s) to go. Free at least {} more and run the same command again to go \
+                 on.",
                 human_bytes(*needed),
-                human_bytes(*available)
+                human_bytes(*available),
+                human_bytes(needed.saturating_sub(*available))
             )),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -492,7 +506,11 @@ pub fn summary_line(report: &ImportReport) -> String {
             ));
         }
         Some(StoppedEarly::SourceGone { path }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because {path} is no longer there.",
+            "Stopped with {} file(s) to go, because {path} is no longer there or cannot be read.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(

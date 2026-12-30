@@ -24,6 +24,8 @@ struct Fault {
     left: u32,
     /// The source that is gone from the first failure on.
     takes: Option<PathBuf>,
+    /// Whether it holds for every file below the path too.
+    below: bool,
 }
 
 static FAULTS: Mutex<Vec<Fault>> = Mutex::new(Vec::new());
@@ -78,6 +80,7 @@ pub(crate) fn fail_from(path: &Path, op: Op, from: u64, times: u32) {
         passes: 0,
         left: times,
         takes: None,
+        below: false,
     });
 }
 
@@ -91,14 +94,30 @@ pub(crate) fn lose(source: &Path, path: &Path, op: Op, passes: u32) {
         passes,
         left: u32::MAX,
         takes: Some(source.to_path_buf()),
+        below: false,
+    });
+}
+
+/// Let the disk of `source` fail: each file in it opens, as the system has the folder in memory, and
+/// none can be read.
+pub(crate) fn break_disk(source: &Path) {
+    all().push(Fault {
+        path: source.to_path_buf(),
+        op: Op::Read,
+        from: 0,
+        passes: 0,
+        left: u32::MAX,
+        takes: None,
+        below: true,
     });
 }
 
 pub(crate) fn check(path: &Path, op: Op, at: u64) -> io::Result<()> {
     let mut faults = all();
-    let fault = faults
-        .iter_mut()
-        .find(|f| f.path == path && f.op == op && at >= f.from && f.left > 0);
+    let fault = faults.iter_mut().find(|f| {
+        let is_it = f.path == path || (f.below && path.starts_with(&f.path));
+        is_it && f.op == op && at >= f.from && f.left > 0
+    });
     let Some(fault) = fault else {
         return Ok(());
     };
@@ -115,6 +134,7 @@ pub(crate) fn check(path: &Path, op: Op, at: u64) -> io::Result<()> {
             passes: 0,
             left: u32::MAX,
             takes: None,
+            below: false,
         });
     }
     Err(io::Error::from_raw_os_error(super::PASSING_CODES[0]))

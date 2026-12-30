@@ -902,6 +902,7 @@ fn an_import_that_skips_unchanged_files_goes_by_their_size_and_time() {
 fn why_an_import_ended_is_told_by_kind() {
     type Cause = Box<dyn std::error::Error + Send + Sync>;
     let gone = SourceGone("/mnt/nas".into());
+    let library = capsule_library::library::LibraryGone("/mnt/usb".into());
     let space = NotEnoughSpace {
         needed: 2,
         available: 1,
@@ -909,6 +910,10 @@ fn why_an_import_ended_is_told_by_kind() {
     for (cause, failure) in [
         (Cause::from(gone.clone()), ImportFailure::SourceGone(gone)),
         (Cause::from(space), ImportFailure::NoSpace(space)),
+        (
+            Cause::from(library.clone()),
+            ImportFailure::LibraryGone(library),
+        ),
         ("else".into(), ImportFailure::Other("else".to_owned())),
     ] {
         assert_eq!(ImportFailure::from(cause), failure);

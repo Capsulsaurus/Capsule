@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
 use capsule_library::import::{NotEnoughSpace, PlanCounts, SourceGone};
+use capsule_library::library::LibraryGone;
 use uuid::Uuid;
 
 use super::*;
@@ -331,6 +332,7 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         ..ImportExecutionSummary::default()
     };
     let gone = ImportStop::SourceGone(SourceGone(PathBuf::from("/mnt")));
+    let library = ImportStop::LibraryGone(LibraryGone(PathBuf::from("/usb")));
     let full = ImportStop::NoSpace(NotEnoughSpace {
         needed: 3 << 20,
         available: 1 << 20,
@@ -339,6 +341,7 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         (full, "no_space", "needs 3 MiB and the library's volume has"),
         (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
         (gone, "source_gone", "/mnt is no longer there"),
+        (library, "library_gone", "/usb can no longer be read"),
     ] {
         let report = ImportReport::new(5, 5, &stopped(stop));
         let json = serde_json::to_value(&report).expect("the report serializes");

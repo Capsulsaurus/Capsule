@@ -55,6 +55,7 @@ pub(crate) fn write_replaceable(path: &Path, bytes: &[u8]) -> std::io::Result<()
 /// and a rename without the flush can publish an empty file after a power cut.
 pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    crate::library::volume::faults::check(path)?;
     let tmp = tmp_path(path);
     let mut file = std::fs::File::create(&tmp)?;
     file.write_all(bytes)?;

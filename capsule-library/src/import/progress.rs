@@ -9,6 +9,7 @@ use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
+use crate::library::LibraryGone;
 use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
 /// Outcome for a single imported file.
@@ -137,6 +138,8 @@ pub enum ImportStop {
     SourceGone(SourceGone),
     /// The library's volume does not have room for the next new file.
     NoSpace(NotEnoughSpace),
+    /// The library's volume does not take writes any more.
+    LibraryGone(LibraryGone),
 }
 
 /// Summary of an import run.
