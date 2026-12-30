@@ -485,38 +485,49 @@ impl Rehearsal {
         expect(&document, "originals_hashed", distinct).with_context(|| name.to_owned())
     }
 
-    /// That each file has the date it says itself, and the others that of the file system.
+    /// That each file has the date it says itself, and the others that of the file system: of
+    /// identical files, the earliest.
     fn dates(&mut self, case: &Case, library: &Library) -> Result<()> {
         let assets = library.assets_by_hash();
-        let mut undated = (0, 0);
+        let mut earliest: BTreeMap<&str, DateTime> = BTreeMap::new();
         for file in &case.files {
-            // Neither is listed by itself: the RAW is in a stack, and the sidecar on its photo.
-            if matches!(file.kind, Kind::Raw | Kind::Sidecar) {
-                continue;
-            }
+            let at = earliest.entry(&file.sha256).or_insert(file.modified);
+            *at = file.modified.min(*at);
+        }
+        // What is dated otherwise is a miss and no broken promise, so all of it is told of.
+        let mut wrong: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut looked_at = 0;
+        // Neither is listed by itself: the RAW is in a stack, and the sidecar on its photo. A copy is
+        // the asset of the file it repeats.
+        let own = |file: &&SourceFile| !matches!(file.kind, Kind::Raw | Kind::Sidecar | Kind::Copy);
+        for file in case.files.iter().filter(own) {
             let found = assets
                 .get(file.sha256.as_str())
                 .and_then(|asset| library.captured.get(*asset))
                 .with_context(|| format!("a search for everything does not list {}", file.path))?;
-            if let (Some(taken), Kind::Photo | Kind::Copy | Kind::Damaged) = (file.taken, file.kind)
-            {
-                ensure!(
-                    clock(found) == Some(taken),
-                    "{} was taken at {taken}, and the library says {found}",
-                    file.path
-                );
-            } else if file.taken.is_none() {
-                undated.1 += 1;
-                undated.0 += usize::from(clock(found) == Some(file.modified));
+            let wanted = file.taken.unwrap_or(earliest[file.sha256.as_str()]);
+            looked_at += 1;
+            if clock(found) == Some(wanted) {
+                continue;
             }
+            let what = match (file.kind, file.taken) {
+                (Kind::Video, Some(_)) => "videos that say when they were made",
+                (_, Some(_)) => "photos with a capture date",
+                _ => "files without a date of their own",
+            };
+            let line = format!("{} should be {wanted} and is {found}", file.path);
+            wrong.entry(what).or_default().push(line);
         }
-        let (by_file_system, all) = undated;
-        println!("dates: {by_file_system} of {all} undated files have that of the file system");
-        if by_file_system < all {
+        let missed: usize = wrong.values().map(Vec::len).sum();
+        println!(
+            "dates: {} of {looked_at} files are right",
+            looked_at - missed
+        );
+        for (what, lines) in wrong {
             self.misses.push(format!(
-                "dates: {} of {all} files without a date of their own are not dated by the file \
-                 system (issue 1880)",
-                all - by_file_system
+                "dates: {} of the {what} are wrong, such as {}",
+                lines.len(),
+                lines[0]
             ));
         }
         Ok(())
@@ -580,7 +591,8 @@ impl Rehearsal {
     /// Pick one album and some photos besides, reject another, and give stars. Returns the hashes
     /// of the files that were picked, with what stands beside each photo.
     fn cull(&mut self, case: &Case, library: &Library) -> Result<BTreeSet<String>> {
-        let folders: BTreeSet<&str> = case.files.iter().filter_map(SourceFile::folder).collect();
+        let whole = case.files.iter().filter(|file| file.kind != Kind::Copy);
+        let folders: BTreeSet<&str> = whole.filter_map(SourceFile::folder).collect();
         let mut folders = folders.into_iter();
         let (Some(picks), Some(rejects)) = (folders.next(), folders.next()) else {
             bail!("the source has fewer than two folders; ask for more --files");
@@ -645,10 +657,26 @@ impl Rehearsal {
             .context("photos with four stars or more")?;
 
         let groups: BTreeSet<&str> = single.iter().map(|file| file.group()).collect();
+        // A file that is in two folders went into the album of one of them.
+        let copied: BTreeSet<&str> = case
+            .files
+            .iter()
+            .filter(|file| file.kind == Kind::Copy)
+            .map(|file| file.sha256.as_str())
+            .collect();
+        let in_picks = |file: &SourceFile| {
+            let album = &library.albums[picks].assets;
+            let asset = assets.get(file.sha256.as_str());
+            asset.is_some_and(|asset| album.contains(*asset))
+        };
+        let went_to_picks = |file: &SourceFile| {
+            file.folder() == Some(picks)
+                && (!copied.contains(file.sha256.as_str()) || in_picks(file))
+        };
         Ok(case
             .files
             .iter()
-            .filter(|file| file.folder() == Some(picks) || groups.contains(file.group()))
+            .filter(|file| went_to_picks(file) || groups.contains(file.group()))
             .map(|file| file.sha256.clone())
             .collect())
     }
@@ -856,24 +884,32 @@ impl Library {
     }
 }
 
-/// That each folder's photos are in the album of its name, and those in no folder in none of them.
+/// That each photo is in the album of its folder and in no other, and one in no folder in none of
+/// these. One that is in two folders goes into the album of either.
 fn albums(case: &Case, library: &Library) -> Result<()> {
     let assets = library.assets_by_hash();
+    let mut folders_of: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
+    for file in &case.files {
+        let folders = folders_of.entry(&file.sha256).or_default();
+        folders.insert(file.folder());
+    }
     let folders: BTreeSet<&str> = case.files.iter().filter_map(SourceFile::folder).collect();
+    let mut album_of: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (name, album) in &library.albums {
+        if folders.contains(name.as_str()) {
+            for asset in &album.assets {
+                album_of.entry(asset).or_default().push(name);
+            }
+        }
+    }
     for file in case.files.iter().filter(|file| file.kind == Kind::Photo) {
         let asset = assets
             .get(file.sha256.as_str())
             .with_context(|| format!("{} has no asset", file.path))?;
-        let holding: Vec<&str> = library
-            .albums
-            .iter()
-            .filter(|(name, album)| {
-                folders.contains(name.as_str()) && album.assets.contains(*asset)
-            })
-            .map(|(name, _)| name.as_str())
-            .collect();
+        let holding = album_of.get(asset).map_or(&[][..], Vec::as_slice);
         ensure!(
-            holding == file.folder().into_iter().collect::<Vec<_>>(),
+            holding.len() < 2
+                && folders_of[file.sha256.as_str()].contains(&holding.first().copied()),
             "{} is in the albums {holding:?}",
             file.path
         );

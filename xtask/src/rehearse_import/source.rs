@@ -23,7 +23,10 @@ use crate::screenshot::capture_exif::capture_date_block;
 /// How many groups hold one round of all kinds.
 const CYCLE: usize = 20;
 /// How many files those groups are.
-const FILES_PER_CYCLE: usize = 24;
+const FILES_PER_CYCLE: usize = 25;
+/// The top folder of the copies, and how each ends.
+const BACKUP: &str = "Backup of an old disk";
+const COPY: &str = "_copy.jpg";
 /// How many groups one folder holds. Names start again in each, so they repeat across the folders.
 const FOLDER: usize = 60;
 
@@ -44,7 +47,7 @@ pub(super) enum Kind {
     Heic,
     /// A video.
     Video,
-    /// The bytes of another file again.
+    /// The bytes of another file again, in another folder and with an earlier modification time.
     Copy,
 }
 
@@ -57,7 +60,8 @@ pub(super) struct SourceFile {
     /// The SHA-256 of its bytes, in hex.
     pub sha256: String,
     pub bytes: u64,
-    /// The date and time its EXIF block says.
+    /// The date and time it says itself: a still in its EXIF block, on a clock without a zone, and a
+    /// video in its container, in UTC.
     pub taken: Option<DateTime>,
     /// Its modification time.
     pub modified: DateTime,
@@ -145,25 +149,48 @@ fn write_group(root: &Path, index: usize) -> Result<Vec<SourceFile>> {
             (".xmp", Kind::Sidecar, sidecar("xmp", index), None),
         ],
         13 => vec![(".png", Kind::Undated, png(seed)?, None)],
-        14 => vec![(".jpg", Kind::Undated, jpeg(160, 120, seed, 85, None)?, None)],
-        15 => vec![(".MOV", Kind::Video, video(seed, 4096), None)],
-        16 => vec![(".mp4", Kind::Video, video(seed, 4096), None)],
+        14 => {
+            let bytes = jpeg(160, 120, seed, 85, None)?;
+            vec![
+                (".jpg", Kind::Undated, bytes.clone(), None),
+                (COPY, Kind::Copy, bytes, None),
+            ]
+        }
+        15 => vec![(
+            ".MOV",
+            Kind::Video,
+            video(seed, &apple_time(taken)),
+            Some(taken),
+        )],
+        // Every second one of these does not say when it was made.
+        16 if index / CYCLE % 2 == 1 => vec![(".mp4", Kind::Video, video(seed, &[]), None)],
+        16 => vec![(
+            ".mp4",
+            Kind::Video,
+            video(seed, &header_time(taken)),
+            Some(taken),
+        )],
         17 => vec![(".HEIC", Kind::Heic, heic(seed), None)],
         18 => {
             let mut bytes = dated(seed)?;
             bytes.truncate(bytes.len() / 2);
             vec![(".jpg", Kind::Damaged, bytes, Some(taken))]
         }
-        // One picture under two names, of which the library takes one.
+        // One picture in two folders, of which the library takes one.
         19 => vec![
             photo(dated(seed)?),
-            ("_copy.jpg", Kind::Copy, dated(seed)?, Some(taken)),
+            (COPY, Kind::Copy, dated(seed)?, Some(taken)),
         ],
         _ => vec![photo(dated(seed)?)],
     };
     parts
         .into_iter()
         .map(|(ending, kind, bytes, taken)| {
+            if kind == Kind::Copy {
+                let path = format!("{BACKUP}/IMG_{index:06}{ending}");
+                let modified = modified - 400.days();
+                return write(root, path, kind, &bytes, taken, modified);
+            }
             write(
                 root,
                 format!("{stem}{ending}"),
@@ -319,13 +346,64 @@ fn heic(seed: u64) -> Vec<u8> {
     bytes
 }
 
-/// The first boxes of a video and `media` bytes of noise. It has no track, so it plays nowhere.
-fn video(seed: u64, media: usize) -> Vec<u8> {
+/// A video of noise, and `movie`, the box that describes it, or nothing. It has no track, so it
+/// plays nowhere.
+fn video(seed: u64, movie: &[u8]) -> Vec<u8> {
     let mut bytes = boxed(*b"ftyp", b"qt  \0\0\0\0qt  ");
-    let mut body = vec![0; media];
+    let mut body = [0; 4096];
     Noise(seed).fill(&mut body);
     bytes.extend(boxed(*b"mdat", &body));
+    bytes.extend(movie);
     bytes
+}
+
+/// The header of a movie that was made `seconds` after the start of 1904.
+fn movie_header(seconds: u32) -> Vec<u8> {
+    let fields = [0, seconds, 0, 1000, 1000, 0x1_0000, 0x0100_0000, 0, 0];
+    let upright = [0x1_0000, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000];
+    let rest = [0, 0, 0, 0, 0, 0, 2];
+    let numbers = fields.into_iter().chain(upright).chain(rest);
+    boxed(
+        *b"mvhd",
+        &numbers.flat_map(u32::to_be_bytes).collect::<Vec<_>>(),
+    )
+}
+
+/// A description that says in its header that the video was made at `taken`, in UTC.
+fn header_time(taken: DateTime) -> Vec<u8> {
+    let since = taken.duration_since(date(1904, 1, 1).at(0, 0, 0, 0));
+    let seconds = u32::try_from(since.as_secs()).expect("a capture time is before 2040");
+    boxed(*b"moov", &movie_header(seconds))
+}
+
+/// One that says it as Apple devices do: what a clock two hours ahead of UTC showed at `taken`. Its
+/// header says nothing.
+fn apple_time(taken: DateTime) -> Vec<u8> {
+    let clock = (taken + 2.hours())
+        .strftime("%Y-%m-%dT%H:%M:%S+0200")
+        .to_string();
+    let key = b"com.apple.quicktime.creationdate";
+    let numbers = |numbers: &[u32]| -> Vec<u8> {
+        numbers
+            .iter()
+            .flat_map(|number| number.to_be_bytes())
+            .collect()
+    };
+    let entry = 8 + u32::try_from(key.len()).expect("the key is short");
+    let keys = [&numbers(&[0, 1, entry])[..], b"mdta", key].concat();
+    let value = boxed(
+        *b"data",
+        &[&numbers(&[1, 0])[..], clock.as_bytes()].concat(),
+    );
+    let handler = [&[0; 8][..], b"mdta", &[0; 13]].concat();
+    let metadata = [
+        boxed(*b"hdlr", &handler),
+        boxed(*b"keys", &keys),
+        // An item is named by the number of its key.
+        boxed(*b"ilst", &boxed([0, 0, 0, 1], &value)),
+    ];
+    let movie = [movie_header(0), boxed(*b"meta", &metadata.concat())];
+    boxed(*b"moov", &movie.concat())
 }
 
 /// Write the files the rate is measured with: `stills` JPEGs of 24 megapixels into `root/stills`,

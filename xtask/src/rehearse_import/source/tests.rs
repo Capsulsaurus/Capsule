@@ -21,7 +21,7 @@ fn a_round_has_every_kind_and_the_files_it_says() {
             (Kind::Damaged, 1),
             (Kind::Heic, 1),
             (Kind::Video, 2),
-            (Kind::Copy, 1),
+            (Kind::Copy, 2),
         ])
     );
 }
@@ -98,4 +98,47 @@ fn a_large_video_is_whole_boxes_of_the_size_asked_for() {
     }
     assert_eq!(at, bytes.len());
     assert_eq!(kinds, [&b"ftyp"[..], b"mdat", b"mdat", b"mdat"]);
+}
+
+#[test]
+fn a_copy_is_in_another_top_folder_and_older_than_the_file_it_repeats() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = generate(folder.path(), 200).unwrap();
+    let copies: Vec<&SourceFile> = files.iter().filter(|f| f.kind == Kind::Copy).collect();
+    // One that has a date of its own, and one that has none.
+    assert!(copies.iter().any(|copy| copy.taken.is_some()));
+    assert!(copies.iter().any(|copy| copy.taken.is_none()));
+    for copy in copies {
+        let of = files
+            .iter()
+            .find(|file| file.kind != Kind::Copy && file.sha256 == copy.sha256)
+            .unwrap();
+        assert_ne!(of.folder(), copy.folder());
+        assert!(copy.modified < of.modified);
+    }
+}
+
+#[test]
+fn a_video_says_when_it_was_made_in_one_of_two_ways_or_not_at_all() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = generate(folder.path(), 2 * FILES_PER_CYCLE).unwrap();
+    let videos: Vec<&SourceFile> = files.iter().filter(|f| f.kind == Kind::Video).collect();
+    assert_eq!(videos.len(), 4);
+    for video in videos {
+        let bytes = fs::read(folder.path().join(&video.path)).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|at| at == text);
+        let taken = video.taken;
+        assert_eq!(has(b"mvhd"), taken.is_some(), "{}", video.path);
+        if video
+            .path
+            .split_once('.')
+            .is_some_and(|(_, ending)| ending == "MOV")
+        {
+            let clock = taken.unwrap() + 2.hours();
+            assert!(has(clock
+                .strftime("%Y-%m-%dT%H:%M:%S+0200")
+                .to_string()
+                .as_bytes()));
+        }
+    }
 }
