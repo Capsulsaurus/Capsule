@@ -28,6 +28,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::newer::{album_of_unread, newer_files, newer_record};
+use super::seen_albums::SEEN_FILE;
 use super::unanchored::{UnanchoredShape, find_unanchored};
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, now_rfc3339,
@@ -305,6 +306,35 @@ fn made_by_an_account(root: &Path) -> Result<Option<PathBuf>> {
             return Ok(Some(path));
         }
     }
+    file_of_an_asset(root)
+}
+
+/// The first thing found in the library at `root` that shows it had an album: the record of the
+/// albums it has seen, an album's signed document, or any file of an asset. The keystore is written
+/// before every one of them, so an open that was cut short leaves none of them without it.
+fn made_in_an_album(root: &Path) -> Result<Option<PathBuf>> {
+    let state = root.join(".library");
+    let seen = state.join(SEEN_FILE);
+    if is_there(&seen)? {
+        return Ok(Some(seen));
+    }
+    let documents = state.join("docs").join("albums");
+    if is_there(&documents)? {
+        let unread =
+            |e: std::io::Error| LifecycleError::Io(format!("{}: {e}", documents.display()));
+        for entry in fs::read_dir(&documents).map_err(unread)? {
+            let path = entry.map_err(unread)?.path();
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            if Uuid::parse_str(&stem).is_ok() {
+                return Ok(Some(path));
+            }
+        }
+    }
+    file_of_an_asset(root)
+}
+
+/// The first file of an asset found in the library at `root`.
+fn file_of_an_asset(root: &Path) -> Result<Option<PathBuf>> {
     let media = root.join("media");
     if !is_there(&media)? {
         return Ok(None);
@@ -721,10 +751,8 @@ impl Workspace {
         write_durable(&account_path(root), &acct_bytes)
             .map_err(|e| LifecycleError::Io(e.to_string()))?;
 
-        // The album keystore exists from day one, even empty: a library whose `albums.cbor` is
-        // simply absent is indistinguishable from one written before keys were durable, and
-        // `open` treats that as "keys were never persisted" rather than "there are no albums
-        // yet".
+        // The album keystore exists from day one, even empty, and before anything of an album:
+        // `open` takes one that is absent beside an album for lost.
         AlbumStore::new().save(root, &account)?;
 
         // Default to the account's own software DSK; a hardware signer overrides it.
@@ -785,10 +813,22 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::AccountFileMissing`] when there is no account file and the library was
-    /// used, and [`LifecycleError::Io`] when that cannot be told.
+    /// used, [`LifecycleError::AlbumKeysMissing`] when there is no album keystore and there was an
+    /// album, and [`LifecycleError::Io`] when that cannot be told.
     pub fn has_account(root: &Path) -> Result<bool> {
         let account = account_path(root);
         if is_there(&account)? {
+            let keys = AlbumStore::path(root);
+            if !is_there(&keys)?
+                && let Some(found) = made_in_an_album(root)?
+            {
+                tracing::error!(
+                    missing = %keys.display(),
+                    found = %found.display(),
+                    "the library's album keys are missing and it had an album; it is not opened"
+                );
+                return Err(LifecycleError::AlbumKeysMissing(keys));
+            }
             return Ok(true);
         }
         if let Some(found) = made_by_an_account(root)? {
@@ -819,8 +859,9 @@ impl Workspace {
     ///   id at the next version when it still names the id from before a rebind); otherwise a
     ///   fresh version-1 directory listing only this device, with a `warn` naming why.
     ///
-    /// A library with no `albums.cbor` predates this and opens with zero albums plus a `warn`
-    /// naming backup restore — see [`AlbumStore::load`].
+    /// A library that had an album and has no `albums.cbor` is refused with
+    /// [`LifecycleError::AlbumKeysMissing`], by every `open*`, before anything is written: new keys
+    /// in its place would read nothing that is there.
     ///
     /// A library holding sidecars **no provenance chain anchors** — an interrupted write, a
     /// torn or foreign file, a retired unsigned pre-signed-path record — still opens: those
@@ -950,9 +991,7 @@ impl Workspace {
                 cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
             write_durable(&account_path, &acct_bytes)
                 .map_err(|e| LifecycleError::Io(e.to_string()))?;
-            // First use of this library: seed an empty album keystore alongside the account, so
-            // the next open sees "no albums yet" rather than the keys-never-persisted migration
-            // case.
+            // First use of this library: seed an empty album keystore alongside the account.
             AlbumStore::new().save(root, &account)?;
             (account, device_signer)
         };
@@ -1068,25 +1107,17 @@ impl Workspace {
     /// album key material + authorities from `{root}/.library/albums.cbor`, then every managed
     /// asset's in-memory state from the artifacts on disk.
     ///
-    /// **Migration.** A library with no `albums.cbor` predates durable album keys: its keys
-    /// were session-scoped and therefore never written anywhere. It opens with zero albums and a
-    /// `warn` naming backup restore as the recovery path. That is not a regression introduced
-    /// here: those assets were already undecryptable across a restart, because the only copy of
-    /// their AMK died with the process that minted it.
+    /// A library without `albums.cbor` that gets here never had an album
+    /// ([`has_account`](Self::has_account)): its first open was cut short before it wrote one.
     #[tracing::instrument(skip_all, fields(root = %self.root.display()))]
     fn restore_durable_state(&mut self) -> Result<()> {
         // A read failure here — wrong master key, tampered file, unsupported version — is fatal
-        // rather than a warn: silently continuing with zero albums would look exactly like the
-        // migration case above and would let a subsequent `create_album` overwrite the store.
+        // rather than a warn: with zero albums, a subsequent `create_album` would write over it.
         if let Some(store) = AlbumStore::load(&self.root, &self.account)? {
             self.apply_album_store(&store);
         } else {
-            tracing::warn!(
-                path = %AlbumStore::path(&self.root).display(),
-                "no album keystore: this library predates durable album keys, so it opens \
-                 with zero albums. Its existing assets can only be recovered through a backup \
-                 artifact (`import_backup`), which escrows their AMKs."
-            );
+            tracing::info!("no album keystore yet; an empty one is written before any album");
+            AlbumStore::new().save(&self.root, &self.account)?;
         }
         self.restore_assets();
         self.remove_unnamed_fetches();

@@ -152,42 +152,83 @@ fn reopened_workspace_restores_the_reference_authority_ledger() {
     assert!(authority.has_amk(AmkVersion(2)));
 }
 
-/// **Migration.** A library written before durable album keys has no `albums.cbor`. It
-/// must still open — with zero albums and a warning — rather than failing. This is not a
-/// regression: those assets' AMKs never existed anywhere but in the process that minted them.
+/// A library that had an album and lost its keystore is never given another one: any one thing of an
+/// album is enough to refuse it. Nothing is written, so putting the file back is all it takes.
 #[test]
-fn legacy_library_without_album_store_opens_empty() {
+fn a_library_that_lost_its_album_keys_is_refused_and_left_alone() {
     let lib = TempDir::new().unwrap();
     let src = TempDir::new().unwrap();
-    let img = src.path().join("photo.jpg");
-    fs::write(&img, b"\xFF\xD8\xFF pre-S-A10 asset").unwrap();
+    let photo = src.path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF kept").unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &photo).unwrap();
+    drop(ws);
 
-    let id = {
-        let mut ws = fast_workspace(lib.path());
-        let album = ws.create_album("Trip").unwrap();
-        ws.import_asset(album, &img).unwrap()
+    let state = lib.path().join(".library");
+    fs::remove_file(state.join("lock")).unwrap();
+    let keys = state.join("albums.cbor");
+    let whole = contents(lib.path());
+    let evidence: Vec<PathBuf> = whole
+        .keys()
+        .filter(|path| {
+            path.is_file()
+                && (path.starts_with(lib.path().join("media"))
+                    || path.starts_with(state.join("docs"))
+                    || path.ends_with("albums.seen.cbor"))
+        })
+        .cloned()
+        .collect();
+    let of = |part: &str| {
+        evidence
+            .iter()
+            .any(|path| path.to_string_lossy().contains(part))
     };
-
-    // Simulate the on-disk shape before album keys were durable: signed artifacts present,
-    // keystore absent.
-    let store = capsule_core::crypto::keys::AlbumStore::path(lib.path());
-    assert!(store.exists());
-    fs::remove_file(&store).unwrap();
-
-    let ws2 = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
-    assert!(ws2.albums().is_empty(), "no album keys are recoverable");
-    // The asset itself is still tracked (its plaintext is on disk) — only its key is gone.
-    assert!(ws2.asset(&id).is_some());
-    assert_eq!(
-        ws2.read_plaintext(&id).unwrap(),
-        b"\xFF\xD8\xFF pre-S-A10 asset"
+    assert!(
+        of("media") && of("docs/albums") && of("albums.seen"),
+        "{evidence:?}"
     );
-    // And every key-bearing operation refuses with a typed error rather than panicking.
-    assert!(matches!(ws2.verify(&id), Err(LifecycleError::NotFound(_))));
-    assert!(matches!(
-        ws2.export_backup_with_params(&src.path().join("b.tar"), b"pw", FAST_PARAMS),
-        Err(LifecycleError::NotFound(_))
-    ));
+
+    for kept in &evidence {
+        for path in evidence.iter().chain([&keys]) {
+            if path != kept {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let before = contents(lib.path());
+        let refused = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS)
+            .map(drop)
+            .unwrap_err();
+        assert!(
+            matches!(&refused, LifecycleError::AlbumKeysMissing(path) if *path == keys),
+            "{}: {refused:?}",
+            kept.display()
+        );
+        assert_eq!(contents(lib.path()), before, "{}", kept.display());
+        for (path, bytes) in &whole {
+            if let Some(bytes) = bytes {
+                fs::write(path, bytes).unwrap();
+            }
+        }
+    }
+
+    let reopened = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(reopened.albums(), vec![(album, "Trip".to_owned())]);
+    assert_eq!(reopened.verify(&id).unwrap(), VerifyOutcome::Accept);
+}
+
+/// The first open writes the account and then the keystore. One that was cut between the two is
+/// taken up, and the keystore is there before anything of an album is.
+#[test]
+fn a_first_open_that_was_cut_before_the_album_keystore_is_taken_up() {
+    let lib = TempDir::new().unwrap();
+    drop(fast_workspace(lib.path()));
+    let keys = AlbumStore::path(lib.path());
+    fs::remove_file(&keys).unwrap();
+
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.albums().is_empty());
+    assert!(keys.exists());
 }
 
 /// `export_backup` reads each asset's album AMK *and* its sealed metadata blob, so

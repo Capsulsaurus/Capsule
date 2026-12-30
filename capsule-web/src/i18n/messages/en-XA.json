@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, one {[# þĥöţö öŕ ṽîðéö one two]} other {[# þĥöţöš åñð ṽîðéöš one two]}}",
   "app.open_library.refused.in_use": "[Åñöţĥéŕ þŕöĝŕåɱ ĥåš ţĥîš ļîƀŕåŕý öþéñ (þŕöçéšš {pid} öñ {host}). Çļöšé îţ ţĥéŕé, ţĥéñ ţŕý åĝåîñ. one two three four five six]",
   "app.open_library.refused.in_use_here": "[Ţĥîš ļîƀŕåŕý îš åļŕéåðý öþéñ îñ åñöţĥéŕ Çåþšûļé ŵîñðöŵ. Ûšé ţĥåţ ŵîñðöŵ, öŕ çļöšé îţ åñð ţŕý åĝåîñ. one two three four five six seven]",
-  "app.open_library.refused.keys_missing": "[Ţĥé ƒîļé ţĥåţ ĥöļðš ţĥîš ļîƀŕåŕý'š ķéýš (.ļîƀŕåŕý/åççöûñţ.çƀöŕ) îš ɱîššîñĝ. Þûţ îţ ƀåçķ ƒŕöɱ å ƀåçķûþ öƒ ţĥé ļîƀŕåŕý, ţĥéñ ţŕý åĝåîñ. one two three four five six seven eight nine]",
+  "app.open_library.refused.keys_missing": "[Ţĥé ƒîļé ţĥåţ ĥöļðš ţĥîš ļîƀŕåŕý'š ķéýš ({file}) îš ɱîššîñĝ. Þûţ îţ ƀåçķ ƒŕöɱ å ƀåçķûþ öƒ ţĥé ļîƀŕåŕý, ţĥéñ ţŕý åĝåîñ. one two three four five six seven eight]",
   "app.open_library.refused.network": "[Ţĥîš ƒöļðéŕ îš öñ å ñéţŵöŕķ ðŕîṽé ({kind}). Çŕéåţé ţĥé ļîƀŕåŕý öñ å ðîšķ öƒ ţĥîš çöɱþûţéŕ. Ýöû çåñ šţîļļ îɱþöŕţ þĥöţöš ƒŕöɱ ţĥé ñéţŵöŕķ ðŕîṽé. one two three four five six seven eight nine]",
   "app.open_library.refused.newer": "[Å ñéŵéŕ ṽéŕšîöñ öƒ Çåþšûļé çĥåñĝéð ţĥîš ļîƀŕåŕý. Ûþðåţé Çåþšûļé ţö öþéñ îţ. one two three four five six]",
   "app.open_library.refused.no_library": "[Ţĥéŕé îš ñö Çåþšûļé ļîƀŕåŕý îñ ţĥîš ƒöļðéŕ. one two three four]",

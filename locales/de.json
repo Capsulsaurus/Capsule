@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.",
+    "message": "Die Datei mit den Schlüsseln dieser Mediathek ({file}) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "Dieser Ordner liegt auf einem Netzlaufwerk ({kind}). Lege die Mediathek auf einem Datenträger dieses Computers an. Fotos kannst du trotzdem vom Netzlaufwerk importieren.",

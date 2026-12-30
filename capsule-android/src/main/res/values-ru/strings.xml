@@ -802,7 +802,7 @@
     <string name="app_open_library_passphrase_repeat">Повторите парольную фразу</string>
     <string name="app_open_library_refused_in_use">Медиатека открыта в другой программе (процесс %1$s на %2$s). Закройте её там и повторите попытку.</string>
     <string name="app_open_library_refused_in_use_here">Эта медиатека уже открыта в другом окне Capsule. Перейдите в то окно или закройте его и повторите попытку.</string>
-    <string name="app_open_library_refused_keys_missing">Отсутствует файл с ключами этой медиатеки (.library/account.cbor). Восстановите его из резервной копии медиатеки и повторите попытку.</string>
+    <string name="app_open_library_refused_keys_missing">Отсутствует файл с ключами этой медиатеки (%s). Восстановите его из резервной копии медиатеки и повторите попытку.</string>
     <string name="app_open_library_refused_network">Эта папка находится на сетевом диске (%s). Создайте медиатеку на диске этого компьютера. Импортировать фото с сетевого диска всё равно можно.</string>
     <string name="app_open_library_refused_newer">Эту медиатеку изменила более новая версия Capsule. Обновите Capsule, чтобы открыть её.</string>
     <string name="app_open_library_refused_no_library">В этой папке нет медиатеки Capsule.</string>

@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "Falta el archivo que contiene las claves de esta fototeca (.library/account.cbor). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.",
+    "message": "Falta el archivo que contiene las claves de esta fototeca ({file}). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "Esta carpeta está en una unidad de red ({kind}). Crea la fototeca en un disco de este ordenador. Aun así, puedes importar fotos desde la unidad de red.",

@@ -52,7 +52,9 @@ fn every_refusal_has_a_sentence_of_its_own_in_every_language() {
         Refusal::NotEmpty,
         Refusal::NoLibrary,
         Refusal::Newer,
-        Refusal::KeysMissing,
+        Refusal::KeysMissing {
+            file: ".library/albums.cbor",
+        },
         Refusal::Other("disk full".to_owned()),
         Refusal::InUseHere,
     ];
@@ -63,7 +65,7 @@ fn every_refusal_has_a_sentence_of_its_own_in_every_language() {
         for (at, facts) in [
             (1, &["4711", "workstation"][..]),
             (2, &["cifs"]),
-            (6, &[".library/account.cbor"]),
+            (6, &[".library/albums.cbor"]),
             (7, &["disk full"]),
         ] {
             for fact in facts {

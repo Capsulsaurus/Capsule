@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, other {# 张照片和视频}}",
   "app.open_library.refused.in_use": "另一个程序正在使用此资料库（{host} 上的进程 {pid}）。请在那里关闭它，然后重试。",
   "app.open_library.refused.in_use_here": "此资料库已在另一个 Capsule 窗口中打开。请使用那个窗口，或将其关闭后重试。",
-  "app.open_library.refused.keys_missing": "存放此资料库密钥的文件（.library/account.cbor）不见了。请从资料库的备份中恢复它，然后重试。",
+  "app.open_library.refused.keys_missing": "存放此资料库密钥的文件（{file}）不见了。请从资料库的备份中恢复它，然后重试。",
   "app.open_library.refused.network": "此文件夹位于网络驱动器（{kind}）上。请在这台电脑的磁盘上创建资料库。您仍然可以从网络驱动器导入照片。",
   "app.open_library.refused.newer": "较新版本的 Capsule 更改过此资料库。请更新 Capsule 后再打开。",
   "app.open_library.refused.no_library": "此文件夹中没有 Capsule 资料库。",

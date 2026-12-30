@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, other {写真とビデオ#件}}",
   "app.open_library.refused.in_use": "このライブラリは別のプログラムで開かれています（{host}のプロセス{pid}）。そちらで閉じてから、もう一度お試しください。",
   "app.open_library.refused.in_use_here": "このライブラリは、Capsuleの別のウィンドウですでに開かれています。そのウィンドウを使うか、閉じてからもう一度お試しください。",
-  "app.open_library.refused.keys_missing": "このライブラリの鍵が入ったファイル（.library/account.cbor）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。",
+  "app.open_library.refused.keys_missing": "このライブラリの鍵が入ったファイル（{file}）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。",
   "app.open_library.refused.network": "このフォルダはネットワークドライブ（{kind}）にあります。ライブラリはこのコンピュータのディスクに作成してください。ネットワークドライブから写真を読み込むことはできます。",
   "app.open_library.refused.newer": "このライブラリは新しいバージョンのCapsuleで変更されています。開くにはCapsuleをアップデートしてください。",
   "app.open_library.refused.no_library": "このフォルダにCapsuleのライブラリはありません。",
