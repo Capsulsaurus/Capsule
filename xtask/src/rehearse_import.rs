@@ -16,6 +16,7 @@
 mod capsule;
 mod check;
 mod source;
+mod strays;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,8 +30,9 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use serde_json::Value;
 
-use self::capsule::{Capsule, Finished, KILL_POINTS, KillPoint, RELOCATING, arg};
+use self::capsule::{Capsule, Finished, KILL_POINTS, KillPoint, PARTIAL, RELOCATING, arg};
 use self::source::{Kind, SourceFile};
+use self::strays::Strays;
 
 const USAGE: &str = "usage: xtask rehearse-import --capsule <binary> [--full] \
                      [--mode copy|relocate|all] [--files N] [--stills N] [--videos N] \
@@ -43,6 +45,9 @@ const TARGET_IMPORT: Duration = Duration::from_hours(7 * 24);
 /// The collection that the time of a whole import is estimated for.
 const COLLECTION_BYTES: u64 = 10_000_000_000_000;
 const COLLECTION_FILES: u64 = 300_000;
+
+/// The folder of the source that is another library.
+const OTHER_LIBRARY: &str = "An older library";
 
 /// How many photos get stars. Each is a process of its own.
 const STARRED: usize = 5;
@@ -228,6 +233,8 @@ struct Case {
     files: Vec<SourceFile>,
     /// What the file system calls the files of the source, before anything is done to them.
     inodes: BTreeSet<u64>,
+    /// What else is in the source, and stays there.
+    strays: Strays,
 }
 
 impl Case {
@@ -237,6 +244,20 @@ impl Case {
         args.push("--folders-as-albums".into());
         args.extend(self.mode.option().map(Into::into));
         args
+    }
+
+    /// The hashes of what is left of `files` at the source. What no import takes has to be whole.
+    fn at_source(&self) -> Result<BTreeMap<String, String>> {
+        strays::without(&self.strays, check::hashes(&self.source)?)
+    }
+
+    /// The files that the report of an import has to name as left behind. One that copies leaves the
+    /// whole source, and names none.
+    fn left(&self) -> Strays {
+        match self.mode {
+            Mode::Copy => Strays::new(),
+            Mode::Relocate => self.strays.clone(),
+        }
     }
 }
 
@@ -288,7 +309,13 @@ impl Rehearsal {
 
     /// Run a step, tell how long it took, and keep the most memory.
     fn step(&mut self, name: &str, args: &[String]) -> Result<Finished> {
-        let finished = self.capsule.run(args).with_context(|| name.to_owned())?;
+        self.step_ending(name, args, 0)
+    }
+
+    /// [`Self::step`], for a command that has to end with the exit code `code`.
+    fn step_ending(&mut self, name: &str, args: &[String], code: i32) -> Result<Finished> {
+        let run = self.capsule.run_ending(args, code);
+        let finished = run.with_context(|| name.to_owned())?;
         println!(
             "{name}: {}, {}",
             seconds(finished.took),
@@ -329,10 +356,12 @@ impl Rehearsal {
             files.iter().map(|file| file.bytes).sum::<u64>(),
             seconds(began.elapsed())
         );
+        let inodes = check::inodes(&source)?;
         let case = Case {
             mode,
             library: self.work.join(format!("library-{}", mode.name())),
-            inodes: check::inodes(&source)?,
+            inodes,
+            strays: self.strays(mode, &source)?,
             source,
             files,
         };
@@ -356,6 +385,23 @@ impl Rehearsal {
         Ok(())
     }
 
+    /// Put into the source what the import has to leave there. A copying import would take the files
+    /// of another library as it takes any, so only one that moves them gets that.
+    fn strays(&self, mode: Mode, source: &Path) -> Result<Strays> {
+        let mut strays = strays::plant(source, mode == Mode::Relocate)?;
+        if mode == Mode::Relocate {
+            let photos = self.work.join("source-other");
+            // A photo of a size that the source has none of, so it is no duplicate.
+            source::generate_large(&photos, 1, 0, 1).context("generating a photo")?;
+            let library = source.join(OTHER_LIBRARY);
+            self.create(&library)?;
+            self.capsule.run(&import_args(&photos, &library))?;
+            strays.extend(strays::of_library(source, OTHER_LIBRARY)?);
+        }
+        println!("{} files beside them that have to stay", strays.len());
+        Ok(strays)
+    }
+
     fn create(&self, library: &Path) -> Result<()> {
         let args = [
             words(&["library", "init"]),
@@ -371,20 +417,24 @@ impl Rehearsal {
         let args = [case.import(), words(&["--dry-run"])].concat();
         let document = self.step("dry run", &args)?.document;
         let copies = count(&case.files, Kind::Copy);
+        // The scan passes over what is never imported, and meets the others.
+        let left = case.left();
+        let met = left.values().filter(|s| s.because != strays::NEVER);
+        let met = met.count();
         for (field, wanted) in [
-            ("files", case.files.len()),
+            ("files", case.files.len() + met),
             ("would_import", case.files.len() - copies),
             ("duplicates", copies),
             ("errors", 0),
         ] {
             expect(&document, field, wanted).context("the dry run")?;
         }
+        strays::named(&document, &case.source, &left).context("the dry run")?;
         ensure!(
             check::originals(&case.library)?.is_empty(),
             "the dry run put files into the library"
         );
-        check::source_untouched(&case.files, &check::hashes(&case.source)?)
-            .context("after the dry run")
+        check::source_untouched(&case.files, &case.at_source()?).context("after the dry run")
     }
 
     /// The import, killed at each point and begun again. What a killed run said was done stays,
@@ -404,7 +454,7 @@ impl Rehearsal {
 
             check::nothing_lost(
                 &case.files,
-                &check::hashes(&case.source)?,
+                &case.at_source()?,
                 &check::originals(&case.library)?,
             )
             .with_context(|| format!("right after a kill when {point}"))?;
@@ -422,7 +472,7 @@ impl Rehearsal {
                 lost == 0,
                 "a kill when {point} lost {lost} file(s) that were said to be done"
             );
-            let at_source = check::hashes(&case.source)?;
+            let at_source = case.at_source()?;
             match case.mode {
                 Mode::Copy => check::source_untouched(&case.files, &at_source)
                     .and_then(|()| check::nothing_lost(&case.files, &at_source, &originals)),
@@ -436,18 +486,26 @@ impl Rehearsal {
         }
 
         let before = check::originals(&case.library)?.len();
-        let document = self.step("import to its end", &case.import())?.document;
+        let left = case.left();
+        // A run that leaves files where they are did only a part.
+        let code = if left.is_empty() { 0 } else { PARTIAL };
+        let document = self
+            .step_ending("import to its end", &case.import(), code)?
+            .document;
         let distinct = case.files.len() - count(&case.files, Kind::Copy);
         expect(&document, "imported", distinct - before)?;
         if case.mode == Mode::Relocate {
             expect(&document, "relocated", distinct - before)?;
-            expect(&document, "left_in_place", 0)?;
         }
+        strays::named(&document, &case.source, &left)?;
         expect(&document, "errors", 0)?;
         expect(&document, "not_reached", 0)?;
         self.imported(case).context("after the import")?;
 
-        let document = self.step("the same import again", &case.import())?.document;
+        let document = self
+            .step_ending("the same import again", &case.import(), code)?
+            .document;
+        strays::named(&document, &case.source, &left).context("the same import again")?;
         expect(&document, "imported", 0)?;
         expect(&document, "errors", 0)?;
         self.imported(case).context("after the same import again")
@@ -457,7 +515,7 @@ impl Rehearsal {
     fn imported(&self, case: &Case) -> Result<()> {
         let originals = check::originals(&case.library)?;
         check::whole_library(&case.files, &originals)?;
-        let at_source = check::hashes(&case.source)?;
+        let at_source = case.at_source()?;
         match case.mode {
             Mode::Copy => check::source_untouched(&case.files, &at_source),
             Mode::Relocate => {

@@ -11,6 +11,9 @@ use std::{fmt, fs, thread};
 use eyre::{Context, ContextCompat as _, Result, bail};
 use serde_json::Value;
 
+/// The exit code of a command that did its work and left something out, which it names.
+pub(super) const PARTIAL: i32 = 8;
+
 const PASSPHRASE: &str = "a rehearsal holds no real photo";
 
 /// How often the memory of a running process is looked at. The kernel keeps the peak itself, so
@@ -141,6 +144,11 @@ impl Capsule {
 
     /// Run `args` with `--json` to its end. A run that fails is an error.
     pub(super) fn run(&self, args: &[String]) -> Result<Finished> {
+        self.run_ending(args, 0)
+    }
+
+    /// [`Self::run`], for a command that has to end with the exit code `code`.
+    pub(super) fn run_ending(&self, args: &[String], code: i32) -> Result<Finished> {
         let args = [args, &["--json".into()]].concat();
         let began = Instant::now();
         let child = self.start(&args, "warn")?;
@@ -162,9 +170,9 @@ impl Capsule {
         let took = began.elapsed();
         let output = output.context("waiting for capsule")?;
         let shown = args.join(" ");
-        if !output.status.success() {
+        if output.status.code() != Some(code) {
             bail!(
-                "`capsule {shown}` failed ({}):\n{}",
+                "`capsule {shown}` ended with {} and not with {code}:\n{}",
                 output.status,
                 tail(&String::from_utf8_lossy(&output.stderr))
             );

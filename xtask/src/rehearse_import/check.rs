@@ -60,7 +60,8 @@ fn relative(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-fn hash(path: &Path) -> Result<String> {
+/// The SHA-256 of the file at `path`.
+pub(super) fn hash(path: &Path) -> Result<String> {
     let read = || -> std::io::Result<String> {
         let mut hasher = Sha256::new();
         let mut file = File::open(path)?;

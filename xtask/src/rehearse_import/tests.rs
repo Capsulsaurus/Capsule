@@ -42,6 +42,7 @@ fn the_mode_of_the_import_is_chosen() {
         library: "l".into(),
         files: Vec::new(),
         inodes: BTreeSet::new(),
+        strays: Strays::new(),
     };
     assert!(!case.mode.kill_points().contains(&RELOCATING));
     assert!(!case.import().contains(&"--relocate".to_owned()));
