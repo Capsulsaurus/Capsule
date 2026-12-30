@@ -63,6 +63,20 @@ fn a_file_read_ahead_is_given_up_when_the_run_is_over() {
     assert!(matches!(read(u32::MAX), Some(Ok(Taken::Read(..)))));
 }
 
+/// Each group of `sets` with the files that may be copies of any in it.
+fn whole_sets<'p>(sets: &[MaybeCopies<'p>]) -> Vec<Vec<&'p Path>> {
+    let mut whole = Vec::new();
+    for set in sets {
+        if set.groups.is_empty() {
+            whole.push(set.unread.clone());
+        }
+        for group in &set.groups {
+            whole.push([group.as_slice(), &set.unread].concat());
+        }
+    }
+    whole
+}
+
 /// Large files of one size are told apart by their starts before the first is imported. A
 /// cancellation and a lost source end that, and one whose start does not read stays among the files
 /// it may be a copy of.
@@ -89,7 +103,7 @@ fn comparing_the_starts_of_files_can_end_and_leaves_none_out() {
     .unwrap();
     let cancel = CancellationToken::new();
     let sets = || {
-        let sets = maybe_copies(&planned, 0, &cancel)?;
+        let sets = whole_sets(&maybe_copies(&planned, 0, &cancel)?);
         let name = |path: &&Path| path.file_stem().unwrap().to_str().unwrap().to_owned();
         let mut sets: Vec<Vec<String>> = sets
             .iter()
@@ -197,5 +211,97 @@ fn a_source_that_is_gone_is_noticed_at_the_first_of_a_set() {
     assert!(faults::paused(order.jobs[0]) > std::time::Duration::ZERO);
     for path in &order.jobs[1..] {
         assert_eq!(faults::paused(path), std::time::Duration::ZERO);
+    }
+}
+
+/// The order as it was once found, by going through the whole set of a file for each file of it.
+fn order_by_each_file<'p>(
+    candidates: &[Vec<&'p Path>],
+    sets: &[MaybeCopies<'p>],
+) -> (Vec<&'p Path>, Vec<usize>, HashSet<&'p Path>) {
+    let siblings = whole_sets(sets);
+    let mut listed = HashSet::new();
+    let (mut jobs, mut ends) = (Vec::new(), Vec::new());
+    for members in candidates {
+        let mut wanted = members.clone();
+        for path in members {
+            let with = siblings.iter().filter(|paths| paths.contains(path));
+            wanted.extend(with.flatten());
+        }
+        jobs.extend(wanted.into_iter().filter(|path| listed.insert(*path)));
+        ends.push(jobs.len());
+    }
+    (jobs, ends, siblings.into_iter().flatten().collect())
+}
+
+/// Each set of files that may be copies is gone through once, and the order is what it is when that is
+/// done for each of the files: with candidates of several files, sets that share candidates, and files
+/// whose start does not read.
+#[test]
+fn the_order_is_that_of_a_look_at_each_file() {
+    let mut state = 1_u64;
+    let mut below = |n: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).unwrap() % n
+    };
+    for case in 0..500 {
+        let paths: Vec<PathBuf> = (0..=below(40)).map(|n| format!("{n}").into()).collect();
+        let mut sets = vec![MaybeCopies::default(); 1 + below(4)];
+        for set in &mut sets {
+            set.groups = vec![Vec::new(); below(5)];
+        }
+        let mut candidates: Vec<Vec<&Path>> = Vec::new();
+        for path in &paths {
+            if candidates.is_empty() || below(3) > 0 {
+                candidates.push(Vec::new());
+            }
+            let last = candidates.len() - 1;
+            candidates[last].push(path);
+            let set = below(sets.len() + 1);
+            let Some(set) = sets.get_mut(set) else {
+                continue;
+            };
+            let group = below(set.groups.len() + 1);
+            set.groups
+                .get_mut(group)
+                .unwrap_or(&mut set.unread)
+                .push(path);
+        }
+        for n in (1..candidates.len()).rev() {
+            candidates.swap(n, below(n + 1));
+        }
+        let expected = order_by_each_file(&candidates, &sets);
+        let members = candidates.iter().map(|paths| paths.iter().copied());
+        let (order, looked_at) = Order::with(members, sets);
+        assert_eq!(
+            (order.jobs, order.ends, order.alike),
+            expected,
+            "case {case}"
+        );
+        assert!(looked_at <= 2 * paths.len(), "case {case}: {looked_at}");
+    }
+}
+
+/// Files of one size are looked at twice each at the most, however many there are: as uncompressed RAW
+/// files, which all have one, and where many of them do not read.
+#[test]
+fn files_of_one_size_are_not_compared_with_each_other() {
+    let paths: Vec<PathBuf> = (0..20_000).map(|n| format!("{n}").into()).collect();
+    let all: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let (unread, read) = all.split_at(5_000);
+    let one_group = MaybeCopies {
+        groups: vec![all.clone()],
+        unread: Vec::new(),
+    };
+    let damaged = MaybeCopies {
+        groups: read.iter().map(|path| vec![*path]).collect(),
+        unread: unread.to_vec(),
+    };
+    for set in [one_group, damaged] {
+        let candidates = all.iter().map(|path| std::iter::once(*path));
+        let (order, looked_at) = Order::with(candidates, vec![set]);
+        assert_eq!((order.jobs.len(), looked_at), (all.len(), 2 * all.len()));
     }
 }

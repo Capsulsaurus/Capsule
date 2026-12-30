@@ -18,7 +18,8 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::integrity::is_in_side_folder;
-use super::open::{month_dir_timestamp, original_extension};
+use super::open::month_dir_timestamp;
+use super::original_names::OriginalNames;
 use super::{AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, media_dir};
 use crate::bounded::read_whole;
 use crate::library::media_name::{MediaName, Record, classify_path};
@@ -114,9 +115,14 @@ impl Workspace {
 
     /// Hold `asset`, which was read from `dir`. Of two sets of one asset the one in its own folder is
     /// held, and otherwise the one with the longer chain, in whatever order they are found.
-    pub(super) fn hold_restored(&mut self, mut asset: AssetState, dir: &Path) {
+    pub(super) fn hold_restored(
+        &mut self,
+        mut asset: AssetState,
+        dir: &Path,
+        names: &OriginalNames,
+    ) {
         let asset_id = asset.asset_id;
-        let belongs = self.home_of(dir, &asset);
+        let belongs = self.home_of(dir, &asset, names);
         let is_home = belongs == dir;
         if is_home && media_dir(&self.root, asset.capture_utc) != dir {
             tracing::debug!(%asset_id, sidecar_capture = %asset.sidecar.capture_timestamp, dir = %dir.display(), "the capture date was corrected; the files stay in their folder");
@@ -152,7 +158,11 @@ impl Workspace {
     }
 
     /// Take note of the folders of `sets` that hold files of an asset beside those it was opened from.
-    pub(super) fn note_other_sets(&mut self, sets: BTreeMap<Uuid, BTreeSet<PathBuf>>) {
+    pub(super) fn note_other_sets(
+        &mut self,
+        sets: BTreeMap<Uuid, BTreeSet<PathBuf>>,
+        names: &OriginalNames,
+    ) {
         for (asset_id, mut others) in sets {
             let Some(asset) = self.assets.get(&asset_id) else {
                 continue;
@@ -176,7 +186,7 @@ impl Workspace {
             .filter(|asset| asset.sidecar.copied_from.is_some())
             .map(|asset| asset.asset_id)
             .collect();
-        self.settle_apart(&entries);
+        self.settle_apart(&entries, names);
         if !self.displaced.is_empty() {
             tracing::warn!(
                 assets = self.displaced.len(),
@@ -194,7 +204,7 @@ impl Workspace {
     /// can be lost. Then a month's folder that has all of the files is as good as any, because what is
     /// written goes to it too. All of that is looked at only for an asset whose folder is not that of
     /// its capture time.
-    pub(super) fn home_of(&self, dir: &Path, asset: &AssetState) -> PathBuf {
+    pub(super) fn home_of(&self, dir: &Path, asset: &AssetState, names: &OriginalNames) -> PathBuf {
         let signed = month_folder_of(&self.root, &asset.sidecar);
         if signed.as_deref() == Some(dir) {
             return dir.to_path_buf();
@@ -232,7 +242,7 @@ impl Workspace {
             return signed.clone();
         }
         if is_month {
-            let has_original = |dir: &Path| original_extension(dir, &asset.asset_id).is_some();
+            let has_original = |dir: &Path| names.ending(dir, &asset.asset_id).is_some();
             if has_original(dir) {
                 // The index may be older than the files. Where it has a second original, that decides.
                 if !filed.as_deref().is_some_and(has_original) {
@@ -261,17 +271,17 @@ impl Workspace {
     /// Whether nothing but its records says that `dir` is the folder of `asset`, an entry made from the
     /// photo of another: its original is not there, and neither its capture time nor the index names
     /// that folder.
-    fn may_be_apart(&self, dir: &Path, asset: &AssetState) -> bool {
+    fn may_be_apart(&self, dir: &Path, asset: &AssetState, names: &OriginalNames) -> bool {
         asset.sidecar.copied_from.is_some()
             && month_folder_of(&self.root, &asset.sidecar).as_deref() != Some(dir)
             && self.filed_in(&asset.asset_id).is_none()
-            && original_extension(dir, &asset.asset_id).is_none()
+            && names.ending(dir, &asset.asset_id).is_none()
     }
 
     /// Whether the original of `asset`, whose records are in `dir`, is known to lie in another folder.
     /// Reads names only, and those of all of `media/` where [`home_of`](Self::home_of) had to guess.
-    pub(super) fn is_apart(&self, dir: &Path, asset: &AssetState) -> bool {
-        self.may_be_apart(dir, asset)
+    pub(super) fn is_apart(&self, dir: &Path, asset: &AssetState, names: &OriginalNames) -> bool {
+        self.may_be_apart(dir, asset, names)
             && !self
                 .folders_of_originals(&HashSet::from([asset.asset_id]))
                 .is_empty()
@@ -295,7 +305,7 @@ impl Workspace {
     /// Mark every entry of `ids` as displaced whose original lies in another folder than its records,
     /// where only the records said which is its own. One that has no original on this device stays as it
     /// is.
-    pub(super) fn settle_apart(&mut self, ids: &[Uuid]) {
+    pub(super) fn settle_apart(&mut self, ids: &[Uuid], names: &OriginalNames) {
         let mut apart: HashMap<Uuid, PathBuf> = HashMap::new();
         let mut unknown = HashSet::new();
         let doubtful: Vec<(&AssetState, PathBuf)> = ids
@@ -303,7 +313,7 @@ impl Workspace {
             .filter(|id| self.is_in_place(id))
             .filter_map(|id| self.assets.get(id))
             .map(|asset| (asset, self.dir_of(asset)))
-            .filter(|(asset, dir)| self.may_be_apart(dir, asset))
+            .filter(|(asset, dir)| self.may_be_apart(dir, asset, names))
             .collect();
         if doubtful.is_empty() {
             return;
@@ -317,7 +327,7 @@ impl Workspace {
                 .map(|source| self.dir_of(&self.assets[source]));
             match source {
                 Some(with) if with == dir => {}
-                Some(with) if original_extension(&with, &asset.asset_id).is_some() => {
+                Some(with) if names.ending(&with, &asset.asset_id).is_some() => {
                     apart.insert(asset.asset_id, with);
                 }
                 _ => {
