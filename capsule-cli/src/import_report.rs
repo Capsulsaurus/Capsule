@@ -211,6 +211,8 @@ pub struct ImportReport {
     pub stopped: Option<StoppedEarly>,
     /// Files a run that stopped did not come to. They are not in `outcomes`.
     pub not_reached: usize,
+    /// Files were to be read and each failed as those of a dead disk do.
+    pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
     /// One entry per source file the run reached, sorted by path.
@@ -255,6 +257,7 @@ impl ImportReport {
             folder_albums: None,
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
+            nothing_read: summary.nothing_read,
             stranded: Vec::new(),
             outcomes,
         }
@@ -286,6 +289,9 @@ impl ImportReport {
         let mut parts = Vec::new();
         if self.errors > 0 {
             parts.push(format!("{} file(s) could not be imported.", self.errors));
+        }
+        if self.nothing_read && self.stopped.is_none() {
+            parts.push(NOTHING_READ.to_owned());
         }
         if self.left_in_place > 0 {
             parts.push(format!(
@@ -337,6 +343,10 @@ impl ImportReport {
         filed.collect()
     }
 }
+
+/// What is said when files were to be read and none could be.
+pub(crate) const NOTHING_READ: &str = "Nothing could be read from the source. Its disk may have \
+     failed or be disconnected: connect it again and run the same command again.";
 
 /// Why an exporter's sidecar reached no file.
 pub(crate) fn unpaired(ambiguous: bool) -> &'static str {

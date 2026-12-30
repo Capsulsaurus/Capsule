@@ -39,6 +39,7 @@ fn the_report_names_what_was_not_taken() {
             released("/src/a/3.jpg", vec![], CaptureSource::ImportClock),
         ],
         halted: None,
+        nothing_read: false,
     };
     let report = StreamImportReport::new(&plan, &run);
     let json = serde_json::to_value(&report).expect("the report serializes");
@@ -140,6 +141,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
             outcome("/src/b.jpg", StreamedState::Duplicate),
         ],
         halted: None,
+        nothing_read: false,
     };
     let report = StreamImportReport::new(&plan, &run);
     assert_eq!((report.released, report.duplicates), (1, 1));

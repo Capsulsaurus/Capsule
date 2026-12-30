@@ -17,9 +17,11 @@ use crate::import::progress::ImportStop;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::{LeftInPlace, Volume};
-use crate::import::roots::{SourceGone, gone, unless_gone};
+use crate::import::roots::{gone, unless_gone};
 use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
+use crate::library::LibraryGone;
+use crate::library::volume::{Trouble, is_of_the_device, trouble};
 use crate::lifecycle::ahead::{Allowance, Results};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, Watched, Workspace, read_failed, watched_from_now,
@@ -94,7 +96,9 @@ pub(crate) struct Reader<'a> {
     /// The order of a run that relocates, which says of what files there may be copies.
     order: Option<&'a Order<'a>>,
     /// The hash and dates of files that stay where they are and may be copies of one that does not.
-    stayed: Mutex<HashMap<PathBuf, (Hash32, FileTimes)>>,
+    stayed: Mutex<HashMap<PathBuf, io::Result<(Hash32, FileTimes)>>>,
+    /// The library.
+    root: PathBuf,
 }
 
 impl<'a> Reader<'a> {
@@ -117,6 +121,7 @@ impl<'a> Reader<'a> {
             observer: workspace.shared_observer(),
             order: None,
             stayed: Mutex::default(),
+            root: workspace.root().to_path_buf(),
         }
     }
 
@@ -132,20 +137,23 @@ impl<'a> Reader<'a> {
         if !self.order.is_some_and(|order| order.alike.contains(path)) {
             return;
         }
-        match self.staging.read_until(path, false, over) {
-            Ok(Some(read)) => {
-                let mut stayed = self.stayed.lock().unwrap_or_else(PoisonError::into_inner);
-                stayed.insert(path.to_path_buf(), (read.hash, read.times));
-            }
-            Ok(None) => {}
+        let noted = match self.staging.read_until(path, false, over) {
+            Ok(Some(read)) => Ok((read.hash, read.times)),
+            Ok(None) => return,
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "import: a file that stays does not read; its date does not count for its copies");
+                let ReadError::Io(error) = error else {
+                    return;
+                };
+                Err(error)
             }
-        }
+        };
+        let mut stayed = self.stayed.lock().unwrap_or_else(PoisonError::into_inner);
+        stayed.insert(path.to_path_buf(), noted);
     }
 
-    /// What was noted of the file at `path`, which stays where it is.
-    fn dates_of_stayed(&self, path: &Path) -> Option<(Hash32, FileTimes)> {
+    /// What was noted of the file at `path`, which stays where it is, or why it did not read.
+    fn dates_of_stayed(&self, path: &Path) -> Option<io::Result<(Hash32, FileTimes)>> {
         let mut stayed = self.stayed.lock().unwrap_or_else(PoisonError::into_inner);
         stayed.remove(path)
     }
@@ -426,8 +434,9 @@ pub(crate) struct Sources<'r, 'p, 's> {
     /// What was read ahead. `None` reads each file in its turn.
     results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
     next: usize,
-    /// The source that was gone when a file of a later candidate was read.
-    lost: Option<(PathBuf, SourceGone)>,
+    /// How many files were read, and how many failed as those of a dead disk do.
+    read: usize,
+    failed: usize,
     /// Files read before their turn, for their hash.
     aside: HashMap<&'p Path, Result<Taken, ReadError>>,
     met: HashSet<Hash32>,
@@ -450,7 +459,8 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             roots,
             results,
             next: 0,
-            lost: None,
+            read: 0,
+            failed: 0,
             aside: HashMap::new(),
             met: HashSet::new(),
             room,
@@ -462,15 +472,16 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
     /// learns the hash of each file that is read on the way.
     ///
     /// The source is looked at after each file that does not read. Once it is gone no other is tried,
-    /// and what is gone is given with the members that were tried, unless all of them read: then it is
-    /// given with those of the next candidate.
+    /// and that is given with the members that were tried. The candidate is not to be imported then,
+    /// even if all of them read: a file that was not read may be a copy with an earlier date or with a
+    /// record, and no later run would add those.
     pub(crate) fn take(
         &mut self,
         index: usize,
         candidate: &ImportCandidate,
         copies: &mut RunCopies<'p>,
-    ) -> (Vec<Result<Taken, ReadError>>, Option<SourceGone>) {
-        let mut lost = self.lost.take();
+    ) -> (Vec<Result<Taken, ReadError>>, Option<ImportStop>) {
+        let mut lost = None;
         for job in self.next..self.order.ends[index] {
             if lost.is_some() {
                 break;
@@ -483,10 +494,13 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 self.reader
                     .read(path, own || SourceStat::of(path).is_ok_and(fits))
             });
-            if matches!(taken, Err(ReadError::Left(_)))
-                && let Some((hash, times)) = self.reader.dates_of_stayed(path)
-            {
-                copies.learn(path, hash, times);
+            lost = self.lost_with(path, &taken);
+            if matches!(taken, Err(ReadError::Left(_))) {
+                match self.reader.dates_of_stayed(path) {
+                    Some(Ok((hash, times))) => copies.learn(path, hash, times),
+                    Some(Err(error)) => lost = self.stop_behind(path, &error),
+                    None => {}
+                }
             }
             let taken = taken.map(|taken| {
                 if let Some(hash) = taken.seen().hash {
@@ -501,9 +515,6 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 taken
             });
             self.kept += taken.as_ref().map_or(0, Taken::staged_len);
-            lost = self
-                .lost_with(path, &taken)
-                .map(|gone| (path.to_path_buf(), gone));
             self.aside.insert(path, taken);
         }
         self.next = self.next.max(self.order.ends[index]);
@@ -514,9 +525,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
                 None if lost.is_some() => break,
                 None => {
                     let taken = self.reader.read(path, true);
-                    lost = self
-                        .lost_with(path, &taken)
-                        .map(|gone| (path.clone(), gone));
+                    lost = self.lost_with(path, &taken);
                     taken
                 }
             };
@@ -524,23 +533,44 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
             self.kept = self.kept.saturating_sub(freed);
             members.push(taken);
         }
-        // A candidate that was read before the source went is dealt with as ever. The one with the
-        // file that could not be read, or the first that was not come to, ends the run.
-        let is_read = members.len() == candidate.members.len();
-        let is_own = |at: &Path| candidate.members.iter().any(|(member, _)| member == at);
-        if is_read && lost.as_ref().is_some_and(|(at, _)| !is_own(at)) {
-            self.lost = lost.take();
-        }
-        (members, lost.map(|(_, gone)| gone))
+        (members, lost)
     }
 
-    /// The source that is gone, if that is why `taken`, the file at `path`, did not read. One that
+    /// Whether files were to be read and each failed as those of a dead disk do. One an earlier run
+    /// recorded is not read.
+    pub(crate) const fn nothing_read(&self) -> bool {
+        self.failed > 0 && self.read == 0
+    }
+
+    /// Why the run ends, if `taken`, the file at `path`, did not read because a disk is gone. One that
     /// changed was read, so its source is there.
-    fn lost_with(&self, path: &Path, taken: &Result<Taken, ReadError>) -> Option<SourceGone> {
+    fn lost_with(&mut self, path: &Path, taken: &Result<Taken, ReadError>) -> Option<ImportStop> {
         match taken {
-            Err(ReadError::Io(error)) => gone(self.roots, path, error),
-            _ => None,
+            Err(ReadError::Io(error)) => {
+                self.failed += usize::from(is_of_the_device(error));
+                self.stop_behind(path, error)
+            }
+            Ok(Taken::Staged(..) | Taken::Read(..)) => {
+                self.read += 1;
+                None
+            }
+            Ok(Taken::Hashed(_)) | Err(_) => None,
         }
+    }
+
+    /// Why the run ends, if the file at `path` failed to be read with `error` because a disk is gone.
+    ///
+    /// A run that relocates moves away the files that read, so that soon only damaged ones may be left
+    /// to tell by. Its library is on the same disk, and is tried instead.
+    fn stop_behind(&self, path: &Path, error: &io::Error) -> Option<ImportStop> {
+        if let Some(gone) = gone(self.roots, path, error) {
+            return Some(ImportStop::SourceGone(gone));
+        }
+        let root = &self.reader.root;
+        let is_dead = self.reader.volume.is_some()
+            && is_of_the_device(error)
+            && trouble(root) == Some(Trouble::Gone);
+        is_dead.then(|| ImportStop::LibraryGone(LibraryGone(root.clone())))
     }
 }
 

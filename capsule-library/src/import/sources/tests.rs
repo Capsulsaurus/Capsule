@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::import::SourceMetadataIndex;
+use crate::import::roots::SourceGone;
 use crate::import::steady::faults;
 use crate::lifecycle::fast_workspace;
 
@@ -187,7 +188,9 @@ fn a_source_that_is_gone_is_noticed_at_the_first_of_a_set() {
     let index = SourceMetadataIndex::empty();
     let mut copies = RunCopies::new(&planned, &index, true);
     let (members, lost) = sources.take(0, &planned.actions[0].0, &mut copies);
-    assert_eq!((members.len(), lost), (1, Some(SourceGone(share))));
+    let gone = ImportStop::SourceGone(SourceGone(share));
+    assert_eq!((members.len(), lost), (1, Some(gone)));
+    assert!(sources.nothing_read());
     assert!(faults::paused(order.jobs[0]) > std::time::Duration::ZERO);
     for path in &order.jobs[1..] {
         assert_eq!(faults::paused(path), std::time::Duration::ZERO);

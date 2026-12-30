@@ -225,6 +225,8 @@ pub struct StreamingReport {
     pub outcomes: Vec<StreamedOutcome>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub nothing_read: bool,
 }
 
 impl StreamingReport {
@@ -448,6 +450,7 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
+    crate::import::steady::begin();
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source);
@@ -505,6 +508,7 @@ where
             }
         }
     }
+    report.nothing_read = sources.nothing_read();
 
     record.end(if report.is_halted() {
         RunState::Stopped
@@ -596,7 +600,7 @@ where
     let known = decided.settled(candidate, record);
     let mut outcomes: Vec<StreamedOutcome> = known.into_iter().map(settled).collect();
     if let Some(gone) = decided.gone.take() {
-        return Ok(CandidateFlow::Halt(StreamHalt::SourceGone(gone), outcomes));
+        return Ok(CandidateFlow::Halt(gone.into(), outcomes));
     }
     let decision = &decided.decision.clone();
     if !decision.imports() && !decision.awaits_earlier_file() {

@@ -321,6 +321,18 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     assert_eq!(clean.left_undone(), None);
 }
 
+/// A dead disk that nothing was read of cannot be known as one. The run says what it may be.
+#[test]
+fn a_run_that_could_read_nothing_says_so() {
+    let mut run = summary();
+    for (nothing_read, said) in [(false, false), (true, true)] {
+        run.nothing_read = nothing_read;
+        let report = ImportReport::new(7, 7, &run);
+        let undone = report.left_undone().expect("a file failed");
+        assert_eq!(undone.contains("Nothing could be read"), said, "{undone}");
+    }
+}
+
 /// A run that did not come to its last file says why, how much is left and what to do, and is not a
 /// success even when no file failed.
 #[test]

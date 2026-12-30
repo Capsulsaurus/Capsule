@@ -153,6 +153,9 @@ pub struct ImportExecutionSummary {
     /// How many files of the plan a run that stopped did not come to. They have no outcome, and the
     /// next run of the same import takes them.
     pub not_reached: usize,
+    /// Whether files were to be read and each failed as those of a dead disk do. Then the disk may be
+    /// dead without having been known by it, as none of its files was read before.
+    pub nothing_read: bool,
 }
 
 impl ImportExecutionSummary {

@@ -132,6 +132,39 @@ fn a_source_that_cannot_be_listed_is_gone() {
     assert_eq!(gone(&roots, &files[0], &broken()), None, "it is back");
 }
 
+/// Files that were moved into the library do not take the places of those that are still there.
+#[test]
+fn files_that_were_moved_away_do_not_hide_a_dead_disk() {
+    let (_dir, source, files) = disk();
+    let roots = watch(&source);
+    let mut read_first = files[..2].to_vec();
+    read_first.extend((0..TRIED + 2).map(|n| {
+        let file = source.join(format!("{n}.jpg"));
+        fs::write(&file, b"photo").unwrap();
+        file
+    }));
+    read(&read_first);
+    for file in &read_first[2..] {
+        fs::remove_file(file).unwrap();
+    }
+    break_disk(&source);
+    let found = gone(&roots, &files[8], &broken());
+    assert_eq!(found, Some(SourceGone(source)));
+}
+
+/// One file that was read more than once is one file, also when it goes bad.
+#[test]
+fn one_file_read_twice_is_no_two_witnesses() {
+    let (_dir, source, files) = disk();
+    let roots = watch(&source);
+    for _ in 0..3 {
+        read(&files[..1]);
+    }
+    break_disk(&files[0]);
+    assert_eq!(read_well_below(&source, TRIED), files[..1]);
+    assert_eq!(gone(&roots, &files[1], &broken()), None);
+}
+
 /// However many files are damaged, one that was read before and reads now says that the disk answers.
 #[test]
 fn damaged_files_are_not_a_disk_that_is_gone() {

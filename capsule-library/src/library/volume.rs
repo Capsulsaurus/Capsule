@@ -41,12 +41,17 @@ pub(crate) fn trouble(root: &Path) -> Option<Trouble> {
     } else {
         root.join(".library")
     };
+    trouble_in(&folder)
+}
+
+/// [`trouble`], of the volume that `folder` is on.
+fn trouble_in(folder: &Path) -> Option<Trouble> {
     let path = folder.join(Uuid::now_v7().simple().to_string());
     let tried = try_write(&path);
     let _ = fs::remove_file(&path);
     let error = tried.err()?;
     let found = of(&error);
-    tracing::error!(root = %root.display(), %error, ?found, "library: its volume takes no writes");
+    tracing::error!(folder = %folder.display(), %error, ?found, "library: a volume takes no writes");
     found
 }
 
@@ -84,16 +89,19 @@ const LEAST_ROOM: u64 = 16 * 1024 * 1024;
 /// be room for the trial again; a message of a full disk is believed only if there is little else.
 pub(crate) fn trouble_of(root: &Path, message: &str, next: u64) -> Option<Trouble> {
     trouble(root).or_else(|| {
-        let is_low = || {
-            super::available_bytes(root)
-                .is_ok_and(|available| available < next.saturating_add(LEAST_ROOM))
-        };
-        (says_full(message) && (says_quota(message) || is_low())).then_some(Trouble::Full)
+        let is_full = says_full(message) && (says_quota(message) || is_low(root, next));
+        is_full.then_some(Trouble::Full)
     })
 }
 
-/// What to tell of a failure with `message` when the disk that is full is not the library's: that
-/// where the catalog puts its temporary files. `None` where that is not what happened.
+/// Whether the volume of `folder` has little beside the next `next` bytes.
+fn is_low(folder: &Path, next: u64) -> bool {
+    super::available_bytes(folder)
+        .is_ok_and(|available| available < next.saturating_add(LEAST_ROOM))
+}
+
+/// What to tell of a failure with `message` when the disk that is full is not the library's. It
+/// may be that where the catalog puts its temporary files, which is named if it is full. `None` where that is not what happened.
 pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<String> {
     if !says_full(message) || trouble_of(root, message, next).is_some() {
         return None;
@@ -101,15 +109,26 @@ pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<St
     let folder = ["SQLITE_TMPDIR", "TMPDIR", "TMP"]
         .iter()
         .find_map(std::env::var_os)
-        .map_or_else(
-            || "the system's folder for them".to_owned(),
-            |folder| PathBuf::from(folder).display().to_string(),
-        );
-    tracing::error!(%message, folder, "library: a disk is full, and it is not the library's");
-    Some(format!(
-        "the disk for temporary files is full ({folder}), and not that of the library. Free some \
-         space there and run the same command again"
-    ))
+        .map(PathBuf::from);
+    tracing::error!(%message, ?folder, "library: a disk is full, and it is not the library's");
+    Some(full_elsewhere(message, folder.as_deref()))
+}
+
+/// [`elsewhere_full`], where temporary files are put in `folder`, if the user said where.
+fn full_elsewhere(message: &str, folder: Option<&Path>) -> String {
+    let is_full = |folder: &&Path| is_low(folder, 0) || trouble_in(folder) == Some(Trouble::Full);
+    match folder.filter(is_full) {
+        Some(folder) => format!(
+            "the disk for temporary files is full ({}), and not that of the library. Free some \
+             space there and run the same command again",
+            folder.display()
+        ),
+        None => format!(
+            "a disk is full, and not that of the library, which has room ({message}). It may be the \
+             one the system puts temporary files on. Free some space there and run the same command \
+             again"
+        ),
+    }
 }
 
 /// What to tell of a failure with `message` of work on the library at `root`, such as opening it,

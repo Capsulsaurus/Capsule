@@ -100,3 +100,15 @@ fn many_files_in_a_row_that_do_not_read_do_not_each_wait() {
     let waited: Duration = files.iter().map(|file| paused(file)).sum();
     assert!(waited < Duration::from_secs(7 * 5 + 1), "{waited:?}");
 }
+
+/// What a run before this one found says nothing of the connection now.
+#[test]
+fn a_run_begins_with_the_full_wait() {
+    let (_dir, path) = file_of(b"bytes");
+    READ_WELL.lock().unwrap().clear();
+    GIVEN_UP.store(SEVERAL, Ordering::Relaxed);
+    begin();
+    fail(&path, Op::Read, ATTEMPTS);
+    assert!(read(&path).is_err());
+    assert_eq!(paused(&path), WAITS.iter().sum());
+}

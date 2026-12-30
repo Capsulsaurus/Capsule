@@ -43,6 +43,7 @@ pub(crate) fn walk(
     enter: impl Fn(&Path) -> bool,
     mut met: impl FnMut(Met),
 ) -> Result<Vec<SourceRoot>, SourceGone> {
+    crate::import::steady::begin();
     let watched = watch(source);
     let mut ahead = vec![(source.to_path_buf(), None)];
     while let Some((path, known)) = ahead.pop() {

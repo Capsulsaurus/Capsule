@@ -286,6 +286,7 @@ fn run_batches(
     let mut record = RunRecorder::start(workspace.root(), config.import_mode)
         .map_err(|e| format!("cannot start the record of this import: {e}"))?;
     let mut stopped: Option<ImportStop> = None;
+    crate::import::steady::begin();
     let mut summary = ImportExecutionSummary::default();
     for (path, note) in &plan.notes {
         let outcome = ImportOutcome::from(note);
@@ -392,6 +393,7 @@ fn run_batches(
                 break;
             }
         }
+        summary.nothing_read = sources.nothing_read();
         Ok(())
     })?;
 
@@ -792,8 +794,9 @@ pub(crate) struct Decided {
     unread: HashMap<PathBuf, ReadError>,
     /// The members an earlier run relocated. No outcome is told of them again.
     rejoined: HashSet<PathBuf>,
-    /// The source that turned out to be gone. Nothing of the candidate is to be imported then.
-    pub(crate) gone: Option<SourceGone>,
+    /// Why the run ends here, where a disk turned out to be gone. Nothing of the candidate is to be
+    /// imported then.
+    pub(crate) gone: Option<ImportStop>,
 }
 
 impl Decided {
@@ -801,7 +804,7 @@ impl Decided {
     pub(crate) fn of(
         plan: &ImportActionPlan,
         candidate: &ImportCandidate,
-        (taken, gone): (Vec<Result<Taken, ReadError>>, Option<SourceGone>),
+        (taken, gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
         decider: &mut Decider<'_>,
         workspace: &Workspace,
     ) -> Result<Self, rusqlite::Error> {
@@ -968,7 +971,7 @@ fn execute_candidate(
     } = run;
     let mut outcomes = decided.settled(candidate, record);
     if let Some(gone) = decided.gone.take() {
-        *stopped = Some(ImportStop::SourceGone(gone));
+        *stopped = Some(gone);
         return Ok(outcomes);
     }
     let decision = &decided.decision.clone();

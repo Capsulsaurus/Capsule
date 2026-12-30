@@ -151,6 +151,8 @@ pub struct StreamImportReport {
     pub undated: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
+    /// Files were to be read and each failed as those of a dead disk do.
+    pub nothing_read: bool,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
@@ -241,6 +243,7 @@ impl StreamImportReport {
             dated_by_filesystem: dated_by(CaptureSource::Filesystem),
             undated: dated_by(CaptureSource::ImportClock),
             paused: run.halted.as_ref().map(StreamPause::from),
+            nothing_read: run.nothing_read,
             folder_albums: None,
             outcomes,
             moved_duplicates: None,
@@ -289,7 +292,12 @@ impl StreamImportReport {
             ));
         }
         if self.errors > 0 {
-            return Some(format!("{} file(s) could not be imported", self.errors));
+            let failed = format!("{} file(s) could not be imported", self.errors);
+            return Some(if self.nothing_read {
+                format!("{failed}. {}", crate::import_report::NOTHING_READ)
+            } else {
+                failed
+            });
         }
         if let Some(error) = &self.moved_duplicates_error {
             return Some(format!(

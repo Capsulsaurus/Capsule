@@ -35,16 +35,28 @@ static GIVEN_UP: AtomicU32 = AtomicU32::new(0);
 static READ_WELL: Mutex<VecDeque<(PathBuf, Option<u64>)>> = Mutex::new(VecDeque::new());
 const REMEMBERED: usize = 32;
 
+/// Forget what the reads before a run say of the connection, which may be another one now.
+pub(crate) fn begin() {
+    GIVEN_UP.store(0, Ordering::Relaxed);
+}
+
 fn read_well() -> MutexGuard<'static, VecDeque<(PathBuf, Option<u64>)>> {
     READ_WELL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Up to `most` files in the folder `source` or below it that were read in this process, newest
-/// first. Some may have been moved away since.
+/// first, each once. One that is not there any more, as after it was moved into the library, is left
+/// out.
 pub(crate) fn read_well_below(source: &Path, most: usize) -> Vec<PathBuf> {
-    let read = read_well();
-    let below = read.iter().filter(|(path, _)| path.starts_with(source));
-    below.map(|(path, _)| path.clone()).take(most).collect()
+    let below: Vec<PathBuf> = read_well()
+        .iter()
+        .filter(|(path, _)| path.starts_with(source))
+        .map(|(path, _)| path.clone())
+        .collect();
+    let is_there = |path: &PathBuf| {
+        !std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    };
+    below.into_iter().filter(is_there).take(most).collect()
 }
 
 /// Read the start of the file at `path` from its disk, once, past what the system has in memory.
@@ -261,6 +273,7 @@ impl Read for SteadyFile {
             GIVEN_UP.store(0, Ordering::Relaxed);
             if self.position == 0 {
                 let mut well = read_well();
+                well.retain(|(path, _)| *path != self.path);
                 well.truncate(REMEMBERED - 1);
                 well.push_front((self.path.clone(), device(&self.metadata)));
             }

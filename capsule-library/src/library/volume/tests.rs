@@ -51,13 +51,33 @@ fn a_volume_with_room_is_not_blamed_for_a_full_disk() {
     let message = "database or disk is full";
     assert_eq!(trouble_of(dir.path(), message, 0), None);
     let told = elsewhere_full(dir.path(), message, 0).unwrap();
-    assert!(told.contains("the disk for temporary files is full"));
+    assert!(told.contains("not that of the library"), "{told}");
     // More than any volume has left: what failed did not fit, though the trial does again.
     let full = Some(Trouble::Full);
     assert_eq!(trouble_of(dir.path(), message, u64::MAX), full);
     assert_eq!(elsewhere_full(dir.path(), message, u64::MAX), None);
     fail(dir.path(), FULL, 0);
     assert_eq!(trouble_of(dir.path(), message, 0), full);
+}
+
+/// The folder of temporary files is named only when its volume is full itself.
+#[test]
+fn only_a_disk_that_is_full_is_named_as_full() {
+    let message = "database or disk is full";
+    let folder = tempfile::tempdir().unwrap();
+    let name = folder.path().display().to_string();
+    for told in [
+        full_elsewhere(message, Some(folder.path())),
+        full_elsewhere(message, None),
+    ] {
+        assert!(
+            told.contains("It may be") && !told.contains(&name),
+            "{told}"
+        );
+    }
+    fail(folder.path(), FULL, 0);
+    let told = full_elsewhere(message, Some(folder.path()));
+    assert!(told.contains("the disk for temporary files is full") && told.contains(&name));
 }
 
 #[test]
