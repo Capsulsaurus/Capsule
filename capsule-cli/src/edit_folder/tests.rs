@@ -59,6 +59,7 @@ fn a_file_that_stays_behind_is_named_and_is_no_success() {
         }],
         failed: vec![FailedFile {
             path: "b.jpg".to_owned(),
+            asset: None,
             reason: "it cannot be read".to_owned(),
         }],
         ..collected()
@@ -105,4 +106,32 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
     sent.differing.clear();
     assert!(render_sent(&sent, &name).starts_with("Wrote 1 file"));
     assert!(sent.shortfall().is_none());
+}
+
+#[test]
+fn an_edit_that_could_not_be_stacked_is_not_called_uncollected() {
+    let apart = FailedFile {
+        path: "a_DxO.jpg".to_owned(),
+        asset: Some(Uuid::nil()),
+        reason: "the disk is full".to_owned(),
+    };
+    let mut report = Collected {
+        failed: vec![apart],
+        ..collected()
+    };
+    let said = |report: &Collected| report.shortfall().expect("it is partial").message;
+    assert_eq!(
+        said(&report),
+        "1 file was collected and not put with the photo."
+    );
+    let lines = render_collected(&report, &name);
+    assert!(
+        lines.contains("Failed: \"a_DxO.jpg\": the disk is full."),
+        "{lines}"
+    );
+    report.unfinished.push("b.tif".to_owned());
+    assert_eq!(
+        said(&report),
+        "1 file was not collected. 1 file was collected and not put with the photo."
+    );
 }

@@ -11,7 +11,10 @@ use std::path::Path;
 
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
-use capsule_library::import::{ImportExecutionSummary, ImportOutcome, ImportStop, way_past};
+use capsule_library::import::{
+    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace, NotJoined,
+    way_past,
+};
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
 
@@ -124,8 +127,10 @@ pub enum StoppedEarly {
     NoSpace {
         /// The size of that file and those beside it.
         needed: u64,
-        /// What was free.
+        /// What was free, as the volume tells it.
         available: u64,
+        /// The volume refuses new files although it shows room for them.
+        no_more_files: bool,
     },
     /// The library could no longer be read or written: its disk was pulled or has failed.
     LibraryGone {
@@ -140,6 +145,7 @@ impl From<&ImportStop> for StoppedEarly {
             ImportStop::NoSpace(space) => Self::NoSpace {
                 needed: space.needed,
                 available: space.available,
+                no_more_files: space.no_more_files,
             },
             ImportStop::Cancelled => Self::Cancelled,
             ImportStop::LibraryGone(gone) => Self::LibraryGone {
@@ -163,6 +169,54 @@ pub struct StrandedFile {
     pub library: String,
     /// Why it was not moved back, and what lets the next command do it.
     pub error: String,
+}
+
+/// A file that is in the library but could not be put with the photo beside it. It is shown by itself,
+/// and the same command tries again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotJoinedFile {
+    /// The source file.
+    pub path: String,
+    /// The asset that holds it.
+    pub asset_id: String,
+    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like.
+    pub kind: &'static str,
+    /// Why.
+    pub error: String,
+}
+
+impl From<&NotJoined> for NotJoinedFile {
+    fn from(file: &NotJoined) -> Self {
+        Self {
+            path: file.path.display().to_string(),
+            asset_id: file.asset_id.to_string(),
+            kind: match file.kind {
+                JoinKind::Photo => "photo",
+                JoinKind::Stack => "stack",
+            },
+            error: file.reason.clone(),
+        }
+    }
+}
+
+impl NotJoinedFile {
+    /// What a person is told of it.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "{}: it is in the library as {}, but not with the photo beside it: {}",
+            self.path, self.asset_id, self.error
+        )
+    }
+}
+
+/// How many files are not with the photo beside them, and what to do.
+pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} file(s) are in the library but could not be put with the photo beside them, so \
+             they are shown by themselves; run the same command again to try again."
+        )
+    })
 }
 
 /// The outcome of a `capsule import` run.
@@ -224,6 +278,8 @@ pub struct ImportReport {
     pub nothing_read: bool,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
+    /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
+    pub not_joined: Vec<NotJoinedFile>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -275,6 +331,7 @@ impl ImportReport {
             not_reached: summary.not_reached,
             nothing_read: summary.nothing_read,
             stranded: Vec::new(),
+            not_joined: summary.not_joined.iter().map(Into::into).collect(),
             outcomes,
         }
     }
@@ -316,6 +373,7 @@ impl ImportReport {
             ));
         }
         parts.extend(stranded_sentence(self.stranded.len()));
+        parts.extend(not_joined_sentence(self.not_joined.len()));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -334,14 +392,28 @@ impl ImportReport {
                 "The library {path} can no longer be read or written, so the import stopped with \
                  {to_go} file(s) to go. Connect its disk and run the same command again to go on."
             )),
-            Some(StoppedEarly::NoSpace { needed, available }) => parts.push(format!(
+            Some(StoppedEarly::NoSpace {
+                needed,
+                available,
+                no_more_files,
+            }) => parts.push(
+                NotEnoughSpace {
+                    needed: *needed,
+                    available: *available,
+                    no_more_files: *no_more_files,
+                }
+                .refusal()
+                .map_or_else(|| format!(
                 "The import needs {} and the library's volume has {} free, so it stopped with \
                  {to_go} file(s) to go. Free at least {} more and run the same command again to go \
                  on.",
                 human_bytes(*needed),
                 human_bytes(*available),
                 human_bytes(needed.saturating_sub(*available))
-            )),
+            ), |refusal| format!(
+                "The import stopped with {to_go} file(s) to go, because {refusal}. Then run the same \
+                 command again to go on."
+            ))),
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -528,6 +600,7 @@ pub fn summary_line(report: &ImportReport) -> String {
         ));
     }
     parts.extend(stranded_sentence(report.stranded.len()));
+    parts.extend(not_joined_sentence(report.not_joined.len()));
     match &report.stopped {
         None => {}
         Some(StoppedEarly::Cancelled) => {
@@ -542,6 +615,13 @@ pub fn summary_line(report: &ImportReport) -> String {
         )),
         Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
             "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
+            report.not_reached
+        )),
+        Some(StoppedEarly::NoSpace {
+            no_more_files: true,
+            ..
+        }) => parts.push(format!(
+            "Stopped with {} file(s) to go, because the library's volume takes no more files.",
             report.not_reached
         )),
         Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(

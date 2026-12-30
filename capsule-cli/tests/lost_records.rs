@@ -91,6 +91,19 @@ fn a_check_names_each_record_that_was_deleted() {
         "not_in_an_import_record": [],
         "unread": [],
     });
+    assert_eq!(check(home, at), (Some(0), nothing.clone()));
+
+    // As an import leaves it that is killed while it makes the album.
+    let documents = library.join(".library/docs/albums");
+    std::fs::remove_dir_all(&documents).unwrap();
+    let (status, lost) = check(home, at);
+    assert_eq!(status, Some(0), "the album works, and has its name");
+    let without = serde_json::json!([album.to_string()]);
+    assert_eq!(lost["albums_without_document"], without);
+    succeeds(
+        home,
+        &[&["library", "check", "--repair"][..], &opened].concat(),
+    );
     assert_eq!(check(home, at), (Some(0), nothing));
 
     std::fs::remove_dir_all(library.join(".library/imports")).unwrap();

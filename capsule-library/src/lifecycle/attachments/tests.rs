@@ -3,6 +3,7 @@ use std::path::Path;
 
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::import::default_album::DefaultAlbumContext;
 use capsule_core::sidecar::sidecar_v1::CullFlag;
 use jiff::SignedDuration;
 use tempfile::TempDir;
@@ -13,10 +14,10 @@ use crate::import::exclude::Exclusions;
 use crate::import::importers::signs::ForeignExports;
 use crate::import::scanner::scan_with_records;
 use crate::import::{
-    CancellationToken, ImportConfig, ImportExecutionSummary, ImportOutcome, execute, plan,
+    CancellationToken, ImportConfig, ImportExecutionSummary, ImportOutcome, JoinKind, execute, plan,
 };
 use crate::lifecycle::organize::{BulkVerb, CullSelection};
-use crate::lifecycle::{FAST_PARAMS, Places, SearchScope, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, Places, SearchScope, Unwritable, fast_workspace};
 use crate::places::Languages;
 
 /// A library, and a folder to import into it.
@@ -937,6 +938,82 @@ fn a_device_that_hears_of_a_delete_signs_none_for_the_files() {
             }
         }
     }
+}
+
+/// A sidecar that came before its photo and cannot be attached when that comes is named, stands for
+/// itself, and is attached by the same import later. One a person took off its photo stays off.
+#[test]
+fn a_file_that_cannot_be_attached_is_named_and_attached_by_the_next_import() {
+    let mut lib = Fixture::with(&["a.dop"]);
+    let file = lib.holding("a.dop");
+    let broken = Unwritable::make(&lib.ws, &file);
+    lib.write("a.arw", "a.arw");
+    for imported in [1, 0] {
+        let summary = lib.import();
+        assert_eq!(summary.imported_count(), imported);
+        let [apart] = &summary.not_joined[..] else {
+            panic!("{summary:?}");
+        };
+        assert_eq!(apart.path, lib.src.path().join("a.dop"));
+        assert_eq!((apart.asset_id, apart.kind), (file, JoinKind::Photo));
+        assert!(!apart.reason.is_empty());
+        assert_eq!(lib.shown(), ["a.arw", "a.dop"], "no file is hidden");
+    }
+
+    broken.mend();
+    assert_eq!(lib.import().not_joined, []);
+    let photo = lib.holding("a.arw");
+    assert_eq!(lib.ws.photo_of(&file), Some(photo));
+    assert_eq!(lib.ws.verify(&file).unwrap(), VerifyOutcome::Accept);
+    let records = lib.ws.asset(&file).unwrap().chain.records().len();
+    assert_eq!(lib.import().not_joined, []);
+    let again = lib.ws.asset(&file).unwrap().chain.records().len();
+    assert_eq!(
+        again, records,
+        "an import that finds all in place signs nothing"
+    );
+
+    lib.ws.set_attachment(&file, None).unwrap();
+    assert_eq!(lib.import().not_joined, []);
+    assert_eq!(lib.ws.photo_of(&file), None, "it was taken off on purpose");
+}
+
+/// A sidecar and its photo in two albums are not of each other, which is no failure of the import.
+#[test]
+fn a_file_in_another_album_than_its_photo_is_not_told_of() {
+    let mut lib = Fixture::with(&["a.dop"]);
+    let other = lib.ws.create_album("Other").unwrap();
+    lib.write("a.arw", "a.arw");
+    let config = ImportConfig {
+        album: lib.ws.default_albums(&DefaultAlbumContext {
+            explicit_pick: Some(other),
+            ..DefaultAlbumContext::default()
+        }),
+        ..ImportConfig::default()
+    };
+    for _ in 0..2 {
+        let summary = import_with(&mut lib.ws, lib.src.path(), &config);
+        assert_eq!(summary.not_joined, []);
+    }
+    assert_eq!(lib.ws.photo_of(&lib.holding("a.dop")), None);
+}
+
+/// A sidecar that shows because it could not be attached is not put out of sight with a photo that the
+/// user deleted since.
+#[test]
+fn a_file_is_not_attached_to_a_photo_in_the_trash() {
+    let mut lib = Fixture::with(&["a.dop"]);
+    let file = lib.holding("a.dop");
+    let broken = Unwritable::make(&lib.ws, &file);
+    lib.write("a.arw", "a.arw");
+    assert_eq!(lib.import().not_joined.len(), 1);
+    let photo = lib.holding("a.arw");
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    broken.mend();
+    assert_eq!(lib.import().not_joined, []);
+    assert!(lib.ws.is_trashed(&photo));
+    assert_eq!(lib.ws.photo_of(&file), None);
+    assert_eq!(lib.shown(), ["a.dop"]);
 }
 
 /// A library whose photo came back from the trash without its file, which cannot be written.

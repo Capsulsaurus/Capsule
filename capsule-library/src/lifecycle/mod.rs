@@ -1385,3 +1385,28 @@ pub(crate) fn fast_workspace(dir: &Path) -> Workspace {
 pub(crate) fn reopen_fast(dir: &Path) -> Workspace {
     Workspace::open(dir, b"passphrase", FAST_PARAMS).unwrap()
 }
+
+/// An asset whose sealed metadata cannot be replaced, as on a disk that fails, until it is mended.
+#[cfg(test)]
+pub(crate) struct Unwritable {
+    blob: PathBuf,
+    sound: Vec<u8>,
+}
+
+#[cfg(test)]
+impl Unwritable {
+    pub(crate) fn make(ws: &Workspace, asset: &Uuid) -> Self {
+        let original = ws.original_path(asset).unwrap();
+        let blob = original.with_file_name(format!("{}.metadata.bin", asset.simple()));
+        let sound = std::fs::read(&blob).unwrap();
+        std::fs::remove_file(&blob).unwrap();
+        // No file can be put in the place of a folder.
+        std::fs::create_dir(&blob).unwrap();
+        Self { blob, sound }
+    }
+
+    pub(crate) fn mend(self) {
+        std::fs::remove_dir(&self.blob).unwrap();
+        std::fs::write(&self.blob, self.sound).unwrap();
+    }
+}

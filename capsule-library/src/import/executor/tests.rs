@@ -15,6 +15,7 @@ use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
+use crate::lifecycle::Unwritable;
 
 fn noop_event(_: ImportProgressEvent) {}
 
@@ -1767,8 +1768,13 @@ fn a_library_that_takes_no_writes_stops_the_run_at_any_write() {
                 assert_eq!(done, 8, "{case}");
                 match summary.stopped.expect(&case) {
                     ImportStop::NoSpace(space) if code == FULL => {
-                        assert!(space.needed > space.available, "{case}");
-                        assert!(space.to_string().contains("free at least"));
+                        // The disk of this test has room, and refuses all the same.
+                        assert!(space.no_more_files, "{case}");
+                        let said = space.to_string();
+                        assert!(
+                            said.contains("inodes") && !said.contains("at least"),
+                            "{said}"
+                        );
                     }
                     ImportStop::LibraryGone(gone) if code == BROKEN => {
                         assert_eq!(gone, LibraryGone(lib.clone()), "{case}");
@@ -1943,6 +1949,7 @@ fn a_run_stops_at_the_file_that_has_no_room_and_the_next_goes_on() {
     let space = NotEnoughSpace {
         needed: 100,
         available: 99,
+        no_more_files: false,
     };
     assert_eq!(summary.stopped, Some(ImportStop::NoSpace(space)));
     assert_eq!(
@@ -2824,4 +2831,96 @@ fn a_group_waits_for_a_primary_file_that_does_not_read() {
     );
     let (_, summary) = run(&mut ws);
     assert_eq!(summary.imported_count(), 1, "{summary:?}");
+}
+
+/// The second half of a pair that comes late and cannot be stacked is in the library and shows, the
+/// run names what is not in the stack, and the same import stacks them later. A pair that a person
+/// took apart stays apart.
+#[test]
+fn a_late_half_that_cannot_be_stacked_is_named_and_stacked_by_the_next_import() {
+    for (first, late, apart) in [
+        ("1.jpg", "1.arw", &["1.arw", "1.jpg"][..]),
+        ("1.arw", "1.jpg", &["1.arw"]),
+    ] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+        write_files(src.path(), &[(first, first.as_bytes())]);
+        assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+        let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+        write_files(src.path(), &[(late, late.as_bytes())]);
+        for (imported, held) in [(1, 1), (0, 2)] {
+            let summary = import_all(&mut ws, src.path());
+            let counts = (summary.imported_count(), summary.duplicate_count());
+            assert_eq!(counts, (imported, held));
+            assert_eq!(summary.error_count(), 0);
+            let mut named: Vec<_> = summary.not_joined.iter().map(|file| &file.path).collect();
+            named.sort();
+            if imported == 1 {
+                let apart: Vec<_> = apart.iter().map(|name| src.path().join(name)).collect();
+                assert_eq!(named, apart.iter().collect::<Vec<_>>());
+            }
+            assert!(
+                named.contains(&&src.path().join(first)),
+                "{late}: {named:?}"
+            );
+            for file in &summary.not_joined {
+                assert_eq!(file.kind, JoinKind::Stack);
+                assert!(ws.asset(&file.asset_id).is_some() && !file.reason.is_empty());
+            }
+            assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 2, "both show");
+        }
+
+        broken.mend();
+        assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
+        let visible = ws.db().query_timeline(0, 10).unwrap();
+        assert_eq!(visible.len(), 1, "{late} joined the stack");
+        let stack = visible[0].stack_id.clone().expect("a stack");
+        assert_eq!(ws.db().list_stack_members(&stack).unwrap().len(), 2);
+        let records = |ws: &Workspace| -> usize {
+            let ids = ws.asset_ids().into_iter();
+            ids.map(|id| ws.asset(&id).unwrap().chain.records().len())
+                .sum()
+        };
+        let signed = records(&ws);
+        import_all(&mut ws, src.path());
+        assert_eq!(records(&ws), signed, "nothing more is signed");
+
+        for id in ws.asset_ids() {
+            ws.set_stack_membership(&id, None).unwrap();
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+        import_all(&mut ws, src.path());
+        for id in ws.asset_ids() {
+            let membership = ws.asset(&id).unwrap().sidecar.stack_membership.get();
+            assert_eq!(membership, Some(&None), "taken apart on purpose");
+        }
+    }
+}
+
+/// A person can take the one file out of a stack that the other never got into. The import then leaves
+/// both alone.
+#[test]
+fn a_half_that_was_taken_out_is_not_stacked_with_the_one_that_was_missed() {
+    let is_in_stack = |ws: &Workspace, id: &Uuid| {
+        let membership = ws.asset(id).unwrap().sidecar.stack_membership.get();
+        membership.is_some_and(Option::is_some)
+    };
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("1.arw", b"1.arw")]);
+    import_all(&mut ws, src.path());
+    let raw = ws.asset_ids()[0];
+    let broken = Unwritable::make(&ws, &raw);
+    write_files(src.path(), &[("1.jpg", b"1.jpg")]);
+    assert_eq!(import_all(&mut ws, src.path()).not_joined.len(), 1);
+    let ids = ws.asset_ids();
+    let jpeg = *ids.iter().find(|id| **id != raw).unwrap();
+    assert!(is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
+
+    ws.set_stack_membership(&jpeg, None).unwrap();
+    broken.mend();
+    assert_eq!(import_all(&mut ws, src.path()).not_joined, []);
+    assert!(!is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
 }

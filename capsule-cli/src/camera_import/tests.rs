@@ -315,7 +315,7 @@ fn a_camera_named_like_a_windows_device_stages_under_a_repaired_name() {
 
 #[test]
 fn the_summary_names_every_object_left_on_the_camera() {
-    let report = CameraImportReport {
+    let mut report = CameraImportReport {
         camera: CameraSummary {
             address: "10.0.0.2:15740".into(),
             manufacturer: "Sony".into(),
@@ -365,4 +365,14 @@ fn the_summary_names_every_object_left_on_the_camera() {
         lines.last().unwrap(),
         &import_report::summary_line(&report.import)
     );
+
+    report.import.not_joined = vec![import_report::NotJoinedFile {
+        path: "/lib/x/DSC00001.ARW".into(),
+        asset_id: "an asset".into(),
+        kind: "stack",
+        error: "the disk said no".into(),
+    }];
+    let lines = summary_lines(&report);
+    let last = lines.last().unwrap();
+    assert!(last.contains("DSC00001.ARW") && last.contains("the disk said no"));
 }

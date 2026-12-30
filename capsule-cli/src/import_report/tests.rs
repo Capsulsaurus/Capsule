@@ -6,6 +6,8 @@ use capsule_library::library::LibraryGone;
 use uuid::Uuid;
 
 use super::*;
+use crate::failure::Kind;
+use crate::output::Report as _;
 
 fn imported(
     name: &str,
@@ -380,8 +382,19 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
     let full = ImportStop::NoSpace(NotEnoughSpace {
         needed: 3 << 20,
         available: 1 << 20,
+        no_more_files: false,
+    });
+    let refused = ImportStop::NoSpace(NotEnoughSpace {
+        needed: 6 << 30,
+        available: 5 << 30,
+        no_more_files: true,
     });
     for (stop, kind, said) in [
+        (
+            refused,
+            "no_space",
+            "takes no more files, although it shows 5 GiB",
+        ),
         (full, "no_space", "needs 3 MiB and the library's volume has"),
         (ImportStop::Cancelled, "cancelled", "4 file(s) to go"),
         (gone, "source_gone", "/mnt is no longer there"),
@@ -401,4 +414,45 @@ fn a_run_that_stopped_says_why_and_how_to_go_on() {
         let line = summary_line(&report);
         assert!(line.contains("Stopped with 4 file(s) to go"), "{line}");
     }
+}
+
+/// A file that is in the library, but not with the photo beside it, makes the run partial and is named
+/// with what to do, in each form of the report.
+#[test]
+fn a_file_that_is_not_with_its_photo_makes_the_run_partial() {
+    let mut summary = summary();
+    summary.outcomes.pop();
+    let whole = ImportReport::new(6, 6, &summary);
+    assert!(whole.shortfall().is_none(), "{:?}", whole.left_undone());
+    summary.not_joined.push(NotJoined {
+        path: "/src/a.dop".into(),
+        asset_id: Uuid::from_u128(9),
+        kind: JoinKind::Photo,
+        reason: "the disk said no".to_owned(),
+    });
+    let report = ImportReport::new(6, 6, &summary);
+    let failure = report.shortfall().expect("it is partial");
+    assert_eq!(failure.kind, Kind::Partial);
+    let told = report.left_undone().unwrap();
+    assert!(
+        told.starts_with("1 file(s) are in the library but"),
+        "{told}"
+    );
+    assert!(summary_line(&report).contains("run the same command again"));
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["not_joined"],
+        serde_json::json!([{
+            "path": "/src/a.dop",
+            "asset_id": Uuid::from_u128(9).to_string(),
+            "kind": "photo",
+            "error": "the disk said no",
+        }])
+    );
+    let lines = crate::tui::import::report_lines(&report);
+    let lines: String = lines.iter().map(ToString::to_string).collect();
+    assert!(
+        lines.contains("✗ /src/a.dop: it is in the library as"),
+        "{lines}"
+    );
 }

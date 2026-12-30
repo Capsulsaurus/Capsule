@@ -17,8 +17,10 @@ use crate::import::importers::{
     ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, SourceEntry,
 };
 use crate::import::planner::{ImportConfig, plan};
+use crate::import::progress::JoinKind;
 use crate::import::scanner::scan;
 use crate::library::{BlobRole, BlobVerdict, StorageVerdict, VerifierError};
+use crate::lifecycle::Unwritable;
 
 fn noop_event(_: StreamingEvent) {}
 
@@ -768,6 +770,7 @@ fn a_streamed_run_pauses_at_the_file_that_has_no_room() {
     let space = NotEnoughSpace {
         needed,
         available: 99,
+        no_more_files: false,
     };
     assert_eq!(report.halted, Some(StreamHalt::NoSpace(space)));
     assert_eq!(report.outcomes.len(), 1, "{:?}", report.outcomes);
@@ -1607,4 +1610,42 @@ fn a_streamed_file_is_announced_before_it_is_read() {
         *observer.stages.lock().unwrap(),
         [Queued, Processing, Failed]
     );
+}
+
+/// As without the window: what cannot be put with the photo beside it is named, and the same import
+/// does it later.
+#[test]
+fn a_streamed_late_file_that_cannot_be_joined_is_named_and_joined_by_the_next_import() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    write_newest_first(
+        src.path(),
+        &[("1.jpg", b"the jpeg"), ("2.dop", b"a sidecar")],
+    );
+    assert_eq!(stream(&mut ws, src.path()).released_count(), 2);
+    let ids = ws.asset_ids();
+    let broken: Vec<_> = ids.iter().map(|id| Unwritable::make(&ws, id)).collect();
+    write_newest_first(src.path(), &[("1.arw", b"the raw"), ("2.arw", b"two")]);
+    for released in [2, 0] {
+        let report = stream(&mut ws, src.path());
+        assert_eq!(report.released_count(), released);
+        let named = |name: &str| {
+            let path = src.path().join(name);
+            let mut found = report.not_joined.iter().filter(|file| file.path == path);
+            found.next().map(|file| file.kind)
+        };
+        assert_eq!(named("1.jpg"), Some(JoinKind::Stack));
+        assert_eq!(named("2.dop"), Some(JoinKind::Photo));
+        assert_eq!(named("2.arw"), None);
+    }
+
+    broken.into_iter().for_each(Unwritable::mend);
+    assert_eq!(stream(&mut ws, src.path()).not_joined, []);
+    assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 2);
+    let attached = ws
+        .asset_ids()
+        .into_iter()
+        .filter(|id| ws.photo_of(id).is_some());
+    assert_eq!(attached.count(), 1);
 }

@@ -735,6 +735,7 @@ pub(crate) mod steps {
         FlushChain,
         Index,
         Settle,
+        Join,
         PutBack,
         Linked,
         FlushBack,

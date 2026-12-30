@@ -24,12 +24,12 @@ use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop}
 use crate::import::staging::{StagedSource, Staging};
 use crate::import::steady::faults::{self, Op};
 use crate::import::{
-    CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome, RunState,
-    execute, plan, scan_paths,
+    ApartGroup, CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome,
+    RunState, execute, plan, scan_paths,
 };
 use crate::library::space::room;
-use crate::lifecycle::Workspace;
 use crate::lifecycle::derivative_fixtures::jpeg;
+use crate::lifecycle::{Unwritable, Workspace};
 
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
@@ -109,6 +109,9 @@ impl Fixture {
     }
 }
 
+/// As an iPhone writes it. Two files with another kind of text are not taken for a pair.
+const LIVE_ID: &str = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+
 /// A pair with the edits of both, a Live Photo, and a photo alone.
 fn photos() -> Vec<(&'static str, Vec<u8>)> {
     vec![
@@ -116,8 +119,8 @@ fn photos() -> Vec<(&'static str, Vec<u8>)> {
         ("trip/pair.jpg", b"the jpeg beside it".to_vec()),
         ("trip/pair.arw.xmp", b"<xmp>raw</xmp>".to_vec()),
         ("trip/pair.jpg.dop", b"the edit of the jpeg".to_vec()),
-        ("live/IMG_1.heic", iphone_heic("ONE")),
-        ("live/IMG_1.mov", iphone_mov("ONE")),
+        ("live/IMG_1.heic", iphone_heic(LIVE_ID)),
+        ("live/IMG_1.mov", iphone_mov(LIVE_ID)),
         ("alone.png", b"a photo alone".to_vec()),
     ]
 }
@@ -613,6 +616,165 @@ fn cut_before_the_chain(files: &[(&str, Vec<u8>)]) -> Fixture {
         Some("Chain")
     );
     fixture
+}
+
+/// A pair that one kill split is put together by the next run, wherever that one is killed too: also
+/// right after the second half, when neither is in the source any more (#2081).
+#[test]
+fn a_pair_is_joined_after_two_kills_in_a_row() {
+    for pair in [["pair.jpg", "pair.arw"], ["live.heic", "live.mov"]] {
+        let files: Vec<(&str, Vec<u8>)> = match pair[0] {
+            "live.heic" => vec![
+                (pair[0], iphone_heic(LIVE_ID)),
+                (pair[1], iphone_mov(LIVE_ID)),
+            ],
+            _ => pair.map(|name| (name, name.as_bytes().to_vec())).to_vec(),
+        };
+        let expected = uncut(&files, ImportMode::Relocate);
+        assert_eq!(expected.1, (1, vec![2]), "{pair:?} is one photo");
+        let cut_once = |step| {
+            let fixture = Fixture::with(&files);
+            drop(library(&fixture.library()));
+            killed(&fixture, step, "import", "with").expect("the run has this step");
+            fixture
+        };
+        // The first step at which one half is in the library with its chain and the other is not.
+        let splits = (0..100)
+            .find(|step| {
+                let fixture = cut_once(*step);
+                reopen(&fixture.library()).asset_ids().len() == 1
+            })
+            .unwrap();
+        let joins = std::sync::atomic::AtomicUsize::new(0);
+        let steps = for_every_step(|step| {
+            let fixture = cut_once(splits);
+            let Some(at) = killed(&fixture, step, "import", "with") else {
+                return false;
+            };
+            if at == "Join" {
+                joins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let when = format!("{pair:?} killed at step {splits}, then at {step}, {at}");
+            assert_all_whole(&fixture, &files, &when);
+            assert_goes_on(&fixture, &files, &expected, &when);
+            true
+        });
+        assert!(steps > 12, "only {steps} steps");
+        assert!(joins.into_inner() > 0, "killed before the stack is written");
+    }
+}
+
+/// A library with a pair whose halves were both relocated and whose stack could not be written.
+fn with_a_pair_apart(fixture: &Fixture) -> Workspace {
+    let split = |fixture: &Fixture| {
+        let raw = fixture.source().join("pair.arw");
+        let second_name = fixture.dir.path().join("second-name");
+        fs::write(fixture.source().join("pair.jpg"), b"the jpeg").unwrap();
+        fs::write(&raw, b"the raw").unwrap();
+        fs::hard_link(&raw, &second_name).unwrap();
+        let mut ws = library(&fixture.library());
+        assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), 1);
+        fs::remove_file(second_name).unwrap();
+        ws
+    };
+    let probe = Fixture::with(&[]);
+    let mut ws = split(&probe);
+    let (_, steps) = cut_at(usize::MAX, Cut::Fail, || relocate(&mut ws, &probe.source()));
+    let join = steps.iter().position(|step| *step == Step::Join).unwrap();
+
+    let mut ws = split(fixture);
+    let (summary, _) = cut_at(join, Cut::Fail, || relocate(&mut ws, &fixture.source()));
+    assert_eq!(
+        (summary.imported_count(), summary.not_joined.len()),
+        (1, 1),
+        "{summary:?}"
+    );
+    drop(ws);
+    assert_eq!(files_below(&fixture.source()), Vec::<PathBuf>::new());
+    let ws = reopen(&fixture.library());
+    assert_eq!(shown(&ws).0, 2, "each half shows by itself");
+    ws
+}
+
+/// Neither half is in the source, so only the record of the run says what they are.
+#[test]
+fn a_pair_left_apart_is_named_and_joined_from_the_record() {
+    let fixture = Fixture::with(&[]);
+    let mut ws = with_a_pair_apart(&fixture);
+    let apart = ws.groups_apart();
+    let [group] = &apart[..] else {
+        panic!("{apart:?}");
+    };
+    let paths: Vec<_> = group.members().iter().map(|file| &file.path).collect();
+    let pair = ["pair.jpg", "pair.arw"].map(|name| fixture.source().join(name));
+    assert_eq!(paths, pair.iter().collect::<Vec<_>>());
+
+    ws.join_group(group).unwrap();
+    assert_eq!(shown(&ws), (1, vec![2]));
+    assert_eq!(ws.groups_apart(), []);
+    drop(ws);
+    let ws = reopen(&fixture.library());
+    assert_eq!((shown(&ws), ws.groups_apart()), ((1, vec![2]), vec![]));
+    assert_eq!(said(&ws)["pair.jpg"].1.as_deref(), Some("Primary"));
+    assert_eq!(ws.check(true).findings, []);
+}
+
+/// Any import does it, also one of another folder and one that copies.
+#[test]
+fn the_next_import_joins_a_pair_that_was_left_apart() {
+    for mode in [ImportMode::Relocate, ImportMode::Copy] {
+        let fixture = Fixture::with(&[]);
+        let mut ws = with_a_pair_apart(&fixture);
+        let other = fixture.dir.path().join("another-folder");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("later.png"), b"a later photo").unwrap();
+        let summary = import(&mut ws, &other, mode).unwrap();
+        assert_eq!((summary.imported_count(), summary.not_joined.len()), (1, 0));
+        assert_eq!(shown(&ws), (2, vec![2]));
+    }
+}
+
+#[test]
+fn a_pair_that_a_person_took_apart_or_threw_away_is_left() {
+    let empty = Vec::<ApartGroup>::new();
+    // Taken apart after it was whole, and only one half of it taken out.
+    for taken in [1, 2] {
+        let fixture = Fixture::with(&[]);
+        let mut ws = with_a_pair_apart(&fixture);
+        let group = ws.groups_apart().remove(0);
+        ws.join_group(&group).unwrap();
+        for file in group.members().iter().rev().take(taken) {
+            ws.set_stack_membership(&file.asset_id, None).unwrap();
+        }
+        assert_eq!(ws.groups_apart(), empty);
+        let before = said(&ws);
+        relocate(&mut ws, &fixture.source());
+        assert_eq!(said(&ws), before);
+        // Not even when it is asked for outright.
+        ws.join_group(&group).unwrap();
+        assert_eq!(said(&ws), before);
+    }
+    let fixture = Fixture::with(&[]);
+    let mut ws = with_a_pair_apart(&fixture);
+    let raw = ws.groups_apart()[0].members()[1].asset_id;
+    ws.soft_delete(&raw, 30).unwrap();
+    assert_eq!(ws.groups_apart(), empty);
+    let before = said(&ws);
+    relocate(&mut ws, &fixture.source());
+    assert_eq!(said(&ws), before);
+}
+
+/// Two files of one name that no import took as a pair are not made one afterwards.
+#[test]
+fn files_that_came_in_one_by_one_are_not_paired() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    relocate(&mut ws, &fixture.source());
+    fs::write(fixture.source().join("pair.arw"), b"the raw").unwrap();
+    relocate(&mut ws, &fixture.source());
+    relocate(&mut ws, &fixture.source());
+    assert_eq!(ws.groups_apart(), []);
+    assert_eq!(shown(&ws), (2, vec![]));
 }
 
 /// The open that puts a file back is killed at every step of that, with a rename that refuses to
@@ -1643,4 +1805,28 @@ fn the_room_asked_for_is_that_of_the_records() {
     room::say(&fixture.library(), needed);
     assert_eq!(relocate(&mut ws, &fixture.source()).imported_count(), left);
     assert_clean(&ws, &files);
+}
+
+/// A RAW that is relocated beside a JPEG the library has, and cannot be stacked with it, is named. It
+/// is no longer in the source, and the next run stacks the two all the same.
+#[test]
+fn a_relocated_file_that_cannot_be_stacked_is_named_and_stacked_by_the_next_run() {
+    let fixture = Fixture::with(&[("pair.jpg", b"the jpeg".to_vec())]);
+    let mut ws = library(&fixture.library());
+    import(&mut ws, &fixture.source(), ImportMode::Copy).unwrap();
+    let broken = Unwritable::make(&ws, &ws.asset_ids()[0]);
+    let raw = fixture.source().join("pair.arw");
+    fs::write(&raw, b"the raw").unwrap();
+    let summary = relocate(&mut ws, &fixture.source());
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 0));
+    assert!(!raw.exists(), "it is in the library");
+    assert!(summary.not_joined.iter().any(|file| file.path == raw));
+    assert_eq!(shown(&ws).0, 2, "neither is hidden");
+
+    broken.mend();
+    drop(ws);
+    let mut ws = reopen(&fixture.library());
+    assert_eq!(ws.check(true).findings, []);
+    assert_eq!(relocate(&mut ws, &fixture.source()).not_joined, []);
+    assert_eq!(shown(&ws), (1, vec![2]));
 }
