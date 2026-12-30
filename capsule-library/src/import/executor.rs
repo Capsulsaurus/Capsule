@@ -1528,7 +1528,7 @@ pub(crate) fn new_stack(
 ///
 /// # Errors
 ///
-/// The index rows of the stack could not be written.
+/// The record of one of them or the index rows of the stack could not be written.
 pub(crate) fn stack_with(
     workspace: &mut Workspace,
     photo: Uuid,
@@ -1558,7 +1558,10 @@ pub(crate) fn stack_with(
         from_run: vec![photo],
         not_joined: Vec::new(),
     };
-    join_held_members(workspace, &candidate, &mut held, &[])
+    join_held_members(workspace, &candidate, &mut held, &[])?;
+    held.not_joined
+        .pop()
+        .map_or(Ok(()), |apart| Err(apart.reason.into()))
 }
 
 /// Stack the members just `imported` with the members of `candidate` that were already `held`.

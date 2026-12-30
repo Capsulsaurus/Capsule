@@ -1,7 +1,9 @@
+use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::sidecar::StackRole;
 
 use super::super::tests::{Desk, picture};
 use super::*;
+use crate::lifecycle::Unwritable;
 
 impl Desk {
     fn collect(&mut self) -> Collected {
@@ -189,13 +191,15 @@ fn a_collect_that_was_cut_off_is_finished_and_doubles_nothing() {
     let record = std::fs::read(desk.folder().join(RECORD)).unwrap();
     desk.put("a_DxO.png", &picture("edited"));
     desk.put("a.NEF.dop", b"two");
+    // The record was not written, and one picture not stacked yet. To take it out of the stack would
+    // not be the same, since that is what a person does.
+    let unstacked = Unwritable::make(&desk.ws, &photo);
     let first = desk.collect();
-    assert_eq!(first.collected.len(), 2);
+    unstacked.mend();
+    assert_eq!((first.collected.len(), first.failed.len()), (1, 1));
+    let picture = first.failed[0].asset.unwrap();
     let assets = desk.ws.asset_ids();
-    // The record was not written, and one picture not stacked yet.
     desk.put(RECORD, &record);
-    let picture = first.collected[0].asset.unwrap();
-    desk.ws.set_stack_membership(&picture, None).unwrap();
     let again = desk.collect();
     assert_eq!(
         (again.collected.len(), again.already_held),
@@ -472,6 +476,139 @@ fn a_collected_file_whose_row_was_refused_is_not_stored_twice() {
             3,
             "the photo, what it came back as and the result"
         );
+    }
+}
+
+/// A photo that was sent, whose edit came back while the stack of the two could not be written. With
+/// `held`, the library had the edit before. `name` is that of a new picture or of the photo itself.
+fn with_an_edit_apart(name: &str, held: bool) -> (Desk, Uuid, Uuid) {
+    let mut desk = Desk::new();
+    let photo = desk.import(&[("a.png", &picture("1"))])[0];
+    if held {
+        desk.import(&[("elsewhere.png", &picture("edited"))]);
+    }
+    let before = desk.ws.asset_ids().len();
+    desk.send(&[photo]);
+    desk.put(name, &picture("edited"));
+    desk.put(&format!("{name}.dop"), b"its sidecar");
+    let broken = Unwritable::make(&desk.ws, &photo);
+    let mut assets = Vec::new();
+    for turn in 0..2 {
+        let report = desk.collect();
+        assert!(!report.is_complete(), "{report:#?}");
+        let [apart] = &report.failed[..] else {
+            panic!("{report:#?}");
+        };
+        assert_eq!(apart.path, name);
+        assert!(apart.reason.contains("os error"), "{}", apart.reason);
+        assert!(report.collected.iter().all(|file| file.path != name));
+        let record = Record::read(&desk.folder()).unwrap().unwrap();
+        let edited = hash_bytes(&picture("edited")).to_hex();
+        let is_noted = record.files.values().any(|filed| filed.sha256 == edited);
+        assert!(!is_noted, "it does not count as collected");
+        assert_eq!(report.already_held, 0, "{report:#?}");
+        assert_eq!(desk.stack(&photo), None);
+        let new = usize::from(!held) + 1;
+        assert_eq!(desk.ws.asset_ids().len(), before + new, "turn {turn}");
+        assets.push(apart.asset.unwrap());
+    }
+    assert_eq!(assets[0], assets[1]);
+    broken.mend();
+    (desk, photo, assets[0])
+}
+
+const CAME_BACK: [(&str, bool); 4] = [
+    ("a_1.png", false),
+    ("a_1.png", true),
+    ("a.png", false),
+    ("a.png", true),
+];
+
+/// The library refused the record that stacks an edit. That is told, and the next collect makes good
+/// for it and stores nothing twice (#2089).
+#[test]
+fn an_edit_that_could_not_be_stacked_is_told_of_and_stacked_by_the_next_collect() {
+    for (name, held) in CAME_BACK {
+        let (mut desk, photo, edit) = with_an_edit_apart(name, held);
+        let of = if name == "a.png" { photo } else { edit };
+        assert_eq!(desk.attached(&of).len(), 1, "{name}: its sidecar found it");
+        let assets = desk.ws.asset_ids();
+        let report = desk.collect();
+        assert!(report.is_complete(), "{report:#?}");
+        assert_eq!((report.collected.len(), report.already_held), (0, 1));
+        let stack = desk.stack(&photo).expect("a stack").0;
+        assert_eq!(desk.stack(&edit), Some((stack, StackRole::Member)));
+        assert_eq!(desk.stack(&photo), Some((stack, StackRole::Primary)));
+        assert_eq!(desk.ws.asset_ids(), assets, "nothing is stored twice");
+        desk.is_settled();
+    }
+}
+
+/// Up to #2089 the record named such an edit as collected.
+#[test]
+fn an_edit_that_an_earlier_version_noted_without_its_stack_is_stacked() {
+    for (name, held) in CAME_BACK {
+        for names_the_edit in [true, false] {
+            let (mut desk, photo, edit) = with_an_edit_apart(name, held);
+            let mut record = Record::read(&desk.folder()).unwrap().unwrap();
+            let is_photo = name == "a.png";
+            let file = std::fs::symlink_metadata(desk.folder().join(name)).unwrap();
+            let filed = Filed {
+                asset: if is_photo { photo } else { edit },
+                what: if is_photo { What::Photo } else { What::Result },
+                sha256: desk.sidecar(&edit).hash.to_hex(),
+                seen: Some(Seen::of(&file)),
+                came_back: (is_photo && names_the_edit).then_some(edit),
+            };
+            record.files.insert(name.to_owned(), filed);
+            record.write(&desk.folder()).unwrap();
+
+            let assets = desk.ws.asset_ids();
+            let folder = desk.folder();
+            let would = desk.ws.collect_edits(&folder, true, &|| {}).unwrap();
+            assert_eq!(would.already_held, 1, "{would:#?}");
+            assert_eq!(desk.stack(&edit), None, "a dry run writes nothing");
+
+            let broken = Unwritable::make(&desk.ws, &photo);
+            let report = desk.collect();
+            assert_eq!(report.failed.len(), 1, "{report:#?}");
+            assert_eq!(report.failed[0].asset, Some(edit));
+            broken.mend();
+
+            let report = desk.collect();
+            assert!(report.is_complete(), "{report:#?}");
+            assert_eq!((report.collected.len(), report.already_held), (0, 1));
+            assert!(desk.ws.stack_of(&edit).is_some());
+            assert_eq!(desk.ws.stack_of(&edit), desk.ws.stack_of(&photo));
+            assert_eq!(desk.ws.asset_ids(), assets);
+            desk.is_settled();
+        }
+    }
+}
+
+/// What a person took apart stays so, also where the record of the folder does not know the edit.
+#[test]
+fn an_edit_that_was_taken_out_of_the_stack_stays_out() {
+    for (name, _) in CAME_BACK {
+        for takes_out_the_photo in [false, true] {
+            let mut desk = Desk::new();
+            let photo = desk.import(&[("a.png", &picture("1"))])[0];
+            desk.send(&[photo]);
+            let as_sent = Record::read(&desk.folder()).unwrap().unwrap();
+            desk.put(name, &picture("edited"));
+            let edit = desk.collect().collected[0].asset.unwrap();
+            assert!(desk.stack(&edit).is_some());
+            let out = if takes_out_the_photo { photo } else { edit };
+            desk.ws.set_stack_membership(&out, None).unwrap();
+            let is = (desk.stack(&photo), desk.stack(&edit));
+
+            desk.is_settled();
+            as_sent.write(&desk.folder()).unwrap();
+            let report = desk.collect();
+            assert!(report.is_complete(), "{report:#?}");
+            assert_eq!((desk.stack(&photo), desk.stack(&edit)), is, "{name}");
+            desk.is_settled();
+        }
     }
 }
 
