@@ -44,6 +44,8 @@ status: 6
   },
   "originals_hashed": 0,
   "pairs_apart": [],
+  "purged_pictures": [],
+  "purged_pictures_removed": 0,
   "schema": 1,
   "strays": [],
   "unread": [],

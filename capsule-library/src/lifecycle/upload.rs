@@ -953,7 +953,7 @@ impl Workspace {
     }
 
     /// The asset's persisted derivative blobs, read back from
-    /// `media/{YYYY}/{YYYY-MM}/derivatives/` and **encrypted** for the wire.
+    /// `derivatives/{YYYY}/{YYYY-MM}/` and **encrypted** for the wire.
     ///
     /// The library holds derivatives as plaintext, exactly as it holds the original: the local
     /// gallery paints them, and the ciphertext is re-derived here from the nonce prefix the

@@ -159,6 +159,8 @@ pub struct IntegrityReport {
     /// Every file under `media/` and then `derivatives/` that belongs to nothing, by path. It is no damage, and no repair
     /// touches one that is not a lost original.
     pub strays: Vec<Stray>,
+    /// The pictures under `derivatives/` of photos that were purged, by path. They are not in `strays`.
+    pub purged_pictures: Vec<Stray>,
     /// Every folder under `media/` that could not be read, and every file that may be a lost
     /// original and could not. What is in them is not known.
     pub unread: Vec<PathBuf>,
@@ -353,7 +355,7 @@ impl Workspace {
         }
         self.note_shared_folders(&mut report);
         report.strays = unclaimed.settle(self, &found, &report.findings);
-        report.strays.extend(self.stray_derivatives());
+        self.find_stray_derivatives(&found, &mut report);
         self.find_indexed_without_files(&found, &mut report);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
         assets.sort_unstable_by_key(|asset| asset.asset_id);

@@ -144,6 +144,8 @@ struct Emptied {
     outcome: Outcome,
     /// Why it was not purged.
     error: Option<String>,
+    /// Whether it was purged and its thumbnails were not found, so that they may still exist.
+    thumbnails_not_found: bool,
     /// What purging it alone was sized at.
     #[serde(skip)]
     bytes: u64,
@@ -189,12 +191,14 @@ fn plan(ws: &Workspace) -> Emptying {
                 asset_id,
                 outcome: Outcome::Planned,
                 error: None,
+                thumbnails_not_found: false,
                 bytes,
             },
             Err(error) => Emptied {
                 asset_id,
                 outcome: Outcome::Failed,
                 error: Some(error.to_string()),
+                thumbnails_not_found: false,
                 bytes: 0,
             },
         })
@@ -211,6 +215,7 @@ fn plan(ws: &Workspace) -> Emptying {
         asset_id,
         outcome: Outcome::Kept,
         error: None,
+        thumbnails_not_found: false,
         bytes: 0,
     }));
     Emptying {
@@ -233,7 +238,10 @@ fn purge(ws: &mut Workspace, mut plan: Emptying) -> Emptying {
             continue;
         }
         match ws.purge(&asset.asset_id) {
-            Ok(_) => asset.outcome = Outcome::Purged,
+            Ok(purged) => {
+                asset.outcome = Outcome::Purged;
+                asset.thumbnails_not_found = purged.pictures_not_found;
+            }
             Err(error) => {
                 tracing::error!(asset_id = %asset.asset_id, %error, "trash: an asset was not purged");
                 asset.outcome = Outcome::Failed;
@@ -316,6 +324,16 @@ fn show(report: &Emptying, dry_run: bool) {
     } else {
         println!("Deleted {count} for good, {bytes}. {MAY_STAY_IN_USE}");
         println!("If this library is on a server, run `capsule push` to send the change.");
+        let unseen = report.assets.iter().filter(|a| a.thumbnails_not_found);
+        let unseen = unseen.count();
+        if unseen > 0 {
+            println!(
+                "The thumbnails of {unseen} of these assets were not found in the library's folder \
+                 `derivatives`. If that folder is on a disk that is not connected, or was moved, they \
+                 are still there and still show the photos. Put it back and run \
+                 `capsule library check --repair` to delete them."
+            );
+        }
     }
 }
 
