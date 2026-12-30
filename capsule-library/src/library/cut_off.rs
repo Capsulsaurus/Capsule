@@ -1,5 +1,5 @@
 //! What a folder is that has no `.library/version.cbor`, which `init_library` writes last: the message
-//! for its owner. Goes by the names in it, and reads and changes no file.
+//! for its owner. Goes by the names in it, and reads no file.
 
 use std::path::Path;
 use std::{fs, io};
@@ -37,9 +37,13 @@ pub(crate) fn explain(root: &Path) -> Option<LibraryError> {
     if fs::symlink_metadata(root.join(".library/version.cbor")).is_ok() || is_empty(root) {
         return None;
     }
-    let is_as_made = MADE
-        .iter()
-        .all(|(folder, made)| holds_only(&root.join(folder), made).unwrap_or(false));
+    // The lock comes before the catalog, so a catalog without one is not of a cut-off creation.
+    let has_lock = root.join(".library/lock").is_file();
+    let is_in_order = has_lock || holds_only(&root.join("index"), &[]).unwrap_or(false);
+    let is_as_made = is_in_order
+        && MADE
+            .iter()
+            .all(|(folder, made)| holds_only(&root.join(folder), made).unwrap_or(false));
     if is_as_made {
         tracing::info!(root = %root.display(), "library: its creation was cut off");
         return Some(LibraryError::Unfinished(root.to_path_buf()));
@@ -49,6 +53,24 @@ pub(crate) fn explain(root: &Path) -> Option<LibraryError> {
         return Some(LibraryError::VersionMissing(root.to_path_buf()));
     }
     None
+}
+
+/// Remove from `root`, and with it, what an `init_library` that failed made there, and nothing else: a
+/// folder in which something else is stays. For its caller only, which knows that these files are its
+/// own.
+pub(crate) fn remove_made(root: &Path) -> io::Result<()> {
+    let _ = fs::remove_file(root.join(".library/version.cbor"));
+    for (folder, made) in MADE.iter().rev() {
+        let folder = root.join(folder);
+        for file in made.iter().filter(|name| !name.ends_with('/')) {
+            let _ = fs::remove_file(folder.join(file));
+        }
+        let _ = fs::remove_dir(folder);
+    }
+    if root.exists() {
+        return Err(io::ErrorKind::DirectoryNotEmpty.into());
+    }
+    Ok(())
 }
 
 /// Whether nothing is at `root`, or nothing in it.

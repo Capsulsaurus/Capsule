@@ -36,8 +36,8 @@ fn refuses(home: &Path, args: &[&str]) -> String {
 /// Every path under `folder`, with the bytes of each file.
 fn content(folder: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+    for entry in std::fs::read_dir(folder).expect("read the folder") {
+        let path = entry.expect("read the folder").path();
         if path.is_dir() {
             found.extend(content(&path));
         }

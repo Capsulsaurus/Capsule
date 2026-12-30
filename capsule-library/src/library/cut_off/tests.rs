@@ -40,6 +40,10 @@ fn whatever_a_cut_leaves_of_a_new_library_is_explained_and_left_alone() {
     let whole = TempDir::new().unwrap();
     let made = content(&cut_off(&whole));
     for (lost, bytes) in &made[1..] {
+        // The lock is there before any other file.
+        if lost.ends_with(".library") || lost.ends_with("lock") {
+            continue;
+        }
         for is_emptied in [false, true] {
             let tmp = TempDir::new().unwrap();
             let root = cut_off(&tmp);
@@ -91,13 +95,41 @@ fn a_folder_that_holds_more_is_not_to_be_removed() {
     }
 }
 
-/// `init` writes nothing where anything is, whatever it holds.
+/// It may be the index of a used library, or somebody's file: `init` takes the lock before it makes
+/// the catalog.
 #[test]
-fn a_file_with_a_name_of_capsules_is_left_alone() {
+fn a_catalog_without_a_lock_is_not_of_a_cut_off_creation() {
     let tmp = TempDir::new().unwrap();
     fs::create_dir(tmp.path().join("index")).unwrap();
     fs::write(tmp.path().join("index/library.sqlite"), b"my notes").unwrap();
-    refusals(tmp.path());
+    let [made, opened] = refusals(tmp.path());
+    assert!(matches!(made, LibraryError::DirectoryNotEmpty), "{made:?}");
+    assert!(matches!(opened, LibraryError::NoLibrary(_)), "{opened:?}");
+
+    let tmp = TempDir::new().unwrap();
+    let root = cut_off(&tmp);
+    fs::remove_file(root.join(".library/lock")).unwrap();
+    for refused in refusals(&root) {
+        assert!(
+            matches!(refused, LibraryError::VersionMissing(_)),
+            "{refused:?}"
+        );
+    }
+}
+
+/// A cut before the lock leaves empty folders.
+#[test]
+fn folders_without_a_file_are_of_a_cut_off_creation() {
+    let tmp = TempDir::new().unwrap();
+    for folder in ["media", "index"] {
+        fs::create_dir(tmp.path().join(folder)).unwrap();
+        for refused in refusals(tmp.path()) {
+            assert!(
+                matches!(refused, LibraryError::Unfinished(_)),
+                "{refused:?}"
+            );
+        }
+    }
 }
 
 #[test]
