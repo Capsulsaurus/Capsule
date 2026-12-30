@@ -116,10 +116,9 @@ pub(crate) fn scrub_unfinished_before(
         .filter_map(Result::ok)
     {
         let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) {
+        // By its name first, which the listing has. To look at every file of a large library takes a
+        // disk that seeks many minutes, and the open waits for this.
+        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) || !path.is_file() {
             continue;
         }
         match path.metadata().and_then(|m| m.modified()) {

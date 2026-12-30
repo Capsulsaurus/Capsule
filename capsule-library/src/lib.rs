@@ -13,6 +13,7 @@
 pub mod account;
 pub mod album_store;
 pub mod ambient;
+mod at_once;
 mod bounded;
 pub mod db;
 pub mod exif;

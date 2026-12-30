@@ -99,4 +99,4 @@ use counting::keeps;
 pub(super) mod counting;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

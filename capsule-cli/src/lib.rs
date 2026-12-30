@@ -24,7 +24,8 @@ use capsule_library::import::{
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, Places, StrandedOriginal, Workspace,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, StrandedOriginal,
+    Workspace,
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
@@ -93,6 +94,7 @@ pub mod metadata_time;
 pub mod moderation;
 pub mod network;
 pub mod oidc;
+mod opening;
 mod output;
 pub mod peer;
 pub mod peering_state;
@@ -1891,12 +1893,16 @@ async fn auth_register(
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
     let mut workspace = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params()).map_err(
-            |e| {
-                let why = describe_open_error(&e);
-                failed(&e, format!("Could not create the account: {why}"))
-            },
-        )?,
+        Workspace::open_watched(
+            library,
+            passphrase.as_bytes(),
+            DeviceTier::Normal.params(),
+            &mut opening::told(),
+        )
+        .map_err(|e| {
+            let why = describe_open_error(&e);
+            failed(&e, format!("Could not create the account: {why}"))
+        })?,
     );
     warn_unanchored(&workspace);
 
@@ -2522,8 +2528,13 @@ async fn auth_escrow(
 
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     let mut workspace = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
+        Workspace::open_watched(
+            library,
+            passphrase.as_bytes(),
+            DeviceTier::Normal.params(),
+            &mut opening::told(),
+        )
+        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
     );
     warn_unanchored(&workspace);
 
@@ -2748,7 +2759,7 @@ async fn auth_rotate_keys(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let passphrase = ask::library_passphrase(library, stdin.0)?;
-    let mut workspace = open_workspace_with(library, &passphrase)?;
+    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told())?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
@@ -3292,7 +3303,7 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// stderr, so every verb over such a library says why some assets are missing.
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let ws = open_workspace_with(library, &passphrase)?;
+    let ws = open_workspace_with(library, &passphrase, &mut opening::told())?;
     warn_unanchored(&ws);
     Ok(ws)
 }
@@ -3802,8 +3813,13 @@ fn describe_open_error(error: &LifecycleError) -> String {
 
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
-fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
-    opener().open(library, passphrase).map_err(|e| match &e {
+fn open_workspace_with(
+    library: &Path,
+    passphrase: &str,
+    watch: &mut dyn FnMut(OpenProgress),
+) -> Result<Workspace> {
+    let opened = opener().open_watched(library, passphrase, watch);
+    opened.map_err(|e| match &e {
         OpenError::Library(cause) => {
             let why = describe_open_error(cause);
             failed(cause, format!("Failed to open signed workspace: {why}"))
@@ -3825,13 +3841,14 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
             library.display()
         )));
     }
-    open_workspace_with(library, passphrase)
+    // Nothing may be printed over its screen.
+    open_workspace_with(library, passphrase, &mut |_| ())
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
 fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    opener().open_as_it_is(library, passphrase)
+    opener().open_as_it_is(library, passphrase, &mut opening::told())
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports

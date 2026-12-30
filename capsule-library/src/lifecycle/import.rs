@@ -1273,7 +1273,7 @@ impl Workspace {
     /// Every file is staged to `{name}.tmp` before any is renamed, so a crash while writing
     /// leaves the previous files. An asset's renames run sidecar, then sealed metadata blob, then
     /// provenance chain: the chain is what anchors an asset
-    /// ([`find_unanchored`](super::unanchored::find_unanchored)), so it lands last, and an
+    /// ([`UnanchoredSidecar`](super::UnanchoredSidecar)), so it lands last, and an
     /// interrupted first write leaves a chainless signed sidecar that `open` reports rather than
     /// a torn chain that counts as anchored and hides the asset.
     ///
@@ -1360,6 +1360,11 @@ impl Workspace {
         if let Some(rewrite) = rewrite {
             rewrite.commit()?;
         }
+        let mut copy = self.record_copy();
+        for asset in assets {
+            copy.changed(self.dir_of(asset), asset.asset_id);
+        }
+        drop(copy);
         tracing::trace!(
             assets = assets.len(),
             "signed artifacts renamed into place and fsynced: sidecar, blob, chain"
