@@ -24,8 +24,9 @@ use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
 use crate::import::relocate::{Volume, volume_for};
-use crate::import::roots::gone;
+use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::scanner::passed_over_files;
+use crate::import::sources::shares_copies;
 use crate::library::{LibraryError, available_bytes};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -451,12 +452,17 @@ fn read_plan(
     }
     let mut decider = Decider::new(config, source);
     let mut decisions = Vec::with_capacity(plan.actions.len());
+    let waiting = if shares_copies(config) {
+        waiting_bytes(&plan, volume)?
+    } else {
+        HashMap::new()
+    };
     for (candidate, _) in &plan.actions {
         if !go_on(far) {
             return Err(Box::new(ReadingStopped));
         }
         let mut hashes = Vec::new();
-        for (path, _) in &candidate.members {
+        for (path, role) in &candidate.members {
             far.files += 1;
             far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
             // Before the bytes are read, so that a change after it shows.
@@ -481,6 +487,17 @@ fn read_plan(
             if let Err(error) = &hash {
                 gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
             }
+            // As in the import, a copy of a file that waits does too.
+            let of = hash.as_ref().ok().and_then(|hash| waiting.get(hash));
+            let of = of.filter(|_| *role != MemberRole::Sidecar);
+            let hash = if let (Some(of), Ok(found)) = (of, &hash)
+                && db.find_by_hash(&found.to_hex())?.is_none()
+            {
+                plan.unread.insert(path.clone(), of.clone());
+                Err(io::Error::other(of.clone()))
+            } else {
+                hash
+            };
             let read = SeenSource {
                 stat,
                 hash: hash.as_ref().ok().copied(),
@@ -500,6 +517,44 @@ fn read_plan(
         return Err(Box::new(ReadingStopped));
     }
     Ok(plan)
+}
+
+/// The bytes of the files of `plan` that wait and may have a copy in it, with the reason for the copy.
+fn waiting_bytes(
+    plan: &ImportActionPlan,
+    volume: Option<&Volume>,
+) -> Result<HashMap<Hash32, String>, SourceGone> {
+    let mut of_size: HashMap<u64, usize> = HashMap::new();
+    let members = || plan.actions.iter().flat_map(|(c, _)| &c.members);
+    let size = |path: &Path| plan.seen(path).stat.map(|stat| stat.len);
+    for (path, _) in members() {
+        if let Some(size) = size(path) {
+            *of_size.entry(size).or_default() += 1;
+        }
+    }
+    let mut waiting = HashMap::new();
+    for (path, role) in members() {
+        let Some(reason) = plan.unread.get(path) else {
+            continue;
+        };
+        // One that stays does not wait.
+        let stays = volume.is_some_and(|volume| volume.leaves(path).is_some());
+        if stays || size(path).is_none_or(|size| of_size[&size] < 2) {
+            continue;
+        }
+        let read = SourceFile::open(path).and_then(hash_reader);
+        if let Ok(hash) = unless_gone(&plan.roots, path, read)?
+            && identifies_photo(*role, &hash)
+        {
+            waiting.insert(hash, waits_as_copy(path, reason));
+        }
+    }
+    Ok(waiting)
+}
+
+/// Why a copy of the file at `path`, which waits for the `reason`, waits too.
+pub(crate) fn waits_as_copy(path: &Path, reason: &str) -> String {
+    format!("it is a copy of {}, which waits: {reason}", path.display())
 }
 
 /// The candidates in the order of the run, none decided and none counted.

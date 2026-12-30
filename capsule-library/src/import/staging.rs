@@ -34,8 +34,13 @@ pub(crate) enum ReadError {
     Left(LeftInPlace),
     /// The scan could not read what would be signed of it
     /// ([`unread`](capsule_core::import::scan::ScanResult::unread)).
-    #[error("{0}")]
-    Unknown(String),
+    #[error("{reason}")]
+    Unknown {
+        /// Why.
+        reason: String,
+        /// Its bytes, where another file of the run may have the same and has to wait too.
+        hash: Option<Hash32>,
+    },
 }
 
 /// A source file that was read once, from its first byte to its last.

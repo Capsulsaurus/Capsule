@@ -473,3 +473,108 @@ fn a_file_the_scan_could_not_read_is_foretold_as_unreadable() {
         assert_eq!(done.collect::<Vec<_>>(), wanted, "{lost}");
     }
 }
+
+/// Pipeline S10: while the record of a photo does not read, a copy without a record waits too, in either
+/// drive mode. It would be imported without the date of the record, and the photo skipped as its
+/// duplicate ever after.
+#[test]
+fn the_copies_of_a_photo_that_waits_wait_with_it() {
+    use std::time::{Duration, SystemTime};
+
+    use crate::import::steady::faults::{Op, fail};
+    use crate::import::streaming::StreamedState;
+    use crate::import::streaming::tests::stream_plan;
+
+    // An export is not relocated.
+    for streams in [false, true] {
+        // The newest is first in the plan: the photo, and then its copy.
+        for ages in [[1, 2, 3], [2, 1, 3]] {
+            let case = format!("streams: {streams}, {ages:?}");
+            let dir = TempDir::new().unwrap();
+            let src = dir.path().join("Google Photos");
+            let photo = src.join("A/photo.jpg");
+            let copy = src.join("B/copy.jpg");
+            let other = src.join("B/other.jpg");
+            let bytes: [&[u8]; 3] = [b"one photo", b"one photo", b"different"];
+            for ((path, bytes), age) in [&photo, &copy, &other].into_iter().zip(bytes).zip(ages) {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+                let file = fs::File::options().write(true).open(path).unwrap();
+                let at = Duration::from_secs(1_600_000_000 - age * 3600);
+                file.set_modified(SystemTime::UNIX_EPOCH + at).unwrap();
+            }
+            let record = src.join("A/photo.jpg.json");
+            let json = br#"{"title":"photo.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#;
+            fs::write(&record, json).unwrap();
+            let lib = dir.path().join("library");
+            let mut ws = library(&lib);
+            let config = ImportConfig::default();
+            // What was foretold to be imported, how many assets the import then made, how many files it
+            // did not take, and what dates the library.
+            let mut run = || {
+                let extracted = TakeoutAdapter::new().extract(&[src.clone()]).unwrap();
+                let source = SourceMetadataIndex::from_extracted(&extracted);
+                let scan = extracted.to_scan_result();
+                let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
+                let mut foretold = Vec::new();
+                for (path, file) in foresee(&decided, &source).unwrap() {
+                    match file {
+                        FileForecast::Import { .. } => foretold.push(path),
+                        FileForecast::Skip(ImportOutcome::CorruptUnreadable(why))
+                            if path != record =>
+                        {
+                            assert!(why.contains("photo.jpg.json"), "{case}: {why}");
+                            assert!(why.contains("--exclude"), "{case}: {why}");
+                        }
+                        FileForecast::Skip(_) => {}
+                    }
+                }
+                let plan = plan(&scan, ws.db(), &config).unwrap();
+                let before = ws.asset_ids().len();
+                let failed = if streams {
+                    let report = stream_plan(&plan, &source, &mut ws, |_| {});
+                    let states = report.outcomes.iter().map(|outcome| &outcome.state);
+                    states
+                        .filter(|state| matches!(state, StreamedState::ImportFailed(_)))
+                        .count()
+                } else {
+                    let cancel = CancellationToken::new();
+                    let summary = execute_with_source_metadata(
+                        &plan,
+                        &mut ws,
+                        &config,
+                        &source,
+                        |_| {},
+                        &cancel,
+                    )
+                    .unwrap();
+                    let outcomes = summary.outcomes.iter().filter(|(path, _)| *path != record);
+                    outcomes
+                        .filter(|(_, outcome)| word(outcome) == "unreadable")
+                        .count()
+                };
+                let dates = ws.asset_ids().into_iter().map(|id| {
+                    let asset = ws.asset(&id).unwrap();
+                    asset.sidecar.capture_source.unwrap()
+                });
+                let dates: Vec<_> = dates.collect();
+                (foretold, (dates.len() - before, failed), dates)
+            };
+
+            fail(&record, Op::Read, 4);
+            let (foretold, made, _) = run();
+            assert_eq!(foretold, [other.clone()], "{case}");
+            assert_eq!(made, (1, 2), "{case}");
+            assert!(photo.is_file() && copy.is_file(), "{case}");
+
+            let (foretold, made, dates) = run();
+            assert_eq!((foretold.len(), made), (1, (1, 0)), "{case}");
+            assert!(dates.contains(&CaptureSource::Exporter), "{case}");
+
+            // What the library holds is a duplicate, whatever waits.
+            fail(&record, Op::Read, 4);
+            let (foretold, made, _) = run();
+            assert_eq!((foretold.len(), made), (0, (0, 1)), "{case}");
+        }
+    }
+}

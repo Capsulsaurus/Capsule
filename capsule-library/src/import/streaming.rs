@@ -468,6 +468,7 @@ where
         report.halted = Some(reason);
         Order::default()
     });
+    let reader = reader.dating_by(&order);
     let mut sources = Sources::new(&reader, &order, &plan.roots, None, ASIDE_BYTES);
     for (index, (candidate, _)) in plan.actions.iter().enumerate() {
         if report.is_halted() {

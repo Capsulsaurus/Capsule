@@ -449,6 +449,31 @@ fn a_half_of_a_live_photo_waits_for_the_other_and_not_for_its_name() {
     }
 }
 
+/// A copy of a half that waits does as well. It would be moved away alone, and the half stay behind as
+/// its duplicate.
+#[test]
+fn a_copy_of_a_half_that_waits_stays_with_it() {
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    let files = [
+        ("a/IMG_1.HEIC", iphone_heic(id)),
+        ("a/IMG_1.MOV", iphone_mov(id)),
+        ("b/copy.HEIC", iphone_heic(id)),
+    ];
+    for mode in [ImportMode::Relocate, ImportMode::Copy] {
+        let fixture = Fixture::with(&files);
+        let mut ws = library(&fixture.library());
+        faults::fail(&fixture.source().join("a/IMG_1.MOV"), Op::Open, 4);
+        let summary = import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(summary.error_count(), 3, "{mode:?}: {summary:?}");
+        for (name, _) in &files {
+            assert!(fixture.source().join(name).is_file(), "{mode:?}: {name}");
+        }
+
+        import(&mut ws, &fixture.source(), mode).unwrap();
+        assert_eq!(shown(&ws), (1, vec![2]), "{mode:?}");
+    }
+}
+
 // ── Kills ───────────────────────────────────────────────────────────────────
 
 const CHILD: &str = "CAPSULE_TEST_RELOCATE_CHILD";

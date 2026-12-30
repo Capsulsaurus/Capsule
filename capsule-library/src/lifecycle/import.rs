@@ -744,7 +744,9 @@ pub(crate) fn read_failed(src: &Path, error: ReadError) -> LifecycleError {
             reason,
         },
         ReadError::Io(error) => LifecycleError::Io(format!("read {}: {error}", src.display())),
-        ReadError::Unknown(reason) => LifecycleError::Io(format!("{}: {reason}", src.display())),
+        ReadError::Unknown { reason, .. } => {
+            LifecycleError::Io(format!("{}: {reason}", src.display()))
+        }
     }
 }
 

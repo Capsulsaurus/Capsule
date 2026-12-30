@@ -924,7 +924,13 @@ impl Decided {
                 tracing::warn!(path = %path.display(), %error, "import: the time and place in a primary file do not read; nothing of its group is imported");
                 let reason = waits_on(path, &error.to_string());
                 for (path, _) in self.taken.drain() {
-                    self.unread.insert(path, ReadError::Unknown(reason.clone()));
+                    self.unread.insert(
+                        path,
+                        ReadError::Unknown {
+                            reason: reason.clone(),
+                            hash: None,
+                        },
+                    );
                 }
                 None
             }
