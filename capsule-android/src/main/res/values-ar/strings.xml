@@ -602,10 +602,12 @@
     <string name="app_import_folders_check_running">جارٍ التحقق من الملفات…</string>
     <string name="app_import_folders_check_stale">غيّرت الاختيار بعد هذا التحقق. تحقق مجددًا لمعرفة ما سيُستورد.</string>
     <string name="app_import_folders_check_stop">إيقاف التحقق</string>
+    <string name="app_import_folders_count_by_file">مؤرخة بتاريخ ملفها لأنها لا تذكر وقت التقاطها: %s</string>
     <string name="app_import_folders_count_damaged">استُوردت لكن تعذّرت قراءة الصورة: %s</string>
     <string name="app_import_folders_count_duplicates">موجودة في المكتبة أو مكررة في المجلدات: %s</string>
     <string name="app_import_folders_count_excluded">مستبعدة بناءً على طلبك: %s</string>
     <string name="app_import_folders_count_failed">تعذّرت قراءتها أو استيرادها: %s</string>
+    <string name="app_import_folders_count_import_time">بلا تاريخ، لذا أخذت وقت الاستيراد: %s</string>
     <string name="app_import_folders_count_imported">المستوردة: %s</string>
     <string name="app_import_folders_count_links">روابط إلى مجلدات لم تُتبع: %s</string>
     <string name="app_import_folders_count_no_preview">بتنسيق لا يستطيع Capsule عرضه بعد: %s</string>

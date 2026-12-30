@@ -602,10 +602,12 @@
     <string name="app_import_folders_check_running">파일 확인 중…</string>
     <string name="app_import_folders_check_stale">이 확인 후에 선택을 변경했습니다. 무엇을 가져올지 보려면 다시 확인하세요.</string>
     <string name="app_import_folders_check_stop">확인 중단</string>
+    <string name="app_import_folders_count_by_file">촬영 시간이 없어 파일 날짜를 사용하는 항목: %s</string>
     <string name="app_import_folders_count_damaged">가져왔지만 이미지를 읽을 수 없음: %s</string>
     <string name="app_import_folders_count_duplicates">이미 보관함에 있거나 폴더에 중복됨: %s</string>
     <string name="app_import_folders_count_excluded">요청에 따라 제외됨: %s</string>
     <string name="app_import_folders_count_failed">읽거나 가져올 수 없음: %s</string>
+    <string name="app_import_folders_count_import_time">날짜가 없어 가져온 시간이 지정된 항목: %s</string>
     <string name="app_import_folders_count_imported">가져옴: %s</string>
     <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
     <string name="app_import_folders_count_no_preview">Capsule이 아직 표시할 수 없는 형식: %s</string>

@@ -51211,6 +51211,88 @@
         }
       }
     },
+    "app.import_folders.count.by_file": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مؤرخة بتاريخ ملفها لأنها لا تذكر وقت التقاطها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach ihrer Datei datiert, weil sie keine Aufnahmezeit nennen: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dated by their file, because they do not say when they were taken: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con la fecha de su archivo, porque no indican cuándo se tomaron: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datés d’après leur fichier, car ils n’indiquent pas leur date de prise de vue : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "फ़ाइल की तारीख वाली, क्योंकि इनमें खींचे जाने का समय नहीं है: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con la data del loro file, perché non indicano quando sono stati scattati: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撮影日時がなく、ファイルの日付を使うもの: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "촬영 시간이 없어 파일 날짜를 사용하는 항목: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com a data do arquivo, porque não informam quando foram feitos: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "С датой своего файла, так как время съёмки в них не указано: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有拍摄时间，使用文件日期：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有拍攝時間，使用檔案日期：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.damaged": {
       "localizations": {
         "ar": {
@@ -51535,6 +51617,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法讀取或匯入：%@"
+          }
+        }
+      }
+    },
+    "app.import_folders.count.import_time": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بلا تاريخ، لذا أخذت وقت الاستيراد: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Datum, haben daher die Zeit des Imports: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Without a date, so they got the time of the import: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin fecha, así que recibieron la hora de la importación: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sans date, ils ont reçu l’heure de l’importation : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "बिना तारीख, इसलिए इंपोर्ट का समय मिला: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Senza data, quindi hanno ricevuto l’ora dell’importazione: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日付がなく、読み込み日時を付けたもの: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "날짜가 없어 가져온 시간이 지정된 항목: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem data, então receberam a hora da importação: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без даты, поэтому получили время импорта: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有日期，已使用导入时间：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有日期，已使用匯入時間：%@"
           }
         }
       }
