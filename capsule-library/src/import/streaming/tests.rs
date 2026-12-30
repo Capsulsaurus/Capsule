@@ -1503,3 +1503,52 @@ fn a_streamed_folder_becomes_an_album_and_its_files_have_the_flag() {
     }
     assert_eq!(ws.albums().len(), 2);
 }
+
+/// Import `src` in the streaming window, with everything it uploads held by the server.
+fn stream(ws: &mut Workspace, src: &Path) -> StreamingReport {
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.to_path_buf()]).unwrap();
+    let plan = plan(&scanned, ws.db(), &config).unwrap();
+    let options = StreamingOptions {
+        config: &config,
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+    execute_streaming(&plan, ws, options, noop_event).unwrap()
+}
+
+/// Rule J3 in the streaming window.
+#[test]
+fn a_streamed_file_that_fails_after_it_was_written_is_settled_by_the_next_open() {
+    use crate::import::record::tests::{allow_rows, refuse_rows};
+    use crate::import::record::{ImportRecords, RecordedOutcome};
+
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    write_sources(src.path(), 1);
+    let mut ws = signed_workspace(lib.path());
+    refuse_rows(&ws);
+    let report = stream(&mut ws, src.path());
+    assert!(
+        matches!(report.outcomes[0].state, StreamedState::ImportFailed(_)),
+        "{report:?}"
+    );
+    allow_rows(&ws);
+    drop(ws);
+
+    let params = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let ws = Workspace::open(lib.path(), b"passphrase", params).unwrap();
+    let records = ImportRecords::of(lib.path());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.files[0].outcome, RecordedOutcome::Imported);
+    assert_eq!(ws.asset_ids(), [run.files[0].asset_id.unwrap()]);
+}

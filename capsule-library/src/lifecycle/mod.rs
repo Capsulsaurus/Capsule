@@ -963,6 +963,9 @@ pub struct Workspace {
     displaced: BTreeMap<Uuid, placement::Displaced>,
     /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
     stages: Option<Arc<dyn StageObserver>>,
+    /// The last asset whose import failed once its signed files were on disk, so that the next open
+    /// has it all the same.
+    kept_though_failed: Option<Uuid>,
     /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
     /// with the tiers the feed lists of each, where that is known.
     ///

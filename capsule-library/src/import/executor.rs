@@ -1125,6 +1125,7 @@ fn execute_candidate(
                         record.leave_open();
                     }
                     LifecycleError::LeftInPlace { reason, .. } => record.left(asset_id, *reason),
+                    _ if workspace.may_be_kept(&asset_id) => record.leave_open(),
                     _ => record.failed(asset_id, e.to_string()),
                 }
                 let next = seen_size(&decided, path);

@@ -703,7 +703,11 @@ where
         ) {
             Ok(i) => i,
             Err(e) => {
-                record.failed(asset_id, e.to_string());
+                if workspace.may_be_kept(&asset_id) {
+                    record.leave_open();
+                } else {
+                    record.failed(asset_id, e.to_string());
+                }
                 let next = seen_size(&decided, path);
                 if let Some(found) = trouble_behind(&e, workspace.root(), next) {
                     halted = Some(ImportStop::from(found).into());

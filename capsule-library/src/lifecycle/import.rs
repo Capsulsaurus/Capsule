@@ -1642,6 +1642,22 @@ impl Workspace {
         committed
     }
 
+    /// Note that `asset`, whose import fails, may be in the library all the same: its chain is there, or
+    /// cannot be looked for.
+    fn keep_if_written(&mut self, asset: &AssetState) {
+        if !matches!(self.provenance_path(asset).try_exists(), Ok(false)) {
+            let asset_id = asset.asset_id;
+            tracing::warn!(%asset_id, "import: it failed after its signed files were written; the next open settles it");
+            self.kept_though_failed = Some(asset_id);
+        }
+    }
+
+    /// Whether the import of `asset_id`, which failed, may have left the asset in the library. Its
+    /// record is for the next open to settle then.
+    pub(crate) fn may_be_kept(&self, asset_id: &Uuid) -> bool {
+        self.kept_though_failed.as_ref() == Some(asset_id)
+    }
+
     /// Tell `observer` each stage every later import reaches, replacing whoever was told before.
     /// `None` stops it.
     pub fn observe_import(&mut self, observer: Option<Arc<dyn StageObserver>>) {
@@ -2160,7 +2176,11 @@ impl Workspace {
         match original {
             SealedFrom::Copy(staged, file) => {
                 drop(file);
-                self.write_staged_asset(&asset, OriginalToWrite::Staged(staged))?;
+                if let Err(error) = self.write_staged_asset(&asset, OriginalToWrite::Staged(staged))
+                {
+                    self.keep_if_written(&asset);
+                    return Err(error);
+                }
             }
             SealedFrom::InPlace(held) => flushed = self.write_relocated_asset(&asset, &held)?,
         }
@@ -2180,8 +2200,11 @@ impl Workspace {
             if let Err(error) = indexed {
                 tracing::error!(%asset_id, %error, "import: a relocated original has no index row; the next open writes it");
             }
-        } else {
-            self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)?;
+        } else if let Err(error) =
+            self.index_asset_with_original(&asset, bytes, OriginalOwner::Device)
+        {
+            self.keep_if_written(&asset);
+            return Err(error);
         }
 
         // Move mode: release the source only after the durable, self-verified commit — unless
