@@ -815,9 +815,13 @@ run = "bunx biome check ."
 dir = "capsule-docs"
 run = "bun run test"
 
+# Without its packages the build downloads for a minute and then fails on a missing module.
 [tasks.build-docs]
 dir = "capsule-docs"
-run = "bun run build"
+run = [
+  "test -d node_modules || { echo 'capsule-docs has no node_modules. Run: mise run setup' >&2; exit 1; }",
+  "bun run build",
+]
 
 # The long-running and passthrough tasks are `raw` so they own the terminal. Arguments after
 # `--` reach the underlying CLI: `mise run dev-docs -- --port 4000`.

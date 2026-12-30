@@ -1304,7 +1304,8 @@ impl Workspace {
     /// between leaves bundles this workspace restores but no view can see. This closes that
     /// window on the next open, through the same per-asset path
     /// [`rebuild_index`](crate::library::rebuild_index) uses, plus the device-owned original's
-    /// cache row the import would have written.
+    /// cache row the import would have written
+    /// ([`reconcile_originals`](Self::reconcile_originals)).
     ///
     /// Cheap when nothing is missing: one key-only `SELECT uuid FROM assets` compared against
     /// the ids already restored in memory; no file is re-read unless its id is missing. A
@@ -1329,6 +1330,7 @@ impl Workspace {
                 indexed = indexed.len(),
                 "reconcile: every restored asset has an index row"
             );
+            self.reconcile_originals(&indexed);
             return;
         }
         for asset in &missing {
@@ -1350,30 +1352,57 @@ impl Workspace {
                 return;
             }
         };
-        for asset in missing.iter().filter(|asset| {
-            reindexed.contains(&asset.asset_id) && self.has_original(&asset.asset_id)
-        }) {
+        tracing::info!(
+            missing = missing.len(),
+            reconciled = reindexed.len(),
+            "reconcile: unindexed bundles re-indexed from their sidecars"
+        );
+        let mut indexed = indexed;
+        indexed.extend(reindexed.iter().map(Uuid::to_string));
+        self.reconcile_originals(&indexed);
+    }
+
+    /// Write the row of every original that is here and has none, of the assets in `indexed`. One whose
+    /// folder nothing names gets none ([`with_told_folder`](Self::with_told_folder)), and has it at the next
+    /// open once its files are back.
+    fn reconcile_originals(&self, indexed: &std::collections::HashSet<String>) {
+        let recorded = match self.library.db.assets_with_original() {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(%error, "reconcile: could not list the indexed originals; skipping");
+                return;
+            }
+        };
+        let mut without: Vec<&AssetState> = self.assets.values().collect();
+        without.retain(|asset| {
+            let id = asset.asset_id.to_string();
+            !recorded.contains(&id) && indexed.contains(&id) && self.has_original(&asset.asset_id)
+        });
+        let found = without.len();
+        let mut written = 0usize;
+        for asset in self.with_told_folder(without) {
             let bytes = asset
                 .chain
                 .records()
                 .last()
                 .map_or(0, |head| head.manifest.core.plaintext_size);
-            if let Err(e) = self.index_original_representation(
+            match self.write_original_row(
                 asset,
                 usize::try_from(bytes).unwrap_or(usize::MAX),
                 super::import::OriginalOwner::Device,
             ) {
-                tracing::warn!(
+                Ok(()) => written += 1,
+                Err(error) => tracing::warn!(
                     asset_id = %asset.asset_id,
-                    error = %e,
+                    %error,
                     "reconcile: original's cache row not written; the asset is indexed"
-                );
+                ),
             }
         }
-        tracing::info!(
-            missing = missing.len(),
-            reconciled = reindexed.len(),
-            "reconcile: unindexed bundles re-indexed from their sidecars"
+        tracing::debug!(
+            found,
+            written,
+            "reconcile: looked at the originals without a row"
         );
     }
 

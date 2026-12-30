@@ -45,6 +45,11 @@ hooks {
       // guard that fails when one appears elsewhere (#428). One small crate, so it is cheap.
       ["test-rust-release"]   { glob = "**/*.rs"; check = "mise run test-rust-release"; depends = "test-rust" }
 
+      // Documentation links, which clippy does not check and CI's Rust job does. No `depends`, so a
+      // broken link shows early: cargo's target-dir lock makes it and the other cargo steps take turns to
+      // build, and it overlaps the tests while they run.
+      ["doc-check-rust"]      { glob = "**/*.rs"; check = "mise run doc-check-rust" }
+
       // The boundary gates out of `check-rust` that cost seconds, not minutes. They are
       // deliberately a subset: `openapi-check-kynos` codegen-links capsule-server and the
       // whole Kynos tree, and `build-*`/`gen-bindings`/`verify-examples` are fresh builds,
@@ -68,6 +73,9 @@ hooks {
 
       ["format-check-docs"]   { glob = "capsule-docs/**/*.{ts,tsx,js,jsx,json,jsonc,css,astro,md,mdx}"; check = "mise run format-check-docs" }
       ["lint-check-docs"]     { glob = "capsule-docs/**/*.{ts,tsx,js,jsx,json,jsonc,css,astro,md,mdx}"; check = "mise run lint-check-docs" }
+      // The site build refuses a link that has its own text or no target. The glob mirrors the `docs`
+      // paths filter in ci.yml, so that the two run on the same files: keep them in step.
+      ["build-docs"]          { glob = List("capsule-docs/**", "capsule-cli/cli-surface.json", "capsule-server/openapi.json", "capsule-sdk/bindings-surface.json", "capsule-wasm/wasm-surface.d.ts", "capsule-core/metadata-schema.json", "biome.jsonc", "mise.toml", "mise-tasks/**", ".github/workflows/ci.yml"); check = "mise run build-docs" }
 
       ["format-check-kotlin"] { glob = "**/*.{kt,kts}"; check = "mise run format-check-kotlin" }
       ["lint-check-kotlin"]   { glob = "**/*.{kt,kts}"; check = "mise run lint-check-kotlin"; depends = "format-check-kotlin" }

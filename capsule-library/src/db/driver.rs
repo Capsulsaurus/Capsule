@@ -801,6 +801,15 @@ impl DatabaseDriver {
         rows.collect()
     }
 
+    /// The ids that have a row for their original.
+    pub fn assets_with_original(&self) -> Result<HashSet<String>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT uuid FROM cached_representations WHERE tier = 'original'")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// The ids that have any cached representation row.
     pub fn represented_assets(&self) -> Result<Vec<String>, rusqlite::Error> {
         let mut stmt = self
