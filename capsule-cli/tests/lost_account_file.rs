@@ -1,5 +1,6 @@
-//! A library that lost `.library/account.cbor`, through the real `capsule` binary: each command
-//! that would open it refuses, says which file to put back, and changes nothing.
+//! A library that lost a file with its keys, `.library/account.cbor` or `.library/albums.cbor`,
+//! through the real `capsule` binary: each command that would open it refuses, says which file to
+//! put back, and changes nothing.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -77,6 +78,15 @@ fn contents(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 #[test]
 fn a_library_that_lost_its_account_file_opens_again_once_it_is_back() {
+    refused_until_it_is_back("account.cbor");
+}
+
+#[test]
+fn a_library_that_lost_its_album_keys_opens_again_once_they_are_back() {
+    refused_until_it_is_back("albums.cbor");
+}
+
+fn refused_until_it_is_back(lost: &str) {
     let scratch = ScratchDir::new();
     let home = scratch.0.as_path();
     let library = home.join("library");
@@ -88,9 +98,9 @@ fn a_library_that_lost_its_account_file_opens_again_once_it_is_back() {
     ws.create_album("Trip").expect("create an album");
     drop(ws);
 
-    let account = library.join(".library").join("account.cbor");
-    let kept = home.join("account.cbor");
-    std::fs::rename(&account, &kept).expect("take the account file away");
+    let file = library.join(".library").join(lost);
+    let kept = home.join(lost);
+    std::fs::rename(&file, &kept).expect("take the file away");
     let before = contents(&library);
 
     let at = library.to_str().expect("scratch paths are UTF-8");
@@ -104,12 +114,15 @@ fn a_library_that_lost_its_account_file_opens_again_once_it_is_back() {
         let said = [out.stdout, out.stderr].concat();
         let said = String::from_utf8_lossy(&said);
         assert!(!out.status.success(), "{args:?} succeeded:\n{said}");
-        assert!(said.contains(".library/account.cbor"), "{args:?}:\n{said}");
+        assert!(
+            said.contains(&format!(".library/{lost}")),
+            "{args:?}:\n{said}"
+        );
         assert!(said.contains("from a backup"), "{args:?}:\n{said}");
         assert!(contents(&library) == before, "{args:?} changed the library");
     }
 
-    std::fs::rename(&kept, &account).expect("put the account file back");
+    std::fs::rename(&kept, &file).expect("put the file back");
     let out = capsule(home, &list);
     assert!(out.status.success(), "{out:?}");
     let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open the library");

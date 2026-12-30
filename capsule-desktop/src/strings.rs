@@ -74,7 +74,10 @@ impl Strings {
             Refusal::NotEmpty => plain("app.open_library.refused.not_empty"),
             Refusal::NoLibrary => plain("app.open_library.refused.no_library"),
             Refusal::Newer => plain("app.open_library.refused.newer"),
-            Refusal::KeysMissing => plain("app.open_library.refused.keys_missing"),
+            Refusal::KeysMissing { file } => self.with(
+                "app.open_library.refused.keys_missing",
+                &[("file", Value::Str(file))],
+            ),
             Refusal::Other(detail) => self.with(
                 "app.open_library.refused.other",
                 &[("detail", Value::Str(detail))],

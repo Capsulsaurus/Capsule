@@ -4909,7 +4909,7 @@
               "takes_value": false
             }
           ],
-          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new one. Every later command needs the same one.",
+          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', has you choose one and type it twice, or takes the line that --passphrase-stdin gives it. Every later command needs the same one, and nobody can reset it.",
           "name": "init"
         },
         {

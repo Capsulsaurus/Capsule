@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, one {# फ़ोटो या वीडियो} other {# फ़ोटो और वीडियो}}",
   "app.open_library.refused.in_use": "किसी दूसरे प्रोग्राम ने यह लाइब्रेरी खोल रखी है ({host} पर प्रोसेस {pid})। उसे वहाँ बंद करें, फिर दोबारा कोशिश करें।",
   "app.open_library.refused.in_use_here": "यह लाइब्रेरी पहले से Capsule की दूसरी विंडो में खुली है। उसी विंडो का इस्तेमाल करें, या उसे बंद करके दोबारा कोशिश करें।",
-  "app.open_library.refused.keys_missing": "इस लाइब्रेरी की कुंजियों वाली फ़ाइल (.library/account.cbor) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।",
+  "app.open_library.refused.keys_missing": "इस लाइब्रेरी की कुंजियों वाली फ़ाइल ({file}) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।",
   "app.open_library.refused.network": "यह फ़ोल्डर नेटवर्क ड्राइव ({kind}) पर है। लाइब्रेरी इस कंप्यूटर की डिस्क पर बनाएँ। आप नेटवर्क ड्राइव से फ़ोटो फिर भी इंपोर्ट कर सकते हैं।",
   "app.open_library.refused.newer": "Capsule के नए वर्शन ने इस लाइब्रेरी को बदला है। इसे खोलने के लिए Capsule अपडेट करें।",
   "app.open_library.refused.no_library": "इस फ़ोल्डर में कोई Capsule लाइब्रेरी नहीं है।",

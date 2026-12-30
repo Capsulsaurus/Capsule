@@ -7,6 +7,7 @@ audit:
   digest: sha256:4c63139607058a286774c6724aa57d9f7176cd6726d1aa0806f3a54d9f843673
 governs:
   - xtask/src/bench_apps.rs
+  - xtask/src/rehearse_import.rs
   - capsule-library/src/import/progress.rs
   - capsule-library/src/lifecycle/search/tests/scale.rs
   - capsule-sdk/src/events.rs
@@ -141,6 +142,54 @@ has a display without a graphics card, so what a real screen adds is not measure
 memory grew from run to run because the allocator keeps what was freed, so a later row's peak is above what it would have
 alone. The lists of a library of 300,000 generated photos took 22 MB. Memory with that many real photos was not measured.
 
+### A rehearsed import
+
+The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy
+JPEGs of 24 megapixels and 2 videos of 512 MB. The release build on the same machine with 31 GB of memory, on btrfs, at
+a load of about 16 to 20 from other work.
+
+The copying import was killed 8 times and the one that moves its files 20 times. No kill lost a file that the import had
+said was done, and the run after them finished. Eleven of the 20 found an original in the library whose signed chain was
+not yet there, three of them with a name such as `readings.cbor`, `notes.tmp` and `README`, and the next open put each
+back where it was. All 2,531 dates were right. The dates, albums, stacks, flags and stars were the same after the index
+was deleted and rebuilt, and each of the 92 exported files had the bytes of its source. After each of these steps the
+originals were compared with the generated files again, in their bytes, their recorded names and the endings they have in
+the library. The import that moves its files left the 24 that it must not take whole and where they were, and named each
+with its reason.
+
+**Every kill is one of the process**, which keeps what the system has cached. They say nothing about a power cut or a
+drive that is pulled out. The sandbox has faults for power and disks
+([#1556](https://github.com/Capsulsaurus/Capsule/issues/1556)), and no rehearsal has run with them.
+
+| Step                                               | Copy    | Relocate | Peak memory, the higher |
+| -------------------------------------------------- | ------- | -------- | ----------------------- |
+| Import what the killed runs left                   | 24.40 s | 47.22 s  | 0.27 GiB                |
+| Import the same folder again, which adds nothing   | 2.60 s  | 1.43 s   | 0.27 GiB                |
+| Open the library, with its files in memory already | 2.12 s  | 1.41 s   | 0.27 GiB                |
+| Check the content of every original                | 2.83 s  | 2.51 s   | 0.27 GiB                |
+| Rebuild the index                                  | 7.82 s  | 17.64 s  | 0.06 GiB                |
+| Import the 24 large photos, by copying in both     | 7.48 s  | 4.02 s   | 2.46 GiB                |
+| Import the 2 large videos, by copying in both      | 5.89 s  | 5.76 s   | 0.27 GiB                |
+
+The killed runs left 1,332 files to copy and 699 to move, so the first row does not compare the modes. Before the
+library's version 3 and at a lower load, 1,321 files were copied in 17.13 s and 1,216 moved in 16.22 s. Whether only the
+load made the difference is not known.
+
+At those rates 10 TB in 300,000 files take 1.7 days in the run that copied and 1.2 days in the one that relocated, at
+0.31 s and 0.17 s a photo and 174 and 178 MiB/s for videos. Earlier runs took 1.2 to 1.6 days. **All are estimates** from generated files on this machine's local disk while other
+work ran. All come from copying, because the rate is measured without `--relocate`, so they do not compare the modes. A
+network share and a spinning disk with ZFS are untested.
+
+An import of 2,000 generated files of 4 KB flushed 18,049 times when it moved them, which is 9 for each file, and 12,049
+times when it copied them, which is 6. That is 2.7 million flushes for 300,000 files that are moved. If a spinning disk
+takes 8 to 15 ms for each, they alone take 6 to 11 hours, which is an estimate and not a run.
+
+How the memory of an import grows with its files is not measured. At 3,000 files or fewer the 0.27 GiB in the table is
+the same for every command that opens the library, so it hides what the files take.
+
+**The numbers for 300,000 files are not taken yet**, and those above do not stand for them: an open and its memory grow
+with the library.
+
 ## Validation
 
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
@@ -148,11 +197,28 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-core/src/media/tests.rs::measures_an_avif_preview` prints the tiers', and
 `capsule-desktop/tests/pace.rs` the Linux app's.
 
+`mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
+of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it
+again after each, checks the content, flags and rates photos, deletes the index and rebuilds it, and exports the picks.
+It hashes the files itself, so that the library is not asked whether it is whole. Last it measures the rate on photos of
+24 megapixels and large videos. It fails on a missed target of
+[#1907](https://github.com/Capsulsaurus/Capsule/issues/1907): 8 GiB of memory, 60 s to open, and 7 days for 10 TB.
+`-- --dir` puts it on another disk.
+
+It does this twice, for an import that copies and for `--relocate`; `-- --mode` chooses one. It cuts the move of eleven chosen files
+between the rename of the original and that of its chain, and fails if no kill found that state on the disk. A moved file
+must be whole in one of its two places after each kill, and at the end be the same file on the disk and not a copy. Files that must
+stay, such as `.DS_Store` and another Capsule library, have to stay whole, and the report of the moving import has to
+name each. Files called `readings.cbor`, `README` or with other names that are odd for a photo have to arrive, with that
+name in their record. `xtask/src/rehearse_import/check/tests.rs` tests that it finds a lost, changed or doubled
+file, and `xtask/src/rehearse_import/strays/tests.rs` that it finds one the report does not name.
+
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing
 enforces :rule[M8] today.
 
 ## Gaps
 
+- An import of 300,000 files is not measured: [#2023](https://github.com/Capsulsaurus/Capsule/issues/2023).
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - Search and location miss budgets at a million assets: [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:

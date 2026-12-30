@@ -393,6 +393,11 @@ pub enum LifecycleError {
     /// would write over the keys. Nothing was written; the file has to be put back.
     #[error("the library was used, and its account file is missing: {}", .0.display())]
     AccountFileMissing(PathBuf),
+    /// The library has no album keystore, and holds something of an album. New keys would open none
+    /// of it, and what was sealed under them would be lost once the keystore came back. Nothing was
+    /// written; the file has to be put back.
+    #[error("the library had an album, and the file with its albums' keys is missing: {}", .0.display())]
+    AlbumKeysMissing(PathBuf),
     /// The durable album-key store could not be read or written. Never
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]

@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "이 보관함의 키가 들어 있는 파일(.library/account.cbor)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요.",
+    "message": "이 보관함의 키가 들어 있는 파일({file})이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요.",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "이 폴더는 네트워크 드라이브({kind})에 있습니다. 보관함은 이 컴퓨터의 디스크에 만드세요. 네트워크 드라이브에서 사진을 가져오는 것은 가능합니다.",

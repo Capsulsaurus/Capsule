@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "Manca il file che contiene le chiavi di questa libreria (.library/account.cbor). Ripristinalo da un backup della libreria, poi riprova.",
+    "message": "Manca il file che contiene le chiavi di questa libreria ({file}). Ripristinalo da un backup della libreria, poi riprova.",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "Questa cartella si trova su un'unità di rete ({kind}). Crea la libreria su un disco di questo computer. Puoi comunque importare le foto dall'unità di rete.",

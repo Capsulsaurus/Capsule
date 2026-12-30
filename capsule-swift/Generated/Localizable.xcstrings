@@ -69202,79 +69202,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الملف الذي يحتوي على مفاتيح هذه المكتبة (.library/account.cbor) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى."
+            "value": "الملف الذي يحتوي على مفاتيح هذه المكتبة (%@) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut."
+            "value": "Die Datei mit den Schlüsseln dieser Mediathek (%@) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again."
+            "value": "The file that holds this library's keys (%@) is missing. Put it back from a backup of the library, then try again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Falta el archivo que contiene las claves de esta fototeca (.library/account.cbor). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo."
+            "value": "Falta el archivo que contiene las claves de esta fototeca (%@). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le fichier qui contient les clés de cette photothèque (.library/account.cbor) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez."
+            "value": "Le fichier qui contient les clés de cette photothèque (%@) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "इस लाइब्रेरी की कुंजियों वाली फ़ाइल (.library/account.cbor) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।"
+            "value": "इस लाइब्रेरी की कुंजियों वाली फ़ाइल (%@) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manca il file che contiene le chiavi di questa libreria (.library/account.cbor). Ripristinalo da un backup della libreria, poi riprova."
+            "value": "Manca il file che contiene le chiavi di questa libreria (%@). Ripristinalo da un backup della libreria, poi riprova."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このライブラリの鍵が入ったファイル（.library/account.cbor）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。"
+            "value": "このライブラリの鍵が入ったファイル（%@）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 보관함의 키가 들어 있는 파일(.library/account.cbor)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요."
+            "value": "이 보관함의 키가 들어 있는 파일(%@)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O arquivo que guarda as chaves desta biblioteca (.library/account.cbor) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo."
+            "value": "O arquivo que guarda as chaves desta biblioteca (%@) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отсутствует файл с ключами этой медиатеки (.library/account.cbor). Восстановите его из резервной копии медиатеки и повторите попытку."
+            "value": "Отсутствует файл с ключами этой медиатеки (%@). Восстановите его из резервной копии медиатеки и повторите попытку."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存放此资料库密钥的文件（.library/account.cbor）不见了。请从资料库的备份中恢复它，然后重试。"
+            "value": "存放此资料库密钥的文件（%@）不见了。请从资料库的备份中恢复它，然后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "存放此圖庫密鑰的檔案（.library/account.cbor）不見了。請從圖庫的備份中還原它，然後再試一次。"
+            "value": "存放此圖庫密鑰的檔案（%@）不見了。請從圖庫的備份中還原它，然後再試一次。"
           }
         }
       }

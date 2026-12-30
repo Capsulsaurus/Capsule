@@ -7,7 +7,7 @@
 //! 3. `xtask screenshot-compose --input <capture.png> --output <hero.png>` — mask, shadow and pad
 //!    the capture into the image the README embeds ([`compose`]).
 
-mod capture_exif;
+pub(crate) mod capture_exif;
 mod compose;
 mod manifest;
 mod seed;

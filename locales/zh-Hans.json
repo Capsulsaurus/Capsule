@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "存放此资料库密钥的文件（.library/account.cbor）不见了。请从资料库的备份中恢复它，然后重试。",
+    "message": "存放此资料库密钥的文件（{file}）不见了。请从资料库的备份中恢复它，然后重试。",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "此文件夹位于网络驱动器（{kind}）上。请在这台电脑的磁盘上创建资料库。您仍然可以从网络驱动器导入照片。",

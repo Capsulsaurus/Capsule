@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, one {# фото или видео} few {# фото и видео} many {# фото и видео} other {# фото и видео}}",
   "app.open_library.refused.in_use": "Медиатека открыта в другой программе (процесс {pid} на {host}). Закройте её там и повторите попытку.",
   "app.open_library.refused.in_use_here": "Эта медиатека уже открыта в другом окне Capsule. Перейдите в то окно или закройте его и повторите попытку.",
-  "app.open_library.refused.keys_missing": "Отсутствует файл с ключами этой медиатеки (.library/account.cbor). Восстановите его из резервной копии медиатеки и повторите попытку.",
+  "app.open_library.refused.keys_missing": "Отсутствует файл с ключами этой медиатеки ({file}). Восстановите его из резервной копии медиатеки и повторите попытку.",
   "app.open_library.refused.network": "Эта папка находится на сетевом диске ({kind}). Создайте медиатеку на диске этого компьютера. Импортировать фото с сетевого диска всё равно можно.",
   "app.open_library.refused.newer": "Эту медиатеку изменила более новая версия Capsule. Обновите Capsule, чтобы открыть её.",
   "app.open_library.refused.no_library": "В этой папке нет медиатеки Capsule.",
