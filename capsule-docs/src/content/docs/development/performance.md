@@ -156,9 +156,28 @@ with the files in memory already.
 | 49,996 | 118.9 s in one run     | 7.81 s, 7.78 to 7.85 s | 3            | 4 to 25  |
 
 Each is the median, and the fastest to the slowest. The builds took turns, except at 49,996, where the build before ran
-once and at a higher load. An open runs on one core, and its peak memory did not change: 1.6 GiB at 49,996. From the last
+once and at a higher load. An open runs on one core. From the last
 two rows, 300,000 photos would open in about 45 s, which is an estimate and not a run. With the files not in memory, on a
 spinning disk or over a network it takes longer, and that is not measured.
+
+### Memory of an open library
+
+An open library holds the records of all its photos. The build before kept the spare room that reading a list or a text
+leaves in it, and this one keeps what is needed. The libraries and the machine are those above, at a load of 13 to 19,
+with three opens of each, taking turns. The passphrase takes 256 MiB for a moment, which hides most of what 9,985 photos
+take.
+
+| Peak memory            | With spare room | Without   |
+| ---------------------- | --------------- | --------- |
+| Open 9,985 photos      | 352 MiB         | 276 MiB   |
+| Open 49,996 photos     | 1,619 MiB       | 1,166 MiB |
+| For each of the 49,996 | 34 kB           | 24 kB     |
+
+The time to open did not get longer. At the last row, an open of 300,000 photos would take 6.8 GiB, where it was 9.5 GiB.
+That is an estimate and not a run.
+
+One import of 12,000 generated files with each build held 22.2 kB more for each photo between the 4,000th and the
+10,000th before, and 18.6 kB now.
 
 ### The start of an import
 
@@ -221,8 +240,8 @@ An import of 2,000 generated files of 4 KB flushed 18,049 times when it moved th
 times when it copied them, which is 6. That is 2.7 million flushes for 300,000 files that are moved. If a spinning disk
 takes 8 to 15 ms for each, they alone take 6 to 11 hours, which is an estimate and not a run.
 
-How the memory of an import grows with its files is not measured. At 3,000 files or fewer the 0.27 GiB in the table is
-the same for every command that opens the library, so it hides what the files take.
+At 3,000 files or fewer the 0.27 GiB in the table is the same for every command that opens the library, so it hides what
+the files take. That is under [](#memory-of-an-open-library).
 
 **The numbers for 300,000 files are not taken yet**, and those above do not stand for them: an open and its memory grow
 with the library.
@@ -237,7 +256,8 @@ a machine under load is no judge. The import numbers come from `capsule import -
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
 open and a check list a folder, and
 `capsule-library/src/import/sources/tests.rs::files_of_one_size_are_not_compared_with_each_other` how many files an import
-looks at to find its order.
+looks at to find its order. `capsule-library/src/lifecycle/held_assets/tests.rs::a_photo_takes_little_memory` bounds the
+memory that each photo adds to an import and to an open library.
 
 `mise run rehearse-import` rehearses a large import with the release build of the command line. It generates 3,000 files
 of mixed kinds, or 300,000 with `-- --full`. It imports them, kills the process at eight points or more and starts it

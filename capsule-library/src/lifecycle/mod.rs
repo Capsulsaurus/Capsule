@@ -45,6 +45,7 @@ mod duplicates;
 mod enrollment;
 mod entries;
 mod groups;
+mod held_assets;
 mod import;
 mod info;
 mod integrity;
@@ -130,6 +131,7 @@ pub use self::enrollment::{
     enrollment_safety_code,
 };
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
+use self::held_assets::HeldAssets;
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
     ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
@@ -890,7 +892,7 @@ pub struct Workspace {
     /// What this build could not use of an album's persisted authority and signing seeds, by
     /// album, kept so that the next write of the keystore carries it.
     refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
-    assets: HashMap<Uuid, AssetState>,
+    assets: HeldAssets,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via
     /// [`create_album_group`](Self::create_album_group) / [`join_album_group`](Self::join_album_group);

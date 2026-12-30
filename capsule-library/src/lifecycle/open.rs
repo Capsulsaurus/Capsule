@@ -27,6 +27,7 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use super::held_assets::HeldAssets;
 use super::newer::{album_of_unread, newer_files, newer_record};
 use super::original_names::OriginalNames;
 use super::seen_albums::SEEN_FILE;
@@ -792,7 +793,7 @@ impl Workspace {
             albums: HashMap::new(),
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
-            assets: HashMap::new(),
+            assets: HeldAssets::default(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
@@ -1052,7 +1053,7 @@ impl Workspace {
             albums: HashMap::new(),
             authorities: HashMap::new(),
             refused_capabilities: HashMap::new(),
-            assets: HashMap::new(),
+            assets: HeldAssets::default(),
             group_assertions: HashMap::new(),
             group_versions: HashMap::new(),
             sent: Mutex::default(),
