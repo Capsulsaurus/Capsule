@@ -112,6 +112,8 @@ impl Workspace {
         // The catalog has an index on the digest. What it names is checked against the signed
         // metadata, and it is only passed over when it cannot be read.
         let ids: Vec<Uuid> = match self.library.db.ids_by_hash(&digest.to_hex()) {
+            // An entry without a row is found among the assets alone.
+            Ok(_) if self.lacks_rows() => self.assets.keys().copied().collect(),
             Ok(ids) => ids.iter().filter_map(|id| id.parse().ok()).collect(),
             Err(error) => {
                 tracing::warn!(%asset_id, %error, "the catalog was not read; every asset is looked at");
@@ -270,12 +272,17 @@ impl Workspace {
         self.write_staged_asset(&entry, super::import::OriginalToWrite::Placed)?;
         self.persist_derivatives(&entry, &derivatives);
         // The entry is filed with its source, so what tells the folder of the one tells the other's.
-        if self.folder_is_told(&source) {
+        let indexed = if self.folder_is_told(&source) {
             let bytes = usize::try_from(original.plaintext_size).unwrap_or(usize::MAX);
-            self.index_asset_with_original(&entry, bytes, owner)?;
+            self.index_asset_with_original(&entry, bytes, owner)
         } else {
             tracing::debug!(entry = %entry_id, "index: no row for this original; nothing names the folder of its photo");
-            self.index_asset_row(&entry)?;
+            self.index_asset_row(&entry)
+        };
+        if let Err(error) = indexed {
+            // Its files are written, so the album has the photo whatever becomes of the row.
+            tracing::error!(entry = %entry_id, %error, "the entry has no index row; the next edit, import or open writes it");
+            self.note_missing_rows();
         }
         self.assets.insert_written(entry);
         tracing::info!(
@@ -329,12 +336,16 @@ impl Workspace {
         let mut left = None;
         if !trashed {
             if stacked {
-                self.set_stack_membership(asset_id, None)?;
+                let left = self.set_stack_membership(asset_id, None);
+                self.unless_written(left, |ws| {
+                    ws.assets[asset_id].sidecar.stack_membership.get() == Some(&None)
+                })?;
             }
             if self.assets[&entry.asset_id].sidecar.is_copy_of(asset_id) {
                 // The entry takes the edits in the write that says they left.
                 let departed = self.departed(asset_id, &entry.asset_id)?;
-                self.commit_states(vec![departed])?;
+                let left = self.commit_states(vec![departed]);
+                self.unless_written(left, |ws| asset_is_deleted(&ws.assets[asset_id]))?;
             } else {
                 let fields = left_behind(
                     &self.assets[&entry.asset_id].sidecar,
@@ -344,7 +355,8 @@ impl Workspace {
                     ?fields,
                     "the album has the photo from elsewhere; this one goes to the trash"
                 );
-                self.soft_delete(asset_id, None)?;
+                let deleted = self.soft_delete(asset_id, None);
+                self.unless_written(deleted, |ws| asset_is_deleted(&ws.assets[asset_id]))?;
                 left = Some(fields);
             }
             tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
@@ -354,6 +366,19 @@ impl Workspace {
             created: entry.created,
             trashed: left,
         })
+    }
+
+    /// `result` of a write, and no error where only the index failed and `is_written` finds the write in
+    /// the signed files. A move that stopped there would leave the photo in both albums.
+    fn unless_written(
+        &self,
+        result: Result<()>,
+        is_written: impl FnOnce(&Self) -> bool,
+    ) -> Result<()> {
+        match result {
+            Err(LifecycleError::Db(_)) if is_written(self) => Ok(()),
+            result => result,
+        }
     }
 
     /// The path of an original on this device whose bytes hash to `digest`: that of another entry

@@ -998,6 +998,8 @@ pub struct Workspace {
     /// Whether the index lacks rows it refused or lost since the open
     /// ([`settle_index`](Self::settle_index)).
     rows_missing: AtomicBool,
+    /// The assets whose rows the index refused after an edit, until it takes them.
+    rows_refused: Mutex<BTreeSet<Uuid>>,
     /// The assets known from outside the library to have left it ([`note_sent`](Self::note_sent)),
     /// with the tiers the feed lists of each, where that is known.
     ///

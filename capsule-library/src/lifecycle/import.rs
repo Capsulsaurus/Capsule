@@ -673,7 +673,7 @@ fn rfc3339_to_secs(s: &str) -> i64 {
 /// Map a managed asset's in-memory state to its queryable `assets` index row. Deletion state is
 /// derived from the provenance chain's lifecycle actions; media-derived fields (dimensions,
 /// duration, chromahash) stay NULL — they are out of scope in this offline core.
-fn asset_row_from_state(asset: &AssetState) -> AssetRow {
+pub(super) fn asset_row_from_state(asset: &AssetState) -> AssetRow {
     let deleted_at = trashed_by(asset.chain.records())
         .map(|delete| rfc3339_to_secs(&delete.manifest.core.timestamp));
     let is_deleted = deleted_at.is_some();
