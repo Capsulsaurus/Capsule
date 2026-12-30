@@ -60,8 +60,7 @@ capsule library previews --library ./library                     # makes the pre
 [build from source](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md): `capsule-desktop
 /tank/photos/library`. `P` picks, `X` rejects, `U` takes the flag away, `Ctrl+Z` takes back. `Ctrl+Backspace` lists the
 rejects, and once more moves them to the trash. You can restore them for 30 days. Only `capsule trash empty` deletes.
-Reject a RAW and its JPEG together, which the app does unless you open their stack. If only the JPEG goes to the trash,
-the RAW stays in the library, but some lists leave it out until you restore the JPEG.
+A RAW and its JPEG are one stack and get the flag together. Open the stack to reject one of them.
 
 **5. Edit on another computer.** Close the app, and send the picks to a folder that the other computer can write to.
 

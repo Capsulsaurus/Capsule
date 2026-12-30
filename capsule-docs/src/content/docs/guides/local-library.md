@@ -222,8 +222,8 @@ capsule trash restore --asset <id> --library ./photos
 capsule cull --library ./photos --neutral <id>
 ```
 
-Send a RAW and its JPEG to the trash together: `capsule stack trash --asset <id> --library ./photos` takes both. If only the
-JPEG goes, the RAW stays in the library, but some lists leave it out until you restore the JPEG.
+If only the JPEG of a RAW goes to the trash, the lists show the RAW in its place.
+`capsule stack trash --asset <id> --library ./photos` takes both.
 
 The trash frees no space and never empties itself. `capsule trash empty --library ./photos` deletes what is in it for
 good. A snapshot keeps the space in use until you delete that too.
@@ -242,8 +242,6 @@ Save each result in `./edit` under a name that starts like the photo's: `IMG_1_e
 the file `capsule-edit.json` there. Each result is stacked with its photo, and the original stays as it was. Read what the
 last command prints before you delete the folder: a file whose name matches no photo is named there, and is not in the
 library ([](/guides/user-guide/#edit-in-another-program)).
-
-A later check notes that no import record names the results you collected. That is no problem.
 
 To give the picks to a program or a person outside Capsule, export them:
 
