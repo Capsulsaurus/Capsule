@@ -235,7 +235,7 @@ fn a_write_that_fails_stops_the_run_and_keeps_what_was_recorded() {
         .collect();
     // No file can take the place of a directory.
     let original = ws.original_path(&ids[1]).expect("original");
-    let sidecar = original.with_extension("cbor");
+    let sidecar = original.with_extension("sidecar.cbor");
     std::fs::remove_file(&sidecar).expect("remove");
     std::fs::create_dir(&sidecar).expect("block");
 

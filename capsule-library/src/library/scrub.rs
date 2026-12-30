@@ -3,9 +3,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use capsule_core::sidecar::LibraryConfigCbor;
-use uuid::Uuid;
 
 use crate::library::error::LibraryError;
+use crate::library::media_name::{MediaName, classify_path};
 use crate::library::paths::provisional_dir;
 
 const SCRUB_INTERVAL_SECS: i64 = 7 * 86400;
@@ -35,7 +35,7 @@ pub(crate) fn scrub_import_staging(root: &Path) {
 }
 
 /// Run a startup scrub if more than 7 days have passed since the last one.
-/// Removes `.tmp` files older than 5 minutes from `media/` and updates
+/// Removes the unfinished writes older than 5 minutes from `media/` and updates
 /// `config.last_scrubbed_at`. `now` is in Unix seconds.
 pub(crate) fn startup_scrub(
     root: &Path,
@@ -58,22 +58,16 @@ pub(crate) fn startup_scrub(
             .and_then(|now| now.checked_sub(TMP_AGE_SECS))
             .and_then(|cutoff| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(cutoff)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        scrub_tmp_files_before(&media_dir, stale_cutoff)?;
+        scrub_unfinished_before(&media_dir, stale_cutoff)?;
     }
 
     config.last_scrubbed_at = Some(now);
     Ok(())
 }
 
-/// Whether `name` is that of an original whose own ending is `.tmp`: `{id}.tmp`. What a write leaves is
-/// named after the file it was to become, so it has another ending before that one.
-fn is_original_named_tmp(name: &str) -> bool {
-    name.strip_suffix(".tmp")
-        .is_some_and(|stem| Uuid::parse_str(stem).is_ok())
-}
-
-/// Removes `.tmp` files whose mtime is before `stale_cutoff`, and no original.
-pub(crate) fn scrub_tmp_files_before(
+/// Removes the unfinished writes whose mtime is before `stale_cutoff`. An original from `x.tmp`, and a
+/// `.tmp` file that Capsule did not write, are none.
+pub(crate) fn scrub_unfinished_before(
     dir: &Path,
     stale_cutoff: SystemTime,
 ) -> Result<(), LibraryError> {
@@ -85,12 +79,7 @@ pub(crate) fn scrub_tmp_files_before(
         if !path.is_file() {
             continue;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !name.ends_with(".tmp") {
-            continue;
-        }
-        if is_original_named_tmp(&name) {
-            tracing::debug!(path = %path.display(), "scrub: an original has this ending; it stays");
+        if !matches!(classify_path(path), Some((_, MediaName::Unfinished))) {
             continue;
         }
         match path.metadata().and_then(|m| m.modified()) {

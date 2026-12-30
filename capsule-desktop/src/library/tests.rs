@@ -105,18 +105,45 @@ fn a_library_that_lost_its_account_file_is_not_given_a_new_one() {
     let state = path.join(".library");
     fs::remove_file(state.join("account.cbor")).unwrap();
     let albums = fs::read(state.join("albums.cbor")).unwrap();
-    assert_eq!(next_step(&path, Intent::Open), Err(Refusal::KeysMissing));
+    assert_eq!(
+        next_step(&path, Intent::Open),
+        Err(Refusal::KeysMissing { file: ACCOUNT_FILE })
+    );
     for asked in [Step::Unlock, Step::Protect, Step::Create] {
         let refused = enter(&path, asked, PASSPHRASE).unwrap_err();
-        assert_eq!(refused, Refusal::KeysMissing);
+        assert_eq!(refused, Refusal::KeysMissing { file: ACCOUNT_FILE });
     }
     assert_eq!(fs::read(state.join("albums.cbor")).unwrap(), albums);
 
     // Any one thing an account made is enough to tell, and with none the library is unused.
     fs::rename(state.join("albums.cbor"), state.join("directory.cbor")).unwrap();
-    assert_eq!(next_step(&path, Intent::Open), Err(Refusal::KeysMissing));
+    assert_eq!(
+        next_step(&path, Intent::Open),
+        Err(Refusal::KeysMissing { file: ACCOUNT_FILE })
+    );
     fs::remove_file(state.join("directory.cbor")).unwrap();
+    assert_eq!(
+        next_step(&path, Intent::Open),
+        Err(Refusal::KeysMissing { file: ACCOUNT_FILE })
+    );
+    fs::remove_file(state.join("albums.seen.cbor")).unwrap();
+    fs::remove_dir_all(state.join("docs")).unwrap();
     assert_eq!(next_step(&path, Intent::Open), Ok(Step::Protect));
+}
+
+#[test]
+fn a_library_that_lost_its_album_keys_is_not_given_new_ones() {
+    let (_scratch, path) = made();
+    let state = path.join(".library");
+    let keys = fs::read(state.join("albums.cbor")).unwrap();
+    fs::remove_file(state.join("albums.cbor")).unwrap();
+    let missing = Refusal::KeysMissing { file: ALBUMS_FILE };
+    assert_eq!(next_step(&path, Intent::Open), Err(missing.clone()));
+    assert_eq!(enter(&path, Step::Unlock, PASSPHRASE).unwrap_err(), missing);
+    assert!(!state.join("albums.cbor").exists());
+
+    fs::write(state.join("albums.cbor"), keys).unwrap();
+    enter(&path, Step::Unlock, PASSPHRASE).unwrap();
 }
 
 #[test]
@@ -131,7 +158,7 @@ fn a_passphrase_typed_to_open_a_library_never_makes_one() {
 
     init_library(&path, "Photos").unwrap().close().unwrap();
     let refused = enter(&path, Step::Unlock, PASSPHRASE).unwrap_err();
-    assert_eq!(refused, Refusal::KeysMissing);
+    assert_eq!(refused, Refusal::KeysMissing { file: ACCOUNT_FILE });
     assert_eq!(next_step(&path, Intent::Open), Ok(Step::Protect));
 
     // An attempt to make one that stopped after the first of its two steps is taken up.
@@ -162,9 +189,13 @@ fn every_error_of_the_library_that_a_user_can_act_on_has_its_own_refusal() {
         assert_eq!(Refusal::from(error), Refusal::Newer);
     }
 
+    let albums = LifecycleError::AlbumKeysMissing(PathBuf::from("albums.cbor"));
+    let albums = Refusal::from(OpenError::Library(albums));
+    assert_eq!(albums, Refusal::KeysMissing { file: ALBUMS_FILE });
+
     let missing = LifecycleError::AccountFileMissing(PathBuf::from("account.cbor"));
     let missing = Refusal::from(OpenError::Library(missing));
-    assert_eq!(missing, Refusal::KeysMissing);
+    assert_eq!(missing, Refusal::KeysMissing { file: ACCOUNT_FILE });
 
     // An older layout is not a newer one, and a failure after the unlock is not the passphrase.
     let older = LibraryError::VersionMismatch {

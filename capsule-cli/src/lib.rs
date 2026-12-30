@@ -1658,10 +1658,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let passphrase = read_password(
-                passphrase_stdin.then_some("--passphrase-stdin"),
-                "Library passphrase".to_string(),
-            )?;
+            let passphrase = ask::library_passphrase(&library, passphrase_stdin)?;
             let options = doctor::Options { deep, budget, json };
             doctor::run(&library, &passphrase, options).await?;
         }
@@ -1852,15 +1849,17 @@ async fn auth_register(
     // owed rather than assumed. Prompting for a value the server discards would be worse than
     // not asking.
     let email = flag_or_prompt(email, EMAIL_PROMPT.to_owned())?;
-    let password = read_password(
-        password_stdin.then_some("--password-stdin"),
-        PASSWORD_PROMPT.to_owned(),
-    )?;
+    let password = if password_stdin {
+        read_password(Some("--password-stdin"), String::new())?.into()
+    } else {
+        ask::new_secret(
+            "New account password",
+            "Repeat the account password",
+            "The passwords do not match.",
+        )?
+    };
 
-    let passphrase = read_password(
-        passphrase_stdin.then_some("--passphrase-stdin"),
-        "Library passphrase".to_owned(),
-    )?;
+    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
     let mut workspace = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params()).map_err(
@@ -2492,10 +2491,7 @@ async fn auth_escrow(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
-    let passphrase = read_password(
-        passphrase_stdin.then_some("--passphrase-stdin"),
-        "Library passphrase".to_owned(),
-    )?;
+    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     let mut workspace = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
@@ -2722,10 +2718,7 @@ async fn auth_rotate_keys(
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let passphrase = zeroize::Zeroizing::new(read_password(
-        stdin.0.then_some("--passphrase-stdin"),
-        "Library passphrase".to_owned(),
-    )?);
+    let passphrase = ask::library_passphrase(library, stdin.0)?;
     let mut workspace = open_workspace_with(library, &passphrase)?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
@@ -2875,18 +2868,7 @@ async fn auth_recover(
         recovery_secret_stdin.then_some("--recovery-secret-stdin"),
         "Recovery secret".to_owned(),
     )?;
-    let passphrase = if passphrase_stdin {
-        read_password(Some("--passphrase-stdin"), String::new())?
-    } else {
-        Password::new()
-            .with_prompt("New library passphrase")
-            .with_confirmation(
-                "Repeat the library passphrase",
-                "The passphrases do not match.",
-            )
-            .interact()
-            .map_err(|e| eyre!("Failed to read password: {e}"))?
-    };
+    let passphrase = ask::new_library_passphrase(passphrase_stdin)?;
 
     let path = library.display().to_string();
     progress(
@@ -3280,10 +3262,7 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// When the open found sidecars no provenance chain anchors, the [`unanchored_notice`] goes to
 /// stderr, so every verb over such a library says why some assets are missing.
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
-    let passphrase = read_password(
-        passphrase_stdin.then_some("--passphrase-stdin"),
-        "Library passphrase".to_string(),
-    )?;
+    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
     let ws = open_workspace_with(library, &passphrase)?;
     warn_unanchored(&ws);
     Ok(ws)
@@ -3781,6 +3760,12 @@ fn describe_open_error(error: &LifecycleError) -> String {
              from a backup of the library, then try again.",
             path.display()
         ),
+        LifecycleError::AlbumKeysMissing(path) => format!(
+            "the file that holds the keys of this library's albums is missing. Nothing was changed. \
+             Put {} back from a backup of the library, then try again. The photos are still in the \
+             library's media folder.",
+            path.display()
+        ),
         other => other.to_string(),
     }
 }
@@ -3798,6 +3783,19 @@ fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
             format!("Failed to resolve the default album: {cause}"),
         ),
     })
+}
+
+/// [`open_workspace_with`] for the TUI, whose forms ask for the passphrase once: a library that has
+/// none yet is refused, because a typing mistake would become its passphrase.
+fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
+    if ask::sets_the_passphrase(library) {
+        return Err(usage(format!(
+            "This library has no passphrase yet. Run `capsule library list --library {}` in a \
+             terminal to choose one.",
+            library.display()
+        )));
+    }
+    open_workspace_with(library, passphrase)
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
@@ -4462,16 +4460,12 @@ fn link_passphrase(protect: bool, stdin: bool) -> Result<Option<String>> {
             String::new(),
         )?)
     } else {
-        Some(
-            Password::new()
-                .with_prompt("Link passphrase (the recipient types it to open the link)")
-                .with_confirmation(
-                    "Repeat the link passphrase",
-                    "The two link passphrases do not match.",
-                )
-                .interact()
-                .map_err(|e| eyre!("Failed to read password: {e}"))?,
-        )
+        let typed = ask::new_secret(
+            "Link passphrase (the recipient types it to open the link)",
+            "Repeat the link passphrase",
+            "The two link passphrases do not match.",
+        )?;
+        Some(typed.to_string())
     })
 }
 
@@ -5469,9 +5463,6 @@ fn open_library_or_err(path: &Path) -> Result<Library> {
             pid,
             hostname
         ),
-        LibraryError::VersionMismatch { found, expected } => {
-            eyre!("Library version mismatch: found {found}, expected {expected}. Upgrade required.")
-        }
         other => eyre!("Failed to open library at {}: {other}", path.display()),
     })
 }

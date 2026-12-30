@@ -122,17 +122,39 @@ fn a_missed_target_is_kept_and_a_met_one_is_not() {
 #[test]
 fn a_cut_is_made_at_each_sort_of_file_that_is_still_at_the_source() {
     let folder = tempfile::tempdir().unwrap();
-    let files = source::generate(folder.path(), 100).unwrap();
-    let mut at_source = check::hashes(folder.path()).unwrap();
+    let mut files = source::generate(folder.path(), 100).unwrap();
+    files.extend(source::odd(folder.path(), 100).unwrap());
+    let at_source = check::hashes(folder.path()).unwrap();
+    let mut cut = BTreeSet::new();
     for (what, kind, beside) in CUT {
-        let first = to_cut(&files, &at_source, kind, beside).expect(what);
-        assert_eq!(first.kind, kind, "{what}");
-        at_source.remove(&first.path);
-        let second = to_cut(&files, &at_source, kind, beside).expect(what);
-        assert_ne!(first, second, "{what}");
+        // A file that was cut is at the source again, and no other kill is at it.
+        let next = to_cut(&files, &at_source, &cut, kind, beside).expect(what);
+        assert_eq!(next.kind, kind, "{what}");
+        assert!(cut.insert(next.path.as_str()), "{what}");
         // A second of the same bytes would hide that the first is gone.
-        let same = files.iter().filter(|file| file.sha256 == second.sha256);
+        let same = files.iter().filter(|file| file.sha256 == next.sha256);
         assert_eq!(same.count(), 1, "{what}");
     }
-    assert!(to_cut(&files, &BTreeMap::new(), Kind::Video, None).is_none());
+    let odd: Vec<&str> = cut
+        .into_iter()
+        .filter(|path| path.starts_with("Odd"))
+        .collect();
+    assert_eq!(
+        odd,
+        [
+            "Odd names/README",
+            "Odd names/notes.tmp",
+            "Odd names/readings.cbor"
+        ]
+    );
+    assert!(
+        to_cut(
+            &files,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            Kind::Video,
+            None
+        )
+        .is_none()
+    );
 }

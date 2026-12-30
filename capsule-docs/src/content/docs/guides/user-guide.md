@@ -15,15 +15,16 @@ CLI reference ([](/reference/cli/)) lists them all.
 
 1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
    are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
-   step 3 or an import, takes the one you give it as the new one. It protects the
-   keys that seal what leaves this machine. The commands below that work on a library also take
+   step 3 or an import, asks you to choose one and to type it twice. With `--passphrase-stdin` it takes the one
+   line you send. The passphrase protects the keys that seal what leaves this machine. Nobody can reset it and no
+   command changes it, so write it down before you import. The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
    `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
    `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
 3. Create your account with `capsule auth register --library ./photos`, or sign in to one you have
-   with `capsule auth login`. An account belongs to the library it is registered for: the key that
+   with `capsule auth login`. A new account's password is typed twice. An account belongs to the library it is registered for: the key that
    proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
@@ -98,7 +99,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates and files ending in `.tmp` or `.cbor`.
+    are, and so do duplicates.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not

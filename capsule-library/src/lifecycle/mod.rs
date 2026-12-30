@@ -129,8 +129,7 @@ pub use self::enrollment::{
 pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, source_extension,
-    watched_from_now,
+    ReadSource, Watched, folded_source, outlook, read_failed, scan_embedded, watched_from_now,
 };
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
@@ -165,6 +164,7 @@ use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
 use crate::import::{ExtractedRegion, StageObserver};
+use crate::library::media_name::{Record, original_name};
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -358,6 +358,11 @@ pub enum LifecycleError {
     /// would write over the keys. Nothing was written; the file has to be put back.
     #[error("the library was used, and its account file is missing: {}", .0.display())]
     AccountFileMissing(PathBuf),
+    /// The library has no album keystore, and holds something of an album. New keys would open none
+    /// of it, and what was sealed under them would be lost once the keystore came back. Nothing was
+    /// written; the file has to be put back.
+    #[error("the library had an album, and the file with its albums' keys is missing: {}", .0.display())]
+    AlbumKeysMissing(PathBuf),
     /// The durable album-key store could not be read or written. Never
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]
@@ -879,7 +884,7 @@ pub struct Workspace {
     /// **Deliberately session-scoped**: the server's staging store is the authority and
     /// a client refills this from it, so there is nothing here to lose.
     inbox: HashMap<DropId, InboxEntry>,
-    /// The `{uuid}.cbor` files under `media/` that no provenance chain anchors, found at
+    /// The `{uuid}.sidecar.cbor` files under `media/` that no provenance chain anchors, found at
     /// [`open`](Self::open): the debris of an interrupted write, a torn or foreign file, or a
     /// retired unsigned record. Empty for a library with no debris.
     unanchored: Vec<UnanchoredSidecar>,
@@ -924,7 +929,7 @@ fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
 /// `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}` — an asset's original, nameable before its
 /// [`AssetState`] exists (an import stages the original there while it encrypts it).
 fn media_file_path(root: &Path, capture_utc: i64, asset_id: Uuid, ext: &str) -> PathBuf {
-    media_dir(root, capture_utc).join(format!("{}.{ext}", asset_id.simple()))
+    media_dir(root, capture_utc).join(original_name(&asset_id, ext))
 }
 
 /// Whether an asset is currently in trash — derived from its provenance chain's lifecycle actions
@@ -1055,11 +1060,10 @@ impl Workspace {
     }
 
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
-            .join(format!("{}.provenance.cbor", asset.asset_id.simple()))
+        Record::Chain.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
     }
     fn sidecar_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc).join(format!("{}.cbor", asset.asset_id.simple()))
+        Record::Sidecar.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
     }
     fn media_path(&self, asset: &AssetState) -> PathBuf {
         media_file_path(&self.root, asset.capture_utc, asset.asset_id, &asset.ext)
@@ -1076,10 +1080,10 @@ impl Workspace {
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
     fn metadata_blob_path(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
-            .join(format!("{}.metadata.bin", asset.asset_id.simple()))
+        Record::SealedMetadata.path_in(&media_dir(&self.root, asset.capture_utc), &asset.asset_id)
     }
-    /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.bin` — the **exact** sealed metadata blob
+    /// `media/{YYYY}/{YYYY-MM}/create-metadata/{uuid}.create-metadata.bin` — the
+    /// **exact** sealed metadata blob
     /// the asset's `create` record binds, kept once a later edit has replaced
     /// [`AssetState::metadata_blob`] (written by `append_lifecycle`, read by
     /// [`upload_bundle`](Self::upload_bundle)).
@@ -1090,13 +1094,10 @@ impl Workspace {
     /// taken the create: only a purge removes them. (A re-seal never meets one: it replaces only
     /// a chain that is its create alone, and the file appears with the first record after it.)
     ///
-    /// A subdirectory of the shard rather than a `{uuid}.*` sibling, so a client that predates it
-    /// cannot take it for the original (its `original_extension` reads only `{uuid}.*` names);
-    /// a library without the file reads exactly as before.
+    /// In a subdirectory of the shard. A library without the file reads the same.
     fn create_metadata_blob_path_of(&self, asset: &AssetState) -> PathBuf {
-        media_dir(&self.root, asset.capture_utc)
-            .join(CREATE_METADATA_DIR)
-            .join(format!("{}.bin", asset.asset_id.simple()))
+        let dir = media_dir(&self.root, asset.capture_utc).join(CREATE_METADATA_DIR);
+        Record::CreateMetadata.path_in(&dir, &asset.asset_id)
     }
 
     /// The on-disk path of the metadata blob kept for a managed asset's `create` record, or

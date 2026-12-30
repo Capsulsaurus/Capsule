@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, zero {# صورة وفيديو} one {# صورة أو فيديو} two {# صورة وفيديو} few {# صور وفيديوهات} many {# صورة وفيديو} other {# صورة وفيديو}}",
   "app.open_library.refused.in_use": "هذه المكتبة مفتوحة في برنامج آخر (العملية {pid} على {host}). أغلقها هناك ثم حاول مرة أخرى.",
   "app.open_library.refused.in_use_here": "هذه المكتبة مفتوحة بالفعل في نافذة أخرى من Capsule. استخدم تلك النافذة، أو أغلقها ثم حاول مرة أخرى.",
-  "app.open_library.refused.keys_missing": "الملف الذي يحتوي على مفاتيح هذه المكتبة (.library/account.cbor) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.",
+  "app.open_library.refused.keys_missing": "الملف الذي يحتوي على مفاتيح هذه المكتبة ({file}) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.",
   "app.open_library.refused.network": "هذا المجلد موجود على محرك أقراص شبكي ({kind}). أنشئ المكتبة على قرص في هذا الكمبيوتر. لا يزال بإمكانك استيراد الصور من محرك الأقراص الشبكي.",
   "app.open_library.refused.newer": "عدّل إصدار أحدث من Capsule هذه المكتبة. حدّث Capsule لفتحها.",
   "app.open_library.refused.no_library": "لا توجد مكتبة Capsule في هذا المجلد.",

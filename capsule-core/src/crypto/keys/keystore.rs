@@ -27,6 +27,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::{UnicodeNormalization as _, is_nfc};
 use uuid::Uuid;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -515,6 +516,9 @@ impl Account {
 
     /// As [`to_file`](Self::to_file) but with explicit Argon2id parameters (used by tests
     /// to avoid the multi-hundred-MiB production cost).
+    ///
+    /// Text is taken in its composed Unicode form (NFC), so that `café` is one passphrase however a
+    /// keyboard types it.
     pub fn to_file_with(
         &self,
         passphrase: &[u8],
@@ -527,7 +531,9 @@ impl Account {
             wrapped_master: pwkdf::wrap_with(
                 pwkdf::WrapPurpose::LibraryPassphrase,
                 self.master.as_bytes(),
-                passphrase,
+                composed(passphrase)
+                    .as_deref()
+                    .map_or(passphrase, Vec::as_slice),
                 params,
             )?,
             sealed_ik: self.sealed_account_identity(self.user_id),
@@ -559,7 +565,43 @@ fn seed32(bytes: &Zeroizing<Vec<u8>>) -> Result<Zeroizing<[u8; 32]>, CryptoError
         .map_err(|_| CryptoError::Malformed("sealed key seed wrong length"))
 }
 
+/// `passphrase` in NFC, or `None` when it is that already or is no text.
+fn composed(passphrase: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let typed = std::str::from_utf8(passphrase).ok()?;
+    if is_nfc(typed) {
+        return None;
+    }
+    // Room for the longest result, so that no copy of the secret is left where a string grew.
+    let mut composed = Zeroizing::new(Vec::with_capacity(3 * passphrase.len()));
+    for character in typed.nfc() {
+        composed.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+    }
+    Some(composed)
+}
+
 impl AccountFile {
+    /// The master key, unwrapped with `passphrase` as it was typed and then in NFC: a file from
+    /// before [`Account::to_file_with`] composed it is under the bytes that were typed.
+    fn unwrap_master(&self, passphrase: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        let unwrap = |passphrase: &[u8]| {
+            pwkdf::unwrap(
+                pwkdf::WrapPurpose::LibraryPassphrase,
+                &self.wrapped_master,
+                passphrase,
+            )
+        };
+        match unwrap(passphrase) {
+            Err(CryptoError::Auth(why)) => match composed(passphrase) {
+                Some(composed) => {
+                    tracing::debug!("the passphrase does not open as typed; trying its NFC form");
+                    unwrap(&composed)
+                }
+                None => Err(CryptoError::Auth(why)),
+            },
+            done => done,
+        }
+    }
+
     /// Rename this file to the account id `user_id`, re-sealing what is bound to that id.
     /// `account` is the file's own unlocked account, whose id the caller changes once the file is
     /// written.
@@ -573,14 +615,13 @@ impl AccountFile {
         self.sealed_ik = account.sealed_account_identity(self.user_id);
     }
 
-    /// Whether `passphrase` opens this file.
+    /// Whether `passphrase` opens this file, as [`unlock`](Self::unlock) would try it.
     ///
     /// # Errors
     ///
     /// [`CryptoError::PasswordCost`] when the file declares a refused cost.
     pub fn opens_with(&self, passphrase: &[u8]) -> Result<bool, CryptoError> {
-        let purpose = pwkdf::WrapPurpose::LibraryPassphrase;
-        match pwkdf::unwrap(purpose, &self.wrapped_master, passphrase) {
+        match self.unwrap_master(passphrase) {
             Ok(_) => Ok(true),
             Err(error @ CryptoError::PasswordCost { .. }) => Err(error),
             Err(_) => Ok(false),
@@ -588,7 +629,8 @@ impl AccountFile {
     }
 
     /// Decrypt the account with `passphrase`. Returns [`CryptoError::Auth`] on a wrong
-    /// passphrase (master unwrap fails) or tampering.
+    /// passphrase (master unwrap fails) or tampering. The passphrase is tried as it is and then in
+    /// NFC.
     ///
     /// A **hardware-bound** account ([`DekBinding::Hardware`]) cannot be unlocked this way — its
     /// DEK's classical half lives in an element this call was given no handle to — and returns
@@ -609,14 +651,11 @@ impl AccountFile {
         passphrase: &[u8],
         element: Option<Arc<dyn HardwareKeyAgreement>>,
     ) -> Result<Account, CryptoError> {
-        let master: [u8; 32] = pwkdf::unwrap(
-            pwkdf::WrapPurpose::LibraryPassphrase,
-            &self.wrapped_master,
-            passphrase,
-        )?
-        .as_slice()
-        .try_into()
-        .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
+        let master: [u8; 32] = self
+            .unwrap_master(passphrase)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
         let master = MasterKey::from_bytes(master);
 
         let (user_id, device_id) = (self.user_id, self.device_id);

@@ -142,3 +142,15 @@ fn a_video_says_when_it_was_made_in_one_of_two_ways_or_not_at_all() {
         }
     }
 }
+
+#[test]
+fn the_odd_files_have_other_groups_and_come_late_in_an_import() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = generate(folder.path(), 100).unwrap();
+    let odd = odd(folder.path(), 100).unwrap();
+    let groups: BTreeSet<&str> = odd.iter().map(SourceFile::group).collect();
+    assert_eq!(groups.len(), ODD.len());
+    let newer = files.iter().filter(|file| file.modified > odd[0].modified);
+    assert!(newer.count() > files.len() / 2);
+    assert!(odd.is_sorted_by(|a, b| a.modified > b.modified));
+}

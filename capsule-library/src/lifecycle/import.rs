@@ -55,11 +55,15 @@ use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{
     ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, resolve_timezone,
 };
+use crate::export::place::move_to_free_name;
 use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::relocate::HeldOpen;
 use crate::import::relocate::steps::{Step, reach};
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::import::{ImportStage, StageEvent, StageObserver};
+use crate::library::media_name::original_ending;
+#[cfg(test)]
+use crate::library::media_name::{MediaName, Record, classify_path};
 use crate::library::paths::provisional_dir;
 use crate::library::{
     ReleaseDecision, RetainReason, StorageVerifier, provisional_thumbnail_path, release_blobs,
@@ -137,19 +141,60 @@ fn is_crash(error: &LifecycleError) -> bool {
         .contains(&format!("{:?}", WriteFault::Crash))
 }
 
-/// A file written to `{target}.tmp`, waiting to be renamed over `target`.
+/// What the commit of a staged file may replace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// The version of the same file that is there.
+    Previous,
+    /// Nothing. Another file at the target stays, and the commit fails.
+    Nothing,
+}
+
+/// A file written to `{target}.tmp`, waiting to be renamed to `target`.
 #[must_use = "a staged file lands only when committed"]
 pub(super) struct Staged {
     tmp: std::path::PathBuf,
     target: std::path::PathBuf,
+    over: Over,
 }
 
 impl Staged {
     /// Rename the staged file into place: atomic on one filesystem, so `target` holds either
     /// its previous bytes or the new ones, never a torn mix.
+    ///
+    /// # Errors
+    ///
+    /// The rename failed, or there is another file at `target` that this one may not replace. One
+    /// with the same bytes, as a write that was cut before its chain leaves, is no other file.
     pub(super) fn commit(self) -> Result<()> {
-        fs::rename(&self.tmp, &self.target)
+        let renamed = match self.over {
+            Over::Previous => fs::rename(&self.tmp, &self.target),
+            Over::Nothing => match move_to_free_name(&self.tmp, &self.target) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if !self.is_at_target() {
+                        tracing::error!(target = %self.target.display(), "a file is in the way; it is not replaced");
+                        return Err(LifecycleError::Io(format!(
+                            "{} exists and is another file; it was not replaced",
+                            self.target.display()
+                        )));
+                    }
+                    fs::remove_file(&self.tmp)
+                }
+                moved => moved,
+            },
+        };
+        renamed
             .map_err(|e| LifecycleError::Io(format!("rename into {}: {e}", self.target.display())))
+    }
+
+    /// Whether the file at the target has the bytes of the staged one.
+    fn is_at_target(&self) -> bool {
+        let is_file = fs::symlink_metadata(&self.target).is_ok_and(|meta| meta.is_file());
+        is_file
+            && match (hash_file(&self.tmp), hash_file(&self.target)) {
+                (Ok(staged), Ok(there)) => staged == there,
+                _ => false,
+            }
     }
 }
 
@@ -162,6 +207,7 @@ pub(super) fn stage(target: &Path, bytes: &[u8]) -> Result<Staged> {
     Ok(Staged {
         tmp,
         target: target.to_path_buf(),
+        over: Over::Previous,
     })
 }
 
@@ -178,12 +224,15 @@ fn rename_all(staged: impl IntoIterator<Item = Staged>) -> Result<()> {
     for file in staged {
         #[cfg(test)]
         {
-            let name = file.target.to_string_lossy().into_owned();
-            if name.contains(".provenance.") {
-                inject_write_fault(WriteFault::ChainRename)?;
-                inject_write_fault(WriteFault::Crash)?;
-            } else if file.target.extension().is_some_and(|ext| ext == "cbor") {
-                inject_write_fault(WriteFault::SidecarRename)?;
+            match classify_path(&file.target) {
+                Some((_, MediaName::Record(Record::Chain))) => {
+                    inject_write_fault(WriteFault::ChainRename)?;
+                    inject_write_fault(WriteFault::Crash)?;
+                }
+                Some((_, MediaName::Record(Record::Sidecar))) => {
+                    inject_write_fault(WriteFault::SidecarRename)?;
+                }
+                _ => {}
             }
         }
         file.commit()?;
@@ -273,7 +322,7 @@ pub(crate) fn scan_embedded(
     at: &Path,
     size: u64,
 ) -> io::Result<(ExifExtract, Option<ResolvedCapture>)> {
-    let ext = source_extension(src);
+    let ext = original_ending(src);
     if !is_video(&content_type_for(&ext)) {
         return Ok((scan_exif(at, size)?, None));
     }
@@ -335,6 +384,16 @@ pub(super) fn hash_file(path: &Path) -> io::Result<Hash32> {
     Ok(hasher.finalize())
 }
 
+/// The original of an asset whose files are written.
+pub(super) enum OriginalToWrite {
+    /// It waits under its staged name.
+    Staged(StagedOriginal),
+    /// The caller put it at the media path for this asset, so it goes again if the write fails.
+    Placed,
+    /// It was at the media path before, so it stays whatever happens.
+    Held,
+}
+
 /// An import's library copy of its original, written to `{media}.tmp` while it is encrypted
 /// and renamed into place only once the asset has self-verified. Dropped uncommitted — the
 /// import failed after the copy began — it removes the `.tmp`, so a failed import leaves no
@@ -343,6 +402,14 @@ pub(super) fn hash_file(path: &Path) -> io::Result<Hash32> {
 pub(super) struct StagedOriginal(Option<Staged>);
 
 impl StagedOriginal {
+    /// Let the copy take the place of the original that is there. The caller holds that one.
+    pub(super) fn replacing(mut self) -> Self {
+        if let Some(staged) = &mut self.0 {
+            staged.over = Over::Previous;
+        }
+        self
+    }
+
     /// Rename the copy into place.
     pub(super) fn commit(mut self) -> Result<()> {
         let Some(staged) = self.0.take() else {
@@ -536,7 +603,7 @@ pub(crate) struct FileOutlook {
 /// decoding a pixel. A file of a format this build decodes can still turn out to be damaged, or of
 /// a variant it does not decode; only the import finds that.
 pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
-    let ext = source_extension(src);
+    let ext = original_ending(src);
     let mut source = SourceFile::open(src)?;
     let bytes = source.len()?;
     let times = source.times();
@@ -556,12 +623,6 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
         times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
     })
-}
-
-/// The lowercase extension an import files `src` under.
-pub(crate) fn source_extension(src: &Path) -> String {
-    src.extension()
-        .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase())
 }
 
 fn asset_type_for(content_type: &str) -> String {
@@ -806,7 +867,7 @@ impl ReadSource {
             copy,
         } = staged;
         let copy = copy?;
-        let ext = source_extension(src);
+        let ext = original_ending(src);
 
         // **Bounded memory, whatever the file's size.** The original is never read whole for
         // its own sake: it was hashed and copied in one streamed pass, and the commit encrypts the
@@ -929,6 +990,7 @@ impl SealedFrom {
                 let staged = StagedOriginal(Some(Staged {
                     tmp: tmp.clone(),
                     target: media_path.to_path_buf(),
+                    over: Over::Nothing,
                 }));
                 // Writable, because Windows flushes no other handle.
                 let file = fs::File::options().read(true).write(true).open(&tmp);
@@ -1011,31 +1073,48 @@ impl Workspace {
             .truncate(true)
             .open(&tmp)
             .map_err(|e| LifecycleError::Io(format!("create {}: {e}", tmp.display())))?;
-        Ok((StagedOriginal(Some(Staged { tmp, target })), file))
+        Ok((
+            StagedOriginal(Some(Staged {
+                tmp,
+                target,
+                over: Over::Nothing,
+            })),
+            file,
+        ))
     }
 
     /// Write the signed artifacts of `asset` and rename its staged original into place among them:
     /// after the sidecar and before the chain, so that a crash at any point leaves no original
-    /// without a sidecar that names it. One fsync of the directory makes all of it durable. `None`
-    /// is an original already there.
+    /// without a sidecar that names it. One fsync of the directory makes all of it durable.
     ///
     /// When the write fails before the chain is on disk, nothing anchors the other files, so those
-    /// that were not there before are removed again: a failed import, restore or adoption leaves
-    /// nothing behind.
+    /// that this run made are removed again: a failed import, restore or adoption leaves nothing
+    /// behind. What was there before stays, an original above all.
     pub(super) fn write_staged_asset(
         &self,
         asset: &AssetState,
-        original: Option<StagedOriginal>,
+        original: OriginalToWrite,
     ) -> Result<()> {
+        // A path that cannot be looked at may hold a file.
+        let is_absent = |path: &Path| matches!(path.try_exists(), Ok(false));
         let chain = self.provenance_path(asset);
         let signed = [self.sidecar_path(asset), self.metadata_blob_path(asset)];
         let staged = signed.iter().chain([&chain]).map(|path| tmp_path(path));
         let mut added: Vec<PathBuf> = staged.collect();
-        added.extend(signed.into_iter().filter(|path| !path.exists()));
+        added.extend(signed.into_iter().filter(|path| is_absent(path)));
         let media = self.media_path(asset);
-        if original.is_none() || !media.exists() {
+        let is_ours = match &original {
+            OriginalToWrite::Staged(_) => is_absent(&media),
+            OriginalToWrite::Placed => true,
+            OriginalToWrite::Held => false,
+        };
+        if is_ours {
             added.push(media);
         }
+        let original = match original {
+            OriginalToWrite::Staged(staged) => Some(staged),
+            OriginalToWrite::Placed | OriginalToWrite::Held => None,
+        };
         self.commit_with_original(&[asset], original)
             .inspect_err(|error| {
                 #[cfg(test)]
@@ -1056,9 +1135,28 @@ impl Workspace {
     }
 
     /// Place the plaintext original at `src` as `asset`'s library original, durably, and only if
-    /// it hashes to `expected`. Returns its length.
-    ///
-    /// The file is copied to `{media}.tmp`, the staged copy is hashed, and it is renamed over
+    /// it hashes to `expected`. Another file at the media path is not replaced. Returns its length.
+    pub(super) fn place_original_from(
+        &self,
+        asset: &AssetState,
+        src: &Path,
+        expected: Hash32,
+    ) -> Result<u64> {
+        self.place_original(asset, src, expected, Over::Nothing)
+    }
+
+    /// [`place_original_from`](Self::place_original_from) over the original that is there, which the
+    /// caller holds ([`hold_superseded`](Self::hold_superseded)).
+    pub(super) fn replace_original_from(
+        &self,
+        asset: &AssetState,
+        src: &Path,
+        expected: Hash32,
+    ) -> Result<u64> {
+        self.place_original(asset, src, expected, Over::Previous)
+    }
+
+    /// The file is copied to `{media}.tmp`, the staged copy is hashed, and it is renamed to
     /// the media path only once its SHA-256 is `expected`, then fsynced with its directory.
     /// Hashing the staged copy rather than `src` means the bytes checked are the bytes placed.
     /// The copy is never a hard link: `src` stays where it is for the caller to keep, and a
@@ -1067,11 +1165,12 @@ impl Workspace {
     /// (`clonefile` on APFS, `copy_file_range` on Btrfs and XFS), which is copy-on-write and
     /// so equally independent of `src`. On a mismatch the staged copy is removed and
     /// [`LifecycleError::OriginalMismatch`] returned; nothing reaches the media path.
-    pub(super) fn place_original_from(
+    fn place_original(
         &self,
         asset: &AssetState,
         src: &Path,
         expected: Hash32,
+        over: Over,
     ) -> Result<u64> {
         let dir = media_dir(&self.root, asset.capture_utc);
         create_dir_durable(&dir)?;
@@ -1084,6 +1183,7 @@ impl Workspace {
         let staged = StagedOriginal(Some(Staged {
             tmp: tmp.clone(),
             target: target.clone(),
+            over,
         }));
         let mut file = fs::File::open(&tmp)
             .map_err(|e| LifecycleError::Io(format!("open {}: {e}", tmp.display())))?;
@@ -2039,7 +2139,7 @@ impl Workspace {
         match original {
             SealedFrom::Copy(staged, file) => {
                 drop(file);
-                self.write_staged_asset(&asset, Some(staged))?;
+                self.write_staged_asset(&asset, OriginalToWrite::Staged(staged))?;
             }
             SealedFrom::InPlace(held) => flushed = self.write_relocated_asset(&asset, &held)?,
         }

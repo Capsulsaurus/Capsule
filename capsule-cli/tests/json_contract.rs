@@ -2464,7 +2464,7 @@ fn library_check_json_reports_repairs_and_lists_the_quarantine() {
         let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
         let id = ws.asset_ids()[0];
         let original = ws.original_path(&id).expect("its original");
-        original.with_file_name(format!("{}.cbor", id.simple()))
+        original.with_file_name(format!("{}.sidecar.cbor", id.simple()))
     };
     std::fs::write(&sidecar, b"torn").expect("damage it");
     let verb = |verb: &str, extra: &[&str]| {
@@ -3422,6 +3422,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
     assert_eq!(dry["parts"][0]["name"], "capsule-export.zip");
     assert_eq!(dry["files"], 3);
     assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
+    assert_eq!(dry["renamed"], json!([]));
     assert!(!out.exists(), "a dry run writes nothing");
 
     let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
@@ -3429,6 +3430,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
         (&report["finished"], &report["files"]),
         (&json!(true), &json!(3))
     );
+    assert_eq!(report["renamed"], json!([]));
     assert!(out.join("capsule-export.zip").is_file());
 
     // One file needs no archive.

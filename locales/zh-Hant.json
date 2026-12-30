@@ -4080,9 +4080,9 @@
     "source": "72791e3bca8ba703"
   },
   "app.open_library.refused.keys_missing": {
-    "message": "存放此圖庫密鑰的檔案（.library/account.cbor）不見了。請從圖庫的備份中還原它，然後再試一次。",
+    "message": "存放此圖庫密鑰的檔案（{file}）不見了。請從圖庫的備份中還原它，然後再試一次。",
     "origin": "machine",
-    "source": "796ba20e0867b062"
+    "source": "61fceda7879caaee"
   },
   "app.open_library.refused.network": {
     "message": "此檔案夾位於網路磁碟機（{kind}）上。請在這部電腦的磁碟上建立圖庫。您仍可從網路磁碟機輸入照片。",

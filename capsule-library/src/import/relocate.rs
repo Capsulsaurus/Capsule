@@ -18,7 +18,6 @@ use crate::import::archive::archive_of;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::planner::ImportActionPlan;
 use crate::import::staging::ReadError;
-use crate::lifecycle::source_extension;
 
 /// Why a relocating import leaves a file where it is. Nothing of the file was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -41,12 +40,6 @@ pub enum LeftInPlace {
     /// A rename does not cross file systems, and nothing is copied in its place.
     #[error("it is on another file system or mount than the library, and only a rename moves it")]
     OtherFilesystem,
-    /// The library, or an older version of it, takes a file with this ending for one of its own.
-    #[error("the library takes files with this ending for its own, and could delete it")]
-    ReservedName,
-    /// With the library's own name for it before it, its ending is longer than a file name can be.
-    #[error("its ending is too long for the name it would have in the library")]
-    NameTooLong,
     /// It is in another Capsule library, which needs it.
     #[error("it is in another Capsule library, which would be damaged without it")]
     OtherLibrary,
@@ -72,8 +65,6 @@ impl LeftInPlace {
             Self::OtherOwner => "other_owner",
             Self::FolderNotWritable => "folder_not_writable",
             Self::OtherFilesystem => "other_filesystem",
-            Self::ReservedName => "reserved_name",
-            Self::NameTooLong => "name_too_long",
             Self::OtherLibrary => "other_library",
             Self::NeverImported => "never_imported",
             Self::WithPrimary => "with_primary",
@@ -316,25 +307,6 @@ fn left_for(facts: Facts, owner: u32, media: Mounted) -> Option<LeftInPlace> {
     }
 }
 
-/// The longest file name of every file system that a library is likely to be on, in bytes.
-const LONGEST_NAME: usize = 255;
-
-/// Why the name of `path` keeps it from being an original of the library, which is called
-/// `{asset id}.{ext}`: it is one the library uses for its records, one that
-/// a version before this mode deletes from `media/` as a leftover once it is old, or longer than a name
-/// can be.
-fn left_for_its_name(path: &Path) -> Option<LeftInPlace> {
-    let ext = source_extension(path);
-    let id = uuid::fmt::Simple::LENGTH;
-    if matches!(ext.as_str(), "cbor" | "tmp") {
-        Some(LeftInPlace::ReservedName)
-    } else if id + 1 + ext.len() > LONGEST_NAME {
-        Some(LeftInPlace::NameTooLong)
-    } else {
-        None
-    }
-}
-
 fn at(path: &Path) -> impl FnOnce(io::Error) -> CannotRelocate + '_ {
     move |error| CannotRelocate::Io {
         path: path.to_path_buf(),
@@ -477,8 +449,6 @@ impl Volume {
         let meta = fs::symlink_metadata(path)?;
         let left = if self.within(folder_of(path))? == Within::Another {
             Some(LeftInPlace::OtherLibrary)
-        } else if let Some(named) = left_for_its_name(path) {
-            Some(named)
         } else {
             let root = fs::metadata(&self.root)?;
             let facts = Facts {

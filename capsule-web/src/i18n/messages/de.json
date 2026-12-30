@@ -815,7 +815,7 @@
   "app.open_library.photo_count": "{count, plural, one {# Foto oder Video} other {# Fotos und Videos}}",
   "app.open_library.refused.in_use": "Ein anderes Programm hat diese Mediathek geöffnet (Prozess {pid} auf {host}). Schließe sie dort und versuche es dann erneut.",
   "app.open_library.refused.in_use_here": "Diese Mediathek ist bereits in einem anderen Capsule-Fenster geöffnet. Verwende dieses Fenster oder schließe es und versuche es dann erneut.",
-  "app.open_library.refused.keys_missing": "Die Datei mit den Schlüsseln dieser Mediathek (.library/account.cbor) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.",
+  "app.open_library.refused.keys_missing": "Die Datei mit den Schlüsseln dieser Mediathek ({file}) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.",
   "app.open_library.refused.network": "Dieser Ordner liegt auf einem Netzlaufwerk ({kind}). Lege die Mediathek auf einem Datenträger dieses Computers an. Fotos kannst du trotzdem vom Netzlaufwerk importieren.",
   "app.open_library.refused.newer": "Eine neuere Version von Capsule hat diese Mediathek geändert. Aktualisiere Capsule, um sie zu öffnen.",
   "app.open_library.refused.no_library": "In diesem Ordner ist keine Mediathek von Capsule.",

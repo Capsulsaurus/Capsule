@@ -386,3 +386,43 @@ fn replaced_keys_survive_a_restart_and_open_nothing_once_finished() {
     );
     assert!(account.open_either(open).is_err());
 }
+
+const COMPOSED: &str = "caf\u{e9} au lait";
+const DECOMPOSED: &str = "cafe\u{301} au lait";
+
+/// Keyboards type `é` as one character or as two, and both look the same to the person.
+#[test]
+fn a_new_passphrase_opens_in_either_unicode_form() {
+    let acct = Account::create(TestIds::new(120).ids());
+    for chosen in [COMPOSED, DECOMPOSED] {
+        let file = acct.to_file_with(chosen.as_bytes(), fast()).unwrap();
+        for typed in [COMPOSED, DECOMPOSED] {
+            assert!(
+                file.unlock(typed.as_bytes()).is_ok(),
+                "{chosen:?} {typed:?}"
+            );
+            assert!(file.opens_with(typed.as_bytes()).unwrap());
+        }
+        assert!(file.unlock(b"cafe au lait").is_err());
+    }
+}
+
+/// A file from before passphrases were composed is under the bytes that were typed.
+#[test]
+fn an_older_file_under_a_decomposed_passphrase_still_opens() {
+    let acct = Account::create(TestIds::new(121).ids());
+    let mut file = acct.to_file_with(b"another", fast()).unwrap();
+    let purpose = pwkdf::WrapPurpose::LibraryPassphrase;
+    let master = acct.master.as_bytes();
+    file.wrapped_master = pwkdf::wrap_with(purpose, master, DECOMPOSED.as_bytes(), fast()).unwrap();
+    assert!(file.unlock(DECOMPOSED.as_bytes()).is_ok());
+    assert!(file.opens_with(DECOMPOSED.as_bytes()).unwrap());
+}
+
+/// A passphrase that is no text, which only the FFI can give, is taken as it is.
+#[test]
+fn a_passphrase_that_is_no_text_opens_what_it_locked() {
+    let acct = Account::create(TestIds::new(122).ids());
+    let file = acct.to_file_with(b"\xFF\xFE", fast()).unwrap();
+    assert!(file.unlock(b"\xFF\xFE").is_ok());
+}

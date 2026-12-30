@@ -802,7 +802,7 @@
     <string name="app_open_library_passphrase_repeat">पासफ़्रेज़ दोहराएँ</string>
     <string name="app_open_library_refused_in_use">किसी दूसरे प्रोग्राम ने यह लाइब्रेरी खोल रखी है (%2$s पर प्रोसेस %1$s)। उसे वहाँ बंद करें, फिर दोबारा कोशिश करें।</string>
     <string name="app_open_library_refused_in_use_here">यह लाइब्रेरी पहले से Capsule की दूसरी विंडो में खुली है। उसी विंडो का इस्तेमाल करें, या उसे बंद करके दोबारा कोशिश करें।</string>
-    <string name="app_open_library_refused_keys_missing">इस लाइब्रेरी की कुंजियों वाली फ़ाइल (.library/account.cbor) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।</string>
+    <string name="app_open_library_refused_keys_missing">इस लाइब्रेरी की कुंजियों वाली फ़ाइल (%s) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।</string>
     <string name="app_open_library_refused_network">यह फ़ोल्डर नेटवर्क ड्राइव (%s) पर है। लाइब्रेरी इस कंप्यूटर की डिस्क पर बनाएँ। आप नेटवर्क ड्राइव से फ़ोटो फिर भी इंपोर्ट कर सकते हैं।</string>
     <string name="app_open_library_refused_newer">Capsule के नए वर्शन ने इस लाइब्रेरी को बदला है। इसे खोलने के लिए Capsule अपडेट करें।</string>
     <string name="app_open_library_refused_no_library">इस फ़ोल्डर में कोई Capsule लाइब्रेरी नहीं है।</string>

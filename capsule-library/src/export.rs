@@ -13,7 +13,7 @@ pub(crate) mod document;
 mod job;
 pub(crate) mod names;
 mod options;
-mod place;
+pub(crate) mod place;
 mod plan;
 mod run;
 
@@ -22,7 +22,9 @@ pub use self::options::{
     Container, ExportOptions, Fields, Folders, Kind, LocationDetail, NameScheme, Quality,
     Selection, Sidecars, Size, Stacks, Version,
 };
-pub use self::plan::{Entry, Part, Plan, PlanError, Refusal, RefusalReason, Role};
+pub use self::plan::{
+    Entry, Part, Plan, PlanError, Refusal, RefusalReason, RenameReason, Renamed, Role,
+};
 pub use self::run::{
     Event, ExportReport, Failure, NoOriginal, Original, Originals, OriginalsHere, RunError,
 };

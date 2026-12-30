@@ -264,7 +264,7 @@ impl Case {
 
 /// The files whose move is cut, by what they are and what stands beside them. The files of a group
 /// are moved one after the other, so some of these leave a group in two parts.
-const CUT: [(&str, Kind, Option<Kind>); 8] = [
+const CUT: [(&str, Kind, Option<Kind>); 11] = [
     ("a photo", Kind::Photo, None),
     ("a photo with a RAW", Kind::Photo, Some(Kind::Raw)),
     ("a RAW with a photo", Kind::Raw, Some(Kind::Photo)),
@@ -273,13 +273,17 @@ const CUT: [(&str, Kind, Option<Kind>); 8] = [
     ("a sidecar", Kind::Sidecar, Some(Kind::Photo)),
     ("a file without a date", Kind::Undated, None),
     ("a video", Kind::Video, None),
+    ("a file with an odd name", Kind::Odd, None),
+    ("a second one", Kind::Odd, None),
+    ("a third one", Kind::Odd, None),
 ];
 
-/// The newest file of `kind` with `beside` in its group that is still at the source and nowhere else
-/// in it. An import takes the newest first, so the kill at it leaves work for the next.
+/// The newest file of `kind` with `beside` in its group that is still at the source, nowhere else
+/// in it, and not one of `cut`, which were cut before. An import takes the newest first, so the kill at it leaves work for the next.
 fn to_cut<'a>(
     files: &'a [SourceFile],
     at_source: &BTreeMap<String, String>,
+    cut: &BTreeSet<&str>,
     kind: Kind,
     beside: Option<Kind>,
 ) -> Option<&'a SourceFile> {
@@ -299,6 +303,7 @@ fn to_cut<'a>(
             && others == Vec::from_iter(beside)
             && held[file.sha256.as_str()] == 1
             && at_source.contains_key(&file.path)
+            && !cut.contains(file.path.as_str())
     };
     files.iter().filter(fits).max_by_key(|file| file.modified)
 }
@@ -391,7 +396,9 @@ impl Rehearsal {
         println!("== mode {}", mode.name());
         let source = self.work.join(format!("source-{}", mode.name()));
         let began = Instant::now();
-        let files = source::generate(&source, files).context("generating the source")?;
+        let odd = source::odd(&source, files).context("generating the odd files")?;
+        let mut files = source::generate(&source, files).context("generating the source")?;
+        files.extend(odd);
         println!(
             "generated {} files, {} bytes: {}",
             files.len(),
@@ -423,7 +430,9 @@ impl Rehearsal {
         self.content(&case, "check of the content after the rebuild")?;
         self.export(&case, &picked)?;
         self.imported(&case).context("after the export")?;
-        println!("originals: each is whole after the picks, the rebuild and the export");
+        println!(
+            "originals: each is whole and has its name after the picks, the rebuild and the export"
+        );
         // The next mode needs the room.
         for folder in [&case.source, &case.library] {
             fs::remove_dir_all(folder).with_context(|| format!("removing {}", folder.display()))?;
@@ -434,7 +443,7 @@ impl Rehearsal {
     /// Put into the source what the import has to leave there. A copying import would take the files
     /// of another library as it takes any, so only one that moves them gets that.
     fn strays(&self, mode: Mode, source: &Path) -> Result<Strays> {
-        let mut strays = strays::plant(source, mode == Mode::Relocate)?;
+        let mut strays = strays::plant(source)?;
         if mode == Mode::Relocate {
             let photos = self.work.join("source-other");
             // A photo of a size that the source has none of, so it is no duplicate.
@@ -497,10 +506,12 @@ impl Rehearsal {
         }
         if case.mode == Mode::Relocate {
             let mut seen = 0;
+            let mut cut = BTreeSet::new();
             for (what, kind, beside) in CUT {
                 let at_source = case.at_source()?;
-                let file = to_cut(&case.files, &at_source, kind, beside)
+                let file = to_cut(&case.files, &at_source, &cut, kind, beside)
                     .with_context(|| format!("there is not {what} left; ask for more --files"))?;
+                cut.insert(file.path.as_str());
                 println!("next, {what}: {}", file.path);
                 seen += usize::from(self.kill(case, &mut done, &MOVED, 1, Some(file))?);
             }
@@ -609,6 +620,7 @@ impl Rehearsal {
     fn imported(&self, case: &Case) -> Result<()> {
         let originals = check::originals(&case.library)?;
         check::whole_library(&case.files, &originals)?;
+        check::named(&case.files, &originals, &check::records(&case.library)?)?;
         let at_source = case.at_source()?;
         match case.mode {
             Mode::Copy => check::source_untouched(&case.files, &at_source),
@@ -702,7 +714,7 @@ impl Rehearsal {
             &library.assets_by_hash(),
             &listed::stacks(&view("stacks")?)?,
             &listed::ids(&view("timeline")?)?,
-            &check::attached(&case.library)?,
+            &check::records(&case.library)?,
         )?;
         println!("groups: each RAW is in a stack with its photo, and each sidecar on its photo");
         Ok(())
@@ -718,12 +730,13 @@ impl Rehearsal {
             bail!("the source has fewer than two folders; ask for more --files");
         };
         let assets = library.assets_by_hash();
-        // Photos right in the source, which are in neither album.
+        // Photos right in the source, which are in neither album, and after them the odd files.
         let single: Vec<&SourceFile> = case
             .files
             .iter()
             .filter(|file| file.folder().is_none() && file.kind == Kind::Photo)
             .step_by(4)
+            .chain(case.files.iter().filter(|file| file.kind == Kind::Odd))
             .collect();
         let asset_of = |file: &SourceFile| {
             assets

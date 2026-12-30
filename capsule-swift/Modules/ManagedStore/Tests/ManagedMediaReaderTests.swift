@@ -51,7 +51,7 @@ struct ManagedMediaReaderTests {
     @Test("a workspace-sealed original named by the simple UUID is found from the hyphenated id")
     func mediaFileMatchesRustLayout() async throws {
         // The Rust workspace writes `{uuid.simple()}.{ext}` beside
-        // `{simple}.cbor`, `{simple}.provenance.cbor` and `{simple}.metadata.bin`
+        // `{simple}.sidecar.cbor`, `{simple}.provenance.cbor` and `{simple}.metadata.bin`
         // (capsule-library/src/lifecycle/mod.rs), while the catalog row carries
         // the hyphenated id.
         let hyphenated = "0192f0c4-7b3a-7e21-9c4d-5a6b7c8d9e0f"
@@ -63,7 +63,7 @@ struct ManagedMediaReaderTests {
         let captureDate = Date(timeIntervalSince1970: TimeInterval(row.captureTimestamp))
         let directory = layout.mediaDirectory(forCaptureDate: captureDate)
         let bytes = try ImageFixture.jpeg(width: 8, height: 8)
-        await fileStore.seedFile(Data("sidecar".utf8), at: directory.appending(path: "\(simple).cbor"))
+        await fileStore.seedFile(Data("sidecar".utf8), at: directory.appending(path: "\(simple).sidecar.cbor"))
         await fileStore.seedFile(Data("chain".utf8), at: directory.appending(path: "\(simple).provenance.cbor"))
         await fileStore.seedFile(Data("meta".utf8), at: directory.appending(path: "\(simple).metadata.bin"))
         await fileStore.seedFile(bytes, at: directory.appending(path: "\(simple).jpg"))

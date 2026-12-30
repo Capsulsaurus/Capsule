@@ -3176,8 +3176,8 @@
     "context": "Error when the library that was chosen is open already in another window of the same Linux app."
   },
   "app.open_library.refused.keys_missing": {
-    "message": "The file that holds this library's keys (.library/account.cbor) is missing. Put it back from a backup of the library, then try again.",
-    "context": "Error when the key file of a library is gone. .library/account.cbor is the file's path and stays as it is."
+    "message": "The file that holds this library's keys ({file}) is missing. Put it back from a backup of the library, then try again.",
+    "context": "Error when a key file of a library is gone. {file} is its path, such as .library/account.cbor."
   },
   "app.open_library.refused.network": {
     "message": "This folder is on a network drive ({kind}). Create the library on a disk of this computer. You can still import photos from the network drive.",
