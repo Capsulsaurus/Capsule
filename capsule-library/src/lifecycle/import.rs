@@ -280,7 +280,7 @@ const HELD_AFTER_PICTURE: u64 = 16 << 20;
 /// How much of the still `file`, of `size` bytes and starting with `head`, is held for the decoder:
 /// all of it, but of a JPEG no more than [`HELD_AFTER_PICTURE`] behind the picture. The picture of a
 /// larger one is read through for that. Leaves `file` at its start.
-fn held_bytes(file: &mut fs::File, size: u64, head: &[u8]) -> io::Result<u64> {
+fn held_bytes<R: Read + Seek>(file: &mut R, size: u64, head: &[u8]) -> io::Result<u64> {
     if size <= HELD_AFTER_PICTURE || !head.starts_with(&[0xFF, 0xD8]) {
         return Ok(size);
     }
@@ -896,7 +896,8 @@ impl ReadSource {
         // holds a copy meanwhile. Whether a file is such a still is settled from its head alone,
         // exactly as the decoder's own gate settles it. The facts of another file are read within
         // `facts_bytes`: a still by `scan_exif`, and a video by its index.
-        let mut file = fs::File::open(copy.path())?;
+        // In a run that relocates this is the source itself, whose reads can fail for a moment.
+        let mut file = SourceFile::open(copy.path())?;
         let size = stat.len;
         let head = read_head(&mut file)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);

@@ -20,13 +20,15 @@ use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free}
 use super::*;
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
-use crate::import::steady::faults;
+use crate::import::staging::{StagedSource, Staging};
+use crate::import::steady::faults::{self, Op};
 use crate::import::{
     CancellationToken, ImportConfig, ImportRecords, NotEnoughSpace, RecordedOutcome, RunState,
     execute, plan, scan_paths,
 };
 use crate::library::space::room;
 use crate::lifecycle::Workspace;
+use crate::lifecycle::derivative_fixtures::jpeg;
 
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
@@ -333,6 +335,31 @@ fn a_file_is_read_and_not_copied() {
     let read = faults::bytes_read(&fixture.source().join("a.bin"));
     assert!(read < bytes.len() as u64 + (64 << 10), "{read}");
     assert!(read >= bytes.len() as u64, "{read}");
+}
+
+/// Look at the file at `path` and hash it where it is, as a run that relocates does first.
+fn read_in_place(ws: &Workspace, path: &Path) -> StagedSource {
+    let volume = Volume::of(ws.root()).unwrap();
+    let staged = Staging::of(ws.root()).read_in_place(path, &volume, &|| false);
+    staged.unwrap().unwrap()
+}
+
+/// Nothing is copied, so the decoder reads the source as well, over a failure that passes: at the
+/// start of the file, where it is held, and in the search for the end of the picture of a large one.
+#[test]
+fn the_read_for_the_decoder_is_tried_again() {
+    let fixture = Fixture::new();
+    let ws = library(&fixture.library());
+    for (from, behind) in [(0, 0), (1 << 16, 1 << 20), (1 << 16, 17 << 20)] {
+        let photo = [jpeg(64, 48, None), vec![7; behind]].concat();
+        let path = fixture.write("a.jpg", &photo, 0);
+        let staged = read_in_place(&ws, &path);
+        let waited = faults::paused(&path);
+        faults::fail_from(&path, Op::Read, from, 3);
+        let read = ws.read_staged(staged, &path, None);
+        assert!(read.is_ok(), "{from}, {behind}: {:?}", read.err());
+        assert!(faults::paused(&path) > waited, "nothing was tried again");
+    }
 }
 
 // ── Kills ───────────────────────────────────────────────────────────────────
