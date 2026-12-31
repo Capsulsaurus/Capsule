@@ -282,6 +282,8 @@ pub struct ImportReport {
     pub links_not_followed: usize,
     /// Imported files whose derivatives are deferred until something reads their format.
     pub derivatives_deferred: usize,
+    /// Imported files that are taken for no picture or video, sidecars of a photo apart.
+    pub unrecognised: usize,
     /// Imported files whose preview `capsule library previews` makes.
     pub previews_to_make: usize,
     /// Imported files whose thumbnail or preview could not be written.
@@ -351,6 +353,7 @@ impl ImportReport {
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
+            unrecognised: unrecognised(summary),
             previews_to_make: summary.previews_to_make(),
             pictures_not_written: summary.pictures_not_written(),
             derivatives_decode_failed: summary.decode_failed_count(),
@@ -727,6 +730,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         "has no previews, because nothing here reads its format",
         "have no previews, because nothing here reads their format",
     );
+    say_unrecognised(&mut facts, report.unrecognised);
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
     let left = left.filter(|file| file.preview_to_make && file.pictures_not_written.is_none());
@@ -788,6 +792,32 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     let mut lines = vec![head];
     lines.extend(facts.lines(report.stopped.is_none()));
     lines
+}
+
+/// The files that `summary` imported and took for no picture or video. A file that goes with a photo
+/// has no capture time of its own.
+fn unrecognised(summary: &ImportExecutionSummary) -> usize {
+    let outcomes = summary.outcomes.iter();
+    let unrecognised = outcomes.filter(|(_, outcome)| {
+        matches!(
+            outcome,
+            ImportOutcome::Imported {
+                derivatives: DerivativeStatus::NotAKnownStill,
+                capture_source: Some(_),
+                ..
+            }
+        )
+    });
+    unrecognised.count()
+}
+
+/// Say how many files are taken for no picture or video.
+pub(crate) fn say_unrecognised(facts: &mut Facts, count: usize) {
+    facts.plain(
+        count,
+        "is in no format that Capsule recognises, so it is kept as it is and has no preview",
+        "are in no format that Capsule recognises, so they are kept as they are and have no previews",
+    );
 }
 
 /// Say how many originals the library had lost and has again.

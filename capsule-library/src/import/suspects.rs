@@ -65,6 +65,10 @@ impl Looked {
             judgement: Judgement::Sound,
         }
     }
+
+    pub(crate) fn into_judgement(self) -> Judgement {
+        self.judgement
+    }
 }
 
 /// Read the file at `path` whole, and judge it if it is a photo or video by its name. What is read of

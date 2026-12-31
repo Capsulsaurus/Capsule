@@ -12,6 +12,7 @@ fn would_import(
         bytes,
         capture_source: Some(source),
         previews_deferred: deferred,
+        recognised: None,
     };
     (path.into(), file)
 }

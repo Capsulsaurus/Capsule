@@ -611,6 +611,33 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Say which files Capsule makes previews of, which it cannot decode here, and which it does not
+    /// recognise
+    ///
+    /// Looks at the start of each file and imports nothing. No library is needed, and nothing is
+    /// compared, so it is much faster than `capsule import --dry-run`. Exits non-zero when a file could
+    /// not be read.
+    Inspect {
+        /// File or folder to look at. Repeatable
+        #[arg(required = true, value_name = "PATH", num_args = 1..)]
+        paths: Vec<PathBuf>,
+        /// Leave out what matches this pattern, as `capsule import --exclude` does. Repeatable
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
+        /// Read every photo and video whole and decode the photos. It finds those that are damaged or in
+        /// a variant that is not decoded, and takes about as long as an import
+        #[arg(long)]
+        decode: bool,
+        /// Name every file that would have no preview, and not only the first of each format
+        #[arg(long)]
+        all: bool,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
+        /// Print one JSON document on stdout, with every file
+        #[arg(long)]
+        json: bool,
+    },
     /// List the keys the server signs its receipts with, and which of them a library trusts. A
     /// new key is trusted by itself when the one before it signed it in
     ServerKeys {

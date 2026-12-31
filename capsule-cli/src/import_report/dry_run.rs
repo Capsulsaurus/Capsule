@@ -11,7 +11,7 @@ use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     CopyOf, DefaultAlbumContext, Exclusions, FileForecast, ForeignExports, ForesightError,
     ImportConfig, ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts,
-    Suspect, foresee, foresee_relocation, plan_by_reading, plan_relocation,
+    Recognised, Suspect, foresee, foresee_relocation, plan_by_reading, plan_relocation,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -27,6 +27,7 @@ use crate::cli::{ImportProviderArg, ProgressArg};
 use crate::failure::{failed, usage};
 use crate::human_bytes;
 use crate::import_stop::ImportStopper;
+use crate::inspect::is_unrecognised;
 use crate::output::{finish, say_block, tell};
 use crate::progress::Shown;
 
@@ -64,6 +65,9 @@ pub struct DryRunFile {
     pub left_because: Option<&'static str>,
     /// For one that would not, why.
     pub error: Option<String>,
+    /// For a file that would be imported and goes with no photo, what it was recognised as, with no
+    /// pixel decoded.
+    pub recognised: Option<Recognised>,
     /// For a photo or video that would be imported and has something odd, whether it is whole.
     pub verdict: Option<FileVerdict>,
     /// What the verdict goes by.
@@ -159,6 +163,8 @@ pub struct DryRunReport {
     pub links_not_followed: usize,
     /// Files that would be imported in a format this build has no codec for.
     pub derivatives_deferred: usize,
+    /// Files that would be imported and are taken for no picture or video, sidecars of a photo apart.
+    pub unrecognised: usize,
     /// Files that would be imported and that nothing says the capture time of, so that they would be
     /// dated by their file.
     pub dated_by_filesystem: usize,
@@ -206,7 +212,9 @@ impl DryRunReport {
                     bytes,
                     capture_source,
                     previews_deferred,
+                    recognised,
                 } => {
+                    report.unrecognised += usize::from(is_unrecognised(recognised));
                     report.would_import += 1;
                     let from = |source| usize::from(capture_source == Some(source));
                     report.dated_by_filesystem += from(CaptureSource::Filesystem);
@@ -229,6 +237,7 @@ impl DryRunReport {
                         derivatives_deferred: Some(previews_deferred),
                         left_because: None,
                         error: None,
+                        recognised,
                         verdict: None,
                         verdict_reason: None,
                         damaged_copy_of: None,
@@ -247,6 +256,7 @@ impl DryRunReport {
                         derivatives_deferred: None,
                         left_because: line.left_because,
                         error: line.error,
+                        recognised: None,
                         verdict: None,
                         verdict_reason: None,
                         damaged_copy_of: None,
@@ -387,6 +397,7 @@ impl DryRunReport {
             "would have no previews, because nothing here reads its format",
             "would have no previews, because nothing here reads their format",
         );
+        super::say_unrecognised(&mut facts, self.unrecognised);
         let judged = |verdict: FileVerdict| {
             let files = self.outcomes.iter();
             files
@@ -489,6 +500,9 @@ impl DryRunReport {
             out.push_str(")\n");
         }
         self.render_verdicts(&mut out);
+        let recognised = self.outcomes.iter();
+        let recognised = recognised.filter_map(|file| Some((file.path.as_str(), file.recognised?)));
+        out.push_str(&crate::inspect::without_previews(recognised));
         for (title, tallies) in [
             ("By extension:", &self.by_extension),
             ("By folder:", &self.by_folder),

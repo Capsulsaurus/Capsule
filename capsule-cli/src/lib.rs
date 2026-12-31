@@ -91,6 +91,7 @@ mod import_stop;
 pub mod import_stream;
 mod imports;
 pub mod info;
+mod inspect;
 pub mod integrity;
 mod left_behind;
 mod library;
@@ -1844,6 +1845,21 @@ async fn dispatch(command: Commands) -> Result<()> {
                 say_block(decoders::render(report));
             })?;
         }
+        Commands::Inspect {
+            paths,
+            exclude,
+            decode,
+            all,
+            progress,
+            json,
+        } => inspect::run(&inspect::Request {
+            paths,
+            exclude,
+            decode,
+            all,
+            progress,
+            json,
+        })?,
         Commands::ServerKeys {
             library,
             trust,

@@ -54,6 +54,7 @@ status: 8
   "stranded": [],
   "text_not_taken": 0,
   "undated": 0,
+  "unrecognised": 0,
   "xmp_not_read": 0
 }
 --- stderr ---

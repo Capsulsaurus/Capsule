@@ -48,6 +48,7 @@
 //!   not; exit 8 with the document when a newer version wrote a run's record.
 //! - `import_json_skips_an_unchanged_file_unread_only_when_told_to` — `--skip-unchanged`.
 //! - `import_dry_run_json_says_what_would_become_of_each_file` — exit 0, one JSON document.
+//! - `inspect_json_says_what_each_file_is_and_needs_no_library` — exit 0, one JSON document.
 //! - `import_json_with_a_pattern_that_is_no_glob_is_a_usage_error` — exit 2, and no library is
 //!   opened.
 //! - `import_json_with_push_is_a_usage_error` — the parser's exit status 2.
@@ -831,6 +832,23 @@ fn import_dry_run_json_says_what_would_become_of_each_file() {
             "--json",
         ],
     )));
+}
+
+#[test]
+fn inspect_json_says_what_each_file_is_and_needs_no_library() {
+    let scratch = Scratch::new();
+    let source = scratch.0.join("source");
+    std::fs::create_dir_all(&source).expect("create source");
+    for (name, bytes) in [
+        ("clip.mp4", &b"\0\0\0\x18ftypisom\0\0\0\0"[..]),
+        ("named.jpg", b"not a photo"),
+        ("scan.pdf", b"%PDF-1.4 contract"),
+        ("start.png", b"\xFF\xD8\xFF\xE0\0\x10JFIF\0"),
+        ("start.png.xmp", b"<x/>"),
+    ] {
+        std::fs::write(source.join(name), bytes).expect("write file");
+    }
+    insta::assert_snapshot!(run(&scratch, &["inspect", path(&source), "--json"]));
 }
 
 #[test]

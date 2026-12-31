@@ -79,6 +79,11 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
   taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
+- To see which files Capsule can show, use `capsule inspect /mnt/photos`. It needs no library, imports nothing
+  and is quick, because it reads only the start of each file. It counts the files that get previews by format,
+  and names those that nothing here decodes, such as videos, and those it does not recognise. `--all` names
+  every one of them. A file that is recognised can still be damaged: `--decode` really decodes the photos, which
+  takes about as long as an import. The import keeps every file, whether it can show it or not.
 - A photo or video of 0 bytes, or a file with nothing but zero bytes, is not imported. It is probably a copy
   that failed, for example from a phone. The report lists each one as `empty`, and the file stays where it is.
   Copy it again from where it came from and run the import again: it then takes the whole file. Other files of

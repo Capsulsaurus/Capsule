@@ -14,6 +14,7 @@ pub(crate) mod executor_cancellation;
 pub(crate) mod folders;
 mod held;
 pub(crate) mod importers;
+pub(crate) mod inspect;
 pub(crate) mod json_text;
 pub(crate) mod planner;
 pub(crate) mod progress;
@@ -50,6 +51,7 @@ pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint,
     ImportProvider, SourceAdapter, SourceEntry,
 };
+pub use inspect::{Decoded, Found, Inspected, Inspection, Recognised, Support, Tried, inspect};
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
     PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,

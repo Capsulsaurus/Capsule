@@ -1215,6 +1215,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         "excluded",
         "links_not_followed",
         "derivatives_deferred",
+        "unrecognised",
     ] {
         assert_eq!(count(&dry, name), count(&done, name), "{name}");
     }
@@ -1230,6 +1231,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         2,
         "the HEIC and the video"
     );
+    assert_eq!(count(&dry, "unrecognised"), 1, "the document");
     let foretold: BTreeMap<String, String> = statuses(&dry)
         .into_iter()
         .map(|(path, status)| (path, status.replace("would_import", "imported")))

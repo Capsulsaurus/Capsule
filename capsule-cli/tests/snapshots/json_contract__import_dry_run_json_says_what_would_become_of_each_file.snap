@@ -50,6 +50,7 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/clip.MOV",
+      "recognised": null,
       "status": "excluded",
       "verdict": null,
       "verdict_reason": null
@@ -64,6 +65,7 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/photo-0.jpg",
+      "recognised": null,
       "status": "duplicate",
       "verdict": null,
       "verdict_reason": null
@@ -78,6 +80,11 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/scan.pdf",
+      "recognised": {
+        "format": null,
+        "name_differs": false,
+        "support": "unrecognised"
+      },
       "status": "would_import",
       "verdict": null,
       "verdict_reason": null
@@ -89,6 +96,7 @@ status: 0
   "schema": 1,
   "sidecars_without_pair": 0,
   "undated": 0,
+  "unrecognised": 1,
   "would_import": 1
 }
 --- stderr ---
