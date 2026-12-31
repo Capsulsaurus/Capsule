@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 const LOOK_MILLIS: libc::c_int = 5;
 
 /// The two ends of a new pseudo-terminal: the test's, and the command's.
-pub fn terminal() -> (File, OwnedFd) {
+pub(crate) fn terminal() -> (File, OwnedFd) {
     let (mut ours, mut theirs) = (-1, -1);
     // SAFETY: `openpty` writes two descriptors it opened into the two out-parameters, and the null
     // name, termios and winsize pointers are documented as "not wanted".
@@ -26,7 +26,7 @@ pub fn terminal() -> (File, OwnedFd) {
 }
 
 /// Whether `terminal` has something to read, or was closed at its other end, within [`LOOK_MILLIS`].
-pub fn is_readable(terminal: &File) -> bool {
+pub(crate) fn is_readable(terminal: &File) -> bool {
     let mut looked_at = libc::pollfd {
         fd: terminal.as_raw_fd(),
         events: libc::POLLIN,
