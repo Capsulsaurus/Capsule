@@ -237,6 +237,12 @@ fn degrees(value: f64, positive: char, negative: char) -> String {
     format!("{whole},{:.6}{hemisphere}", total - whole * 60.0)
 }
 
+/// What follows the whole name of a photo in the name of Capsule's own XMP where neither usual name is
+/// left for it. An import attaches no file of such a name to a photo.
+///
+/// **A change here must leave the old name recognised**, or older exports import their XMP as files.
+pub(crate) const XMP_ASIDE: &str = ".capsule.xmp";
+
 /// How every XMP sidecar of an export begins. A program that rewrites one writes its own beginning, so
 /// an import takes a file that has this one for the export's, and any other for the user's.
 ///

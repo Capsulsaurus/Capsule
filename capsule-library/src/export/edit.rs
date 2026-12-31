@@ -233,6 +233,9 @@ pub struct Sent {
     pub differing: Vec<String>,
     /// The photos that have another name there than the one they were imported with.
     pub renamed: Vec<Renamed>,
+    /// For how many photos the XMP that this send writes has a name that no other program looks for,
+    /// because neither usual one was left.
+    pub xmp_aside: usize,
     /// What the reader of the search has to know.
     pub search_remarks: Vec<String>,
     /// What was asked for and may not leave.
@@ -478,6 +481,7 @@ impl Workspace {
             already_there: sent.len(),
             differing,
             renamed: plan.renamed.clone(),
+            xmp_aside: plan.xmp_aside(),
             search_remarks: plan.search_remarks.clone(),
             refused: plan.refused.clone(),
             failed: Vec::new(),

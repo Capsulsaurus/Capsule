@@ -95,6 +95,7 @@ fn render_sent(sent: &Sent, name: &dyn Fn(&Uuid) -> String) -> String {
         );
     }
     export::tell_renamed(&mut out, &sent.renamed);
+    export::tell_xmp_aside(&mut out, sent.xmp_aside);
     for failure in &sent.failed {
         let _ = writeln!(out, "Failed: {}: {}.", name(&failure.asset), failure.reason);
     }
