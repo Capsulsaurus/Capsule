@@ -2703,6 +2703,10 @@
     "message": "Not reached before it stopped: {count}",
     "context": "Line of the report of an import that stopped early. {count} is a number of files."
   },
+  "app.import_folders.count.put_back": {
+    "message": "Originals that the library had lost and that come back from these files: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of photos that the library knows and whose original file was missing. An import copies it back from the folder that is imported. It is used before and after the import."
+  },
   "app.import_folders.count.undated": {
     "message": "Without a date, so they would get the time of the import: {count}",
     "context": "Line of the report of a check. {count} is a number of files that do not say when they were taken."

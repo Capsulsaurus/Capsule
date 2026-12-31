@@ -669,6 +669,7 @@
     <string name="app_import_folders_count_no_preview">In a format Capsule can\'t show yet: %s</string>
     <string name="app_import_folders_count_not_joined">Imported, but shown apart from the photo they belong to: %s</string>
     <string name="app_import_folders_count_not_reached">Not reached before it stopped: %s</string>
+    <string name="app_import_folders_count_put_back">Originals that the library had lost and that come back from these files: %s</string>
     <string name="app_import_folders_count_undated">Without a date, so they would get the time of the import: %s</string>
     <string name="app_import_folders_count_unpaired">Metadata files without their photo: %s</string>
     <string name="app_import_folders_description">Capsule copies your photos into the library. Nothing in the folders you choose is changed or deleted.</string>

@@ -125,6 +125,7 @@ pub(crate) fn rejoin<'p>(
         actions: actions.collect(),
         counts: plan.counts.clone(),
         notes: plan.notes.clone(),
+        lost: plan.lost.clone(),
         empty: plan.empty.clone(),
         suspects: plan.suspects.clone(),
         seen: plan.seen.clone(),

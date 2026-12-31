@@ -57,6 +57,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   Each file is read from the source once. One that changes while it is read is not imported and is named, so
   run the command again for it. An import that is sure not to fit the free space is refused before it begins,
   and one that runs out of space stops, and goes on when you free some and run it again.
+- A file is called a copy of a photo in the library only if the library still has that photo's file. If the
+  library has lost it, the import puts it back from yours, and yours stays where it is. The report says so.
 - `--no-previews` leaves the previews out, which take about 0.6 MB for each photo. `capsule library previews
   --library ./photos` makes them later, on all cores, but it has to read every photo again, so on a slow disk
   let the import make them. The same command makes what is missing after a power cut, and after an update what
@@ -122,7 +124,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates and empty files.
+    are, and so do duplicates, empty files, and files from which the import put a lost original back.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not

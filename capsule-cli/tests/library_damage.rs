@@ -99,6 +99,21 @@ impl Fixture {
         )
     }
 
+    /// `capsule import` of the source with `extra`: its exit code, and what it printed.
+    fn import(&self, extra: &[&str]) -> (Option<i32>, String) {
+        let (source, library) = (self.scratch.path().join("source"), self.library());
+        let mut args = vec!["import", source.to_str().expect("UTF-8")];
+        args.extend([
+            "--library",
+            library.to_str().expect("UTF-8"),
+            "--passphrase-stdin",
+        ]);
+        args.extend_from_slice(extra);
+        let out = self.spawn(&args);
+        let shown = String::from_utf8(out.stdout).expect("UTF-8");
+        (out.status.code(), shown)
+    }
+
     fn check_json(&self, extra: &[&str]) -> (bool, Value) {
         let (ok, stdout) = self.check(&[extra, &["--json"]].concat());
         (ok, serde_json::from_str(&stdout).expect("one document"))
@@ -627,9 +642,81 @@ fn a_photo_of_which_only_its_metadata_is_left_fails_the_check() {
     }
     let (ok, shown) = fx.check(&[]);
     assert!(!ok, "{shown}");
-    for part in ["Capsule knows this photo", "library quarantine", "--force"] {
+    for part in [
+        "Capsule knows this photo",
+        "library quarantine",
+        "import it again",
+    ] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
+
+    // As it says.
+    let (code, shown) = fx.import(&[]);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains("  1 file was imported") && shown.contains("  1 is a byte-for-byte copy"),
+        "{shown}"
+    );
+    let (ok, report) = fx.check_json(&["--content"]);
+    assert!(ok, "{report}");
+    assert_eq!(report["assets"], 2, "{report}");
+}
+
+/// Issue #2109: an import called the source of a lost original a duplicate, and whoever then clears
+/// the source deletes the last copy.
+#[test]
+fn an_import_puts_a_lost_original_back_and_never_calls_its_source_a_duplicate() {
+    let fx = Fixture::new();
+    std::fs::remove_file(&fx.places[0]).expect("lose it");
+    let (code, shown) = fx.import(&["--dry-run"]);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains("photo-0.jpg (the library has lost its original of this photo")
+            && shown.contains("  1 original that the library has lost would be put back"),
+        "{shown}"
+    );
+    assert!(!fx.places[0].exists());
+
+    let (code, shown) = fx.import(&["--json"]);
+    assert_eq!(code, Some(0), "{shown}");
+    let report: Value = serde_json::from_str(&shown).expect("one document");
+    assert_eq!(
+        (&report["originals_put_back"], &report["duplicates"]),
+        (&1.into(), &1.into())
+    );
+    assert_eq!(report["outcomes"][0]["status"], "original_put_back");
+    assert_eq!(report["outcomes"][0]["asset_id"], fx.ids[0].to_string());
+    assert_eq!(std::fs::read(&fx.places[0]).expect("it is back"), photo(0));
+    assert!(fx.scratch.path().join("source/photo-0.jpg").exists());
+    assert!(fx.check(&["--content"]).0);
+}
+
+/// Nothing says what the original was until the records are repaired, so the import fails that file
+/// and gives the command, which works as it is printed.
+#[test]
+fn an_import_names_the_repair_of_a_lost_original_whose_records_are_damaged() {
+    let fx = Fixture::new();
+    std::fs::remove_file(&fx.places[0]).expect("lose it");
+    std::fs::write(fx.record("sidecar.cbor"), b"rot").expect("damage it");
+    let (code, shown) = fx.import(&[]);
+    assert_eq!(code, Some(8), "{shown}");
+    let line = shown.lines().find(|line| line.contains("photo-0.jpg"));
+    let line = line.expect("a line of the file");
+    assert!(
+        line.starts_with('✗') && !line.contains("copy of what"),
+        "{line}"
+    );
+    let (_, command) = line.split_once("--repair --from ").expect(line);
+    let folder = command.trim_end_matches(')').trim_matches('\'');
+    assert_eq!(Path::new(folder), fx.scratch.path().join("source"));
+
+    let (_, shown) = fx.check(&["--repair", "--from", folder]);
+    assert_eq!(
+        std::fs::read(&fx.places[0]).expect("it is back"),
+        photo(0),
+        "{shown}"
+    );
+    assert!(fx.check(&["--content"]).0);
 }
 
 /// A purge that does not find the thumbnails says so. Once they are there again, a check names them

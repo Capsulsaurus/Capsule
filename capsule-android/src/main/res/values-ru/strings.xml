@@ -669,6 +669,7 @@
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>
     <string name="app_import_folders_count_not_joined">Импортировано, но показано отдельно от своего фото: %s</string>
     <string name="app_import_folders_count_not_reached">Не обработано до остановки: %s</string>
+    <string name="app_import_folders_count_put_back">Оригиналы, утраченные медиатекой, которые восстанавливаются из этих файлов: %s</string>
     <string name="app_import_folders_count_undated">Без даты, поэтому получат время импорта: %s</string>
     <string name="app_import_folders_count_unpaired">Файлы метаданных без своего фото: %s</string>
     <string name="app_import_folders_description">Capsule копирует фото в медиатеку. В выбранных папках ничего не меняется и не удаляется.</string>

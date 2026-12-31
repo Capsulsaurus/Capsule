@@ -435,6 +435,18 @@ impl RunRecorder {
                 asset_id = Uuid::parse_str(existing_uuid).ok();
                 RecordedOutcome::Duplicate
             }
+            // The library has the bytes now. Readers of this format know no other word for it.
+            ImportOutcome::OriginalPutBack { asset_id: id } => {
+                asset_id = Some(*id);
+                RecordedOutcome::Duplicate
+            }
+            ImportOutcome::OriginalLost {
+                asset_id: id, why, ..
+            } => {
+                asset_id = Some(*id);
+                reason = Some(why.clone());
+                RecordedOutcome::Failed
+            }
             ImportOutcome::CopySkipped { of } => {
                 copy_of = Some(PathText::of(&absolute(of)));
                 RecordedOutcome::Duplicate

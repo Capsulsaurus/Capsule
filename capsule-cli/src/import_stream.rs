@@ -28,8 +28,8 @@ use uuid::Uuid;
 use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence, not_joined_sentence, say_attributes,
-    say_copies, say_empty, say_set_aside, say_stand_in_dates,
+    NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence, not_joined_sentence, original_lost,
+    say_attributes, say_copies, say_empty, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -68,6 +68,10 @@ pub enum StreamFileStatus {
     /// The library already holds these bytes, or the source has them twice. `asset_id` names the
     /// asset that has them.
     Duplicate,
+    /// The library knew the photo and had lost its original, which a copy of this file now is.
+    OriginalPutBack,
+    /// The library has lost its original of the photo, and this file did not take its place.
+    OriginalLost,
     /// It could not be read or committed.
     Failed,
     /// An exporter's sidecar with no file to pair.
@@ -162,7 +166,10 @@ pub struct StreamImportReport {
     pub retained: usize,
     /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
-    /// Files that could not be read or committed.
+    /// Files whose copy is now the original that the library had lost.
+    pub originals_put_back: usize,
+    /// Files that could not be read or committed, and those whose original the library lost and could
+    /// not take from them.
     pub errors: usize,
     /// Files with no bytes, or with only zero bytes, counted as without `--stream`.
     pub empty: usize,
@@ -247,6 +254,11 @@ impl StreamImportReport {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
                 }
                 StreamedState::Empty(why) => empty(why),
+                StreamedState::OriginalPutBack => (StreamFileStatus::OriginalPutBack, None),
+                StreamedState::OriginalLost { why, needs_repair } => (
+                    StreamFileStatus::OriginalLost,
+                    Some(original_lost(&o.source_path, why, *needs_repair)),
+                ),
                 StreamedState::UploadHalted => (StreamFileStatus::UploadPaused, detail.clone()),
                 StreamedState::ImportFailed(reason) => {
                     (StreamFileStatus::Failed, Some(reason.clone()))
@@ -276,7 +288,8 @@ impl StreamImportReport {
             released: count(StreamFileStatus::Released),
             retained: count(StreamFileStatus::Retained) + count(StreamFileStatus::UploadPaused),
             duplicates: count(StreamFileStatus::Duplicate),
-            errors: count(StreamFileStatus::Failed),
+            originals_put_back: count(StreamFileStatus::OriginalPutBack),
+            errors: count(StreamFileStatus::Failed) + count(StreamFileStatus::OriginalLost),
             empty: count(StreamFileStatus::Empty),
             beside_empty: count(StreamFileStatus::BesideEmpty),
             other_empty: count(StreamFileStatus::OtherEmpty),
@@ -308,7 +321,7 @@ impl StreamImportReport {
                 StreamFileStatus::Released
                 | StreamFileStatus::Retained
                 | StreamFileStatus::UploadPaused => Filed::Imported,
-                StreamFileStatus::Duplicate => {
+                StreamFileStatus::Duplicate | StreamFileStatus::OriginalPutBack => {
                     Filed::HeldBy(line.asset_id.as_deref()?.parse().ok()?)
                 }
                 _ => return None,
@@ -393,6 +406,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         "originals of an earlier run were released",
     );
     say_copies(&mut facts, report.duplicates);
+    say_put_back(&mut facts, report.originals_put_back);
     facts.plain(
         report.excluded,
         "was left out by --exclude",

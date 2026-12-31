@@ -123,7 +123,10 @@ pub struct DryRunReport {
     pub would_import: usize,
     /// Files the library already holds, or that the source holds twice.
     pub duplicates: usize,
-    /// Files that could not be read.
+    /// Files whose copy would become the original that the library has lost.
+    pub originals_put_back: usize,
+    /// Files that could not be read, and those whose original the library lost and cannot take from
+    /// them.
     pub errors: usize,
     /// Files `--relocate` could not move, which would stay where they are and not be imported.
     pub left_in_place: usize,
@@ -245,6 +248,7 @@ impl DryRunReport {
         }
         report.outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         report.duplicates = skipped.duplicate_count();
+        report.originals_put_back = skipped.put_back_count();
         report.errors = skipped.error_count();
         report.left_in_place = skipped.left_in_place_count();
         report.empty = skipped.empty_count();
@@ -350,6 +354,11 @@ impl DryRunReport {
              would stay where they are",
         );
         facts.plain(
+            self.originals_put_back,
+            "original that the library has lost would be put back from a file here",
+            "originals that the library has lost would be put back from files here",
+        );
+        facts.plain(
             self.excluded,
             "is left out by --exclude",
             "are left out by --exclude",
@@ -359,7 +368,11 @@ impl DryRunReport {
             "would have no previews until a build has its codec",
             "would have no previews until a build has their codec",
         );
-        facts.attention(self.errors, "cannot be read", "cannot be read");
+        facts.attention(
+            self.errors,
+            "cannot be read or imported",
+            "cannot be read or imported",
+        );
         super::say_empty(&mut facts, self.empty, self.beside_empty, self.other_empty);
         facts.attention(
             self.damaged,
@@ -414,6 +427,9 @@ impl DryRunReport {
                     super::HELD
                 }
                 DryRunStatus::Not(FileImportStatus::Duplicate) => "a copy",
+                DryRunStatus::Not(FileImportStatus::OriginalPutBack) => {
+                    "the library has lost its original of this photo, and this file would put it back"
+                }
                 DryRunStatus::Not(FileImportStatus::Excluded) => "left out by --exclude",
                 DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
                 DryRunStatus::Not(
@@ -585,6 +601,9 @@ pub fn filed(file: &FileForecast) -> Option<Filed> {
         FileForecast::Skip(ImportOutcome::DuplicateSkipped { existing_uuid }) => {
             existing_uuid.parse().ok().map(Filed::HeldBy)
         }
+        FileForecast::Skip(ImportOutcome::OriginalPutBack { asset_id }) => {
+            Some(Filed::HeldBy(*asset_id))
+        }
         FileForecast::Skip(ImportOutcome::CopySkipped { of }) => {
             Some(Filed::CopyOf(of.display().to_string()))
         }
@@ -639,6 +658,8 @@ pub(crate) fn run(request: Request) -> Result<()> {
     if let Opened::Used(ws) = &library {
         plan.look_for_whole_copies(ws)
             .map_err(|e| eyre!("Looking for whole copies in the library failed: {e}"))?;
+        plan.look_at_held(ws)
+            .map_err(|e| eyre!("Looking for the originals of copies failed: {e}"))?;
     }
     let tight = plan
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
