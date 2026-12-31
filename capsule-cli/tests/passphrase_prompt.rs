@@ -137,7 +137,7 @@ fn a_new_passphrase_is_typed_twice_before_anything_is_imported() {
     let home = scratch.path();
     let (library, photos) = (home.join("library"), home.join("photos"));
     std::fs::create_dir(&photos).expect("create the source folder");
-    std::fs::write(photos.join("photo.jpg"), b"\xFF\xD8\xFF").expect("write a photo");
+    std::fs::write(photos.join("photo.jpg"), b"\xFF\xD8\xFF\xD9").expect("write a photo");
     let at = library.to_str().expect("scratch paths are UTF-8");
     let source = photos.to_str().expect("scratch paths are UTF-8");
     let made = capsule(home, &["library", "init", at, "--name", "Photos"])

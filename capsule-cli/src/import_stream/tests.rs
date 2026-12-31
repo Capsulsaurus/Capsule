@@ -12,7 +12,7 @@ fn the_report_names_what_was_not_taken() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),
@@ -31,6 +31,7 @@ fn the_report_names_what_was_not_taken() {
         attributes: Vec::new(),
     };
     let mut run = StreamingReport {
+        damaged: std::collections::BTreeMap::new(),
         outcomes: vec![
             released(
                 "/src/a/1.jpg",
@@ -142,7 +143,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),
@@ -162,6 +163,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         attributes: Vec::new(),
     };
     let run = StreamingReport {
+        damaged: std::collections::BTreeMap::new(),
         outcomes: vec![
             outcome("/src/a.jpg", StreamedState::Released),
             outcome("/src/b.jpg", StreamedState::Duplicate),
@@ -195,7 +197,7 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
             ("/src/a.mov".into(), ScanNote::Excluded),
             ("/src/link".into(), ScanNote::LinkedFolder),
         ],
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),
@@ -235,6 +237,7 @@ fn an_empty_file_is_not_streamed_and_makes_the_run_partial() {
         attributes: Vec::new(),
     };
     let run = StreamingReport {
+        damaged: std::collections::BTreeMap::new(),
         outcomes: vec![
             empty("/src/a.jpg", EmptyFile::NoBytes),
             empty("/src/a.xmp", EmptyFile::Beside("/src/a.jpg".into())),
@@ -245,7 +248,7 @@ fn an_empty_file_is_not_streamed_and_makes_the_run_partial() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),
@@ -270,6 +273,7 @@ fn an_empty_file_is_not_streamed_and_makes_the_run_partial() {
 #[test]
 fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
     let run = StreamingReport {
+        damaged: std::collections::BTreeMap::new(),
         not_joined: vec![NotJoined {
             path: "/src/a.arw".into(),
             asset_id: Uuid::from_u128(9),
@@ -282,7 +286,7 @@ fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),

@@ -2671,6 +2671,10 @@
     "message": "Empty files that are no photos or videos by their names. They stay where they are: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files that have no content and are not photos or videos, such as marker files. They are not imported, and nothing is wrong."
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files that have no content and are not photos or videos, such as marker files. They are not imported, and nothing is wrong."
+  },
   "app.import_folders.count.excluded": {
     "message": "Left out as you asked: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files."

@@ -3339,6 +3339,11 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "손상된 파일과 그에 딸린 파일. 원래 위치에 그대로 둡니다: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "요청에 따라 제외됨: {count}",
     "origin": "machine",

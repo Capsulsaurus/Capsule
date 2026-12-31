@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
@@ -10,6 +11,7 @@ use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
+use crate::import::suspects::Suspect;
 use crate::library::LibraryGone;
 use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 

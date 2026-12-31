@@ -43,7 +43,7 @@ fn word(outcome: &ImportOutcome) -> &'static str {
 #[test]
 fn the_forecast_is_what_the_import_then_does() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1";
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1\0\0\0\x0Cmeta\0\0\0\0";
     for (name, bytes) in [
         ("pair.ARW", &b"raw"[..]),
         ("pair.JPG", b"jpeg"),

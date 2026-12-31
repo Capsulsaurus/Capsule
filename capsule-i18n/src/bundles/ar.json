@@ -667,6 +667,7 @@
   "app.import_folders.count.duplicates": "موجودة في المكتبة أو مكررة في المجلدات: {count}",
   "app.import_folders.count.empty": "ملفات فارغة، يرجّح أنها نسخ فاشلة، مع الملفات المرتبطة بها. تبقى في مكانها: {count}",
   "app.import_folders.count.empty_other": "ملفات فارغة ليست صورًا أو مقاطع فيديو بحسب أسمائها. تبقى في مكانها: {count}",
+  "app.import_folders.count.left_damaged": "ملفات تالفة، وما يخصّها. تبقى في مكانها: {count}",
   "app.import_folders.count.excluded": "مستبعدة بناءً على طلبك: {count}",
   "app.import_folders.count.failed": "تعذّرت قراءتها أو استيرادها: {count}",
   "app.import_folders.count.import_time": "بلا تاريخ، لذا أخذت وقت الاستيراد: {count}",

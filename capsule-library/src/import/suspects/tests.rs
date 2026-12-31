@@ -203,3 +203,22 @@ fn a_file_that_is_not_read_again_keeps_its_verdict() {
     let both = plan_of(&[&old, &new], KnownSources::read_by(&again));
     assert_eq!(both.suspects[&cut].copy_of, Some(CopyOf::File(good)));
 }
+
+/// The index still knows a photo whose original is lost. That is no whole copy.
+#[test]
+fn a_photo_without_its_original_is_no_whole_copy() {
+    let lib = TempDir::new().unwrap();
+    let mut workspace = fast_workspace(lib.path());
+    let (good, bad) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let whole = video();
+    fs::write(good.path().join("a.mp4"), &whole).unwrap();
+    import(good.path(), &mut workspace);
+    fs::write(bad.path().join("b.mp4"), [&whole[..], &whole].concat()).unwrap();
+    let copy = suspects(bad.path(), &workspace)["b.mp4"].copy_of.clone();
+    let Some(CopyOf::Asset(id)) = copy else {
+        panic!("{copy:?}");
+    };
+    let original = workspace.original_path(&id.parse().unwrap()).unwrap();
+    fs::remove_file(original).unwrap();
+    assert_eq!(suspects(bad.path(), &workspace)["b.mp4"].copy_of, None);
+}

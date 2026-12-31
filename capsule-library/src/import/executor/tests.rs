@@ -1632,7 +1632,12 @@ fn a_source_that_goes_away_before_the_exif_of_a_tiff_stops_the_run() {
     faults::lose(&src, &path, faults::Op::Open, 1);
     let token = CancellationToken::new();
     let summary = execute(&planned, &mut ws, &config, noop_event, &token).unwrap();
-    assert_eq!(faults::bytes_read(&path), 1000, "it was read whole before");
+    // The 14 bytes are its directory, which says whether it is damaged.
+    assert_eq!(
+        faults::bytes_read(&path),
+        1000 + 14,
+        "it was read whole before"
+    );
     let gone = SourceGone(src, Some(path.clone()));
     assert_eq!(summary.stopped, Some(ImportStop::SourceGone(gone)));
     assert_eq!((summary.error_count(), summary.not_reached), (1, 1));

@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::empty::ZeroWatch;
-use crate::import::suspects::{Looked, judged};
 use crate::import::relocate::{InPlace, LeftInPlace, Volume};
+use crate::import::suspects::{Looked, judged};
 use crate::library::available_bytes;
 use crate::library::volume::faults;
 
@@ -170,7 +170,16 @@ impl Staging {
             tracing::warn!(path = %src.display(), "import: the file changed while it was read; refusing");
             return Err(ReadError::Changed);
         }
-        let looked = judged(src, passing.end(), &mut file)?;
+        // To judge a file may take another look at it.
+        if over() {
+            return Ok(None);
+        }
+        let passed = passing.end();
+        // In the copy, if there is one, because the source may be on a slow disk.
+        let looked = match &copy {
+            Ok((copy, _)) => judged(src, passed, stat.len, &mut File::open(copy.path())?)?,
+            Err(_) => judged(src, passed, stat.len, &mut file)?,
+        };
         // Where the source cannot be looked at any more, what was read of it is whole all the same.
         let changed = SourceStat::of(src).is_ok_and(|now| now != stat);
         if changed {

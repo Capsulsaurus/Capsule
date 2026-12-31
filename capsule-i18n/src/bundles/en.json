@@ -667,6 +667,7 @@
   "app.import_folders.count.duplicates": "Already in the library, or twice in the folders: {count}",
   "app.import_folders.count.empty": "Empty files, probably failed copies, and their sidecars. They stay where they are: {count}",
   "app.import_folders.count.empty_other": "Empty files that are no photos or videos by their names. They stay where they are: {count}",
+  "app.import_folders.count.left_damaged": "Damaged files, and what belongs to them. They stay where they are: {count}",
   "app.import_folders.count.excluded": "Left out as you asked: {count}",
   "app.import_folders.count.failed": "Could not be read or imported: {count}",
   "app.import_folders.count.import_time": "Without a date, so they got the time of the import: {count}",

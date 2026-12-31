@@ -614,7 +614,7 @@ fn repair_records_the_facts_of_a_video_that_was_imported_without_them() {
     let json = |args: &[&str]| -> serde_json::Value {
         serde_json::from_str(&run(&[args, &["--json"]].concat())).expect("one document")
     };
-    run(&["import", path(&source)]);
+    run(&["import", path(&source), "--include-damaged"]);
     let id = {
         let ws = fx.reopen();
         let id = fx.asset_for(&ws, &hidden);

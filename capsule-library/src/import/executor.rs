@@ -57,6 +57,7 @@ use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
+use crate::import::suspects::RunEnd;
 use crate::library::volume::{
     Trouble, elsewhere_full, no_more_files, readable, shows_room, trouble_of,
 };
@@ -923,7 +924,9 @@ pub(crate) fn filled_of<'c>(
     }
     let seen = |taken: &Result<Taken, ReadError>| {
         let seen = taken.as_ref().ok()?.seen();
-        let damage = seen.damage.filter(|_| seen.hash.is_none_or(|hash| !held.contains(&hash)));
+        let damage = seen
+            .damage
+            .filter(|_| seen.hash.is_none_or(|hash| !held.contains(&hash)));
         Some(SeenSource { damage, ..seen })
     };
     let filled = without_unfit(candidate, taken, seen, |path| decider.is_rejoined(path));

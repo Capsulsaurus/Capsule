@@ -38,8 +38,11 @@ pub(super) struct Segments {
     at: u64,
     /// Whether coded data was seen.
     coded: bool,
-    /// Whether bytes were passed over between segments. What follows may be no segment at all.
+    /// Whether bytes were passed over between segments, or a marker cannot stand where it is. What
+    /// follows may be no segment at all.
     in_doubt: bool,
+    /// The last two bytes.
+    last: [u8; 2],
 }
 
 impl Default for Segments {
@@ -49,12 +52,18 @@ impl Default for Segments {
             at: 0,
             coded: false,
             in_doubt: false,
+            last: [0; 2],
         }
     }
 }
 
 impl Segments {
     pub(super) fn see(&mut self, bytes: &[u8]) {
+        match bytes {
+            [.., a, b] => self.last = [*a, *b],
+            [a] => self.last = [self.last[1], *a],
+            [] => {}
+        }
         let mut rest = bytes;
         while !rest.is_empty() {
             let passed = match self.state {
@@ -103,6 +112,9 @@ impl Segments {
             (State::CodedCode, 0 | 0xD0..=0xD7) => State::Coded,
             (State::Code | State::CodedCode, EOI) => State::Ended(self.at + 1),
             (State::Code | State::CodedCode, code) => {
+                // Between two scans there are tables, applications' data and comments.
+                self.in_doubt |= matches!(state, State::CodedCode)
+                    && !matches!(code, 0xC4 | SOS..=0xDD | 0xE0..=0xEF | 0xFE);
                 self.coded |= code == SOS;
                 State::Length { scan: code == SOS }
             }
@@ -121,7 +133,8 @@ impl Segments {
         match self.state {
             State::Ended(end) if end < len => Judgement::Noted(Note::BytesAfterEnd { end }),
             State::Ended(_) | State::Lost => Judgement::Sound,
-            _ if self.in_doubt => Judgement::Noted(Note::NoEndMarker),
+            // One that ends as a JPEG does lacks nothing at its end.
+            _ if self.in_doubt || self.last == [0xFF, EOI] => Judgement::Noted(Note::OddMarker),
             State::Within { left, .. } => Judgement::Damaged(Damage::CutShort {
                 missing: Some(left),
             }),

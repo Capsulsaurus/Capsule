@@ -21,6 +21,7 @@
 //! (the SDK's upload client + `POST /storage/verify` coordinator), tests supply deterministic
 //! mocks. `capsule-core` stays network-free.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{ImportMode, MemberRole};
@@ -46,6 +47,7 @@ use crate::import::rejoin::Rejoined;
 use crate::import::relocate::CannotRelocate;
 use crate::import::roots::SourceGone;
 use crate::import::sources::{NotRead, Order, Reader, Sources, shares_copies};
+use crate::import::suspects::{RunEnd, Suspect};
 use crate::library::volume::elsewhere_full;
 use crate::library::{
     LibraryGone, ReleaseDecision, RetainReason, StorageVerifier, available_bytes,

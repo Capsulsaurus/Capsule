@@ -40,6 +40,8 @@ pub(super) struct Boxes {
     has_meta: bool,
     has_data: bool,
     is_image: bool,
+    /// Whether its first brand is that of a format that is not judged.
+    is_other: bool,
     in_fragments: bool,
     /// The box the reader is in.
     kind: [u8; 4],
@@ -58,6 +60,7 @@ impl Default for Boxes {
             has_meta: false,
             has_data: false,
             is_image: false,
+            is_other: false,
             in_fragments: false,
             kind: [0; 4],
             held: Vec::new(),
@@ -188,10 +191,9 @@ impl Boxes {
                                 | b"hevx"
                                 | b"mif1"
                                 | b"msf1"
-                                | b"avif"
-                                | b"avis"
                         )
                     );
+                    self.is_other = matches!(content.get(..4), Some(b"crx " | b"avif" | b"avis"));
                 }
                 _ => {}
             }
@@ -212,6 +214,9 @@ impl Boxes {
     }
 
     pub(super) fn judge(&self, len: u64) -> Judgement {
+        if self.is_other {
+            return Judgement::Sound;
+        }
         let indexed = if self.is_image {
             self.has_meta || self.has_moov
         } else {
@@ -335,20 +340,34 @@ fn track_end(track: &[u8]) -> Option<u64> {
         .max()?;
     let is_last = Numbers(chunks.next_back()?).next(width)? == offset;
     // Of a chunk that is not the last of the list only its start is looked at.
-    let size = is_last.then(|| last_chunk_size(table)).flatten();
+    let size = is_last
+        .then(|| last_chunk_size(table, u64::from(count)))
+        .flatten();
     Some(offset.saturating_add(size.unwrap_or(1)))
 }
 
-/// The size of the last chunk of the sample table `table`.
-fn last_chunk_size(table: &[u8]) -> Option<u64> {
+/// The size of the last of the `chunks` chunks of the sample table `table`.
+///
+/// A writer may give the last chunk as many frames as the others and end the list of frames before.
+/// So it has only those that the chunks before it leave. A table with frames that are in no chunk says
+/// nothing.
+fn last_chunk_size(table: &[u8], chunks: u64) -> Option<u64> {
     let runs = find(table, &[b"stsc"])?;
     let count = u32::from_be_bytes(*runs.get(4..)?.first_chunk()?) as usize;
-    let last = runs
-        .get(8..)?
-        .as_chunks::<12>()
-        .0
-        .get(count.checked_sub(1)?)?;
-    let in_chunk = u32::from_be_bytes(*last.get(4..)?.first_chunk()?);
+    let runs = runs.get(8..)?.as_chunks::<12>().0.get(..count)?;
+    let run = |run: &[u8; 12]| {
+        let mut numbers = Numbers(run);
+        Some((numbers.next(4)?, numbers.next(4)?))
+    };
+    let (mut before, mut in_chunk, mut at) = (0_u64, 0, 1);
+    for (first, frames) in runs.iter().filter_map(run) {
+        if first < at || first > chunks || (at == 1 && in_chunk == 0 && first != 1) {
+            return None;
+        }
+        before = before.checked_add((first - at).checked_mul(in_chunk)?)?;
+        (at, in_chunk) = (first, frames);
+    }
+    before = before.checked_add((chunks - at).checked_mul(in_chunk)?)?;
     let sizes = find(table, &[b"stsz"])?;
     let mut numbers = Numbers(sizes.get(4..)?);
     let (each, count) = (numbers.next(4)?, numbers.next(4)?);
@@ -356,10 +375,14 @@ fn last_chunk_size(table: &[u8]) -> Option<u64> {
         // Of sound, QuickTime writes a size here that is not always the one in the file.
         return None;
     }
+    let left = count.checked_sub(before)?;
+    if left > in_chunk {
+        return None;
+    }
     let list = numbers
         .0
         .get(..usize::try_from(count).ok()?.checked_mul(4)?)?;
-    let last = list.rchunks_exact(4).take(in_chunk as usize);
+    let last = list.rchunks_exact(4).take(usize::try_from(left).ok()?);
     Some(last.filter_map(|size| Numbers(size).next(4)).sum())
 }
 
@@ -404,6 +427,10 @@ fn items_end(places: &[u8], wanted: &HashSet<u64>) -> Option<u64> {
     let (sizes, more) = (numbers.next(1)?, numbers.next(1)?);
     let (offset_width, length_width) = ((sizes >> 4) as usize, (sizes & 15) as usize);
     let (base_width, index_width) = ((more >> 4) as usize, (more & 15) as usize);
+    if offset_width + length_width == 0 {
+        // It says nothing, and could say so without end.
+        return None;
+    }
     let id_width = if version < 2 { 2 } else { 4 };
     let count = numbers.next(id_width)?;
     let mut end = None;

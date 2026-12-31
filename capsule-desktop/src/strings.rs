@@ -402,6 +402,10 @@ impl Strings {
             ("failed", report.errors),
             ("empty", report.empty + report.beside_empty),
             ("empty_other", report.other_empty),
+            (
+                "left_damaged",
+                report.damaged - report.damaged_included + report.beside_damaged,
+            ),
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
@@ -440,6 +444,10 @@ impl Strings {
                 summary.empty_count() + summary.beside_empty_count(),
             ),
             ("empty_other", summary.other_empty_count()),
+            (
+                "left_damaged",
+                summary.damaged_count() + summary.beside_damaged_count(),
+            ),
             ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),

@@ -667,6 +667,7 @@
   "app.import_folders.count.duplicates": "Bereits in der Mediathek oder doppelt in den Ordnern: {count}",
   "app.import_folders.count.empty": "Leere Dateien, wohl misslungene Kopien, und ihre Begleitdateien. Sie bleiben, wo sie sind: {count}",
   "app.import_folders.count.empty_other": "Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: {count}",
+  "app.import_folders.count.left_damaged": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: {count}",
   "app.import_folders.count.excluded": "Wie gewünscht ausgelassen: {count}",
   "app.import_folders.count.failed": "Nicht lesbar oder nicht importierbar: {count}",
   "app.import_folders.count.import_time": "Ohne Datum, haben daher die Zeit des Imports: {count}",

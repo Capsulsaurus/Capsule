@@ -34,7 +34,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
             .map(|candidate| (candidate, ImportDecision::Import))
             .collect(),
         counts: PlanCounts::default(),
-        empty: vec![],
+        unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
         looked: std::collections::HashMap::new(),

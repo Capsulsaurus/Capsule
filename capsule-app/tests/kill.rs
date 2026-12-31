@@ -33,7 +33,7 @@ const FAST: Argon2Params = Argon2Params {
 
 fn photo(folder: &Path, name: &str) -> std::path::PathBuf {
     let path = folder.join(name);
-    std::fs::write(&path, [b"\xFF\xD8\xFF ", name.as_bytes()].concat()).unwrap();
+    std::fs::write(&path, [b"\xFF\xD8\xFF\xD9 ", name.as_bytes()].concat()).unwrap();
     path
 }
 
