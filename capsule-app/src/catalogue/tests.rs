@@ -78,13 +78,12 @@ fn a_pass_has_the_members_of_a_stack_and_nothing_hidden_or_in_the_trash() {
     let (mut ws, photos) = scratch.with_photos(7);
     newest_first(&mut ws, &photos);
     burst(&mut ws, &photos[..4]);
-    ws.set_hidden(&photos[2], true).unwrap();
     ws.soft_delete(&photos[3], None).unwrap();
     ws.set_hidden(&photos[4], true).unwrap();
     ws.soft_delete(&photos[5], None).unwrap();
     let catalogue = Catalogue::read(&ws);
     assert_eq!(catalogue.timeline(), [photos[0], photos[6]]);
-    let shown = [photos[0], photos[1], photos[6]];
+    let shown = [photos[0], photos[1], photos[2], photos[6]];
     assert_eq!(ids(&catalogue.page(View::Pass, 0, 9)), shown);
     let album = View::AlbumPass(ws.default_album_id());
     assert_eq!(ids(&catalogue.page(album, 0, 9)), shown);

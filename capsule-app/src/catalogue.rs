@@ -446,8 +446,7 @@ fn stacks(entries: &[Entry]) -> Vec<StackEntry> {
 }
 
 /// The photos of [`View::Pass`]: the timeline's, and the other members of the stacks it shows. A
-/// stack whose primary is hidden is in no timeline, and its other members are here all the same,
-/// because nobody would review them otherwise.
+/// stack is hidden as a whole, so none of a hidden one is here.
 ///
 /// The timeline may have the photo of a primary as an entry of another album. The stack is then here
 /// if a photo of it is nowhere in the timeline, and whole, because a verdict writes its primary too.

@@ -172,7 +172,7 @@ impl Records {
 fn view_of(ws: &Workspace, asset: &AssetState) -> View {
     if asset_is_deleted(asset) {
         View::Trash
-    } else if ws.is_hidden(&asset.asset_id) {
+    } else if ws.counts_as_hidden(asset) {
         View::Hidden
     } else {
         View::Visible

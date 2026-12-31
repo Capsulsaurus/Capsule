@@ -396,6 +396,56 @@ fn a_stack_of_which_one_file_is_marked_counts_as_hidden() {
     assert_eq!(ws.asset(&other).unwrap().sidecar.hidden.get(), Some(&true));
 }
 
+/// The one marked file leaves the stack, goes to the trash or to another album. The others stay hidden,
+/// in the index too, and so does what is copied out of the stack.
+#[test]
+fn a_stack_stays_hidden_without_the_file_that_was_marked() {
+    type Way = fn(&mut Workspace, &Uuid, Uuid);
+    let ways: [(&str, Way); 4] = [
+        ("leave", |ws, id, _| {
+            ws.set_stack_membership(id, None).unwrap()
+        }),
+        ("trash", |ws, id, _| ws.soft_delete(id, 30).unwrap()),
+        ("bulk trash", |ws, id, _| {
+            ws.apply_bulk(&[*id], BulkVerb::Trash(30), true).unwrap();
+        }),
+        ("move", |ws, id, to| {
+            ws.move_to_album(id, to).unwrap();
+        }),
+    ];
+    for (way, take_away) in ways {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Shoot").unwrap();
+        let to = ws.create_album("Other").unwrap();
+        let [marked, b, c] = import_trio(&mut ws, album, src.path());
+        let stack = burst(Uuid::now_v7());
+        for id in [&marked, &b, &c] {
+            ws.set_stack_membership(id, stack.clone()).unwrap();
+        }
+        ws.set_hidden(&marked, true).unwrap();
+        let shown = |ws: &Workspace| ws.db().query_timeline(0, 10).unwrap().len();
+        assert_eq!(
+            shown(&ws),
+            0,
+            "{way}: the rows of the others are hidden too"
+        );
+        crate::library::rebuild_index(&ws.library).unwrap();
+        assert_eq!(shown(&ws), 0, "{way}: and after a rebuild");
+
+        let copy = ws.add_to_album(&b, to).unwrap().asset_id;
+        assert!(ws.is_hidden(&copy), "{way}: a copy is in no stack");
+
+        take_away(&mut ws, &marked, to);
+        for id in [&b, &c] {
+            let mark = ws.asset(id).unwrap().sidecar.hidden.get();
+            assert_eq!(mark, Some(&true), "{way}");
+            assert_eq!(ws.verify(id).unwrap(), VerifyOutcome::Accept, "{way}");
+        }
+        assert_eq!(shown(&ws), 0, "{way}");
+    }
+}
+
 /// Regions are signed `metadata-update`s: add, label, unlabel and delete each land in the
 /// sidecar, the asset still verifies, and the regions survive a reopen.
 #[test]

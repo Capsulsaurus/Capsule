@@ -116,7 +116,10 @@ impl Workspace {
                 .assets
                 .iter()
                 .filter_map(|(id, asset)| {
-                    let row = LocationRow::project(&asset.sidecar, asset_is_deleted(asset))?;
+                    let row = LocationRow::project(
+                        &asset.sidecar,
+                        asset_is_deleted(asset) || self.counts_as_hidden(asset),
+                    )?;
                     (stored.remove(id) != Some(row.columns())).then_some((*id, row))
                 })
                 .collect();

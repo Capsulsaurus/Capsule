@@ -1464,6 +1464,7 @@ impl Workspace {
     /// The row of `asset`, hidden behind its stack when another member of that stands for it.
     pub(super) fn asset_row(&self, asset: &AssetState) -> AssetRow {
         let mut row = asset_row_from_state(asset);
+        row.is_hidden = self.counts_as_hidden(asset);
         if let Some(stack) = stack_of(asset) {
             let shown = self.assets.stands_for(&stack, Some(asset));
             row.is_stack_hidden = shown != Some(asset.asset_id);
@@ -1490,7 +1491,11 @@ impl Workspace {
         db.replace_asset_tags(&asset.asset_id.to_string(), &tags)?;
         db.replace_location(
             &asset.asset_id,
-            LocationRow::project(&asset.sidecar, asset_is_deleted(asset)).as_ref(),
+            LocationRow::project(
+                &asset.sidecar,
+                asset_is_deleted(asset) || self.counts_as_hidden(asset),
+            )
+            .as_ref(),
         )?;
         self.write_search_row(asset, &mut Records::default())
     }

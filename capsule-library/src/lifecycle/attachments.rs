@@ -202,11 +202,12 @@ impl Workspace {
         photo.sidecar.photo().is_none().then_some(photo.asset_id)
     }
 
-    /// Whether `asset_id` is hidden, or the photo it is attached to is.
+    /// Whether `asset_id` is hidden ([`Workspace::is_hidden`]), or the photo it is attached to. What
+    /// leaves the library asks this.
     #[must_use]
     pub fn is_hidden_with_photo(&self, asset_id: &Uuid) -> bool {
-        let hidden = |id: &Uuid| self.is_hidden(id);
-        hidden(asset_id) || self.photo_of(asset_id).as_ref().is_some_and(hidden)
+        let photo = self.photo_of(asset_id);
+        self.is_hidden(asset_id) || photo.is_some_and(|photo| self.is_hidden(&photo))
     }
 
     /// The files attached to the photo `asset_id` that are not in the trash, by name and then the

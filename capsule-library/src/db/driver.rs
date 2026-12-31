@@ -465,6 +465,15 @@ impl DatabaseDriver {
         )
     }
 
+    /// Mark every row of a stack as hidden, as one file of it is. Returns how many rows were
+    /// not.
+    pub(crate) fn hide_stack(&self, stack_id: &str) -> Result<usize, rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE assets SET is_hidden = 1 WHERE stack_id = ?1 AND is_hidden = 0",
+            params![stack_id],
+        )
+    }
+
     /// Let `primary_uuid` stand for the stack, and no other member.
     pub fn update_stack_primary(
         &self,

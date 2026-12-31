@@ -87,6 +87,16 @@ impl HeldAssets {
         self.stacks.keys()
     }
 
+    /// The ids of the members of `stack`, in the trash too.
+    pub(super) fn ids_of(&self, stack: &Uuid) -> Vec<Uuid> {
+        self.stacks
+            .get(stack)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect()
+    }
+
     /// The members of `stack`, in the trash too.
     pub(super) fn members_of(&self, stack: &Uuid) -> Vec<Member<'_>> {
         let held = self.stacks.get(stack).into_iter().flatten();

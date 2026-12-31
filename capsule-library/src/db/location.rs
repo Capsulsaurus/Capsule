@@ -30,10 +30,11 @@ pub struct LocationRow {
 
 impl LocationRow {
     /// The row `sidecar` has in the index: `None` for an asset that is trashed or hidden, so a
-    /// place query can never show it, or that has no location to place.
+    /// place query can never show it, or that has no location to place. `is_kept_out` is of one in the
+    /// trash or in a hidden stack.
     #[must_use]
-    pub fn project(sidecar: &SidecarV1, is_deleted: bool) -> Option<Self> {
-        if is_deleted || sidecar.hidden.get().copied().unwrap_or(false) {
+    pub fn project(sidecar: &SidecarV1, is_kept_out: bool) -> Option<Self> {
+        if is_kept_out || sidecar.hidden.get().copied().unwrap_or(false) {
             return None;
         }
         Some(Self {

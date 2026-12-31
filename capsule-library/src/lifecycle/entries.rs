@@ -253,6 +253,10 @@ impl Workspace {
         let epoch = AmkVersion(self.album(&album_id)?.current_epoch);
         let mut sidecar = source.sidecar.copied_to(entry_id);
         sidecar.attached_to = self.attached_register(photo);
+        // The stack that hides the source does not go along.
+        if self.is_hidden(asset_id) && sidecar.hidden.get() != Some(&true) {
+            sidecar.hidden.set(true, self.next_stamp(asset_id)?);
+        }
         let (entry, derivatives) = self.seal_wrapped_create(WrappedCreate {
             asset_id: entry_id,
             album_id,
