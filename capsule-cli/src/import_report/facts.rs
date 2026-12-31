@@ -50,6 +50,8 @@ impl Fact {
 pub(crate) struct Facts {
     plain: Vec<Fact>,
     attention: Vec<Fact>,
+    /// Whether the last fact that needs a look had a count, and so has a line.
+    is_said: bool,
 }
 
 /// `one` for a count of one, else `many`.
@@ -72,22 +74,23 @@ impl Facts {
 
     /// Say `count` among what needs a look, unless it is zero.
     pub(crate) fn attention(&mut self, count: usize, one: &str, many: &str) {
-        if count > 0 {
+        self.is_said = count > 0;
+        if self.is_said {
             self.attention
                 .push(Fact::new(count, worded(count, one, many)));
         }
     }
 
     /// Name the files that the last [`attention`](Self::attention) is about: the first of `paths`, and
-    /// `rest_in`, a sentence that says where all of them are. Without `paths` nothing is named, as for a
-    /// fact that was not said because there is none.
+    /// `rest_in`, a sentence that says where all of them are. Nothing is named of a fact that was not
+    /// said because its count is zero.
     pub(crate) fn named<'p>(
         &mut self,
         paths: impl IntoIterator<Item = &'p str>,
         rest_in: &'static str,
     ) {
         let named: Vec<String> = paths.into_iter().take(NAMED).map(str::to_owned).collect();
-        if let Some(fact) = self.attention.last_mut().filter(|_| !named.is_empty()) {
+        if let Some(fact) = self.attention.last_mut().filter(|_| self.is_said) {
             fact.named = named;
             fact.rest_in = rest_in;
         }

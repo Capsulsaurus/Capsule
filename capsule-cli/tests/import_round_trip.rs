@@ -2746,6 +2746,9 @@ fn an_import_leaves_damaged_files_and_names_their_whole_copies() {
     };
     let json = |told: String| -> serde_json::Value { serde_json::from_str(&told).expect("JSON") };
     let dry = json(run(&["--dry-run", "--json"], 0));
+    let told = run(&["--dry-run"], 0);
+    let (_, summary) = told.split_once("Needs attention:").expect("a summary");
+    assert_eq!(summary.matches("twice.mp4").count(), 1, "{summary}");
     let done = json(run(&["--json"], 8));
     for report in [&dry, &done] {
         assert_eq!(report["damaged"], 3);
