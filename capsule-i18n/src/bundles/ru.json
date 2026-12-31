@@ -665,6 +665,8 @@
   "app.import_folders.count.by_file": "С датой своего файла, так как время съёмки в них не указано: {count}",
   "app.import_folders.count.damaged": "Импортировано, но изображение не читается: {count}",
   "app.import_folders.count.duplicates": "Уже в медиатеке или повторяются в папках: {count}",
+  "app.import_folders.count.empty": "Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: {count}",
+  "app.import_folders.count.empty_other": "Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: {count}",
   "app.import_folders.count.excluded": "Исключено по вашему выбору: {count}",
   "app.import_folders.count.failed": "Не удалось прочитать или импортировать: {count}",
   "app.import_folders.count.import_time": "Без даты, поэтому получили время импорта: {count}",

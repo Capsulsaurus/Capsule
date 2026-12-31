@@ -85,8 +85,8 @@ capsule library init ./rehearsal --name "Rehearsal"
 capsule import /mnt/photos/Norway --library ./rehearsal --dry-run
 ```
 
-It counts the files by type and folder, and names duplicates and files it cannot read. It also counts photos that do not
-say when they were taken. Those get the date of their file.
+It counts the files by type and folder, and names copies, empty files and files it cannot read. It also counts photos
+that do not say when they were taken. Those get the date of their file.
 
 Every file is imported, documents too, unless you leave it out: `--exclude '*.txt'` for a type, `--exclude '@eaDir'` for
 every folder of that name. Keep the quotes, and give the import the same `--exclude`.
@@ -102,8 +102,10 @@ The first import asks you to choose a passphrase, twice. Later commands ask for 
 reset it, and no command changes it. It protects the library's keys, not the photos: those are ordinary files in the
 library's `media/` folder. Without it you keep the photos and lose their albums and flags.
 
-The import ends with `Done:` and how many files were imported, were duplicates, or failed. The check reads every photo
-back. It has to say `0 problem(s) found`, for as many photos as were imported.
+The import ends with `Done:` and how many files were imported or are copies of another one. Below `Needs attention:` it
+says what to look at, such as files it could not read. Empty photos and videos are there too. They are probably
+failed copies, so they stay where they are: look for whole ones, and import again. The check reads every photo back. It
+has to say `0 problem(s) found`, for as many photos as were imported.
 
 To see that an import can be stopped, import another folder and press Ctrl-C. Run the same command again, and the rest
 comes in. That holds after a crash or a power cut too.

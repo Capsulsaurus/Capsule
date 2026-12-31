@@ -48,6 +48,7 @@ impl Taken {
             Self::Staged(staged, _) => SeenSource {
                 stat: Some(staged.stat),
                 hash: Some(staged.hash),
+                only_zeros: staged.only_zeros,
             },
         }
     }
@@ -178,6 +179,7 @@ impl<'a> Reader<'a> {
             Taken::Hashed(SeenSource {
                 stat,
                 hash: Some(hash),
+                only_zeros: false,
             })
         })
     }
@@ -276,12 +278,14 @@ impl<'a> Reader<'a> {
             Ok(staged) => staged,
             Err(error) => return Some(Err(error)),
         };
-        if staged.copy.is_err() || self.is_likely_held(staged.hash, job) {
+        // There is nothing to decode where every byte is zero.
+        if staged.copy.is_err() || staged.only_zeros || self.is_likely_held(staged.hash, job) {
             return Some(Ok(Taken::Staged(staged, watched)));
         }
         let seen = SeenSource {
             stat: Some(staged.stat),
             hash: Some(staged.hash),
+            only_zeros: staged.only_zeros,
         };
         let read = ReadSource::read_ahead(staged, path, previews, watched, allowance)?;
         Some(

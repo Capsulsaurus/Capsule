@@ -1,16 +1,18 @@
 ---
 source: capsule-cli/tests/json_contract.rs
-expression: "run(&scratch,\n&[\"import\", path(&missing), \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
+expression: "run(&scratch,\n&[\"import\", path(&source), \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
 ---
 status: 8
 --- stdout ---
 {
   "attributes_not_taken": 0,
+  "beside_empty": 0,
   "candidates": 1,
   "dated_by_filesystem": 0,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 0,
   "duplicates": 0,
+  "empty": 0,
   "errors": 1,
   "excluded": 0,
   "files": 1,
@@ -22,6 +24,7 @@ status: 8
   "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,
+  "other_empty": 0,
   "outcomes": [
     {
       "asset_id": null,
@@ -29,10 +32,10 @@ status: 8
       "capture_source": null,
       "deferred_formats": 0,
       "derivatives": null,
-      "error": "failed to read [SCRATCH]/not-there: No such file or directory (os error 2)",
+      "error": "failed to read [SCRATCH]/source/broken.jpg: No such file or directory (os error 2)",
       "left_because": null,
       "not_taken": [],
-      "path": "[SCRATCH]/not-there",
+      "path": "[SCRATCH]/source/broken.jpg",
       "pictures_not_written": null,
       "preview_to_make": false,
       "status": "failed"

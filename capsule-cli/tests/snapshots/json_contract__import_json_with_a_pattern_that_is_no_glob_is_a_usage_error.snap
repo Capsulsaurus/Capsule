@@ -6,4 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-{"error":{"code":null,"exit_status":2,"kind":"usage","message":"\"[a\" is not a pattern this can match with: unclosed character class; missing ']'"},"schema":1}
+{"error":{"code":null,"details":{"library":"[SCRATCH]/library","next_step":"Check --library, or make a new library with `capsule library init '[SCRATCH]/library' --name NAME`.","paths":[{"absolute":"[SCRATCH]/library","given_as":"library","path":"[SCRATCH]/library","problem":"not_found","reason":"there is nothing at this path"}],"sources":["[SCRATCH]"]},"exit_status":2,"kind":"usage","message":"Nothing was imported, because a path is wrong:\n  \"[SCRATCH]/library\" (taken as the library): there is nothing at this path\nCheck --library, or make a new library with `capsule library init '[SCRATCH]/library' --name NAME`."},"schema":1}

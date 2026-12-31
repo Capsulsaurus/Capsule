@@ -665,6 +665,8 @@
   "app.import_folders.count.by_file": "\u200f\u202eDated by their file, because they do not say when they were taken: \u202c{count}\u200f",
   "app.import_folders.count.damaged": "\u200f\u202eImported, but the picture can't be read: \u202c{count}\u200f",
   "app.import_folders.count.duplicates": "\u200f\u202eAlready in the library, or twice in the folders: \u202c{count}\u200f",
+  "app.import_folders.count.empty": "\u200f\u202eEmpty files, probably failed copies, and their sidecars. They stay where they are: \u202c{count}\u200f",
+  "app.import_folders.count.empty_other": "\u200f\u202eEmpty files that are no photos or videos by their names. They stay where they are: \u202c{count}\u200f",
   "app.import_folders.count.excluded": "\u200f\u202eLeft out as you asked: \u202c{count}\u200f",
   "app.import_folders.count.failed": "\u200f\u202eCould not be read or imported: \u202c{count}\u200f",
   "app.import_folders.count.import_time": "\u200f\u202eWithout a date, so they got the time of the import: \u202c{count}\u200f",

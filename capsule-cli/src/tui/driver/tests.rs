@@ -394,7 +394,7 @@ async fn import_then_push_then_retry_the_failure_key_by_key() {
     );
     assert!(d.frame().contains("Importing…"), "{}", d.frame());
     d.settle().await;
-    assert!(d.frame().contains("Done: 1 imported"), "{}", d.frame());
+    assert!(d.frame().contains("1 file was imported"), "{}", d.frame());
     let imports = d.ports.imports.lock().unwrap().clone();
     assert_eq!(imports.len(), 1);
     assert_eq!(

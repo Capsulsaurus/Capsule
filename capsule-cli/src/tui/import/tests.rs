@@ -254,9 +254,10 @@ fn failures_past_the_limit_are_counted() {
         .iter()
         .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
-    assert_eq!(text.len(), 1 + FAILURES_SHOWN + 2, "{text:?}");
+    let summary = 4;
+    assert_eq!(text.len(), summary + FAILURES_SHOWN + 2, "{text:?}");
     assert_eq!(
-        text[FAILURES_SHOWN + 1],
+        text[summary + FAILURES_SHOWN],
         "…and 2 more; `capsule import --json` lists every one."
     );
 }
