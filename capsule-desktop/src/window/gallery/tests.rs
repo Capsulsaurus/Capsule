@@ -554,7 +554,14 @@ fn a_drag_moves_a_zoomed_photo_and_no_further_than_its_edge() {
     assert!(viewer.canvas.is_whole());
     assert_eq!(at(&app), 0, "a mouse does not swipe");
 
+    // A wheel zooms it while the button is held: it goes on from there.
+    drag.emit_by_name::<()>("drag-begin", &[&5.0, &5.0]);
+    drag.emit_by_name::<()>("drag-update", &[&60.0, &0.0]);
     viewer.canvas.pinched(2.0, None);
+    let held = viewer.canvas.corner();
+    drag.emit_by_name::<()>("drag-update", &[&61.0, &0.0]);
+    assert!((viewer.canvas.corner().0 - held.0 - 1.0).abs() < 0.01);
+
     app.wait_until(|| corner(&viewer).0 < -100.0);
     let before = corner(&viewer);
     let still = viewer.canvas.corner();

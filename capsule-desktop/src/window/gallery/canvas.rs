@@ -519,8 +519,9 @@ impl Canvas {
                 if last.get().is_none() && x.hypot(y) <= DRAG {
                     return;
                 }
+                // Also while it is whole, because a wheel can zoom it during the drag.
+                let from = last.replace(Some((x, y))).unwrap_or_default();
                 if !canvas.is_whole() {
-                    let from = last.replace(Some((x, y))).unwrap_or_default();
                     drag.set_state(gtk4::EventSequenceState::Claimed);
                     canvas.halt();
                     canvas.change(|view| view.pan(x - from.0, y - from.1));
