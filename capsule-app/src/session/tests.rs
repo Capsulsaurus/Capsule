@@ -963,7 +963,7 @@ fn an_import_that_skips_unchanged_files_goes_by_their_size_and_time() {
     let file = std::fs::File::options().write(true).open(new.join("0.jpg"));
     let mut file = file.unwrap();
     let time = file.metadata().unwrap().modified().unwrap();
-    std::io::Write::write_all(&mut file, b"\xFF\xD8\xFF NEW").unwrap();
+    std::io::Write::write_all(&mut file, b"\xFF\xD8\xFF\xD9 NEW").unwrap();
     file.set_modified(time).unwrap();
     drop(file);
     for (skip_unchanged, found) in [(true, 0), (false, 1)] {

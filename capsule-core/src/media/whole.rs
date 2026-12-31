@@ -92,6 +92,9 @@ pub enum Note {
     /// The marker that ends a JPEG is missing. Whether its picture is whole takes a decoder
     /// ([`Judgement::settle`]).
     NoEndMarker,
+    /// A marker in a JPEG cannot stand where it is, so that its end was not found. Some viewers show
+    /// most of such a picture.
+    OddMarker,
     /// It starts like no photo or video that is known, and its name is that of one.
     UnknownStart,
 }
@@ -105,6 +108,9 @@ impl fmt::Display for Note {
             }
             Self::NoEndMarker => {
                 f.write_str("its end marker is missing, and nothing says that data is")
+            }
+            Self::OddMarker => {
+                f.write_str("a marker in it is out of place, and nothing says that data is missing")
             }
             Self::UnknownStart => f.write_str("it does not start like a photo or video"),
         }
@@ -368,7 +374,8 @@ impl Passed {
         if self.len == 0 || self.only_zeros {
             return Ok(Judgement::Sound);
         }
-        if self.twice.is_some() {
+        // Of bytes that are no known format it says nothing that half of them is like the other.
+        if self.twice.is_some() && self.starts_like_media() {
             let half = self.len / 2;
             return Ok(Judgement::Damaged(Damage::WrittenTwice { half }));
         }
@@ -413,7 +420,8 @@ impl Passed {
             b"\xFF\x4F\xFF\x51",
             b"FLV",
         ];
-        StillFormat::from_bytes(&self.start).is_some()
+        matches!(self.shape, Shape::Jpeg(_) | Shape::Boxes(_) | Shape::Tiff)
+            || StillFormat::from_bytes(&self.start).is_some()
             // Every RAW that is nearly a TIFF: ORF, RW2, CRW and the big one.
             || self.start.starts_with(b"II")
             || self.start.starts_with(b"MM")

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::media::whole::Damage;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

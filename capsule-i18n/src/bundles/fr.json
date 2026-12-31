@@ -667,6 +667,7 @@
   "app.import_folders.count.duplicates": "Déjà dans la photothèque ou en double dans les dossiers : {count}",
   "app.import_folders.count.empty": "Fichiers vides, sans doute des copies ratées, et leurs fichiers associés. Ils restent à leur place : {count}",
   "app.import_folders.count.empty_other": "Fichiers vides qui, d’après leur nom, ne sont ni des photos ni des vidéos. Ils restent à leur place : {count}",
+  "app.import_folders.count.left_damaged": "Fichiers endommagés, et ce qui les accompagne. Ils restent à leur place : {count}",
   "app.import_folders.count.excluded": "Exclus à votre demande : {count}",
   "app.import_folders.count.failed": "Impossibles à lire ou à importer : {count}",
   "app.import_folders.count.import_time": "Sans date, ils ont reçu l’heure de l’importation : {count}",

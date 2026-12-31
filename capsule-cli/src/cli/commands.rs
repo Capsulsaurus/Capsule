@@ -181,6 +181,11 @@ pub(crate) enum Commands {
         /// stayed the same is reported as a duplicate and not imported
         #[arg(long, conflicts_with = "force")]
         skip_unchanged: bool,
+        /// Import photos and videos that are damaged too, as they are. Without it, a file that is cut
+        /// short or was written twice stays where it is, and the report names its whole copy if it
+        /// finds one
+        #[arg(long)]
+        include_damaged: bool,
         /// Make no previews, only thumbnails. The import needs less time and room, and
         /// `capsule library previews` makes the previews later, for which it reads every photo again
         #[arg(long, conflicts_with = "stream")]

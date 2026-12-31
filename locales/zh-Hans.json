@@ -3339,6 +3339,11 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "损坏的文件及其附属文件，保留在原处：{count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "按你的要求排除：{count}",
     "origin": "machine",

@@ -246,7 +246,7 @@ pub struct ImportActionPlan {
     /// The files the source read reports without importing, carried from
     /// [`ScanResult::notes`] so every executor and every plan-only report names them.
     pub notes: Vec<(PathBuf, ScanNote)>,
-    /// The files that were found to be empty, which are not imported. Only a plan that read the files
+    /// The files that were found to be empty or damaged, which are not imported. Only a plan that read the files
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
     pub unfit: Vec<(PathBuf, ImportOutcome)>,
@@ -864,7 +864,7 @@ impl<'a> Decider<'a> {
     /// a file is settled as that, damaged or not. With `--force` the library is not asked.
     pub(crate) fn is_held(&self, hash: Hash32, db: &DatabaseDriver) -> rusqlite::Result<bool> {
         Ok(!self.force
-            && (self.unindexed.contains_key(&CopyKey::of_photo(hash))
+            && (self.unindexed.contains_key(&(hash, None))
                 || db.find_by_hash(&hash.to_hex())?.is_some()))
     }
 

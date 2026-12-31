@@ -3339,6 +3339,11 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "File danneggiati e ciò che appartiene loro. Restano dove sono: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Esclusi come richiesto: {count}",
     "origin": "machine",

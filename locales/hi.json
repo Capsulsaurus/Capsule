@@ -3339,6 +3339,11 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "क्षतिग्रस्त फ़ाइलें और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "आपके कहने पर छोड़ी गईं: {count}",
     "origin": "machine",

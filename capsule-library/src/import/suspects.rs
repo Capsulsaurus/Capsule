@@ -88,17 +88,23 @@ pub(crate) fn look_at(path: &Path) -> io::Result<Looked> {
             Err(error) => return Err(error),
         }
     }
-    judged(path, passing.end(), &mut file)
+    let len = file.len()?;
+    judged(path, passing.end(), len, &mut file)
 }
 
 /// What is told of the file at `path`, whose bytes `passed`, and which is a photo or video by its name.
-/// What did not show in passing is read from `file`.
-pub(crate) fn judged(path: &Path, passed: Passed, file: &mut SourceFile) -> io::Result<Looked> {
+/// What did not show in passing is read from `file`, which has the same `len` bytes.
+pub(crate) fn judged(
+    path: &Path,
+    passed: Passed,
+    len: u64,
+    file: &mut (impl Read + Seek),
+) -> io::Result<Looked> {
     let mut judgement = Judgement::Sound;
     if is_media(path) {
         let ext = path.extension().unwrap_or_default().to_string_lossy();
         judgement = passed.judge(&ext.to_lowercase(), file)?;
-        if judgement.needs_a_decoder() && file.len()? <= MAX_DECODED {
+        if judgement.needs_a_decoder() && len <= MAX_DECODED {
             let mut bytes = Vec::new();
             file.seek(SeekFrom::Start(0))?;
             file.read_to_end(&mut bytes)?;
@@ -169,7 +175,11 @@ impl Looks {
             .map(PathBuf::as_path)
             .collect();
         let as_file = |path: &Path| (path.to_path_buf(), CopyOf::File(path.to_path_buf()));
-        self.named(db, |path| wanted.contains(path), as_file)
+        let known = |half: &Hash32| {
+            let row = db.find_by_hash(&half.to_hex())?;
+            Ok(row.map(|row| CopyOf::Asset(row.uuid)))
+        };
+        self.named(|path| wanted.contains(path), as_file, known)
     }
 
     /// The damaged files among those of a run that ended in `ends`. A whole copy that the library has
@@ -188,31 +198,48 @@ impl Looks {
             }
             _ => (path.to_path_buf(), CopyOf::File(path.to_path_buf())),
         };
-        let mut found = self
-            .named(workspace.db(), was_left, place)
-            .and_then(|mut suspects| {
-                look_in_library(&mut suspects, workspace)?;
-                Ok(suspects)
+        let known = |half: &Hash32| {
+            let row = workspace.db().find_by_hash(&half.to_hex())?;
+            let row = row.filter(|row| {
+                let original = row
+                    .uuid
+                    .parse()
+                    .ok()
+                    .and_then(|id| workspace.original_path(&id));
+                original.is_some_and(|original| original.exists())
             });
+            Ok(row.map(|row| CopyOf::Asset(row.uuid)))
+        };
+        let mut found = self.named(was_left, place, known).and_then(|mut suspects| {
+            look_in_library(&mut suspects, workspace)?;
+            Ok(suspects)
+        });
         if let Err(error) = &found {
             // The import is done. That the copies are not named does not make it fail.
             tracing::warn!(%error, "import: the whole copies of damaged files were not looked for");
             let left = self.suspects.iter().filter(|(path, ..)| was_left(path));
             let unnamed = left.map(|(path, judgement, ..)| {
                 let judgement = judgement.clone();
-                (path.clone(), Suspect { judgement, copy_of: None })
+                (
+                    path.clone(),
+                    Suspect {
+                        judgement,
+                        copy_of: None,
+                    },
+                )
             });
             found = Ok(unnamed.collect());
         }
         found.unwrap_or_default()
     }
 
-    /// The suspects that are `wanted`. `place` is where a file of the run is now, and how it is named.
+    /// The suspects that are `wanted`. `place` is where a file of the run is now, and how it is named,
+    /// and `known` the photo of the library with a hash.
     fn named(
         &self,
-        db: &DatabaseDriver,
         wanted: impl Fn(&Path) -> bool,
         place: impl Fn(&Path) -> (PathBuf, CopyOf),
+        known: impl Fn(&Hash32) -> Result<Option<CopyOf>, rusqlite::Error>,
     ) -> Result<BTreeMap<PathBuf, Suspect>, rusqlite::Error> {
         let mut suspects = BTreeMap::new();
         for (path, judgement, head, twice) in &self.suspects {
@@ -221,9 +248,9 @@ impl Looks {
             }
             let copy_of = match (judgement, twice) {
                 (Judgement::Damaged(Damage::WrittenTwice { .. }), Some(half)) => {
-                    match db.find_by_hash(&half.to_hex())? {
-                        Some(row) => Some(CopyOf::Asset(row.uuid)),
-                        None => self.whole.get(half).map(|path| place(path).1),
+                    match self.whole.get(half) {
+                        Some(path) => Some(place(path).1),
+                        None => known(half)?,
                     }
                 }
                 (Judgement::Damaged(_), _) => self.longer(path, *head, &place),
@@ -251,14 +278,31 @@ impl Looks {
 
 impl ImportActionPlan {
     /// Look in the library for what the damaged files are copies of, where the sources had nothing:
-    /// among the photos with the name of the file. One of another name is not found.
+    /// among the photos with the name of the file. One of another name is not found. A photo that was
+    /// found by its hash is named only if its original is here.
     ///
     /// # Errors
     ///
     /// The index could not be read.
     pub fn look_for_whole_copies(&mut self, workspace: &Workspace) -> Result<(), rusqlite::Error> {
+        for suspect in self.suspects.values_mut() {
+            // The index knows a photo whose original is lost or elsewhere too.
+            if let (Judgement::Damaged(Damage::WrittenTwice { half }), Some(CopyOf::Asset(id))) =
+                (&suspect.judgement, &suspect.copy_of)
+                && !has_original(workspace, id, *half)
+            {
+                suspect.copy_of = None;
+            }
+        }
         look_in_library(&mut self.suspects, workspace)
     }
+}
+
+/// Whether the original of the asset `id` is on this disk and has `len` bytes.
+fn has_original(workspace: &Workspace, id: &str, len: u64) -> bool {
+    let original = id.parse().ok().and_then(|id| workspace.original_path(&id));
+    let found = original.and_then(|path| path.metadata().ok());
+    found.is_some_and(|found| found.len() == len)
 }
 
 /// Name for each damaged one of `suspects` without a whole copy the photo of the library that is one.

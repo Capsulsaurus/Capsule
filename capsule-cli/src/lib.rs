@@ -383,6 +383,7 @@ async fn import_streaming(
             println!("{}", line.yellow());
         }
         print_folders(report.folder_albums.as_ref());
+        print_damaged(&report.damaged_files);
         print_summary(&import_stream::summary_lines(report));
         print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
@@ -402,6 +403,13 @@ fn print_summary(lines: &[String]) {
             import_report::NEEDS_ATTENTION => println!("{}", line.yellow()),
             line => println!("{line}"),
         }
+    }
+}
+
+/// Name each damaged file that an import left where it is, and its whole copy.
+fn print_damaged(files: &[import_report::DamagedFileLine]) {
+    for line in import_report::damaged_lines(files) {
+        println!("{}", line.yellow());
     }
 }
 
@@ -467,6 +475,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             format!("? {msg} (stays where it is: {reason})").yellow()
         }
         ImportOutcome::Empty(why) => format!("? {msg} (not imported: {why})").yellow(),
+        ImportOutcome::Damaged(why) => format!("? {msg} (not imported: {why})").yellow(),
         ImportOutcome::NotPutBack(stranded) => {
             format!("✗ {msg} ({})", import_report::not_put_back(stranded)).red()
         }
@@ -800,6 +809,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             relocate,
             force,
             skip_unchanged,
+            include_damaged,
             no_previews,
             passphrase_stdin,
             push,
@@ -833,6 +843,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     relocate,
                     force,
                     skip_unchanged,
+                    include_damaged,
                     no_previews,
                     passphrase_stdin,
                     json,
@@ -883,6 +894,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 import_mode: import_mode(r#move, relocate),
                 previews: when_previews(no_previews),
                 force_reimport_duplicates: force,
+                include_damaged,
                 known: if skip_unchanged {
                     ImportRecords::of(ws.root())
                         .known_sources()
@@ -975,6 +987,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if nothing {
                     println!("{}", "Nothing to import.".yellow());
                 }
+                print_damaged(&report.damaged_files);
                 print_summary(&import_report::summary_lines(report));
                 print_not_joined(&report.not_joined);
             });
