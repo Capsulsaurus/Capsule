@@ -40,7 +40,7 @@ L3. A file holds every `tracing` event of `INFO` and above, whatever `RUST_LOG` 
 
 L4. An event is written when it happens and not held in memory, so a killed process loses none.
 
-L5. A file is kept for 365 days. Once a day, a start deletes the files whose run started, and that were last written to, longer ago. When every earlier file is that old it deletes none, because a wrong clock is more likely than a year without a run. It deletes by the exact form of our own names, in our own folders, and follows no link.
+L5. A file is kept for 365 days. Once a day, a start deletes the files whose run started, and that were last written to, longer ago. When every earlier file is that old it deletes none, because a wrong clock is more likely than a year without a run. This gives a day to set the clock right: the next look finds the files of the day before, and deletes. It deletes by the exact form of our own names, in our own folders, and follows no link.
 
 L6. Only the owner can read a log: the folders are 0700 and the files 0600.
 
