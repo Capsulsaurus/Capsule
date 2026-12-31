@@ -2252,20 +2252,22 @@ fn a_pair_that_was_cut_is_still_taken_before_a_newer_copy_of_its_raw() {
     assert!(cuts > 0, "no failure came between the two files");
 }
 
-/// The JPEG of a pair stays in the source, because it has a second name, and a copy of it goes into
+/// The RAW of a pair stays in the source, because it has a second name, and a copy of it goes into
 /// another album. The report names that the two are apart.
 #[test]
 fn a_copy_that_stands_in_for_a_file_that_stays_is_named() {
     let fixture = Fixture::new();
-    fixture.write("norway/1.arw", b"the raw", 1);
-    let jpeg = fixture.write("norway/1.jpg", b"jpeg", 1);
-    fs::hard_link(&jpeg, fixture.dir.path().join("second name.jpg")).unwrap();
-    fixture.write("unsorted/1.jpg", b"jpeg", 9);
+    fixture.write("norway/1.jpg", b"jpeg", 1);
+    let raw = fixture.write("norway/1.arw", b"the raw", 1);
+    fs::hard_link(&raw, fixture.dir.path().join("second name.arw")).unwrap();
+    fixture.write("unsorted/1.arw", b"the raw", 9);
     let mut ws = library(&fixture.library());
     let summary = relocate_folders(&mut ws, &fixture).unwrap();
     assert_eq!(
         (summary.imported_count(), summary.left_in_place_count()),
-        (2, 1)
+        (2, 1),
+        "{:?}",
+        summary.outcomes
     );
     let [apart] = &summary.not_joined[..] else {
         panic!("{:?}", summary.not_joined);

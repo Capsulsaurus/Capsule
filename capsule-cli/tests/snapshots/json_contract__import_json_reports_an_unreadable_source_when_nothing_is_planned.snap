@@ -55,6 +55,7 @@ status: 8
   "planned_bytes": 0,
   "previews_to_make": 0,
   "relocated": 0,
+  "report_file": "[SCRATCH]/library/.library/imports/[RUN].report.txt",
   "schema": 1,
   "sidecars_without_pair": 0,
   "stopped": null,

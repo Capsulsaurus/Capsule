@@ -2760,9 +2760,8 @@ fn a_file_that_cannot_be_read_makes_no_album() {
     }
 }
 
-/// A RAW and its JPEG that lie apart under one folder are one stack in its album, by the older copy
-/// that has them together, whichever is planned first. A new file beside that copy, which gives its
-/// folder an album too, does not change it.
+/// A RAW and its JPEG that lie apart under one folder are one stack, in the album of the folder that has
+/// them together, whichever is newer and also when that one has a new file besides.
 #[test]
 fn a_pair_apart_in_one_album_is_stacked_by_its_copy_in_another_folder() {
     let pair: [(&str, &[u8]); 4] = [
@@ -2788,14 +2787,12 @@ fn a_pair_apart_in_one_album_is_stacked_by_its_copy_in_another_folder() {
             let summary = import_folders(&mut ws, src.path(), CullFlag::Neutral);
             assert_eq!(summary.duplicate_count(), 2);
 
-            let from = if x_first { &pair[..2] } else { &pair[2..] };
-            let stacks: Vec<_> = from
+            let stacks: Vec<_> = pair[2..]
                 .iter()
                 .map(|(name, _)| {
                     let id = became(&summary, &src.path().join(name)).0.unwrap();
                     let asset = ws.asset(&id).unwrap();
-                    let album = if x_first { "x" } else { "y" };
-                    assert_eq!(ws.album_name(&asset.album_id), Some(album));
+                    assert_eq!(ws.album_name(&asset.album_id), Some("y"));
                     let stack = asset.sidecar.stack_membership.get();
                     stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
                 })

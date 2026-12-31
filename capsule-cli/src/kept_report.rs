@@ -5,6 +5,7 @@
 //! of the run by name. The terminal names only the first few.
 
 use std::fmt::Write as _;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_library::import::ImportRecords;
@@ -50,26 +51,28 @@ impl Kept<'_> {
     }
 
     /// Keep it in the library at `root`, and return where. An import that did its work is no failure
-    /// because its report could not be kept, so that is only told.
-    pub(crate) fn keep(&self, root: &Path) -> Option<PathBuf> {
+    /// because its report could not be kept: [`print`] tells of it. `None` when there is no run.
+    pub(crate) fn keep(&self, root: &Path) -> Option<io::Result<PathBuf>> {
         let run_id = self.run_id?;
         let ended = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M:%S UTC");
         let text = self.text(run_id, &ended.to_string());
-        ImportRecords::of(root)
-            .keep_report(run_id, &text)
-            .inspect_err(|error| {
-                tracing::warn!(%run_id, %error, "import: the report was not kept");
-                let what =
-                    format!("The report of this import could not be kept in a file: {error}");
-                tell(what.yellow());
-            })
-            .ok()
+        let kept = ImportRecords::of(root).keep_report(run_id, &text);
+        if let Err(error) = &kept {
+            tracing::warn!(%run_id, %error, "import: the report was not kept");
+        }
+        Some(kept)
     }
+}
+
+/// The file in `kept`, for the document of a run.
+pub(crate) fn file_of(kept: Option<&io::Result<PathBuf>>) -> Option<String> {
+    let path = kept?.as_ref().ok()?;
+    Some(path.display().to_string())
 }
 
 /// Print the `lines` of a report, on stderr when nobody reads stdout any more, and then where it is
 /// `kept`. That goes to stderr, which is the terminal also where stdout is piped.
-pub(crate) fn print(lines: &[ColoredString], kept: Option<&Path>) {
+pub(crate) fn print(lines: &[ColoredString], kept: Option<&io::Result<PathBuf>>) {
     for line in lines {
         say(line);
     }
@@ -79,11 +82,16 @@ pub(crate) fn print(lines: &[ColoredString], kept: Option<&Path>) {
             tell(line);
         }
     }
-    if let Some(path) = kept {
-        tell(format!(
+    match kept {
+        None => {}
+        Some(Ok(path)) => tell(format!(
             "The whole report is in {}. 'capsule imports report' prints it again.",
             path.display()
-        ));
+        )),
+        Some(Err(error)) => {
+            let what = format!("The report of this import could not be kept in a file: {error}");
+            tell(what.yellow());
+        }
     }
 }
 

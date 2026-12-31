@@ -372,7 +372,7 @@ fn keep_import_report(
     about: String,
     lines: &[ColoredString],
     summary: &ImportExecutionSummary,
-) -> Option<PathBuf> {
+) -> Option<std::io::Result<PathBuf>> {
     let mut files: Vec<_> = summary.outcomes.iter().collect();
     files.sort_by_key(|(path, _)| path);
     let files = files.into_iter();
@@ -465,9 +465,9 @@ async fn import_streaming(
             .collect(),
     };
     let kept = kept.keep(ws.root());
-    report.report_file = kept.as_ref().map(|path| path.display().to_string());
+    report.report_file = kept_report::file_of(kept.as_ref());
     finish(json, &report, |_| {
-        kept_report::print(&lines, kept.as_deref())
+        kept_report::print(&lines, kept.as_ref());
     })
 }
 
@@ -1153,10 +1153,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             // First kept in a file, since whatever reads the output may be gone.
             let lines = import_lines(&report, nothing);
             let kept = keep_import_report(ws.root(), about, &lines, &summary);
-            report.report_file = kept.as_ref().map(|path| path.display().to_string());
+            report.report_file = kept_report::file_of(kept.as_ref());
             // Kept for the end: what was imported is still pushed when a file was not.
             let imported = finish(json, &report, |_| {
-                kept_report::print(&lines, kept.as_deref());
+                kept_report::print(&lines, kept.as_ref());
             });
 
             // The executor never deletes a Move source: the local copy is not custody

@@ -1474,8 +1474,8 @@ fn a_file_that_is_gone_makes_no_album_when_streamed() {
     assert_eq!(names, ["Imports", "b"]);
 }
 
-/// The window stacks a pair that lies apart under one folder by its copy in another, in the album
-/// that holds both.
+/// The window stacks a pair that lies apart under one folder and together in another, in the album of
+/// the one that has it together.
 #[test]
 fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
     let src = TempDir::new().unwrap();
@@ -1495,7 +1495,7 @@ fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
         .iter()
         .map(|id| ws.asset(id).unwrap())
         .map(|asset| {
-            assert_eq!(ws.album_name(&asset.album_id), Some("x"));
+            assert_eq!(ws.album_name(&asset.album_id), Some("y"));
             let stack = asset.sidecar.stack_membership.get();
             stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
         })

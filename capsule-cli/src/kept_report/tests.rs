@@ -16,7 +16,7 @@ fn the_report_is_kept_without_colour_and_names_every_file() {
     };
     let path = kept.keep(dir.path());
     colored::control::unset_override();
-    let path = path.unwrap();
+    let path = path.unwrap().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains('\u{1b}'), "{text}");
     let (head, rest) = text.split_once("\n\n").unwrap();
@@ -47,6 +47,8 @@ fn a_report_that_cannot_be_kept_stops_nothing() {
         not_checked: &[],
         files: Vec::new(),
     };
-    assert_eq!(kept(Some(Uuid::now_v7())).keep(dir.path()), None);
-    assert_eq!(kept(None).keep(dir.path()), None);
+    let failed = kept(Some(Uuid::now_v7())).keep(dir.path());
+    assert!(matches!(failed, Some(Err(_))));
+    assert_eq!(file_of(failed.as_ref()), None);
+    assert!(kept(None).keep(dir.path()).is_none());
 }

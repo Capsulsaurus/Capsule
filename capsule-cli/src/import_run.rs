@@ -84,7 +84,7 @@ pub(crate) fn import_scanned(
     let lines = crate::import_lines(&report, false);
     let about = format!("Import into the library {}", workspace.root().display());
     let kept = crate::keep_import_report(workspace.root(), about, &lines, &summary);
-    report.report_file = kept.map(|path| path.display().to_string());
+    report.report_file = crate::kept_report::file_of(kept.as_ref());
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,
