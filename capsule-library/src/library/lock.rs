@@ -90,6 +90,45 @@ impl Drop for LibraryLock {
     }
 }
 
+/// The app, as the system names its process.
+const APP: &str = "capsule-desktop";
+
+/// Who has a library open, and what frees it. The record has no name of the program, and the process
+/// still runs while its lock holds, so on this computer the system is asked.
+pub(crate) fn held_by(pid: u32, hostname: &str) -> String {
+    let is_here = hostname != "unknown" && hostname == current_hostname();
+    let program = is_here.then(|| program_of(pid)).flatten();
+    describe_holder(program.as_deref(), pid, hostname)
+}
+
+fn describe_holder(program: Option<&str>, pid: u32, hostname: &str) -> String {
+    match program {
+        Some(APP) => format!(
+            "the library is open in the Capsule app ({APP}, process {pid}). To free it, choose Close \
+             Library there, press Ctrl+W, or close the app's window"
+        ),
+        Some(program) => format!(
+            "the library is open in {program} (process {pid}). Wait until that is done, or end it, \
+             and try again"
+        ),
+        // Its holder is still writing the record, or it cannot be read.
+        None if pid == 0 => {
+            "the library is open in another program. Close it there, and try again".to_owned()
+        }
+        None => format!(
+            "the library is open in another program (process {pid} on {hostname}). Close it there, \
+             and try again"
+        ),
+    }
+}
+
+/// What the system calls the process `pid`. `None` where it does not say.
+fn program_of(pid: u32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 pub(crate) fn current_hostname() -> String {
     #[cfg(target_os = "linux")]
     {
