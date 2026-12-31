@@ -589,6 +589,11 @@ run = [
   "install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps capsule-desktop/data/com.justin13888.capsule.svg",
 ]
 
+# A whole release build each time, in target/profile-build. See xtask/src/profile_build.rs.
+[tasks.profile-build]
+description = "Show what makes a release build slow: profile-build [desktop|cli|server]"
+run = "cargo run --locked -q -p xtask -- profile-build"
+
 [tasks.lint-check-desktop]
 run = "cargo clippy --locked -p capsule-desktop --features gtk --all-targets -- $CLIPPY_FLAGS"
 
