@@ -30,6 +30,7 @@ use crate::lifecycle::ahead::{Allowance, Results};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, Watched, Workspace, read_failed, watched_from_now,
 };
+use crate::progress::Progress;
 
 /// How much of the start of a file tells it from others of its size.
 const HEAD: u64 = 64 * 1024;
@@ -114,6 +115,7 @@ pub(crate) struct Reader<'a> {
     include_damaged: bool,
     /// What the reads told of the photos and videos.
     looks: Mutex<Vec<(PathBuf, SourceStat, Looked)>>,
+    progress: &'a Progress,
 }
 
 impl<'a> Reader<'a> {
@@ -141,6 +143,7 @@ impl<'a> Reader<'a> {
             root: workspace.root().to_path_buf(),
             include_damaged: config.include_damaged,
             looks: Mutex::default(),
+            progress: &config.progress,
         }
     }
 
@@ -153,7 +156,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Hash the file at `path`, which stays where it is, for the date of its copies.
-    fn note_dates(&self, path: &Path, over: &dyn Fn() -> bool) {
+    fn note_dates(&self, path: &Path, over: &dyn Fn(u64) -> bool) {
         if !self.order.is_some_and(|order| order.alike.contains(path)) {
             return;
         }
@@ -203,7 +206,7 @@ impl<'a> Reader<'a> {
         &self,
         path: &Path,
         keep: bool,
-        over: &dyn Fn() -> bool,
+        over: &dyn Fn(u64) -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         let mut read = self.read_to_import(path, keep, over)?;
         if let Some(staged) = &mut read {
@@ -243,7 +246,7 @@ impl<'a> Reader<'a> {
         &self,
         path: &Path,
         keep: bool,
-        over: &dyn Fn() -> bool,
+        over: &dyn Fn(u64) -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         let unread = self.unread.get(path);
         match self.volume {
@@ -274,7 +277,7 @@ impl<'a> Reader<'a> {
         &self,
         path: &Path,
         reason: &str,
-        over: &dyn Fn() -> bool,
+        over: &dyn Fn(u64) -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         let hash = if self.order.is_some_and(|order| order.alike.contains(path)) {
             let Some(read) = self.staging.read_until(path, false, over)? else {
@@ -290,13 +293,19 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// For a read in its turn, which nothing ends: `read` bytes of `path` are read.
+    fn is_never_over(&self, path: &Path, read: u64) -> bool {
+        self.progress.read(path, read);
+        false
+    }
+
     /// Read the file at `path`, with a copy if `keep`.
     fn read(&self, path: &Path, keep: bool) -> TakenFile {
         if let Some(recorded) = self.recorded(path) {
             return Ok(recorded);
         }
         let watched = watched_from_now(self.observer.as_deref());
-        let staged = self.read_whole(path, keep, &|| false)?;
+        let staged = self.read_whole(path, keep, &|read| self.is_never_over(path, read))?;
         let staged = staged.expect("a read that nothing ends is whole");
         Ok(Taken::Staged(Box::new(staged), watched))
     }
@@ -326,7 +335,10 @@ impl<'a> Reader<'a> {
         }
         let watched = watched_from_now(self.observer.as_deref());
         let read = self
-            .read_whole(path, true, &|| allowance.is_over())
+            .read_whole(path, true, &|read| {
+                self.progress.read(path, read);
+                allowance.is_over()
+            })
             .transpose()?;
         let staged = match read {
             Ok(staged) => staged,
@@ -378,7 +390,7 @@ impl<'a> Reader<'a> {
                 tracing::info!(path = %path.display(), "import: a file that has no staged copy is read again");
                 let watched = watched_from_now(self.observer.as_deref());
                 let staged = self
-                    .read_whole(path, true, &|| false)
+                    .read_whole(path, true, &|read| self.is_never_over(path, read))
                     .map_err(|error| NotRead::Failed(read_failed(path, error)))?
                     .expect("a read that nothing ends is whole");
                 if Some(staged.hash) != seen.hash {

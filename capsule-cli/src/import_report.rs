@@ -78,7 +78,7 @@ pub enum FileImportStatus {
 pub enum DerivativeReport {
     /// The derivatives this build can encode were generated.
     Generated,
-    /// No codec in this build for the format; generated when a later build can.
+    /// Nothing here reads the format; generated once something does.
     Deferred,
     /// A format this build decodes, whose bytes did not decode.
     DecodeFailed,
@@ -365,7 +365,7 @@ pub struct ImportReport {
     pub excluded: usize,
     /// Symbolic links to folders, which are not followed.
     pub links_not_followed: usize,
-    /// Imported files whose derivatives are deferred until a build has their codec.
+    /// Imported files whose derivatives are deferred until something reads their format.
     pub derivatives_deferred: usize,
     /// Imported files whose preview `capsule library previews` makes.
     pub previews_to_make: usize,
@@ -778,6 +778,15 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
 /// it silently lost its previews.
 #[must_use]
 pub fn summary_lines(report: &ImportReport) -> Vec<String> {
+    summary(report, true)
+}
+
+/// [`summary_lines`] in numbers alone, for whoever lists the files below them.
+pub(crate) fn totals(report: &ImportReport) -> Vec<String> {
+    summary(report, false)
+}
+
+fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     let to_go = report.not_reached;
     let head = match &report.stopped {
         None => "Done:".to_owned(),
@@ -797,6 +806,14 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
         Some(StoppedEarly::NoSpace { .. }) => {
             format!("Stopped with {to_go} file(s) to go, because the library's volume is full:")
         }
+    };
+    // None without `names`.
+    let files: &[FileImportOutcome] = if names { &report.outcomes } else { &[] };
+    let at = |status: FileImportStatus| {
+        let files = files.iter();
+        files
+            .filter(move |file| file.status == status)
+            .map(|file| file.path.as_str())
     };
     let mut facts = Facts::default();
     facts.total(report.imported, "file was imported", "files were imported");
@@ -831,18 +848,22 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
         "could not be read or imported",
         "could not be read or imported",
     );
+    facts.named(at(FileImportStatus::Failed), IN_THE_RECORD);
     say_empty(
         &mut facts,
         report.empty,
         report.beside_empty,
         report.other_empty,
+        at(FileImportStatus::Empty),
+        IN_THE_RECORD,
     );
-    say_damaged(&mut facts, report.damaged, report.beside_damaged);
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
     facts.attention(
         report.left_in_place,
         "could not be moved in place and is where it was",
         "could not be moved in place and are where they were",
     );
+    facts.named(at(FileImportStatus::LeftInPlace), IN_THE_RECORD);
     facts.attention(report.stranded.len(), STRANDED, STRANDED);
     facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
     say_set_aside(
@@ -862,6 +883,10 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
         "in a supported format did not decode; its original is kept",
         "in a supported format did not decode; their originals are kept",
     );
+    let undecoded = files.iter();
+    let undecoded =
+        undecoded.filter(|file| file.derivatives == Some(DerivativeReport::DecodeFailed));
+    facts.named(undecoded.map(|file| file.path.as_str()), IN_THE_JSON);
     let text = TextLeft {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,
@@ -905,9 +930,23 @@ pub(crate) fn say_copies(facts: &mut Facts, copies: usize) {
     );
 }
 
+/// Where a run lists all its files that were not imported.
+const IN_THE_RECORD: &str =
+    "'capsule imports list' names this run, and 'capsule imports show' lists its files";
+
+/// Where that is listed which the record does not hold.
+const IN_THE_JSON: &str = "'--json' names them all";
+
 /// Say how many files are empty photos and videos, how many belong to one, and how many are `other`
-/// empty files, of which nothing is missing.
-pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize, other: usize) {
+/// empty files, of which nothing is missing. `paths` are the first ones.
+pub(crate) fn say_empty<'p>(
+    facts: &mut Facts,
+    empty: usize,
+    beside: usize,
+    other: usize,
+    paths: impl IntoIterator<Item = &'p str>,
+    rest_in: &'static str,
+) {
     facts.plain(
         other,
         "is empty (0 bytes) and by its name no photo or video, and stays where it is",
@@ -920,6 +959,7 @@ pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize, other: u
         "are empty (0 bytes, or only zero bytes), probably failed copies, and stay where they are; \
          look for whole ones",
     );
+    facts.named(paths, rest_in);
     facts.attention(
         beside,
         "belongs to an empty file and stays beside it",
@@ -928,13 +968,20 @@ pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize, other: u
 }
 
 /// Say how many files are damaged and how many belong to one.
-pub(crate) fn say_damaged(facts: &mut Facts, damaged: usize, beside: usize) {
+pub(crate) fn say_damaged<'p>(
+    facts: &mut Facts,
+    damaged: usize,
+    beside: usize,
+    paths: impl IntoIterator<Item = &'p str>,
+    rest_in: &'static str,
+) {
     facts.attention(
         damaged,
         "is damaged, is listed above, and stays where it is; '--include-damaged' imports it as it is",
         "are damaged, are listed above, and stay where they are; '--include-damaged' imports them \
          as they are",
     );
+    facts.named(paths, rest_in);
     facts.attention(
         beside,
         "belongs to a damaged file and stays beside it",

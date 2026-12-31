@@ -134,10 +134,10 @@ pub(crate) enum FieldArg {
 /// How progress is told on standard error.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ProgressArg {
-    /// A sentence every few seconds.
+    /// A live line on a terminal, and else a sentence every few seconds
     #[default]
     Plain,
-    /// One JSON event per line.
+    /// One JSON event per line
     Json,
 }
 

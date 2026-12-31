@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
+use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
@@ -14,8 +15,10 @@ use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
 use capsule_library::export::RefusalReason;
 use capsule_library::export::edit::{EditError, Kind as Returned, UnmatchedReason};
 use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace, SourceGone};
+use capsule_library::progress::Phase;
 
 use crate::browse::{Filter, Kind, Photo};
+use crate::import::Far;
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
 use crate::pictures::Unreadable;
@@ -88,6 +91,55 @@ impl Strings {
                 &[("detail", Value::Str(detail))],
             ),
         }
+    }
+}
+
+impl Strings {
+    /// Why the passphrase of a library that this computer remembers is asked for. `None` for one that it
+    /// does not.
+    #[must_use]
+    pub fn not_opened(&self, why: &NotOpened) -> Option<String> {
+        match why {
+            NotOpened::NotRemembered => None,
+            NotOpened::DoesNotFit => Some(self.get("app.remember.outdated")),
+            NotOpened::KeyStore(why) => Some(self.and_why(&self.get("app.remember.not_now"), why)),
+        }
+    }
+
+    /// That the library called `name` is remembered, or why it is not.
+    #[must_use]
+    pub fn remembered(&self, name: &str, done: &Result<(), NotRemembered>) -> String {
+        let say = |key| self.with(key, &[("name", Value::Str(name))]);
+        match done {
+            Ok(()) => say("app.remember.done"),
+            Err(NotRemembered::Nothing(why)) => self.and_why(&say("app.remember.failed"), why),
+            Err(NotRemembered::Unsure(why)) => self.and_why(&say("app.remember.unsure"), why),
+        }
+    }
+
+    /// That the library called `name` is forgotten, or why it may not be.
+    #[must_use]
+    pub fn forgotten(&self, name: &str, done: &Result<(), KeyStoreError>) -> String {
+        let say = |key| self.with(key, &[("name", Value::Str(name))]);
+        match done {
+            Ok(()) => say("app.remember.forgotten"),
+            Err(why) => self.and_why(&say("app.remember.not_forgotten"), why),
+        }
+    }
+
+    /// `said`, and as a sentence of its own what the key store did.
+    fn and_why(&self, said: &str, why: &KeyStoreError) -> String {
+        let why = match why {
+            KeyStoreError::Absent => self.get("app.remember.store.absent"),
+            KeyStoreError::Locked => self.get("app.remember.store.locked"),
+            KeyStoreError::NoCollection => self.get("app.remember.store.no_collection"),
+            KeyStoreError::TimedOut => self.get("app.remember.store.timed_out"),
+            KeyStoreError::Refused(detail) => self.with(
+                "app.remember.store.refused",
+                &[("detail", Value::Str(detail))],
+            ),
+        };
+        format!("{said} {why}")
     }
 }
 
@@ -559,6 +611,34 @@ impl Strings {
         self.with("app.import_folders.progress", &both)
     }
 
+    /// How far a check or an import is, the most important first. `size` words an amount of data.
+    #[must_use]
+    pub fn far(&self, far: &Far, size: impl Fn(u64) -> String) -> String {
+        let done = far.now.done;
+        let mut said = vec![self.get(doing(far.now.phase))];
+        match far.now.total {
+            None if done.files > 0 => {
+                let count = i64::try_from(done.files).unwrap_or(i64::MAX);
+                said.push(self.with("app.progress.files", &[("count", Value::Int(count))]));
+            }
+            None => {}
+            Some(total) => {
+                said.push(self.files_done(done.files, total.files));
+                if total.bytes > 0 {
+                    let (done, total) = (size(done.bytes.min(total.bytes)), size(total.bytes));
+                    let both = [("done", Value::Str(&done)), ("total", Value::Str(&total))];
+                    said.push(self.with("app.progress.bytes", &both));
+                }
+            }
+        }
+        if let Some(rate) = far.rate {
+            let rate = size(rate);
+            said.push(self.with("app.import_folders.rate", &[("size", Value::Str(&rate))]));
+        }
+        said.extend(far.left.map(|left| self.time_left(left)));
+        said.join(" · ")
+    }
+
     /// About how long there is to wait. It is a guess, so it is told roughly and never as too short.
     #[must_use]
     pub fn time_left(&self, left: Duration) -> String {
@@ -703,6 +783,24 @@ fn language_tag(name: &str) -> String {
     match name {
         "zh_TW" | "zh_HK" | "zh_MO" => "zh-Hant".to_owned(),
         _ => name.replace('_', "-"),
+    }
+}
+
+/// The string that says what a task does in `phase`.
+const fn doing(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Listing => "app.import_folders.planning",
+        Phase::Pairing => "app.progress.pairing",
+        Phase::Checking => "app.import_folders.check.running",
+        Phase::Dating => "app.progress.dating",
+        Phase::Preparing => "app.progress.preparing",
+        Phase::Importing => "app.progress.importing",
+        // Not in a check or an import.
+        Phase::Records
+        | Phase::Originals
+        | Phase::Indexing
+        | Phase::Previewing
+        | Phase::Exporting => "app.progress.working",
     }
 }
 

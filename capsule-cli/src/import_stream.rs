@@ -461,8 +461,10 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         report.empty,
         report.beside_empty,
         report.other_empty,
+        [],
+        "",
     );
-    say_damaged(&mut facts, report.damaged, report.beside_damaged);
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
     facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
     say_set_aside(
         &mut facts,

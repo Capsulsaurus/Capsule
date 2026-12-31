@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">No hay lugares</string>
     <string name="app_places_preview_open">Abrir</string>
     <string name="app_places_title">Lugares</string>
+    <string name="app_progress_bytes">%1$s de %2$s</string>
+    <string name="app_progress_dating">Leyendo las fechas…</string>
+    <string name="app_progress_importing">Importando los archivos…</string>
+    <string name="app_progress_pairing">Buscando Live Photos…</string>
+    <string name="app_progress_preparing">Comparando los archivos…</string>
+    <string name="app_progress_working">En curso…</string>
     <string name="app_quarantine_action_discard">Descartar</string>
     <string name="app_quarantine_action_discard_description">Destruir lo que se guardó. Esta acción no se puede deshacer.</string>
     <string name="app_quarantine_action_inspect">Inspeccionar</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">Comprueba tu frase de recuperación</string>
     <string name="app_recovery_verify_unconfigured_description">Esta cuenta aún no tiene frase de recuperación, así que no hay nada que comprobar.</string>
     <string name="app_recovery_verify_unconfigured_title">Recuperación no configurada</string>
+    <string name="app_remember_asking">Esperando al almacén de claves…</string>
+    <string name="app_remember_cost">Cualquier programa que ejecutes en este ordenador, y cualquiera que pueda iniciar sesión como tú, podría abrir entonces esta fototeca.</string>
+    <string name="app_remember_done">Este ordenador recuerda «%s».</string>
+    <string name="app_remember_failed">Este ordenador no recuerda «%s».</string>
+    <string name="app_remember_forget">Olvidar en este ordenador…</string>
+    <string name="app_remember_forget_confirm">Olvidar</string>
+    <string name="app_remember_forget_message">A partir de entonces necesitarás su frase de contraseña para abrirla. Nada cambia en la fototeca.</string>
+    <string name="app_remember_forget_title">¿Olvidar «%s» en este ordenador?</string>
+    <string name="app_remember_forgotten">Este ordenador ha olvidado «%s».</string>
+    <string name="app_remember_not_forgotten">Puede que este ordenador todavía recuerde «%s».</string>
+    <string name="app_remember_not_now">Este ordenador recuerda esta fototeca, pero ahora no puede abrirla.</string>
+    <string name="app_remember_offer">Recordar en este ordenador</string>
+    <string name="app_remember_outdated">Lo que recuerda este ordenador ya no abre esta fototeca.</string>
+    <string name="app_remember_replace">Sustituir lo que recuerda este ordenador</string>
+    <string name="app_remember_store_absent">Ningún almacén de claves responde.</string>
+    <string name="app_remember_store_locked">El almacén de claves está bloqueado.</string>
+    <string name="app_remember_store_no_collection">El almacén de claves no tiene un depósito predeterminado.</string>
+    <string name="app_remember_store_refused">El almacén de claves lo rechazó: %s</string>
+    <string name="app_remember_store_timed_out">El almacén de claves no respondió a tiempo.</string>
+    <string name="app_remember_unsure">Puede que este ordenador recuerde ahora «%s», pero no todo salió bien.</string>
     <string name="app_restore_commit_confirm_action">Aplicar restauración</string>
     <string name="app_restore_commit_confirm_field">Frase de confirmación</string>
     <string name="app_restore_commit_confirm_message">Esto escribe en tu fototeca los cambios que acabas de revisar. Escribe la frase siguiente para confirmar.</string>
@@ -2640,6 +2666,11 @@
         <item quantity="one">%d foto en este lugar</item>
         <item quantity="many">%d de fotos en este lugar</item>
         <item quantity="other">%d fotos en este lugar</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d archivo</item>
+        <item quantity="many">%d archivos</item>
+        <item quantity="other">%d archivos</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Eliminar %d elemento</item>

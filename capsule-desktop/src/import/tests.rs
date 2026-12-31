@@ -1,10 +1,13 @@
-//! What is asked for as patterns, the dry run beside an open library, and the guess of the time left.
+//! What is asked for as patterns, the dry run beside an open library, and how far it is.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 use capsule_app::session::Event;
-use capsule_library::import::{FoundExport, SourceGone, pattern_of_folder};
+use capsule_library::import::{
+    FoundExport, SourceGone, pattern_of_folder, scan_paths_with_records,
+};
+use capsule_library::progress::Phase;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -50,9 +53,11 @@ impl Scene {
 
     fn check(&self, request: Request, known: KnownSources, stop: &CancellationToken) -> Heard {
         let (tell, told) = channel();
-        let tell = move |event| tell.send(event).unwrap();
-        check(&self.session, request, known, stop.clone(), tell).unwrap();
-        Heard(told)
+        let tell = move |end| tell.send(end).unwrap();
+        let watch = Watch::default();
+        let progress = watch.progress.clone();
+        check(&self.session, request, known, stop.clone(), progress, tell).unwrap();
+        Heard { told, watch }
     }
 
     /// What a check of `request` finds, waited for.
@@ -62,15 +67,14 @@ impl Scene {
     }
 }
 
-struct Heard(Receiver<Told>);
+struct Heard {
+    told: Receiver<End>,
+    watch: Watch,
+}
 
 impl Heard {
-    fn end(&self) -> Result<Option<Box<Checked>>, ImportFailure> {
-        loop {
-            if let Told::Done(end) = self.0.recv().unwrap() {
-                return end;
-            }
-        }
+    fn end(&self) -> End {
+        self.told.recv().unwrap()
     }
 }
 
@@ -269,8 +273,10 @@ fn a_check_can_be_stopped_and_outlives_no_library() {
     let scene = Scene::new();
     let stop = CancellationToken::new();
     stop.cancel();
-    let heard = scene.check(scene.request(), KnownSources::default(), &stop);
+    let mut heard = scene.check(scene.request(), KnownSources::default(), &stop);
     assert!(heard.end().unwrap().is_none());
+    let far = heard.watch.look(some_time()).unwrap();
+    assert_eq!(far.now.done.bytes, 0, "no file was read: {far:?}");
 
     // It holds no library open: this returns, and what was asked is told nobody or in full.
     let heard = scene.check(
@@ -282,7 +288,7 @@ fn a_check_can_be_stopped_and_outlives_no_library() {
         session, scratch, ..
     } = scene;
     drop(session);
-    while heard.0.recv().is_ok() {}
+    while heard.told.recv().is_ok() {}
     let path = scratch.path().join("Library");
     library::enter(&path, Step::Unlock, "correct horse").unwrap();
 }
@@ -300,80 +306,47 @@ fn a_check_of_a_folder_that_is_gone_says_which() {
     assert!(matches!(failure, ImportFailure::SourceGone(SourceGone(path, None)) if path == gone));
 }
 
-// ── How far an import is ─────────────────────────────────────────────────────
+// ── How far it is ────────────────────────────────────────────────────────────
 
 /// A time to count from. Which one it is makes no difference.
 fn some_time() -> Instant {
     Instant::now()
 }
 
-fn started(files: u64, bytes: u64) -> ImportProgressEvent {
-    ImportProgressEvent::ImportStarted {
-        total_candidates: files,
-        total_files: files,
-        total_bytes: bytes,
-    }
-}
-
-fn done(bytes: u64, outcome: ImportOutcome) -> ImportProgressEvent {
-    ImportProgressEvent::CandidateCompleted {
-        index: 0,
-        bytes,
-        outcomes: vec![(Path::new("a").to_owned(), outcome)],
-    }
-}
-
 #[test]
-fn the_time_left_goes_by_the_bytes_of_the_last_minute() {
-    let start = some_time();
-    let at = |seconds| start + Duration::from_secs(seconds);
-    let mut progress = Progress::default();
-    assert_eq!((progress.share(), progress.left(start)), (0.0, None));
-    progress.hear(&started(200, 20_000), start);
-    for second in 1..=4 {
-        progress.hear(&done(100, ImportOutcome::Excluded), at(second));
-    }
-    assert_eq!(progress.rate(at(4)), None, "too early to tell");
-    progress.hear(&done(100, ImportOutcome::Excluded), at(5));
-    assert_eq!(progress.rate(at(5)), Some(100));
-    assert_eq!(progress.left(at(5)), Some(Duration::from_secs(195)));
-    assert_eq!((progress.files, progress.share()), (5, 0.025));
-
-    // A disk that got slower is seen within the minute, and one that hangs too.
-    for second in 6..=100 {
-        progress.hear(&done(10, ImportOutcome::Excluded), at(second));
-    }
-    assert_eq!(progress.rate(at(100)), Some(10));
-    assert!(progress.rate(at(400)).unwrap() < 10);
-}
-
-#[test]
-fn what_failed_is_counted_apart_from_what_was_imported() {
-    let now = some_time();
-    let mut progress = Progress::default();
-    progress.hear(&started(3, 3), now);
-    let imported = ImportOutcome::Imported {
-        asset_id: Uuid::nil(),
-        derivatives: capsule_library::lifecycle::DerivativeStatus::DeferredNoCodec,
-        deferred_formats: 0,
-        preview_to_make: false,
-        pictures_not_written: None,
-        left_out: Vec::new(),
-        capture_source: None,
-        attributes: Vec::new(),
-    };
-    for outcome in [
-        imported,
-        ImportOutcome::ChangedSincePlan,
-        ImportOutcome::DuplicateSkipped {
-            existing_uuid: String::new(),
-        },
-    ] {
-        progress.hear(&done(1, outcome), now);
-    }
-    assert_eq!(
-        (progress.files, progress.imported, progress.failed),
-        (3, 1, 1)
+fn a_check_tells_how_far_it_is_from_the_listing_to_the_dates() {
+    let scene = Scene::new();
+    let mut heard = scene.check(
+        scene.request(),
+        KnownSources::default(),
+        &CancellationToken::new(),
     );
-    assert_eq!(progress.share(), 1.0);
+    assert!(heard.end().unwrap().is_some());
+    let last = heard.watch.look(some_time()).unwrap();
+    assert_eq!(last.now.phase, Phase::Dating, "the last thing it does");
+    assert!(last.now.turn >= 2, "after the listing and the reading");
+    assert_eq!(last.share(), Some(1.0), "{last:?}");
+}
+
+#[test]
+fn the_share_goes_by_bytes_and_by_files_where_they_have_no_size() {
+    let mut watch = Watch::default();
+    let now = some_time();
+    assert_eq!(watch.look(now), None, "it has not begun");
+
+    let progress = watch.progress.clone();
+    progress.begin(Phase::Listing, None);
+    progress.done(3, 0);
+    assert_eq!(watch.look(now).unwrap().share(), None);
+
+    let total = Amount {
+        files: 4,
+        bytes: 200,
+    };
+    progress.begin(Phase::Checking, Some(total));
+    progress.done(3, 50);
+    assert_eq!(watch.look(now).unwrap().share(), Some(0.25));
+    progress.begin(Phase::Dating, Some(Amount::of_files(4)));
+    progress.done(3, 50);
+    assert_eq!(watch.look(now).unwrap().share(), Some(0.75));
 }

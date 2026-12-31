@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">无地点</string>
     <string name="app_places_preview_open">打开</string>
     <string name="app_places_title">地点</string>
+    <string name="app_progress_bytes">%1$s，共 %2$s</string>
+    <string name="app_progress_dating">正在读取日期…</string>
+    <string name="app_progress_importing">正在导入文件…</string>
+    <string name="app_progress_pairing">正在查找实况照片…</string>
+    <string name="app_progress_preparing">正在比较文件…</string>
+    <string name="app_progress_working">正在处理…</string>
     <string name="app_quarantine_action_discard">丢弃</string>
     <string name="app_quarantine_action_discard_description">销毁保留的内容。此操作无法撤销。</string>
     <string name="app_quarantine_action_inspect">检查</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">检查您的恢复短语</string>
     <string name="app_recovery_verify_unconfigured_description">此账户尚无恢复短语，因此无需检查。</string>
     <string name="app_recovery_verify_unconfigured_title">未设置恢复</string>
+    <string name="app_remember_asking">正在等待密钥存储…</string>
+    <string name="app_remember_cost">此后，你在此电脑上运行的任何程序，以及任何能以你的身份登录的人，都可以打开此资料库。</string>
+    <string name="app_remember_done">此电脑已记住“%s”。</string>
+    <string name="app_remember_failed">此电脑未记住“%s”。</string>
+    <string name="app_remember_forget">在此电脑上忘记…</string>
+    <string name="app_remember_forget_confirm">忘记</string>
+    <string name="app_remember_forget_message">之后需要密码短语才能打开它。资料库中的内容不会改变。</string>
+    <string name="app_remember_forget_title">在此电脑上忘记“%s”？</string>
+    <string name="app_remember_forgotten">此电脑已忘记“%s”。</string>
+    <string name="app_remember_not_forgotten">此电脑可能仍记得“%s”。</string>
+    <string name="app_remember_not_now">此电脑记住了此资料库，但现在无法打开。</string>
+    <string name="app_remember_offer">在此电脑上记住</string>
+    <string name="app_remember_outdated">此电脑记住的内容已无法打开此资料库。</string>
+    <string name="app_remember_replace">替换此电脑记住的内容</string>
+    <string name="app_remember_store_absent">没有密钥存储响应。</string>
+    <string name="app_remember_store_locked">密钥存储已锁定。</string>
+    <string name="app_remember_store_no_collection">密钥存储没有默认密钥环。</string>
+    <string name="app_remember_store_refused">密钥存储拒绝了请求：%s</string>
+    <string name="app_remember_store_timed_out">密钥存储未及时响应。</string>
+    <string name="app_remember_unsure">此电脑可能已记住“%s”，但并非一切顺利。</string>
     <string name="app_restore_commit_confirm_action">应用恢复</string>
     <string name="app_restore_commit_confirm_field">确认短语</string>
     <string name="app_restore_commit_confirm_message">这会将您刚才查看的更改写入资料库。请输入下方短语以确认。</string>
@@ -2616,6 +2642,9 @@
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">此地点有 %d 张照片</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">%d 个文件</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">删除 %d 个项目</item>

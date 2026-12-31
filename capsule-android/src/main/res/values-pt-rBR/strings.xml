@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">Nenhum Lugar</string>
     <string name="app_places_preview_open">Abrir</string>
     <string name="app_places_title">Lugares</string>
+    <string name="app_progress_bytes">%1$s de %2$s</string>
+    <string name="app_progress_dating">Lendo as datas…</string>
+    <string name="app_progress_importing">Importando os arquivos…</string>
+    <string name="app_progress_pairing">Procurando Live Photos…</string>
+    <string name="app_progress_preparing">Comparando os arquivos…</string>
+    <string name="app_progress_working">Em andamento…</string>
     <string name="app_quarantine_action_discard">Descartar</string>
     <string name="app_quarantine_action_discard_description">Destruir o que foi guardado. Não é possível desfazer.</string>
     <string name="app_quarantine_action_inspect">Inspecionar</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">Verificar Sua Frase de Recuperação</string>
     <string name="app_recovery_verify_unconfigured_description">Ainda não há frase de recuperação nesta conta, então não há nada para verificar.</string>
     <string name="app_recovery_verify_unconfigured_title">Recuperação Não Configurada</string>
+    <string name="app_remember_asking">Aguardando o armazenamento de chaves…</string>
+    <string name="app_remember_cost">Qualquer programa que você executar neste computador, e qualquer pessoa que possa entrar como você, poderia então abrir esta biblioteca.</string>
+    <string name="app_remember_done">Este computador lembra “%s”.</string>
+    <string name="app_remember_failed">Este computador não lembra “%s”.</string>
+    <string name="app_remember_forget">Esquecer neste computador…</string>
+    <string name="app_remember_forget_confirm">Esquecer</string>
+    <string name="app_remember_forget_message">Depois disso, você precisará da frase secreta para abri-la. Nada muda na biblioteca.</string>
+    <string name="app_remember_forget_title">Esquecer “%s” neste computador?</string>
+    <string name="app_remember_forgotten">Este computador esqueceu “%s”.</string>
+    <string name="app_remember_not_forgotten">Este computador talvez ainda lembre “%s”.</string>
+    <string name="app_remember_not_now">Este computador lembra esta biblioteca, mas não consegue abri-la agora.</string>
+    <string name="app_remember_offer">Lembrar neste computador</string>
+    <string name="app_remember_outdated">O que este computador lembra não abre mais esta biblioteca.</string>
+    <string name="app_remember_replace">Substituir o que este computador lembra</string>
+    <string name="app_remember_store_absent">Nenhum armazenamento de chaves responde.</string>
+    <string name="app_remember_store_locked">O armazenamento de chaves está bloqueado.</string>
+    <string name="app_remember_store_no_collection">O armazenamento de chaves não tem um chaveiro padrão.</string>
+    <string name="app_remember_store_refused">O armazenamento de chaves recusou: %s</string>
+    <string name="app_remember_store_timed_out">O armazenamento de chaves não respondeu a tempo.</string>
+    <string name="app_remember_unsure">Este computador talvez lembre “%s” agora, mas nem tudo deu certo.</string>
     <string name="app_restore_commit_confirm_action">Aplicar Restauração</string>
     <string name="app_restore_commit_confirm_field">Frase de Confirmação</string>
     <string name="app_restore_commit_confirm_message">Isto grava na sua biblioteca as alterações que você acabou de revisar. Digite a frase abaixo para confirmar.</string>
@@ -2640,6 +2666,11 @@
         <item quantity="one">%d foto neste lugar</item>
         <item quantity="many">%d de fotos neste lugar</item>
         <item quantity="other">%d fotos neste lugar</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d arquivo</item>
+        <item quantity="many">%d arquivos</item>
+        <item quantity="other">%d arquivos</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Apagar %d item</item>

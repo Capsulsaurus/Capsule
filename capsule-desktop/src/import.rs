@@ -6,7 +6,7 @@
 //! library only at its start and at its end. It gives the report of `capsule import --dry-run`.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -20,11 +20,11 @@ use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     BadPattern, CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FileForecast,
-    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, KnownSources, ReadSoFar, ReadingStopped, foresee,
-    literally, plan_by_reading_while, scan_paths_with_records,
+    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportRecords, KnownSources,
+    ReadingStopped, foresee, literally, plan_by_reading_while, scan_paths_watched,
 };
 use capsule_library::lifecycle::Workspace;
+use capsule_library::progress::{Amount, Pace, Progress, Snapshot};
 use uuid::Uuid;
 
 /// What the user asks for, as `capsule import` has it.
@@ -152,14 +152,8 @@ pub struct Checked {
     pub known: KnownSources,
 }
 
-/// What a dry run tells.
-#[derive(Debug)]
-pub enum Told {
-    /// How far it is.
-    Reading(ReadSoFar),
-    /// It is over, and gives nothing if it was stopped.
-    Done(Result<Option<Box<Checked>>, ImportFailure>),
-}
+/// What a dry run found, or nothing if it was stopped.
+pub type End = Result<Option<Box<Checked>>, ImportFailure>;
 
 /// What a dry run has to know of the library before it reads.
 struct Look {
@@ -170,8 +164,9 @@ struct Look {
 }
 
 /// Say what an import of `request` would do, and write nothing. It reads every file whole, except
-/// those in `known`, which hours can pass over; `stop` ends it before the next file. `tell` is called
-/// on other threads, and not at all once the library is closed.
+/// those in `known`, which hours can pass over; `stop` ends it before the next file, and while the
+/// folders are listed only after that. `progress` says how far it is. `tell` gets the end of it on another
+/// thread, and nothing once the library is closed.
 ///
 /// # Errors
 ///
@@ -181,7 +176,8 @@ pub fn check(
     request: Request,
     known: KnownSources,
     stop: CancellationToken,
-    tell: impl Fn(Told) + Send + Sync + 'static,
+    progress: Progress,
+    tell: impl Fn(End) + Send + Sync + 'static,
 ) -> Result<(), Ended> {
     // Not a handle: the library can be closed meanwhile.
     let library = Arc::downgrade(session);
@@ -190,7 +186,7 @@ pub fn check(
         let index = match ws.index_reader() {
             Ok(index) => index,
             Err(error) => {
-                tell(Told::Done(Err(ImportFailure::Other(error.to_string()))));
+                tell(Err(ImportFailure::Other(error.to_string())));
                 return;
             }
         };
@@ -202,22 +198,21 @@ pub fn check(
         };
         let teller = Arc::clone(&tell);
         let work = move || {
-            let on_read = |far| tell(Told::Reading(far));
             // Nothing it had is used after a crash.
-            let read = || read(&request, known, look, &stop, on_read);
+            let read = || read(&request, known, look, &stop, &progress);
             let read = catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
                 tracing::error!("a dry run crashed");
                 Err(ImportFailure::Other("the check crashed".to_owned()))
             });
             match read {
                 Ok(Some(foretold)) => finish(&library, foretold, tell),
-                Ok(None) => tell(Told::Done(Ok(None))),
-                Err(failure) => tell(Told::Done(Err(failure))),
+                Ok(None) => tell(Ok(None)),
+                Err(failure) => tell(Err(failure)),
             }
         };
         let thread = thread::Builder::new().name("capsule-import-check".to_owned());
         if let Err(error) = thread.spawn(work) {
-            teller(Told::Done(Err(ImportFailure::Other(error.to_string()))));
+            teller(Err(ImportFailure::Other(error.to_string())));
         }
     })
 }
@@ -240,14 +235,18 @@ fn read(
     known: KnownSources,
     look: Look,
     stop: &CancellationToken,
-    on_read: impl Fn(ReadSoFar),
+    progress: &Progress,
 ) -> Result<Option<Foretold>, ImportFailure> {
     let import = request
         .to_import()
         .map_err(|error| ImportFailure::Other(error.to_string()))?;
     all_there(&import.sources).map_err(ImportFailure::SourceGone)?;
-    let (scan, source) =
-        scan_paths_with_records(&import.sources, &import.exclusions, import.foreign)?;
+    let (scan, source) = scan_paths_watched(
+        &import.sources,
+        &import.exclusions,
+        import.foreign,
+        progress,
+    )?;
     let folders = if request.folders_as_albums {
         let folders = FolderAlbums::new(&scan, &import.sources, &look.albums)?;
         Some(folders)
@@ -265,12 +264,10 @@ fn read(
         album: look.destination,
         folders,
         known,
+        progress: progress.clone(),
         ..import.config
     };
-    let go_on = |far| {
-        on_read(far);
-        !stop.is_cancelled()
-    };
+    let go_on = |_| !stop.is_cancelled();
     let plan = match plan_by_reading_while(&scan, &look.index, &config, &source, go_on) {
         Ok(plan) => plan,
         Err(error) if error.is::<ReadingStopped>() => {
@@ -279,7 +276,7 @@ fn read(
         }
         Err(error) => return Err(error.into()),
     };
-    let forecast = foresee(&plan, &source).map_err(ImportFailure::SourceGone)?;
+    let forecast = foresee(&plan, &source, progress).map_err(ImportFailure::SourceGone)?;
     if stop.is_cancelled() {
         return Ok(None);
     }
@@ -298,13 +295,13 @@ fn read(
 fn finish(
     library: &Weak<Session>,
     foretold: Foretold,
-    tell: Arc<impl Fn(Told) + Send + Sync + 'static>,
+    tell: Arc<impl Fn(End) + Send + Sync + 'static>,
 ) {
     if let Some(session) = library.upgrade() {
         // An ended session has nobody who waits.
         let _ = session.run(move |ws| {
             let checked = report(foretold, ws);
-            tell(Told::Done(Ok(Some(Box::new(checked)))));
+            tell(Ok(Some(Box::new(checked))));
         });
     }
 }
@@ -355,103 +352,50 @@ fn report(foretold: Foretold, ws: &Workspace) -> Checked {
     }
 }
 
-// ── How far an import is ─────────────────────────────────────────────────────
+// ── How far it is ────────────────────────────────────────────────────────────
 
-/// How far back the rate looks. Files differ in size and photos are decoded, so a short look jumps.
-const WINDOW: Duration = Duration::from_secs(60);
-
-/// How long an import runs before it is guessed how long it takes.
-const WARM_UP: Duration = Duration::from_secs(5);
-
-/// How far an import is, and how fast. The time left goes by bytes, because each file is read whole
-/// and a video is thousands of photos long.
-#[derive(Debug, Clone, Default)]
-pub struct Progress {
-    /// The files that are done, whatever became of them.
-    pub files: u64,
-    /// All there are.
-    pub total_files: u64,
-    /// The size of those that are done.
-    pub bytes: u64,
-    /// The size of all.
-    pub total_bytes: u64,
-    /// How many were imported.
-    pub imported: usize,
-    /// How many could not be.
-    pub failed: usize,
-    /// How many bytes were done at a time, a second apart or more. The first is the last one before
-    /// the window, so that there is a rate while one large file is imported.
-    marks: VecDeque<(Instant, u64)>,
+/// Somebody who looks at a check or an import now and then, to say how far it is.
+#[derive(Debug, Default)]
+pub struct Watch {
+    /// What the work tells. A clone is given to it.
+    pub progress: Progress,
+    pace: Pace,
 }
 
-impl Progress {
-    /// Take in what the import told at `now`.
-    pub fn hear(&mut self, event: &ImportProgressEvent, now: Instant) {
-        match event {
-            ImportProgressEvent::ImportStarted {
-                total_files,
-                total_bytes,
-                ..
-            } => {
-                (self.total_files, self.total_bytes) = (*total_files, *total_bytes);
-                self.marks = VecDeque::from([(now, 0)]);
-            }
-            ImportProgressEvent::CandidateCompleted {
-                bytes, outcomes, ..
-            } => {
-                self.files += outcomes.len() as u64;
-                self.bytes += bytes;
-                for (_, outcome) in outcomes {
-                    match outcome {
-                        ImportOutcome::Imported { .. } => self.imported += 1,
-                        ImportOutcome::CorruptUnreadable(_)
-                        | ImportOutcome::ChangedSincePlan
-                        | ImportOutcome::OriginalLost { .. }
-                        | ImportOutcome::PermissionDenied(_) => self.failed += 1,
-                        _ => {}
-                    }
-                }
-                self.mark(now);
-            }
-            _ => {}
-        }
-    }
+/// How far a check or an import is at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Far {
+    /// What it does and how much of that is done.
+    pub now: Snapshot,
+    /// The bytes of a second.
+    pub rate: Option<u64>,
+    /// How long the rest of what it does now takes.
+    pub left: Option<Duration>,
+}
 
-    fn mark(&mut self, now: Instant) {
-        let is_due = |(at, _): &(Instant, u64)| now.duration_since(*at) >= Duration::from_secs(1);
-        if self.marks.back().is_none_or(is_due) {
-            self.marks.push_back((now, self.bytes));
-        }
-        while let Some((second, _)) = self.marks.get(1)
-            && now.duration_since(*second) >= WINDOW
-        {
-            self.marks.pop_front();
-        }
+impl Watch {
+    /// How far it is at `now`. `None` before it began.
+    pub fn look(&mut self, now: Instant) -> Option<Far> {
+        let snapshot = self.progress.snapshot()?;
+        self.pace.see(&snapshot, now);
+        Some(Far {
+            rate: self.pace.bytes_per_second(&snapshot, now),
+            left: self.pace.left(&snapshot, now),
+            now: snapshot,
+        })
     }
+}
 
-    /// The bytes of a second, as of the last minute. `None` while there is too little to go by.
+impl Far {
+    /// The share that is done, from 0 to 1: by bytes, because a video is thousands of photos long, and
+    /// by files where their size says nothing. `None` while nobody knows how much there is.
     #[must_use]
-    pub fn rate(&self, now: Instant) -> Option<u64> {
-        let (from, had) = self.marks.front()?;
-        let took = now.duration_since(*from);
-        if took < WARM_UP {
-            return None;
-        }
-        let done = u128::from(self.bytes - had) * 1000 / took.as_millis();
-        u64::try_from(done).ok().filter(|rate| *rate > 0)
-    }
-
-    /// How long the rest takes at that rate.
-    #[must_use]
-    pub fn left(&self, now: Instant) -> Option<Duration> {
-        let rest = self.total_bytes.saturating_sub(self.bytes);
-        Some(Duration::from_secs(rest / self.rate(now)?))
-    }
-
-    /// The share that is done, from 0 to 1.
-    #[must_use]
-    pub fn share(&self) -> f64 {
-        share(self.bytes, self.total_bytes)
+    pub fn share(&self) -> Option<f64> {
+        let (done, total) = (self.now.done, self.now.total?);
+        Some(match total {
+            Amount { bytes: 0, files } => share(done.files, files),
+            Amount { bytes, .. } => share(done.bytes, bytes),
+        })
     }
 }
 

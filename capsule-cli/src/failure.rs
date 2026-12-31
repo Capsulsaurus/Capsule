@@ -235,6 +235,7 @@ pub(crate) fn report(json: bool, report: &eyre::Report) -> u8 {
 /// End the log and then print `failure`, which stays the last thing on stderr when the log is shown
 /// there too.
 fn end(json: bool, failure: &Failure) -> u8 {
+    crate::output::live_over();
     let status = failure.kind.exit_status();
     run_log::end(status);
     print(json, failure);

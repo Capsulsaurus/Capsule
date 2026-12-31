@@ -69,6 +69,12 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - An extracted Google Takeout among the files, or one of its archives, stops the import before its first file
   unless you add `--provider takeout`, because its photos would lose their dates and captions. The message
   names the folders and the commands for both parts ([](/guides/google-photos-migration/)).
+- While it runs, a line at the bottom of the terminal shows how many files and bytes are done of all of them, how
+  fast it goes, about how long it still takes, and the file it is at. `capsule library check`, `rebuild` and
+  `previews`, `capsule export` and `capsule edit-folder send` show the same. Written to a file, it is a sentence
+  now and then, and `--progress json` prints it for a script.
+- What needs your attention is at the end of the report, with the first files by name. `capsule imports list
+  --library ./photos` names each import, and `capsule imports show` lists all files of one.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
   taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
@@ -216,6 +222,10 @@ it down all the same: another computer needs it, and so do hidden photos, the tr
 `capsule library remembered` lists the libraries, and `capsule library forget --library ./photos` ends it. When a
 command can't reach the key store, as over a remote login or in a container without your desktop's session, it says so for
 a library that you let the computer remember, and asks for the passphrase.
+
+In the Linux app, turn on `Remember on This Computer` where it asks for the passphrase. The app and the commands
+remember the same libraries, so one that you let either remember opens in both. `Forget on This Computer` in the app's
+menu ends it. You can type the passphrase at any time instead of waiting for the key store.
 
 **The passphrase cannot be changed.** No command does that yet, and nobody can reset it. The copies are locked with
 it, so keep it written down, and not beside them.

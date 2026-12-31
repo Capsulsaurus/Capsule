@@ -4744,6 +4744,41 @@
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
   },
+  "app.progress.bytes": {
+    "message": "{done} di {total}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "Lettura delle date…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, one {{count} file} many {{count} file} other {{count} file}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "Importazione dei file…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Ricerca delle Live Photo…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "Confronto dei file…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "In corso…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
+  },
   "app.quarantine.action.discard": {
     "message": "Scarta",
     "origin": "machine",
@@ -5533,6 +5568,106 @@
     "message": "Ripristino non configurato",
     "origin": "machine",
     "source": "56b7689e9ca393e2"
+  },
+  "app.remember.asking": {
+    "message": "In attesa del portachiavi…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "Qualsiasi programma che esegui su questo computer, e chiunque possa accedere come te, potrebbe allora aprire questa libreria.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "Questo computer ricorda “{name}”.",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "Questo computer non ricorda “{name}”.",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "Dimentica su questo computer…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "Dimentica",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "Da quel momento servirà la passphrase per aprirla. Nella libreria non cambia nulla.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "Dimenticare “{name}” su questo computer?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "Questo computer ha dimenticato “{name}”.",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "Questo computer forse ricorda ancora “{name}”.",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "Questo computer ricorda questa libreria, ma al momento non può aprirla.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "Ricorda su questo computer",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "Ciò che questo computer ricorda non apre più questa libreria.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "Sostituisci ciò che questo computer ricorda",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "Nessun portachiavi risponde.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "Il portachiavi è bloccato.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "Il portachiavi non ha una raccolta predefinita.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "Il portachiavi ha rifiutato: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "Il portachiavi non ha risposto in tempo.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "Questo computer forse ora ricorda “{name}”, ma non tutto è andato bene.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
   },
   "app.restore.commit.confirm.action": {
     "message": "Applica ripristino",

@@ -123,18 +123,18 @@ impl Staging {
     ///
     /// The file could not be read, or it changed meanwhile.
     pub(crate) fn read(&self, src: &Path, keep: bool) -> Result<StagedSource, ReadError> {
-        self.read_until(src, keep, &|| false)
+        self.read_until(src, keep, &|_| false)
             .map(|read| read.expect("a read that nothing ends is whole"))
     }
 
     /// [`read`](Self::read), given up once `over` says so. It is asked before each part of the file,
-    /// so that a run which was stopped does not go on reading videos. `None` is a read that was given
+    /// and told how many bytes were read, so that a run which was stopped does not go on reading videos. `None` is a read that was given
     /// up, and leaves no copy.
     pub(crate) fn read_until(
         &self,
         src: &Path,
         keep: bool,
-        over: &dyn Fn() -> bool,
+        over: &dyn Fn(u64) -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         let mut file = SourceFile::open(src)?;
         let stat = file.stat();
@@ -148,7 +148,7 @@ impl Staging {
         let mut buffer = vec![0; BUFFER];
         let mut len = 0;
         loop {
-            if over() {
+            if over(len) {
                 tracing::debug!(path = %src.display(), read = len, bytes = stat.len, "import: a read was given up, the run is over");
                 return Ok(None);
             }
@@ -171,7 +171,7 @@ impl Staging {
             return Err(ReadError::Changed);
         }
         // To judge a file may take another look at it.
-        if over() {
+        if over(len) {
             return Ok(None);
         }
         let passed = passing.end();
@@ -212,7 +212,7 @@ impl Staging {
         &self,
         src: &Path,
         volume: &Volume,
-        over: &dyn Fn() -> bool,
+        over: &dyn Fn(u64) -> bool,
     ) -> Result<Option<StagedSource>, ReadError> {
         let file = volume.inspect(src)?;
         let Some(read) = self.read_until(src, false, over)? else {

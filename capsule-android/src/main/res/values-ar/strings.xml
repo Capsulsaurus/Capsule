@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">لا توجد أماكن</string>
     <string name="app_places_preview_open">فتح</string>
     <string name="app_places_title">الأماكن</string>
+    <string name="app_progress_bytes">%1$s من %2$s</string>
+    <string name="app_progress_dating">جارٍ قراءة التواريخ…</string>
+    <string name="app_progress_importing">جارٍ استيراد الملفات…</string>
+    <string name="app_progress_pairing">جارٍ البحث عن Live Photos…</string>
+    <string name="app_progress_preparing">جارٍ مقارنة الملفات…</string>
+    <string name="app_progress_working">جارٍ العمل…</string>
     <string name="app_quarantine_action_discard">تجاهل</string>
     <string name="app_quarantine_action_discard_description">إتلاف ما تم الاحتفاظ به. لا يمكن التراجع عن ذلك.</string>
     <string name="app_quarantine_action_inspect">فحص</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">تحقّق من عبارة الاسترداد</string>
     <string name="app_recovery_verify_unconfigured_description">لا توجد عبارة استرداد لهذا الحساب بعد، لذا لا يوجد ما يتم التحقق منه.</string>
     <string name="app_recovery_verify_unconfigured_title">لم يتم إعداد الاسترداد</string>
+    <string name="app_remember_asking">في انتظار مخزن المفاتيح…</string>
+    <string name="app_remember_cost">عندئذٍ يمكن لأي برنامج تشغّله على هذا الكمبيوتر، ولأي شخص يمكنه تسجيل الدخول باسمك، فتح هذه المكتبة.</string>
+    <string name="app_remember_done">يتذكّر هذا الكمبيوتر “%s”.</string>
+    <string name="app_remember_failed">لم يتذكّر هذا الكمبيوتر “%s”.</string>
+    <string name="app_remember_forget">النسيان على هذا الكمبيوتر…</string>
+    <string name="app_remember_forget_confirm">نسيان</string>
+    <string name="app_remember_forget_message">بعد ذلك ستحتاج إلى عبارة المرور لفتحها. لا يتغيّر شيء في المكتبة.</string>
+    <string name="app_remember_forget_title">هل تريد نسيان “%s” على هذا الكمبيوتر؟</string>
+    <string name="app_remember_forgotten">نسي هذا الكمبيوتر “%s”.</string>
+    <string name="app_remember_not_forgotten">ربما لا يزال هذا الكمبيوتر يتذكّر “%s”.</string>
+    <string name="app_remember_not_now">يتذكّر هذا الكمبيوتر هذه المكتبة، لكنه لا يستطيع فتحها الآن.</string>
+    <string name="app_remember_offer">التذكّر على هذا الكمبيوتر</string>
+    <string name="app_remember_outdated">ما يتذكّره هذا الكمبيوتر لم يعد يفتح هذه المكتبة.</string>
+    <string name="app_remember_replace">استبدال ما يتذكّره هذا الكمبيوتر</string>
+    <string name="app_remember_store_absent">لا يستجيب أي مخزن مفاتيح.</string>
+    <string name="app_remember_store_locked">مخزن المفاتيح مقفل.</string>
+    <string name="app_remember_store_no_collection">لا توجد في مخزن المفاتيح حلقة مفاتيح افتراضية.</string>
+    <string name="app_remember_store_refused">رفض مخزن المفاتيح: %s</string>
+    <string name="app_remember_store_timed_out">لم يستجب مخزن المفاتيح في الوقت المناسب.</string>
+    <string name="app_remember_unsure">ربما يتذكّر هذا الكمبيوتر “%s” الآن، لكن لم يسر كل شيء على ما يرام.</string>
     <string name="app_restore_commit_confirm_action">تطبيق الاستعادة</string>
     <string name="app_restore_commit_confirm_field">عبارة التأكيد</string>
     <string name="app_restore_commit_confirm_message">سيكتب هذا التغييرات التي راجعتها للتو في مكتبتك. اكتب العبارة أدناه للتأكيد.</string>
@@ -2701,6 +2727,14 @@
         <item quantity="few">%d صور في هذا المكان</item>
         <item quantity="many">%d صورة في هذا المكان</item>
         <item quantity="other">%d صورة في هذا المكان</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="zero">%d ملف</item>
+        <item quantity="one">ملف واحد (%d)</item>
+        <item quantity="two">ملفان (%d)</item>
+        <item quantity="few">%d ملفات</item>
+        <item quantity="many">%d ملفًا</item>
+        <item quantity="other">%d ملف</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="zero">حذف %d عنصر</item>

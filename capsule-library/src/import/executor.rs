@@ -68,6 +68,7 @@ use crate::lifecycle::{
     AssetState, LifecycleError, Previews, ReadSource, SidecarEnrichment, SignedImportOptions,
     Watched, Workspace, read_failed, scan_embedded,
 };
+use crate::progress::{Amount, Phase};
 
 pub(crate) type ExecError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -323,6 +324,8 @@ fn run_batches(
         summary.outcomes.push((path, outcome));
     }
     let shares = shares_copies(config);
+    let progress = &config.progress;
+    progress.begin(Phase::Preparing, None);
     let mut copies = RunCopies::new(plan, source, shares);
     let mut decider = Decider::new(config, source)
         .knowing(&rejoined)
@@ -339,6 +342,13 @@ fn run_batches(
     });
     let jobs: Vec<(usize, &Path)> = order.jobs.iter().copied().enumerate().collect();
     let reader = Reader::new(workspace, config, volume.as_ref(), plan, &rejoined).dating_by(&order);
+    progress.begin(
+        Phase::Importing,
+        Some(Amount {
+            files: total_files,
+            bytes: total_bytes,
+        }),
+    );
     let read = |(job, path): &(usize, &Path), allowance: &dyn Allowance| {
         reader.read_ahead(*job, path, config.previews, allowance)
     };
@@ -374,6 +384,7 @@ fn run_batches(
                     }
 
                     let primary_path = candidate.primary_path().clone();
+                    progress.at(&primary_path);
                     on_event(ImportProgressEvent::CandidateStarted {
                         index: i as u64,
                         total,
@@ -413,6 +424,13 @@ fn run_batches(
                             u64::from(imported && copies.folded(left.primary_path()).is_some());
                     }
 
+                    let own = candidate.source_paths.iter();
+                    let own = own.filter(|path| rejoined.asset(path).is_none());
+                    progress.finished(
+                        &candidate.source_paths,
+                        own.count() as u64,
+                        size_in(plan, candidate),
+                    );
                     on_event(ImportProgressEvent::CandidateCompleted {
                         index: i as u64,
                         bytes: size_in(plan, candidate),

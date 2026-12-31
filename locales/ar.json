@@ -4744,6 +4744,41 @@
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
   },
+  "app.progress.bytes": {
+    "message": "{done} من {total}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "جارٍ قراءة التواريخ…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, zero {{count} ملف} one {ملف واحد ({count})} two {ملفان ({count})} few {{count} ملفات} many {{count} ملفًا} other {{count} ملف}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "جارٍ استيراد الملفات…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "جارٍ البحث عن Live Photos…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "جارٍ مقارنة الملفات…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "جارٍ العمل…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
+  },
   "app.quarantine.action.discard": {
     "message": "تجاهل",
     "origin": "machine",
@@ -5533,6 +5568,106 @@
     "message": "لم يتم إعداد الاسترداد",
     "origin": "machine",
     "source": "56b7689e9ca393e2"
+  },
+  "app.remember.asking": {
+    "message": "في انتظار مخزن المفاتيح…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "عندئذٍ يمكن لأي برنامج تشغّله على هذا الكمبيوتر، ولأي شخص يمكنه تسجيل الدخول باسمك، فتح هذه المكتبة.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "يتذكّر هذا الكمبيوتر “{name}”.",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "لم يتذكّر هذا الكمبيوتر “{name}”.",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "النسيان على هذا الكمبيوتر…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "نسيان",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "بعد ذلك ستحتاج إلى عبارة المرور لفتحها. لا يتغيّر شيء في المكتبة.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "هل تريد نسيان “{name}” على هذا الكمبيوتر؟",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "نسي هذا الكمبيوتر “{name}”.",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "ربما لا يزال هذا الكمبيوتر يتذكّر “{name}”.",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "يتذكّر هذا الكمبيوتر هذه المكتبة، لكنه لا يستطيع فتحها الآن.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "التذكّر على هذا الكمبيوتر",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "ما يتذكّره هذا الكمبيوتر لم يعد يفتح هذه المكتبة.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "استبدال ما يتذكّره هذا الكمبيوتر",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "لا يستجيب أي مخزن مفاتيح.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "مخزن المفاتيح مقفل.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "لا توجد في مخزن المفاتيح حلقة مفاتيح افتراضية.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "رفض مخزن المفاتيح: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "لم يستجب مخزن المفاتيح في الوقت المناسب.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "ربما يتذكّر هذا الكمبيوتر “{name}” الآن، لكن لم يسر كل شيء على ما يرام.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
   },
   "app.restore.commit.confirm.action": {
     "message": "تطبيق الاستعادة",

@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">Keine Orte</string>
     <string name="app_places_preview_open">Öffnen</string>
     <string name="app_places_title">Orte</string>
+    <string name="app_progress_bytes">%1$s von %2$s</string>
+    <string name="app_progress_dating">Die Daten werden gelesen …</string>
+    <string name="app_progress_importing">Die Dateien werden importiert …</string>
+    <string name="app_progress_pairing">Live Photos werden gesucht …</string>
+    <string name="app_progress_preparing">Die Dateien werden verglichen …</string>
+    <string name="app_progress_working">Es läuft …</string>
     <string name="app_quarantine_action_discard">Verwerfen</string>
     <string name="app_quarantine_action_discard_description">Das Aufbewahrte vernichten. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="app_quarantine_action_inspect">Untersuchen</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">Wiederherstellungsphrase prüfen</string>
     <string name="app_recovery_verify_unconfigured_description">Für dieses Konto gibt es noch keine Wiederherstellungsphrase, daher gibt es nichts zu prüfen.</string>
     <string name="app_recovery_verify_unconfigured_title">Wiederherstellung nicht eingerichtet</string>
+    <string name="app_remember_asking">Warten auf den Schlüsselspeicher …</string>
+    <string name="app_remember_cost">Jedes Programm, das du auf diesem Computer ausführst, und jeder, der sich als du anmelden kann, könnte diese Mediathek dann öffnen.</string>
+    <string name="app_remember_done">Dieser Computer hat sich „%s“ gemerkt.</string>
+    <string name="app_remember_failed">Dieser Computer hat sich „%s“ nicht gemerkt.</string>
+    <string name="app_remember_forget">Auf diesem Computer vergessen …</string>
+    <string name="app_remember_forget_confirm">Vergessen</string>
+    <string name="app_remember_forget_message">Danach brauchst du die Passphrase, um sie zu öffnen. In der Mediathek ändert sich nichts.</string>
+    <string name="app_remember_forget_title">„%s“ auf diesem Computer vergessen?</string>
+    <string name="app_remember_forgotten">Dieser Computer hat „%s“ vergessen.</string>
+    <string name="app_remember_not_forgotten">Dieser Computer erinnert sich vielleicht noch an „%s“.</string>
+    <string name="app_remember_not_now">Dieser Computer hat sich diese Mediathek gemerkt, kann sie aber gerade nicht öffnen.</string>
+    <string name="app_remember_offer">Auf diesem Computer merken</string>
+    <string name="app_remember_outdated">Was dieser Computer sich gemerkt hat, öffnet diese Mediathek nicht mehr.</string>
+    <string name="app_remember_replace">Ersetzen, was dieser Computer sich gemerkt hat</string>
+    <string name="app_remember_store_absent">Es antwortet kein Schlüsselspeicher.</string>
+    <string name="app_remember_store_locked">Der Schlüsselspeicher ist gesperrt.</string>
+    <string name="app_remember_store_no_collection">Der Schlüsselspeicher hat keinen Standard-Schlüsselbund.</string>
+    <string name="app_remember_store_refused">Der Schlüsselspeicher hat abgelehnt: %s</string>
+    <string name="app_remember_store_timed_out">Der Schlüsselspeicher hat nicht rechtzeitig geantwortet.</string>
+    <string name="app_remember_unsure">Dieser Computer hat sich „%s“ vielleicht gemerkt, aber nicht alles hat geklappt.</string>
     <string name="app_restore_commit_confirm_action">Wiederherstellung anwenden</string>
     <string name="app_restore_commit_confirm_field">Bestätigungsphrase</string>
     <string name="app_restore_commit_confirm_message">Dadurch werden die eben geprüften Änderungen in deine Mediathek geschrieben. Gib zur Bestätigung die Phrase unten ein.</string>
@@ -2633,6 +2659,10 @@
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d Foto an diesem Ort</item>
         <item quantity="other">%d Fotos an diesem Ort</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d Datei</item>
+        <item quantity="other">%d Dateien</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">%d Objekt löschen</item>

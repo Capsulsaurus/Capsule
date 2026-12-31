@@ -4744,6 +4744,41 @@
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
   },
+  "app.progress.bytes": {
+    "message": "{total} 중 {done}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "날짜를 읽는 중…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, other {파일 {count}개}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "파일을 가져오는 중…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Live Photo를 찾는 중…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "파일을 비교하는 중…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "작업 중…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
+  },
   "app.quarantine.action.discard": {
     "message": "폐기",
     "origin": "machine",
@@ -5533,6 +5568,106 @@
     "message": "복구가 설정되지 않음",
     "origin": "machine",
     "source": "56b7689e9ca393e2"
+  },
+  "app.remember.asking": {
+    "message": "키 저장소를 기다리는 중…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "이 컴퓨터에서 실행하는 모든 프로그램과 내 계정으로 로그인할 수 있는 모든 사람이 이 보관함을 열 수 있게 됩니다.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "이 컴퓨터가 ‘{name}’을(를) 기억합니다.",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "이 컴퓨터가 ‘{name}’을(를) 기억하지 못했습니다.",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "이 컴퓨터에서 잊기…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "잊기",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "그 후에는 열 때 암호문이 필요합니다. 보관함의 내용은 바뀌지 않습니다.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "이 컴퓨터에서 ‘{name}’을(를) 잊을까요?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "이 컴퓨터가 ‘{name}’을(를) 잊었습니다.",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "이 컴퓨터가 아직 ‘{name}’을(를) 기억할 수 있습니다.",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "이 컴퓨터는 이 보관함을 기억하지만 지금은 열 수 없습니다.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "이 컴퓨터에 기억하기",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "이 컴퓨터가 기억하는 내용으로는 더 이상 이 보관함을 열 수 없습니다.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "이 컴퓨터가 기억하는 내용 바꾸기",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "응답하는 키 저장소가 없습니다.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "키 저장소가 잠겨 있습니다.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "키 저장소에 기본 키링이 없습니다.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "키 저장소가 거부했습니다: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "키 저장소가 제시간에 응답하지 않았습니다.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "이 컴퓨터가 ‘{name}’을(를) 기억할 수도 있지만 일부 과정이 잘못되었습니다.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
   },
   "app.restore.commit.confirm.action": {
     "message": "복원 적용",

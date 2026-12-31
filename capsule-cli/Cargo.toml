@@ -73,6 +73,8 @@ colored = "3.1.1"
 # Bare `capsule` on a terminal opens the full-screen TUI (`src/tui/`); see the ratatui and
 # crossterm pins in the root manifest.
 crossterm = { workspace = true }
+# How wide a file name is, for the live line of a command's progress. ratatui has it already.
+unicode-width = { workspace = true }
 dialoguer = "0.12.0"
 directories = "6.0"
 eyre = { workspace = true }

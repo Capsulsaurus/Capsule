@@ -79,6 +79,24 @@ a command that did part of its work has printed its document before:
 `log` is the file with the log of that run ([](/guides/troubleshooting/#logs)). It is missing when the command line was wrong or the
 file could not be written.
 
+An import, its dry run, `library check`, `library rebuild` and `library previews` take `--progress json`. Then stderr has
+a line such as this at the start of each `phase` and every second, beside any warnings:
+
+```json
+{
+    "bytes_per_second": 268435456,
+    "current": "/photos/2024/IMG_0042.HEIC",
+    "done": { "bytes": 2684354560, "files": 1297 },
+    "event": "progress",
+    "phase": "checking",
+    "seconds_left": 30,
+    "total": { "bytes": 10737418240, "files": 5188 }
+}
+```
+
+`total` is null while the files are still being listed, and the speed and the time left until they can be told. `bytes` is 0 in a total that has no size. A new phase may be added within this `schema`. `export --progress json` prints the events of the export
+instead ([](/design/export/)).
+
 Some failures add `details`, an object with what the message says as fields. When a path given to
 `capsule import` is wrong, `details.paths` has each such path with what it was taken as (`given_as`:
 `source` or `library`), what is wrong (`problem`) and why (`reason`), beside all `sources`, the `library`

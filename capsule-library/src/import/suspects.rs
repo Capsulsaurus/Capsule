@@ -19,6 +19,7 @@ use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat};
 use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
 use crate::lifecycle::Workspace;
+use crate::progress::Progress;
 
 /// The most files that one damaged file is compared with.
 const MAX_COMPARED: usize = 32;
@@ -75,19 +76,22 @@ impl Looked {
     }
 }
 
-/// Read the file at `path` whole, and judge it if it is a photo or video by its name.
-pub(crate) fn look_at(path: &Path) -> io::Result<Looked> {
+/// Read the file at `path` whole, and judge it if it is a photo or video by its name. What is read of
+/// it is told to `progress`.
+pub(crate) fn look_at(path: &Path, progress: &Progress) -> io::Result<Looked> {
     let mut file = SourceFile::open(path)?;
     let mut passing = Passing::new(file.len()?);
     let mut buffer = vec![0; 64 * 1024];
+    let mut counted = progress.reading(&mut file);
     loop {
-        match file.read(&mut buffer) {
+        match counted.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => passing.see(&buffer[..read]),
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
+    drop(counted);
     let len = file.len()?;
     judged(path, passing.end(), len, &mut file)
 }
