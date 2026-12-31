@@ -4,7 +4,7 @@ use std::os::unix::fs::FileExt as _;
 
 use tempfile::TempDir;
 
-use super::clock::a_minute_later;
+use super::clock::{a_minute_later, in_no_time};
 use super::*;
 use crate::library::media_name::Record;
 use crate::lifecycle::integrity::Damage;
@@ -73,8 +73,11 @@ fn a_photo_without_an_index_row_is_taken_from_the_copy() {
 #[test]
 fn an_import_and_an_edit_copy_what_they_wrote() {
     let lib = TempDir::new().unwrap();
-    let (mut ws, ids, _) = library(lib.path(), 3);
-    ws.set_caption(&ids[1], "dusk").unwrap();
+    let ws = in_no_time(|| {
+        let (mut ws, ids, _) = library(lib.path(), 3);
+        ws.set_caption(&ids[1], "dusk").unwrap();
+        ws
+    });
     assert_eq!(ws.record_copy().waiting.len(), 4);
     a_minute_later(|| drop(ws));
     let (told, read) = opened(lib.path());
@@ -128,9 +131,11 @@ fn an_entry_whose_file_changed_is_not_taken() {
 #[test]
 fn a_file_changed_just_now_is_not_copied() {
     let lib = TempDir::new().unwrap();
-    drop(library(lib.path(), 2));
-    drop(reopen(lib.path()));
-    let (_, read) = reads(|| reopen(lib.path()));
+    let (_, read) = in_no_time(|| {
+        drop(library(lib.path(), 2));
+        drop(reopen(lib.path()));
+        reads(|| reopen(lib.path()))
+    });
     assert_eq!(read.len(), 6);
 
     let ago = |millis: i64| {

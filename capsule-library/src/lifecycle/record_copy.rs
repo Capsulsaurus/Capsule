@@ -555,7 +555,7 @@ fn read_entry(from: &mut impl Read, left: u64) -> io::Result<Lying> {
 fn now() -> i64 {
     let now = i64::try_from(Timestamp::now().as_nanosecond()).unwrap_or(i64::MAX);
     #[cfg(test)]
-    let now = now.saturating_add(clock::ahead());
+    let now = clock::shown(now);
     now
 }
 
