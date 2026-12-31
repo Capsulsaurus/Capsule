@@ -43,6 +43,8 @@ status: 0
   "makes_previews": 1,
   "name_only": 1,
   "no_decoder": 1,
+  "not_checked": 0,
+  "not_checked_kinds": {},
   "not_decoded": 0,
   "outcomes": [
     {

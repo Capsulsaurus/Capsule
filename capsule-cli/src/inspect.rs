@@ -21,6 +21,7 @@ use crate::decoders::{HeicDecoder, missing};
 use crate::failure::{Failure, usage};
 use crate::import_paths::check_sources;
 use crate::import_report::dry_run::FileVerdict;
+use crate::import_report::kinds_not_checked;
 use crate::import_stop::ImportStopper;
 use crate::output::{Report, finish, say_block};
 use crate::progress::Shown;
@@ -120,6 +121,10 @@ struct InspectReport {
     not_decoded: usize,
     damaged: usize,
     cannot_tell: usize,
+    /// Files that were read whole, are of a kind that is not checked for damage and were not decoded.
+    not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    not_checked_kinds: BTreeMap<String, usize>,
     /// What there is to read a HEIC with, if there are some and nothing here reads them.
     heic: Option<HeicDecoder>,
     by_format: Vec<FormatTally>,
@@ -140,7 +145,7 @@ pub(crate) fn is_unrecognised(recognised: Option<Recognised>) -> bool {
 }
 
 /// The extension of `path` in lower case.
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     let extension = Path::new(path).extension().unwrap_or_default();
     extension.to_string_lossy().to_lowercase()
 }
@@ -176,13 +181,17 @@ fn line(file: Inspected) -> FileLine {
             };
             line.verdict = Some(tried.judgement.verdict().into());
             line.verdict_reason = match tried.judgement {
-                Judgement::Sound => None,
+                Judgement::Sound | Judgement::NotChecked => None,
                 Judgement::Noted(note) => Some(note.to_string()),
                 Judgement::Damaged(damage) => Some(damage.to_string()),
             };
             line.decode = Some(match tried.decoded {
                 Decoded::Picture(width, height) => {
                     line.dimensions = Some((width, height));
+                    // All of its picture was decoded, which is more than the check does.
+                    if line.verdict == Some(FileVerdict::NotChecked) {
+                        line.verdict = Some(FileVerdict::Sound);
+                    }
                     DecodeStatus::Decoded
                 }
                 Decoded::NoDecoder(why) => {
@@ -191,8 +200,10 @@ fn line(file: Inspected) -> FileLine {
                 }
                 Decoded::Failed(why) => {
                     line.error = Some(why);
-                    // Also said of a format whose files are not judged, such as PNG.
-                    if line.verdict == Some(FileVerdict::Sound) {
+                    if matches!(
+                        line.verdict,
+                        Some(FileVerdict::Sound | FileVerdict::NotChecked)
+                    ) {
                         line.verdict = Some(FileVerdict::CannotTell);
                         let reason = "it did not decode, and nothing else says that it is whole";
                         line.verdict_reason = Some(reason.to_owned());
@@ -229,6 +240,11 @@ impl InspectReport {
         };
         let mut by_format: Vec<FormatTally> = tallies.into_iter().map(tally).collect();
         by_format.sort_by_key(|tally| (tally.support, std::cmp::Reverse(tally.files)));
+        let not_checked = |file: &&FileLine| file.verdict == Some(FileVerdict::NotChecked);
+        let mut not_checked_kinds = BTreeMap::new();
+        for file in outcomes.iter().filter(not_checked) {
+            *not_checked_kinds.entry(extension(&file.path)).or_insert(0) += 1;
+        }
         let mut report = Self {
             decoded,
             files: outcomes.len(),
@@ -244,6 +260,8 @@ impl InspectReport {
             not_decoded: count(&did_not_decode),
             damaged: count(&|file| file.verdict == Some(FileVerdict::Damaged)),
             cannot_tell: count(&|file| file.verdict == Some(FileVerdict::CannotTell)),
+            not_checked: not_checked_kinds.values().sum(),
+            not_checked_kinds,
             heic: None,
             by_format,
             outcomes,
@@ -343,6 +361,14 @@ impl InspectReport {
             at(Status::Failed).map(why),
             limit,
         );
+        if self.not_checked > 0 {
+            let kinds = kinds_not_checked(&self.not_checked_kinds);
+            let _ = writeln!(
+                out,
+                "{} of kinds that are not checked for damage and were not decoded ({kinds}).",
+                self.not_checked
+            );
+        }
         for (count, what) in [
             (
                 self.sidecars,

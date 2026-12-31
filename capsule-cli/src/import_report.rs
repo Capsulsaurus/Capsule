@@ -366,6 +366,10 @@ pub struct ImportReport {
     pub damaged: usize,
     /// Sidecars that stay beside such a file, because they belong to it.
     pub beside_damaged: usize,
+    /// Imported photos and videos of a kind that is not checked for damage. They may be damaged.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
@@ -448,6 +452,8 @@ impl ImportReport {
             damaged: summary.damaged_count(),
             beside_damaged: summary.beside_damaged_count(),
             damaged_files: damaged_files(&summary.damaged),
+            not_checked: summary.not_checked.values().sum(),
+            not_checked_kinds: summary.not_checked.clone(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
@@ -877,6 +883,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         "have no previews, because nothing here reads their format",
     );
     say_unrecognised(&mut facts, report.unrecognised);
+    say_not_checked(&mut facts, &report.not_checked_kinds);
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
     let left = left.filter(|file| file.preview_to_make && file.pictures_not_written.is_none());
@@ -981,6 +988,27 @@ pub(crate) fn say_unrecognised(facts: &mut Facts, count: usize) {
         count,
         "is in no format that Capsule recognises, so it is kept as it is and has no preview",
         "are in no format that Capsule recognises, so they are kept as they are and have no previews",
+    );
+}
+
+/// The `kinds` of files that were not checked for damage, with their numbers.
+pub(crate) fn kinds_not_checked(kinds: &BTreeMap<String, usize>) -> String {
+    let kinds: Vec<String> = kinds
+        .iter()
+        .map(|(kind, files)| format!(".{kind}: {files}"))
+        .collect();
+    kinds.join(", ")
+}
+
+/// Say how many files are of a kind that is not checked for damage. It is no fault of theirs.
+pub(crate) fn say_not_checked(facts: &mut Facts, kinds: &BTreeMap<String, usize>) {
+    let named = kinds_not_checked(kinds);
+    let more =
+        "'capsule inspect --decode' on the source decodes the photos among them and finds more";
+    facts.plain(
+        kinds.values().sum(),
+        &format!("is of a kind that is not checked for damage ({named}); {more}"),
+        &format!("are of kinds that are not checked for damage ({named}); {more}"),
     );
 }
 

@@ -261,9 +261,34 @@ fn a_file_written_twice_is_damaged_and_gives_the_hash_of_the_first() {
     }
 }
 
+/// Of these kinds nothing is known, however much of a file is lost.
+#[test]
+fn a_kind_that_is_not_checked_is_never_called_sound() {
+    let matroska = [b"\x1A\x45\xDF\xA3".as_slice(), &frames(9000)].concat();
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &frames(9000)].concat();
+    let webp = [b"RIFF\0\0\0\0WEBPVP8 ".as_slice(), &frames(9000)].concat();
+    let avif = [
+        boxed(b"ftyp", b"avif\0\0\0\0avif"),
+        boxed(b"mdat", &frames(9000)),
+    ]
+    .concat();
+    for (ext, bytes) in [
+        ("mkv", matroska),
+        ("png", png),
+        ("webp", webp),
+        ("avif", avif),
+    ] {
+        for len in [bytes.len(), bytes.len() / 2] {
+            let judgement = judged(&bytes[..len], ext);
+            assert_eq!(judgement, Judgement::NotChecked, "{ext}, {len} bytes");
+            assert_eq!(judgement.verdict(), Verdict::NotChecked);
+        }
+    }
+}
+
 #[test]
 fn bytes_of_no_known_format_are_not_written_twice() {
-    assert_eq!(judged(&[7; 9000], "mp4"), Judgement::Sound);
+    assert_eq!(judged(&[7; 9000], "mp4"), Judgement::NotChecked);
 }
 
 /// A second copy that differs, or is not whole, is none.
@@ -418,15 +443,16 @@ fn only_a_dng_is_judged_by_where_its_picture_lies() {
 fn an_unknown_start_is_noted_and_a_blank_one_is_damage() {
     let page = b"<html>not found</html>".repeat(301);
     assert_eq!(judged(&page, "jpg"), Judgement::Noted(Note::UnknownStart));
-    assert_eq!(judged(&page, "mp4"), Judgement::Sound);
-    assert_eq!(judged(b"\0\x05\x16\x07 of a Mac", "jpg"), Judgement::Sound);
+    assert_eq!(judged(&page, "mp4"), Judgement::NotChecked);
+    let of_a_mac = b"\0\x05\x16\x07 of a Mac";
+    assert_eq!(judged(of_a_mac, "jpg"), Judgement::NotChecked);
     let mut blank = video();
     blank[..4096].fill(0);
     assert_eq!(
         judged(&blank, "mp4"),
         Judgement::Damaged(Damage::BlankStart)
     );
-    assert_eq!(judged(&blank, "txt"), Judgement::Sound);
+    assert_eq!(judged(&blank, "txt"), Judgement::NotChecked);
     // A file with nothing in it is not judged here.
     assert_eq!(judged(b"", "jpg"), Judgement::Sound);
     assert_eq!(judged(&[0; 9000], "jpg"), Judgement::Sound);

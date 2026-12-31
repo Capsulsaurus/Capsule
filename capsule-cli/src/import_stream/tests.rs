@@ -32,6 +32,7 @@ fn the_report_names_what_was_not_taken() {
     };
     let mut run = StreamingReport {
         damaged: std::collections::BTreeMap::new(),
+        not_checked: std::collections::BTreeMap::new(),
         outcomes: vec![
             released(
                 "/src/a/1.jpg",
@@ -165,6 +166,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
     };
     let run = StreamingReport {
         damaged: std::collections::BTreeMap::new(),
+        not_checked: std::collections::BTreeMap::new(),
         outcomes: vec![
             outcome("/src/a.jpg", StreamedState::Released),
             outcome("/src/b.jpg", StreamedState::Duplicate),

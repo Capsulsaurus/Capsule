@@ -278,6 +278,38 @@ fn asset(workspace: &Workspace) -> Option<CopyOf> {
     Some(CopyOf::Asset(id.to_string()))
 }
 
+/// A file of these kinds can have lost any part of its data. It is imported, and not called sound.
+#[test]
+fn a_kind_that_is_not_checked_is_named_by_a_plan_and_an_import() {
+    let src = TempDir::new().unwrap();
+    let write = |name: &str, bytes: &[u8]| fs::write(src.path().join(name), bytes).unwrap();
+    write("whole.jpg", &jpeg(320, 240, None));
+    write("a.PNG", b"\x89PNG\r\n\x1a\n, and nothing of the picture");
+    write("a.mkv", b"\x1A\x45\xDF\xA3, and nothing of the video");
+    write("b.mkv", b"\x1A\x45\xDF\xA3, and nothing of another");
+    write("same.mkv", b"\x1A\x45\xDF\xA3, and nothing of another");
+    write("notes.txt", b"no photo or video, so nothing is said of it");
+    let expected = BTreeMap::from([("mkv".to_owned(), 2), ("png".to_owned(), 1)]);
+    // Also where damaged files are taken.
+    for include_damaged in [false, true] {
+        let lib = TempDir::new().unwrap();
+        let mut workspace = fast_workspace(lib.path());
+        let found = suspects(src.path(), &workspace);
+        let names: Vec<&str> = found.keys().map(String::as_str).collect();
+        assert_eq!(names, ["a.PNG", "a.mkv", "b.mkv"]);
+        let is_not_checked = |it: &Suspect| it.judgement == Judgement::NotChecked;
+        assert!(found.values().all(is_not_checked), "{found:?}");
+        let config = ImportConfig {
+            include_damaged,
+            ..ImportConfig::default()
+        };
+        let summary = run(src.path(), &mut workspace, &config);
+        assert_eq!((summary.imported_count(), summary.damaged_count()), (5, 0));
+        assert_eq!(summary.not_checked, expected);
+        assert!(summary.damaged.is_empty());
+    }
+}
+
 /// The owner's first case as two imports. The damaged file stays, is no duplicate and no photo, and
 /// comes in only when that is asked for. Then it is held like any other.
 #[test]

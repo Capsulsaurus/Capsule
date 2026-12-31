@@ -251,6 +251,8 @@ pub struct StreamingReport {
     pub not_joined: Vec<NotJoined>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
     pub damaged: BTreeMap<PathBuf, Suspect>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub not_checked: BTreeMap<String, usize>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
@@ -569,8 +571,14 @@ where
         Some((outcome.source_path.as_path(), end))
     });
     report.damaged = reader.damaged(workspace, &ends.collect());
+    let imported = report.outcomes.iter().filter(|outcome| {
+        use StreamedState::{Released, Retained, UploadHalted};
+        matches!(outcome.state, Released | Retained(_) | UploadHalted)
+    });
+    report.not_checked = reader.not_checked(imported.map(|it| it.source_path.as_path()));
     tracing::info!(
         damaged = report.damaged.len(),
+        not_checked = report.not_checked.values().sum::<usize>(),
         released = report.released_count(),
         retained = report.retained_count(),
         halted = report.is_halted(),

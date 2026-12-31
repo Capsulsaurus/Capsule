@@ -68,7 +68,8 @@ pub struct DryRunFile {
     /// For a file that would be imported and goes with no photo, what it was recognised as, with no
     /// pixel decoded.
     pub recognised: Option<Recognised>,
-    /// For a photo or video that would be imported and has something odd, whether it is whole.
+    /// For a photo or video that would be imported and has something odd or was not checked, whether
+    /// it is whole. `null` for one that was checked and has nothing odd.
     pub verdict: Option<FileVerdict>,
     /// What the verdict goes by.
     pub verdict_reason: Option<String>,
@@ -82,8 +83,10 @@ pub struct DryRunFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVerdict {
-    /// It is, and has bytes after its end, as phones and cameras write them.
+    /// It is, and may have bytes after its end, as phones and cameras write them.
     Sound,
+    /// Its kind is not checked for damage, so it may be damaged.
+    NotChecked,
     /// It is odd, as some sound files are too.
     CannotTell,
     /// Its container proves that it is not.
@@ -94,6 +97,7 @@ impl From<Verdict> for FileVerdict {
     fn from(verdict: Verdict) -> Self {
         match verdict {
             Verdict::Sound => Self::Sound,
+            Verdict::NotChecked => Self::NotChecked,
             Verdict::CannotTell => Self::CannotTell,
             Verdict::Damaged => Self::Damaged,
         }
@@ -162,6 +166,10 @@ pub struct DryRunReport {
     pub damaged_without_copy: usize,
     /// Photos and videos of which it cannot be told whether they are damaged.
     pub cannot_tell: usize,
+    /// Photos and videos that would be imported and are of a kind that is not checked for damage.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -307,7 +315,7 @@ impl DryRunReport {
             let verdict = suspect.judgement.verdict().into();
             file.verdict = Some(verdict);
             file.verdict_reason = match &suspect.judgement {
-                Judgement::Sound => None,
+                Judgement::Sound | Judgement::NotChecked => None,
                 Judgement::Noted(note) => Some(note.to_string()),
                 Judgement::Damaged(damage) => Some(damage.to_string()),
             };
@@ -317,6 +325,11 @@ impl DryRunReport {
                 None => {}
             }
             self.cannot_tell += usize::from(verdict == FileVerdict::CannotTell);
+            if verdict == FileVerdict::NotChecked {
+                self.not_checked += 1;
+                let kind = crate::inspect::extension(&file.path);
+                *self.not_checked_kinds.entry(kind).or_insert(0) += 1;
+            }
             if verdict == FileVerdict::Damaged {
                 self.damaged += usize::from(is_included);
                 self.damaged_included += usize::from(is_included);
@@ -407,6 +420,7 @@ impl DryRunReport {
             "would have no previews, because nothing here reads their format",
         );
         super::say_unrecognised(&mut facts, self.unrecognised);
+        super::say_not_checked(&mut facts, &self.not_checked_kinds);
         let judged = |verdict: FileVerdict| {
             let files = self.outcomes.iter();
             files

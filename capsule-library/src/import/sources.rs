@@ -115,7 +115,15 @@ pub(crate) struct Reader<'a> {
     include_damaged: bool,
     /// What the reads told of the photos and videos.
     looks: Mutex<Vec<(PathBuf, SourceStat, Looked)>>,
+    /// The photos and videos of a kind that is not checked for damage.
+    not_checked: Mutex<HashSet<PathBuf>>,
     progress: &'a Progress,
+}
+
+/// The ending of the name of the file at `path`, in lower case.
+fn ending(path: &Path) -> String {
+    let ending = path.extension().unwrap_or_default();
+    ending.to_string_lossy().to_lowercase()
 }
 
 impl<'a> Reader<'a> {
@@ -143,6 +151,7 @@ impl<'a> Reader<'a> {
             root: workspace.root().to_path_buf(),
             include_damaged: config.include_damaged,
             looks: Mutex::default(),
+            not_checked: Mutex::default(),
             progress: &config.progress,
         }
     }
@@ -210,6 +219,11 @@ impl<'a> Reader<'a> {
     ) -> Result<Option<StagedSource>, ReadError> {
         let mut read = self.read_to_import(path, keep, over)?;
         if let Some(staged) = &mut read {
+            if is_media(path) && staged.looked.as_ref().is_some_and(Looked::is_not_checked) {
+                let paths = self.not_checked.lock();
+                let mut paths = paths.unwrap_or_else(PoisonError::into_inner);
+                paths.insert(path.to_path_buf());
+            }
             if self.include_damaged {
                 staged.damage = None;
             } else if let Some(looked) = staged.looked.take()
@@ -220,6 +234,20 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(read)
+    }
+
+    /// How many of the `imported` files were not checked for damage, by the ending of their name.
+    pub(crate) fn not_checked<'p>(
+        &self,
+        imported: impl Iterator<Item = &'p Path>,
+    ) -> BTreeMap<String, usize> {
+        let paths = self.not_checked.lock();
+        let paths = paths.unwrap_or_else(PoisonError::into_inner);
+        let mut kinds = BTreeMap::new();
+        for path in imported.filter(|path| paths.contains(*path)) {
+            *kinds.entry(ending(path)).or_insert(0) += 1;
+        }
+        kinds
     }
 
     /// The files of `outcomes` that were left because they are damaged, and what each is a copy of:

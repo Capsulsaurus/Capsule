@@ -136,19 +136,23 @@ impl fmt::Display for Note {
 /// What a file turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Judgement {
-    /// Nothing speaks against it, which is also said of a format that is not judged.
+    /// It was looked at, and nothing speaks against it.
     Sound,
+    /// It is of a kind that is not looked at, so nothing is known of it.
+    NotChecked,
     /// It is odd, and may be sound.
     Noted(Note),
     /// It is damaged.
     Damaged(Damage),
 }
 
-/// The three answers to whether a file is whole.
+/// The answers to whether a file is whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// Nothing speaks against it.
+    /// It was looked at, and nothing speaks against it.
     Sound,
+    /// Its kind is not looked at.
+    NotChecked,
     /// It is odd, and nothing proves that it is damaged.
     CannotTell,
     /// Its container proves that it is damaged.
@@ -161,6 +165,7 @@ impl Judgement {
     pub const fn verdict(&self) -> Verdict {
         match self {
             Self::Sound | Self::Noted(Note::BytesAfterEnd { .. }) => Verdict::Sound,
+            Self::NotChecked => Verdict::NotChecked,
             Self::Noted(_) => Verdict::CannotTell,
             Self::Damaged(_) => Verdict::Damaged,
         }
@@ -415,7 +420,7 @@ impl Passed {
         } else if sure && !self.starts_like_media() {
             Judgement::Noted(Note::UnknownStart)
         } else {
-            Judgement::Sound
+            Judgement::NotChecked
         }
     }
 

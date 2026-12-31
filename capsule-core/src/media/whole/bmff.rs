@@ -215,7 +215,7 @@ impl Boxes {
 
     pub(super) fn judge(&self, len: u64) -> Judgement {
         if self.is_other {
-            return Judgement::Sound;
+            return Judgement::NotChecked;
         }
         let indexed = if self.is_image {
             self.has_meta || self.has_moov
@@ -261,7 +261,7 @@ impl Boxes {
         if self.is_image {
             Judgement::Damaged(Damage::NoIndex)
         } else if self.in_fragments || self.has_meta || !self.has_data {
-            Judgement::Sound
+            Judgement::NotChecked
         } else {
             Judgement::Damaged(Damage::Unfinished)
         }

@@ -27,7 +27,7 @@ const MAX_COMPARED: usize = 32;
 /// The largest JPEG that is decoded to tell whether its picture is all there.
 const MAX_DECODED: u64 = 256 * 1024 * 1024;
 
-/// A file that is not plainly sound.
+/// A file that is not plainly sound, or that was not checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suspect {
     /// What it is, with the reason.
@@ -65,6 +65,11 @@ impl Looked {
             twice: None,
             judgement: Judgement::Sound,
         }
+    }
+
+    /// Whether it is of a kind that is not checked for damage.
+    pub(crate) fn is_not_checked(&self) -> bool {
+        self.judgement == Judgement::NotChecked
     }
 
     pub(crate) fn into_judgement(self) -> Judgement {

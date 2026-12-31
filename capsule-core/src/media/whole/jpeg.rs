@@ -132,7 +132,8 @@ impl Segments {
     pub(super) fn judge(&self, len: u64) -> Judgement {
         match self.state {
             State::Ended(end) if end < len => Judgement::Noted(Note::BytesAfterEnd { end }),
-            State::Ended(_) | State::Lost => Judgement::Sound,
+            State::Ended(_) => Judgement::Sound,
+            State::Lost => Judgement::NotChecked,
             // One that ends as a JPEG does lacks nothing at its end.
             _ if self.in_doubt || self.last == [0xFF, EOI] => Judgement::Noted(Note::OddMarker),
             State::Within { left, .. } => Judgement::Damaged(Damage::CutShort {

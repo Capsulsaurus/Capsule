@@ -7,6 +7,7 @@
 //! not, so the window runs on a blocking section of a multi-thread runtime.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sidecar::CaptureSource;
@@ -30,8 +31,8 @@ use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
     DamagedFileLine, IN_THE_RECORD, IN_TRASH, NOT_JOINED, NotJoinedFile, TextLeft, damaged_files,
     damaged_sentence, empty_sentence, not_joined_sentence, original_lost, say_attributes,
-    say_copies, say_damaged, say_empty, say_in_trash, say_lost_before, say_put_back, say_set_aside,
-    say_stand_in_dates,
+    say_copies, say_damaged, say_empty, say_in_trash, say_lost_before, say_not_checked,
+    say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -198,6 +199,10 @@ pub struct StreamImportReport {
     pub beside_damaged: usize,
     /// The damaged files, as in the report of an import without `--stream`.
     pub damaged_files: Vec<DamagedFileLine>,
+    /// Imported photos and videos of a kind that is not checked for damage.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` left out.
@@ -330,6 +335,8 @@ impl StreamImportReport {
             damaged: count(StreamFileStatus::Damaged),
             beside_damaged: count(StreamFileStatus::BesideDamaged),
             damaged_files: damaged_files(&run.damaged),
+            not_checked: run.not_checked.values().sum(),
+            not_checked_kinds: run.not_checked.clone(),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
             excluded: count(StreamFileStatus::Excluded),
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
@@ -453,6 +460,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         "was left out by --exclude",
         "were left out by --exclude",
     );
+    say_not_checked(&mut facts, &report.not_checked_kinds);
     facts.attention(
         report.retained,
         "was imported and is kept on this device",

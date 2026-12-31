@@ -40,6 +40,8 @@ status: 0
   "left_in_place": 0,
   "links_not_followed": 0,
   "lost_photos_imported": 0,
+  "not_checked": 0,
+  "not_checked_kinds": {},
   "originals_put_back": 0,
   "other_empty": 0,
   "outcomes": [

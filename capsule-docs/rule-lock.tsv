@@ -1219,11 +1219,13 @@ design/import/camera-import	P5	150cdaa4027719bb
 design/import/pipeline	A1	9e13de038a701ca0
 design/import/pipeline	A2	bced8aafdd494693
 design/import/pipeline	A3	6298156cf9298ee8
-design/import/pipeline	D1	a3853215f207dffa
+design/import/pipeline	D1	5971bad63e6d08bf
 design/import/pipeline	D2	759115a221fce62d
 design/import/pipeline	D3	bd001f298b213736
 design/import/pipeline	D4	f4e6ef1abb467f03
 design/import/pipeline	D5	d27208ab7deb073f
+design/import/pipeline	D6	a75d5efd6667b7ab
+design/import/pipeline	D7	3875b6f8ab91c30f
 design/import/pipeline	E1	dee77e10fd5c6c21
 design/import/pipeline	E2	0a98905b3b33770c
 design/import/pipeline	E3	01ce2a9dad924c9a
@@ -1299,7 +1301,7 @@ design/import/pipeline	T5	fc1a14b85f19e0a3
 design/import/pipeline	T6	26504144ab86ce86
 design/import/pipeline	U1	bfca8b8eee93126b
 design/import/pipeline	U2	b2f6cedc4f7c985c
-design/import/pipeline	U3	d461563c7d1c176e
+design/import/pipeline	U3	949ea8998a6dc61d
 design/import/pipeline	U4	a2141e13c6e63e2e
 design/import/pipeline	U5	a171ffdb2d3fdc48
 design/licensing	I1	15f0b14807c5ad8b

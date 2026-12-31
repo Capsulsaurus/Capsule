@@ -98,6 +98,11 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   `Perhaps damaged` is often fine, and is imported. To keep the list, add `--json` and write it to a file:
   `capsule import <SOURCE> --library <LIBRARY> --dry-run --json > dry-run.json`. Each such file has a `verdict`
   and a `verdict_reason` there.
+- **The check does not find all damage.** It looks at how a file is built and decodes no picture. It checks JPEG, HEIC,
+  MP4, MOV, TIFF and most RAW files. Others, such as PNG, WebP, Canon CR3 and Matroska, are imported without a check,
+  and the report says how many and which. Before you delete the only copy of such files, run
+  `capsule inspect --decode <SOURCE>`. It decodes every photo it can, so it also finds a PNG whose data is lost. No
+  command decodes videos yet.
 - An import leaves damaged photos and videos where they are, and its report lists them in the same way. Before
   you delete one, make sure that you have the whole photo or video. If you want the damaged files in the library
   as they are, for example because nothing better exists, add `--include-damaged`.

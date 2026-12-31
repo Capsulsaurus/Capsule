@@ -472,6 +472,9 @@ fn run_batches(
     let ends = summary.outcomes.iter();
     let ends = ends.filter_map(|(path, outcome)| Some((path.as_path(), run_end(outcome)?)));
     summary.damaged = reader.damaged(workspace, &ends.collect());
+    let imported = summary.outcomes.iter();
+    let imported = imported.filter(|(_, it)| matches!(it, ImportOutcome::Imported { .. }));
+    summary.not_checked = reader.not_checked(imported.map(|(path, _)| path.as_path()));
     on_event(ImportProgressEvent::ImportCompleted {
         summary: summary.clone(),
     });
@@ -487,6 +490,7 @@ fn run_batches(
         lost_before = summary.decided.lost_before,
         empty = summary.empty_count(),
         damaged = summary.damaged_count(),
+        not_checked = summary.not_checked.values().sum::<usize>(),
         not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,

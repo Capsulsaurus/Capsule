@@ -207,6 +207,9 @@ pub struct ImportExecutionSummary {
     /// The damaged files that were left where they are, with their whole copies. Each has its outcome
     /// as well.
     pub damaged: BTreeMap<PathBuf, Suspect>,
+    /// How many of the imported files are of a kind that is not checked for damage, by the ending of
+    /// their name in lower case.
+    pub not_checked: BTreeMap<String, usize>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.
