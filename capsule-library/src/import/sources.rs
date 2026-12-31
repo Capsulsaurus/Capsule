@@ -34,11 +34,14 @@ use crate::lifecycle::{
 /// How much of the start of a file tells it from others of its size.
 const HEAD: u64 = 64 * 1024;
 
+/// What came of taking one source file.
+pub(crate) type TakenFile = Result<Taken, ReadError>;
+
 /// A source file whose bytes are known.
 pub(crate) enum Taken {
     /// Only the hash is at hand: an earlier run recorded it, or the copy was let go.
     Hashed(SeenSource),
-    Staged(StagedSource, Watched),
+    Staged(Box<StagedSource>, Watched),
     /// Decoded as well.
     Read(SeenSource, Box<ReadSource>),
 }
@@ -288,14 +291,14 @@ impl<'a> Reader<'a> {
     }
 
     /// Read the file at `path`, with a copy if `keep`.
-    fn read(&self, path: &Path, keep: bool) -> Result<Taken, ReadError> {
+    fn read(&self, path: &Path, keep: bool) -> TakenFile {
         if let Some(recorded) = self.recorded(path) {
             return Ok(recorded);
         }
         let watched = watched_from_now(self.observer.as_deref());
         let staged = self.read_whole(path, keep, &|| false)?;
         let staged = staged.expect("a read that nothing ends is whole");
-        Ok(Taken::Staged(staged, watched))
+        Ok(Taken::Staged(Box::new(staged), watched))
     }
 
     /// Read the file at `path`, which is job number `job`, ahead of its turn, and decode it unless
@@ -306,7 +309,7 @@ impl<'a> Reader<'a> {
         path: &Path,
         previews: Previews,
         allowance: &dyn Allowance,
-    ) -> Option<Result<Taken, ReadError>> {
+    ) -> Option<TakenFile> {
         if let Some(rejoined) = self.rejoined.seen(path) {
             return Some(Ok(Taken::Hashed(rejoined)));
         }
@@ -332,7 +335,7 @@ impl<'a> Reader<'a> {
         // There is nothing to decode where every byte is zero, and a damaged file stays.
         let stays = staged.only_zeros || staged.damage.is_some();
         if staged.copy.is_err() || stays || self.is_likely_held(staged.hash, job) {
-            return Some(Ok(Taken::Staged(staged, watched)));
+            return Some(Ok(Taken::Staged(Box::new(staged), watched)));
         }
         let seen = SeenSource {
             stat: Some(staged.stat),
@@ -370,7 +373,7 @@ impl<'a> Reader<'a> {
         let seen = taken.seen();
         let (staged, watched) = match taken {
             Taken::Read(_, source) => return Ok(*source),
-            Taken::Staged(staged, watched) if staged.copy.is_ok() => (staged, watched),
+            Taken::Staged(staged, watched) if staged.copy.is_ok() => (*staged, watched),
             Taken::Hashed(_) | Taken::Staged(..) => {
                 tracing::info!(path = %path.display(), "import: a file that has no staged copy is read again");
                 let watched = watched_from_now(self.observer.as_deref());
@@ -582,7 +585,7 @@ pub(crate) struct Sources<'r, 'p, 's> {
     order: &'r Order<'p>,
     roots: &'r [SourceRoot],
     /// What was read ahead. `None` reads each file in its turn.
-    results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+    results: Option<Results<'s, Option<TakenFile>>>,
     next: usize,
     /// How many files were read, and how many failed as those of a dead disk do.
     read: usize,
@@ -591,7 +594,7 @@ pub(crate) struct Sources<'r, 'p, 's> {
     /// recorded it, or the library on the same disk.
     answers: bool,
     /// Files read before their turn, for their hash.
-    aside: HashMap<&'p Path, Result<Taken, ReadError>>,
+    aside: HashMap<&'p Path, TakenFile>,
     met: HashSet<Hash32>,
     /// The files that wait and may have copies, by their bytes, with the reason for a copy to wait.
     waiting: HashMap<Hash32, String>,
@@ -605,7 +608,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         reader: &'r Reader<'r>,
         order: &'r Order<'p>,
         roots: &'r [SourceRoot],
-        results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+        results: Option<Results<'s, Option<TakenFile>>>,
         room: u64,
     ) -> Self {
         Self {
@@ -637,7 +640,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         index: usize,
         candidate: &ImportCandidate,
         copies: &mut RunCopies<'p>,
-    ) -> (Vec<Result<Taken, ReadError>>, Option<ImportStop>) {
+    ) -> (Vec<TakenFile>, Option<ImportStop>) {
         let mut lost = None;
         for job in self.next..self.order.ends[index] {
             if lost.is_some() {
@@ -703,12 +706,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 
     /// `taken`, the file at `path`, unless it is a copy of one that waits. One that the library holds
     /// is a duplicate either way.
-    fn unless_copy_waits(
-        &self,
-        path: &Path,
-        role: MemberRole,
-        taken: Taken,
-    ) -> Result<Taken, ReadError> {
+    fn unless_copy_waits(&self, path: &Path, role: MemberRole, taken: Taken) -> TakenFile {
         let copied = taken
             .seen()
             .hash
@@ -732,7 +730,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 
     /// Why the run ends, if `taken`, the file at `path`, did not read because a disk is gone. One that
     /// changed was read, so its source is there.
-    fn lost_with(&mut self, path: &Path, taken: &Result<Taken, ReadError>) -> Option<ImportStop> {
+    fn lost_with(&mut self, path: &Path, taken: &TakenFile) -> Option<ImportStop> {
         match taken {
             Err(ReadError::Io(error)) => {
                 self.failed += usize::from(is_of_the_device(error));
