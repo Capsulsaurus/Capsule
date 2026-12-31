@@ -666,6 +666,7 @@
     <string name="app_import_folders_count_import_time">Sans date, ils ont reçu l’heure de l’importation : %s</string>
     <string name="app_import_folders_count_imported">Importés : %s</string>
     <string name="app_import_folders_count_links">Liens vers des dossiers, non suivis : %s</string>
+    <string name="app_import_folders_count_lost_before">Photos que la bibliothèque avait perdues et qui sont importées comme nouvelles, sans leur album, leurs retouches ni leur note d’avant : %s</string>
     <string name="app_import_folders_count_no_preview">Dans un format que Capsule ne peut pas encore afficher : %s</string>
     <string name="app_import_folders_count_not_joined">Importés, mais affichés séparément de leur photo : %s</string>
     <string name="app_import_folders_count_not_reached">Non atteints avant l’arrêt : %s</string>

@@ -246,6 +246,8 @@ pub struct StreamingReport {
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
     pub nothing_read: bool,
+    /// As that of the [`PlanCounts`](crate::import::PlanCounts) of a run.
+    pub lost_before: usize,
 }
 
 impl StreamingReport {
@@ -541,7 +543,7 @@ where
     }
     report.nothing_read = sources.nothing_read();
 
-    check.settle(workspace);
+    report.lost_before = check.settle(workspace);
     record.end(if report.is_halted() {
         RunState::Stopped
     } else {

@@ -3364,6 +3364,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: {count}",
     "origin": "machine",

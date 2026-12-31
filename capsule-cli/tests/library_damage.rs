@@ -651,10 +651,17 @@ fn a_photo_of_which_only_its_metadata_is_left_fails_the_check() {
     }
 
     // As it says.
+    let (_, shown) = fx.import(&["--dry-run"]);
+    assert!(
+        shown.contains("  1 photo that the library has lost would come in as a new one"),
+        "{shown}"
+    );
     let (code, shown) = fx.import(&[]);
     assert_eq!(code, Some(0), "{shown}");
     assert!(
-        shown.contains("  1 file was imported") && shown.contains("  1 is a byte-for-byte copy"),
+        shown.contains("  1 file was imported")
+            && shown.contains("  1 photo that the library had lost came in as a new one")
+            && shown.contains("  1 is a byte-for-byte copy"),
         "{shown}"
     );
     let (ok, report) = fx.check_json(&["--content"]);

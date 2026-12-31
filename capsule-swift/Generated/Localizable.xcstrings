@@ -56459,6 +56459,88 @@
         }
       }
     },
+    "app.import_folders.count.lost_before": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos, die der Bibliothek verloren gingen und als neue hereinkommen, ohne ihr früheres Album, ihre Bearbeitungen und ihre Bewertung: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos that the library had lost and that come in as new ones, without their old album, edits and rating: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos que la biblioteca había perdido y que entran como nuevas, sin su álbum, sus ediciones ni su valoración anteriores: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos que la bibliothèque avait perdues et qui sont importées comme nouvelles, sans leur album, leurs retouches ni leur note d’avant : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto che la libreria aveva perso e che entrano come nuove, senza l’album, le modifiche e la valutazione di prima: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブラリから失われ、以前のアルバム、編集、評価なしで新しい写真として読み込まれるもの: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라이브러리에서 없어졌다가 이전 앨범, 편집, 별점 없이 새 사진으로 들어오는 사진: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos que a biblioteca tinha perdido e que entram como novas, sem o álbum, as edições e a classificação de antes: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "资料库丢失后作为新照片导入、不带原来的相簿、编辑和评分的照片：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.no_preview": {
       "localizations": {
         "ar": {

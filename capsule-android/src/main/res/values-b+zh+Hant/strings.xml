@@ -666,6 +666,7 @@
     <string name="app_import_folders_count_import_time">沒有日期，已使用匯入時間：%s</string>
     <string name="app_import_folders_count_imported">已匯入：%s</string>
     <string name="app_import_folders_count_links">指向檔案夾的連結（未跟隨）：%s</string>
+    <string name="app_import_folders_count_lost_before">圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：%s</string>
     <string name="app_import_folders_count_no_preview">Capsule 尚無法顯示的格式：%s</string>
     <string name="app_import_folders_count_not_joined">已匯入，但與所屬照片分開顯示：%s</string>
     <string name="app_import_folders_count_not_reached">停止前未處理：%s</string>

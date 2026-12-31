@@ -3364,6 +3364,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "Fotos que la biblioteca había perdido y que entran como nuevas, sin su álbum, sus ediciones ni su valoración anteriores: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "En un formato que Capsule aún no puede mostrar: {count}",
     "origin": "machine",

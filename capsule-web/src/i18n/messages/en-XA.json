@@ -672,6 +672,7 @@
   "app.import_folders.count.import_time": "[Ŵîţĥöûţ å ðåţé, šö ţĥéý ĝöţ ţĥé ţîɱé öƒ ţĥé îɱþöŕţ: {count} one two three four]",
   "app.import_folders.count.imported": "[Îɱþöŕţéð: {count} one two]",
   "app.import_folders.count.links": "[Ļîñķš ţö ƒöļðéŕš, ñöţ ƒöļļöŵéð: {count} one two three]",
+  "app.import_folders.count.lost_before": "[Þĥöţöš ţĥåţ ţĥé ļîƀŕåŕý ĥåð ļöšţ åñð ţĥåţ çöɱé îñ åš ñéŵ öñéš, ŵîţĥöûţ ţĥéîŕ öļð åļƀûɱ, éðîţš åñð ŕåţîñĝ: {count} one two three four five six seven eight]",
   "app.import_folders.count.no_preview": "[Îñ å ƒöŕɱåţ Çåþšûļé çåñ'ţ šĥöŵ ýéţ: {count} one two three]",
   "app.import_folders.count.not_joined": "[Îɱþöŕţéð, ƀûţ šĥöŵñ åþåŕţ ƒŕöɱ ţĥé þĥöţö ţĥéý ƀéļöñĝ ţö: {count} one two three four]",
   "app.import_folders.count.not_reached": "[Ñöţ ŕéåçĥéð ƀéƒöŕé îţ šţöþþéð: {count} one two three]",

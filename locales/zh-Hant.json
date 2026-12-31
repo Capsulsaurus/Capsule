@@ -3364,6 +3364,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：{count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "Capsule 尚無法顯示的格式：{count}",
     "origin": "machine",

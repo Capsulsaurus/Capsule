@@ -435,7 +435,7 @@ fn run_batches(
         Ok(())
     })?;
 
-    check.settle(workspace);
+    summary.decided.lost_before = check.settle(workspace);
     record.end(if stopped.is_none() {
         RunState::Completed
     } else {
@@ -460,6 +460,7 @@ fn run_batches(
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
         put_back = summary.put_back_count(),
+        lost_before = summary.decided.lost_before,
         empty = summary.empty_count(),
         not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),

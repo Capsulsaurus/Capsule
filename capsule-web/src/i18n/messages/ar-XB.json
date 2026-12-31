@@ -672,6 +672,7 @@
   "app.import_folders.count.import_time": "\u200f\u202eWithout a date, so they got the time of the import: \u202c{count}\u200f",
   "app.import_folders.count.imported": "\u200f\u202eImported: \u202c{count}\u200f",
   "app.import_folders.count.links": "\u200f\u202eLinks to folders, not followed: \u202c{count}\u200f",
+  "app.import_folders.count.lost_before": "\u200f\u202ePhotos that the library had lost and that come in as new ones, without their old album, edits and rating: \u202c{count}\u200f",
   "app.import_folders.count.no_preview": "\u200f\u202eIn a format Capsule can't show yet: \u202c{count}\u200f",
   "app.import_folders.count.not_joined": "\u200f\u202eImported, but shown apart from the photo they belong to: \u202c{count}\u200f",
   "app.import_folders.count.not_reached": "\u200f\u202eNot reached before it stopped: \u202c{count}\u200f",

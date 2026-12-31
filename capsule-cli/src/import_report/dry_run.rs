@@ -94,6 +94,9 @@ pub struct DryRunReport {
     pub duplicates: usize,
     /// Files whose copy would become the original that the library has lost.
     pub originals_put_back: usize,
+    /// Photos among those to import that the library has lost with all their files, so that they would
+    /// be new ones.
+    pub lost_photos_imported: usize,
     /// Files that could not be read, and those whose original the library lost and cannot take from
     /// them.
     pub errors: usize,
@@ -149,6 +152,7 @@ impl DryRunReport {
             files,
             planned: counts.to_import,
             planned_bytes: counts.total_size,
+            lost_photos_imported: counts.lost_before,
             ..Self::default()
         };
         let mut by_extension = BTreeMap::new();
@@ -237,6 +241,13 @@ impl DryRunReport {
             self.originals_put_back,
             "original that the library has lost would be put back from a file here",
             "originals that the library has lost would be put back from files here",
+        );
+        facts.plain(
+            self.lost_photos_imported,
+            "photo that the library has lost would come in as a new one, without the album, the \
+             edits and the rating it had",
+            "photos that the library has lost would come in as new ones, without the albums, the \
+             edits and the ratings they had",
         );
         facts.plain(
             self.excluded,

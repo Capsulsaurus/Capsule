@@ -3364,6 +3364,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "라이브러리에서 없어졌다가 이전 앨범, 편집, 별점 없이 새 사진으로 들어오는 사진: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "Capsule이 아직 표시할 수 없는 형식: {count}",
     "origin": "machine",

@@ -145,14 +145,16 @@ impl HeldCheck {
     }
 
     /// Take the photos of which nothing is left out of the index, where a photo with their bytes is
-    /// in the library now. Called once what the run imported is on disk.
-    pub(crate) fn settle(&self, workspace: &Workspace) {
+    /// in the library now. Called once what the run imported is on disk. Returns how many photos the
+    /// run imported in place of such ones.
+    pub(crate) fn settle(&self, workspace: &Workspace) -> usize {
+        let mut imported = 0;
         for bytes in &self.gone {
             let ids = match workspace.db().ids_by_hash(&bytes.to_hex()) {
                 Ok(ids) => ids,
                 Err(error) => {
                     tracing::warn!(%error, "import: could not look for rows of lost photos");
-                    return;
+                    return imported;
                 }
             };
             let ids = ids.iter().filter_map(|id| Uuid::parse_str(id).ok());
@@ -161,10 +163,11 @@ impl HeldCheck {
                 .partition(|(_, state)| matches!(state, HeldOriginal::Gone));
             if !others
                 .iter()
-                .any(|(_, state)| matches!(state, HeldOriginal::Here))
+                .any(|(_, state)| matches!(state, HeldOriginal::Here | HeldOriginal::Away))
             {
                 continue;
             }
+            imported += usize::from(self.replaced.contains_key(bytes));
             for (id, _) in gone {
                 match workspace.db().purge_asset(&id.to_string()) {
                     Ok(()) => {
@@ -176,6 +179,7 @@ impl HeldCheck {
                 }
             }
         }
+        imported
     }
 }
 
@@ -272,6 +276,7 @@ impl ImportActionPlan {
             self.lost
                 .extend(lost.map(|lost| (lost.path.clone(), lost.foretell())));
         }
+        counts.lost_before = check.replaced.len();
         self.counts = counts;
         Ok(())
     }

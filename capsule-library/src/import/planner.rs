@@ -231,6 +231,9 @@ pub struct PlanCounts {
     /// same file already reports as a `SkipError`, so it is not double-charged as import bytes.
     /// Where the files were not read, a file counts unless an original in the library has its size.
     pub total_size: u64,
+    /// The photos to import that the library had and of which nothing is left, so that they come in as
+    /// new ones. After a run, those of them that are in the library again.
+    pub lost_before: usize,
 }
 
 /// Output of Phase 2 (plan).

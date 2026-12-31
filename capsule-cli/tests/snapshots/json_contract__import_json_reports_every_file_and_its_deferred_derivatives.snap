@@ -21,6 +21,7 @@ status: 0
   "imported": 3,
   "left_in_place": 0,
   "links_not_followed": 0,
+  "lost_photos_imported": 0,
   "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,

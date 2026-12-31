@@ -672,6 +672,7 @@
   "app.import_folders.count.import_time": "Без даты, поэтому получили время импорта: {count}",
   "app.import_folders.count.imported": "Импортировано: {count}",
   "app.import_folders.count.links": "Ссылки на папки, не открывались: {count}",
+  "app.import_folders.count.lost_before": "Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: {count}",
   "app.import_folders.count.no_preview": "В формате, который Capsule пока не показывает: {count}",
   "app.import_folders.count.not_joined": "Импортировано, но показано отдельно от своего фото: {count}",
   "app.import_folders.count.not_reached": "Не обработано до остановки: {count}",
