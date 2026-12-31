@@ -39,6 +39,10 @@ name = "pace"
 required-features = ["gtk"]
 
 [[test]]
+name = "previews"
+required-features = ["gtk"]
+
+[[test]]
 name = "linkage"
 required-features = ["gtk"]
 
