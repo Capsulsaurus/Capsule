@@ -3356,7 +3356,8 @@
   },
   "app.import_folders.count.cannot_tell": {
     "message": "Vielleicht beschädigt und trotzdem importiert: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.damaged": {
     "message": "Importiert, aber das Bild ist nicht lesbar: {count}",
@@ -3365,7 +3366,8 @@
   },
   "app.import_folders.count.damaged_taken": {
     "message": "Beschädigte Dateien, die so importiert werden, wie sie sind: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "Bereits in der Mediathek oder doppelt in den Ordnern: {count}",
@@ -3449,31 +3451,38 @@
   },
   "app.import_folders.damaged.alone": {
     "message": "Beschädigt, keine vollständige Kopie gefunden",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
   },
   "app.import_folders.damaged.copied": {
     "message": "Beschädigt, vollständige Kopie gefunden",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
   },
   "app.import_folders.damaged.description": {
     "message": "Wenn aus, bleiben sie, wo sie sind, und du siehst, welche es sind.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
   },
   "app.import_folders.damaged.in_library": {
     "message": "Die vollständige Kopie ist in der Mediathek.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
   },
   "app.import_folders.damaged.perhaps": {
     "message": "Vielleicht beschädigt",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
   },
   "app.import_folders.damaged.title": {
     "message": "Auch beschädigte Dateien importieren",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0920778d3b26043"
   },
   "app.import_folders.damaged.whole_at": {
     "message": "Die vollständige Kopie ist {path}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule kopiert deine Fotos in die Mediathek. In den ausgewählten Ordnern wird nichts geändert oder gelöscht.",

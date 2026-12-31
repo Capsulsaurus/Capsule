@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">检查后你更改了选择。请重新检查以查看将导入的内容。</string>
     <string name="app_import_folders_check_stop">停止检查</string>
     <string name="app_import_folders_count_by_file">没有拍摄时间，使用文件日期：%s</string>
+    <string name="app_import_folders_count_cannot_tell">可能已损坏，但仍会导入：%s</string>
     <string name="app_import_folders_count_damaged">已导入，但无法读取图像：%s</string>
+    <string name="app_import_folders_count_damaged_taken">将按原样导入的损坏文件：%s</string>
     <string name="app_import_folders_count_duplicates">资料库中已有或文件夹中重复：%s</string>
     <string name="app_import_folders_count_empty">空文件（可能是复制失败）及其附属文件，保留在原处：%s</string>
     <string name="app_import_folders_count_empty_other">从名称看不是照片或视频的空文件，保留在原处：%s</string>
@@ -679,6 +681,13 @@
     <string name="app_import_folders_count_put_back">资料库丢失后从这些文件恢复的原件：%s</string>
     <string name="app_import_folders_count_undated">没有日期，将使用导入时间：%s</string>
     <string name="app_import_folders_count_unpaired">没有对应照片的元数据文件：%s</string>
+    <string name="app_import_folders_damaged_alone">已损坏，未找到完整副本</string>
+    <string name="app_import_folders_damaged_copied">已损坏，已找到完整副本</string>
+    <string name="app_import_folders_damaged_description">关闭时，这些文件会留在原处，并会列出是哪些文件。</string>
+    <string name="app_import_folders_damaged_in_library">完整副本在资料库中。</string>
+    <string name="app_import_folders_damaged_perhaps">可能已损坏</string>
+    <string name="app_import_folders_damaged_title">同时导入损坏的文件</string>
+    <string name="app_import_folders_damaged_whole_at">完整副本：%s</string>
     <string name="app_import_folders_description">Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。</string>
     <string name="app_import_folders_exclude_action">排除</string>
     <string name="app_import_folders_exclude_bad">无法使用此匹配模式：%s</string>

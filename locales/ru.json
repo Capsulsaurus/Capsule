@@ -3356,7 +3356,8 @@
   },
   "app.import_folders.count.cannot_tell": {
     "message": "Возможно, повреждены, но всё равно импортируются: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.damaged": {
     "message": "Импортировано, но изображение не читается: {count}",
@@ -3365,7 +3366,8 @@
   },
   "app.import_folders.count.damaged_taken": {
     "message": "Повреждённые файлы, которые импортируются как есть: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "Уже в медиатеке или повторяются в папках: {count}",
@@ -3449,31 +3451,38 @@
   },
   "app.import_folders.damaged.alone": {
     "message": "Повреждены, целая копия не найдена",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
   },
   "app.import_folders.damaged.copied": {
     "message": "Повреждены, целая копия найдена",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
   },
   "app.import_folders.damaged.description": {
     "message": "Если выключено, они остаются на месте, а вы видите, какие это файлы.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
   },
   "app.import_folders.damaged.in_library": {
     "message": "Целая копия есть в медиатеке.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
   },
   "app.import_folders.damaged.perhaps": {
     "message": "Возможно, повреждены",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
   },
   "app.import_folders.damaged.title": {
     "message": "Импортировать и повреждённые файлы",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0920778d3b26043"
   },
   "app.import_folders.damaged.whole_at": {
     "message": "Целая копия: {path}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule копирует фото в медиатеку. В выбранных папках ничего не меняется и не удаляется.",

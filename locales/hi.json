@@ -3356,7 +3356,8 @@
   },
   "app.import_folders.count.cannot_tell": {
     "message": "शायद क्षतिग्रस्त, फिर भी इंपोर्ट होंगी: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.damaged": {
     "message": "इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: {count}",
@@ -3365,7 +3366,8 @@
   },
   "app.import_folders.count.damaged_taken": {
     "message": "क्षतिग्रस्त फ़ाइलें जो जैसी हैं वैसी ही इंपोर्ट होंगी: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "पहले से लाइब्रेरी में, या फ़ोल्डर में दो बार: {count}",
@@ -3449,31 +3451,38 @@
   },
   "app.import_folders.damaged.alone": {
     "message": "क्षतिग्रस्त, कोई पूरी कॉपी नहीं मिली",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
   },
   "app.import_folders.damaged.copied": {
     "message": "क्षतिग्रस्त, पूरी कॉपी मिली",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
   },
   "app.import_folders.damaged.description": {
     "message": "बंद होने पर वे अपनी जगह पर रहती हैं और आपको दिखता है कि वे कौन-सी हैं।",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
   },
   "app.import_folders.damaged.in_library": {
     "message": "पूरी कॉपी लाइब्रेरी में है।",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
   },
   "app.import_folders.damaged.perhaps": {
     "message": "शायद क्षतिग्रस्त",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
   },
   "app.import_folders.damaged.title": {
     "message": "क्षतिग्रस्त फ़ाइलें भी इंपोर्ट करें",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0920778d3b26043"
   },
   "app.import_folders.damaged.whole_at": {
     "message": "पूरी कॉपी: {path}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule आपकी फ़ोटो लाइब्रेरी में कॉपी करता है। चुने गए फ़ोल्डर में कुछ भी बदला या हटाया नहीं जाता।",

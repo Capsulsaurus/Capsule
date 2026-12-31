@@ -3356,7 +3356,8 @@
   },
   "app.import_folders.count.cannot_tell": {
     "message": "Peut-être endommagés, importés quand même : {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.damaged": {
     "message": "Importés, mais l’image est illisible : {count}",
@@ -3365,7 +3366,8 @@
   },
   "app.import_folders.count.damaged_taken": {
     "message": "Fichiers endommagés importés tels quels : {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "Déjà dans la photothèque ou en double dans les dossiers : {count}",
@@ -3449,31 +3451,38 @@
   },
   "app.import_folders.damaged.alone": {
     "message": "Endommagés, aucune copie intacte trouvée",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
   },
   "app.import_folders.damaged.copied": {
     "message": "Endommagés, copie intacte trouvée",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
   },
   "app.import_folders.damaged.description": {
     "message": "Si désactivé, ils restent où ils sont et vous voyez lesquels.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
   },
   "app.import_folders.damaged.in_library": {
     "message": "La copie intacte est dans la photothèque.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
   },
   "app.import_folders.damaged.perhaps": {
     "message": "Peut-être endommagés",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
   },
   "app.import_folders.damaged.title": {
     "message": "Importer aussi les fichiers endommagés",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0920778d3b26043"
   },
   "app.import_folders.damaged.whole_at": {
     "message": "La copie intacte est {path}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule copie vos photos dans la photothèque. Rien n’est modifié ni supprimé dans les dossiers choisis.",

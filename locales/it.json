@@ -3356,7 +3356,8 @@
   },
   "app.import_folders.count.cannot_tell": {
     "message": "Forse danneggiati, importati comunque: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.damaged": {
     "message": "Importati, ma l’immagine non è leggibile: {count}",
@@ -3365,7 +3366,8 @@
   },
   "app.import_folders.count.damaged_taken": {
     "message": "File danneggiati importati così come sono: {count}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "Già nella libreria o doppi nelle cartelle: {count}",
@@ -3449,31 +3451,38 @@
   },
   "app.import_folders.damaged.alone": {
     "message": "Danneggiati, nessuna copia integra trovata",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
   },
   "app.import_folders.damaged.copied": {
     "message": "Danneggiati, copia integra trovata",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
   },
   "app.import_folders.damaged.description": {
     "message": "Se disattivato, restano dove sono e vedi quali sono.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
   },
   "app.import_folders.damaged.in_library": {
     "message": "La copia integra è nella libreria.",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
   },
   "app.import_folders.damaged.perhaps": {
     "message": "Forse danneggiati",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
   },
   "app.import_folders.damaged.title": {
     "message": "Importa anche i file danneggiati",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "c0920778d3b26043"
   },
   "app.import_folders.damaged.whole_at": {
     "message": "La copia integra è {path}",
-    "origin": "machine"
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule copia le tue foto nella libreria. Nelle cartelle scelte non viene modificato né eliminato nulla.",

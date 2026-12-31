@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">Você mudou a escolha depois desta verificação. Verifique de novo para ver o que seria importado.</string>
     <string name="app_import_folders_check_stop">Parar verificação</string>
     <string name="app_import_folders_count_by_file">Com a data do arquivo, porque não informam quando foram feitos: %s</string>
+    <string name="app_import_folders_count_cannot_tell">Talvez danificados, importados mesmo assim: %s</string>
     <string name="app_import_folders_count_damaged">Importados, mas a imagem não pode ser lida: %s</string>
+    <string name="app_import_folders_count_damaged_taken">Arquivos danificados importados como estão: %s</string>
     <string name="app_import_folders_count_duplicates">Já na biblioteca ou repetidos nas pastas: %s</string>
     <string name="app_import_folders_count_empty">Arquivos vazios, provavelmente cópias com falha, e os arquivos associados. Ficam onde estão: %s</string>
     <string name="app_import_folders_count_empty_other">Arquivos vazios que, pelo nome, não são fotos nem vídeos. Ficam onde estão: %s</string>
@@ -679,6 +681,13 @@
     <string name="app_import_folders_count_put_back">Originais que a biblioteca tinha perdido e que voltam destes arquivos: %s</string>
     <string name="app_import_folders_count_undated">Sem data, então receberiam a hora da importação: %s</string>
     <string name="app_import_folders_count_unpaired">Arquivos de metadados sem a foto: %s</string>
+    <string name="app_import_folders_damaged_alone">Danificados, nenhuma cópia íntegra encontrada</string>
+    <string name="app_import_folders_damaged_copied">Danificados, cópia íntegra encontrada</string>
+    <string name="app_import_folders_damaged_description">Quando desativado, eles ficam onde estão e você vê quais são.</string>
+    <string name="app_import_folders_damaged_in_library">A cópia íntegra está na biblioteca.</string>
+    <string name="app_import_folders_damaged_perhaps">Talvez danificados</string>
+    <string name="app_import_folders_damaged_title">Importar também arquivos danificados</string>
+    <string name="app_import_folders_damaged_whole_at">A cópia íntegra é %s</string>
     <string name="app_import_folders_description">O Capsule copia suas fotos para a biblioteca. Nada nas pastas escolhidas é alterado ou excluído.</string>
     <string name="app_import_folders_exclude_action">Deixar de fora</string>
     <string name="app_import_folders_exclude_bad">Este padrão não pode ser usado: %s</string>

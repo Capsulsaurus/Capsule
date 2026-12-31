@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">Vous avez modifié le choix après cette vérification. Vérifiez à nouveau pour voir ce qui serait importé.</string>
     <string name="app_import_folders_check_stop">Arrêter la vérification</string>
     <string name="app_import_folders_count_by_file">Datés d’après leur fichier, car ils n’indiquent pas leur date de prise de vue : %s</string>
+    <string name="app_import_folders_count_cannot_tell">Peut-être endommagés, importés quand même : %s</string>
     <string name="app_import_folders_count_damaged">Importés, mais l’image est illisible : %s</string>
+    <string name="app_import_folders_count_damaged_taken">Fichiers endommagés importés tels quels : %s</string>
     <string name="app_import_folders_count_duplicates">Déjà dans la photothèque ou en double dans les dossiers : %s</string>
     <string name="app_import_folders_count_empty">Fichiers vides, sans doute des copies ratées, et leurs fichiers associés. Ils restent à leur place : %s</string>
     <string name="app_import_folders_count_empty_other">Fichiers vides qui, d’après leur nom, ne sont ni des photos ni des vidéos. Ils restent à leur place : %s</string>
@@ -679,6 +681,13 @@
     <string name="app_import_folders_count_put_back">Originaux que la bibliothèque avait perdus et qui reviennent de ces fichiers : %s</string>
     <string name="app_import_folders_count_undated">Sans date, donc datés du moment de l’importation : %s</string>
     <string name="app_import_folders_count_unpaired">Fichiers de métadonnées sans leur photo : %s</string>
+    <string name="app_import_folders_damaged_alone">Endommagés, aucune copie intacte trouvée</string>
+    <string name="app_import_folders_damaged_copied">Endommagés, copie intacte trouvée</string>
+    <string name="app_import_folders_damaged_description">Si désactivé, ils restent où ils sont et vous voyez lesquels.</string>
+    <string name="app_import_folders_damaged_in_library">La copie intacte est dans la photothèque.</string>
+    <string name="app_import_folders_damaged_perhaps">Peut-être endommagés</string>
+    <string name="app_import_folders_damaged_title">Importer aussi les fichiers endommagés</string>
+    <string name="app_import_folders_damaged_whole_at">La copie intacte est %s</string>
     <string name="app_import_folders_description">Capsule copie vos photos dans la photothèque. Rien n’est modifié ni supprimé dans les dossiers choisis.</string>
     <string name="app_import_folders_exclude_action">Exclure</string>
     <string name="app_import_folders_exclude_bad">Ce motif ne peut pas être utilisé : %s</string>
