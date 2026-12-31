@@ -21,6 +21,9 @@ status: 0
     }
   ],
   "candidates": 2,
+  "cannot_tell": 0,
+  "damaged": 0,
+  "damaged_without_copy": 0,
   "dated_by_filesystem": 1,
   "derivatives_deferred": 0,
   "dry_run": true,
@@ -39,31 +42,43 @@ status: 0
       "asset_id": null,
       "bytes": null,
       "capture_source": null,
+      "damaged_copy_of": null,
+      "damaged_copy_of_asset": null,
       "derivatives_deferred": null,
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/clip.MOV",
-      "status": "excluded"
+      "status": "excluded",
+      "verdict": null,
+      "verdict_reason": null
     },
     {
       "asset_id": "[ASSET_ID]",
       "bytes": null,
       "capture_source": null,
+      "damaged_copy_of": null,
+      "damaged_copy_of_asset": null,
       "derivatives_deferred": null,
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/photo-0.jpg",
-      "status": "duplicate"
+      "status": "duplicate",
+      "verdict": null,
+      "verdict_reason": null
     },
     {
       "asset_id": null,
       "bytes": 17,
       "capture_source": "filesystem",
+      "damaged_copy_of": null,
+      "damaged_copy_of_asset": null,
       "derivatives_deferred": false,
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/scan.pdf",
-      "status": "would_import"
+      "status": "would_import",
+      "verdict": null,
+      "verdict_reason": null
     }
   ],
   "planned": 1,

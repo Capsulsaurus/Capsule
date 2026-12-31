@@ -2630,6 +2630,77 @@ fn a_dry_run_says_that_an_asset_is_hidden() {
     }
 }
 
+/// The dry run names each damaged file, why, and the whole copy, and the import does what it said.
+#[test]
+fn a_dry_run_lists_the_damaged_files_and_their_whole_copies() {
+    let fx = fixture();
+    fx.import();
+    let image = &fx.image;
+    let again = fx.home.join("again");
+    std::fs::create_dir(&again).expect("create the second source");
+    let video = |frames: usize| {
+        let data = (0..frames).map(|at| (at * at % 251) as u8);
+        let mut bytes = b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x9C\x48mdat".to_vec();
+        bytes.extend(data);
+        bytes
+    };
+    let recording = [&video(40_000)[..], b"\0\0\0\x08moov"].concat();
+    // Its name says nothing, and its bytes are twice those of the photo that was imported.
+    write_files(
+        &again,
+        &[
+            ("a.jpg", &[&image[..], image].concat()),
+            ("b.mp4", &recording),
+            ("c.mp4", &video(30_000)),
+            ("d.jpg", &[image, &b"a trailer"[..]].concat()),
+            ("e.jpg", b"<html>not found</html>"),
+            ("f.jpg", &image[..image.len() / 2]),
+        ],
+    );
+    let args = ["import", path(&again), "--library", path(&fx.library)];
+    let args = [&args[..], &["--passphrase-stdin", "--dry-run"]].concat();
+    let report = capsule(&fx.home, &[&args[..], &["--json"]].concat(), true);
+    let report: serde_json::Value = serde_json::from_str(&report).expect("one JSON document");
+    let files = report["outcomes"].as_array().expect("a list of files");
+    let verdicts: Vec<_> = files.iter().map(|file| &file["verdict"]).collect();
+    let (damaged, unsure) = ("damaged", "cannot_tell");
+    let expected = serde_json::json!([damaged, null, damaged, "sound", unsure, damaged]);
+    assert_eq!(serde_json::json!(verdicts), expected);
+    for (name, count) in [
+        ("damaged", 3),
+        ("damaged_without_copy", 1),
+        ("cannot_tell", 1),
+    ] {
+        assert_eq!(report[name], count, "{name}");
+    }
+    let (_, asset) = sole_asset_on_disk(&fx.library);
+    assert_eq!(files[0]["damaged_copy_of_asset"], asset.to_string());
+    assert_eq!(files[2]["damaged_copy_of"], path(&again.join("b.mp4")));
+
+    let told = capsule(&fx.home, &args, true);
+    let alone = told
+        .find("Damaged, and no whole copy was found:")
+        .expect("the first list");
+    let copied = told
+        .find("Damaged, and there is a whole copy:")
+        .expect("the second list");
+    let unsure = told.find("Perhaps damaged.").expect("the third list");
+    assert!(told[alone..copied].contains("f.jpg (cut short"), "{told}");
+    assert!(
+        told[copied..unsure].contains("a.jpg (written twice"),
+        "{told}"
+    );
+    assert!(
+        told[copied..unsure].contains("c.mp4 (it has no index"),
+        "{told}"
+    );
+    assert!(
+        told[unsure..].contains("e.jpg (it does not start like"),
+        "{told}"
+    );
+    assert!(!told.contains("d.jpg ("), "a trailer is usual:\n{told}");
+}
+
 /// A library nobody has imported into yet has no account, and a dry run does not make one.
 #[test]
 fn a_dry_run_of_an_unused_library_leaves_it_unused() {
