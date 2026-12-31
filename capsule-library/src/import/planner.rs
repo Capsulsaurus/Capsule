@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::hash::{Hash32, hash_bytes, hash_reader};
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::import::default_album::{
     DefaultAlbumContext, ResolvedAlbum, resolve_default_album,
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat, archive_of};
+use crate::import::empty::{EmptyFile, hash_and_watch, without_empty};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
@@ -240,6 +241,10 @@ pub struct ImportActionPlan {
     /// The files the source read reports without importing, carried from
     /// [`ScanResult::notes`] so every executor and every plan-only report names them.
     pub notes: Vec<(PathBuf, ScanNote)>,
+    /// The files that were found to be empty, which are not imported. Only a plan that read the files
+    /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
+    /// others as it reads them.
+    pub empty: Vec<(PathBuf, EmptyFile)>,
     /// What the plan saw of each file it looked at, for the record of the run.
     pub seen: HashMap<PathBuf, SeenSource>,
     /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
@@ -471,7 +476,7 @@ fn read_plan(
         far.total_bytes += size(plan.seen(path).stat);
     }
     let mut decider = Decider::new(config, source);
-    let mut decisions = Vec::with_capacity(plan.actions.len());
+    let mut actions = Vec::with_capacity(plan.actions.len());
     let waiting = if shares_copies(config) {
         waiting_bytes(&plan, volume)?
     } else {
@@ -481,7 +486,7 @@ fn read_plan(
         if !go_on(far) {
             return Err(Box::new(ReadingStopped));
         }
-        let mut hashes = Vec::new();
+        let mut files = Vec::new();
         for (path, role) in &candidate.members {
             far.files += 1;
             far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
@@ -489,29 +494,34 @@ fn read_plan(
             let stat = SourceStat::of(path).ok();
             // As in the import, one that stays is not read, so that no other is a copy of it.
             if let Some(reason) = volume.and_then(|volume| volume.leaves(path)) {
-                plan.seen
-                    .insert(path.clone(), SeenSource { stat, hash: None });
-                hashes.push(Err(reason.to_string()));
+                plan.seen.insert(
+                    path.clone(),
+                    SeenSource {
+                        stat,
+                        ..SeenSource::default()
+                    },
+                );
+                files.push((plan.seen(path), Err(reason.to_string())));
                 continue;
             }
             let hash = match config.known.hash_of(path, stat) {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
-                    Ok(known)
+                    Ok((known, false))
                 }
                 None => match plan.unread.get(path) {
                     Some(reason) => Err(io::Error::other(reason.clone())),
-                    None => SourceFile::open(path).and_then(hash_reader),
+                    None => SourceFile::open(path).and_then(hash_and_watch),
                 },
             };
             if let Err(error) = &hash {
                 gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
             }
             // As in the import, a copy of a file that waits does too.
-            let of = hash.as_ref().ok().and_then(|hash| waiting.get(hash));
+            let of = hash.as_ref().ok().and_then(|(hash, _)| waiting.get(hash));
             let of = of.filter(|_| *role != MemberRole::Sidecar);
             let hash = if let (Some(of), Ok(found)) = (of, &hash)
-                && db.find_by_hash(&found.to_hex())?.is_none()
+                && db.find_by_hash(&found.0.to_hex())?.is_none()
             {
                 plan.unread.insert(path.clone(), of.clone());
                 Err(io::Error::other(of.clone()))
@@ -520,19 +530,24 @@ fn read_plan(
             };
             let read = SeenSource {
                 stat,
-                hash: hash.as_ref().ok().copied(),
+                hash: hash.as_ref().ok().map(|(hash, _)| *hash),
+                only_zeros: hash.as_ref().is_ok_and(|(_, only_zeros)| *only_zeros),
             };
             plan.seen.insert(path.clone(), read);
-            hashes.push(hash.map_err(|error| error.to_string()));
+            files.push((read, hash.map(|(hash, _)| hash).map_err(|e| e.to_string())));
         }
-        let decision = decider.decide(candidate, &hashes, db)?;
-        let size = import_size(candidate, &decision, &plan.seen);
+        let filled = without_empty(candidate, files, |(seen, _)| Some(*seen), |_| false);
+        plan.empty.extend(filled.empty);
+        let Some(candidate) = filled.candidate else {
+            continue;
+        };
+        let hashes: Vec<_> = filled.files.into_iter().map(|(_, hash)| hash).collect();
+        let decision = decider.decide(&candidate, &hashes, db)?;
+        let size = import_size(&candidate, &decision, &plan.seen);
         plan.counts.add(&decision, size);
-        decisions.push(decision);
+        actions.push((candidate.into_owned(), decision));
     }
-    for ((_, undecided), decision) in plan.actions.iter_mut().zip(decisions) {
-        *undecided = decision;
-    }
+    plan.actions = actions;
     if !go_on(far) {
         return Err(Box::new(ReadingStopped));
     }
@@ -562,8 +577,8 @@ fn waiting_bytes(
         if stays || size(path).is_none_or(|size| of_size[&size] < 2) {
             continue;
         }
-        let read = SourceFile::open(path).and_then(hash_reader);
-        if let Ok(hash) = unless_gone(&plan.roots, path, read)?
+        let read = SourceFile::open(path).and_then(hash_and_watch);
+        if let Ok((hash, _)) = unless_gone(&plan.roots, path, read)?
             && identifies_photo(*role, &hash)
         {
             waiting.insert(hash, waits_as_copy(path, reason));
@@ -614,7 +629,13 @@ fn in_order(
             gone(&scan.roots, path, error).map_or(Ok(()), Err)?;
         }
         let stat = stat.ok();
-        seen.insert(path.clone(), SeenSource { stat, hash: None });
+        seen.insert(
+            path.clone(),
+            SeenSource {
+                stat,
+                ..SeenSource::default()
+            },
+        );
     }
     let mut ordered: Vec<_> = scan
         .candidates
@@ -635,6 +656,7 @@ fn in_order(
         actions: actions.collect(),
         counts: PlanCounts::default(),
         notes,
+        empty: Vec::new(),
         seen,
         roots: scan.roots.clone(),
         unread: scan.unread.clone(),

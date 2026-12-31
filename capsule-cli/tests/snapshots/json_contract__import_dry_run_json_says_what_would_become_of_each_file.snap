@@ -5,6 +5,7 @@ expression: "redact_asset_ids(&run(&scratch,\n&[\"import\", path(&source), \"--l
 status: 0
 --- stdout ---
 {
+  "beside_empty": 0,
   "by_extension": [
     {
       "bytes": 17,
@@ -24,6 +25,7 @@ status: 0
   "derivatives_deferred": 0,
   "dry_run": true,
   "duplicates": 1,
+  "empty": 0,
   "errors": 0,
   "excluded": 1,
   "files": 2,
@@ -31,6 +33,7 @@ status: 0
   "folder_albums": null,
   "left_in_place": 0,
   "links_not_followed": 0,
+  "other_empty": 0,
   "outcomes": [
     {
       "asset_id": null,

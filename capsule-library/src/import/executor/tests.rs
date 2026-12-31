@@ -312,7 +312,7 @@ fn import_within(
     for n in 0..count {
         fs::write(
             src.path().join(format!("{n:02}.bin")),
-            vec![n; if alike { len } else { len - usize::from(n) }],
+            vec![n + 1; if alike { len } else { len - usize::from(n) }],
         )
         .unwrap();
     }
@@ -433,7 +433,7 @@ fn a_kill_leaves_nothing_in_staging() {
     let src = TempDir::new().unwrap();
     let lib_dir = TempDir::new().unwrap();
     for n in 0..6_u8 {
-        fs::write(src.path().join(format!("{n}.bin")), [n; 100]).unwrap();
+        fs::write(src.path().join(format!("{n}.bin")), [n + 1; 100]).unwrap();
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -2259,9 +2259,9 @@ fn equal_sidecars_or_empty_files_never_stack_two_photos() {
                 }
             }
             let summary = import_all(&mut ws, src.path());
-            // Each photo gets its own sidecar, whichever run it comes in. An empty JPEG is no
-            // sidecar, and the library already having its bytes is P2.
-            let held = if one_run || shared == "xmp" { 6 } else { 5 };
+            // Each photo gets its own sidecar, whichever run it comes in. An empty JPEG stays.
+            let held = if shared == "xmp" { 6 } else { 4 };
+            assert_eq!(summary.empty_count(), if shared == "xmp" { 0 } else { 2 });
             assert_eq!(
                 shown_and_held(&ws),
                 (2, held),
@@ -3096,6 +3096,86 @@ fn a_half_that_was_taken_out_is_not_stacked_with_the_one_that_was_missed() {
     assert!(!is_in_stack(&ws, &jpeg) && !is_in_stack(&ws, &raw));
 }
 
+/// An empty file is neither imported nor a copy of another one, in no mode. The files beside it
+/// import, and once it is copied whole it joins them (issue #2106).
+#[test]
+fn an_empty_file_stays_and_joins_its_group_once_it_is_whole() {
+    let files: [(&str, &[u8]); 6] = [
+        ("pair.arw", b"raw"),
+        ("pair.jpg", b""),
+        ("clip.mp4", b""),
+        ("zeros.heic", &[0; 9_000]),
+        ("alone.jpg", b""),
+        ("alone.xmp", b"<x/>"),
+    ];
+    for import_mode in [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate] {
+        if import_mode == ImportMode::Relocate && !cfg!(unix) {
+            continue;
+        }
+        let dir = TempDir::new().unwrap();
+        let (src, lib) = (dir.path().join("src"), dir.path().join("lib"));
+        fs::create_dir(&src).unwrap();
+        let mut ws = signed_workspace(&lib);
+        write_files(&src, &files);
+        let config = ImportConfig {
+            import_mode,
+            ..ImportConfig::default()
+        };
+        let import = |ws: &mut Workspace| {
+            let scan = scan(std::slice::from_ref(&src)).unwrap();
+            let plan = plan(&scan, ws.db(), &config).unwrap();
+            execute(&plan, ws, &config, noop_event, &CancellationToken::new()).unwrap()
+        };
+        for run in 0..2 {
+            let summary = import(&mut ws);
+            let counts = (
+                summary.imported_count(),
+                summary.empty_count(),
+                summary.beside_empty_count(),
+                summary.error_count(),
+            );
+            assert_eq!(counts, (usize::from(run == 0), 4, 1, 0), "{import_mode:?}");
+            let is_told = |(path, outcome): &(PathBuf, ImportOutcome)| {
+                matches!(outcome, ImportOutcome::DuplicateSkipped { .. })
+                    && !path.ends_with("pair.arw")
+            };
+            assert!(!summary.outcomes.iter().any(is_told), "{import_mode:?}");
+        }
+        for (name, bytes) in &files[1..] {
+            assert_eq!(fs::read(src.join(name)).unwrap(), *bytes, "{import_mode:?}");
+        }
+        // A record says why in the words that every reader of it knows.
+        let records = crate::import::ImportRecords::of(&lib);
+        let last = records
+            .run(*records.run_ids().unwrap().last().unwrap())
+            .unwrap();
+        let clip = last
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("clip.mp4"));
+        let clip = clip.unwrap();
+        assert_eq!(clip.outcome, crate::import::RecordedOutcome::LeftInPlace);
+        assert_eq!(
+            clip.reason.as_deref(),
+            Some("empty (0 bytes), probably a failed copy")
+        );
+
+        write_files(
+            &src,
+            &[
+                ("pair.jpg", b"jpeg"),
+                ("alone.jpg", b"alone"),
+                ("clip.mp4", b"clip"),
+            ],
+        );
+        let summary = import(&mut ws);
+        assert_eq!((summary.imported_count(), summary.empty_count()), (4, 1));
+        assert_eq!(summary.not_joined, []);
+        // The pair is one photo, and the sidecar is with its own.
+        assert_eq!(shown_and_held(&ws), (3, 5), "{import_mode:?}");
+    }
+}
+
 /// Every file that a failed copy left has the same bytes, so the one the library holds may be of
 /// another photo. It is not stacked with the photo beside its copy.
 #[test]
@@ -3103,13 +3183,19 @@ fn an_empty_file_of_another_folder_is_not_stacked_with_held_files() {
     let src = TempDir::new().unwrap();
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
+    // An earlier version imported it.
     write_files(src.path(), &[("a/IMG_1.arw", b"")]);
-    import_all(&mut ws, src.path());
+    let album = ws.default_album_id();
+    let old = src.path().join("a/IMG_1.arw");
+    ws.import_asset_with(album, &old, &SignedImportOptions::default())
+        .unwrap();
     write_files(src.path(), &[("b/IMG_1.jpg", b"the jpeg")]);
     import_all(&mut ws, src.path());
     write_files(src.path(), &[("b/IMG_1.arw", b"")]);
     let summary = import_all(&mut ws, src.path());
-    assert_eq!((summary.imported_count(), summary.not_joined), (0, vec![]));
+    assert_eq!((summary.imported_count(), summary.empty_count()), (0, 2));
+    assert_eq!(summary.duplicate_count(), 1, "the JPEG, and no empty file");
+    assert_eq!(summary.not_joined, []);
     assert_eq!(shown_and_held(&ws), (2, 2));
 
     // Nor when a sidecar beside them is new.

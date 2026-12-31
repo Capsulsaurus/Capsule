@@ -3329,6 +3329,16 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "Archivos vacíos, probablemente copias fallidas, y sus archivos asociados. Se quedan donde están: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
+  "app.import_folders.count.empty_other": {
+    "message": "Archivos vacíos que, por su nombre, no son fotos ni vídeos. Se quedan donde están: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Omitidos como pediste: {count}",
     "origin": "machine",

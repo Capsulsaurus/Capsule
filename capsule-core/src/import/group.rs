@@ -74,16 +74,22 @@ pub fn keep_one_primary(members: &mut [(PathBuf, MemberRole)]) {
     members[..=best].rotate_right(1);
 }
 
+/// Whether the name of `path` is one of a picture or a video.
+#[must_use]
+pub fn is_media(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        let ext = ext.to_string_lossy().to_lowercase();
+        let ext = ext.as_str();
+        is_raw(ext) || is_primary(ext) || is_video(ext) || OTHER_MEDIA_EXTS.contains(&ext)
+    })
+}
+
 /// Whether the name of `path` is one a sidecar can have: it has an extension, and that is not one
 /// of a picture or a video. Whether it is a sidecar depends on the photos beside it
 /// ([`attach_sidecars`]).
 #[must_use]
 pub fn may_be_sidecar(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| {
-        let ext = ext.to_string_lossy().to_lowercase();
-        let ext = ext.as_str();
-        !is_raw(ext) && !is_primary(ext) && !is_video(ext) && !OTHER_MEDIA_EXTS.contains(&ext)
-    })
+    path.extension().is_some() && !is_media(path)
 }
 
 /// `name.ext` of `name.ext.N`, where `N` is a number.

@@ -113,6 +113,10 @@ fn forecast(
         .iter()
         .map(|(path, note)| (path.clone(), FileForecast::Skip(note.into())))
         .collect();
+    files.extend(plan.empty.iter().map(|(path, why)| {
+        let outcome = ImportOutcome::Empty(why.clone());
+        (path.clone(), FileForecast::Skip(outcome))
+    }));
     for (candidate, decision) in &plan.actions {
         let settled = decision.settled_outcomes(candidate).into_iter();
         files.extend(settled.map(|(path, outcome)| {

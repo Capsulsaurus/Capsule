@@ -17,6 +17,7 @@
 //! sidecars left by pre-signed-path libraries. The pure planner (`import::planner`) is unchanged:
 //! it still decides *what* to import; the executor decides *how* to commit it.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use crate::db::rows::{AssetStackRow, StackMemberRow};
 use crate::decoder::SystemDecoder;
 use crate::import::archive::FileTimes;
 use crate::import::attributes;
+use crate::import::empty::{EmptyFile, Filled, without_empty};
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -223,7 +225,7 @@ pub(crate) fn execute_batched(
         let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
         let summary = ImportExecutionSummary {
             stopped: Some(found.into()),
-            not_reached: files.sum::<usize>() + plan.notes.len(),
+            not_reached: files.sum::<usize>() + plan.notes.len() + plan.empty.len(),
             ..ImportExecutionSummary::default()
         };
         on_event(ImportProgressEvent::ImportCompleted {
@@ -311,6 +313,13 @@ fn run_batches(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
+    for (path, outcome) in record_empty(&mut record, &plan.empty, |path| plan.seen(path)) {
+        on_event(ImportProgressEvent::SourceNoted {
+            path: path.clone(),
+            outcome: outcome.clone(),
+        });
+        summary.outcomes.push((path, outcome));
+    }
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, source, shares);
     let mut decider = Decider::new(config, source)
@@ -369,26 +378,36 @@ fn run_batches(
                     });
 
                     let taken = sources.take(i, candidate, &mut copies);
-                    let decided = Decided::of(plan, candidate, taken, &mut decider, workspace)?;
-                    summary.decided.add(&decided.decision, decided.size);
-                    let run = Run {
-                        config,
-                        destinations: &mut destinations,
-                        copies: &mut copies,
-                        record: &mut record,
-                        reader: &reader,
-                        decider: &mut decider,
-                        rejoined: &rejoined,
-                        stopped: &mut stopped,
-                        not_joined: &mut summary.not_joined,
-                    };
-                    let outcomes = execute_candidate(candidate, decided, workspace, run)?;
-                    // One that turned out to be only copies carried nothing into the library.
-                    let imported = outcomes
-                        .iter()
-                        .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
-                    enriched_candidates +=
-                        u64::from(imported && copies.folded(candidate.primary_path()).is_some());
+                    let (filled, gone) = filled_of(candidate, taken, &decider);
+                    let mut outcomes =
+                        record_empty(&mut record, &filled.empty, |path| plan.seen(path));
+                    if let Some(left) = filled.candidate.as_deref() {
+                        let taken = (filled.files, gone);
+                        let mut decided = Decided::of(plan, left, taken, &mut decider, workspace)?;
+                        for (path, _) in &filled.empty {
+                            decided.seen.insert(path.clone(), plan.seen(path));
+                        }
+                        summary.decided.add(&decided.decision, decided.size);
+                        let run = Run {
+                            whole: candidate,
+                            config,
+                            destinations: &mut destinations,
+                            copies: &mut copies,
+                            record: &mut record,
+                            reader: &reader,
+                            decider: &mut decider,
+                            rejoined: &rejoined,
+                            stopped: &mut stopped,
+                            not_joined: &mut summary.not_joined,
+                        };
+                        outcomes.extend(execute_candidate(left, decided, workspace, run)?);
+                        // One that turned out to be only copies carried nothing into the library.
+                        let imported = outcomes
+                            .iter()
+                            .any(|(_, o)| matches!(o, ImportOutcome::Imported { .. }));
+                        enriched_candidates +=
+                            u64::from(imported && copies.folded(left.primary_path()).is_some());
+                    }
 
                     on_event(ImportProgressEvent::CandidateCompleted {
                         index: i as u64,
@@ -423,7 +442,8 @@ fn run_batches(
     if stopped.is_some() {
         let files: usize = plan.actions.iter().map(|(c, _)| c.source_paths.len()).sum();
         let files = files - rejoined.len();
-        summary.not_reached = (files + plan.notes.len()).saturating_sub(summary.outcomes.len());
+        summary.not_reached =
+            (files + plan.notes.len() + plan.empty.len()).saturating_sub(summary.outcomes.len());
         summary.stopped = stopped;
     }
     on_event(ImportProgressEvent::ImportCompleted {
@@ -436,6 +456,7 @@ fn run_batches(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        empty = summary.empty_count(),
         not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,
@@ -868,6 +889,42 @@ impl<'a> RunCopies<'a> {
     }
 }
 
+/// `candidate` without its empty files, with what was read of the others ([`Sources::take`]).
+pub(crate) fn filled_of<'c>(
+    candidate: &'c ImportCandidate,
+    (taken, gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+    decider: &Decider<'_>,
+) -> (Filled<'c, Result<Taken, ReadError>>, Option<ImportStop>) {
+    if gone.is_some() {
+        // The next run takes all of it.
+        let filled = Filled {
+            candidate: Some(Cow::Borrowed(candidate)),
+            files: taken,
+            empty: Vec::new(),
+        };
+        return (filled, gone);
+    }
+    let seen = |taken: &Result<Taken, ReadError>| taken.as_ref().ok().map(Taken::seen);
+    let filled = without_empty(candidate, taken, seen, |path| decider.is_rejoined(path));
+    (filled, gone)
+}
+
+/// Record that the `empty` files are not imported, and tell it.
+pub(crate) fn record_empty(
+    record: &mut RunRecorder,
+    empty: &[(PathBuf, EmptyFile)],
+    seen: impl Fn(&Path) -> SeenSource,
+) -> Vec<(PathBuf, ImportOutcome)> {
+    empty
+        .iter()
+        .map(|(path, why)| {
+            let outcome = ImportOutcome::Empty(why.clone());
+            record.skipped(path, seen(path), &outcome);
+            (path.clone(), outcome)
+        })
+        .collect()
+}
+
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
 /// A candidate whose files were read, with what is to become of it. Shared with the
@@ -1056,6 +1113,8 @@ impl Decided {
 
 /// What one candidate's execution needs of the run it is in.
 struct Run<'r, 'p> {
+    /// The candidate as it was found, with the empty files that are not imported.
+    whole: &'r ImportCandidate,
     config: &'r ImportConfig,
     destinations: &'r mut Destinations<'p>,
     copies: &'r mut RunCopies<'p>,
@@ -1078,6 +1137,7 @@ fn execute_candidate(
     run: Run<'_, '_>,
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
     let Run {
+        whole,
         config,
         destinations,
         copies,
@@ -1198,7 +1258,7 @@ fn execute_candidate(
         // Recorded first, under the id the asset gets, so a kill at any point can be settled.
         let group = if relocates {
             GroupText::of(
-                candidate,
+                whole,
                 |path| decided.seen(path),
                 |path| rejoined.asset(path),
             )

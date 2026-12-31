@@ -659,6 +659,8 @@
     <string name="app_import_folders_count_by_file">Nach ihrer Datei datiert, weil sie keine Aufnahmezeit nennen: %s</string>
     <string name="app_import_folders_count_damaged">Importiert, aber das Bild ist nicht lesbar: %s</string>
     <string name="app_import_folders_count_duplicates">Bereits in der Mediathek oder doppelt in den Ordnern: %s</string>
+    <string name="app_import_folders_count_empty">Leere Dateien, wohl misslungene Kopien, und ihre Begleitdateien. Sie bleiben, wo sie sind: %s</string>
+    <string name="app_import_folders_count_empty_other">Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: %s</string>
     <string name="app_import_folders_count_excluded">Wie gewünscht ausgelassen: %s</string>
     <string name="app_import_folders_count_failed">Nicht lesbar oder nicht importierbar: %s</string>
     <string name="app_import_folders_count_import_time">Ohne Datum, haben daher die Zeit des Imports: %s</string>
