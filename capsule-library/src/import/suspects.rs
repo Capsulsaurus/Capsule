@@ -191,7 +191,7 @@ impl Looks {
     }
 
     /// The damaged files among those of a run that ended in `ends`. A whole copy that the library has
-    /// now is named as its asset, and looked at there if its source is gone.
+    /// now is named as its asset, and looked at there if its source is gone. One in the trash is not.
     pub(crate) fn of_run(
         &self,
         workspace: &Workspace,
@@ -199,7 +199,8 @@ impl Looks {
     ) -> BTreeMap<PathBuf, Suspect> {
         let was_left = |path: &Path| ends.get(path) == Some(&RunEnd::Damaged);
         let place = |path: &Path| match ends.get(path) {
-            Some(RunEnd::In(asset)) => {
+            // A photo in the trash is no copy to rely on. The file it is a copy of is, if it is there.
+            Some(RunEnd::In(asset)) if !(workspace.is_trashed(asset) && path.exists()) => {
                 let moved = workspace.original_path(asset).filter(|_| !path.exists());
                 let at = moved.unwrap_or_else(|| path.to_path_buf());
                 (at, CopyOf::Asset(asset.to_string()))
@@ -279,7 +280,7 @@ impl Looks {
 impl ImportActionPlan {
     /// Look in the library for what the damaged files are copies of, where the sources had nothing:
     /// among the photos with the name of the file. One of another name is not found. A photo is named
-    /// only if its original is here and has the bytes.
+    /// only if it is not in the trash, and its original is here and has the bytes.
     ///
     /// # Errors
     ///
@@ -289,18 +290,27 @@ impl ImportActionPlan {
     }
 }
 
-/// Whether the original of the asset `id` has the bytes that the damaged file at `path` has once. The
-/// index knows a photo whose original is lost, elsewhere or changed on the disk too.
-fn holds(workspace: &Workspace, id: &str, path: &Path, damage: Damage) -> bool {
-    let original = id.parse().ok().and_then(|id| workspace.original_path(&id));
-    original.is_some_and(|original| match damage {
-        Damage::WrittenTwice { half } => is_the_first(&original, path, half),
+/// The original of the asset `id`, unless it is in the trash: whoever empties that deletes it.
+fn kept_original(workspace: &Workspace, id: &Uuid) -> Option<PathBuf> {
+    let original = workspace.original_path(id);
+    original.filter(|_| !workspace.is_trashed(id))
+}
+
+/// Whether the asset `id` is not in the trash, and its original has the bytes that the damaged file at
+/// `path` has once. The index knows a photo whose original is lost, elsewhere or changed on the disk too.
+fn holds(workspace: &Workspace, id: &Uuid, path: &Path, damage: Damage) -> bool {
+    kept_original(workspace, id).is_some_and(|original| match damage {
+        // An import that was told to take damaged files may have brought in a half that is one.
+        Damage::WrittenTwice { half } => {
+            is_the_first(&original, path, half) && !is_damaged(&original)
+        }
         _ => begins_with(&original, path),
     })
 }
 
 /// Name for each damaged one of `suspects` without a whole copy the photo of the library that is one.
-/// A photo that was named before is not if its original does not have the bytes.
+/// A photo that was named before gives way to another one with its hash if it is in the trash or its
+/// original does not have the bytes.
 fn look_in_library(
     suspects: &mut BTreeMap<PathBuf, Suspect>,
     workspace: &Workspace,
@@ -309,11 +319,20 @@ fn look_in_library(
         let Judgement::Damaged(damage) = suspect.judgement else {
             continue;
         };
-        if let Some(CopyOf::Asset(id)) = &suspect.copy_of
-            && !holds(workspace, id, path, damage)
-        {
-            tracing::warn!(path = %path.display(), asset = %id, "import: the original of a photo does not have the bytes that its record says");
-            suspect.copy_of = None;
+        if let Some(CopyOf::Asset(id)) = &suspect.copy_of {
+            let named: Option<Uuid> = id.parse().ok();
+            let mut found = named.filter(|id| holds(workspace, id, path, damage));
+            if found.is_none() {
+                tracing::debug!(path = %path.display(), asset = %id, "import: a photo is no whole copy; it is in the trash or its original does not have the bytes");
+                let hash = named.and_then(|id| workspace.asset(&id));
+                let same = match hash {
+                    Some(asset) => workspace.db().ids_by_hash(&asset.sidecar.hash.to_hex())?,
+                    None => Vec::new(),
+                };
+                let mut same = same.iter().filter_map(|id| id.parse().ok());
+                found = same.find(|id| holds(workspace, id, path, damage));
+            }
+            suspect.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
         }
         if suspect.copy_of.is_some() {
             continue;
@@ -321,7 +340,7 @@ fn look_in_library(
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let named = workspace.db().assets_named(&name, MAX_COMPARED)?;
         let found = named.into_iter().find(|id| {
-            let original = workspace.original_path(id);
+            let original = kept_original(workspace, id);
             original.is_some_and(|original| begins_with(&original, path) && !is_damaged(&original))
         });
         suspect.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
