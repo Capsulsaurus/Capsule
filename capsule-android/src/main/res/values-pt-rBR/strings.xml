@@ -665,7 +665,9 @@
     <string name="app_import_folders_count_failed">Não puderam ser lidos ou importados: %s</string>
     <string name="app_import_folders_count_import_time">Sem data, então receberam a hora da importação: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
+    <string name="app_import_folders_count_left_damaged">Arquivos danificados e o que pertence a eles. Ficam onde estão: %s</string>
     <string name="app_import_folders_count_links">Links para pastas, não seguidos: %s</string>
+    <string name="app_import_folders_count_lost_before">Fotos que a biblioteca tinha perdido e que entram como novas, sem o álbum, as edições e a classificação de antes: %s</string>
     <string name="app_import_folders_count_no_preview">Em um formato que o Capsule ainda não mostra: %s</string>
     <string name="app_import_folders_count_not_joined">Importados, mas exibidos separados da sua foto: %s</string>
     <string name="app_import_folders_count_not_reached">Não alcançados antes da parada: %s</string>

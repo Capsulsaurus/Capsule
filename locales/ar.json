@@ -3339,11 +3339,6 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
-  "app.import_folders.count.left_damaged": {
-    "message": "ملفات تالفة، وما يخصّها. تبقى في مكانها: {count}",
-    "origin": "machine",
-    "source": "78a86c24b469ce69"
-  },
   "app.import_folders.count.excluded": {
     "message": "مستبعدة بناءً على طلبك: {count}",
     "origin": "machine",
@@ -3364,10 +3359,20 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "ملفات تالفة، وما يخصّها. تبقى في مكانها: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "روابط إلى مجلدات لم تُتبع: {count}",
     "origin": "machine",
     "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.lost_before": {
+    "message": "صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
   },
   "app.import_folders.count.no_preview": {
     "message": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",

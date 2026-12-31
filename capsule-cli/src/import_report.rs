@@ -340,6 +340,9 @@ pub struct ImportReport {
     pub duplicates: usize,
     /// Files whose copy is now the original that the library had lost.
     pub originals_put_back: usize,
+    /// Photos among the imported ones that the library had lost with all their files, so that they are
+    /// new ones, without the album, the edits and the rating they had.
+    pub lost_photos_imported: usize,
     /// Files that could not be read or committed, and those whose original the library lost and could
     /// not take from them.
     pub errors: usize,
@@ -426,6 +429,7 @@ impl ImportReport {
             left_in_place: summary.left_in_place_count(),
             duplicates: summary.duplicate_count(),
             originals_put_back: summary.put_back_count(),
+            lost_photos_imported: summary.decided.lost_before,
             errors: summary.error_count(),
             empty: summary.empty_count(),
             beside_empty: summary.beside_empty_count(),
@@ -803,6 +807,7 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     );
     say_copies(&mut facts, report.duplicates);
     say_put_back(&mut facts, report.originals_put_back);
+    say_lost_before(&mut facts, report.lost_photos_imported);
     facts.plain(
         report.excluded,
         "was left out by --exclude",
@@ -875,6 +880,17 @@ pub(crate) fn say_put_back(facts: &mut Facts, count: usize) {
         count,
         "original that the library had lost is back, from a file that stays where it is",
         "originals that the library had lost are back, from files that stay where they are",
+    );
+}
+
+/// Say how many photos came in as new ones because the library had lost all of them.
+pub(crate) fn say_lost_before(facts: &mut Facts, count: usize) {
+    facts.plain(
+        count,
+        "photo that the library had lost came in as a new one, without the album, the edits and the \
+         rating it had",
+        "photos that the library had lost came in as new ones, without the albums, the edits and the \
+         ratings they had",
     );
 }
 

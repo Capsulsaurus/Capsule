@@ -38,6 +38,7 @@ fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
             duplicates: 1,
             errors: 0,
             total_size: 1234,
+            lost_before: 0,
         },
         ..ImportExecutionSummary::default()
     }

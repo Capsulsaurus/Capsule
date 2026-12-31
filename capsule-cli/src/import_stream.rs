@@ -30,7 +30,7 @@ use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
     DamagedFileLine, NOT_JOINED, NotJoinedFile, TextLeft, damaged_files, damaged_sentence,
     empty_sentence, not_joined_sentence, original_lost, say_attributes, say_copies, say_damaged,
-    say_empty, say_put_back, say_set_aside, say_stand_in_dates,
+    say_empty, say_lost_before, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -173,6 +173,9 @@ pub struct StreamImportReport {
     pub duplicates: usize,
     /// Files whose copy is now the original that the library had lost.
     pub originals_put_back: usize,
+    /// Photos among the imported ones that the library had lost with all their files, so that they are
+    /// new ones, without the album, the edits and the rating they had.
+    pub lost_photos_imported: usize,
     /// Files that could not be read or committed, and those whose original the library lost and could
     /// not take from them.
     pub errors: usize,
@@ -307,6 +310,7 @@ impl StreamImportReport {
             retained: count(StreamFileStatus::Retained) + count(StreamFileStatus::UploadPaused),
             duplicates: count(StreamFileStatus::Duplicate),
             originals_put_back: count(StreamFileStatus::OriginalPutBack),
+            lost_photos_imported: run.lost_before,
             errors: count(StreamFileStatus::Failed) + count(StreamFileStatus::OriginalLost),
             empty: count(StreamFileStatus::Empty),
             beside_empty: count(StreamFileStatus::BesideEmpty),
@@ -431,6 +435,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
     );
     say_copies(&mut facts, report.duplicates);
     say_put_back(&mut facts, report.originals_put_back);
+    say_lost_before(&mut facts, report.lost_photos_imported);
     facts.plain(
         report.excluded,
         "was left out by --exclude",
