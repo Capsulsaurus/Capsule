@@ -6,16 +6,18 @@ use std::collections::{BTreeSet, HashSet};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::Action;
 use capsule_core::culling::GroupCullState;
+use capsule_core::metadata::crdt::Stamp;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership, StackRole};
 use capsule_core::sidecar::{
-    Merged, Region, RegionShape, STACK_DOC_SCHEMA_V1, StackDocV1, live_region, normalize_label,
-    write_region,
+    Merged, Region, RegionShape, STACK_DOC_SCHEMA_V1, SidecarV1, StackDocV1, live_region,
+    normalize_label, write_region,
 };
 use uuid::Uuid;
 
 use super::album::{
     read_doc_file, remember_version, remove_label, seen_versions, stack_doc_path, write_record,
 };
+use super::held_assets::{marked_hidden, stack_of};
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 use crate::library::rebuild::write_stack;
 use crate::stacks::{Member, stands_for};
@@ -102,13 +104,15 @@ impl Workspace {
         })
     }
 
-    /// Whether an asset is currently hidden — `false` if never written or the asset is unknown
-    /// (the wire-absent default is *visible*).
+    /// Whether an asset is hidden: it is marked so, or another file of its stack is that is not in the
+    /// trash, because a stack is hidden as a whole. `false` for an unknown asset. Every view, export and
+    /// link asks this, and not the asset's own mark
+    /// ([Organization — Hidden Assets](https://docs/design/organization/#hidden-assets)).
     pub fn is_hidden(&self, asset_id: &Uuid) -> bool {
-        self.assets
-            .get(asset_id)
-            .and_then(|a| a.sidecar.hidden.get().copied())
-            .unwrap_or_default()
+        self.assets.get(asset_id).is_some_and(|asset| {
+            marked_hidden(asset)
+                || stack_of(asset).is_some_and(|stack| self.assets.has_hidden(&stack))
+        })
     }
 
     /// Set (or clear, with `None`) this asset's stack membership (LWW register) and emit a
@@ -123,10 +127,49 @@ impl Workspace {
         if let Some(m) = &membership {
             self.check_stack_album(asset_id, m.stack_id)?;
         }
+        let stack = membership.as_ref().map(|m| m.stack_id);
+        let hides = stack.is_some_and(|stack| self.hides_stack(asset_id, &stack));
         let stamp = self.next_stamp(asset_id)?;
-        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.stack_membership.set(membership, stamp);
-        })
+        let mut next =
+            vec![
+                self.next_state(asset_id, Action::MetadataUpdate, None, move |s, _| {
+                    s.stack_membership.set(membership, stamp.clone());
+                    if hides && s.hidden.get() != Some(&true) {
+                        s.hidden.set(true, stamp);
+                    }
+                })?,
+            ];
+        if let Some(stack) = stack.filter(|_| hides) {
+            next.extend(self.hidden_with(&stack, &[*asset_id])?);
+        }
+        self.commit_states(next)
+    }
+
+    /// Whether `stack` is hidden once `asset_id` is in it.
+    fn hides_stack(&self, asset_id: &Uuid, stack: &Uuid) -> bool {
+        let joins = self.assets.get(asset_id);
+        self.assets.has_hidden(stack)
+            || joins.is_some_and(|asset| marked_hidden(asset) && !asset_is_deleted(asset))
+    }
+
+    /// The members of `stack` that are neither marked hidden nor in the trash, but for `without`, with
+    /// the mark.
+    fn hidden_with(&mut self, stack: &Uuid, without: &[Uuid]) -> Result<Vec<AssetState>> {
+        let members = self.assets.members_of(stack).into_iter();
+        let shown: Vec<Uuid> = members
+            .filter(|member| !member.in_trash && member.sidecar.hidden.get() != Some(&true))
+            .map(|member| member.sidecar.uuid)
+            .filter(|id| !without.contains(id))
+            .collect();
+        let mut next = Vec::with_capacity(shown.len());
+        for id in shown {
+            tracing::debug!(asset_id = %id, stack_id = %stack, "stack: a member is hidden with its stack");
+            let stamp = self.next_stamp(&id)?;
+            next.push(self.next_state(&id, Action::MetadataUpdate, None, |s, _| {
+                s.hidden.set(true, stamp);
+            })?);
+        }
+        Ok(next)
     }
 
     /// Put `asset_id` into a stack as `membership` says, and let it stand for the stack in place of the
@@ -141,21 +184,36 @@ impl Workspace {
         membership: StackMembership,
         before: &[Uuid],
     ) -> Result<()> {
-        self.check_stack_album(asset_id, membership.stack_id)?;
+        let stack = membership.stack_id;
+        self.check_stack_album(asset_id, stack)?;
+        let hides = self.hides_stack(asset_id, &stack);
+        let hide = |s: &mut SidecarV1, stamp: Stamp| {
+            if hides && s.hidden.get() != Some(&true) {
+                s.hidden.set(true, stamp);
+            }
+        };
         let stamp = self.next_stamp(asset_id)?;
         let mut next = vec![
             self.next_state(asset_id, Action::MetadataUpdate, None, |s, _| {
-                s.stack_membership.set(Some(membership), stamp);
+                s.stack_membership.set(Some(membership), stamp.clone());
+                hide(s, stamp);
             })?,
         ];
         for id in before {
-            let stamp = self.next_stamp(id)?;
+            let (stamp, in_trash) = (self.next_stamp(id)?, self.is_trashed(id));
             next.push(self.next_state(id, Action::MetadataUpdate, None, |s, _| {
                 if let Some(Some(mut held)) = s.stack_membership.get().cloned() {
                     held.role = StackRole::Member;
-                    s.stack_membership.set(Some(held), stamp);
+                    s.stack_membership.set(Some(held), stamp.clone());
+                }
+                if !in_trash {
+                    hide(s, stamp);
                 }
             })?);
+        }
+        if hides {
+            let written: Vec<Uuid> = before.iter().copied().chain([*asset_id]).collect();
+            next.extend(self.hidden_with(&stack, &written)?);
         }
         self.commit_states(next)
     }

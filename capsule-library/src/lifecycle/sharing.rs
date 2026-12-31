@@ -1,6 +1,8 @@
 //! View-only share links — the [`ShareLinkIssuer`] half of the workspace and the scope
 //! material it encapsulates.
 
+use std::collections::BTreeSet;
+
 use capsule_core::crypto::provenance::ManifestCore;
 use capsule_core::sharing::{
     HiddenAssets, LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId,
@@ -10,6 +12,7 @@ use capsule_core::sharing::{
 use capsule_core::sidecar::{ExportPrivacy, sidecar_for_export};
 use uuid::Uuid;
 
+use super::held_assets::stack_of;
 use super::{AssetState, Workspace, asset_is_deleted, now_rfc3339};
 
 impl Workspace {
@@ -28,7 +31,8 @@ impl Workspace {
             .any(|asset| self.is_hidden_with_photo(&asset.asset_id))
     }
 
-    /// How many hidden photos a link over `scope` leaves out. None when the scope is one asset.
+    /// How many hidden photos a link over `scope` leaves out, each stack counted once and an attached
+    /// file with its photo. None when the scope is one asset.
     ///
     /// # Errors
     ///
@@ -38,14 +42,26 @@ impl Workspace {
         scope: ShareScope,
         hidden: HiddenAssets,
     ) -> std::result::Result<usize, SharingError> {
-        let all = self.covered_assets(scope, HiddenAssets::Included)?.len();
-        Ok(all - self.covered_assets(scope, hidden)?.len())
+        if hidden == HiddenAssets::Included || matches!(scope, ShareScope::Asset(_)) {
+            return Ok(0);
+        }
+        let all = self.covered_assets(scope, HiddenAssets::Included)?;
+        let left_out: BTreeSet<Uuid> = all
+            .into_iter()
+            .filter(|asset| self.is_hidden_with_photo(&asset.asset_id))
+            .map(|asset| self.photo_of(&asset.asset_id).unwrap_or(asset.asset_id))
+            .map(|photo| {
+                let stack = self.assets.get(&photo).and_then(stack_of);
+                stack.unwrap_or(photo)
+            })
+            .collect();
+        Ok(left_out.len())
     }
 
     /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of
     /// the album that is not in trash. An asset in trash is not shareable: asset scope refuses it,
-    /// and album scope leaves it out. Album scope leaves a hidden photo out too, with the files
-    /// attached to it, unless `hidden` includes them.
+    /// and album scope leaves it out. Album scope leaves a hidden photo out too, with its stack and the
+    /// files attached to it, unless `hidden` includes them.
     fn covered_assets(
         &self,
         scope: ShareScope,
@@ -165,8 +181,8 @@ impl Workspace {
     /// own keys, opaque id, scope encapsulation and expiry.
     ///
     /// Call it straight after [`create_link`](ShareLinkIssuer::create_link): the link holds the
-    /// keys of what the scope covered then, so an asset added in between is listed but does not
-    /// open.
+    /// keys of what the scope covered then, so an asset added or shown again in between is listed but
+    /// does not open.
     ///
     /// The record is sealed with a fresh nonce on every call, so two calls for one link yield
     /// two different `metadata_hash`es; publish once per link and register what that call

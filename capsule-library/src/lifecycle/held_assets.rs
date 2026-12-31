@@ -98,6 +98,13 @@ impl HeldAssets {
             .collect()
     }
 
+    /// Whether a member of `stack` that is not in the trash is marked hidden.
+    pub(super) fn has_hidden(&self, stack: &Uuid) -> bool {
+        let held = self.stacks.get(stack).into_iter().flatten();
+        held.filter_map(|id| self.get(id))
+            .any(|asset| marked_hidden(asset) && !asset_is_deleted(asset))
+    }
+
     /// Which member stands for `stack` ([`stands_for`]), with `newer` in place of what is held of it.
     pub(super) fn stands_for(&self, stack: &Uuid, newer: Option<&AssetState>) -> Option<Uuid> {
         let held = self.stacks.get(stack).into_iter().flatten();
@@ -182,6 +189,11 @@ impl HeldAssets {
         self.stacks.clear();
         self.left.clear();
     }
+}
+
+/// Whether `asset` itself is marked hidden, whatever its stack is.
+pub(super) fn marked_hidden(asset: &AssetState) -> bool {
+    asset.sidecar.hidden.get().copied().unwrap_or_default()
 }
 
 /// The stack that the register of `asset` puts it in.

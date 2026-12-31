@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use uuid::Uuid;
 
+use super::super::held_assets::marked_hidden;
 use super::super::provenance::Deletion;
 use super::super::search::{Places, SearchScope};
 use super::super::{AssetState, LifecycleError, MAX_RATING, Result, Workspace, asset_is_deleted};
@@ -142,8 +143,8 @@ impl Workspace {
                 let touched = is_named || stack_id.is_some_and(|stack| stacks.contains(&stack));
                 let trashed = asset_is_deleted(asset);
                 let changes = match verb {
-                    BulkVerb::Hide => !trashed && !self.is_hidden(&asset_id),
-                    BulkVerb::Unhide => !trashed && self.is_hidden(&asset_id),
+                    BulkVerb::Hide => !trashed && !marked_hidden(asset),
+                    BulkVerb::Unhide => !trashed && marked_hidden(asset),
                     BulkVerb::Trash(_) => !trashed,
                     BulkVerb::Restore => self.trash_entry(&asset_id).is_some_and(|entry| {
                         entry.is_restorable_at(now) && (is_named || !entry.departed)

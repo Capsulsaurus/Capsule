@@ -759,13 +759,26 @@ fn an_album_link_leaves_hidden_photos_out_unless_asked() {
     };
     let hidden = import("hidden.jpg", b"\xFF\xD8\xFF hidden");
     let file = import("file.jpg", b"\xFF\xD8\xFF attached to the hidden one");
+    let raw = import("hidden.arw", b"the RAW of the hidden one, without the mark");
     ws.set_attachment(&file, Some(hidden)).unwrap();
+    let stack_id = Uuid::now_v7();
+    for id in [hidden, raw] {
+        let membership = capsule_core::sidecar::sidecar_v1::StackMembership {
+            stack_id,
+            stack_type: capsule_core::domain::StackType::RawJpeg,
+            role: capsule_core::sidecar::sidecar_v1::StackRole::Member,
+            member_index: None,
+            unknown: Default::default(),
+        };
+        ws.set_stack_membership(&id, Some(membership)).unwrap();
+    }
     ws.set_hidden(&hidden, true).unwrap();
+    assert_eq!(ws.asset(&raw).unwrap().sidecar.hidden.get(), None);
     let scope = ShareScope::Album(album);
 
     for (choice, covered, left_out) in [
-        (HiddenAssets::LeftOut, vec![shown], 2),
-        (HiddenAssets::Included, vec![shown, hidden, file], 0),
+        (HiddenAssets::LeftOut, vec![shown], 1),
+        (HiddenAssets::Included, vec![shown, hidden, file, raw], 0),
     ] {
         assert_eq!(ws.hidden_left_out(scope, choice), Ok(left_out));
         assert_eq!(ws.shares_hidden(scope, choice), left_out == 0);
@@ -781,7 +794,7 @@ fn an_album_link_leaves_hidden_photos_out_unless_asked() {
         let reader = open_record(&link, &publication);
         let listed: Vec<Uuid> = reader.record().assets.iter().map(|a| a.asset_id).collect();
         assert_eq!(listed.len(), covered.len());
-        for asset in [shown, hidden, file] {
+        for asset in [shown, hidden, file, raw] {
             let expected = covered.contains(&asset);
             let address = head_core(&ws, &asset).ciphertext_hash;
             assert_eq!(material.file_key(&asset).is_ok(), expected, "its key");
@@ -789,6 +802,8 @@ fn an_album_link_leaves_hidden_photos_out_unless_asked() {
             assert_eq!(publication.serves.contains(&address), expected, "its bytes");
         }
     }
+
+    assert!(ws.shares_hidden(ShareScope::Asset(raw), HiddenAssets::LeftOut));
 
     // A hidden photo that is named by its id is shared.
     let one = ShareScope::Asset(hidden);

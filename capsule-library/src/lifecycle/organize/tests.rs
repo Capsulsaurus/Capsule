@@ -374,6 +374,28 @@ fn burst(stack_id: Uuid) -> Option<StackMembership> {
     })
 }
 
+/// Another device's hiding of a stack comes one record after the other, and an earlier build took a file
+/// into a hidden stack without the mark. The stack counts as hidden all the same.
+#[test]
+fn a_stack_of_which_one_file_is_marked_counts_as_hidden() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Shoot").unwrap();
+    let [a, b, other] = import_trio(&mut ws, album, src.path());
+    let stack = burst(Uuid::now_v7());
+    ws.set_stack_membership(&a, stack.clone()).unwrap();
+    ws.set_stack_membership(&b, stack.clone()).unwrap();
+    ws.set_hidden(&a, true).unwrap();
+    assert!(ws.is_hidden(&a) && ws.is_hidden(&b) && !ws.is_hidden(&other));
+    assert_eq!(ws.asset(&b).unwrap().sidecar.hidden.get(), None);
+    // Hiding the stack marks the one that has no mark.
+    let marked = ws.apply_bulk(&[a], BulkVerb::Hide, false).unwrap();
+    assert_eq!(marked.iter().map(|c| c.asset_id).collect::<Vec<_>>(), [b]);
+    // A hidden photo hides those it is stacked with, and one that joins a hidden stack is marked.
+    ws.set_stack_membership(&other, stack).unwrap();
+    assert_eq!(ws.asset(&other).unwrap().sidecar.hidden.get(), Some(&true));
+}
+
 /// Regions are signed `metadata-update`s: add, label, unlabel and delete each land in the
 /// sidecar, the asset still verifies, and the regions survive a reopen.
 #[test]

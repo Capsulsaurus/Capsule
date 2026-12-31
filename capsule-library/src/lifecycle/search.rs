@@ -169,10 +169,10 @@ impl Records {
     }
 }
 
-fn view_of(asset: &AssetState) -> View {
+fn view_of(ws: &Workspace, asset: &AssetState) -> View {
     if asset_is_deleted(asset) {
         View::Trash
-    } else if asset.sidecar.hidden.get().copied().unwrap_or(false) {
+    } else if ws.is_hidden(&asset.asset_id) {
         View::Hidden
     } else {
         View::Visible
@@ -336,7 +336,7 @@ impl Workspace {
         let mut found = Vec::new();
         let mut confirm = |asset: &AssetState| {
             let attached = || self.photo_of(&asset.asset_id).is_some();
-            if view_of(asset) != view || (!asset_is_deleted(asset) && attached()) {
+            if view_of(self, asset) != view || (!asset_is_deleted(asset) && attached()) {
                 return;
             }
             let context = AssetContext {
@@ -479,7 +479,7 @@ impl Workspace {
             .filter(|(_, name)| !name.is_empty())
             .collect();
         SearchRow {
-            view: view_of(asset),
+            view: view_of(self, asset),
             caption: sidecar.caption.get().cloned().unwrap_or_default(),
             captured: sidecar
                 .effective_capture_time()
