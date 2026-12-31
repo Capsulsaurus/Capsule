@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "ربما تالفة، وتُستورد مع ذلك: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "استُوردت لكن تعذّرت قراءة الصورة: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "ملفات تالفة تُستورد كما هي: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "موجودة في المكتبة أو مكررة في المجلدات: {count}",
@@ -3438,6 +3446,34 @@
     "message": "ملفات بيانات وصفية بلا صورتها: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "تالفة، ولم يُعثر على نسخة سليمة",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "تالفة، وعُثر على نسخة سليمة",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "عند الإيقاف تبقى في مكانها وترى أي ملفات هي.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "النسخة السليمة موجودة في المكتبة.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "ربما تالفة",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "استيراد الملفات التالفة أيضًا",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "النسخة السليمة: {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "ينسخ Capsule صورك إلى المكتبة. لا يتغيّر ولا يُحذف أي شيء في المجلدات التي تختارها.",

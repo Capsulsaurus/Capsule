@@ -1869,6 +1869,50 @@ fn a_check_shows_what_an_import_would_do_and_what_it_should_leave_out() {
 }
 
 #[gtk4::test]
+fn a_damaged_video_is_listed_and_stays_until_it_is_asked_for() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    write_photo(&new.join("one.png"));
+    // Its data goes on for 40,000 bytes, by what it says of itself.
+    let mut video = b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x9C\x48mdat".to_vec();
+    video.resize(30_000, 7);
+    std::fs::write(new.join("cut.mp4"), video).unwrap();
+    let cut = new.join("cut.mp4").display().to_string();
+    let app = App::open(&path);
+    app.window.import([new]);
+    app.wait_for(&app.import_say("description"));
+    let is_listed = || {
+        let texts = app.texts();
+        let times = texts.iter().filter(|text| **text == cut).count();
+        texts.contains(&app.import_say("damaged.alone")) && times == 1
+    };
+
+    app.press(&app.import_say("check.action"));
+    app.wait_until("it in the check", is_listed);
+    app.press(&app.import_say("start"));
+    app.wait_for(&app.strings.get("app.import.run.done.title"));
+    app.wait_until("it in the report", is_listed);
+    assert_eq!(app.reports("imported"), Some(1));
+    assert_eq!(app.reports("left_damaged"), Some(1));
+
+    let title = app.import_say("damaged.title");
+    let switches = app.shown::<adw::SwitchRow>().into_iter();
+    let mut switches = switches.filter(|row| {
+        use adw::prelude::PreferencesRowExt as _;
+        row.title() == title
+    });
+    switches.next().expect("the switch").set_active(true);
+    app.press(&app.import_say("start"));
+    app.wait_until("it is imported", || {
+        app.reports("imported") == Some(1) && app.reports("duplicates") == Some(1)
+    });
+    assert!(!is_listed());
+}
+
+#[gtk4::test]
 fn a_window_that_is_closed_during_an_import_finishes_its_file() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Library");

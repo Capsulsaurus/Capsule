@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Forse danneggiati, importati comunque: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importati, ma l’immagine non è leggibile: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "File danneggiati importati così come sono: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "Già nella libreria o doppi nelle cartelle: {count}",
@@ -3438,6 +3446,34 @@
     "message": "File di metadati senza la loro foto: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Danneggiati, nessuna copia integra trovata",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Danneggiati, copia integra trovata",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "Se disattivato, restano dove sono e vedi quali sono.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "La copia integra è nella libreria.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Forse danneggiati",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Importa anche i file danneggiati",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "La copia integra è {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule copia le tue foto nella libreria. Nelle cartelle scelte non viene modificato né eliminato nulla.",

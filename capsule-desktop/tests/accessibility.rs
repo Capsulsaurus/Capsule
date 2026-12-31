@@ -867,6 +867,7 @@ fn every_control_of_the_import_has_a_role_and_a_name() {
         let none = app.strings.flag(CullFlag::Neutral);
         all.push(line(AccessibleRole::ComboBox, &say("flag"), &none, ""));
         all.extend(switch("unchanged", ""));
+        all.extend(switch("damaged", ""));
         all.push(button(&say("check.action")));
         all.push(button(&say("start")));
         all

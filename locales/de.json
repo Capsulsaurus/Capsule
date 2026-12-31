@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Vielleicht beschädigt und trotzdem importiert: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importiert, aber das Bild ist nicht lesbar: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "Beschädigte Dateien, die so importiert werden, wie sie sind: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "Bereits in der Mediathek oder doppelt in den Ordnern: {count}",
@@ -3438,6 +3446,34 @@
     "message": "Metadatendateien ohne ihr Foto: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Beschädigt, keine vollständige Kopie gefunden",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Beschädigt, vollständige Kopie gefunden",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "Wenn aus, bleiben sie, wo sie sind, und du siehst, welche es sind.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "Die vollständige Kopie ist in der Mediathek.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Vielleicht beschädigt",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Auch beschädigte Dateien importieren",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "Die vollständige Kopie ist {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule kopiert deine Fotos in die Mediathek. In den ausgewählten Ordnern wird nichts geändert oder gelöscht.",

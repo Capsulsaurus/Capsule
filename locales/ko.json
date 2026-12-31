@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "손상되었을 수 있지만 가져올 파일: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "가져왔지만 이미지를 읽을 수 없음: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "손상된 상태 그대로 가져올 파일: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "이미 보관함에 있거나 폴더에 중복됨: {count}",
@@ -3438,6 +3446,34 @@
     "message": "사진이 없는 메타데이터 파일: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "손상됨, 온전한 사본을 찾지 못함",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "손상됨, 온전한 사본을 찾음",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "끄면 원래 위치에 그대로 두고 어떤 파일인지 보여 줍니다.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "온전한 사본이 보관함에 있습니다.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "손상되었을 수 있음",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "손상된 파일도 가져오기",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "온전한 사본: {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule은 사진을 보관함에 복사합니다. 선택한 폴더의 내용은 변경되거나 삭제되지 않습니다.",

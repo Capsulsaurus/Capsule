@@ -4,8 +4,9 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 use capsule_app::session::Event;
+use capsule_core::media::whole::Damage;
 use capsule_library::import::{
-    FoundExport, SourceGone, pattern_of_folder, scan_paths_with_records,
+    FoundExport, ImportExecutionSummary, SourceGone, pattern_of_folder, scan_paths_with_records,
 };
 use capsule_library::progress::Phase;
 use tempfile::TempDir;
@@ -58,6 +59,16 @@ impl Scene {
         let progress = watch.progress.clone();
         check(&self.session, request, known, stop.clone(), progress, tell).unwrap();
         Heard { told, watch }
+    }
+
+    /// Import what `request` asks for, and wait for it.
+    fn import(&mut self, request: &Request) -> ImportExecutionSummary {
+        self.session.import(request.to_import().unwrap()).unwrap();
+        loop {
+            if let Event::ImportFinished { outcome, .. } = self.events.blocking_recv().unwrap() {
+                return outcome.unwrap();
+            }
+        }
     }
 
     /// What a check of `request` finds, waited for.
@@ -161,6 +172,110 @@ fn a_check_that_skips_imported_files_does_not_read_twice_what_the_last_one_read(
     assert_eq!(counts(&third), (3, 1));
     let afresh = scene.checked(request, KnownSources::default());
     assert_eq!(counts(&afresh), (2, 2), "it is read when nothing knows it");
+}
+
+/// A video of `length` bytes, or one that was cut off there. Each `kind` is another one.
+fn video(kind: usize, length: usize) -> Vec<u8> {
+    // The box of its data says how long it is: 40,000 bytes and its own head.
+    let mut whole = b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x9C\x48mdat".to_vec();
+    whole.extend((0..40_000).map(|at| ((at * at + kind) % 251) as u8));
+    whole.extend(b"\0\0\0\x08moov");
+    whole.truncate(length);
+    whole
+}
+
+#[test]
+fn damaged_files_are_listed_with_their_whole_copies_and_come_in_when_it_is_asked() {
+    let mut scene = Scene::new();
+    let first = scene.scratch.path().join("first");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::write(first.join("held.mp4"), video(1, usize::MAX)).unwrap();
+    let of_first = Request {
+        sources: vec![first],
+        ..Request::default()
+    };
+    assert_eq!(scene.import(&of_first).imported_count(), 1);
+
+    let new = scene.new_files();
+    for (name, bytes) in [
+        ("held.mp4", video(1, 30_000)),
+        ("whole.mp4", video(2, usize::MAX)),
+        ("part.mp4", video(2, 30_000)),
+        ("alone.mp4", video(3, 30_000)),
+        ("page.jpg", b"<html>not found</html>".to_vec()),
+    ] {
+        std::fs::write(new.join(name), bytes).unwrap();
+    }
+    let path = |name: &str| new.join(name).display().to_string();
+    let listed = |doubts: &[Doubt]| {
+        let listed = doubts.iter().map(|d| (d.path.clone(), d.whole.clone()));
+        listed.collect::<Vec<_>>()
+    };
+    let copied = [
+        (path("held.mp4"), Some(Whole::InLibrary)),
+        (path("part.mp4"), Some(Whole::At(path("whole.mp4")))),
+    ];
+
+    let mut heard = scene.check(
+        scene.request(),
+        KnownSources::default(),
+        &CancellationToken::new(),
+    );
+    let report = heard.end().unwrap().expect("nobody stopped it").report;
+    let far = heard.watch.look(some_time()).unwrap().now;
+    assert_eq!((far.phase, far.done.files), (Phase::Originals, 3));
+    let found = Doubtful::of_check(&report);
+    assert_eq!(listed(&found.alone), [(path("alone.mp4"), None)]);
+    assert_eq!(listed(&found.copied), copied);
+    assert_eq!(listed(&found.perhaps), [(path("page.jpg"), None)]);
+    let all = [&found.alone, &found.copied, &found.perhaps];
+    assert!(all.into_iter().flatten().all(|doubt| !doubt.why.is_empty()));
+    assert_eq!((report.would_import, report.damaged), (5, 3));
+
+    let taken = Request {
+        include_damaged: true,
+        ..scene.request()
+    };
+    let report = scene.checked(taken.clone(), KnownSources::default()).report;
+    assert_eq!((report.would_import, report.damaged_included), (8, 3));
+    let still = Doubtful::of_check(&report);
+    assert_eq!((still.alone.len(), still.copied.len()), (1, 2));
+
+    let summary = scene.import(&scene.request());
+    let left = Doubtful::of_import(&summary.damaged);
+    assert_eq!(listed(&left.alone), [(path("alone.mp4"), None)]);
+    let whole: Vec<_> = left.copied.iter().map(|doubt| &doubt.whole).collect();
+    // It is in the library by now.
+    assert_eq!(whole, [&Some(Whole::InLibrary), &Some(Whole::InLibrary)]);
+    assert_eq!((summary.imported_count(), summary.damaged_count()), (5, 3));
+    let summary = scene.import(&taken);
+    assert_eq!((summary.imported_count(), summary.damaged_count()), (3, 0));
+}
+
+/// Files are compared for it, so a stop is heard between two, and a closed library ends it.
+#[test]
+fn whole_copies_are_not_looked_for_after_a_stop_or_in_a_closed_library() {
+    let scene = Scene::new();
+    let part = scene.new_files().join("part.mp4");
+    std::fs::write(&part, video(1, 30_000)).unwrap();
+    let suspect = Suspect {
+        judgement: Judgement::Damaged(Damage::Unfinished),
+        copy_of: None,
+    };
+    let library = Arc::downgrade(&scene.session);
+    let look = |library: &Weak<Session>, stop: &CancellationToken| {
+        let mut watch = Watch::default();
+        let mut suspects = BTreeMap::from([(part.clone(), suspect.clone())]);
+        name_whole_copies(library, &mut suspects, stop, &watch.progress);
+        assert_eq!(suspects[&part], suspect);
+        watch.look(some_time()).unwrap().now.done.files
+    };
+    let (go_on, stop) = (CancellationToken::new(), CancellationToken::new());
+    stop.cancel();
+    assert_eq!(look(&library, &go_on), 1);
+    assert_eq!(look(&library, &stop), 0);
+    drop(scene.session);
+    assert_eq!(look(&library, &go_on), 0);
 }
 
 /// Thousands of folders do not become thousands of widgets: past the first, none is made.
@@ -359,6 +474,7 @@ fn a_check_lists_the_files_that_an_import_would_leave_with_their_reasons() {
         FileImportStatus::Empty,
         FileImportStatus::BesideEmpty,
         FileImportStatus::OtherEmpty,
+        FileImportStatus::BesideDamaged,
     ] {
         assert!(needs_attention(DryRunStatus::Not(listed)), "{listed:?}");
     }
@@ -367,6 +483,8 @@ fn a_check_lists_the_files_that_an_import_would_leave_with_their_reasons() {
         FileImportStatus::Duplicate,
         FileImportStatus::OriginalPutBack,
         FileImportStatus::Excluded,
+        // It has a list of its own.
+        FileImportStatus::Damaged,
     ] {
         assert!(!needs_attention(DryRunStatus::Not(counted)), "{counted:?}");
     }

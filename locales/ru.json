@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Возможно, повреждены, но всё равно импортируются: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "Импортировано, но изображение не читается: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "Повреждённые файлы, которые импортируются как есть: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "Уже в медиатеке или повторяются в папках: {count}",
@@ -3438,6 +3446,34 @@
     "message": "Файлы метаданных без своего фото: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Повреждены, целая копия не найдена",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Повреждены, целая копия найдена",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "Если выключено, они остаются на месте, а вы видите, какие это файлы.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "Целая копия есть в медиатеке.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Возможно, повреждены",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Импортировать и повреждённые файлы",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "Целая копия: {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule копирует фото в медиатеку. В выбранных папках ничего не меняется и не удаляется.",

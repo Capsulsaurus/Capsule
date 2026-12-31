@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "可能已损坏，但仍会导入：{count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "已导入，但无法读取图像：{count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "将按原样导入的损坏文件：{count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "资料库中已有或文件夹中重复：{count}",
@@ -3438,6 +3446,34 @@
     "message": "没有对应照片的元数据文件：{count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "已损坏，未找到完整副本",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "已损坏，已找到完整副本",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "关闭时，这些文件会留在原处，并会列出是哪些文件。",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "完整副本在资料库中。",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "可能已损坏",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "同时导入损坏的文件",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "完整副本：{path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。",

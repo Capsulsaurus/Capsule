@@ -3354,10 +3354,18 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Quizá dañados, se importan de todos modos: {count}",
+    "origin": "machine"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importados, pero la imagen no se puede leer: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "Archivos dañados que se importan tal como están: {count}",
+    "origin": "machine"
   },
   "app.import_folders.count.duplicates": {
     "message": "Ya en la fototeca o repetidos en las carpetas: {count}",
@@ -3438,6 +3446,34 @@
     "message": "Archivos de metadatos sin su foto: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Dañados, sin copia íntegra encontrada",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Dañados, copia íntegra encontrada",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "Si está desactivado, se quedan donde están y ves cuáles son.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "La copia íntegra está en la fototeca.",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Quizá dañados",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Importar también los archivos dañados",
+    "origin": "machine"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "La copia íntegra es {path}",
+    "origin": "machine"
   },
   "app.import_folders.description": {
     "message": "Capsule copia tus fotos en la fototeca. No se cambia ni se elimina nada en las carpetas que elijas.",
