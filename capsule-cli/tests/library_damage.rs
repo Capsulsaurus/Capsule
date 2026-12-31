@@ -712,12 +712,10 @@ fn an_import_names_the_repair_of_a_lost_original_whose_records_are_damaged() {
     std::fs::write(fx.record("sidecar.cbor"), b"rot").expect("damage it");
     let (code, shown) = fx.import(&[]);
     assert_eq!(code, Some(8), "{shown}");
-    let line = shown.lines().find(|line| line.contains("photo-0.jpg"));
-    let line = line.expect("a line of the file");
-    assert!(
-        line.starts_with('✗') && !line.contains("copy of what"),
-        "{line}"
-    );
+    // The summary names the file again, by its path alone.
+    let of_the_file = |line: &&str| line.starts_with('✗') && line.contains("photo-0.jpg");
+    let line = shown.lines().find(of_the_file).expect("a line of the file");
+    assert!(!line.contains("copy of what"), "{line}");
     let (_, command) = line.split_once("--repair --from ").expect(line);
     let folder = command.trim_end_matches(')').trim_matches('\'');
     assert_eq!(Path::new(folder), fx.scratch.path().join("source"));

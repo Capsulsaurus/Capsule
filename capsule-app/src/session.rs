@@ -221,12 +221,15 @@ enum Job {
     Import(Box<Import>, CancellationToken),
     Planned(Box<Result<Planned, ImportFailure>>, CancellationToken),
     EditFolder(edit_folder::Run, CancellationToken),
-    MakePictures(WantedFirst, CancellationToken),
+    MakePictures(WantedFirst, NoteSent, CancellationToken),
     Close,
 }
 
 /// Says which photos somebody waits for, the most urgent first.
 type WantedFirst = Box<dyn Fn() -> Vec<Uuid> + Send>;
+
+/// Tells the library which photos were sent.
+type NoteSent = Box<dyn FnOnce(&Workspace) + Send>;
 
 impl Job {
     /// Whether it lets others use the library meanwhile, and so cannot be done within another such.
@@ -397,8 +400,10 @@ impl Session {
 
     /// Make the thumbnails and previews the library does not have, as `capsule library previews`
     /// does, while the session goes on. `first` says every few photos which somebody waits for, the
-    /// most urgent first. Not beside an import or an edit folder, and one that is begun meanwhile stops
-    /// it. The token does too.
+    /// most urgent first. `note_sent` tells the library which photos have left it by what is known
+    /// outside of it ([`Workspace::note_sent`]), before anything is looked at: a second chain of
+    /// manifests for one of them would be refused by everyone who has the first. Not beside an import
+    /// or an edit folder, and one that is begun meanwhile stops it. The token does too.
     ///
     /// # Errors
     ///
@@ -406,6 +411,7 @@ impl Session {
     pub fn make_pictures(
         &self,
         first: impl Fn() -> Vec<Uuid> + Send + 'static,
+        note_sent: impl FnOnce(&Workspace) + Send + 'static,
     ) -> Result<CancellationToken, ImportRefused> {
         let running = lock(&self.running);
         let mut pictures = lock(&self.pictures);
@@ -413,7 +419,8 @@ impl Session {
             return Err(ImportRefused::Running);
         }
         let token = CancellationToken::new();
-        self.send(Job::MakePictures(Box::new(first), token.clone()))?;
+        let (first, note_sent) = (Box::new(first), Box::new(note_sent));
+        self.send(Job::MakePictures(first, note_sent, token.clone()))?;
         *pictures = Some(token.clone());
         Ok(token)
     }
@@ -490,6 +497,15 @@ struct Desk {
     closing: bool,
 }
 
+/// How many photos are left to make pictures of. None once the session is over, however it ends.
+struct Left(Arc<AtomicUsize>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
+}
+
 /// Says that the session is over, however it ends.
 struct Farewell(Box<Emit>);
 
@@ -512,6 +528,8 @@ impl Worker {
         } = self;
         let farewell = Farewell(emit);
         let emit = &*farewell.0;
+        // Before `farewell` speaks: whoever hears it asks whether a photo is still being read.
+        let pictures_left = Left(pictures_left);
         // After `farewell`, so the library is closed when that speaks.
         let mut ws = workspace;
         tracing::info!(library = %ws.root().display(), "session: started");
@@ -542,7 +560,8 @@ impl Worker {
                     lock(&running).take();
                     emit(Event::EditFolder(edit_folder::Told::Done(done)));
                 }
-                Job::MakePictures(first, token) => {
+                Job::MakePictures(first, note_sent, token) => {
+                    note_sent(&ws);
                     let mut beside = Beside {
                         desk: &mut desk,
                         emit,
@@ -550,10 +569,10 @@ impl Worker {
                     let tell = |far| {
                         match far {
                             MissingEvent::Found(found) => {
-                                pictures_left.store(found, Ordering::Relaxed);
+                                pictures_left.0.store(found, Ordering::Relaxed);
                             }
                             MissingEvent::Done(_) => {
-                                pictures_left.fetch_sub(1, Ordering::Relaxed);
+                                pictures_left.0.fetch_sub(1, Ordering::Relaxed);
                             }
                         }
                         emit(Event::PicturesProgress(far));
@@ -563,7 +582,7 @@ impl Worker {
                         tracing::error!(%error, "session: the missing pictures were not made");
                     }
                     // Before the event, so that a client that hears it can start the next.
-                    pictures_left.store(0, Ordering::Relaxed);
+                    pictures_left.0.store(0, Ordering::Relaxed);
                     lock(&pictures).take();
                     emit(Event::PicturesMade {
                         outcome,

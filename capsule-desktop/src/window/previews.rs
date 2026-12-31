@@ -144,7 +144,11 @@ impl Maker {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone()
         };
-        let stop = match session.make_pictures(first) {
+        let note_sent = |ws: &_| {
+            // What could not be read is in the log, and every photo then counts as sent.
+            let _ = capsule_cli::sent::note_from_disk(ws);
+        };
+        let stop = match session.make_pictures(first, note_sent) {
             Ok(stop) => stop,
             Err(refused) => {
                 tracing::debug!(%refused, "the missing previews are made later");

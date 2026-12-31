@@ -5,8 +5,11 @@
 //! whole test process, and `nextest` gives each test one of its own.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
+use base64::Engine as _;
+use capsule_app::open::sync_store_path;
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_desktop::library::{self, Step};
 use capsule_desktop::pictures::NoDecoder;
@@ -156,6 +159,54 @@ fn missing_previews_are_made_while_photos_are_culled_and_can_be_stopped() {
     });
     app.window.close();
     assert_eq!(stored(&path), 40);
+}
+
+/// Set in the process of its own that the test below runs in: where its files are.
+const OWN_DATA: &str = "CAPSULE_TEST_DATA";
+
+/// Others have the first manifests of a photo that was sent, and refuse a second chain. Only the
+/// CLI's database knows here that one was: it was synced, and its record of pictures is lost.
+#[gtk4::test]
+fn nothing_is_made_for_a_photo_that_was_sent_and_lost_its_record() {
+    let Some(scratch) = std::env::var_os(OWN_DATA).map(PathBuf::from) else {
+        let scratch = TempDir::new().unwrap();
+        let name = "nothing_is_made_for_a_photo_that_was_sent_and_lost_its_record";
+        let run = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", name, "--nocapture"])
+            .env(OWN_DATA, scratch.path())
+            .env("XDG_DATA_HOME", scratch.path().join("data"))
+            .status()
+            .expect("it runs");
+        assert!(run.success(), "{run}");
+        return;
+    };
+    read_with(READS, &scratch);
+    let path = without_previews(&scratch, 3);
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let sent = change(&opened, |ws| ws.asset_ids()[0]);
+    drop(opened);
+    let database = sync_store_path().expect("a place");
+    assert!(database.starts_with(&scratch));
+    std::fs::create_dir_all(database.parent().expect("a folder")).expect("it is made");
+    let database = rusqlite::Connection::open(database).expect("a database");
+    let id = base64::engine::general_purpose::STANDARD.encode(sent.as_bytes());
+    let listed = "CREATE TABLE synced_assets (asset_id TEXT)";
+    database.execute(listed, []).expect("a table");
+    let row = "INSERT INTO synced_assets VALUES (?1)";
+    database.execute(row, [id]).expect("a row");
+
+    let app = App::open(&path);
+    app.wait_until("the others", || {
+        thumbnails_in(&path.join("derivatives")) == 2
+    });
+    let stop = app.pictures_say("stop");
+    app.wait_until("the end of it", || !app.texts().contains(&stop));
+    app.window.close();
+    let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let has = change(&opened, move |ws| {
+        ws.stored_derivative(&sent, DerivativeRole::Thumbnail)
+    });
+    assert!(has.expect("a record").is_none());
 }
 
 /// The window is gone at once, and the library is free once the photo in hand is done.
