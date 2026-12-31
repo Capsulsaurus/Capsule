@@ -3,6 +3,36 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::*;
 
+#[test]
+fn the_allowance_is_half_of_what_is_available_and_never_less_than_before() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(memory::allowance(Some(88 * GIB)), 44 * GIB);
+    assert_eq!(memory::allowance(Some(3 * GIB)), 4 * GIB);
+    assert_eq!(memory::allowance(None), 4 * GIB);
+    // Twenty-four photos of 50 megapixels at once.
+    assert!(memory::allowance(Some(88 * GIB)) > 24 * 50_000_000 * 16);
+}
+
+#[test]
+fn work_beside_others_takes_half() {
+    let (all, beside) = (Limits::default(), Limits::beside_others());
+    assert!(all.memory >= 4 << 30);
+    assert!(beside.memory >= 2 << 30);
+    assert_eq!(beside.threads, (all.threads / 2).max(1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_linux_says_of_the_memory_is_read() {
+    let meminfo = "MemTotal:       98765432 kB\nMemAvailable:    1024 kB\nBuffers: 1 kB\n";
+    assert_eq!(memory::mem_available(meminfo), Some(1024 * 1024));
+    assert_eq!(memory::mem_available("MemTotal: 5 kB\n"), None);
+    let own = "1:name=systemd:/old\n0::/user.slice/app.scope\n";
+    assert_eq!(memory::cgroup_path(own), Some("/user.slice/app.scope"));
+    assert_eq!(memory::cgroup_path("1:memory:/old\n"), None);
+    assert!(memory::available().is_some_and(|bytes| bytes > 0));
+}
+
 const PLENTY: Limits = Limits {
     threads: 4,
     memory: u64::MAX,

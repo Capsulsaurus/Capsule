@@ -20,6 +20,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+mod memory;
+
 /// How much work may be under way at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
@@ -32,19 +34,27 @@ pub(crate) struct Limits {
 }
 
 impl Default for Limits {
-    /// Every core, and 4 GiB: ten photos of 24 megapixels being decoded. On disk 16 GiB, so that a
-    /// few videos do not hold up the photos behind them.
+    /// Every core, and half of the memory that is available now, but no less than 4 GiB. A photo of 50
+    /// megapixels takes 0.8 GB, so 24 cores need 20 GB of it. On disk 16 GiB, so that a few videos do
+    /// not hold up the photos behind them.
     fn default() -> Self {
+        let available = memory::available();
+        let allowance = memory::allowance(available);
+        tracing::info!(
+            ?available,
+            allowance,
+            "ahead: the memory of a run is settled"
+        );
         Self {
             threads: thread::available_parallelism().map_or(1, usize::from),
-            memory: 4 << 30,
+            memory: allowance,
             staging: 16 << 30,
         }
     }
 }
 
 impl Limits {
-    /// Half of that, for work that somebody uses the computer beside.
+    /// Half of each, for work that somebody uses the computer beside.
     pub(crate) fn beside_others() -> Self {
         let all = Self::default();
         Self {
