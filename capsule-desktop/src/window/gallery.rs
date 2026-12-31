@@ -76,7 +76,7 @@ pub(super) struct Gallery {
     window: glib::WeakRef<Window>,
     session: Weak<Session>,
     reader: Arc<Reader>,
-    pictures: Pictures,
+    pictures: Pictures<Reader>,
     browser: RefCell<Browser>,
 
     count: PhotoCount,
@@ -86,6 +86,11 @@ pub(super) struct Gallery {
     grid: gtk4::GridView,
     /// The cells on the screen, by their photo.
     tiles: RefCell<HashMap<Uuid, (Tile, gtk4::ListItem)>>,
+    /// The first photo of the grid's cells when it last looked further, which tells the way that
+    /// the user scrolls.
+    first_cell: Cell<usize>,
+    /// Whether it is about to look further.
+    is_to_look: Cell<bool>,
     title: adw::WindowTitle,
     stack: gtk4::Stack,
     nothing: adw::StatusPage,
@@ -194,28 +199,21 @@ impl Gallery {
     ) -> std::io::Result<Rc<Self>> {
         let strings = window.strings().clone();
         let reader = Arc::new(Reader::new(Arc::clone(session), SystemDecoder));
-        let pictures = Pictures::start(
-            pictures::KEPT,
-            {
-                let reader = Arc::clone(&reader);
-                move |key| reader.read(key)
-            },
-            {
-                let window = glib::SendWeakRef::from(window.downgrade());
-                move |key, outcome| {
-                    let window = window.clone();
-                    // Before what is idle, because a user waits for it.
-                    let context = glib::MainContext::default();
-                    context.invoke_with_priority(glib::Priority::DEFAULT, move || {
-                        let window = window.upgrade();
-                        let gallery = window.and_then(|w| w.imp().gallery.borrow().clone());
-                        if let Some(gallery) = gallery {
-                            gallery.picture_ready(key, &outcome);
-                        }
-                    });
-                }
-            },
-        )?;
+        let pictures = Pictures::start(pictures::KEPT, Arc::clone(&reader), {
+            let window = glib::SendWeakRef::from(window.downgrade());
+            move |key, outcome| {
+                let window = window.clone();
+                // Before what is idle, because a user waits for it.
+                let context = glib::MainContext::default();
+                context.invoke_with_priority(glib::Priority::DEFAULT, move || {
+                    let window = window.upgrade();
+                    let gallery = window.and_then(|w| w.imp().gallery.borrow().clone());
+                    if let Some(gallery) = gallery {
+                        gallery.picture_ready(key, &outcome);
+                    }
+                });
+            }
+        })?;
 
         let count = PhotoCount::new();
         let selection = gtk4::MultiSelection::new(Some(count.clone()));
@@ -247,6 +245,8 @@ impl Gallery {
             is_replacing: Cell::default(),
             grid,
             tiles: RefCell::default(),
+            first_cell: Cell::default(),
+            is_to_look: Cell::default(),
             title: adw::WindowTitle::new("", ""),
             stack: gtk4::Stack::builder().vexpand(true).build(),
             nothing: adw::StatusPage::builder()
@@ -762,7 +762,7 @@ impl Gallery {
     // ── The cells ──────────────────────────────────────────────────────────────────────────────
 
     /// Give a cell that came on the screen its photo.
-    fn bind(&self, item: &gtk4::ListItem) {
+    fn bind(self: &Rc<Self>, item: &gtk4::ListItem) {
         let at = item.position() as usize;
         let (photo, count) = {
             let browser = self.browser.borrow();
@@ -787,6 +787,44 @@ impl Gallery {
             None => self.pictures.want(key),
         }
         self.tiles.borrow_mut().insert(photo.id, cell);
+        self.look_further();
+    }
+
+    /// Have the pictures read that come on the screen next, once all cells of this step of the
+    /// scrolling have their photos.
+    fn look_further(self: &Rc<Self>) {
+        if self.is_to_look.replace(true) {
+            return;
+        }
+        let look = glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move || {
+                gallery.is_to_look.set(false);
+                // What is ahead of one photo is more urgent, and `draw_photo` asks for it.
+                if gallery.viewer.borrow().is_none() {
+                    let ahead = gallery.beyond_the_cells();
+                    gallery.pictures.look_at(None, ahead);
+                }
+            }
+        );
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            look();
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// As many cells again as there are, the way that the user scrolls.
+    fn beyond_the_cells(&self) -> Vec<Key> {
+        let cells = self.tiles.borrow();
+        let positions = cells.values().map(|(_, item)| item.position() as usize);
+        let (Some(first), Some(last)) = (positions.clone().min(), positions.max()) else {
+            return Vec::new();
+        };
+        let is_down = first >= self.first_cell.replace(first);
+        let ahead = self.browser.borrow().past(first..=last, is_down);
+        let size = Size::Tile;
+        ahead.into_iter().map(|photo| Key { photo, size }).collect()
     }
 
     fn unbind(&self, item: &gtk4::ListItem) {
@@ -938,7 +976,7 @@ impl Gallery {
     }
 
     /// The page of one photo was left. The grid is where the user went.
-    pub(super) fn left(&self, page: &adw::NavigationPage) {
+    pub(super) fn left(self: &Rc<Self>, page: &adw::NavigationPage) {
         if self
             .viewer
             .borrow()
@@ -949,6 +987,7 @@ impl Gallery {
         }
         self.viewer.take();
         self.pictures.look_at(None, []);
+        self.look_further();
         let at = self.browser.borrow().at();
         self.select(at, true);
         self.tell_position();

@@ -164,6 +164,8 @@ G9. One program at a time has a library open (:rule[design/filesystem/client#L7]
 
 G10. Where a library has no account, the app says beside the photos that they are only on this computer. Of a linked library it says nothing yet, because it does not know what the server has (planned #2108).
 
+G11. A stored picture waits for nothing but its own reading. The app asks the library for all cells of the screen at once, decodes what is stored on threads of its own, and decodes originals on a few others, so a photo without a thumbnail holds up no other. The grid reads as many cells ahead as it shows, the way that the user scrolls.
+
 :::
 
 The copy is made in the library's staging folder, so that it is on the same filesystem as the original. Btrfs, and XFS unless it was formatted without shared blocks, then make it at once, whatever its size, and it takes no space until one of the two changes. On ext4 it takes as long as reading and writing the whole video, and as much free space again: minutes for a file of tens of gigabytes. The app says that it is opening the video, and going on to another photo stops it. One copy is kept at a time. It goes when the next video is opened or the library is closed, or, after a crash, when the library is opened again. Closing the library first stops a copy that is being made, and waits until it is gone. A player that still plays it keeps it until it ends.

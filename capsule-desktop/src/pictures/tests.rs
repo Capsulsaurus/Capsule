@@ -45,10 +45,41 @@ fn a_small_photo_is_whole_and_a_thumbnail_that_stands_for_a_large_one_is_not() {
     assert!(!is_whole(Size::Tile, 256, 128));
 }
 
-/// Pictures of ten bytes whose reading waits for a word, so that a test decides what is waiting.
+/// Photos from this one on have a stored picture.
+const STORED: u128 = 1000;
+
+/// Pictures of ten bytes. Reading an original waits for a word, so that a test decides what is
+/// waiting.
+struct Fake {
+    asked: Sender<Vec<Key>>,
+    starts: Sender<Key>,
+    gate: Mutex<Receiver<()>>,
+}
+
+impl Read for Fake {
+    type Found = ();
+
+    fn find(&self, keys: &[Key]) -> Vec<Result<(), Unreadable>> {
+        let _ = self.asked.send(keys.to_vec());
+        keys.iter().map(|_| Ok(())).collect()
+    }
+
+    fn stored(&self, key: Key, (): &()) -> Option<Outcome> {
+        (key.photo.as_u128() >= STORED).then(|| Ok(picture(10)))
+    }
+
+    fn original(&self, key: Key, (): &()) -> Outcome {
+        self.starts.send(key).unwrap();
+        let _ = lock(&self.gate).recv();
+        Ok(picture(10))
+    }
+}
+
 struct Bench {
-    pictures: Pictures,
-    /// The keys, as their reading starts.
+    pictures: Pictures<Fake>,
+    /// The keys, as the library is asked for them.
+    asked: Receiver<Vec<Key>>,
+    /// The keys, as the reading of their originals starts.
     started: Receiver<Key>,
     /// One word lets one reading end.
     go: Sender<()>,
@@ -59,17 +90,17 @@ const SOON: Duration = Duration::from_secs(30);
 
 impl Bench {
     fn new(limit: usize) -> Self {
+        let (asks, asked) = channel();
         let (starts, started) = channel();
         let (go, gate) = channel::<()>();
         let (done, ready) = channel();
-        let gate = Mutex::new(gate);
         let pictures = Pictures::start(
             limit,
-            move |key| {
-                starts.send(key).unwrap();
-                let _ = lock(&gate).recv();
-                Ok(picture(10))
-            },
+            Arc::new(Fake {
+                asked: asks,
+                starts,
+                gate: Mutex::new(gate),
+            }),
             move |key, _| {
                 let _ = done.send(key);
             },
@@ -77,9 +108,26 @@ impl Bench {
         let pictures = pictures.unwrap();
         Self {
             pictures,
+            asked,
             started,
             go,
             ready,
+        }
+    }
+
+    /// Until all that is wanted waits for an original or is read from one.
+    fn settle(&self) {
+        let is_settled = || {
+            let desk = lock(&self.pictures.shared.desk);
+            desk.wanted().all(|key| {
+                matches!(
+                    desk.stages.get(&key),
+                    Some(Stage::Lacking(()) | Stage::Reading(true))
+                )
+            })
+        };
+        while !is_settled() {
+            thread::yield_now();
         }
     }
 
@@ -122,6 +170,7 @@ fn the_single_view_comes_first_then_the_cells_on_the_screen_then_what_is_ahead()
     bench.pictures.forget(key(11));
     bench.pictures.look_at(Some(key(19)), [key(18)]);
     bench.pictures.look_at(Some(key(20)), [key(10), key(21)]);
+    bench.settle();
     assert_eq!([(); 4].map(|()| bench.then()), [20, 10, 12, 13]);
     // One reader is kept free of what is only ahead.
     bench.end(2);
@@ -140,8 +189,45 @@ fn what_is_ahead_never_takes_the_last_reader() {
     // So a key press is answered at once.
     bench.pictures.look_at(Some(key(5)), ahead);
     assert_eq!(bench.next(), 5);
+    bench.settle();
     bench.end(2);
     assert_eq!(bench.next(), 3);
+}
+
+#[test]
+fn an_original_that_takes_long_holds_up_no_stored_picture() {
+    let bench = Bench::new(1000);
+    for at in 1..=10 {
+        bench.pictures.want(key(at));
+    }
+    bench.settle();
+    for at in STORED..STORED + 40 {
+        bench.pictures.want(key(at));
+    }
+    // No original was let go on.
+    let ready = (0..40).map(|_| bench.ready.recv_timeout(SOON).expect("one is ready"));
+    let ready: HashSet<u128> = ready.map(|key| key.photo.as_u128()).collect();
+    assert_eq!(ready, (STORED..STORED + 40).collect());
+}
+
+/// During an import the library answers between two files.
+#[test]
+fn the_library_is_asked_for_all_cells_at_once_and_for_a_window_s_picture_alone() {
+    let bench = Bench::new(1000);
+    let screen = Key {
+        size: Size::Screen(1536),
+        ..key(STORED)
+    };
+    let cells = (STORED..STORED + 100).map(key);
+    bench.pictures.look_at(Some(screen), cells);
+    let asked: Vec<Vec<Key>> = (0..3)
+        .map(|_| bench.asked.recv_timeout(SOON).unwrap())
+        .collect();
+    assert_eq!(asked[0], [screen]);
+    assert_eq!(
+        [asked[1].len(), asked[2].len()],
+        [ASKED_AT_ONCE, 100 - ASKED_AT_ONCE]
+    );
 }
 
 #[test]
@@ -225,6 +311,13 @@ fn photo(path: &Path, width: u32, height: u32) {
     image.save(path).unwrap();
 }
 
+/// All the steps, one after the other.
+fn read_through(reader: &Reader, key: Key) -> Outcome {
+    let found = reader.find(&[key]).pop().expect("an answer for each")?;
+    let stored = reader.stored(key, &found);
+    stored.unwrap_or_else(|| reader.original(key, &found))
+}
+
 #[test]
 fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     let scratch = TempDir::new().unwrap();
@@ -237,7 +330,7 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     let (opened, ids) = with(scratch.path(), names.map(file).to_vec());
     let session = Arc::new(opened.session);
     let reader = Reader::new(Arc::clone(&session), RawshiftDecoder);
-    let read = |photo: Uuid, size| reader.read(Key { photo, size });
+    let read = |photo: Uuid, size| read_through(&reader, Key { photo, size });
 
     for (size, width) in [
         (Size::Tile, 256),
@@ -268,7 +361,7 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     // Nothing is read once the library is let go, and nobody else holds it then.
     reader.let_go();
     assert!(matches!(
-        reader.read(key(1)),
+        read_through(&reader, key(1)),
         Err(Unreadable::Other(reason)) if reason.contains("closed")
     ));
     assert!(Arc::into_inner(session).is_some());

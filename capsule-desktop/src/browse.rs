@@ -10,6 +10,7 @@
 //! that list is looked through to see exactly what goes to the trash.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use capsule_app::catalogue::{Catalogue, StackPlace, View};
 use capsule_app::pass::{self, CullingPass, Give, Grade, Undo, Verdict};
@@ -653,6 +654,21 @@ impl Browser {
             .filter_map(|at| self.pass.photo(at))
             .map(|photo| photo.asset_id)
             .collect()
+    }
+
+    /// The photos past those at `shown`, as many again, the nearest first: after them where
+    /// `is_down`, and before them otherwise.
+    #[must_use]
+    pub fn past(&self, shown: RangeInclusive<usize>, is_down: bool) -> Vec<Uuid> {
+        let (first, last) = shown.into_inner();
+        let count = (last + 1).saturating_sub(first);
+        let id = |at| self.photo(at).map(|photo| photo.id);
+        if is_down {
+            (last + 1..=last + count).filter_map(id).collect()
+        } else {
+            let before = first.saturating_sub(count)..first;
+            before.rev().filter_map(id).collect()
+        }
     }
 
     fn beyond(&self, step: Step, by: usize) -> Option<usize> {
