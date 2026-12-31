@@ -52,6 +52,7 @@ use thiserror::Error;
 use tracing::instrument;
 
 use crate::i18n::error_message;
+use crate::output::say;
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
 
@@ -505,7 +506,7 @@ pub fn render_issued(issued: &IssuedShare) {
     println!("{}", success.green());
     println!("{}", issued.url);
     if let Some(note) = left_out_note(issued.hidden_left_out) {
-        println!("{}", note.yellow());
+        say(note.yellow());
     }
     if issued.passphrase_protected {
         println!(
