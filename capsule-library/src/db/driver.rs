@@ -306,10 +306,12 @@ impl DatabaseDriver {
         }
     }
 
-    /// At most `limit` assets whose file was imported under `name`, in any case, by id.
+    /// At most `limit` assets outside the trash whose file was imported under `name`, in any case, by
+    /// id.
     pub fn assets_named(&self, name: &str, limit: usize) -> Result<Vec<Uuid>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT uuid FROM assets WHERE file_name = ?1 COLLATE NOCASE ORDER BY uuid LIMIT ?2",
+            "SELECT uuid FROM assets WHERE file_name = ?1 COLLATE NOCASE AND is_deleted = 0
+             ORDER BY uuid LIMIT ?2",
         )?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = stmt.query_map(params![name, limit], |row| row.get::<_, String>(0))?;

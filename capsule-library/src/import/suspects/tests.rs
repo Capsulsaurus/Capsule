@@ -453,3 +453,97 @@ fn an_original_that_was_cut_short_is_no_whole_copy() {
     let done = run(src.path(), &mut workspace, &config);
     assert_eq!(done.damaged[&good].copy_of, asset(&workspace));
 }
+
+/// Whoever is told of a whole copy clears the source, and the trash is emptied after that.
+#[test]
+fn a_photo_in_the_trash_is_no_whole_copy() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = video();
+    let file = src.path().join("a.mp4");
+    fs::write(&file, &whole).unwrap();
+    import(src.path(), &mut workspace);
+    let id = workspace.asset_ids()[0];
+    let held = asset(&workspace);
+    for damaged in [[&whole[..], &whole].concat(), whole[..20_000].to_vec()] {
+        fs::write(&file, damaged).unwrap();
+        assert_eq!(suspects(src.path(), &workspace)["a.mp4"].copy_of, held);
+        workspace.soft_delete(&id, 30).unwrap();
+        assert_eq!(suspects(src.path(), &workspace)["a.mp4"].copy_of, None);
+        let done = run(src.path(), &mut workspace, &ImportConfig::default());
+        assert_eq!(done.damaged[&file].copy_of, None);
+        workspace.restore(&id).unwrap();
+        assert_eq!(suspects(src.path(), &workspace)["a.mp4"].copy_of, held);
+        let done = run(src.path(), &mut workspace, &ImportConfig::default());
+        assert_eq!(done.damaged[&file].copy_of, held);
+    }
+}
+
+/// The library may have the same bytes a second time, outside the trash.
+#[test]
+fn a_photo_is_named_although_one_with_its_bytes_is_in_the_trash() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = video();
+    let file = src.path().join("a.mp4");
+    fs::write(&file, &whole).unwrap();
+    import(src.path(), &mut workspace);
+    let album = workspace.default_album_id();
+    workspace.import_asset(album, &file).unwrap();
+    let ids = workspace.asset_ids();
+    assert_eq!(ids.len(), 2);
+    for damaged in [[&whole[..], &whole].concat(), whole[..20_000].to_vec()] {
+        fs::write(&file, damaged).unwrap();
+        for (trashed, kept) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+            workspace.soft_delete(&trashed, 30).unwrap();
+            let named = Some(CopyOf::Asset(kept.to_string()));
+            assert_eq!(suspects(src.path(), &workspace)["a.mp4"].copy_of, named);
+            let done = run(src.path(), &mut workspace, &ImportConfig::default());
+            assert_eq!(done.damaged[&file].copy_of, named);
+            workspace.restore(&trashed).unwrap();
+        }
+    }
+}
+
+/// The whole file at the source is the copy, and not the photo in the trash that it is a duplicate of.
+#[test]
+fn a_whole_file_at_the_source_is_named_and_not_its_photo_in_the_trash() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = video();
+    let good = src.path().join("a.mp4");
+    fs::write(&good, &whole).unwrap();
+    import(src.path(), &mut workspace);
+    workspace
+        .soft_delete(&workspace.asset_ids()[0], 30)
+        .unwrap();
+    fs::write(src.path().join("cut.mp4"), &whole[..20_000]).unwrap();
+    fs::write(src.path().join("twice.mp4"), [&whole[..], &whole].concat()).unwrap();
+    let told = suspects(src.path(), &workspace);
+    let done = run(src.path(), &mut workspace, &ImportConfig::default());
+    assert_eq!(done.damaged.len(), 2);
+    for name in ["cut.mp4", "twice.mp4"] {
+        let named = Some(CopyOf::File(good.clone()));
+        assert_eq!(told[name].copy_of, named, "{name}");
+        assert_eq!(done.damaged[&src.path().join(name)].copy_of, named);
+    }
+}
+
+/// A damaged file that the library was told to take is no whole copy of one that has it twice.
+#[test]
+fn a_damaged_photo_of_the_library_is_no_whole_copy() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let cut = &video()[..9_000];
+    let file = src.path().join("a.mp4");
+    fs::write(&file, cut).unwrap();
+    let all = ImportConfig {
+        include_damaged: true,
+        ..ImportConfig::default()
+    };
+    assert_eq!(run(src.path(), &mut workspace, &all).imported_count(), 1);
+    fs::write(&file, [cut, cut].concat()).unwrap();
+    assert_eq!(suspects(src.path(), &workspace)["a.mp4"].copy_of, None);
+    let done = run(src.path(), &mut workspace, &ImportConfig::default());
+    assert_eq!(done.damaged[&file].copy_of, None);
+}
