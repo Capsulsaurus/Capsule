@@ -76,8 +76,10 @@ hooks {
       ["format-check-docs"]   { glob = "capsule-docs/**/*.{ts,tsx,js,jsx,json,jsonc,css,astro,md,mdx}"; check = "mise run format-check-docs" }
       ["lint-check-docs"]     { glob = "capsule-docs/**/*.{ts,tsx,js,jsx,json,jsonc,css,astro,md,mdx}"; check = "mise run lint-check-docs" }
       // The site build refuses a link that has its own text or no target. The glob mirrors the `docs`
-      // paths filter in ci.yml, so that the two run on the same files: keep them in step.
+      // paths filter in ci.yml, so that they run on the same files: keep them in step.
       ["build-docs"]          { glob = List("capsule-docs/**", "capsule-cli/cli-surface.json", "capsule-server/openapi.json", "capsule-sdk/bindings-surface.json", "capsule-wasm/wasm-surface.d.ts", "capsule-core/metadata-schema.json", "biome.jsonc", "mise.toml", "mise-tasks/**", ".github/workflows/ci.yml"); check = "mise run build-docs" }
+      // Holds the pages against the documentation map, so a page added there needs its row in a table.
+      ["test-docs"]           { glob = List("capsule-docs/**", "capsule-cli/cli-surface.json", "capsule-server/openapi.json", "capsule-sdk/bindings-surface.json", "capsule-wasm/wasm-surface.d.ts", "capsule-core/metadata-schema.json", "biome.jsonc", "mise.toml", "mise-tasks/**", ".github/workflows/ci.yml"); check = "mise run test-docs" }
 
       ["format-check-kotlin"] { glob = "**/*.{kt,kts}"; check = "mise run format-check-kotlin" }
       ["lint-check-kotlin"]   { glob = "**/*.{kt,kts}"; check = "mise run lint-check-kotlin"; depends = "format-check-kotlin" }
