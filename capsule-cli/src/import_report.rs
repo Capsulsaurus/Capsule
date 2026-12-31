@@ -117,8 +117,8 @@ pub struct FileImportOutcome {
     pub pictures_not_written: Option<String>,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
-    /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
-    /// `rating` or `xmp`, once for each. The original keeps it.
+    /// What the file, or its export, says and the library did not take: `caption`, `caption_end`,
+    /// `keyword`, `rating`, `place` or `xmp`, once for each. The original or the export keeps it.
     pub not_taken: Vec<&'static str>,
     /// The names of the extended attributes of the file that the library's copy does not have, such as
     /// `user.xdg.tags`.
@@ -375,7 +375,7 @@ pub struct ImportReport {
     pub derivatives_decode_failed: usize,
     /// `(tier, format)` variants across the run this build cannot encode.
     pub formats_deferred: usize,
-    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    /// Imported files that have a caption, keyword, rating or place that was not all taken.
     pub text_not_taken: usize,
     /// Imported files with an XMP packet that was refused or is in a format it is not read from.
     /// Whether it holds a caption, keyword or rating is not known.
@@ -815,8 +815,8 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     );
     facts.plain(
         report.derivatives_deferred,
-        "has no previews until a build has its codec",
-        "have no previews until a build has their codec",
+        "has no previews, because nothing here reads its format",
+        "have no previews, because nothing here reads their format",
     );
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
@@ -997,7 +997,7 @@ pub(crate) const fn stand_in_note(source: Option<CaptureSource>) -> Option<&'sta
 /// How many files carry text of their own that did not reach the library. One can count as both.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TextLeft {
-    /// With a caption, keyword or rating that was not all taken.
+    /// With a caption, keyword, rating or place that was not all taken.
     pub(crate) not_taken: usize,
     /// With an XMP packet that was not read, so nobody knows what is in it.
     pub(crate) not_read: usize,
@@ -1021,8 +1021,10 @@ impl TextLeft {
     pub(crate) fn say(self, facts: &mut Facts) {
         facts.attention(
             self.not_taken,
-            "has a caption, keyword or rating that was not all taken; its original keeps it",
-            "have a caption, keyword or rating that was not all taken; their originals keep it",
+            "has a caption, keyword, rating or place that was not all taken; its original or its export \
+             keeps it",
+            "have a caption, keyword, rating or place that was not all taken; their originals or their \
+             export keep it",
         );
         facts.attention(
             self.not_read,

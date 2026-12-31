@@ -9,6 +9,7 @@ use eyre::{Result, eyre};
 use zeroize::Zeroizing;
 
 use crate::failure::{Kind, of_kind, usage};
+use crate::output::tell;
 use crate::read_password;
 
 /// What is said before a library's passphrase is chosen.
@@ -87,7 +88,7 @@ pub(crate) fn new_library_passphrase(stdin: bool) -> Result<Zeroizing<String>> {
     if stdin {
         return read_password(Some("--passphrase-stdin"), String::new()).map(Zeroizing::new);
     }
-    eprintln!("{PASSPHRASE_COST}");
+    tell(PASSPHRASE_COST);
     new_secret(
         "New library passphrase",
         "Repeat the library passphrase",

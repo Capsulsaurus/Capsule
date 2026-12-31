@@ -3,7 +3,7 @@
 use capsule_core::media::{DecodedImage, MediaError, MediaMetadata, RawshiftDecoder};
 
 use super::*;
-use crate::testing::Scratch;
+use crate::testing::{Scratch, png};
 
 #[test]
 fn only_a_decodable_still_is_read_for_a_preview() {
@@ -11,7 +11,10 @@ fn only_a_decodable_still_is_read_for_a_preview() {
     assert_eq!(previewable("png"), Ok(()));
     assert_eq!(
         previewable("heic"),
-        Err("this build has no decoder for image/heic stills".to_owned())
+        Err(
+            "nothing on this system reads image/heic stills; 'capsule decoders' says more"
+                .to_owned()
+        )
     );
     assert_eq!(
         previewable("mov"),
@@ -38,15 +41,6 @@ fn own<'a>(bytes: &'a [u8], ext: &'a str) -> Original<'a> {
         ext,
         from_guest: false,
     }
-}
-
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .expect("encode a PNG");
-    bytes.into_inner()
 }
 
 #[test]
@@ -214,7 +208,10 @@ fn a_photo_no_decoder_reads_says_why() {
     };
     assert_eq!(
         sources.show(&RawshiftDecoder, Surface::Single, 100),
-        Err("this build has no decoder for image/heic stills".to_owned())
+        Err(
+            "nothing on this system reads image/heic stills; 'capsule decoders' says more"
+                .to_owned()
+        )
     );
 }
 

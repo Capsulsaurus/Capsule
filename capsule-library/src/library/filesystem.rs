@@ -46,6 +46,16 @@ const NETWORK_TYPES: &[&str] = &[
 #[cfg(any(unix, test))]
 const UNNAMED_FUSE_TYPES: &[&str] = &["fuse", "macfuse", "osxfuse"];
 
+/// The type of the network filesystem that `root` is on, as the operating system names it, or `None`
+/// for any other. A library there still opens, and whoever opens it is to be told.
+#[must_use]
+pub fn network_filesystem(root: &Path) -> Option<String> {
+    match Filesystem::of(root) {
+        Filesystem::Network(kind) => Some(kind),
+        Filesystem::Other(_) | Filesystem::Unidentified => None,
+    }
+}
+
 /// What the probe learned of the filesystem that holds a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Filesystem {

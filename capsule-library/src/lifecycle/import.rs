@@ -28,15 +28,15 @@ use capsule_core::crypto::verify_asset::{
 use capsule_core::derivative_format::PREVIEW_LONG_EDGE;
 use capsule_core::media::video::{self, VideoFacts, read_video};
 use capsule_core::media::{
-    Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, capped_dimensions, guarded,
-    jpeg_picture_end,
+    Decoder as _, MAX_DECODE_PIXELS, StillFormat, capped_dimensions, guarded, jpeg_picture_end,
 };
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    CaptureSource, Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
+    CaptureSource, MAX_CAPTION_BYTES, Region, Regions, SourceTimes, clean_file_name,
+    normalize_label, write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -57,6 +57,7 @@ use super::{
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
+use crate::decoder::SystemDecoder;
 use crate::exif::{
     ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, is_held_for_exif,
     resolve_timezone,
@@ -646,7 +647,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     let times = source.times();
     let head = read_head(&mut source)?;
     let status = match StillFormat::detect(&head, &ext) {
-        Some(format) if format.is_decodable() => DerivativeStatus::Decoded,
+        Some(format) if SystemDecoder::reads(format) => DerivativeStatus::Decoded,
         Some(_) => DerivativeStatus::DeferredNoCodec,
         None => {
             video_derivatives_deferred(DerivativeStatus::NotAKnownStill, &content_type_for(&ext))
@@ -803,7 +804,7 @@ fn derive_bytes(width: u32, height: u32, previews: Previews) -> u64 {
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
 pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
-    let probed = guarded("probe", || RawshiftDecoder.probe(bytes, ext));
+    let probed = guarded("probe", || SystemDecoder.probe(bytes, ext));
     let pixels = probed.map_or(0, |still| {
         let (width, height) = still.stored_dimensions;
         u64::from(width) * u64::from(height)
@@ -938,7 +939,7 @@ impl ReadSource {
         let mut file = SourceFile::open(copy.path())?;
         let size = stat.len;
         let head = read_head(&mut file)?;
-        let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
+        let decodable = StillFormat::detect(&head, &ext).is_some_and(SystemDecoder::reads);
         let allowance = ahead.map(|(allowance, _)| allowance);
         let mut taken = 0;
         let mut scanned = None;
@@ -1949,7 +1950,11 @@ impl Workspace {
         let mut caption = Lww::new();
         if let Some(text) = enrichment.and_then(|e| e.caption.as_ref()) {
             left_out.retain(|what| !matches!(what, LeftOut::Caption | LeftOut::CaptionEnd));
-            caption.set(text.clone(), stamp.clone());
+            let kept = &text[..text.floor_char_boundary(MAX_CAPTION_BYTES)];
+            if kept.len() < text.len() {
+                left_out.push(LeftOut::CaptionEnd);
+            }
+            caption.set(kept.to_owned(), stamp.clone());
         } else if let Some(text) = &embedded.caption {
             caption.set(text.clone(), stamp.clone());
         }
@@ -1984,6 +1989,7 @@ impl Workspace {
         }
         let not_kept = places_not_kept(users, gps.as_ref(), place);
         if not_kept > 0 {
+            left_out.push(LeftOut::Place);
             tracing::warn!(
                 asset_id = %asset_id,
                 src = %src.display(),
@@ -2003,12 +2009,17 @@ impl Workspace {
                     let add_id = self.counter.issue();
                     tags_user.add(label, add_id);
                 }
-                Err(error) => tracing::warn!(
-                    asset_id = %asset_id,
-                    tag_bytes = tag.len(),
-                    %error,
-                    "import: exporter tag refused by the label rule; dropped"
-                ),
+                Err(error) => {
+                    if !tag.trim().is_empty() && !left_out.contains(&LeftOut::Keyword) {
+                        left_out.push(LeftOut::Keyword);
+                    }
+                    tracing::warn!(
+                        asset_id = %asset_id,
+                        tag_bytes = tag.len(),
+                        %error,
+                        "import: exporter tag refused by the label rule; dropped"
+                    );
+                }
             }
         }
         let mut regions = Regions::new();
@@ -2029,7 +2040,7 @@ impl Workspace {
             tracing::info!(
                 asset_id = %asset_id,
                 ?left_out,
-                "import: not all the text embedded in the file was taken; the original keeps it"
+                "import: not all that the file or its export says was taken; they keep it"
             );
         }
         // Logged for *every* import, enriched or not: which side each contested field came from

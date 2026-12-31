@@ -26,7 +26,8 @@ use uuid::Uuid;
 pub struct Photo {
     /// The asset.
     pub id: Uuid,
-    /// The day it was taken, by the clock that recorded it. `None` where nobody knows.
+    /// The day it was taken, by the clock that recorded it. `None` where nobody knows, also when its
+    /// file or the import has a date: that says nothing of the photo.
     pub day: Option<Date>,
     /// Whether it is a video, by its name.
     pub is_video: bool,
@@ -139,6 +140,9 @@ impl Shelves {
         let photos = catalogue.entries().iter().map(|entry| Photo {
             id: entry.asset_id,
             day: ws.asset(&entry.asset_id).and_then(|asset| {
+                if asset.sidecar.stand_in_date().is_some() {
+                    return None;
+                }
                 let taken = asset.sidecar.effective_capture_time()?;
                 day_of(taken.local_seconds())
             }),
@@ -160,7 +164,7 @@ impl Shelves {
     }
 
     /// The lists over `photos`, newest first: those of `pass`, and the albums. An id that is not among
-    /// the photos is left out.
+    /// the photos is left out. Those without a date are at the end of each list.
     pub fn new(
         photos: Vec<Photo>,
         pass: &[Uuid],
@@ -170,13 +174,13 @@ impl Shelves {
         let places = |ids: &[Uuid]| -> Vec<u32> {
             ids.iter().filter_map(|id| at.get(id).copied()).collect()
         };
-        let pass = places(pass);
+        let mut pass = places(pass);
         let albums = albums.into_iter().map(|(id, name, ids)| Album {
             id,
             name,
             photos: places(&ids),
         });
-        let albums: Vec<Album> = albums.collect();
+        let mut albums: Vec<Album> = albums.collect();
         let mut photos: Vec<Shelved> = photos
             .into_iter()
             .map(|photo| Shelved {
@@ -194,6 +198,14 @@ impl Shelves {
             if let Some(month) = stack.and_then(|id| covers.get(&id)) {
                 shelved.month = *month;
             }
+        }
+        // Sorted and not made again, so that the others and each stack keep their order.
+        let undated_last = |list: &mut Vec<u32>| {
+            list.sort_by_key(|at| photos[*at as usize].month.is_none());
+        };
+        undated_last(&mut pass);
+        for album in &mut albums {
+            undated_last(&mut album.photos);
         }
         Self {
             photos,
@@ -270,25 +282,28 @@ impl Shelves {
 
     /// The photos of `choice`, newest first. For a search, all that it may have found.
     fn listed(&self, choice: &Choice) -> impl Iterator<Item = &Shelved> {
-        let (places, everything): (&[u32], usize) = match choice {
-            Choice::Everything | Choice::Month(_) => (&self.pass, 0),
+        // A search may find the entry of another album than the one the pass goes through.
+        let everything = matches!(choice, Choice::Found(_));
+        let places: &[u32] = match choice {
+            Choice::Everything | Choice::Month(_) => &self.pass,
             Choice::Album(id) => {
                 let album = self.albums.iter().find(|album| album.id == *id);
-                (album.map_or(&[][..], |album| &album.photos), 0)
+                album.map_or(&[], |album| &album.photos)
             }
-            // A search may find the entry of another album than the one the pass goes through.
-            Choice::Found(_) => (&[], self.photos.len()),
+            Choice::Found(_) => &[],
         };
         let month = match choice {
             Choice::Month(first) => Some(*first),
             _ => None,
         };
         let places = places.iter().map(|at| &self.photos[*at as usize]);
-        places
-            .chain(&self.photos[..everything])
-            .filter(move |shelved| {
-                shelved.is_listed && month.is_none_or(|month| shelved.month == month)
-            })
+        let all = [true, false].into_iter().flat_map(move |is_dated| {
+            let all = self.photos.iter().filter(move |_| everything);
+            all.filter(move |shelved| shelved.month.is_some() == is_dated)
+        });
+        places.chain(all).filter(move |shelved| {
+            shelved.is_listed && month.is_none_or(|month| shelved.month == month)
+        })
     }
 
     /// What a pass over `choice` goes through under `filter`, given what `grade` says that a photo has
@@ -508,6 +523,26 @@ impl Browser {
     /// Make the photo at `at` the current one. False when there is none.
     pub fn go_to(&mut self, at: usize) -> bool {
         self.pass.go_to_step(at)
+    }
+
+    /// Where each of `photos` is in the list, in its order. Those that are not there are left out.
+    #[must_use]
+    pub fn places_of(&self, photos: &HashSet<Uuid>) -> Vec<usize> {
+        let is_one = |at: &usize| {
+            let photo = self.pass.photo(*at);
+            photo.is_some_and(|photo| photos.contains(&photo.asset_id))
+        };
+        (0..self.len()).filter(is_one).collect()
+    }
+
+    /// How many photos the stack of the current photo has, or 0 when it is in none.
+    #[must_use]
+    pub fn versions(&self) -> usize {
+        let step = self.pass.current();
+        let group = step.map(|step| &self.pass.groups()[step.group]);
+        group
+            .filter(|group| group.is_stack())
+            .map_or(0, |group| group.members.len())
     }
 
     /// Whether there is a photo that way.

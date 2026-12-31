@@ -905,8 +905,9 @@ fn enrichment_tags_follow_the_label_rule() {
     };
     let id = ws
         .import_asset_with(album, &img, &opts)
-        .expect("an unusable tag must not fail the import")
-        .asset_id;
+        .expect("an unusable tag must not fail the import");
+    assert_eq!(id.left_out, [LeftOut::Keyword]);
+    let id = id.asset_id;
 
     let tags = ws.asset(&id).unwrap().sidecar.tags_user.value();
     let expected: std::collections::BTreeSet<String> = [
@@ -920,6 +921,29 @@ fn enrichment_tags_follow_the_label_rule() {
         tags.into_iter().collect::<std::collections::BTreeSet<_>>(),
         expected
     );
+}
+
+#[test]
+fn the_end_of_a_long_exporter_caption_is_told_as_left_out() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let img = src.path().join("photo.jpg");
+    fs::write(&img, b"\xFF\xD8\xFF a long caption").unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let opts = SignedImportOptions {
+        enrichment: Some(SidecarEnrichment {
+            // Of two bytes each, behind one: the cut must not split one.
+            caption: Some(format!("a{}", "\u{e9}".repeat(MAX_CAPTION_BYTES))),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let imported = ws.import_asset_with(album, &img, &opts).unwrap();
+    assert_eq!(imported.left_out, [LeftOut::CaptionEnd]);
+    let sidecar = &ws.asset(&imported.asset_id).unwrap().sidecar;
+    let caption = sidecar.caption.get().cloned().unwrap();
+    assert_eq!(caption.len(), MAX_CAPTION_BYTES - 1);
 }
 
 // ── Text embedded in the file ────────────────────────────────────────────────

@@ -13,7 +13,7 @@ publish.workspace = true
 [features]
 default = []
 # The app itself. README.md says what to install for it.
-gtk = ["dep:gtk4", "dep:libadwaita", "dep:tracing-subscriber"]
+gtk = ["dep:gtk4", "dep:libadwaita"]
 
 [[bin]]
 name = "capsule-desktop"
@@ -74,7 +74,6 @@ zeroize = { workspace = true }
 # Refused: iced (ADR-0058), and relm4, a framework over the same widgets.
 gtk4 = { version = "0.11.5", features = ["v4_14"], optional = true }
 libadwaita = { version = "0.9.2", features = ["v1_5"], optional = true }
-tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
 # A real server, in process (`src/link/tests.rs`, `tests/smoke.rs`), as the CLI's tests have it.

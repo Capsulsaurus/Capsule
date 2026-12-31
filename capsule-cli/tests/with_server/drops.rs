@@ -318,7 +318,7 @@ async fn no_log_has_the_secret_of_a_link() {
             let out = machine.run(args, &format!("{PASS}open sesame\n"));
             let log = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(code), "{:?}: {log}", &args[..2]);
-            assert!(log.contains("TRACE"), "{:?} is traced", &args[..2]);
+            assert!(log.contains("DEBUG"), "{:?} is traced", &args[..2]);
             for secret in secrets {
                 assert!(!log.contains(secret), "{:?} logs {secret}", &args[..2]);
             }

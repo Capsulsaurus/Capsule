@@ -143,6 +143,10 @@ impl Window {
     }
 
     fn draw_link_status(&self, status: Status) {
+        if let Some(gallery) = &*self.imp().gallery.borrow() {
+            // A linked library may still wait to send some, which nothing here can tell yet.
+            gallery.tell_only_here(!matches!(status, Status::Linked(_)));
+        }
         let Some(body) = self.imp().link.get() else {
             return;
         };
@@ -227,7 +231,12 @@ impl Window {
         body.append(&working);
 
         let form = AccountForm {
-            page: page(None, &title, &narrow(&body)),
+            page: page(
+                Some(&strings.get("common.back")),
+                None,
+                &title,
+                &narrow(&body),
+            ),
             new,
             password,
             repeat,
@@ -404,7 +413,12 @@ impl Window {
         body.append(&submit);
         let working = spinner(&own("working"));
         body.append(&working);
-        let page = page(None, &own("key.title"), &narrow(&body));
+        let page = page(
+            Some(&strings.get("common.back")),
+            None,
+            &own("key.title"),
+            &narrow(&body),
+        );
 
         typed.connect_changed(glib::clone!(
             #[weak]

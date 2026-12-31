@@ -111,6 +111,54 @@ pub struct WrappedSecret {
     pub ciphertext: Vec<u8>,
 }
 
+impl WrappedSecret {
+    fn params(&self) -> Argon2Params {
+        Argon2Params {
+            mem_kib: self.mem_kib,
+            t_cost: self.t_cost,
+            p_cost: self.p_cost,
+        }
+    }
+
+    /// The key that `passphrase` makes with this secret's own salt and cost. Whether it opens the
+    /// secret is not looked at.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::PasswordCost`] when the declared cost is outside the accepted bounds.
+    pub fn unlock_key(&self, passphrase: &[u8]) -> Result<UnlockKey, CryptoError> {
+        derive_wrap_key(passphrase, &self.salt, self.params()).map(UnlockKey)
+    }
+}
+
+/// The key that a passphrase makes for one [`WrappedSecret`]. It opens that one, and none that was
+/// wrapped later under the same passphrase, because each has a salt of its own.
+///
+/// It is as good as the passphrase to whoever has the secret beside it, so it is wiped when it is
+/// dropped and never shown.
+#[derive(Clone)]
+pub struct UnlockKey(Zeroizing<[u8; 32]>);
+
+impl UnlockKey {
+    /// The key with these bytes, or `None` when they are not as many as a key has.
+    #[must_use]
+    pub fn from_slice(bytes: &[u8]) -> Option<Self> {
+        bytes.try_into().ok().map(Zeroizing::new).map(Self)
+    }
+
+    /// The bytes, for the key store of the system and for nothing else.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl std::fmt::Debug for UnlockKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnlockKey(..)")
+    }
+}
+
 /// Derive a 32-byte wrapping key from a passphrase and salt via Argon2id. Exposed so the
 /// backup artifact can expand one passphrase-derived key into its MANIFEST-HMAC and AMK-ledger
 /// subkeys (SSoT: [Backup — Master-Key Escrow]).
@@ -194,13 +242,22 @@ pub fn unwrap(
     blob: &WrappedSecret,
     passphrase: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let params = Argon2Params {
-        mem_kib: blob.mem_kib,
-        t_cost: blob.t_cost,
-        p_cost: blob.p_cost,
-    };
-    let wrap_key = derive_wrap_key(passphrase, &blob.salt, params)?;
-    let cipher = Aes256Gcm::new((&*wrap_key).into());
+    unwrap_with_key(purpose, blob, &blob.unlock_key(passphrase)?)
+}
+
+/// As [`unwrap`], with the wrapping key itself in place of the passphrase it is derived from.
+///
+/// # Errors
+///
+/// As [`unwrap`], with the same bounds on the declared cost although nothing is derived here.
+pub fn unwrap_with_key(
+    purpose: WrapPurpose,
+    blob: &WrappedSecret,
+    key: &UnlockKey,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let params = blob.params();
+    check_cost(params)?;
+    let cipher = Aes256Gcm::new((&*key.0).into());
     cipher
         .decrypt(
             (&blob.nonce).into(),

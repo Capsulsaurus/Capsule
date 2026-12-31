@@ -102,11 +102,6 @@ tempfile = "3"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true, features = ["release_max_level_debug"] }
-tracing-subscriber = { version = "0.3.23", features = [
-    "env-filter",
-    "json",
-    "fmt",
-] }
 # Asset ids on the `capsule cull` argument surface. Already the workspace-wide
 # identifier pin; the CLI simply needs to name and parse the type it prints.
 uuid = { workspace = true }
@@ -133,6 +128,8 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # Tests count how often the library is gone through.
 capsule-library = { path = "../capsule-library", features = ["test-support"] }
+# The key store in memory (`remember::testing`).
+capsule-app = { path = "../capsule-app", features = ["test-support"] }
 # AVIF fixtures, for the test that no platform decoder reads a guest's. At the commit
 # `[patch.crates-io]` in the root manifest names.
 gamut-avif = "3.0.0"
@@ -169,6 +166,13 @@ capsule-e2e = { path = "../capsule-e2e" }
 # `tests/with_server/main.rs` is the authenticator app: it reads the shared secret from the
 # address `auth two-factor enable` prints and answers with the code an app would show.
 totp-rs = { workspace = true }
+
+# HEIC photos through a decoder of the user's own system, the graphics card's or FFmpeg's, which is
+# opened at run time in a process of its own and never linked (`capsule_library::decoder`, issue
+# #2113). For this program and the Linux app alone, which has it through this crate: no phone, server,
+# browser or SDK build may enable it (design/licensing, L6).
+[target.'cfg(target_os = "linux")'.dependencies]
+capsule-library = { path = "../capsule-library", features = ["media-heic-decode"] }
 
 # The tags of a file manager, for `tests/import_round_trip.rs`. Already in the graph through
 # capsule-library.

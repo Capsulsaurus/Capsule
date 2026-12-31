@@ -179,6 +179,41 @@ fn hidden_written_through_the_api_leaves_default_views_and_survives_rebuild() {
     assert_eq!(gk.query_hidden(&library.db, 0, 100).unwrap().len(), 1);
 }
 
+/// Deleting a hidden photo and taking it back is no way to show it, whichever call takes it back and
+/// also after the index is made again: no passphrase is asked for on that way.
+#[test]
+fn a_hidden_photo_comes_back_from_the_trash_hidden() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Shoot").unwrap();
+    let [alone, in_bulk, visible] = import_trio(&mut ws, album, src.path());
+    for id in [alone, in_bulk] {
+        ws.set_hidden(&id, true).unwrap();
+        ws.soft_delete(&id, 30).unwrap();
+    }
+    ws.restore(&alone).unwrap();
+    ws.apply_bulk(&[in_bulk], BulkVerb::Restore, false).unwrap();
+
+    let shown = |ws: &Workspace| {
+        let rows = ws.db().query_timeline(0, 100).unwrap();
+        rows.into_iter().map(|row| row.uuid).collect::<Vec<_>>()
+    };
+    for id in [alone, in_bulk] {
+        assert!(!ws.is_trashed(&id));
+        assert!(ws.is_hidden(&id));
+        assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    }
+    assert_eq!(shown(&ws), [visible.to_string()]);
+    drop(ws);
+
+    let library = crate::library::open_library(lib.path()).unwrap();
+    crate::library::rebuild_index(&library).unwrap();
+    drop(library);
+    let ws = Workspace::open(lib.path(), b"passphrase", crate::lifecycle::FAST_PARAMS).unwrap();
+    assert_eq!(shown(&ws), [visible.to_string()]);
+}
+
 /// Hiding is fully reversible and never touches asset bytes: unhiding writes `false` into
 /// the same register and the asset returns to the default projections.
 #[test]

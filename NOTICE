@@ -228,6 +228,24 @@ Their source is available from your distribution and from the upstream projects:
   <https://gitlab.gnome.org/GNOME/libadwaita>
 
 --------------------------------------------------------------------------------
+FFmpeg — GNU Lesser General Public License, or GNU General Public License
+--------------------------------------------------------------------------------
+
+This section applies to the `capsule` CLI and the Linux desktop app,
+`capsule-desktop`, on Linux, and to no other artifact.
+
+If the FFmpeg library `libavcodec` is installed on your system, these programs
+open it at run time, in a separate process, to read HEIC photos. It is under the
+LGPL-2.1-or-later, or under the GPL where it was built with parts under that
+license:
+
+  <https://ffmpeg.org/legal.html>
+
+Capsule does not contain, link, modify or distribute it, and works without it.
+You may replace it with any compatible version. Its source is available from
+your distribution and from <https://git.ffmpeg.org/ffmpeg.git>.
+
+--------------------------------------------------------------------------------
 Mozilla Public License 2.0 components
 --------------------------------------------------------------------------------
 

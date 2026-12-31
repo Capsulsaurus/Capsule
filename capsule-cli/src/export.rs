@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::failure::Failure;
 use crate::human_bytes;
+use crate::output::tell;
 use crate::restore::{self, RestoreOptions};
 
 /// How often plain progress says a line.
@@ -270,7 +271,7 @@ impl Reporter {
     /// Print it, and go on unless `stop` says otherwise.
     pub fn hear(&mut self, event: &Event<'_>, stop: bool) -> ControlFlow<()> {
         if let Some(line) = self.line(event) {
-            eprintln!("{line}");
+            tell(&line);
         }
         if stop {
             ControlFlow::Break(())

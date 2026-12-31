@@ -20,9 +20,9 @@ use zeroize::Zeroizing;
 
 use crate::cli::commands::{BackupArgs, BackupCommands};
 use crate::failure::{Failure, Kind, failed, of_kind};
-use crate::output::{Report, complete, finish, print_json};
+use crate::output::{Report, complete, finish, print_json, tell};
 use crate::remote::{RemoteConfig, RemoteError, recovery_kit, recovery_secret_candidates};
-use crate::{describe_remote_error, open_workspace, progress, read_password, session_store};
+use crate::{describe_remote_error, open_workspace, read_password, session_store};
 
 /// Run one `capsule backup` command.
 pub(crate) async fn run(command: BackupCommands) -> Result<()> {
@@ -82,10 +82,7 @@ async fn export(args: &BackupArgs) -> Result<()> {
         };
         failed(&error, format!("No backup was written: {reason}."))
     })?;
-    progress(
-        args.json,
-        format!("Writing the backup to {}...", args.file.display()),
-    );
+    tell(format!("Writing the backup to {}...", args.file.display()));
     workspace
         .export_backup(&args.file, &secret)
         .map_err(|error| failed(&error, not_exported(&workspace, &error)))?;

@@ -5,7 +5,6 @@ use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::album::open;
 use crate::cli::{StackArgs, StackCommands};
 use crate::failure::{Failure, usage};
 use crate::left_behind::{self, LeftFile};
@@ -50,7 +49,11 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
         confirm_many,
         args,
     } = args;
-    let mut ws = open(&args)?;
+    let (mut ws, gate) = crate::open_gated(&args.library, args.passphrase_stdin)?;
+    if matches!(verb, BulkVerb::Unhide) {
+        // Every other command shows the photo from then on.
+        gate.open(&ws)?;
+    }
     let changed = change(&mut ws, &asset, verb, dry_run, confirm_many)?;
     finish(args.json, &changed, |changed| {
         for change in &changed.assets {

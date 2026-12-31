@@ -16,7 +16,6 @@
 //! - [`transfer`] — the real-time transfer screen: a pure fold of the SDK's transfer event
 //!   stream, the feed that stamps it, and its drawing.
 //! - [`hook`] — the panic hook: restores the terminal only for a panic on the loop's thread.
-//! - [`log`] — routes log events to a file while the TUI owns the terminal.
 //! - [`form`] — the text forms the feature screens collect input with, with secrets kept out
 //!   of the log.
 //! - [`screenshots`] — the fixed screens the CLI reference shows, driven through [`driver`]
@@ -52,7 +51,6 @@ pub mod import;
 pub mod keymap;
 pub mod label_editor;
 pub mod library;
-pub mod log;
 pub mod metadata_repair;
 pub mod ports;
 pub mod push;
@@ -70,13 +68,9 @@ use std::sync::Arc;
 
 use eyre::{Result, WrapErr as _};
 
-pub use self::log::LogWriter;
 pub use self::ports::{LocalPorts, Ports};
 pub use self::state::{Action, AppState, Effect, Screen};
-use crate::utils::directories::{get_cache_dir, get_session_file_path};
-
-/// The file name, under the CLI cache directory, that a TUI session's logs go to.
-pub const LOG_FILE_NAME: &str = "tui.log";
+use crate::utils::directories::get_session_file_path;
 
 /// Whether bare `capsule` should open the TUI: both stdin and stdout are terminals. Anything
 /// else (a pipe, a redirect, a CI runner) gets the help text instead.
@@ -88,22 +82,12 @@ pub fn is_interactive() -> bool {
 /// Open the TUI on the process's terminal and run it until the person quits.
 ///
 /// The terminal is restored on every exit path, including a panic on the loop's own thread (a panicking effect task is contained instead) and an
-/// error from the loop. Log events go to `tui.log` in the cache directory while it runs.
+/// error from the loop. Nothing is logged on the terminal while it runs.
 ///
 /// # Errors
 ///
 /// The terminal could not be set up or restored, or the loop failed.
 pub async fn run() -> Result<()> {
-    // Logging to the terminal under the TUI would draw over it, so a TUI that cannot open its
-    // log file does not start: the person gets the reason on stderr, and the subcommands still
-    // work.
-    let log_path = get_cache_dir()
-        .ok_or_else(|| eyre::eyre!("could not resolve the cache directory for the TUI log"))?
-        .join(LOG_FILE_NAME);
-    let _redirect = log::redirect_to(&log_path)
-        .wrap_err_with(|| format!("opening the TUI log at {}", log_path.display()))?;
-    tracing::info!(target: "capsule_cli::tui", log = %log_path.display(), "opening the TUI");
-
     let mut terminal = match hook::init_terminal() {
         Ok(terminal) => terminal,
         Err(e) => {

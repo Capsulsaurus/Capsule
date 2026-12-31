@@ -19,6 +19,7 @@ use rusqlite::Connection;
 use thiserror::Error;
 use tracing::instrument;
 
+use crate::crash::of_task;
 use crate::utils::directories::get_sqlite_db_path;
 
 pub mod migrate;
@@ -97,7 +98,7 @@ impl LocalDb {
     pub async fn open_async(path: PathBuf) -> Result<Self, OpenError> {
         tokio::task::spawn_blocking(move || Self::open(&path))
             .await
-            .map_err(|error| OpenError::Task(error.to_string()))?
+            .map_err(|error| OpenError::Task(of_task(&error).to_owned()))?
     }
 
     /// Run `work` against the connection on the blocking pool, holding it for the duration.
@@ -117,7 +118,7 @@ impl LocalDb {
             work(&mut guard).map_err(DbError::from)
         })
         .await
-        .map_err(|error| DbError::Task(error.to_string()))?
+        .map_err(|error| DbError::Task(of_task(&error).to_owned()))?
     }
 }
 

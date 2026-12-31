@@ -57,6 +57,10 @@ SR2. At rest, mobile relies on the app sandbox and file-based encryption, and de
 
 SR3. Decoded previews, caches and temporary files stay inside the app's private library root ([](/design/filesystem/client/#mobile-clients)), and an export applies the privacy strip ([](/design/metadata/#privacy-on-export)).
 
+SR4. The key of a remembered library (:rule[design/cryptography/keys#M1]) is no such authentication. There a command that would show Hidden or Recently Deleted, mark hidden photos as shown again, write them out, or share them asks for the passphrase, and refuses with the reason where nobody can be asked. A backup has them too, in a file that only the recovery secret opens, and asks for that secret instead. Every other command runs without a question and shows none of these photos. A list of albums or stacks leaves their ids out there and says how many. Others may still print an id, the time it was taken or the name of its imported file, as a dry run and the record of an import do. The id of a hidden photo opens nothing without the passphrase. Taking a photo out of the trash by its id shows nothing, so it does not ask. One that was hidden comes back hidden. One that was not can then be seen without the passphrase, by anyone at the unlocked computer, since some commands print its id: that gap is accepted, so that taking a photo back stays easy. The system's own check may take the place of the passphrase ([#2118](https://github.com/Capsulsaurus/Capsule/issues/2118)).
+
+SR5 (planned #2121). The Linux app shows neither view, and gets none without this check.
+
 :::
 
 ## Non-Functional Requirements
@@ -76,6 +80,7 @@ NFR4 (planned #1487). Every input responds within one frame and a local edit app
 ## Validation
 
 - Gate: `capsule-library/src/library/auth_gate/tests.rs::grants_are_per_view_independent`, `capsule-library/src/library/auth_gate/tests.rs::gated_hidden_query_refuses_without_grant_and_serves_with_one`, `capsule-library/src/library/auth_gate/tests.rs::lock_revokes_every_grant`.
+- Remembered library, :rule[SR4]: `capsule-cli/src/unlock/tests.rs::the_gate_asks_for_the_passphrase_once_and_takes_no_other`, `capsule-cli/src/tui/library/catalogue/tests.rs::hidden_and_trashed_ids_can_be_left_out_of_albums_and_stacks`, `capsule-library/src/lifecycle/organize/tests.rs::a_hidden_photo_comes_back_from_the_trash_hidden`, `capsule-library/src/lifecycle/sharing/tests.rs::a_link_tells_beforehand_that_it_gives_out_a_hidden_photo`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`.
 - Placement and network: `capsule-library/tests/local_gallery_security.rs::every_paths_module_output_stays_under_the_library_root`, `capsule-library/tests/local_gallery_security.rs::capsule_library_has_no_network_dependency_by_construction`.
 - Airplane mode, import to export, on a library that never enrolled: `capsule-cli/tests/places_offline.rs::a_library_that_never_enrolled_is_whole_in_airplane_mode`. A cold start with a session: `capsule-cli/tests/places_offline.rs::a_signed_in_cold_start_opens_no_connection`. Both run the command line under a kernel filter that kills it when it asks for an internet socket, on Linux only. No app has such a test.

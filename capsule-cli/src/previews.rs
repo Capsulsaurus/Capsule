@@ -15,8 +15,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::failure::{self, Failure};
-use crate::output::Report;
-use crate::{export, failed, finish, progress};
+use crate::output::{Report, say_block, tell};
+use crate::{export, failed, finish};
 
 /// Between how many photos a line says how far the run is.
 const PROGRESS_EVERY: usize = 100;
@@ -114,7 +114,7 @@ fn render(report: &PreviewsReport) -> String {
     };
     say(
         report.no_codec,
-        "without one until a build has their codec.",
+        "without one, because nothing here reads their format.",
     );
     say(report.not_pictures, "that are no pictures.");
     say(
@@ -157,8 +157,7 @@ pub(crate) fn make(
     ));
     let listening = tokio::spawn(async move {
         export::interrupted_twice(&asked, tokio::signal::ctrl_c).await;
-        failure::print(json, &cut_off);
-        std::process::exit(cut_off.kind.exit_status().into());
+        failure::exit(json, &cut_off);
     });
     let cancel = CancellationToken::new();
     let (mut total, mut done) = (0, 0);
@@ -171,16 +170,13 @@ pub(crate) fn make(
                 MissingEvent::Found(found) => {
                     total = found;
                     if total > 0 {
-                        progress(
-                            json,
-                            format!("Making previews of {total} photo(s)...").green(),
-                        );
+                        tell(format!("Making previews of {total} photo(s)...").green());
                     }
                 }
                 MissingEvent::Done(_) => {
                     done += 1;
                     if done % PROGRESS_EVERY == 0 {
-                        progress(json, format!("  {done} of {total}"));
+                        tell(format!("  {done} of {total}"));
                     }
                 }
             }
@@ -189,7 +185,7 @@ pub(crate) fn make(
     listening.abort();
     let run = run.map_err(|error| failed(&error, format!("library previews failed: {error}")))?;
     finish(json, &PreviewsReport::of(run, sent_unread), |report| {
-        print!("{}", render(report));
+        say_block(render(report));
     })
 }
 

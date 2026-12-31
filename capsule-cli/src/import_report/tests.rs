@@ -149,8 +149,8 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
     assert_eq!(json["outcomes"][1]["not_taken"], serde_json::json!([]));
     assert_eq!(
         summary_line(&report),
-        "Done:\n  2 files were imported\nNeeds attention:\n  1 has a caption, keyword or rating \
-         that was not all taken; its original keeps it"
+        "Done:\n  2 files were imported\nNeeds attention:\n  1 has a caption, keyword, rating \
+         or place that was not all taken; its original or its export keeps it"
     );
 }
 
@@ -372,7 +372,7 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     assert_eq!(
         summary_line(&report),
         "Done:\n  5 files were imported\n  1 is a byte-for-byte copy of a file in the library or earlier in \
-         this import, and stays where it is\n  2 have no previews until a build has their codec\n\
+         this import, and stays where it is\n  2 have no previews, because nothing here reads their format\n\
          Needs attention:\n  1 could not be read or imported\n  1 in a supported format did not decode; its original is kept"
     );
 
