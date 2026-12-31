@@ -246,7 +246,8 @@ fn report(ws: &Workspace, run_id: Option<Uuid>) -> Result<KeptReport> {
             if let Some(later) = without {
                 tell(format!(
                     "This is not the report of the last import: run {later} kept none, as one that was \
-                     killed or made in the Linux app. 'capsule imports show {later}' lists its files."
+                     killed, made in the Linux app or took photos back from an edit folder. \
+                     'capsule imports show {later}' lists its files."
                 ));
             }
             let file = records.report_path(run_id).display().to_string();

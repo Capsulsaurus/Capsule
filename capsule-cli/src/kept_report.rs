@@ -51,7 +51,7 @@ impl Kept<'_> {
     }
 
     /// Keep it in the library at `root`, and return where. An import that did its work is no failure
-    /// because its report could not be kept: [`print`] tells of it. `None` when there is no run.
+    /// because its report could not be kept: [`print()`] tells of it. `None` when there is no run.
     pub(crate) fn keep(&self, root: &Path) -> Option<io::Result<PathBuf>> {
         let run_id = self.run_id?;
         let ended = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M:%S UTC");
