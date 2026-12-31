@@ -839,6 +839,45 @@ fn a_file_whose_row_is_refused_stands_for_its_stack_alone() {
     }
 }
 
+/// A photo that the library holds alone joins the stack of a RAW, whose row is refused. The change to
+/// the held photo has the index settled while the import runs, which writes the rows of the stack before
+/// the import does. The import goes on all the same.
+#[test]
+fn a_held_photo_joins_a_file_whose_row_is_refused() {
+    let content = |name: &str| (name.as_bytes().to_vec(), hash_bytes(name.as_bytes()));
+    for (held, new, refused) in [
+        ("a.jpg", &["a.arw"][..], "a.arw"),
+        ("a.arw", &["a.jpg", "a.heic"], "a.heic"),
+    ] {
+        for mode in ["copy", "relocate", "stream"] {
+            let fixture = Fixture::with(&[(held, content(held).0)]);
+            let mut ws = library(&fixture.library());
+            import_as("copy", &mut ws, &fixture.source(), false);
+            for name in new {
+                fixture.write(name, &content(name).0, 3);
+            }
+            let refuse = format!(
+                "CREATE TRIGGER refuse_one BEFORE INSERT ON assets
+                 WHEN lower(NEW.hash_sha256) = '{}'
+                 BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;",
+                content(refused).1.to_hex()
+            );
+            ws.db().connection().execute_batch(&refuse).unwrap();
+            import_as(mode, &mut ws, &fixture.source(), false);
+            let all = 1 + new.len();
+            assert_eq!(ws.asset_ids().len(), all, "{held}, {mode}");
+
+            let allow = "DROP TRIGGER refuse_one";
+            ws.db().connection().execute_batch(allow).unwrap();
+            drop(ws);
+            let ws = reopen(&fixture.library());
+            assert_eq!(signed_stacks(&ws).len(), all, "{held}, {mode}");
+            assert_eq!(stack_rows(&ws), signed_stacks(&ws), "{held}, {mode}");
+            assert_eq!(shown_for_good(ws), ["a.jpg"], "{held}, {mode}");
+        }
+    }
+}
+
 /// Each member of a stack, and whether it is the primary, by the signed files.
 fn signed_stacks(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
     let of = |id: Uuid| {
