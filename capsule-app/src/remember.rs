@@ -8,7 +8,6 @@
 
 use std::time::Duration;
 
-use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_library::lifecycle::LifecycleError;
 use jiff::civil::Date;
@@ -149,18 +148,17 @@ impl<'a> Remembered<'a> {
         Self { store, asks }
     }
 
-    /// Open `library` through `open`, with each key the store has for it until one fits.
+    /// The first key the store has for `library` that `fits` it.
     ///
     /// # Errors
     ///
-    /// What `open` refused for another reason than a key that does not fit: the passphrase would not
-    /// open the library either.
+    /// What `fits` failed with: whether a key fits cannot be told, so none is tried further.
     #[tracing::instrument(skip_all, fields(library = %library))]
-    pub fn open<T>(
+    pub fn key(
         &self,
         library: Uuid,
-        mut open: impl FnMut(&UnlockKey) -> Result<T, LifecycleError>,
-    ) -> Result<Result<T, NotOpened>, LifecycleError> {
+        mut fits: impl FnMut(&UnlockKey) -> Result<bool, LifecycleError>,
+    ) -> Result<Result<UnlockKey, NotOpened>, LifecycleError> {
         let not_opened = |why: NotOpened| {
             tracing::info!(reason = %why, "the library is not opened from the key store");
             Ok(Err(why))
@@ -188,18 +186,22 @@ impl<'a> Remembered<'a> {
                 tracing::warn!("an item of the key store is not a key");
                 continue;
             };
-            match open(&key) {
-                Ok(opened) => {
-                    tracing::info!("the library is opened from the key store");
-                    return Ok(Ok(opened));
-                }
-                Err(LifecycleError::Crypto(CryptoError::Auth(_))) => {
-                    tracing::warn!("an item of the key store does not open the library");
-                }
-                Err(error) => return Err(error),
+            if fits(&key)? {
+                tracing::info!("the key store has the library's key");
+                return Ok(Ok(key));
             }
+            tracing::warn!("an item of the key store does not open the library");
         }
         not_opened(unread.map_or(NotOpened::DoesNotFit, NotOpened::KeyStore))
+    }
+
+    /// Whether the store answers for `library` at all.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not.
+    pub fn can_be_asked(&self, library: Uuid) -> Result<(), KeyStoreError> {
+        self.store.items(Some(library)).map(drop)
     }
 
     /// Remember `library` by `key`, which must have opened it, in place of every item it has. `name` and

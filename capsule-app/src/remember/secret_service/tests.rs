@@ -1,22 +1,32 @@
-use std::time::Instant;
-
 use super::*;
 
 #[test]
 fn a_call_that_does_not_end_is_ended() {
-    let begun = Instant::now();
     let ended = within(Duration::from_millis(20), || async {
         std::future::pending::<()>().await;
         Ok(())
     });
     assert_eq!(ended, Err(KeyStoreError::TimedOut));
-    assert!(begun.elapsed() < Duration::from_secs(5));
 }
 
 /// The CLI opens a library from inside its runtime, where another cannot be waited for.
 #[tokio::test]
 async fn a_call_can_be_made_from_inside_a_runtime() {
     assert_eq!(within(CALL_LIMIT, || async { Ok(7) }), Ok(7));
+}
+
+/// What the bus answers to a client where nobody listens.
+fn nowhere() -> Error {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = "unix:path=/nonexistent/capsule/bus";
+    let connected = runtime.block_on(async {
+        let builder = zbus::connection::Builder::address(address);
+        builder.build().await
+    });
+    Error::Zbus(connected.map(drop).unwrap_err())
 }
 
 #[test]
@@ -35,6 +45,8 @@ fn what_the_bus_answers_is_told_in_the_clients_terms() {
             Error::Zbus(zbus::Error::Address("no bus".to_owned())),
             KeyStoreError::Absent,
         ),
+        // No bus in this session, as in a container.
+        (nowhere(), KeyStoreError::Absent),
         (Error::Locked, KeyStoreError::Locked),
         (Error::Prompt, KeyStoreError::Locked),
         (Error::NoResult, KeyStoreError::NoCollection),

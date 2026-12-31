@@ -24,13 +24,15 @@ fn key(root: &Path) -> UnlockKey {
 
 /// Open the library at `root` from `store`, and say who it is.
 fn open(store: &MockKeyStore, asks: bool, root: &Path) -> Result<Uuid, NotOpened> {
+    let found = Remembered::new(store, asks)
+        .key(id(root), |key| Workspace::key_fits(root, key))
+        .unwrap();
     let params = DeviceTier::Normal.params();
-    Remembered::new(store, asks)
-        .open(id(root), |key| {
-            Workspace::open_with_key(root, key, params, &mut |_| ())
-        })
-        .unwrap()
-        .map(|ws| ws.device_id())
+    found.map(|key| {
+        Workspace::open_with_key(root, &key, params, &mut |_| ())
+            .unwrap()
+            .device_id()
+    })
 }
 
 fn remember(store: &MockKeyStore, root: &Path) {
@@ -194,9 +196,9 @@ fn a_library_that_is_damaged_is_not_taken_for_a_wrong_key() {
     let library = Uuid::now_v7();
     store.add(library, &[1; 32]);
     let mut tried = 0;
-    let opened = Remembered::new(&store, true).open(library, |_| {
+    let opened = Remembered::new(&store, true).key(library, |_| {
         tried += 1;
-        Err::<(), _>(LifecycleError::Io("the disk is gone".to_owned()))
+        Err(LifecycleError::Io("the disk is gone".to_owned()))
     });
     assert!(matches!(opened, Err(LifecycleError::Io(_))));
     assert_eq!(tried, 1);

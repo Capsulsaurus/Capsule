@@ -7,7 +7,6 @@
 //!
 //! [Keys — Replacing the Account's Keys]: https://docs/design/cryptography/keys/#replacing-the-accounts-keys
 
-
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::escrow_write::{RootAuthority, RootBlobs, RootEscrow, next_generation};

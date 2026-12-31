@@ -237,7 +237,7 @@ N6. What is on an unlocked device. The local library and its catalog are plainte
 
 N7. A truncated history served to a device that has seen nothing of the account before.
 
-N8 (planned #2117). A library that a person lets a computer remember (:rule[design/cryptography/keys#M1]). Three can then
+N8. A library that a person lets a computer remember (:rule[design/cryptography/keys#M1]). Three can then
 open it, and with it the account as in :rule[A1], who could not without the passphrase. Any program of that person can,
 while the key store is unlocked. So can somebody at the unlocked computer. A check that the person is present
 (:rule[design/cryptography/keys#M10]) would stop that one, and not a program, which can use the unlock key without
@@ -273,6 +273,8 @@ The shells, and no others:
 
 Every defense is tested where it is owned; [](/design/threat-model/validation/) names the test of each check and
 [](/design/threat-model/scenarios/) the one of each scenario. Nothing tests that this model is complete.
+
+- Not tested: :rule[N8], because it is a limit that a person accepts and not a defense.
 
 ## Gaps
 

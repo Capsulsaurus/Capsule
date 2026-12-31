@@ -17,10 +17,10 @@ use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_core::crypto::provenance::{
     Action, ProvenanceChain, ProvenanceRecord, sealing_manifest,
 };
+use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_core::domain::CaptureTime;
 use capsule_core::import::group::may_be_sidecar;
 use capsule_core::metadata::crdt::Counter;
@@ -997,7 +997,14 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
-        Self::open_inner(root, Credential::Passphrase(passphrase), params, None, None, watch)
+        Self::open_inner(
+            root,
+            Credential::Passphrase(passphrase),
+            params,
+            None,
+            None,
+            watch,
+        )
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -1015,7 +1022,14 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareDekBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, Credential::Passphrase(passphrase), params, Some(binding), None, &mut |_| ())
+        Self::open_inner(
+            root,
+            Credential::Passphrase(passphrase),
+            params,
+            Some(binding),
+            None,
+            &mut |_| (),
+        )
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -1042,7 +1056,14 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareSignerBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, Credential::Passphrase(passphrase), params, None, Some(binding), &mut |_| ())
+        Self::open_inner(
+            root,
+            Credential::Passphrase(passphrase),
+            params,
+            None,
+            Some(binding),
+            &mut |_| (),
+        )
     }
 
     /// [`open_watched`](Self::open_watched) with the key [`unlock_key`](Self::unlock_key) returned, for
@@ -1072,6 +1093,22 @@ impl Workspace {
     pub fn unlock_key(root: &Path, passphrase: &[u8]) -> Result<UnlockKey> {
         let file = account_file(root)?.ok_or_else(|| no_account(root))?;
         Ok(file.unlock_key(passphrase)?)
+    }
+
+    /// Whether `key` is what [`unlock_key`](Self::unlock_key) returns for the library at `root` now.
+    /// Reads only, and takes no time.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] when the library has no account, and what keeps its account file
+    /// from being read.
+    pub fn key_fits(root: &Path, key: &UnlockKey) -> Result<bool> {
+        let file = account_file(root)?.ok_or_else(|| no_account(root))?;
+        match file.unlock_with_key(key) {
+            Ok(_) => Ok(true),
+            Err(CryptoError::Auth(_)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The id a computer remembers the library at `root` by: the one of its device, which is made with

@@ -1935,6 +1935,7 @@ fn an_unlock_key_opens_its_library_and_no_other() {
         Err(LifecycleError::Crypto(CryptoError::Auth(_)))
     ));
     let key = Workspace::unlock_key(&lib, b"passphrase").unwrap();
+    assert!(Workspace::key_fits(&lib, &key).unwrap());
     fs::rename(&lib, &moved).unwrap();
     assert_eq!(open_by_key(&moved, &key).unwrap().user_id(), user);
     assert_eq!(Workspace::library_id(&moved).unwrap(), Some(device));
@@ -1942,6 +1943,7 @@ fn an_unlock_key_opens_its_library_and_no_other() {
     // Another library with the same passphrase, where the first one was.
     drop(fast_workspace(&lib));
     assert_ne!(Workspace::library_id(&lib).unwrap(), Some(device));
+    assert!(!Workspace::key_fits(&lib, &key).unwrap());
     assert!(matches!(
         open_by_key(&lib, &key).map(drop),
         Err(LifecycleError::Crypto(CryptoError::Auth(_)))
@@ -1960,6 +1962,10 @@ fn an_unlock_key_makes_no_account() {
     assert_eq!(Workspace::library_id(unused.path()).unwrap(), None);
     assert!(matches!(
         Workspace::unlock_key(unused.path(), b"passphrase"),
+        Err(LifecycleError::NotFound(_))
+    ));
+    assert!(matches!(
+        Workspace::key_fits(unused.path(), &key),
         Err(LifecycleError::NotFound(_))
     ));
     assert!(matches!(

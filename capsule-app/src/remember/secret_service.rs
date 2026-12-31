@@ -81,7 +81,9 @@ fn told_by_the_bus(error: &zbus::Error) -> KeyStoreError {
             _ => KeyStoreError::Refused(error.to_string()),
         },
         // No bus: no address, or nobody at the address.
-        zbus::Error::Address(_) | zbus::Error::InputOutput(_) => KeyStoreError::Absent,
+        zbus::Error::Address(_) | zbus::Error::Connection(..) | zbus::Error::InputOutput(_) => {
+            KeyStoreError::Absent
+        }
         zbus::Error::FDO(error) => match **error {
             zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_) => {
                 KeyStoreError::Absent
@@ -120,8 +122,7 @@ async fn items_in(collection: &Collection<'_>, library: Option<Uuid>) -> Result<
 }
 
 fn place_of(item: &Item) -> Result<OwnedObjectPath, Error> {
-    OwnedObjectPath::try_from(item.place.as_str())
-        .map_err(|error| Error::Zbus(error.into()))
+    OwnedObjectPath::try_from(item.place.as_str()).map_err(Error::Zbus)
 }
 
 impl KeyStore for SecretService {
