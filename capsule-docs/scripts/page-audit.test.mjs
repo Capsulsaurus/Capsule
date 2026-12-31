@@ -8,7 +8,6 @@
 // the blog index render through <StarlightPage> with no frontmatter of their
 // own, and a required field would reject them. So the schema leaves it
 // optional and this test is what keeps an authored page from landing unmarked.
-import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +24,7 @@ import {
     parseAudit,
 } from '../src/lib/page-audit.mjs';
 import { parseMaturity } from '../src/lib/page-maturity.mjs';
+import { git as run } from './lib/git.mjs';
 import { frontmatterGenerated, frontmatterTemplate } from './lib/markdown.mjs';
 
 const DOCS = join(
@@ -36,7 +36,7 @@ const DOCS = join(
 /** Run git in the docs directory, or return undefined when it fails. */
 function git(args) {
     try {
-        return execFileSync('git', args, {
+        return run(args, {
             cwd: DOCS,
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'ignore'],

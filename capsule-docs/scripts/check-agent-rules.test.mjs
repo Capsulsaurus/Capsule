@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,6 +7,7 @@ import {
     parseRulePaths,
     trackedFiles,
 } from './check-agent-rules.mjs';
+import { git } from './lib/git.mjs';
 
 let root;
 
@@ -87,8 +87,8 @@ describe('trackedFiles', () => {
             'capsule-core/Cargo.toml': '',
             'scratch/notes.md': '',
         });
-        execFileSync('git', ['init', '-q'], { cwd: r });
-        execFileSync('git', ['add', 'capsule-core/Cargo.toml'], { cwd: r });
+        git(['init', '-q'], { cwd: r, encoding: 'utf8' });
+        git(['add', 'capsule-core/Cargo.toml'], { cwd: r, encoding: 'utf8' });
         expect(trackedFiles(r)).toEqual(['capsule-core/Cargo.toml']);
     });
 
