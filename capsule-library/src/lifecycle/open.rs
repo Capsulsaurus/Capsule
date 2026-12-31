@@ -16,6 +16,8 @@ use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCor
 use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
+use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_core::crypto::provenance::{
     Action, ProvenanceChain, ProvenanceRecord, sealing_manifest,
 };
@@ -381,6 +383,33 @@ fn file_of_an_asset(root: &Path) -> Result<Option<PathBuf>> {
         }
     }
     Ok(None)
+}
+
+/// The account file at `path`, read and still sealed.
+pub(super) fn read_account(path: &Path) -> Result<AccountFile> {
+    let bytes = fs::read(path).map_err(|e| LifecycleError::Io(e.to_string()))?;
+    cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))
+}
+
+/// The sealed account of the library at `root`, or `None` when it has none yet.
+fn account_file(root: &Path) -> Result<Option<AccountFile>> {
+    if !Workspace::has_account(root)? {
+        return Ok(None);
+    }
+    read_account(&account_path(root)).map(Some)
+}
+
+/// The library at `root` has no account, and this is not what gives it one.
+fn no_account(root: &Path) -> LifecycleError {
+    LifecycleError::NotFound(format!("the account of the library at {}", root.display()))
+}
+
+/// What unlocks the account of a library.
+enum Credential<'a> {
+    /// Its passphrase, or the one that becomes it where there is no account.
+    Passphrase(&'a [u8]),
+    /// The key its passphrase made. It makes no account.
+    Key(&'a UnlockKey),
 }
 
 /// How far an open is, by what takes time where the library is large.
@@ -968,7 +997,7 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, None, None, watch)
+        Self::open_inner(root, Credential::Passphrase(passphrase), params, None, None, watch)
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -986,7 +1015,7 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareDekBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, Some(binding), None, &mut |_| ())
+        Self::open_inner(root, Credential::Passphrase(passphrase), params, Some(binding), None, &mut |_| ())
     }
 
     /// As [`open`](Self::open), re-attaching the secure element that holds this device's
@@ -1013,31 +1042,73 @@ impl Workspace {
         params: capsule_core::crypto::primitives::Argon2Params,
         binding: HardwareSignerBinding,
     ) -> Result<Self> {
-        Self::open_inner(root, passphrase, params, None, Some(binding), &mut |_| ())
+        Self::open_inner(root, Credential::Passphrase(passphrase), params, None, Some(binding), &mut |_| ())
+    }
+
+    /// [`open_watched`](Self::open_watched) with the key [`unlock_key`](Self::unlock_key) returned, for
+    /// a computer that remembers the library. It makes no account: a library that has none is refused
+    /// before anything is written.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open). A key that was not made for this account file is
+    /// [`CryptoError::Auth`], as a wrong passphrase is.
+    pub fn open_with_key(
+        root: &Path,
+        key: &UnlockKey,
+        params: Argon2Params,
+        watch: &mut dyn FnMut(OpenProgress),
+    ) -> Result<Self> {
+        Self::open_inner(root, Credential::Key(key), params, None, None, watch)
+    }
+
+    /// The key that opens the library at `root` in place of `passphrase`
+    /// ([`open_with_key`](Self::open_with_key)). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Auth`] when `passphrase` is not the library's, and [`LifecycleError::NotFound`]
+    /// when it has none yet.
+    pub fn unlock_key(root: &Path, passphrase: &[u8]) -> Result<UnlockKey> {
+        let file = account_file(root)?.ok_or_else(|| no_account(root))?;
+        Ok(file.unlock_key(passphrase)?)
+    }
+
+    /// The id a computer remembers the library at `root` by: the one of its device, which is made with
+    /// the library and stays when it is moved, is copied, gets new keys or is bound to a server's
+    /// account. `None` for a library without an account. Reads only, and needs no passphrase.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`has_account`](Self::has_account), and an account file that cannot be read.
+    pub fn library_id(root: &Path) -> Result<Option<Uuid>> {
+        Ok(account_file(root)?.map(|file| file.device_id))
     }
 
     fn open_inner(
         root: &Path,
-        passphrase: &[u8],
-        params: capsule_core::crypto::primitives::Argon2Params,
+        credential: Credential<'_>,
+        params: Argon2Params,
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
-        Self::open_there(root, passphrase, params, dek_binding, signer_binding, watch)
+        Self::open_there(root, credential, params, dek_binding, signer_binding, watch)
             .map_err(|error| error.or_of_the_volume(root))
     }
 
     fn open_there(
         root: &Path,
-        passphrase: &[u8],
-        params: capsule_core::crypto::primitives::Argon2Params,
+        credential: Credential<'_>,
+        params: Argon2Params,
         dek_binding: Option<HardwareDekBinding>,
         signer_binding: Option<HardwareSignerBinding>,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Self> {
         // Before anything that writes, so that a library whose account file comes back is as it was.
-        Self::has_account(root)?;
+        if !Self::has_account(root)? && matches!(credential, Credential::Key(_)) {
+            return Err(no_account(root));
+        }
         let library = crate::library::open_library(root)?;
         // Before anything reads an asset. A record that cannot be settled does not close the
         // library: it is read as it stands, and no asset is rewritten until the record is.
@@ -1054,13 +1125,19 @@ impl Workspace {
         let mut unfinished = super::relocate::put_back_unfinished(root);
         let account_path = account_path(root);
         let (account, device_signer) = if account_path.exists() {
-            let bytes = fs::read(&account_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
-            let file: AccountFile =
-                cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-            let account = file.unlock_with_element(passphrase, dek_binding.map(|b| b.element))?;
+            let file = read_account(&account_path)?;
+            let account = match credential {
+                Credential::Passphrase(passphrase) => {
+                    file.unlock_with_element(passphrase, dek_binding.map(|b| b.element))?
+                }
+                Credential::Key(key) => file.unlock_with_key(key)?,
+            };
             let device_signer = Self::reopen_device_signer(root, &account, signer_binding)?;
             (account, device_signer)
         } else {
+            let Credential::Passphrase(passphrase) = credential else {
+                return Err(no_account(root));
+            };
             let account = match dek_binding {
                 Some(binding) => Account::create_with_hardware_dek(
                     crate::ambient::system_ids(),

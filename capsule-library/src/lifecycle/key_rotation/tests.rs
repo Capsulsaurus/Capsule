@@ -300,3 +300,22 @@ fn a_copy_under_the_old_keys_is_not_given_back() {
     ws.finish_key_replacement().unwrap();
     assert!(ws.restored_album_escrows(&[]).unwrap().is_empty());
 }
+
+/// Whoever kept the key of a remembered library from before cannot open it any more, and the
+/// computer still knows which library it is.
+#[test]
+fn new_keys_end_what_an_unlock_key_opens() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let id = Workspace::library_id(dir.path()).unwrap();
+    let old = Workspace::unlock_key(dir.path(), PASS).unwrap();
+    replace(&mut ws);
+    drop(ws);
+    assert_eq!(Workspace::library_id(dir.path()).unwrap(), id);
+    let open = |key| Workspace::open_with_key(dir.path(), key, FAST_PARAMS, &mut |_| ()).map(drop);
+    assert!(matches!(
+        open(&old),
+        Err(LifecycleError::Crypto(CryptoError::Auth(_)))
+    ));
+    open(&Workspace::unlock_key(dir.path(), PASS).unwrap()).unwrap();
+}

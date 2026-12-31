@@ -7,7 +7,6 @@
 //!
 //! [Keys — Replacing the Account's Keys]: https://docs/design/cryptography/keys/#replacing-the-accounts-keys
 
-use std::fs;
 
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
@@ -22,7 +21,7 @@ use capsule_core::crypto::pwkdf::{self, WrapPurpose};
 use capsule_core::crypto::recovery_key::{ChangedKey, KeyChange};
 use uuid::Uuid;
 
-use super::open::account_path;
+use super::open::{account_path, read_account};
 use super::{LifecycleError, Result, Workspace, now_rfc3339};
 use crate::account::DeviceSignerRecord;
 use crate::album_store::AlbumStoreFile;
@@ -359,9 +358,7 @@ impl Workspace {
     }
 
     fn account_file(&self) -> Result<AccountFile> {
-        let bytes = fs::read(account_path(&self.root))
-            .map_err(|error| LifecycleError::Io(error.to_string()))?;
-        cbor::from_slice(&bytes).map_err(|error| LifecycleError::Cbor(error.to_string()))
+        read_account(&account_path(&self.root))
     }
 
     fn write_account_file(&self, file: &AccountFile) -> Result<()> {
