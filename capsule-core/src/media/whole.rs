@@ -28,7 +28,7 @@ pub const HEAD: u64 = 4 * 1024;
 const START: usize = 64;
 
 /// What proves that a file is damaged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Damage {
     /// The file ends before its container does. `missing` is by how many bytes, where it says so.
     CutShort {

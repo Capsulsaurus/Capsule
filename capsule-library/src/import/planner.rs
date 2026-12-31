@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat, archive_of};
-use crate::import::empty::{EmptyFile, hash_and_watch, without_empty};
+use crate::import::empty::{hash_and_watch, without_unfit};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
@@ -74,6 +74,9 @@ pub struct ImportConfig {
     /// [`Workspace::make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
     /// A streaming import makes them whatever this says, because its originals leave the device.
     pub previews: Previews,
+    /// Whether a photo or video that is damaged is imported like any other. Without it, one stays
+    /// where it is.
+    pub include_damaged: bool,
 }
 
 impl Default for ImportConfig {
@@ -87,6 +90,7 @@ impl Default for ImportConfig {
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
             previews: Previews::Now,
+            include_damaged: false,
         }
     }
 }
@@ -245,7 +249,7 @@ pub struct ImportActionPlan {
     /// The files that were found to be empty, which are not imported. Only a plan that read the files
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
-    pub empty: Vec<(PathBuf, EmptyFile)>,
+    pub unfit: Vec<(PathBuf, ImportOutcome)>,
     /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
     /// files ([`plan_by_reading`]) knows of any.
     pub suspects: BTreeMap<PathBuf, Suspect>,
@@ -545,6 +549,14 @@ fn read_plan(
                 stat,
                 hash: hash.as_ref().ok().map(|found| found.hash),
                 only_zeros: hash.as_ref().is_ok_and(|found| found.only_zeros),
+                damage: match hash.as_ref().ok().and_then(Looked::damage) {
+                    Some(damage) if !config.include_damaged => {
+                        let read = hash.as_ref().ok().map(|found| found.hash);
+                        let held = read.map(|hash| decider.is_held(hash, db)).transpose()?;
+                        (held != Some(true)).then_some(damage)
+                    }
+                    _ => None,
+                },
             };
             if let Ok(found) = &hash {
                 looks.add(path, stat, found);
@@ -556,8 +568,8 @@ fn read_plan(
                 hash.map(|found| found.hash).map_err(|e| e.to_string()),
             ));
         }
-        let filled = without_empty(candidate, files, |(seen, _)| Some(*seen), |_| false);
-        plan.empty.extend(filled.empty);
+        let filled = without_unfit(candidate, files, |(seen, _)| Some(*seen), |_| false);
+        plan.unfit.extend(filled.unfit);
         let Some(candidate) = filled.candidate else {
             continue;
         };
@@ -568,7 +580,7 @@ fn read_plan(
         actions.push((candidate.into_owned(), decision));
     }
     plan.actions = actions;
-    plan.suspects = looks.suspects(&plan, db)?;
+    plan.suspects = looks.of_plan(&plan, db)?;
     if !go_on(far) {
         return Err(Box::new(ReadingStopped));
     }
@@ -678,7 +690,7 @@ fn in_order(
         counts: PlanCounts::default(),
         notes,
         lost: HashMap::new(),
-        empty: Vec::new(),
+        unfit: Vec::new(),
         suspects: BTreeMap::new(),
         looked: HashMap::new(),
         seen,
@@ -846,6 +858,14 @@ impl<'a> Decider<'a> {
     pub(crate) fn is_rejoined(&self, path: &Path) -> bool {
         self.rejoined
             .is_some_and(|files| files.asset(path).is_some())
+    }
+
+    /// Whether the library has a photo with the bytes of `hash`, or had it and lost its original. Such
+    /// a file is settled as that, damaged or not. With `--force` the library is not asked.
+    pub(crate) fn is_held(&self, hash: Hash32, db: &DatabaseDriver) -> rusqlite::Result<bool> {
+        Ok(!self.force
+            && (self.unindexed.contains_key(&CopyKey::of_photo(hash))
+                || db.find_by_hash(&hash.to_hex())?.is_some()))
     }
 
     /// `decision` over `candidate`, with the files an earlier run relocated held by their assets.

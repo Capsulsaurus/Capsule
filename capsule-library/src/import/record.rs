@@ -293,6 +293,8 @@ pub struct SeenSource {
     pub(crate) hash: Option<Hash32>,
     /// Whether it has bytes and each of them is zero. Only known where they were read.
     pub(crate) only_zeros: bool,
+    /// What proves that it is damaged, where the run is to leave such files.
+    pub(crate) damage: Option<Damage>,
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -463,8 +465,12 @@ impl RunRecorder {
                 reason = Some(why.to_string());
                 RecordedOutcome::LeftInPlace
             }
-            // Readers of this format know no word of its own for it.
+            // Readers of this format know no word of its own for these two.
             ImportOutcome::Empty(why) => {
+                reason = Some(why.to_string());
+                RecordedOutcome::LeftInPlace
+            }
+            ImportOutcome::Damaged(why) => {
                 reason = Some(why.to_string());
                 RecordedOutcome::LeftInPlace
             }

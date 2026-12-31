@@ -30,10 +30,10 @@ use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::attributes;
-use crate::import::empty::EmptyFile;
+use crate::import::empty::{DamagedFile, EmptyFile};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{
-    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, filled_of, held_sizes, record_empty,
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, filled_of, held_sizes, record_unfit,
     seen_size, trouble_behind, volume_trouble,
 };
 use crate::import::executor_cancellation::CancellationToken;
@@ -191,6 +191,8 @@ pub enum StreamedState {
     },
     /// The file is empty, or belongs to one that is. It stays where it is.
     Empty(EmptyFile),
+    /// The file is damaged, or belongs to one that is. It stays where it is.
+    Damaged(DamagedFile),
     /// The file could not be read, or its signed-path import failed.
     ImportFailed(String),
 }
@@ -242,6 +244,8 @@ pub struct StreamingReport {
     pub outcomes: Vec<StreamedOutcome>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
     pub not_joined: Vec<NotJoined>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub damaged: BTreeMap<PathBuf, Suspect>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
@@ -469,7 +473,7 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
-    let empty = record_empty(&mut record, &plan.empty, |path| plan.seen(path));
+    let empty = record_unfit(&mut record, &plan.unfit, |path| plan.seen(path));
     report.outcomes.extend(empty.into_iter().map(settled));
     crate::import::steady::begin();
     let shares = shares_copies(config);
@@ -500,8 +504,9 @@ where
             break;
         }
         let taken = sources.take(index, candidate, &mut copies);
-        let (filled, gone) = filled_of(candidate, taken, &decider);
-        let empty = record_empty(&mut record, &filled.empty, |path| plan.seen(path));
+        let (filled, gone) = filled_of(candidate, taken, &decider, workspace)
+            .map_err(|e| StreamingError::Db(e.to_string()))?;
+        let empty = record_unfit(&mut record, &filled.unfit, |path| plan.seen(path));
         report.outcomes.extend(empty.into_iter().map(settled));
         let Some(candidate) = filled.candidate.as_deref() else {
             continue;
@@ -547,7 +552,16 @@ where
     } else {
         RunState::Completed
     });
+    let ends = report.outcomes.iter().filter_map(|outcome| {
+        let end = match &outcome.state {
+            StreamedState::Damaged(DamagedFile::Itself(_)) => RunEnd::Damaged,
+            _ => RunEnd::In(outcome.asset_id?),
+        };
+        Some((outcome.source_path.as_path(), end))
+    });
+    report.damaged = reader.damaged(workspace, &ends.collect());
     tracing::info!(
+        damaged = report.damaged.len(),
         released = report.released_count(),
         retained = report.retained_count(),
         halted = report.is_halted(),
@@ -568,6 +582,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         }
         ImportOutcome::CorruptUnreadable(reason) => (None, StreamedState::ImportFailed(reason)),
         ImportOutcome::Empty(why) => (None, StreamedState::Empty(why)),
+        ImportOutcome::Damaged(why) => (None, StreamedState::Damaged(why)),
         ImportOutcome::OriginalPutBack { asset_id } => {
             (Some(asset_id), StreamedState::OriginalPutBack)
         }
