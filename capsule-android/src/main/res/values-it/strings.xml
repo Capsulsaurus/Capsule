@@ -865,6 +865,7 @@
     <string name="app_open_library_close">Chiudi libreria</string>
     <string name="app_open_library_close_hint">Chiudi questa libreria, così altri programmi, come la riga di comando, possono usarla</string>
     <string name="app_open_library_closed">“%s” è chiusa. Ora altri programmi possono usarla.</string>
+    <string name="app_open_library_closing">Chiusura della libreria…</string>
     <string name="app_open_library_create">Crea libreria…</string>
     <string name="app_open_library_new_action">Crea</string>
     <string name="app_open_library_new_description">Scegli una passphrase per “%s”.</string>

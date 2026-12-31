@@ -865,6 +865,7 @@
     <string name="app_open_library_close">Закрыть медиатеку</string>
     <string name="app_open_library_close_hint">Закрыть эту медиатеку, чтобы её могли использовать другие программы, например командная строка</string>
     <string name="app_open_library_closed">Медиатека «%s» закрыта. Теперь её могут использовать другие программы.</string>
+    <string name="app_open_library_closing">Медиатека закрывается…</string>
     <string name="app_open_library_create">Создать медиатеку…</string>
     <string name="app_open_library_new_action">Создать</string>
     <string name="app_open_library_new_description">Придумайте парольную фразу для «%s».</string>

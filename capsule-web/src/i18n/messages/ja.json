@@ -879,6 +879,7 @@
   "app.open_library.close": "ライブラリを閉じる",
   "app.open_library.close.hint": "コマンドラインなどのほかのプログラムが使えるように、このライブラリを閉じます",
   "app.open_library.closed": "「{name}」を閉じました。ほかのプログラムで使えます。",
+  "app.open_library.closing": "ライブラリを閉じています…",
   "app.open_library.create": "ライブラリを作成…",
   "app.open_library.new.action": "作成",
   "app.open_library.new.description": "「{name}」のパスフレーズを決めてください。",

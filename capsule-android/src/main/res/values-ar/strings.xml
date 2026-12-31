@@ -865,6 +865,7 @@
     <string name="app_open_library_close">إغلاق المكتبة</string>
     <string name="app_open_library_close_hint">أغلق هذه المكتبة كي تتمكن برامج أخرى، مثل سطر الأوامر، من استخدامها</string>
     <string name="app_open_library_closed">أُغلقت “%s”. يمكن للبرامج الأخرى استخدامها الآن.</string>
+    <string name="app_open_library_closing">جارٍ إغلاق المكتبة…</string>
     <string name="app_open_library_create">إنشاء مكتبة…</string>
     <string name="app_open_library_new_action">إنشاء</string>
     <string name="app_open_library_new_description">اختر عبارة مرور لـ \"%s\".</string>

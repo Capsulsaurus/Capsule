@@ -166,8 +166,13 @@ fn a_refusal_names_the_program_and_says_how_to_close_the_library() {
     for part in ["Capsule app", "process 7", "Close Library", "Ctrl+W"] {
         assert!(app.contains(part), "{app}");
     }
-    let other = describe_holder(Some("capsule"), 7, "here");
-    assert!(other.contains("open in capsule (process 7)"), "{other}");
+    let other = describe_holder(Some(CLI), 7, "here");
+    assert!(
+        other.contains("another capsule command (process 7)"),
+        "{other}"
+    );
+    let stranger = describe_holder(Some("firefox"), 7, "here");
+    assert!(!stranger.contains("firefox") && stranger.contains("process 7 on here"));
     let far = held_by(7, "another-computer");
     assert!(far.contains("process 7 on another-computer"), "{far}");
     let unknown = held_by(0, "unknown");
@@ -180,5 +185,6 @@ fn a_refusal_names_the_program_and_says_how_to_close_the_library() {
 fn the_system_names_this_process() {
     assert!(APP.len() <= 15);
     let program = program_of(std::process::id()).unwrap();
-    assert!(held_by(std::process::id(), &current_hostname()).contains(&program));
+    assert_eq!(program, program.trim());
+    assert_eq!(program_of(u32::MAX), None);
 }

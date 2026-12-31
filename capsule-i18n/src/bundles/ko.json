@@ -879,6 +879,7 @@
   "app.open_library.close": "보관함 닫기",
   "app.open_library.close.hint": "명령줄 같은 다른 프로그램에서 쓸 수 있도록 이 보관함을 닫습니다",
   "app.open_library.closed": "‘{name}’ 보관함을 닫았습니다. 이제 다른 프로그램에서 쓸 수 있습니다.",
+  "app.open_library.closing": "보관함을 닫는 중…",
   "app.open_library.create": "보관함 만들기…",
   "app.open_library.new.action": "만들기",
   "app.open_library.new.description": "‘{name}’에 사용할 암호문을 정하세요.",

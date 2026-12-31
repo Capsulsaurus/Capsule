@@ -991,6 +991,47 @@ fn escape_leaves_a_search_for_the_list_it_was_made_in() {
 }
 
 #[gtk4::test]
+fn an_undo_on_the_page_of_a_reject_names_the_list_it_leads_to() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.key(Key::p);
+    app.key(Key::x);
+    app.key_with(Key::BackSpace, CONTROL);
+    let rejects = app.strings.get("app.culling.review.title");
+    app.wait_for(&rejects);
+    app.open_photo(0);
+    app.wait_until("the page's title", || app.texts().contains(&rejects));
+    // The reject is in this list, and the pick before it is not.
+    app.key_with(Key::z, CONTROL);
+    app.key_with(Key::z, CONTROL);
+    app.wait_for(&app.strings.position(0, 2));
+    app.wait_until("the other title", || !app.texts().contains(&rejects));
+}
+
+/// A search from the rejects of a search takes the place of that search.
+#[gtk4::test]
+fn an_emptied_search_from_the_rejects_of_a_search_leads_to_the_list() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.search("one");
+    app.wait_for(&app.photos(1));
+    app.key(Key::x);
+    app.key_with(Key::BackSpace, CONTROL);
+    app.wait_for(&app.strings.get("app.culling.review.title"));
+    app.search("two");
+    app.wait_for("two");
+    let field = app.shown::<gtk4::SearchEntry>().remove(0);
+    field.set_text("");
+    app.wait_for(&app.photos(2));
+    assert_eq!(field.text(), "");
+    assert!(!app.escape());
+}
+
+#[gtk4::test]
 fn the_menu_and_a_key_close_the_library_from_every_page() {
     let scratch = TempDir::new().unwrap();
     let path = filled(scratch.path(), &["one.png"], write_photo);

@@ -8263,6 +8263,10 @@
     "message": "Close this library, so that other programs, such as the command line, can use it",
     "context": "Tooltip of the button Close Library in the Linux app. Only one program at a time can have a library open."
   },
+  "app.open_library.closing": {
+    "message": "Closing the library…",
+    "context": "Shown in the Linux app while a library is being closed and its last changes are written."
+  },
   "app.open_library.closed": {
     "message": "“{name}” is closed. Other programs can use it now.",
     "context": "Shown for a moment after a library was closed in the Linux app. {name} is the library's name."

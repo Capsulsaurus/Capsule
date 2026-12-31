@@ -865,6 +865,7 @@
     <string name="app_open_library_close">ライブラリを閉じる</string>
     <string name="app_open_library_close_hint">コマンドラインなどのほかのプログラムが使えるように、このライブラリを閉じます</string>
     <string name="app_open_library_closed">「%s」を閉じました。ほかのプログラムで使えます。</string>
+    <string name="app_open_library_closing">ライブラリを閉じています…</string>
     <string name="app_open_library_create">ライブラリを作成…</string>
     <string name="app_open_library_new_action">作成</string>
     <string name="app_open_library_new_description">「%s」のパスフレーズを決めてください。</string>

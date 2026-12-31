@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use capsule_app::edit_folder::Memory;
 use capsule_app::session::Event;
@@ -33,6 +34,9 @@ const NAME: &str = "Capsule";
 const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
+
+/// How long something may take before the user is told that it does.
+const SOON: Duration = Duration::from_millis(500);
 
 mod edit_folder;
 mod gallery;
@@ -80,6 +84,8 @@ mod imp {
         pub(super) edit_folders: RefCell<Option<Memory>>,
         /// The window is closed once the file that is being imported, sent or collected is.
         pub(super) is_closing: Cell<bool>,
+        /// The library is being closed, and what was asked of it is still written.
+        pub(super) is_letting_go: Cell<bool>,
         /// Has the gallery, the importer and the editor hear the session, and ends with it.
         pub(super) listening: RefCell<Option<glib::JoinHandle<()>>>,
         /// Where the open library is.
@@ -114,6 +120,13 @@ mod imp {
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
+            if self.is_letting_go.get() {
+                // The program ends with its last window, and what is not written yet with it. Goes on
+                // when the library is closed.
+                self.is_closing.set(true);
+                gtk::prelude::WidgetExt::set_visible(&*self.obj(), false);
+                return glib::Propagation::Stop;
+            }
             if self.obj().is_busy() {
                 // A file can be large and its disk slow, and nobody wants to look at that. Goes on when
                 // the import, or the edit folder, is over.
@@ -236,15 +249,18 @@ impl Window {
                 if window.visible_dialog().is_some() {
                     return glib::Propagation::Proceed;
                 }
+                // Nothing leads anywhere until the library is closed.
+                if window.imp().is_letting_go.get() {
+                    return glib::Propagation::Stop;
+                }
                 let is_answered = if (key, held) == (gdk::Key::Escape, gdk::ModifierType::empty()) {
                     window.go_back()
                 } else if gtk4::accelerator_parse(CLOSE) == Some((key.to_lower(), held)) {
                     if window.imp().session.borrow().is_some() {
                         window.close_library();
-                    } else if window.imp().pages.find_page(LIBRARY).is_none() {
+                    } else {
                         window.close();
                     }
-                    // Otherwise it is being closed, and what is not on disk yet is waited for.
                     true
                 } else {
                     false
@@ -637,6 +653,28 @@ impl Window {
     /// not save is told.
     fn close_library(&self) {
         self.enable_actions(false);
+        self.imp().is_letting_go.set(true);
+        self.imp().pages.set_sensitive(false);
+        let closing = adw::Toast::builder()
+            .title(self.strings().get("app.open_library.closing"))
+            .use_markup(false)
+            .timeout(0)
+            .build();
+        // Most are closed at once, and then there is nothing to say.
+        glib::timeout_add_local_once(
+            SOON,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                closing,
+                move || {
+                    if window.imp().is_letting_go.get() {
+                        window.imp().toasts.add_toast(closing);
+                    }
+                }
+            ),
+        );
         drop(self.imp().hold.take());
         let gallery = self.let_gallery_go();
         let listening = self.imp().listening.take();
@@ -655,7 +693,14 @@ impl Window {
                     let _ = listening.await;
                 }
                 drop(gallery);
+                closing.dismiss();
+                window.imp().is_letting_go.set(false);
+                window.imp().pages.set_sensitive(true);
                 window.imp().pages.replace_with_tags(&[WELCOME]);
+                if window.imp().is_closing.get() {
+                    window.close();
+                    return;
+                }
                 if closed.is_ok() {
                     let name = library::name_of(&window.imp().path.borrow());
                     let name = [("name", Value::Str(&name))];

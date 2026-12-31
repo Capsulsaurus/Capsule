@@ -93,6 +93,9 @@ impl Drop for LibraryLock {
 /// The app, as the system names its process.
 const APP: &str = "capsule-desktop";
 
+/// The command line, as the system names its process.
+const CLI: &str = "capsule";
+
 /// Who has a library open, and what frees it. The record has no name of the program, and the process
 /// still runs while its lock holds, so on this computer the system is asked.
 pub(crate) fn held_by(pid: u32, hostname: &str) -> String {
@@ -107,15 +110,17 @@ fn describe_holder(program: Option<&str>, pid: u32, hostname: &str) -> String {
             "the library is open in the Capsule app ({APP}, process {pid}). To free it, choose Close \
              Library there, press Ctrl+W, or close the app's window"
         ),
-        Some(program) => format!(
-            "the library is open in {program} (process {pid}). Wait until that is done, or end it, \
-             and try again"
+        Some(CLI) => format!(
+            "the library is open in another {CLI} command (process {pid}). Wait until it is done, or \
+             stop it, and try again"
         ),
         // Its holder is still writing the record, or it cannot be read.
-        None if pid == 0 => {
+        _ if pid == 0 => {
             "the library is open in another program. Close it there, and try again".to_owned()
         }
-        None => format!(
+        // A container may have this computer's name and numbers of its own. So the name of any other
+        // program could be of one that has nothing to do with the library.
+        _ => format!(
             "the library is open in another program (process {pid} on {hostname}). Close it there, \
              and try again"
         ),

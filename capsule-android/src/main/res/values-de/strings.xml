@@ -865,6 +865,7 @@
     <string name="app_open_library_close">Mediathek schließen</string>
     <string name="app_open_library_close_hint">Diese Mediathek schließen, damit andere Programme wie die Befehlszeile sie verwenden können</string>
     <string name="app_open_library_closed">„%s“ ist geschlossen. Andere Programme können sie jetzt verwenden.</string>
+    <string name="app_open_library_closing">Mediathek wird geschlossen …</string>
     <string name="app_open_library_create">Mediathek anlegen …</string>
     <string name="app_open_library_new_action">Anlegen</string>
     <string name="app_open_library_new_description">Wähle eine Passphrase für „%s“.</string>

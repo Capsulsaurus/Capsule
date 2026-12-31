@@ -879,6 +879,7 @@
   "app.open_library.close": "Fermer la photothèque",
   "app.open_library.close.hint": "Fermer cette photothèque pour que d'autres programmes, comme la ligne de commande, puissent l'utiliser",
   "app.open_library.closed": "« {name} » est fermée. D'autres programmes peuvent maintenant l'utiliser.",
+  "app.open_library.closing": "Fermeture de la photothèque…",
   "app.open_library.create": "Créer une photothèque…",
   "app.open_library.new.action": "Créer",
   "app.open_library.new.description": "Choisissez une phrase secrète pour « {name} ».",

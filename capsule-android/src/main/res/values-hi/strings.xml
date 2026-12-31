@@ -865,6 +865,7 @@
     <string name="app_open_library_close">लाइब्रेरी बंद करें</string>
     <string name="app_open_library_close_hint">इस लाइब्रेरी को बंद करें, ताकि कमांड लाइन जैसे दूसरे प्रोग्राम इसका इस्तेमाल कर सकें</string>
     <string name="app_open_library_closed">“%s” बंद हो गई है। अब दूसरे प्रोग्राम इसका इस्तेमाल कर सकते हैं।</string>
+    <string name="app_open_library_closing">लाइब्रेरी बंद हो रही है…</string>
     <string name="app_open_library_create">लाइब्रेरी बनाएँ…</string>
     <string name="app_open_library_new_action">बनाएँ</string>
     <string name="app_open_library_new_description">“%s” के लिए पासफ़्रेज़ चुनें।</string>

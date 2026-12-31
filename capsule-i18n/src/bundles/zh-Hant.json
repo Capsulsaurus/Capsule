@@ -879,6 +879,7 @@
   "app.open_library.close": "關閉圖庫",
   "app.open_library.close.hint": "關閉此圖庫，讓命令列等其他程式可以使用",
   "app.open_library.closed": "「{name}」已關閉。其他程式現在可以使用它。",
+  "app.open_library.closing": "正在關閉圖庫…",
   "app.open_library.create": "建立圖庫⋯",
   "app.open_library.new.action": "建立",
   "app.open_library.new.description": "請為「{name}」設定密碼短語。",

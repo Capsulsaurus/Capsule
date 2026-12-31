@@ -865,6 +865,7 @@
     <string name="app_open_library_close">Fechar biblioteca</string>
     <string name="app_open_library_close_hint">Fechar esta biblioteca para que outros programas, como a linha de comando, possam usá-la</string>
     <string name="app_open_library_closed">“%s” está fechada. Outros programas já podem usá-la.</string>
+    <string name="app_open_library_closing">Fechando a biblioteca…</string>
     <string name="app_open_library_create">Criar biblioteca…</string>
     <string name="app_open_library_new_action">Criar</string>
     <string name="app_open_library_new_description">Escolha uma frase secreta para “%s”.</string>

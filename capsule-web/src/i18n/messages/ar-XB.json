@@ -879,6 +879,7 @@
   "app.open_library.close": "\u200f\u202eClose Library\u202c\u200f",
   "app.open_library.close.hint": "\u200f\u202eClose this library, so that other programs, such as the command line, can use it\u202c\u200f",
   "app.open_library.closed": "\u200f\u202e“\u202c{name}\u202e” is closed. Other programs can use it now.\u202c\u200f",
+  "app.open_library.closing": "\u200f\u202eClosing the library…\u202c\u200f",
   "app.open_library.create": "\u200f\u202eCreate Library…\u202c\u200f",
   "app.open_library.new.action": "\u200f\u202eCreate\u202c\u200f",
   "app.open_library.new.description": "\u200f\u202eChoose a passphrase for “\u202c{name}\u202e”.\u202c\u200f",

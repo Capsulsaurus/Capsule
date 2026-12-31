@@ -4399,6 +4399,11 @@
     "origin": "machine",
     "source": "f930b128ec81979c"
   },
+  "app.open_library.closing": {
+    "message": "보관함을 닫는 중…",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
+  },
   "app.open_library.create": {
     "message": "보관함 만들기…",
     "origin": "machine",

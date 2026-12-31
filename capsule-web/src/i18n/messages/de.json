@@ -879,6 +879,7 @@
   "app.open_library.close": "Mediathek schließen",
   "app.open_library.close.hint": "Diese Mediathek schließen, damit andere Programme wie die Befehlszeile sie verwenden können",
   "app.open_library.closed": "„{name}“ ist geschlossen. Andere Programme können sie jetzt verwenden.",
+  "app.open_library.closing": "Mediathek wird geschlossen …",
   "app.open_library.create": "Mediathek anlegen …",
   "app.open_library.new.action": "Anlegen",
   "app.open_library.new.description": "Wähle eine Passphrase für „{name}“.",

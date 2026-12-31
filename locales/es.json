@@ -4399,6 +4399,11 @@
     "origin": "machine",
     "source": "f930b128ec81979c"
   },
+  "app.open_library.closing": {
+    "message": "Cerrando la fototeca…",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
+  },
   "app.open_library.create": {
     "message": "Crear fototeca…",
     "origin": "machine",

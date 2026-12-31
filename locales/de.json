@@ -4399,6 +4399,11 @@
     "origin": "machine",
     "source": "f930b128ec81979c"
   },
+  "app.open_library.closing": {
+    "message": "Mediathek wird geschlossen …",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
+  },
   "app.open_library.create": {
     "message": "Mediathek anlegen …",
     "origin": "machine",

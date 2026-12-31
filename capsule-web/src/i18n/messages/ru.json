@@ -879,6 +879,7 @@
   "app.open_library.close": "Закрыть медиатеку",
   "app.open_library.close.hint": "Закрыть эту медиатеку, чтобы её могли использовать другие программы, например командная строка",
   "app.open_library.closed": "Медиатека «{name}» закрыта. Теперь её могут использовать другие программы.",
+  "app.open_library.closing": "Медиатека закрывается…",
   "app.open_library.create": "Создать медиатеку…",
   "app.open_library.new.action": "Создать",
   "app.open_library.new.description": "Придумайте парольную фразу для «{name}».",

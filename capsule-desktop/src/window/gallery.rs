@@ -1594,6 +1594,8 @@ impl Gallery {
         {
             self.keep_whole(viewer, &reason);
         }
+        // An undo may have led to another list.
+        viewer.page.set_title(&self.title.title());
         let position = self.strings.position(at, count);
         viewer.tell_position(&position, |ask| {
             let zoom = viewer.zoom();

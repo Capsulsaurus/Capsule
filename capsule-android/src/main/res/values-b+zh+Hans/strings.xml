@@ -865,6 +865,7 @@
     <string name="app_open_library_close">关闭资料库</string>
     <string name="app_open_library_close_hint">关闭此资料库，以便命令行等其他程序使用</string>
     <string name="app_open_library_closed">“%s”已关闭。其他程序现在可以使用它。</string>
+    <string name="app_open_library_closing">正在关闭资料库…</string>
     <string name="app_open_library_create">新建资料库…</string>
     <string name="app_open_library_new_action">创建</string>
     <string name="app_open_library_new_description">请为“%s”设置密码短语。</string>

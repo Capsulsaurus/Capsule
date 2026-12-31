@@ -46,8 +46,14 @@ impl Gallery {
     /// Keep the way back to this list, because a search shows another. A search after a search goes
     /// back to where the first was made.
     pub(super) fn keep_place(&self) {
-        let is_search = matches!(self.browser.borrow().choice(), Choice::Found(_));
-        if !is_search && !self.is_review.get() {
+        if self.is_review.get() {
+            // The rejects may be those of a search, which this one takes the place of.
+            let mut places = self.places.borrow_mut();
+            let is_search = |place: &Place| matches!(place.choice, Choice::Found(_));
+            while places.len() > 1 && places.last().is_some_and(is_search) {
+                places.pop();
+            }
+        } else if !matches!(self.browser.borrow().choice(), Choice::Found(_)) {
             let here = self.here();
             self.places.borrow_mut().push(here);
         }

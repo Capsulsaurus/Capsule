@@ -879,6 +879,7 @@
   "app.open_library.close": "लाइब्रेरी बंद करें",
   "app.open_library.close.hint": "इस लाइब्रेरी को बंद करें, ताकि कमांड लाइन जैसे दूसरे प्रोग्राम इसका इस्तेमाल कर सकें",
   "app.open_library.closed": "“{name}” बंद हो गई है। अब दूसरे प्रोग्राम इसका इस्तेमाल कर सकते हैं।",
+  "app.open_library.closing": "लाइब्रेरी बंद हो रही है…",
   "app.open_library.create": "लाइब्रेरी बनाएँ…",
   "app.open_library.new.action": "बनाएँ",
   "app.open_library.new.description": "“{name}” के लिए पासफ़्रेज़ चुनें।",

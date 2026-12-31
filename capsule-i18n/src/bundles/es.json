@@ -879,6 +879,7 @@
   "app.open_library.close": "Cerrar fototeca",
   "app.open_library.close.hint": "Cerrar esta fototeca para que otros programas, como la línea de comandos, puedan usarla",
   "app.open_library.closed": "«{name}» está cerrada. Otros programas ya pueden usarla.",
+  "app.open_library.closing": "Cerrando la fototeca…",
   "app.open_library.create": "Crear fototeca…",
   "app.open_library.new.action": "Crear",
   "app.open_library.new.description": "Elige una frase de contraseña para «{name}».",

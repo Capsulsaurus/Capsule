@@ -865,6 +865,7 @@
     <string name="app_open_library_close">Cerrar fototeca</string>
     <string name="app_open_library_close_hint">Cerrar esta fototeca para que otros programas, como la línea de comandos, puedan usarla</string>
     <string name="app_open_library_closed">«%s» está cerrada. Otros programas ya pueden usarla.</string>
+    <string name="app_open_library_closing">Cerrando la fototeca…</string>
     <string name="app_open_library_create">Crear fototeca…</string>
     <string name="app_open_library_new_action">Crear</string>
     <string name="app_open_library_new_description">Elige una frase de contraseña para «%s».</string>

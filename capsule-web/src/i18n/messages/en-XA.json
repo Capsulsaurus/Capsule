@@ -879,6 +879,7 @@
   "app.open_library.close": "[Çļöšé Ļîƀŕåŕý one two]",
   "app.open_library.close.hint": "[Çļöšé ţĥîš ļîƀŕåŕý, šö ţĥåţ öţĥéŕ þŕöĝŕåɱš, šûçĥ åš ţĥé çöɱɱåñð ļîñé, çåñ ûšé îţ one two three four five six]",
   "app.open_library.closed": "[“{name}” îš çļöšéð. Öţĥéŕ þŕöĝŕåɱš çåñ ûšé îţ ñöŵ. one two three]",
+  "app.open_library.closing": "[Çļöšîñĝ ţĥé ļîƀŕåŕý… one two]",
   "app.open_library.create": "[Çŕéåţé Ļîƀŕåŕý… one two]",
   "app.open_library.new.action": "[Çŕéåţé one]",
   "app.open_library.new.description": "[Çĥööšé å þåššþĥŕåšé ƒöŕ “{name}”. one two three]",

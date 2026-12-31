@@ -879,6 +879,7 @@
   "app.open_library.close": "Chiudi libreria",
   "app.open_library.close.hint": "Chiudi questa libreria, così altri programmi, come la riga di comando, possono usarla",
   "app.open_library.closed": "“{name}” è chiusa. Ora altri programmi possono usarla.",
+  "app.open_library.closing": "Chiusura della libreria…",
   "app.open_library.create": "Crea libreria…",
   "app.open_library.new.action": "Crea",
   "app.open_library.new.description": "Scegli una passphrase per “{name}”.",

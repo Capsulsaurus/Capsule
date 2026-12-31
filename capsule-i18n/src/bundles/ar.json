@@ -879,6 +879,7 @@
   "app.open_library.close": "إغلاق المكتبة",
   "app.open_library.close.hint": "أغلق هذه المكتبة كي تتمكن برامج أخرى، مثل سطر الأوامر، من استخدامها",
   "app.open_library.closed": "أُغلقت “{name}”. يمكن للبرامج الأخرى استخدامها الآن.",
+  "app.open_library.closing": "جارٍ إغلاق المكتبة…",
   "app.open_library.create": "إنشاء مكتبة…",
   "app.open_library.new.action": "إنشاء",
   "app.open_library.new.description": "اختر عبارة مرور لـ \"{name}\".",
