@@ -11,8 +11,8 @@ audit:
 
 :::caution[Not ready for your photos]
 Capsule is closed for internal testing for the coming months. There is no stable release, stored formats may change
-incompatibly until they are frozen, except those of a [local library](/design/versioning/#client-library-format) from
-version 4 on, and recovery is not complete. Do not import anything you would mind losing, and do not run a server for
+incompatibly until they are frozen, except those of a local library from version 4 on
+([](/design/versioning/#client-library-format)), and recovery is not complete. Do not import anything you would mind losing, and do not run a server for
 other people. This page changes when the testing ends.
 :::
 
