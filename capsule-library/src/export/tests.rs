@@ -263,7 +263,8 @@ fn a_file_of_a_hidden_stack_stays_too() {
         lib.ws.set_stack_membership(id, Some(membership)).unwrap();
     }
     lib.ws.set_hidden(&lib.photos[1], true).unwrap();
-    let options = ExportOptions::archive(Selection::Library);
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.sidecars = Sidecars::default();
     let all = plan(&lib.ws, options, Path::new("/nowhere"));
     let assets: Vec<_> = all.entries().map(|e| e.asset).collect();
     assert_eq!(assets, lib.photos[..1]);
