@@ -66,9 +66,12 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   unless you add `--provider takeout`, because its photos would lose their dates and captions. The message
   names the folders and the commands for both parts ([](/guides/google-photos-migration/)).
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
-  extension and by folder, and which files are duplicates, cannot be read, do not say when they were taken, or
-  can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
+  extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
+  taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
+- A file of 0 bytes, or with nothing but zero bytes, is not imported. It is probably a copy that failed, for
+  example from a phone. The report lists each one as `empty`, and the file stays where it is. Copy it again
+  from where it came from and run the import again: it then takes the whole file.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
@@ -108,7 +111,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates.
+    are, and so do duplicates and empty files.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not

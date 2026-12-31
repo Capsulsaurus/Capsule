@@ -77,7 +77,7 @@ fn capitalised(text: &str) -> String {
 }
 
 /// `path` as a shell takes it for one word, from any folder.
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     word(&whole(path).to_string_lossy())
 }
 

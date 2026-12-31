@@ -143,6 +143,8 @@ pub(crate) struct Failure {
     pub code: Option<String>,
     /// The sentence.
     pub message: String,
+    /// What the sentence says as fields, for a failure that has some.
+    pub details: Option<Value>,
 }
 
 impl Failure {
@@ -151,7 +153,15 @@ impl Failure {
             kind,
             code: None,
             message: message.into(),
+            details: None,
         }
+    }
+
+    /// The same failure with `details` as fields.
+    #[must_use]
+    pub(crate) fn with_details(mut self, details: &impl serde::Serialize) -> Self {
+        self.details = serde_json::to_value(details).ok();
+        self
     }
 
     /// A run that reached its end with some parts failed.
@@ -172,9 +182,8 @@ impl Failure {
             }
             if let Some((kind, code)) = classify(cause) {
                 return Self {
-                    kind,
                     code,
-                    message,
+                    ..Self::new(kind, message)
                 };
             }
         }
@@ -183,15 +192,16 @@ impl Failure {
 
     /// The JSON line.
     fn line(&self) -> Value {
-        json!({
-            "schema": crate::output::SCHEMA,
-            "error": {
-                "kind": self.kind.as_str(),
-                "code": self.code,
-                "exit_status": self.kind.exit_status(),
-                "message": self.message,
-            },
-        })
+        let mut error = json!({
+            "kind": self.kind.as_str(),
+            "code": self.code,
+            "exit_status": self.kind.exit_status(),
+            "message": self.message,
+        });
+        if let Some(details) = &self.details {
+            error["details"] = details.clone();
+        }
+        json!({ "schema": crate::output::SCHEMA, "error": error })
     }
 }
 
@@ -225,9 +235,8 @@ pub(crate) fn print(json: bool, failure: &Failure) {
 pub(crate) fn failed(error: &impl Classify, message: impl Into<String>) -> eyre::Report {
     let (kind, code) = error.classify();
     eyre::Report::new(Failure {
-        kind,
         code,
-        message: message.into(),
+        ..Failure::new(kind, message)
     })
 }
 

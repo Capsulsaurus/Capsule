@@ -34,6 +34,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
             .map(|candidate| (candidate, ImportDecision::Import))
             .collect(),
         counts: PlanCounts::default(),
+        empty: vec![],
         notes: Vec::new(),
         seen: HashMap::new(),
         streaming_recommended: None,

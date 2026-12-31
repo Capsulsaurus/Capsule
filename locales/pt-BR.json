@@ -3329,6 +3329,11 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "Arquivos vazios, provavelmente cópias com falha, e os arquivos associados. Ficam onde estão: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
   "app.import_folders.count.excluded": {
     "message": "Deixados de fora como você pediu: {count}",
     "origin": "machine",

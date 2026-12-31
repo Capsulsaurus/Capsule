@@ -659,6 +659,7 @@
     <string name="app_import_folders_count_by_file">Con la fecha de su archivo, porque no indican cuándo se tomaron: %s</string>
     <string name="app_import_folders_count_damaged">Importados, pero la imagen no se puede leer: %s</string>
     <string name="app_import_folders_count_duplicates">Ya en la fototeca o repetidos en las carpetas: %s</string>
+    <string name="app_import_folders_count_empty">Archivos vacíos, probablemente copias fallidas, y sus archivos asociados. Se quedan donde están: %s</string>
     <string name="app_import_folders_count_excluded">Omitidos como pediste: %s</string>
     <string name="app_import_folders_count_failed">No se pudieron leer o importar: %s</string>
     <string name="app_import_folders_count_import_time">Sin fecha, así que recibieron la hora de la importación: %s</string>

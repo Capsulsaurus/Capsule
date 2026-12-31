@@ -113,7 +113,7 @@ fn what_one_plan_read_the_next_does_not_read_again() {
 fn only_sizes_that_nothing_has_are_sure_to_be_new() {
     let tmp = TempDir::new().unwrap();
     for (name, len) in [("a.jpg", 10), ("b.jpg", 10), ("c.jpg", 20), ("d.jpg", 30)] {
-        fs::write(tmp.path().join(name), vec![0u8; len]).unwrap();
+        fs::write(tmp.path().join(name), vec![1u8; len]).unwrap();
     }
     let scan = scan(&[tmp.path().to_path_buf()]).unwrap();
     let plan = super::plan(&scan, &make_db(), &ImportConfig::default()).unwrap();
@@ -229,8 +229,8 @@ fn total_size_sums_only_imported_candidates() {
     let db = make_db();
 
     // Two importable files (10 + 25 bytes) and one duplicate (skipped, not counted).
-    fs::write(tmp.path().join("a.jpg"), vec![0u8; 10]).unwrap();
-    fs::write(tmp.path().join("b.jpg"), vec![0u8; 25]).unwrap();
+    fs::write(tmp.path().join("a.jpg"), vec![1u8; 10]).unwrap();
+    fs::write(tmp.path().join("b.jpg"), vec![1u8; 25]).unwrap();
     let dup_content = vec![7u8; 99];
     fs::write(tmp.path().join("dup.jpg"), &dup_content).unwrap();
     let dup_hash = capsule_core::crypto::hash::hash_bytes(&dup_content).to_hex();
@@ -278,7 +278,7 @@ fn total_size_sums_only_imported_candidates() {
 fn streaming_auto_detect_sets_recommendation_from_probe() {
     let tmp = TempDir::new().unwrap();
     let db = make_db();
-    fs::write(tmp.path().join("big.jpg"), vec![0u8; 1_000]).unwrap();
+    fs::write(tmp.path().join("big.jpg"), vec![1u8; 1_000]).unwrap();
     let mut plan = plan(
         &scan(&[tmp.path().to_path_buf()]).unwrap(),
         &db,
@@ -307,7 +307,7 @@ fn streaming_auto_detect_sets_recommendation_from_probe() {
 fn staged_and_streaming_is_rejected_at_confirmation() {
     let tmp = TempDir::new().unwrap();
     let db = make_db();
-    fs::write(tmp.path().join("a.jpg"), vec![0u8; 100]).unwrap();
+    fs::write(tmp.path().join("a.jpg"), vec![1u8; 100]).unwrap();
     let plan = plan(
         &scan(&[tmp.path().to_path_buf()]).unwrap(),
         &db,
@@ -337,8 +337,9 @@ fn staged_and_streaming_is_rejected_at_confirmation() {
 /// Capsule is a backup tool: declining to back up every HEIC because we cannot thumbnail it
 /// turns a cosmetic gap into data loss. Formats with no decoder in this build —
 /// HEIC/AVIF/TIFF and every RAW flavour — plan as `Import` exactly like JPEG, and so do
-/// video, unrecognised extensions, extensionless and zero-byte files (issue #695). There is
-/// no "unsupported" decision to land in.
+/// video, unrecognised extensions, extensionless and zero-byte files (issue #695), of which the
+/// import finds only as it reads them that they hold nothing. There is no "unsupported" decision to
+/// land in.
 ///
 /// If someone reintroduces an admission-time codec or extension gate, this test fails.
 #[test]
@@ -359,8 +360,8 @@ fn undecodable_stills_are_never_skipped_at_plan_time() {
 
     assert_eq!(plan.counts.errors, 0);
     assert_eq!(
-        plan.counts.to_import, 14,
-        "every file is admitted regardless of codec coverage or extension"
+        plan.counts.to_import, 13,
+        "every file that holds anything is admitted regardless of codec coverage or extension"
     );
     assert!(
         plan.actions
@@ -368,6 +369,8 @@ fn undecodable_stills_are_never_skipped_at_plan_time() {
             .all(|(_, d)| matches!(d, ImportDecision::Import)),
         "every candidate must plan as Import"
     );
+    // Bytes that are not there are no original.
+    assert!(matches!(&plan.empty[..], [(path, EmptyFile::NoBytes)] if path.ends_with("empty.dat")));
     // Undecodable originals are charged against the import byte total like any other file —
     // they really are being copied into the library.
     assert!(plan.counts.total_size > 0);

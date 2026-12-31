@@ -55885,6 +55885,88 @@
         }
       }
     },
+    "app.import_folders.count.empty": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات فارغة، يرجّح أنها نسخ فاشلة، مع الملفات المرتبطة بها. تبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leere Dateien, wohl misslungene Kopien, und ihre Begleitdateien. Sie bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty files, probably failed copies, and their sidecars. They stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos vacíos, probablemente copias fallidas, y sus archivos asociados. Se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers vides, sans doute des copies ratées, et leurs fichiers associés. Ils restent à leur place : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "खाली फ़ाइलें, शायद अधूरी कॉपी, और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File vuoti, probabilmente copie non riuscite, e i file associati. Restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空のファイル（コピーの失敗と思われます）とその付属ファイル。元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "빈 파일(복사 실패로 추정)과 관련 파일. 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos vazios, provavelmente cópias com falha, e os arquivos associados. Ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空文件（可能是复制失败）及其附属文件，保留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空檔案（可能是複製失敗）及其附屬檔案，保留在原處：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.excluded": {
       "localizations": {
         "ar": {

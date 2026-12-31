@@ -30,10 +30,11 @@ use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
 use crate::import::attributes;
+use crate::import::empty::EmptyFile;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{
-    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, held_sizes, seen_size, trouble_behind,
-    volume_trouble,
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, filled_of, held_sizes, record_empty,
+    seen_size, trouble_behind, volume_trouble,
 };
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -178,6 +179,8 @@ pub enum StreamedState {
     /// Not imported, because the library held its bytes, or this run already imported a file with the
     /// same ones.
     Duplicate,
+    /// The file is empty, or belongs to one that is. It stays where it is.
+    Empty(EmptyFile),
     /// The file could not be read, or its signed-path import failed.
     ImportFailed(String),
 }
@@ -456,6 +459,8 @@ where
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
     let mut report = StreamingReport::default();
+    let empty = record_empty(&mut record, &plan.empty, |path| plan.seen(path));
+    report.outcomes.extend(empty.into_iter().map(settled));
     crate::import::steady::begin();
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
@@ -484,6 +489,13 @@ where
             break;
         }
         let taken = sources.take(index, candidate, &mut copies);
+        let (filled, gone) = filled_of(candidate, taken, &decider);
+        let empty = record_empty(&mut record, &filled.empty, |path| plan.seen(path));
+        report.outcomes.extend(empty.into_iter().map(settled));
+        let Some(candidate) = filled.candidate.as_deref() else {
+            continue;
+        };
+        let taken = (filled.files, gone);
         let decided = Decided::of(plan, candidate, taken, &mut decider, workspace);
         let flow = decided
             .map_err(|e| StreamingError::Db(e.to_string()))
@@ -543,6 +555,7 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
             (None, StreamedState::ImportFailed(changed.to_string()))
         }
         ImportOutcome::CorruptUnreadable(reason) => (None, StreamedState::ImportFailed(reason)),
+        ImportOutcome::Empty(why) => (None, StreamedState::Empty(why)),
         other => (None, StreamedState::ImportFailed(format!("{other:?}"))),
     };
     StreamedOutcome {
@@ -567,9 +580,9 @@ enum CandidateFlow {
 }
 
 /// One candidate's step, and what it needs of the run it is in.
-struct Step<'r, 'p> {
+struct Step<'r, 'p, 'c> {
     destinations: &'r mut Destinations<'p>,
-    candidate: &'p ImportCandidate,
+    candidate: &'c ImportCandidate,
     decided: Decided,
     copies: &'r mut RunCopies<'p>,
     record: &'r mut RunRecorder,
@@ -584,7 +597,7 @@ struct Step<'r, 'p> {
 /// originals keep their queryable asset rows, so grouping survives release.
 fn stream_candidate<U, V>(
     workspace: &mut Workspace,
-    step: Step<'_, '_>,
+    step: Step<'_, '_, '_>,
     opts: &StreamingOptions<'_, U, V>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
