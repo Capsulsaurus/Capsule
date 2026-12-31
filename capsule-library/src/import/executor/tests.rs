@@ -2717,6 +2717,52 @@ fn folders_become_albums_once_and_only_new_assets_are_flagged() {
     assert_eq!(ws.assets_by_cull(CullFlag::Pick).len(), 5);
 }
 
+/// A RAW that is moved into the library, with the folders as albums, joins its JPEG that was hidden
+/// before, in the album of its folder, and is hidden with it. A newer copy of the JPEG elsewhere does not
+/// part them.
+#[test]
+fn a_relocated_raw_joins_its_hidden_jpeg_in_the_album_of_its_folder() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let import = |ws: &mut Workspace| {
+        let config = ImportConfig {
+            import_mode: ImportMode::Relocate,
+            folders: Some(folders_of(ws, src.path())),
+            ..ImportConfig::default()
+        };
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        execute(&planned, ws, &config, noop_event, &CancellationToken::new()).unwrap()
+    };
+    write_files(src.path(), &[("Trip/a.jpg", b"the jpeg")]);
+    assert_eq!(import(&mut ws).imported_count(), 1);
+    let jpeg = ws.asset_ids()[0];
+    let trip = ws.asset(&jpeg).unwrap().album_id;
+    assert_eq!(ws.album_name(&trip), Some("Trip"));
+    ws.apply_bulk(&[jpeg], BulkVerb::Hide, false).unwrap();
+
+    let files = [
+        ("Trip/a.jpg", b"the jpeg".as_slice()),
+        ("Trip/a.arw", b"the raw"),
+        ("Unsorted/a.jpg", b"the jpeg"),
+    ];
+    write_files(src.path(), &files);
+    plan_in_order(src.path(), &["Unsorted", "Trip"]);
+    let summary = import(&mut ws);
+    assert_eq!(summary.imported_count(), 1);
+    let raw = became(&summary, &src.path().join("Trip/a.arw")).0.unwrap();
+    assert!(!src.path().join("Trip/a.arw").exists(), "it was moved");
+
+    assert_eq!(ws.asset(&raw).unwrap().album_id, trip);
+    let stack = |id| ws.stack_place(id).map(|place| place.stack_id);
+    assert!(stack(&raw).is_some() && stack(&raw) == stack(&jpeg));
+    let marked = ws.asset(&raw).unwrap().sidecar.hidden.get();
+    assert_eq!(marked, Some(&true));
+    assert!(ws.db().query_timeline(0, 10).unwrap().is_empty());
+    let named = ws.albums().into_iter().any(|(_, name)| name == "Unsorted");
+    assert!(!named, "a folder of doubles makes no album");
+}
+
 /// A folder of copies makes no album, unless the first copy fails and one of them is imported.
 #[test]
 fn an_album_is_made_only_for_a_file_that_goes_into_it() {
