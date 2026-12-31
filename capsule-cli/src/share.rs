@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sharing::{
-    OPAQUE_ID_LEN, ScopeKind, ShareLinkIssuer as _, ShareScope, SharingError,
+    HiddenAssets, OPAQUE_ID_LEN, ScopeKind, ShareLinkIssuer as _, ShareScope, SharingError,
 };
 use capsule_core::sidecar::ExportPrivacy;
 use capsule_library::lifecycle::Workspace;
@@ -63,6 +63,8 @@ use crate::session::SessionStore;
 pub struct CreateRequest {
     /// What the link grants: one album or one asset.
     pub scope: ShareScope,
+    /// Whether a link to an album covers its hidden photos.
+    pub hidden: HiddenAssets,
     /// The `--expires-at` value as typed; [`normalize_expiry`] checks it.
     pub expires_at: Option<String>,
     /// The link passphrase for a `--protect` link.
@@ -73,6 +75,7 @@ impl std::fmt::Debug for CreateRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CreateRequest")
             .field("scope", &self.scope)
+            .field("hidden", &self.hidden)
             .field("expires_at", &self.expires_at)
             .field(
                 "passphrase",
@@ -93,6 +96,8 @@ pub struct IssuedShare {
     pub url: String,
     /// How many assets the link covers.
     pub covered: usize,
+    /// How many hidden photos of the album it leaves out.
+    pub hidden_left_out: usize,
     /// Whether the recipient also needs the link passphrase.
     pub passphrase_protected: bool,
     /// The normalized RFC 3339 expiry, if any.
@@ -105,6 +110,7 @@ impl std::fmt::Debug for IssuedShare {
             .field("opaque_id", &self.opaque_id)
             .field("url", &"<redacted>")
             .field("covered", &self.covered)
+            .field("hidden_left_out", &self.hidden_left_out)
             .field("passphrase_protected", &self.passphrase_protected)
             .field("expires_at", &self.expires_at)
             .finish()
@@ -127,6 +133,9 @@ pub enum ShareCommandError {
     /// The scope covers no asset outside trash.
     #[error("the share scope covers no asset")]
     EmptyScope,
+    /// The album has photos outside trash, and all of them are hidden.
+    #[error("every asset of the share scope is hidden")]
+    OnlyHidden,
     /// Covered ciphertexts the server does not hold yet, as lowercase hex.
     #[error("{} covered ciphertext(s) are not on the server", missing.len())]
     NotHeld {
@@ -248,8 +257,17 @@ pub async fn create(
         .map(|raw| normalize_expiry(raw, now))
         .transpose()?;
     let covered = workspace
-        .shared_assets(request.scope, ExportPrivacy::default())?
+        .shared_assets(request.scope, request.hidden, ExportPrivacy::default())?
         .len();
+    let hidden_left_out = workspace.hidden_left_out(request.scope, request.hidden)?;
+    tracing::debug!(covered, hidden_left_out, "share: the scope is resolved");
+    if covered == 0 && hidden_left_out > 0 {
+        tracing::info!(
+            hidden_left_out,
+            "share: every asset is hidden; nothing is issued"
+        );
+        return Err(ShareCommandError::OnlyHidden);
+    }
     if covered == 0 {
         tracing::info!("share: the scope covers no asset; nothing is issued");
         return Err(ShareCommandError::EmptyScope);
@@ -279,6 +297,7 @@ async fn create_with(
 ) -> Result<IssuedShare, ShareCommandError> {
     let link = workspace.create_link(
         request.scope,
+        request.hidden,
         expires_at.clone(),
         request.passphrase.as_deref(),
     )?;
@@ -305,12 +324,14 @@ async fn create_with(
         opaque_id: link.opaque_id_hex(),
         url: share_url(origin, &link),
         covered,
+        hidden_left_out: workspace.hidden_left_out(request.scope, request.hidden)?,
         passphrase_protected: link.is_passphrase_protected(),
         expires_at,
     };
     tracing::info!(
         opaque_id = %issued.opaque_id,
         covered,
+        hidden_left_out = issued.hidden_left_out,
         passphrase = issued.passphrase_protected,
         expires = issued.expires_at.is_some(),
         "share: link issued"
@@ -460,6 +481,18 @@ pub fn render_opened(opened: &OpenedShare, out: &Path) {
     }
 }
 
+/// What to say of the hidden photos that a link leaves out, if there are any.
+#[must_use]
+pub fn left_out_note(hidden: usize) -> Option<String> {
+    match hidden {
+        0 => None,
+        1 => Some("1 hidden photo of the album is not in the link.".to_owned()),
+        count => Some(format!(
+            "{count} hidden photos of the album are not in the link."
+        )),
+    }
+}
+
 /// Print what `capsule share create` registered: the count, the URL on a line of its own so it
 /// can be copied or piped, how to revoke it, and what the recipient needs besides the URL.
 pub fn render_issued(issued: &IssuedShare) {
@@ -471,6 +504,9 @@ pub fn render_issued(issued: &IssuedShare) {
     };
     println!("{}", success.green());
     println!("{}", issued.url);
+    if let Some(note) = left_out_note(issued.hidden_left_out) {
+        println!("{}", note.yellow());
+    }
     if issued.passphrase_protected {
         println!(
             "{}",
@@ -505,6 +541,11 @@ pub fn describe_error(error: &ShareCommandError) -> String {
         ),
         ShareCommandError::EmptyScope => {
             "Nothing to share: that album holds no assets outside trash.".to_owned()
+        }
+        ShareCommandError::OnlyHidden => {
+            "Nothing to share: every photo of that album is hidden. To share them all the same, \
+             use capsule share create with --include-hidden."
+                .to_owned()
         }
         ShareCommandError::NotHeld { missing } => match missing.len() {
             1 => "1 shared asset is not on the server yet, so the link could not show it. Run \

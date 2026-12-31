@@ -46,6 +46,8 @@ pub struct IssuedLink {
     pub url: Secret,
     /// How many assets the link covers.
     pub covered: usize,
+    /// How many hidden photos of the album it leaves out.
+    pub hidden_left_out: usize,
     /// Whether the recipient also needs the link passphrase.
     pub passphrase_protected: bool,
     /// The normalized expiry, if any.
@@ -58,6 +60,7 @@ impl From<crate::share::IssuedShare> for IssuedLink {
             opaque_id: issued.opaque_id,
             url: Secret::new(issued.url),
             covered: issued.covered,
+            hidden_left_out: issued.hidden_left_out,
             passphrase_protected: issued.passphrase_protected,
             expires_at: issued.expires_at,
         }
@@ -213,10 +216,15 @@ impl ShareScreen {
                 }
             }
             ShareAction::Created(Ok(issued)) => {
-                self.status = Status::Done(match issued.covered {
+                let mut done = match issued.covered {
                     1 => "Share link issued for 1 asset.".to_owned(),
                     count => format!("Share link issued for {count} assets."),
-                });
+                };
+                if let Some(note) = crate::share::left_out_note(issued.hidden_left_out) {
+                    done.push(' ');
+                    done.push_str(&note);
+                }
+                self.status = Status::Done(done);
                 // Revoking it is the likeliest next step: its id is ready in the revoke form.
                 self.revoke.set(OPAQUE_ID, &issued.opaque_id);
                 self.issued = Some(issued);

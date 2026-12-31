@@ -28,6 +28,7 @@ fn link(protected: bool) -> IssuedLink {
         opaque_id: OPAQUE.to_owned(),
         url: Secret::new(URL),
         covered: 3,
+        hidden_left_out: 0,
         passphrase_protected: protected,
         expires_at: Some("2026-12-31T23:59:59Z".to_owned()),
     }
@@ -235,11 +236,27 @@ fn the_url_and_the_passphrases_never_reach_debug() {
 }
 
 #[test]
+fn the_screen_says_that_hidden_photos_were_left_out() {
+    let mut screen = ShareScreen::default();
+    let mut issued = link(false);
+    issued.hidden_left_out = 2;
+    screen.update(ShareAction::Created(Ok(issued)));
+    assert_eq!(
+        screen.status(),
+        &Status::Done(
+            "Share link issued for 3 assets. 2 hidden photos of the album are not in the link."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn issued_share_converts_with_its_url_as_a_secret() {
     let issued = crate::share::IssuedShare {
         opaque_id: OPAQUE.to_owned(),
         url: URL.to_owned(),
         covered: 3,
+        hidden_left_out: 0,
         passphrase_protected: true,
         expires_at: Some("2026-12-31T23:59:59Z".to_owned()),
     };

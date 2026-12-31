@@ -28,7 +28,12 @@ fn share_link_asset_scope_grants_decryption() {
         imported_asset(&mut ws, b"\xFF\xD8\xFF shared-asset plaintext bytes");
 
     let link = ws
-        .create_link(ShareScope::Asset(asset_id), None, None)
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
     // Opaque id is a full 128 bits; the fragment secret is ≥128 bits; neither is empty.
     assert_eq!(link.opaque_id.len(), 16);
@@ -66,7 +71,12 @@ fn an_album_link_does_not_open_an_asset_added_later() {
     let mut ws = fast_workspace(lib.path());
     let (album_id, first) = imported_asset(&mut ws, b"\xFF\xD8\xFF there from the start");
     let link = ws
-        .create_link(ShareScope::Album(album_id), None, None)
+        .create_link(
+            ShareScope::Album(album_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
 
     let src = TempDir::new().unwrap();
@@ -145,7 +155,12 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
     let (_, asset_id, ciphertext) = adopted_drop(&mut ws, plaintext);
 
     let link = ws
-        .create_link(ShareScope::Asset(asset_id), None, None)
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
     let material = capsule_core::sharing::open_scope(
         &link.wrapped_scope,
@@ -182,8 +197,11 @@ fn a_link_opens_a_file_whose_record_is_of_a_later_epoch() {
         ShareScope::Asset(own),
         ShareScope::Asset(dropped),
     ] {
-        let material = ws.scope_material(scope).unwrap();
-        for asset in ws.shared_assets(scope, ExportPrivacy::default()).unwrap() {
+        let material = ws.scope_material(scope, HiddenAssets::LeftOut).unwrap();
+        for asset in ws
+            .shared_assets(scope, HiddenAssets::LeftOut, ExportPrivacy::default())
+            .unwrap()
+        {
             let key = material.file_key(&asset.asset_id).unwrap();
             let served = ws
                 .upload_bundle(&asset.asset_id)
@@ -239,7 +257,8 @@ fn issue_with_a_wrapped_key_that_does_not_open_fails_closed() {
         let issued = ws.share_links.len();
         for scope in [ShareScope::Asset(asset_id), ShareScope::Album(album_id)] {
             assert_eq!(
-                ws.create_link(scope, None, None).map(|_| ()),
+                ws.create_link(scope, HiddenAssets::LeftOut, None, None)
+                    .map(|_| ()),
                 Err(SharingError::Crypto("asset file key recovery failed"))
             );
         }
@@ -258,13 +277,23 @@ fn share_link_revocation_and_expiry() {
     // A future-expiry link is live; a past-expiry link is not (fail-closed on expiry).
     let future = (now + jiff::SignedDuration::from_hours(24)).to_string();
     let live = ws
-        .create_link(ShareScope::Album(album_id), Some(future), None)
+        .create_link(
+            ShareScope::Album(album_id),
+            HiddenAssets::LeftOut,
+            Some(future),
+            None,
+        )
         .unwrap();
     assert!(ws.share_link(&live.link_id).unwrap().is_live_at(now));
 
     let past = (now - jiff::SignedDuration::from_hours(24)).to_string();
     let expired = ws
-        .create_link(ShareScope::Album(album_id), Some(past), None)
+        .create_link(
+            ShareScope::Album(album_id),
+            HiddenAssets::LeftOut,
+            Some(past),
+            None,
+        )
         .unwrap();
     assert!(!ws.share_link(&expired.link_id).unwrap().is_live_at(now));
 
@@ -370,7 +399,12 @@ fn a_published_album_link_opens_every_covered_asset() {
 
     let expiry = "2100-01-01T00:00:00Z".to_owned();
     let link = ws
-        .create_link(ShareScope::Album(album_id), Some(expiry), None)
+        .create_link(
+            ShareScope::Album(album_id),
+            HiddenAssets::LeftOut,
+            Some(expiry),
+            None,
+        )
         .unwrap();
     let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
     assert_eq!(
@@ -396,7 +430,11 @@ fn a_published_album_link_opens_every_covered_asset() {
     assert_eq!(publication.serves.len(), 1 + expected.len());
 
     let records = ws
-        .shared_assets(ShareScope::Album(album_id), ExportPrivacy::default())
+        .shared_assets(
+            ShareScope::Album(album_id),
+            HiddenAssets::LeftOut,
+            ExportPrivacy::default(),
+        )
         .unwrap();
     let guest = records.iter().find(|a| a.asset_id == adopted).unwrap();
     assert_eq!(guest.key_epoch, 0, "a guest's key came from no album key");
@@ -423,7 +461,12 @@ fn a_published_asset_link_opens_behind_its_passphrase() {
     let (_, asset_id, _) = adopted_drop(&mut ws, plaintext);
 
     let link = ws
-        .create_link(ShareScope::Asset(asset_id), None, Some("hunter2"))
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            Some("hunter2"),
+        )
         .unwrap();
     let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
     assert!(publication.wrapped_secret.is_some());
@@ -444,15 +487,27 @@ fn publishing_refuses_a_trashed_asset_and_an_unknown_scope() {
     let (_, asset_id) = imported_asset(&mut ws, b"\xFF\xD8\xFF trash me");
     ws.soft_delete(&asset_id, 30).unwrap();
     assert_eq!(
-        ws.shared_assets(ShareScope::Asset(asset_id), ExportPrivacy::default()),
+        ws.shared_assets(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            ExportPrivacy::default()
+        ),
         Err(SharingError::ScopeUnavailable)
     );
     assert_eq!(
-        ws.shared_assets(ShareScope::Album(Uuid::now_v7()), ExportPrivacy::default()),
+        ws.shared_assets(
+            ShareScope::Album(Uuid::now_v7()),
+            HiddenAssets::LeftOut,
+            ExportPrivacy::default()
+        ),
         Err(SharingError::ScopeUnavailable)
     );
     assert_eq!(
-        ws.shared_assets(ShareScope::Asset(Uuid::now_v7()), ExportPrivacy::default()),
+        ws.shared_assets(
+            ShareScope::Asset(Uuid::now_v7()),
+            HiddenAssets::LeftOut,
+            ExportPrivacy::default()
+        ),
         Err(SharingError::ScopeUnavailable)
     );
 }
@@ -536,7 +591,12 @@ fn a_published_link_carries_no_stripped_field_and_leaves_the_library_sidecar_int
     assert_ne!(library.session_id, Uuid::nil());
 
     let link = ws
-        .create_link(ShareScope::Asset(asset_id), None, None)
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
     let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
     let seen = recipient_sidecar(&link, &publication);
@@ -589,7 +649,12 @@ fn the_retention_opt_in_applies_to_one_link_only() {
     assert!(library.source_times.is_some());
 
     let kept = ws
-        .create_link(ShareScope::Asset(asset_id), None, None)
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
     let publication = ws.publish_link(&kept, ExportPrivacy::RETAIN_ALL).unwrap();
     let seen = recipient_sidecar(&kept, &publication);
@@ -601,7 +666,12 @@ fn the_retention_opt_in_applies_to_one_link_only() {
     assert_eq!(seen, expected, "every opted-in row reaches the recipient");
 
     let strict = ws
-        .create_link(ShareScope::Asset(asset_id), None, None)
+        .create_link(
+            ShareScope::Asset(asset_id),
+            HiddenAssets::LeftOut,
+            None,
+            None,
+        )
         .unwrap();
     let publication = ws.publish_link(&strict, ExportPrivacy::default()).unwrap();
     let seen = recipient_sidecar(&strict, &publication);
@@ -616,13 +686,23 @@ fn share_link_unknown_scope_is_unavailable() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     assert_eq!(
-        ws.create_link(ShareScope::Album(Uuid::now_v7()), None, None)
-            .unwrap_err(),
+        ws.create_link(
+            ShareScope::Album(Uuid::now_v7()),
+            HiddenAssets::LeftOut,
+            None,
+            None
+        )
+        .unwrap_err(),
         SharingError::ScopeUnavailable,
     );
     assert_eq!(
-        ws.create_link(ShareScope::Asset(Uuid::now_v7()), None, None)
-            .unwrap_err(),
+        ws.create_link(
+            ShareScope::Asset(Uuid::now_v7()),
+            HiddenAssets::LeftOut,
+            None,
+            None
+        )
+        .unwrap_err(),
         SharingError::ScopeUnavailable,
     );
 }
@@ -633,19 +713,104 @@ fn a_link_tells_beforehand_that_it_gives_out_a_hidden_photo() {
     let mut ws = fast_workspace(lib.path());
     let (album, asset) = imported_asset(&mut ws, b"\xFF\xD8\xFF hide me");
     let scopes = [ShareScope::Album(album), ShareScope::Asset(asset)];
-    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+    assert!(
+        !scopes
+            .iter()
+            .any(|&scope| ws.shares_hidden(scope, HiddenAssets::Included))
+    );
     ws.set_hidden(&asset, true).unwrap();
-    assert!(scopes.iter().all(|&scope| ws.shares_hidden(scope)));
+    assert!(
+        scopes
+            .iter()
+            .all(|&scope| ws.shares_hidden(scope, HiddenAssets::Included))
+    );
     // So does a link to a file that is attached to the hidden photo.
     let path = lib.path().with_extension("edit.jpg");
     fs::write(&path, b"\xFF\xD8\xFF an edit").unwrap();
     let file = ws.import_asset(album, &path).unwrap();
     fs::remove_file(&path).unwrap();
-    assert!(!ws.shares_hidden(ShareScope::Asset(file)));
+    assert!(!ws.shares_hidden(ShareScope::Asset(file), HiddenAssets::LeftOut));
     ws.set_attachment(&file, Some(asset)).unwrap();
-    assert!(!ws.is_hidden(&file) && ws.shares_hidden(ShareScope::Asset(file)));
+    assert!(
+        !ws.is_hidden(&file) && ws.shares_hidden(ShareScope::Asset(file), HiddenAssets::LeftOut)
+    );
     ws.soft_delete(&file, 30).unwrap();
     // A link covers nothing in the trash.
     ws.soft_delete(&asset, 30).unwrap();
-    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+    assert!(
+        !scopes
+            .iter()
+            .any(|&scope| ws.shares_hidden(scope, HiddenAssets::Included))
+    );
+}
+
+/// #2126: a link to an album carries neither the key nor the address of a hidden photo, unless the
+/// issuer asked for it for this one link.
+#[test]
+fn an_album_link_leaves_hidden_photos_out_unless_asked() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, shown) = imported_asset(&mut ws, b"\xFF\xD8\xFF shown");
+    let src = TempDir::new().unwrap();
+    let mut import = |name: &str, bytes: &[u8]| {
+        let path = src.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        ws.import_asset(album, &path).unwrap()
+    };
+    let hidden = import("hidden.jpg", b"\xFF\xD8\xFF hidden");
+    let file = import("file.jpg", b"\xFF\xD8\xFF attached to the hidden one");
+    let raw = import("hidden.arw", b"the RAW of the hidden one, without the mark");
+    ws.set_attachment(&file, Some(hidden)).unwrap();
+    let stack_id = Uuid::now_v7();
+    for id in [hidden, raw] {
+        let membership = capsule_core::sidecar::sidecar_v1::StackMembership {
+            stack_id,
+            stack_type: capsule_core::domain::StackType::RawJpeg,
+            role: capsule_core::sidecar::sidecar_v1::StackRole::Member,
+            member_index: None,
+            unknown: Default::default(),
+        };
+        ws.set_stack_membership(&id, Some(membership)).unwrap();
+    }
+    ws.set_hidden(&hidden, true).unwrap();
+    assert_eq!(ws.asset(&raw).unwrap().sidecar.hidden.get(), None);
+    let scope = ShareScope::Album(album);
+
+    for (choice, covered, left_out) in [
+        (HiddenAssets::LeftOut, vec![shown], 1),
+        (HiddenAssets::Included, vec![shown, hidden, file, raw], 0),
+    ] {
+        assert_eq!(ws.hidden_left_out(scope, choice), Ok(left_out));
+        assert_eq!(ws.shares_hidden(scope, choice), left_out == 0);
+        let link = ws.create_link(scope, choice, None, None).unwrap();
+        let material = capsule_core::sharing::open_scope(
+            &link.wrapped_scope,
+            &link.opaque_id,
+            &link.keys.secret,
+            None,
+        )
+        .unwrap();
+        let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
+        let reader = open_record(&link, &publication);
+        let listed: Vec<Uuid> = reader.record().assets.iter().map(|a| a.asset_id).collect();
+        assert_eq!(listed.len(), covered.len());
+        for asset in [shown, hidden, file, raw] {
+            let expected = covered.contains(&asset);
+            let address = head_core(&ws, &asset).ciphertext_hash;
+            assert_eq!(material.file_key(&asset).is_ok(), expected, "its key");
+            assert_eq!(listed.contains(&asset), expected, "its entry");
+            assert_eq!(publication.serves.contains(&address), expected, "its bytes");
+        }
+    }
+
+    assert!(ws.shares_hidden(ShareScope::Asset(raw), HiddenAssets::LeftOut));
+
+    // A hidden photo that is named by its id is shared.
+    let one = ShareScope::Asset(hidden);
+    assert_eq!(ws.hidden_left_out(one, HiddenAssets::LeftOut), Ok(0));
+    let link = ws
+        .create_link(one, HiddenAssets::LeftOut, None, None)
+        .unwrap();
+    let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
+    assert_eq!(open_as_viewer(&ws, &link, &publication, None).len(), 1);
 }
