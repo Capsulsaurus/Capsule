@@ -3360,9 +3360,9 @@
     "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.not_checked": {
-    "message": "Capsule がまだ確認できない形式のため、破損を確認していないファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
+    "message": "破損を確認できなかったファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
     "origin": "machine",
-    "source": "0c663a0ea3b7af8e"
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.damaged": {
     "message": "読み込み済みだが画像を読み取れないもの: {count}",

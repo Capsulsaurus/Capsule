@@ -677,7 +677,7 @@
     <string name="app_import_folders_count_links">روابط إلى مجلدات لم تُتبع: %s</string>
     <string name="app_import_folders_count_lost_before">صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: %s</string>
     <string name="app_import_folders_count_no_preview">بتنسيق لا يستطيع Capsule عرضه بعد: %s</string>
-    <string name="app_import_folders_count_not_checked">لم تُفحص بحثًا عن التلف، لأن Capsule لا يستطيع فحص هذه التنسيقات بعد: %1$s (%2$s). يكتشف الأمر %3$s المزيد.</string>
+    <string name="app_import_folders_count_not_checked">تعذّر فحصها بحثًا عن التلف: %1$s (%2$s). يكتشف الأمر %3$s المزيد.</string>
     <string name="app_import_folders_count_not_joined">استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: %s</string>
     <string name="app_import_folders_count_not_reached">لم يصل إليها قبل التوقف: %s</string>
     <string name="app_import_folders_count_put_back">نسخ أصلية فقدتها المكتبة وتعود من هذه الملفات: %s</string>

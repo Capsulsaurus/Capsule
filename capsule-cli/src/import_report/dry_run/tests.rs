@@ -160,7 +160,9 @@ fn files_that_were_not_checked_are_counted_with_their_kinds() {
     assert_eq!(verdict("/s/a/1.jpg"), None);
     let text = report.summary().join("\n");
     assert!(
-        text.contains("2 are of kinds that are not checked for damage (.heic: 1, .jpg: 1); 'capsule inspect --decode'"),
+        text.contains(
+            "2 could not be checked for damage (.heic: 1, .jpg: 1); 'capsule inspect --decode'"
+        ),
         "{text}"
     );
 }

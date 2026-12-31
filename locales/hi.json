@@ -3360,9 +3360,9 @@
     "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.not_checked": {
-    "message": "क्षति के लिए जाँची नहीं गईं, क्योंकि Capsule अभी इन फ़ॉर्मैट की जाँच नहीं कर सकता: {count} ({kinds})। {command} और भी ढूँढता है।",
+    "message": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
     "origin": "machine",
-    "source": "0c663a0ea3b7af8e"
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.damaged": {
     "message": "इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: {count}",

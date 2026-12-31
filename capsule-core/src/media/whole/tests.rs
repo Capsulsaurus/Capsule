@@ -286,6 +286,48 @@ fn a_kind_that_is_not_checked_is_never_called_sound() {
     }
 }
 
+/// A few bytes after its end are usual in a sound file. In one that has lost its index they are no
+/// reason to call it sound, and neither is an index that says nothing.
+#[test]
+fn a_file_of_boxes_whose_index_says_nothing_is_never_called_sound() {
+    let data = boxed(b"mdat", &frames(9000));
+    let lost = [ftyp(b"isom"), data.clone()].concat();
+    for after in [3, 4000] {
+        let bytes = [&lost[..], &vec![0; after]].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked, "{after}");
+    }
+    for index in [vec![], frames(500)] {
+        let bytes = [ftyp(b"isom"), data.clone(), boxed(b"moov", &index)].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked);
+        let bytes = [&bytes[..], &[0; 4000]].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked);
+    }
+    for (ext, brand) in [("mp4", b"isom"), ("heic", b"heic")] {
+        let bytes = [&ftyp(brand)[..], &[0xFE; 9000]].concat();
+        assert_eq!(judged(&bytes, ext), Judgement::NotChecked, "{ext}");
+    }
+}
+
+/// Without a picture, or with one in too many parts to look at, nothing was looked at.
+#[test]
+fn a_tiff_whose_picture_was_not_looked_at_is_never_called_sound() {
+    const LONG: u16 = 4;
+    let data = frames(9000);
+    let without = tiff(&[&[(0x0100, LONG, 1, 64)]], &data);
+    assert_eq!(judged(&without, "tif"), Judgement::NotChecked);
+    let many = (1 << 20) + 1;
+    let lists: [Field; 2] = [(0x0111, LONG, many, 38), (0x0117, LONG, many, 38)];
+    let parts = tiff(&[&lists], &vec![1; 5 << 20]);
+    assert_eq!(judged(&parts, "tif"), Judgement::NotChecked);
+    let whole: [Field; 2] = [(0x0111, LONG, 1, 38), (0x0117, LONG, 1, 9000)];
+    assert_eq!(judged(&tiff(&[&whole], &data), "tif"), Judgement::Sound);
+    let pages: [Field; 3] = [whole[0], whole[1], (0x014A, LONG, 65, 38)];
+    assert_eq!(
+        judged(&tiff(&[&pages], &data), "tif"),
+        Judgement::NotChecked
+    );
+}
+
 #[test]
 fn bytes_of_no_known_format_are_not_written_twice() {
     assert_eq!(judged(&[7; 9000], "mp4"), Judgement::NotChecked);
@@ -409,7 +451,7 @@ fn a_video_without_its_index_is_a_recording_that_was_cut_off() {
 #[test]
 fn a_track_whose_frames_are_in_another_file_says_nothing() {
     let bytes = [ftyp(b"qt  "), moov_with(&[4_000_000_000], FRAME, 0)].concat();
-    assert_eq!(judged(&bytes, "mov"), Judgement::Sound);
+    assert_eq!(judged(&bytes, "mov"), Judgement::NotChecked);
 }
 
 #[test]
@@ -524,7 +566,7 @@ fn a_format_of_boxes_that_is_not_named_is_not_judged() {
     let cut = &video()[ftyp(b"isom").len()..9000];
     for brand in [b"crx ", b"avif"] {
         let bytes = [&ftyp(brand)[..], cut].concat();
-        assert_eq!(judged(&bytes, "cr3"), Judgement::Sound);
+        assert_eq!(judged(&bytes, "cr3"), Judgement::NotChecked);
     }
 }
 
@@ -541,7 +583,7 @@ fn a_small_file_cannot_ask_for_much_work() {
     }
     let index = [vec![0; 4], boxed(b"pitm", &[0; 6]), boxed(b"iloc", &places)].concat();
     let bytes = [ftyp(b"heic"), boxed(b"meta", &index)].concat();
-    assert_eq!(judged(&bytes, "heic"), Judgement::Sound);
+    assert_eq!(judged(&bytes, "heic"), Judgement::NotChecked);
     let below: Vec<Field> = vec![(0x014A, 4, 1 << 20, 8); 400];
     let _ = judged(&tiff(&[&below], &vec![1; 4 << 20]), "dng");
     assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());

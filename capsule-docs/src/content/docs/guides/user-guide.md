@@ -101,8 +101,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - **The check does not find all damage.** It looks at how a file is built and decodes no picture. It checks JPEG, HEIC,
   MP4, MOV, TIFF and most RAW files. Others, such as PNG, WebP, Canon CR3 and Matroska, are imported without a check,
   and the report says how many and which. Before you delete the only copy of such files, run
-  `capsule inspect --decode <SOURCE>`. It decodes every photo it can, so it also finds a PNG whose data is lost. No
-  command decodes videos yet.
+  `capsule inspect --decode <SOURCE>`. It decodes every photo it can and names those that fail. Only for a PNG
+  without animation does this prove that the photo is whole. A WebP or GIF can decode although a part of it is
+  lost, so it stays in the list of files that could not be checked. Look at such photos yourself. No command decodes
+  videos yet.
 - An import leaves damaged photos and videos where they are, and its report lists them in the same way. Before
   you delete one, make sure that you have the whole photo or video. If you want the damaged files in the library
   as they are, for example because nothing better exists, add `--include-damaged`.

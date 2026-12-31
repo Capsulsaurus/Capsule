@@ -685,7 +685,7 @@
   "app.import_folders.count.links": "Collegamenti a cartelle, non seguiti: {count}",
   "app.import_folders.count.lost_before": "Foto che la libreria aveva perso e che entrano come nuove, senza l’album, le modifiche e la valutazione di prima: {count}",
   "app.import_folders.count.no_preview": "In un formato che Capsule non può ancora mostrare: {count}",
-  "app.import_folders.count.not_checked": "Non controllati per eventuali danni, perché Capsule non può ancora controllare questi formati: {count} ({kinds}). {command} ne trova di più.",
+  "app.import_folders.count.not_checked": "Impossibile controllare se sono danneggiati: {count} ({kinds}). {command} ne trova di più.",
   "app.import_folders.count.not_joined": "Importati, ma mostrati separati dalla loro foto: {count}",
   "app.import_folders.count.not_reached": "Non raggiunti prima dell’interruzione: {count}",
   "app.import_folders.count.put_back": "Originali che la libreria aveva perso e che tornano da questi file: {count}",

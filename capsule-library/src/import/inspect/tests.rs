@@ -4,7 +4,7 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::*;
-use crate::lifecycle::derivative_fixtures::jpeg;
+use crate::lifecycle::derivative_fixtures::{jpeg, png};
 
 const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0\0\x10JFIF\0";
 const TIFF: &[u8] = b"II\x2A\0\x08\0\0\0";
@@ -185,6 +185,95 @@ fn decoding_finds_what_the_start_does_not_show_and_writes_nothing() {
     assert_eq!(of("notes.txt"), None);
     assert_eq!(fs::read(src.path().join("whole.png")).unwrap(), jpeg);
     assert_eq!(fs::read_dir(src.path()).unwrap().count(), 7);
+}
+
+/// A lossy WebP of 64 by 48.
+const WEBP: &str = "\
+    5249464650010000574542505650382044010000500a009d012a400030003f99c2d05e39333fa4ad5ccb6bf0\
+    33096c00ce2ffbbff7c7726cf7b69cddc7d40615d79f06f8000d6656083a3b25be228a97e0a42d15be926cce\
+    fdcc84cebc4c2cc190d066daeb8bebbb2d90431ce9d40000fed8dbfdb5baf070724c6a59da3ff5054b7a6ef5\
+    bdd2d01d7a67ff3db54ec3db4770265f627125f12440174ad83e36fed36167134c4aa4896e45b3707f6979a6\
+    19ce6d69a16388c0e9897ed9ed3f951f3e45d3f87d32e9a347d3c674e30dc4dd41e1bea0a03b1edc2ebd6c5a\
+    eec729131601b2110d9f0d91dc9ef908cf7d09ab1c47ea857507fbd8dfe2e127f6fd06836d5439f7a4e9d195\
+    30098d1e84e239cf1599e29f09099a6beaeeb6ff022b6d6113faa1c3bcb6ccfca6781a7a622ab8c240559feb\
+    87b762c4e5da40f2070b1a2a0a43d6f15989e8660f177a113d23fe8badd047d0a0038000";
+
+/// A GIF of two pictures of one pixel each, and where the second starts.
+fn moving_gif() -> (Vec<u8>, usize) {
+    let picture = b",\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0";
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xFF\xFF\xFF".to_vec();
+    gif.extend(picture);
+    let second = gif.len();
+    gif.extend(picture);
+    gif.push(b';');
+    (gif, second)
+}
+
+/// A decoder may fill in what is missing, or stop after the first picture. Each of these files lost
+/// data and decodes, so for its format that says nothing, and it is not called sound.
+#[test]
+fn a_file_that_decodes_is_sound_only_where_that_proves_it() {
+    let still = png(64, 48);
+    let data = still.windows(4).position(|it| it == b"IDAT").unwrap() - 4;
+    // The checksum of this chunk is wrong, and it is no part of the picture that is decoded.
+    let moves = b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0";
+    let moving = [&still[..data], moves, &still[data..]].concat();
+    let webp = hex::decode(WEBP).unwrap();
+    let mut blank_webp = webp.clone();
+    let half = webp.len() / 2;
+    blank_webp[half..].fill(0);
+    let (gif, second) = moving_gif();
+    let mut blank_png = still.clone();
+    let end = blank_png.len() - 20;
+    blank_png[data + 30..end].fill(0);
+
+    let src = TempDir::new().unwrap();
+    for (name, bytes) in [
+        ("whole.png", &still[..]),
+        ("moving.png", &moving),
+        ("blank.png", &blank_png),
+        ("cut.png", &still[..still.len() - 20]),
+        ("whole.webp", &webp),
+        ("blank.webp", &blank_webp),
+        ("whole.gif", &gif),
+        ("cut.gif", &gif[..second]),
+        ("cut-inside.gif", &gif[..second + 5]),
+        ("blank.ppm", b"P5 8 8 255\n0123456789abcdef\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"),
+        // Its name is that of no photo.
+        ("moving.dat", &moving),
+    ] {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    let told: Vec<(String, bool, Judgement)> = run(&src, &[], true)
+        .into_iter()
+        .map(|(name, found)| match found {
+            Found::File {
+                tried: Some(it), ..
+            } => (
+                name,
+                matches!(it.decoded, Decoded::Picture(..)),
+                it.judgement,
+            ),
+            other => panic!("{name}: {other:?}"),
+        })
+        .collect();
+    let expected = [
+        ("blank.png", false, Judgement::NotChecked),
+        ("blank.ppm", true, Judgement::NotChecked),
+        ("blank.webp", true, Judgement::NotChecked),
+        ("cut-inside.gif", true, Judgement::NotChecked),
+        ("cut.gif", true, Judgement::NotChecked),
+        ("cut.png", false, Judgement::NotChecked),
+        ("moving.dat", true, Judgement::NotChecked),
+        ("moving.png", true, Judgement::NotChecked),
+        ("whole.gif", true, Judgement::NotChecked),
+        ("whole.png", true, Judgement::Sound),
+        ("whole.webp", true, Judgement::NotChecked),
+    ];
+    assert_eq!(
+        told,
+        expected.map(|(name, is, it)| (name.to_owned(), is, it))
+    );
 }
 
 #[test]

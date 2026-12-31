@@ -366,7 +366,7 @@ pub struct ImportReport {
     pub damaged: usize,
     /// Sidecars that stay beside such a file, because they belong to it.
     pub beside_damaged: usize,
-    /// Imported photos and videos of a kind that is not checked for damage. They may be damaged.
+    /// Imported photos and videos that could not be checked for damage. They may be damaged.
     pub not_checked: usize,
     /// How many of them have each ending, in lower case.
     pub not_checked_kinds: BTreeMap<String, usize>,
@@ -1001,16 +1001,13 @@ pub fn kinds_not_checked(kinds: &BTreeMap<String, usize>) -> String {
     kinds.join(", ")
 }
 
-/// Say how many files are of a kind that is not checked for damage. It is no fault of theirs.
+/// Say how many files could not be checked for damage. It is no fault of theirs.
 pub(crate) fn say_not_checked(facts: &mut Facts, kinds: &BTreeMap<String, usize>) {
     let named = kinds_not_checked(kinds);
     let more =
         "'capsule inspect --decode' on the source decodes the photos among them and finds more";
-    facts.plain(
-        kinds.values().sum(),
-        &format!("is of a kind that is not checked for damage ({named}); {more}"),
-        &format!("are of kinds that are not checked for damage ({named}); {more}"),
-    );
+    let said = format!("could not be checked for damage ({named}); {more}");
+    facts.plain(kinds.values().sum(), &said, &said);
 }
 
 /// Say how many originals the library had lost and has again.

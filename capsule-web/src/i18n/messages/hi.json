@@ -685,7 +685,7 @@
   "app.import_folders.count.links": "फ़ोल्डर के लिंक, जो नहीं खोले गए: {count}",
   "app.import_folders.count.lost_before": "फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: {count}",
   "app.import_folders.count.no_preview": "ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: {count}",
-  "app.import_folders.count.not_checked": "क्षति के लिए जाँची नहीं गईं, क्योंकि Capsule अभी इन फ़ॉर्मैट की जाँच नहीं कर सकता: {count} ({kinds})। {command} और भी ढूँढता है।",
+  "app.import_folders.count.not_checked": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
   "app.import_folders.count.not_joined": "इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: {count}",
   "app.import_folders.count.not_reached": "रुकने से पहले नहीं पहुँची: {count}",
   "app.import_folders.count.put_back": "मूल फ़ाइलें जो लाइब्रेरी से खो गई थीं और इन फ़ाइलों से वापस आती हैं: {count}",

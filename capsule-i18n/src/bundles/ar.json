@@ -685,7 +685,7 @@
   "app.import_folders.count.links": "روابط إلى مجلدات لم تُتبع: {count}",
   "app.import_folders.count.lost_before": "صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: {count}",
   "app.import_folders.count.no_preview": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",
-  "app.import_folders.count.not_checked": "لم تُفحص بحثًا عن التلف، لأن Capsule لا يستطيع فحص هذه التنسيقات بعد: {count} ({kinds}). يكتشف الأمر {command} المزيد.",
+  "app.import_folders.count.not_checked": "تعذّر فحصها بحثًا عن التلف: {count} ({kinds}). يكتشف الأمر {command} المزيد.",
   "app.import_folders.count.not_joined": "استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: {count}",
   "app.import_folders.count.not_reached": "لم يصل إليها قبل التوقف: {count}",
   "app.import_folders.count.put_back": "نسخ أصلية فقدتها المكتبة وتعود من هذه الملفات: {count}",

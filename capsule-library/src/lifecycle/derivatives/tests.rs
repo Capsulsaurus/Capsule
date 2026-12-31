@@ -57,7 +57,7 @@ pub(crate) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8>
     encoded(&encoder, width, height)
 }
 
-pub(in crate::lifecycle) fn png(width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
     encoded(&PngEncoder::new(), width, height)
 }
 

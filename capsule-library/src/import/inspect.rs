@@ -16,7 +16,7 @@ use crate::import::archive::SourceFile;
 use crate::import::exclude::Exclusions;
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::scanner::list;
-use crate::import::suspects::judged;
+use crate::import::suspects::judge;
 use crate::library::media_name::{NO_ENDING, original_ending};
 use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::lifecycle::{MAX_HELD_STILL_BYTES, allow_decode, read_head, video_type_of};
@@ -187,7 +187,8 @@ pub enum Decoded {
 pub struct Tried {
     /// What came of decoding it.
     pub decoded: Decoded,
-    /// Whether it is damaged, as far as its container proves.
+    /// Whether it is damaged, as far as its container proves. That it was decoded counts only where it
+    /// proves that nothing is lost.
     pub judgement: Judgement,
 }
 
@@ -380,6 +381,31 @@ fn undecoded(format: Option<StillFormat>, size: u64) -> Option<Decoded> {
     (size > MAX_HELD_STILL_BYTES).then(too_large)
 }
 
+/// Whether a picture of `format`, which are the `bytes`, has lost nothing if it decodes.
+///
+/// So it is with a PNG, whose decoder compares a checksum of all that its picture is made of. Of one
+/// that moves only the first picture is decoded. The decoders of the other formats fill in what is
+/// missing, stop after the first picture, or have no checksum to compare.
+fn decoding_proves(format: Option<StillFormat>, bytes: &[u8]) -> bool {
+    if format != Some(StillFormat::Png) {
+        return false;
+    }
+    // Each chunk has its length, its type, its content and a checksum. The one that says that the
+    // picture moves comes before the first data.
+    let mut rest = bytes.get(8..);
+    while let Some((size, chunk)) = rest.and_then(<[u8]>::split_first_chunk::<4>) {
+        match chunk.first_chunk::<4>() {
+            Some(b"IDAT") => return true,
+            Some(b"acTL") | None => return false,
+            Some(_) => {
+                let next = u32::from_be_bytes(*size) as usize;
+                rest = next.checked_add(8).and_then(|next| chunk.get(next..));
+            }
+        }
+    }
+    false
+}
+
 /// Read the file at `path`, which has `size` bytes, once, judge it, and decode it if it is a picture
 /// that something here decodes. `None` if the run is over.
 fn try_one(
@@ -424,7 +450,7 @@ fn try_one(
             return Ok(Some(Read::Zeros(passed)));
         }
         if let Some(decoded) = undecoded {
-            let judgement = judged(path, &seen, passed, &mut source)?.into_judgement();
+            let judgement = judge(path, &seen, passed, &mut source)?;
             return Ok(Some(Read::Tried(Tried { decoded, judgement })));
         }
         if allow_decode(&held, &ext, allowance).is_none() {
@@ -438,7 +464,11 @@ fn try_one(
             }
             Err(error) => Decoded::Failed(error.to_string()),
         };
-        let judgement = judged(path, &seen, passed, &mut Cursor::new(&held))?.into_judgement();
+        let mut judgement = judge(path, &seen, passed, &mut Cursor::new(&held))?;
+        let is_decoded = matches!(decoded, Decoded::Picture(..));
+        if is_decoded && judgement == Judgement::NotChecked && decoding_proves(format, &held) {
+            judgement = Judgement::Sound;
+        }
         Ok(Some(Read::Tried(Tried { decoded, judgement })))
     };
     let read = read();

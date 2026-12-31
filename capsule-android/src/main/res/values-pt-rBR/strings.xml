@@ -677,7 +677,7 @@
     <string name="app_import_folders_count_links">Links para pastas, não seguidos: %s</string>
     <string name="app_import_folders_count_lost_before">Fotos que a biblioteca tinha perdido e que entram como novas, sem o álbum, as edições e a classificação de antes: %s</string>
     <string name="app_import_folders_count_no_preview">Em um formato que o Capsule ainda não mostra: %s</string>
-    <string name="app_import_folders_count_not_checked">Sem verificação de danos, porque o Capsule ainda não consegue verificar estes formatos: %1$s (%2$s). %3$s encontra mais.</string>
+    <string name="app_import_folders_count_not_checked">Não foi possível verificar se estão danificados: %1$s (%2$s). %3$s encontra mais.</string>
     <string name="app_import_folders_count_not_joined">Importados, mas exibidos separados da sua foto: %s</string>
     <string name="app_import_folders_count_not_reached">Não alcançados antes da parada: %s</string>
     <string name="app_import_folders_count_put_back">Originais que a biblioteca tinha perdido e que voltam destes arquivos: %s</string>

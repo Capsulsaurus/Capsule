@@ -499,7 +499,7 @@ impl Strings {
             .collect()
     }
 
-    /// How many files are of `kinds` that are not checked for damage, if there are any.
+    /// How many files of which `kinds` could not be checked for damage, if there are any.
     fn not_checked(&self, kinds: &BTreeMap<String, usize>) -> Option<String> {
         let count = i64::try_from(kinds.values().sum::<usize>()).unwrap_or(i64::MAX);
         let named = kinds_not_checked(kinds);

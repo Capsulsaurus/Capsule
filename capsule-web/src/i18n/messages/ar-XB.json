@@ -685,7 +685,7 @@
   "app.import_folders.count.links": "\u200f\u202eLinks to folders, not followed: \u202c{count}\u200f",
   "app.import_folders.count.lost_before": "\u200f\u202ePhotos that the library had lost and that come in as new ones, without their old album, edits and rating: \u202c{count}\u200f",
   "app.import_folders.count.no_preview": "\u200f\u202eIn a format Capsule can't show yet: \u202c{count}\u200f",
-  "app.import_folders.count.not_checked": "\u200f\u202eNot checked for damage, because Capsule can't check these formats yet: \u202c{count}\u202e (\u202c{kinds}\u202e). \u202c{command}\u202e finds more.\u202c\u200f",
+  "app.import_folders.count.not_checked": "\u200f\u202eCould not be checked for damage: \u202c{count}\u202e (\u202c{kinds}\u202e). \u202c{command}\u202e finds more.\u202c\u200f",
   "app.import_folders.count.not_joined": "\u200f\u202eImported, but shown apart from the photo they belong to: \u202c{count}\u200f",
   "app.import_folders.count.not_reached": "\u200f\u202eNot reached before it stopped: \u202c{count}\u200f",
   "app.import_folders.count.put_back": "\u200f\u202eOriginals that the library had lost and that come back from these files: \u202c{count}\u200f",

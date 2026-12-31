@@ -199,7 +199,7 @@ pub struct StreamImportReport {
     pub beside_damaged: usize,
     /// The damaged files, as in the report of an import without `--stream`.
     pub damaged_files: Vec<DamagedFileLine>,
-    /// Imported photos and videos of a kind that is not checked for damage.
+    /// Imported photos and videos that could not be checked for damage.
     pub not_checked: usize,
     /// How many of them have each ending, in lower case.
     pub not_checked_kinds: BTreeMap<String, usize>,

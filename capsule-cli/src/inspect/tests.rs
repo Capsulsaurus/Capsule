@@ -150,9 +150,11 @@ fn a_file_that_does_not_decode_is_never_called_sound() {
     assert_eq!(verdict(failed(), cut).0, FileVerdict::Damaged);
     let whole = verdict(Decoded::Picture(1, 1), Judgement::Sound);
     assert_eq!(whole, (FileVerdict::Sound, None));
-    // A kind that is not checked is known by its decoding alone.
+    // Where decoding proves something the library has said so.
     let of = |decoded| verdict(decoded, Judgement::NotChecked);
-    assert_eq!(of(Decoded::Picture(1, 1)), (FileVerdict::Sound, None));
+    let (told, reason) = of(Decoded::Picture(1, 1));
+    assert_eq!(told, FileVerdict::NotChecked);
+    assert!(reason.unwrap().contains("does not show every loss"));
     assert_eq!(of(Decoded::NotTried), (FileVerdict::NotChecked, None));
     assert_eq!(of(failed()).0, FileVerdict::CannotTell);
 }

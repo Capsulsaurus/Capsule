@@ -3360,9 +3360,9 @@
     "source": "35091f3cbc324fd7"
   },
   "app.import_folders.count.not_checked": {
-    "message": "未檢查是否損壞，因為 Capsule 尚無法檢查這些格式：{count}（{kinds}）。{command} 能發現更多問題。",
+    "message": "無法檢查是否損壞：{count}（{kinds}）。{command} 能發現更多問題。",
     "origin": "machine",
-    "source": "0c663a0ea3b7af8e"
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.damaged": {
     "message": "已匯入，但無法讀取影像：{count}",

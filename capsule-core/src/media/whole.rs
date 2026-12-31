@@ -138,7 +138,7 @@ impl fmt::Display for Note {
 pub enum Judgement {
     /// It was looked at, and nothing speaks against it.
     Sound,
-    /// It is of a kind that is not looked at, so nothing is known of it.
+    /// It is of a kind that is not looked at, or could not be followed, so nothing is known of it.
     NotChecked,
     /// It is odd, and may be sound.
     Noted(Note),
@@ -151,7 +151,7 @@ pub enum Judgement {
 pub enum Verdict {
     /// It was looked at, and nothing speaks against it.
     Sound,
-    /// Its kind is not looked at.
+    /// Its kind is not looked at, or it could not be followed.
     NotChecked,
     /// It is odd, and nothing proves that it is damaged.
     CannotTell,

@@ -85,7 +85,7 @@ pub struct DryRunFile {
 pub enum FileVerdict {
     /// It is, and may have bytes after its end, as phones and cameras write them.
     Sound,
-    /// Its kind is not checked for damage, so it may be damaged.
+    /// It could not be checked for damage, so it may be damaged.
     NotChecked,
     /// It is odd, as some sound files are too.
     CannotTell,
@@ -166,7 +166,7 @@ pub struct DryRunReport {
     pub damaged_without_copy: usize,
     /// Photos and videos of which it cannot be told whether they are damaged.
     pub cannot_tell: usize,
-    /// Photos and videos that would be imported and are of a kind that is not checked for damage.
+    /// Photos and videos that would be imported and could not be checked for damage.
     pub not_checked: usize,
     /// How many of them have each ending, in lower case.
     pub not_checked_kinds: BTreeMap<String, usize>,

@@ -19,13 +19,19 @@ fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
     [&size, &kind[..], content].concat()
 }
 
-/// A video whose bytes differ everywhere, with an index that says nothing of its frames.
+/// A video whose bytes differ everywhere, with an index behind them that says where the last one is.
 fn video() -> Vec<u8> {
     let frames: Vec<u8> = (0..30_000_u32)
         .map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8)
         .collect();
     let start = boxed(b"ftyp", b"isom\0\0\0\0isom");
-    [start, boxed(b"mdat", &frames), boxed(b"moov", &[])].concat()
+    let last = u32::try_from(start.len() + 8 + frames.len() - 1).unwrap();
+    let list = [&[0, 0, 0, 0, 0, 0, 0, 1][..], &last.to_be_bytes()].concat();
+    let places = boxed(b"dinf", &boxed(b"dref", &[0; 8]));
+    let table = boxed(b"stbl", &boxed(b"stco", &list));
+    let track = boxed(b"mdia", &boxed(b"minf", &[places, table].concat()));
+    let index = boxed(b"moov", &boxed(b"trak", &track));
+    [start, boxed(b"mdat", &frames), index].concat()
 }
 
 /// The suspects that a dry run finds in `src`, by name.

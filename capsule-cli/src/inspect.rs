@@ -121,7 +121,8 @@ struct InspectReport {
     not_decoded: usize,
     damaged: usize,
     cannot_tell: usize,
-    /// Files that were read whole, are of a kind that is not checked for damage and were not decoded.
+    /// Files that were read whole and could not be checked for damage. Some of them may have decoded,
+    /// which does not show every loss.
     not_checked: usize,
     /// How many of them have each ending, in lower case.
     not_checked_kinds: BTreeMap<String, usize>,
@@ -188,9 +189,9 @@ fn line(file: Inspected) -> FileLine {
             line.decode = Some(match tried.decoded {
                 Decoded::Picture(width, height) => {
                     line.dimensions = Some((width, height));
-                    // All of its picture was decoded, which is more than the check does.
                     if line.verdict == Some(FileVerdict::NotChecked) {
-                        line.verdict = Some(FileVerdict::Sound);
+                        let reason = "it decoded, which does not show every loss in this format";
+                        line.verdict_reason = Some(reason.to_owned());
                     }
                     DecodeStatus::Decoded
                 }
@@ -365,7 +366,8 @@ impl InspectReport {
             let kinds = kinds_not_checked(&self.not_checked_kinds);
             let _ = writeln!(
                 out,
-                "{} of kinds that are not checked for damage and were not decoded ({kinds}).",
+                "{} could not be checked for damage ({kinds}). Those that decoded may have lost \
+                 something all the same.",
                 self.not_checked
             );
         }

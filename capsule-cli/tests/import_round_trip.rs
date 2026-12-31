@@ -2676,7 +2676,9 @@ fn a_dry_run_lists_the_damaged_files_and_their_whole_copies() {
     let files = report["outcomes"].as_array().expect("a list of files");
     let verdicts: Vec<_> = files.iter().map(|file| &file["verdict"]).collect();
     let (damaged, unsure) = ("damaged", "cannot_tell");
-    let expected = serde_json::json!([damaged, null, damaged, "sound", unsure, damaged]);
+    // The index of the longer recording is empty, so nothing says that it is whole.
+    let expected = [damaged, "not_checked", damaged, "sound", unsure, damaged];
+    let expected = serde_json::json!(expected);
     assert_eq!(serde_json::json!(verdicts), expected);
     for (name, count) in [
         ("damaged", 3),

@@ -539,7 +539,13 @@ fn read_plan(
                 files.push((plan.seen(path), Err(reason.to_string())));
                 continue;
             }
-            let hash = match config.known.looked_at(path, stat) {
+            // As in the import, only one whose bytes the library holds. Any other would be imported, and
+            // the record does not say whether it is damaged or was checked.
+            let known = match config.known.looked_at(path, stat) {
+                Some(known) if known.is_recorded && !decider.is_held(known.hash, db)? => None,
+                known => known,
+            };
+            let hash = match known {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
                     Ok(known.clone())

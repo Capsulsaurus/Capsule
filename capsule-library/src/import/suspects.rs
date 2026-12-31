@@ -53,6 +53,8 @@ pub struct Looked {
     head: Option<Hash32>,
     twice: Option<Hash32>,
     judgement: Judgement,
+    /// Whether only its hash is known, by the record of an earlier run.
+    pub(crate) is_recorded: bool,
 }
 
 impl Looked {
@@ -64,16 +66,13 @@ impl Looked {
             head: None,
             twice: None,
             judgement: Judgement::Sound,
+            is_recorded: true,
         }
     }
 
-    /// Whether it is of a kind that is not checked for damage.
+    /// Whether it could not be checked for damage.
     pub(crate) fn is_not_checked(&self) -> bool {
         self.judgement == Judgement::NotChecked
-    }
-
-    pub(crate) fn into_judgement(self) -> Judgement {
-        self.judgement
     }
 
     /// What proves that the file is damaged.
@@ -113,27 +112,40 @@ pub(crate) fn judged(
     len: u64,
     file: &mut (impl Read + Seek),
 ) -> io::Result<Looked> {
-    let mut judgement = Judgement::Sound;
-    if is_media(path) {
-        let ext = path.extension().unwrap_or_default().to_string_lossy();
-        judgement = passed.judge(&ext.to_lowercase(), file)?;
-        if judgement.needs_a_decoder() && len <= MAX_DECODED {
-            let mut bytes = Vec::new();
-            file.seek(SeekFrom::Start(0))?;
-            file.read_to_end(&mut bytes)?;
-            judgement = judgement.settle(&bytes, &RawshiftDecoder);
-        }
-        if judgement != Judgement::Sound {
-            tracing::debug!(path = %path.display(), ?judgement, "import: a file is not plainly sound");
-        }
-    }
+    let judgement = if is_media(path) {
+        judge(path, passed, len, file)?
+    } else {
+        Judgement::Sound
+    };
     Ok(Looked {
         hash: passed.hash,
         only_zeros: passed.only_zeros,
         head: passed.head,
         twice: passed.twice,
         judgement,
+        is_recorded: false,
     })
+}
+
+/// Whether the file at `path`, whatever its name, is whole. The rest is as for [`judged`].
+pub(crate) fn judge(
+    path: &Path,
+    passed: &Passed,
+    len: u64,
+    file: &mut (impl Read + Seek),
+) -> io::Result<Judgement> {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let mut judgement = passed.judge(&ext.to_lowercase(), file)?;
+    if judgement.needs_a_decoder() && len <= MAX_DECODED {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_end(&mut bytes)?;
+        judgement = judgement.settle(&bytes, &RawshiftDecoder);
+    }
+    if judgement != Judgement::Sound {
+        tracing::debug!(path = %path.display(), ?judgement, "import: a file is not plainly sound");
+    }
+    Ok(judgement)
 }
 
 /// What became of a file of a run, for the search of whole copies.

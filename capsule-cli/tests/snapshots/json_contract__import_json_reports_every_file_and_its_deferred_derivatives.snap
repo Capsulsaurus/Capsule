@@ -26,8 +26,11 @@ status: 0
   "left_in_place": 0,
   "links_not_followed": 0,
   "lost_photos_imported": 0,
-  "not_checked": 0,
-  "not_checked_kinds": {},
+  "not_checked": 2,
+  "not_checked_kinds": {
+    "heic": 1,
+    "mp4": 1
+  },
   "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,

@@ -52,6 +52,10 @@ struct Directory {
     is_main: bool,
     /// How far its picture reaches past the end of the file.
     past: u64,
+    /// Whether it says where its picture is.
+    has_picture: bool,
+    /// Whether something in it was not looked at, because there is too much of it or it is odd.
+    is_passed_over: bool,
     children: Vec<u64>,
     next: u64,
 }
@@ -153,31 +157,43 @@ impl<R: Read + Seek> Tiff<'_, R> {
         if let Some(kind) = kind.filter(|kind| kind.count == 1) {
             found.is_main = self.numbers(kind)?.is_some_and(|kind| kind == [0]);
         }
-        if let Some(children) = children.filter(|list| list.count as usize <= MAX_DIRECTORIES) {
-            found.children = self.numbers(children)?.unwrap_or_default();
+        if let Some(children) = children {
+            let list = if children.count as usize <= MAX_DIRECTORIES {
+                self.numbers(children)?
+            } else {
+                None
+            };
+            found.is_passed_over = list.is_none();
+            found.children = list.unwrap_or_default();
         }
         if let (Some(offsets), Some(sizes)) = (offsets, sizes) {
-            found.past = self.past(offsets, sizes)?;
+            found.has_picture = true;
+            match self.past(offsets, sizes)? {
+                Some(past) => found.past = past,
+                None => found.is_passed_over = true,
+            }
         }
         let next = self.bytes(at + 2 + count * 12)?;
         found.next = next.map_or(0, |next| u64::from(self.long(next)));
         Ok(Some(found))
     }
 
-    /// How far the parts of a picture reach past the end of the file.
-    fn past(&mut self, offsets: Entry, sizes: Entry) -> io::Result<u64> {
+    /// How far the parts of a picture reach past the end of the file. `None` when their lists are in
+    /// it and are not read.
+    fn past(&mut self, offsets: Entry, sizes: Entry) -> io::Result<Option<u64>> {
         let lists = (self.numbers(offsets)?, self.numbers(sizes)?);
         let (Some(offsets), Some(sizes)) = lists else {
             // Lists behind the end of the file are lost with it.
             let end = |entry: Entry| entry.at.saturating_add(u64::from(entry.count));
-            return Ok(end(offsets).max(end(sizes)).saturating_sub(self.len));
+            let past = end(offsets).max(end(sizes)).saturating_sub(self.len);
+            return Ok(Some(past).filter(|past| *past > 0));
         };
         let parts = offsets.into_iter().zip(sizes);
         // A part of no size is one that was left out on purpose.
         let ends = parts
             .filter(|(_, size)| *size > 0)
             .map(|(at, size)| at + size);
-        Ok(ends.max().unwrap_or(0).saturating_sub(self.len))
+        Ok(Some(ends.max().unwrap_or(0).saturating_sub(self.len)))
     }
 }
 
@@ -216,14 +232,21 @@ pub(super) fn judge(
     // Whether a main picture was found, how far one reaches past the end, and whether anything else
     // leads out of the file.
     let (mut found, mut past, mut odd, mut lost) = (false, 0, false, 0);
+    let (mut has_picture, mut is_passed_over) = (false, false);
     while let Some(directory) = waiting.pop() {
         if directory.is_main {
             found = true;
             past = past.max(directory.past);
         }
         odd |= directory.past > 0;
+        has_picture |= directory.has_picture;
+        is_passed_over |= directory.is_passed_over;
         for child in directory.children {
-            if seen.contains(&child) || seen.len() >= MAX_DIRECTORIES {
+            if seen.contains(&child) {
+                continue;
+            }
+            if seen.len() >= MAX_DIRECTORIES {
+                is_passed_over = true;
                 continue;
             }
             seen.push(child);
@@ -247,6 +270,8 @@ pub(super) fn judge(
         cut(is_dng && !found, lost)
     } else if odd {
         cut(false, 0)
+    } else if is_passed_over || !has_picture {
+        Judgement::NotChecked
     } else {
         Judgement::Sound
     })
