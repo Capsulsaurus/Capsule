@@ -12,8 +12,8 @@ use std::path::Path;
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace, NotJoined,
-    way_past,
+    EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace,
+    NotJoined, way_past,
 };
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -21,8 +21,11 @@ use serde::Serialize;
 use crate::human_bytes;
 
 pub mod dry_run;
+pub(crate) mod facts;
 pub mod folders;
 
+use self::facts::Facts;
+pub(crate) use self::facts::NEEDS_ATTENTION;
 use self::folders::{Filed, FolderReport};
 
 /// Where one source file ended up.
@@ -42,6 +45,12 @@ pub enum FileImportStatus {
     Excluded,
     /// A symbolic link to a folder. Nothing behind it was looked at.
     LinkNotFollowed,
+    /// It has no bytes, or only zero bytes, and is probably a failed copy. It stays where it is.
+    Empty,
+    /// A sidecar of such a file, which stays beside it.
+    BesideEmpty,
+    /// It has no bytes, and is no photo or video by its name. It stays where it is.
+    OtherEmpty,
     /// `--relocate` could not move it, and it stays where it is, untouched; `error` says why.
     LeftInPlace,
     /// `--relocate` moved it, its import failed, and it could not be moved back. It is whole at the
@@ -213,14 +222,13 @@ impl NotJoinedFile {
     }
 }
 
+/// What is said of files that are not with the photo beside them.
+pub(crate) const NOT_JOINED: &str = "file(s) are in the library but could not be put with the photo beside \
+     them, so they are shown by themselves; run the same command again to try again";
+
 /// How many files are not with the photo beside them, and what to do.
 pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
-    (count > 0).then(|| {
-        format!(
-            "{count} file(s) are in the library but could not be put with the photo beside them, so \
-             they are shown by themselves; run the same command again to try again."
-        )
-    })
+    (count > 0).then(|| format!("{count} {NOT_JOINED}."))
 }
 
 /// The outcome of a `capsule import` run.
@@ -245,6 +253,14 @@ pub struct ImportReport {
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
+    /// Files with no bytes, or with only zero bytes, which are probably failed copies. They stay where
+    /// they are.
+    pub empty: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name, such as `.nomedia`. They stay
+    /// where they are, and nothing is missing.
+    pub other_empty: usize,
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
@@ -314,6 +330,9 @@ impl ImportReport {
             left_in_place: summary.left_in_place_count(),
             duplicates: summary.duplicate_count(),
             errors: summary.error_count(),
+            empty: summary.empty_count(),
+            beside_empty: summary.beside_empty_count(),
+            other_empty: summary.other_empty_count(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
@@ -379,6 +398,7 @@ impl ImportReport {
                 self.left_in_place
             ));
         }
+        parts.extend(empty_sentence(self.empty));
         parts.extend(stranded_sentence(self.stranded.len()));
         parts.extend(not_joined_sentence(self.not_joined.len()));
         let to_go = self.not_reached;
@@ -441,6 +461,13 @@ impl ImportReport {
     }
 }
 
+/// How many files are empty, and that they are not in the library.
+pub(crate) fn empty_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!("{count} file(s) are empty, probably failed copies, and were not imported.")
+    })
+}
+
 /// What is said when files were to be read and none could be.
 pub(crate) const NOTHING_READ: &str = "Nothing could be read from the source. Its disk may have \
      failed or be disconnected: connect it again and run the same command again.";
@@ -486,22 +513,17 @@ pub(crate) fn way_back(stranded: &StrandedOriginal) -> String {
     }
 }
 
+/// What is said of originals that an earlier import left in the library.
+const STRANDED: &str = "original(s) that an earlier --relocate moved into the library are not \
+     photos of it yet and could not be moved back";
+
 /// How many originals of earlier imports are neither photos of the library nor where they were.
 fn stranded_sentence(count: usize) -> Option<String> {
-    (count > 0).then(|| {
-        format!(
-            "{count} original(s) that an earlier --relocate moved into the library are not photos of \
-             it yet and could not be moved back."
-        )
-    })
+    (count > 0).then(|| format!("{count} {STRANDED}."))
 }
 
-/// What was set aside on purpose, as the sentences a person reads.
-pub(crate) fn set_aside(excluded: usize, links: usize) -> impl Iterator<Item = String> {
-    let excluded = (excluded > 0).then(|| format!("{excluded} left out by --exclude."));
-    let links = (links > 0).then(|| format!("{links} link(s) to a folder not followed."));
-    excluded.into_iter().chain(links)
-}
+/// What the line of a file says whose bytes the library has.
+pub(crate) const HELD: &str = "a copy of what the library has";
 
 /// Which file of the source a second copy is of.
 pub(crate) fn copy_of(of: &Path) -> String {
@@ -565,6 +587,14 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.left_because = Some(reason.code());
             line.error = Some(reason.to_string());
         }
+        ImportOutcome::Empty(why) => {
+            line.status = match why {
+                EmptyFile::NoBytes | EmptyFile::OnlyZeros(_) => FileImportStatus::Empty,
+                EmptyFile::Beside(_) => FileImportStatus::BesideEmpty,
+                EmptyFile::OtherNoBytes => FileImportStatus::OtherEmpty,
+            };
+            line.error = Some(why.to_string());
+        }
         ImportOutcome::NotPutBack(stranded) => {
             line.status = FileImportStatus::NotPutBack;
             line.error = Some(not_put_back(stranded));
@@ -592,129 +622,177 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     line
 }
 
-/// The closing line of a human-readable run: what was imported, and every reason an imported
+/// The summary of a run that a person reads: what was imported, and every reason an imported
 /// original is still missing its derivatives, so a library of HEICs or videos never looks like
 /// it silently lost its previews.
 #[must_use]
-pub fn summary_line(report: &ImportReport) -> String {
-    let mut parts = vec![format!(
-        "Done: {} imported, {} duplicate(s), {} error(s).",
-        report.imported, report.duplicates, report.errors
-    )];
-    if report.relocated > 0 {
-        parts.push(format!(
-            "{} moved into the library, which now has their only copy on this disk.",
-            report.relocated
-        ));
-    }
-    if report.left_in_place > 0 {
-        parts.push(format!(
-            "{} could not be moved in place and are where they were.",
-            report.left_in_place
-        ));
-    }
-    parts.extend(stranded_sentence(report.stranded.len()));
-    parts.extend(not_joined_sentence(report.not_joined.len()));
-    match &report.stopped {
-        None => {}
-        Some(StoppedEarly::Cancelled) => {
-            parts.push(format!(
-                "Stopped with {} file(s) to go.",
-                report.not_reached
-            ));
-        }
-        Some(StoppedEarly::SourceGone { path, .. }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because {path} is no longer there or cannot be read.",
-            report.not_reached
-        )),
-        Some(StoppedEarly::LibraryGone { path }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because {path} can no longer be read or written.",
-            report.not_reached
-        )),
+pub fn summary_lines(report: &ImportReport) -> Vec<String> {
+    let to_go = report.not_reached;
+    let head = match &report.stopped {
+        None => "Done:".to_owned(),
+        Some(StoppedEarly::Cancelled) => format!("Stopped with {to_go} file(s) to go:"),
+        Some(StoppedEarly::SourceGone { path, .. }) => format!(
+            "Stopped with {to_go} file(s) to go, because {path} is no longer there or cannot be read:"
+        ),
+        Some(StoppedEarly::LibraryGone { path }) => format!(
+            "Stopped with {to_go} file(s) to go, because {path} can no longer be read or written:"
+        ),
         Some(StoppedEarly::NoSpace {
             no_more_files: true,
             ..
-        }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because the library's volume takes no more files.",
-            report.not_reached
-        )),
-        Some(StoppedEarly::NoSpace { .. }) => parts.push(format!(
-            "Stopped with {} file(s) to go, because the library's volume is full.",
-            report.not_reached
-        )),
-    }
-    if report.sidecars_without_pair > 0 {
-        parts.push(format!(
-            "{} metadata sidecar(s) with no file to pair.",
-            report.sidecars_without_pair
-        ));
-    }
-    parts.extend(set_aside(report.excluded, report.links_not_followed));
-    if report.derivatives_deferred > 0 {
-        parts.push(format!(
-            "{} without previews until a build has their codec.",
-            report.derivatives_deferred
-        ));
-    }
-    // Those that could not be written may lack the thumbnail too, and have a sentence of their own.
+        }) => format!(
+            "Stopped with {to_go} file(s) to go, because the library's volume takes no more files:"
+        ),
+        Some(StoppedEarly::NoSpace { .. }) => {
+            format!("Stopped with {to_go} file(s) to go, because the library's volume is full:")
+        }
+    };
+    let mut facts = Facts::default();
+    facts.total(report.imported, "file was imported", "files were imported");
+    facts.plain(
+        report.relocated,
+        "was moved into the library, which now has its only copy on this disk",
+        "were moved into the library, which now has their only copy on this disk",
+    );
+    say_copies(&mut facts, report.duplicates);
+    facts.plain(
+        report.excluded,
+        "was left out by --exclude",
+        "were left out by --exclude",
+    );
+    facts.plain(
+        report.derivatives_deferred,
+        "has no previews until a build has its codec",
+        "have no previews until a build has their codec",
+    );
+    // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
     let left = left.filter(|file| file.preview_to_make && file.pictures_not_written.is_none());
-    let left = left.count();
-    if left > 0 {
-        parts.push(format!(
-            "{left} with a thumbnail and no preview yet; 'capsule library previews' makes them."
-        ));
-    }
-    if report.pictures_not_written > 0 {
-        parts.push(format!(
-            "{} imported whole, but their thumbnails or previews could not be written; 'capsule \
-             library previews' makes them, and '--json' says why.",
-            report.pictures_not_written
-        ));
-    }
-    if report.derivatives_decode_failed > 0 {
-        parts.push(format!(
-            "{} in a supported format did not decode; their originals are kept.",
-            report.derivatives_decode_failed
-        ));
-    }
+    facts.plain(
+        left.count(),
+        "has a thumbnail and no preview yet; 'capsule library previews' makes it",
+        "have a thumbnail and no preview yet; 'capsule library previews' makes them",
+    );
+    facts.attention(
+        report.errors,
+        "could not be read or imported",
+        "could not be read or imported",
+    );
+    say_empty(
+        &mut facts,
+        report.empty,
+        report.beside_empty,
+        report.other_empty,
+    );
+    facts.attention(
+        report.left_in_place,
+        "could not be moved in place and is where it was",
+        "could not be moved in place and are where they were",
+    );
+    facts.attention(report.stranded.len(), STRANDED, STRANDED);
+    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_set_aside(
+        &mut facts,
+        report.sidecars_without_pair,
+        report.links_not_followed,
+    );
+    facts.attention(
+        report.pictures_not_written,
+        "was imported whole, but its thumbnail or preview could not be written; 'capsule library \
+         previews' makes it, and '--json' says why",
+        "were imported whole, but their thumbnails or previews could not be written; 'capsule \
+         library previews' makes them, and '--json' says why",
+    );
+    facts.attention(
+        report.derivatives_decode_failed,
+        "in a supported format did not decode; its original is kept",
+        "in a supported format did not decode; their originals are kept",
+    );
     let text = TextLeft {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,
     };
-    parts.extend(text.sentences());
-    parts.extend(attributes_left(report.attributes_not_taken));
-    parts.extend(stand_in_dates(report.dated_by_filesystem, report.undated));
-    parts.join(" ")
+    text.say(&mut facts);
+    say_attributes(&mut facts, report.attributes_not_taken);
+    say_stand_in_dates(&mut facts, report.dated_by_filesystem, report.undated);
+    let mut lines = vec![head];
+    lines.extend(facts.lines(report.stopped.is_none()));
+    lines
 }
 
-/// How many files have extended attributes that stayed with their sources, as a sentence a person
-/// reads.
-pub(crate) fn attributes_left(files: usize) -> Option<String> {
-    (files > 0).then(|| {
-        format!(
-            "{files} with extended attributes, such as a file manager's tags, that the library does \
-             not have; '--json' names them."
-        )
-    })
+/// Say how many files the library or the source has twice.
+pub(crate) fn say_copies(facts: &mut Facts, copies: usize) {
+    facts.plain(
+        copies,
+        "is a byte-for-byte copy of a file in the library or earlier in this import, and stays \
+         where it is",
+        "are byte-for-byte copies of a file in the library or earlier in this import, and stay \
+         where they are",
+    );
 }
 
-/// How many files have a date that says nothing of when the photo was taken, as the sentences a
-/// person reads.
-pub(crate) fn stand_in_dates(by_file: usize, undated: usize) -> impl Iterator<Item = String> {
-    let by_file = (by_file > 0).then(|| {
+/// Say how many files are empty photos and videos, how many belong to one, and how many are `other`
+/// empty files, of which nothing is missing.
+pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize, other: usize) {
+    facts.plain(
+        other,
+        "is empty (0 bytes) and by its name no photo or video, and stays where it is",
+        "are empty (0 bytes) and by their names no photos or videos, and stay where they are",
+    );
+    facts.attention(
+        empty,
+        "is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \
+         look for a whole one",
+        "are empty (0 bytes, or only zero bytes), probably failed copies, and stay where they are; \
+         look for whole ones",
+    );
+    facts.attention(
+        beside,
+        "belongs to an empty file and stays beside it",
+        "belong to an empty file and stay beside it",
+    );
+}
+
+/// Say what of the source describes nothing or was not looked into.
+pub(crate) fn say_set_aside(facts: &mut Facts, unpaired: usize, links: usize) {
+    facts.attention(
+        unpaired,
+        "metadata sidecar has no file to pair with",
+        "metadata sidecars have no file to pair with",
+    );
+    facts.attention(
+        links,
+        "link to a folder is not followed; name the folder itself to import it",
+        "links to folders are not followed; name the folders themselves to import them",
+    );
+}
+
+/// Say how many files have extended attributes that stayed with their sources.
+pub(crate) fn say_attributes(facts: &mut Facts, files: usize) {
+    let what = |has: &str| {
         format!(
-            "{by_file} that do not say when they were taken are dated by their file; 'capsule \
-             repair capture-time' lists them."
+            "{has} extended attributes, such as a file manager's tags, that the library does not \
+             have; '--json' names them"
         )
-    });
-    let undated = (undated > 0).then(|| {
-        format!(
-            "{undated} without any usable date got the time of the import; 'capsule repair \
-             capture-time' lists them."
-        )
-    });
-    by_file.into_iter().chain(undated)
+    };
+    facts.attention(files, &what("has"), &what("have"));
+}
+
+/// Say how many files have a date that says nothing of when the photo was taken.
+pub(crate) fn say_stand_in_dates(facts: &mut Facts, by_file: usize, undated: usize) {
+    facts.attention(
+        by_file,
+        "does not say when it was taken and is dated by its file; 'capsule repair capture-time' \
+         lists it",
+        "do not say when they were taken and are dated by their file; 'capsule repair \
+         capture-time' lists them",
+    );
+    facts.attention(
+        undated,
+        "has no usable date and got the time of the import; 'capsule repair capture-time' lists it",
+        "have no usable date and got the time of the import; 'capsule repair capture-time' lists \
+         them",
+    );
 }
 
 /// What the line of an imported file says of a date that only stands in for one.
@@ -750,23 +828,20 @@ impl TextLeft {
         }
     }
 
-    /// The sentences a person reads about them.
-    pub(crate) fn sentences(self) -> impl Iterator<Item = String> {
-        let not_taken = (self.not_taken > 0).then(|| {
-            format!(
-                "{} with a caption, keyword or rating that was not all taken; their originals \
-                 keep it.",
-                self.not_taken
-            )
-        });
-        let not_read = (self.not_read > 0).then(|| {
-            format!(
-                "{} with XMP metadata that was not read and may hold a caption, keywords or a \
-                 rating; their originals keep it.",
-                self.not_read
-            )
-        });
-        not_taken.into_iter().chain(not_read)
+    /// Say them.
+    pub(crate) fn say(self, facts: &mut Facts) {
+        facts.attention(
+            self.not_taken,
+            "has a caption, keyword or rating that was not all taken; its original keeps it",
+            "have a caption, keyword or rating that was not all taken; their originals keep it",
+        );
+        facts.attention(
+            self.not_read,
+            "has XMP metadata that was not read and may hold a caption, keywords or a rating; its \
+             original keeps it",
+            "have XMP metadata that was not read and may hold a caption, keywords or a rating; \
+             their originals keep it",
+        );
     }
 }
 

@@ -104,7 +104,7 @@ fn canon_and_fuji_raw_files_land_in_the_month_they_were_taken() {
         ],
     );
     assert!(
-        out.contains("Done: 3 imported, 0 duplicate(s), 0 error(s)."),
+        out.contains("Done:\n  3 files were imported\n"),
         "stdout:\n{out}"
     );
 

@@ -429,7 +429,7 @@ fn a_takeout_export_imports_through_the_cli_with_its_exporter_metadata() {
         "the adapter must collapse the edited pair and pair every sidecar\nstdout:\n{out}"
     );
     assert!(
-        out.contains("Done: 7 imported, 0 duplicate(s), 0 error(s)."),
+        out.contains("Done:\n  7 files were imported\n"),
         "stdout:\n{out}"
     );
 
@@ -556,7 +556,7 @@ fn re_running_the_same_takeout_import_skips_completed_work() {
 
     let first = fx.import(&library, true);
     assert!(
-        first.contains("Done: 7 imported, 0 duplicate(s), 0 error(s)."),
+        first.contains("Done:\n  7 files were imported\n"),
         "stdout:\n{first}"
     );
     let after_first = reopen(&library).asset_ids().len();
@@ -919,7 +919,7 @@ fn records_in_another_writing_of_the_text_keep_date_caption_and_album() {
 
     let library = fx.library();
     let out = fx.import(&library, true);
-    assert!(out.contains("0 error(s)"), "{out}");
+    assert!(!out.contains("could not be read or imported"), "{out}");
     let ws = reopen(&library);
     let (caption, _, tags) = authored(&ws, &fx.media.beach);
     assert_eq!(
@@ -1122,7 +1122,7 @@ fn a_takeout_export_imports_from_its_zip_parts_without_extraction() {
     let named = fx.library();
     let out = fx.import(&named, true);
     assert!(
-        out.contains("Done: 7 imported, 0 duplicate(s), 0 error(s)."),
+        out.contains("Done:\n  7 files were imported\n"),
         "stdout:\n{out}"
     );
     assert_eq!(by_content(&named), by_content(&extracted));

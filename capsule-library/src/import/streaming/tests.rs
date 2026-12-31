@@ -1108,6 +1108,38 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
     assert!(ws.asset_ids().is_empty());
 }
 
+/// An empty file is not uploaded in place of a photo, nor a duplicate of another empty one.
+#[test]
+fn a_streamed_run_leaves_empty_files_and_streams_those_beside_them() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let files: [(&str, &[u8]); 4] = [
+        ("a.jpg", b""),
+        ("a.arw", b"raw"),
+        ("b.mp4", b""),
+        ("c.heic", &[0; 9000]),
+    ];
+    write_newest_first(src.path(), &files);
+    let report = stream(&mut ws, src.path());
+    let state = |name: &str| {
+        let of = report
+            .outcomes
+            .iter()
+            .find(|o| o.source_path.ends_with(name));
+        of.unwrap().state.clone()
+    };
+    assert_eq!(state("a.jpg"), StreamedState::Empty(EmptyFile::NoBytes));
+    assert_eq!(state("b.mp4"), StreamedState::Empty(EmptyFile::NoBytes));
+    assert_eq!(
+        state("c.heic"),
+        StreamedState::Empty(EmptyFile::OnlyZeros(9000))
+    );
+    assert_eq!(state("a.arw"), StreamedState::Released);
+    assert_eq!(report.outcomes.len(), 4);
+    assert_eq!(ws.asset_ids().len(), 1);
+    assert!(src.path().join("b.mp4").exists());
+}
+
 /// Pipeline E11 in this drive mode: a run that is cancelled during a file finishes that file, comes
 /// to no other, and the next run goes on.
 #[test]

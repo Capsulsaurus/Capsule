@@ -19,6 +19,7 @@ use eyre::{Result, eyre};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::facts::Facts;
 use super::folders::{AlbumRef, Filed, FolderReport, map_folders};
 use super::{FileImportStatus, file_outcome};
 use crate::cli::ImportProviderArg;
@@ -95,6 +96,13 @@ pub struct DryRunReport {
     pub errors: usize,
     /// Files `--relocate` could not move, which would stay where they are and not be imported.
     pub left_in_place: usize,
+    /// Files with no bytes, or with only zero bytes, which are probably failed copies. They would stay
+    /// where they are.
+    pub empty: usize,
+    /// Sidecars that would stay beside such a file, because they belong to it.
+    pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name. They would stay where they are.
+    pub other_empty: usize,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -194,6 +202,9 @@ impl DryRunReport {
         report.duplicates = skipped.duplicate_count();
         report.errors = skipped.error_count();
         report.left_in_place = skipped.left_in_place_count();
+        report.empty = skipped.empty_count();
+        report.beside_empty = skipped.beside_empty_count();
+        report.other_empty = skipped.other_empty_count();
         report.sidecars_without_pair = skipped.sidecar_without_pair_count();
         report.excluded = skipped.excluded_count();
         report.links_not_followed = skipped.link_not_followed_count();
@@ -202,16 +213,85 @@ impl DryRunReport {
         report
     }
 
+    /// What would be done in numbers, one on each line.
+    fn summary(&self) -> Vec<String> {
+        let mut facts = Facts::default();
+        let size = human_bytes(self.planned_bytes);
+        facts.total(
+            self.would_import,
+            &format!("file ({size}) would be imported"),
+            &format!("files ({size}) would be imported"),
+        );
+        facts.plain(
+            self.duplicates,
+            "is a byte-for-byte copy of a file in the library or earlier in this import, and would \
+             stay where it is",
+            "are byte-for-byte copies of a file in the library or earlier in this import, and \
+             would stay where they are",
+        );
+        facts.plain(
+            self.excluded,
+            "is left out by --exclude",
+            "are left out by --exclude",
+        );
+        facts.plain(
+            self.derivatives_deferred,
+            "would have no previews until a build has its codec",
+            "would have no previews until a build has their codec",
+        );
+        facts.attention(self.errors, "cannot be read", "cannot be read");
+        super::say_empty(&mut facts, self.empty, self.beside_empty, self.other_empty);
+        facts.attention(
+            self.left_in_place,
+            "cannot be moved in place and would stay where it is",
+            "cannot be moved in place and would stay where they are",
+        );
+        super::say_set_aside(
+            &mut facts,
+            self.sidecars_without_pair,
+            self.links_not_followed,
+        );
+        facts.attention(
+            self.dated_by_filesystem,
+            "does not say when it was taken and would be dated by its file",
+            "do not say when they were taken and would be dated by their file",
+        );
+        facts.attention(
+            self.undated,
+            "has no usable date and would get the time of the import",
+            "have no usable date and would get the time of the import",
+        );
+        let mut lines = vec!["This was a dry run, and nothing was imported:".to_owned()];
+        lines.extend(facts.lines(true));
+        match self.flag {
+            CullFlag::Neutral => {}
+            CullFlag::Pick => lines.push("Each new file would be marked pick.".to_owned()),
+            CullFlag::Reject => lines.push("Each new file would be marked reject.".to_owned()),
+        }
+        lines.push(
+            "The dry run read the source by itself, and the import reads it again.".to_owned(),
+        );
+        lines
+    }
+
     /// The report as lines: each file that would not be imported, then the totals.
     fn render(&self) -> String {
         let mut out = String::new();
         for file in &self.outcomes {
             let why = match file.status {
                 DryRunStatus::WouldImport => continue,
-                DryRunStatus::Not(FileImportStatus::Duplicate) => "duplicate",
+                DryRunStatus::Not(FileImportStatus::Duplicate) if file.error.is_none() => {
+                    super::HELD
+                }
+                DryRunStatus::Not(FileImportStatus::Duplicate) => "a copy",
                 DryRunStatus::Not(FileImportStatus::Excluded) => "left out by --exclude",
                 DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
-                DryRunStatus::Not(FileImportStatus::LeftInPlace) => "would stay where it is",
+                DryRunStatus::Not(
+                    FileImportStatus::LeftInPlace
+                    | FileImportStatus::Empty
+                    | FileImportStatus::BesideEmpty
+                    | FileImportStatus::OtherEmpty,
+                ) => "would stay where it is",
                 DryRunStatus::Not(_) => "not imported",
             };
             let _ = write!(out, "- {} ({why}", file.path);
@@ -240,52 +320,9 @@ impl DryRunReport {
         for line in self.folder_albums.iter().flat_map(FolderReport::lines) {
             let _ = writeln!(out, "{line}");
         }
-        let _ = write!(
-            out,
-            "Would import {} file(s), {}. {} duplicate(s), {} unreadable.",
-            self.would_import,
-            human_bytes(self.planned_bytes),
-            self.duplicates,
-            self.errors
-        );
-        for sentence in super::set_aside(self.excluded, self.links_not_followed) {
-            let _ = write!(out, " {sentence}");
+        for line in self.summary() {
+            let _ = writeln!(out, "{line}");
         }
-        for (count, sentence) in [
-            (
-                self.left_in_place,
-                "could not be moved in place and would stay where they are.",
-            ),
-            (
-                self.sidecars_without_pair,
-                "metadata sidecar(s) with no file to pair.",
-            ),
-            (
-                self.dated_by_filesystem,
-                "that do not say when they were taken, which would be dated by their file.",
-            ),
-            (
-                self.undated,
-                "without any usable date, which would get the time of the import.",
-            ),
-            (
-                self.derivatives_deferred,
-                "without previews until a build has their codec.",
-            ),
-        ] {
-            if count > 0 {
-                let _ = write!(out, " {count} {sentence}");
-            }
-        }
-        match self.flag {
-            CullFlag::Neutral => {}
-            CullFlag::Pick => out.push_str(" Each new one would be marked pick."),
-            CullFlag::Reject => out.push_str(" Each new one would be marked reject."),
-        }
-        out.push_str(
-            " Nothing was imported. This dry run read the source by itself; the import reads it \
-             again.\n",
-        );
         out
     }
 }
@@ -432,9 +469,6 @@ pub fn filed(file: &FileForecast) -> Option<Filed> {
 /// or the sources cannot be read or planned.
 #[tracing::instrument(skip_all, fields(sources = request.paths.len(), provider = ?request.provider))]
 pub(crate) fn run(request: Request) -> Result<()> {
-    if request.relocate {
-        crate::check_relocation(&request.paths, &request.library)?;
-    }
     let library = Opened::open(&request.library, request.passphrase_stdin)?;
     if let Some(album) = request.album.filter(|album| !library.takes(album)) {
         return Err(usage(format!("This library has no album {album}.")));
@@ -523,6 +557,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         would_import = report.would_import,
         duplicates = report.duplicates,
         errors = report.errors,
+        empty = report.empty,
         excluded = report.excluded,
         "import dry run: finished"
     );

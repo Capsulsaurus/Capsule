@@ -173,7 +173,7 @@ impl Fixture {
             true,
         );
         assert!(
-            out.contains("Done: 1 imported, 0 duplicate(s), 0 error(s)."),
+            out.contains("Done:\n  1 file was imported\n"),
             "stdout:\n{out}"
         );
         out
@@ -550,7 +550,7 @@ fn import_move_without_a_server_keeps_the_source_and_says_so() {
     );
 
     assert!(
-        out.contains("Done: 1 imported, 0 duplicate(s), 0 error(s)."),
+        out.contains("Done:\n  1 file was imported\n"),
         "stdout:\n{out}"
     );
     assert!(
@@ -1163,20 +1163,21 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         ("papers/scan.pdf", b"%PDF-1.4"),
         ("papers/@eaDir/scan.pdf/thumb.jpg", b"a thumbnail"),
         ("papers/empty", b""),
+        ("papers/cut.png", b""),
     ] {
         let path = fx.source.join(name);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("create a folder");
         std::fs::write(path, bytes).expect("write a source");
     }
     std::os::unix::fs::symlink(&fx.home, fx.source.join("link")).expect("link a folder");
-    let missing = fx.source.join("not-there.jpg");
+    std::os::unix::fs::symlink("nothing", fx.source.join("broken.jpg")).expect("link");
     let run = |dry: &[&str]| {
-        let mut args = vec!["import", path(&fx.source), path(&missing), "--library"];
+        let mut args = vec!["import", path(&fx.source), "--library"];
         args.extend([path(&fx.library), "--passphrase-stdin", "--json"]);
         args.extend(["--exclude", "*.mov", "--exclude", "@eaDir"]);
         args.extend(dry);
         let out = spawn(&fx.home, &args, true);
-        // The missing source makes both runs partial.
+        // The link that leads nowhere makes both runs partial.
         assert_eq!(out.status.code(), Some(8));
         serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
     };
@@ -1200,6 +1201,9 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         "planned_bytes",
         "duplicates",
         "errors",
+        "empty",
+        "beside_empty",
+        "other_empty",
         "sidecars_without_pair",
         "excluded",
         "links_not_followed",
@@ -1208,6 +1212,8 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         assert_eq!(count(&dry, name), count(&done, name), "{name}");
     }
     assert_eq!((count(&dry, "duplicates"), count(&dry, "errors")), (1, 1));
+    let empty = ["empty", "beside_empty", "other_empty"].map(|name| count(&dry, name));
+    assert_eq!(empty, [1, 0, 1]);
     assert_eq!(
         (count(&dry, "excluded"), count(&dry, "links_not_followed")),
         (2, 1)
@@ -2041,6 +2047,92 @@ fn a_relocating_import_moves_what_it_can_and_names_the_rest() {
     assert_eq!(runs["runs"][0]["counts"]["left_in_place"], 4);
 }
 
+/// Issue #2106, as it was met: a phone left hundreds of empty files among the good ones. None is
+/// imported or called a duplicate, each is listed, counted and left, and a good copy at the same path
+/// is taken in later.
+#[cfg(unix)]
+#[test]
+fn hundreds_of_empty_files_stay_where_they_are_until_they_are_copied_again() {
+    const EMPTY: u64 = 365;
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    let endings = [
+        "heic", "jpg", "mp4", "HEIC", "dng", "png", "mov", "gif", "webp",
+    ];
+    let name = |at: usize| format!("Camera {}/IMG_{at}.{}", at % 4, endings[at % endings.len()]);
+    let empty: Vec<String> = (0..usize::try_from(EMPTY).unwrap()).map(name).collect();
+    for name in &empty {
+        write_files(&photos, &[(name, b"")]);
+    }
+    write_files(
+        &photos,
+        &[
+            ("Camera 0/good.jpg", b"a good photo"),
+            ("Camera 1/IMG_1.arw", b"the raw beside an empty file"),
+            ("Camera 2/good.mp4", b"a good video"),
+            ("Camera 3/again.jpg", b"a good photo"),
+            // Empty on purpose.
+            ("Camera 3/.nomedia", b""),
+        ],
+    );
+    let run = |more: &[&str]| {
+        let out = spawn(&fx.home, &[&relocating(&fx, &photos), more].concat(), true);
+        let missing = if more.contains(&"--dry-run") { 0 } else { 8 };
+        assert_eq!(out.status.code(), Some(missing), "{more:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
+    };
+    let empty_paths: BTreeSet<String> = empty
+        .iter()
+        .map(|name| photos.join(name).display().to_string())
+        .collect();
+    let assert_told = |report: &serde_json::Value, copies: u64| {
+        assert_eq!(count(report, "empty"), EMPTY);
+        assert_eq!(count(report, "other_empty"), 1);
+        assert_eq!(
+            (count(report, "duplicates"), count(report, "errors")),
+            (copies, 0)
+        );
+        let told = statuses(report).into_iter();
+        let told: BTreeSet<String> = told
+            .filter_map(|(path, status)| (status == "empty").then_some(path))
+            .collect();
+        assert_eq!(told, empty_paths);
+    };
+    let dry = run(&["--dry-run"]);
+    assert_eq!(count(&dry, "would_import"), 3);
+    assert_told(&dry, 1);
+    let done = run(&[]);
+    assert_eq!(
+        (count(&done, "imported"), count(&done, "relocated")),
+        (3, 3)
+    );
+    assert_told(&done, 1);
+    let left = files_of(&photos);
+    assert_eq!(left.len() as u64, EMPTY + 2, "and the second good copy");
+    for name in &empty {
+        assert!(left.contains(&photos.join(name)), "{name}");
+    }
+
+    // A person reads it without the lines of the files.
+    let mut args = relocating(&fx, &photos);
+    args.retain(|arg| *arg != "--json");
+    args.push("--dry-run");
+    let out = String::from_utf8(spawn(&fx.home, &args, true).stdout).expect("text");
+    let (totals, attention) = out.split_once("Needs attention:").expect("it needs a look");
+    assert!(attention.contains("365 are empty (0 bytes"), "{out}");
+    assert!(totals.contains("  1 is a byte-for-byte copy"), "{out}");
+
+    // One is copied from the phone again.
+    write_files(&photos, &[(&empty[7], b"whole this time")]);
+    let again = run(&[]);
+    assert_eq!(
+        (count(&again, "imported"), count(&again, "empty")),
+        (1, EMPTY - 1)
+    );
+    assert!(!photos.join(&empty[7]).exists(), "it is in the library now");
+    assert_content_is_clean(&fx, 4);
+}
+
 /// Names whose ending is that of a file Capsule keeps or writes, and names with many dots or none.
 const AWKWARD_NAMES: [&str; 17] = [
     "x.cbor",
@@ -2438,7 +2530,7 @@ fn a_source_that_holds_the_library_is_not_relocated() {
         let out = spawn(&fx.home, &args, false);
         assert_eq!(out.status.code(), Some(2));
         let error = String::from_utf8_lossy(&out.stderr);
-        assert!(error.contains("are apart"), "{error}");
+        assert!(error.contains("that are apart"), "{error}");
     }
 }
 
@@ -2547,8 +2639,8 @@ fn a_dry_run_of_an_unused_library_leaves_it_unused() {
     let before = files_of(&library);
     let args = ["import", path(&fx.source), "--library", path(&library)];
     let out = fx.run(&[&args[..], &["--dry-run"]].concat(), false);
-    assert!(out.contains("Would import 1 file(s)"), "stdout:\n{out}");
-    assert!(out.contains("Nothing was imported."), "stdout:\n{out}");
+    assert!(out.contains("1 file ("), "stdout:\n{out}");
+    assert!(out.contains("nothing was imported"), "stdout:\n{out}");
     assert_eq!(files_of(&library), before);
     assert!(!library.join(".library/account.cbor").exists());
 }

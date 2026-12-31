@@ -55,7 +55,10 @@ async fn each_frame_shows_its_screen() {
             &["Timeline", "History", "lisbon, harbour, sunset"],
         ),
         ("labels", &["Labels", "Ada", "boat"]),
-        ("import", &["46 imported", "unexpected end of file"]),
+        (
+            "import",
+            &["46 files were imported", "unexpected end of file"],
+        ),
         ("sync", &["applied 128 change(s)"]),
         (
             "transfers",

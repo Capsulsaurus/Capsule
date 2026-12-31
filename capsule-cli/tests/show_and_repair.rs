@@ -283,12 +283,11 @@ fn fixture(count: usize) -> Fixture {
         ],
         true,
     );
-    assert!(
-        out.contains(&format!(
-            "Done: {count} imported, 0 duplicate(s), 0 error(s)."
-        )),
-        "stdout:\n{out}"
-    );
+    let imported = match count {
+        1 => "  1 file was imported".to_owned(),
+        count => format!("  {count} files were imported"),
+    };
+    assert!(out.contains(&imported), "stdout:\n{out}");
 
     Fixture {
         _scratch: scratch,

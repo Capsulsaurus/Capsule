@@ -12,6 +12,7 @@ fn the_report_names_what_was_not_taken() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
+        empty: vec![],
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -52,7 +53,11 @@ fn the_report_names_what_was_not_taken() {
         json["outcomes"][0]["attributes_not_taken"],
         serde_json::json!(["user.xdg.tags"])
     );
-    assert!(summary_line(&report).contains("1 with extended attributes"));
+    assert!(
+        summary_lines(&report)
+            .join("\n")
+            .contains("1 has extended attributes")
+    );
     let not_taken = |at: usize| json["outcomes"][at]["not_taken"].clone();
     assert_eq!(not_taken(0), serde_json::json!(["rating", "keyword"]));
     assert_eq!(not_taken(1), serde_json::json!(["xmp"]));
@@ -62,14 +67,15 @@ fn the_report_names_what_was_not_taken() {
         (&1.into(), &1.into())
     );
     assert_eq!(
-        summary_line(&report),
-        "Done: 3 imported and released, 0 kept on this device, 0 duplicate(s), 0 error(s). \
-         1 with a caption, keyword or rating that was not all taken; their originals keep it. \
-         1 with XMP metadata that was not read and may hold a caption, keywords or a rating; \
-         their originals keep it. 1 with extended attributes, such as a file manager's tags, that \
-         the library does not have; '--json' names them. 1 that do not say when they were taken are dated by their file; \
-         'capsule repair capture-time' lists them. 1 without any usable date got the time of the \
-         import; 'capsule repair capture-time' lists them."
+        summary_lines(&report).join("\n"),
+        "Done:\n  3 files were imported, uploaded and released from this device\nNeeds attention:\n  \
+         1 has a caption, keyword or rating that was not all taken; its original keeps it\n  \
+         1 has XMP metadata that was not read and may hold a caption, keywords or a rating; its original \
+         keeps it\n  \
+         1 has extended attributes, such as a file manager's tags, that the library does not have; \
+         '--json' names them\n  \
+         1 does not say when it was taken and is dated by its file; 'capsule repair capture-time' lists it\n  \
+         1 has no usable date and got the time of the import; 'capsule repair capture-time' lists it"
     );
     assert_eq!(json["outcomes"][1]["capture_source"], "filesystem");
     assert_eq!(
@@ -133,6 +139,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
+        empty: vec![],
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -182,6 +189,7 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
             ("/src/a.mov".into(), ScanNote::Excluded),
             ("/src/link".into(), ScanNote::LinkedFolder),
         ],
+        empty: vec![],
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -200,9 +208,50 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
     assert_eq!((report.excluded, report.links_not_followed), (1, 1));
     assert_eq!((report.errors, report.failed_run_reason()), (0, None));
     assert!(
-        summary_line(&report)
-            .ends_with("1 left out by --exclude. 1 link(s) to a folder not followed.")
+        summary_lines(&report)
+            .join("\n")
+            .contains("1 was left out by --exclude\nNeeds attention:\n  1 link to a folder")
     );
+}
+
+/// Issue #2106, with `--stream`.
+#[test]
+fn an_empty_file_is_not_streamed_and_makes_the_run_partial() {
+    let empty = |path: &str, why| StreamedOutcome {
+        asset_id: None,
+        source_path: path.into(),
+        state: StreamedState::Empty(why),
+        left_out: vec![],
+        capture_source: None,
+        attributes: Vec::new(),
+    };
+    let run = StreamingReport {
+        outcomes: vec![
+            empty("/src/a.jpg", EmptyFile::NoBytes),
+            empty("/src/a.xmp", EmptyFile::Beside("/src/a.jpg".into())),
+        ],
+        ..StreamingReport::default()
+    };
+    let plan = ImportActionPlan {
+        actions: vec![],
+        counts: PlanCounts::default(),
+        notes: vec![],
+        empty: vec![],
+        seen: std::collections::HashMap::new(),
+        streaming_recommended: None,
+        album: None,
+        roots: vec![],
+        unread: std::collections::BTreeMap::new(),
+    };
+    let report = StreamImportReport::new(&plan, &run);
+    assert_eq!(
+        (report.empty, report.beside_empty, report.errors),
+        (1, 1, 0)
+    );
+    assert_eq!(report.outcomes[0].status, StreamFileStatus::Empty);
+    assert_eq!(report.outcomes[1].status, StreamFileStatus::BesideEmpty);
+    let told = report.failed_run_reason().expect("it is partial");
+    assert!(told.contains("1 file(s) are empty"), "{told}");
 }
 
 /// As without `--stream`, a file that is not with the photo beside it makes the run partial.
@@ -221,6 +270,7 @@ fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
         actions: vec![],
         counts: PlanCounts::default(),
         notes: vec![],
+        empty: vec![],
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -230,7 +280,11 @@ fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
     let report = StreamImportReport::new(&plan, &run);
     let told = report.failed_run_reason().expect("it is partial");
     assert!(told.contains("shown by themselves"), "{told}");
-    assert!(summary_line(&report).contains(&told));
+    assert!(
+        summary_lines(&report)
+            .join("\n")
+            .contains(told.trim_end_matches('.'))
+    );
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["not_joined"][0]["kind"], "stack");
     assert_eq!(json["not_joined"][0]["path"], "/src/a.arw");
