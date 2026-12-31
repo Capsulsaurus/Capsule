@@ -83,7 +83,7 @@
 //!   placeholder and the thumbnail is composited onto a grid — but a caller must not *assume*
 //!   transparency survived, so a test pins the flattening rather than leaving it to be
 //!   discovered.
-//! - **16-bit is narrowed to 8** for everything but [`decode_frame`], which keeps the decoder's
+//! - **16-bit is narrowed to 8**, where a JPEG has none to begin with, for everything but [`decode_frame`], which keeps the decoder's
 //!   own depth for tools that measure. `(sample >> 8) as u8` is the exact inverse of the crate's own
 //!   `u8_to_u16` widening (`v * 257`), so an 8-bit source round-trips bit-exactly and only a
 //!   genuinely deeper source loses its low byte. That is the same narrowing every encode
@@ -99,6 +99,8 @@
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use gamut_core::{DecodeImage as _, ImageBuf, Rgb8};
+use gamut_jpeg::JpegDecoder;
 use rawshift_image::core::{ColorDescription, ColorPrimaries, Dimensions, Rect, RgbImage};
 use rawshift_image::data::cameras::find_camera_calibration;
 use rawshift_image::error::RawError;
@@ -113,7 +115,7 @@ use rawshift_image::transforms::compute_camera_to_srgb;
 use rawshift_image::transforms::orientation::apply_orientation;
 
 use super::canon::{cr3_ifd0, crw_orientation};
-use super::detect::{MAX_DECODE_PIXELS, StillFormat};
+use super::detect::{MAX_DECODE_PIXELS, MAX_RAW_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
 use super::resize::downscale_rgba8;
 use super::srgb::ToSrgb;
@@ -310,9 +312,16 @@ impl Decoder for RawshiftDecoder {
 
     #[tracing::instrument(level = "debug", skip_all, fields(bytes = bytes.len(), ext))]
     fn decode(&self, bytes: &[u8], ext: &str) -> Result<DecodedImage, MediaError> {
-        let (rgb, probed) = decode_rgb(bytes, ext)?;
+        let (image, probed) = if gate(bytes, ext, FormatOp::Decode)? == StillFormat::Jpeg {
+            let probed = self.probe(bytes, ext)?;
+            let orientation = probed.orientation.unwrap_or(ORIENTATION_NORMAL);
+            (jpeg_rgba8(bytes, orientation)?, probed)
+        } else {
+            let (rgb, probed) = decode_rgb(bytes, ext)?;
+            (to_rgba8(&rgb), probed)
+        };
         Ok(DecodedImage {
-            image: to_rgba8(&rgb),
+            image,
             gamut: probed.gamut,
             to_srgb: to_srgb(bytes, probed.format),
             orientation_applied: probed.orientation.unwrap_or(ORIENTATION_NORMAL),
@@ -1034,7 +1043,7 @@ fn check_raw_layout(
 ///
 /// `pub(super)` so the tests can drive the budget with a limit a small fixture can exceed, the
 /// way they drive `check_avif_frames`; production always goes through [`open_raw`] at
-/// [`MAX_DECODE_PIXELS`].
+/// [`MAX_RAW_PIXELS`].
 #[cfg(test)]
 pub(super) fn probe_raw(
     bytes: &[u8],
@@ -1047,7 +1056,7 @@ pub(super) fn probe_raw(
 /// Open a RAW still and probe it: parse the IFDs, read the layout, and hold it to the budget.
 /// Reads no pixels. The opened file is returned so [`develop_raw`] does not parse it twice.
 fn open_raw(bytes: &[u8], format: StillFormat) -> Result<(OpenRaw<'_>, MediaMetadata), MediaError> {
-    open_raw_within(bytes, format, MAX_DECODE_PIXELS)
+    open_raw_within(bytes, format, MAX_RAW_PIXELS)
 }
 
 /// [`open_raw`] with the budget as a parameter.
@@ -1349,19 +1358,8 @@ pub fn decode_embedded_preview(preview: &EmbeddedPreview) -> Result<DecodedImage
                 detail: "embedded preview is not a JPEG".to_owned(),
             });
         }
-        let mut rgb = decode_standard_image(&preview.jpeg, StandardFormat::Jpeg).map_err(|e| {
-            MediaError::Decode {
-                format,
-                detail: e.to_string(),
-            }
-        })?;
-        check_rgb_buffer(&rgb, format)?;
-        if preview.orientation != ORIENTATION_NORMAL {
-            apply_orientation(&mut rgb, preview.orientation);
-            check_rgb_buffer(&rgb, format)?;
-        }
         Ok(DecodedImage {
-            image: to_rgba8(&rgb),
+            image: jpeg_rgba8(&preview.jpeg, preview.orientation)?,
             gamut: probed.gamut,
             to_srgb: to_srgb(&preview.jpeg, StillFormat::Jpeg),
             orientation_applied: preview.orientation,
@@ -1469,6 +1467,73 @@ fn check_rgb_buffer(rgb: &RgbImage, format: StillFormat) -> Result<(), MediaErro
         });
     }
     Ok(())
+}
+
+/// Decode a JPEG to upright RGBA8 without the 16-bit frame of [`decode_rgb`], which holds nothing
+/// that its 8-bit samples do not and takes 6 bytes a pixel beside the result.
+fn jpeg_rgba8(bytes: &[u8], orientation: u16) -> Result<RgbaImage, MediaError> {
+    let format = StillFormat::Jpeg;
+    let refused = |error: gamut_core::Error| MediaError::Decode {
+        format,
+        detail: format!("decode: {error}"),
+    };
+    let limits = DecodeLimits::new().with_max_pixels(MAX_DECODE_PIXELS);
+    let decoder = JpegDecoder::new().with_limits(limits);
+    if decoder.info(bytes).map_err(refused)?.components == 4 {
+        // Upstream alone turns CMYK into RGB.
+        let mut rgb = decode_standard(bytes, format, MAX_DECODE_PIXELS)
+            .map_err(|e| decode_error(format, "decode", &e))?;
+        check_frame_budget(format, rgb.width(), rgb.height(), MAX_DECODE_PIXELS)?;
+        apply_orientation(&mut rgb, orientation);
+        check_rgb_buffer(&rgb, format)?;
+        return Ok(to_rgba8(&rgb));
+    }
+    let rgb: ImageBuf<Rgb8> = decoder.decode_image(bytes).map_err(refused)?;
+    let size = rgb.dimensions();
+    check_frame_budget(format, size.width(), size.height(), MAX_DECODE_PIXELS)?;
+    Ok(upright_rgba8(
+        rgb.as_samples(),
+        size.width(),
+        size.height(),
+        orientation,
+    ))
+}
+
+/// Packed, opaque RGBA8 of the `width` by `height` RGB8 frame `rgb`, turned upright from the EXIF
+/// `orientation` on the way, so that no second frame is needed to turn it.
+pub(super) fn upright_rgba8(rgb: &[u8], width: u32, height: u32, orientation: u16) -> RgbaImage {
+    let (pixels, _) = rgb.as_chunks::<3>();
+    let (w, h) = (width as usize, height as usize);
+    let turned = matches!(orientation, 5..=8);
+    let (out_w, out_h) = if turned { (h, w) } else { (w, h) };
+    let mut rgba = Vec::with_capacity(pixels.len() * 4);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            // Where the pixel is in the stored frame.
+            let (column, row) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                8 => (w - 1 - y, x),
+                _ => (x, y),
+            };
+            rgba.extend_from_slice(&pixels[row * w + column]);
+            rgba.push(u8::MAX);
+        }
+    }
+    let (width, height) = if turned {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    RgbaImage {
+        width,
+        height,
+        rgba,
+    }
 }
 
 /// Narrow interleaved RGB `u16` to packed, opaque RGBA8.
