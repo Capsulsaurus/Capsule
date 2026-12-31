@@ -88,6 +88,7 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
         already_there: 1,
         differing: vec!["b.nef.dop".to_owned()],
         renamed: Vec::new(),
+        xmp_aside: 2,
         search_remarks: Vec::new(),
         refused: Vec::new(),
         failed: Vec::new(),
@@ -102,7 +103,12 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
         lines.ends_with("to edit. 1 photo there before.\n"),
         "{lines}"
     );
+    assert!(
+        lines.contains("Beside 2 photos the XMP that Capsule writes ends in .capsule.xmp"),
+        "{lines}"
+    );
     sent.dry_run = false;
+    sent.xmp_aside = 0;
     sent.differing.clear();
     assert!(render_sent(&sent, &name).starts_with("Wrote 1 file"));
     assert!(sent.shortfall().is_none());

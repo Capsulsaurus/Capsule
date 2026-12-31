@@ -206,6 +206,44 @@ fn a_changed_sidecar_is_a_new_version_also_when_it_goes_back() {
     desk.is_settled();
 }
 
+/// Issue #2160: an editor finds its settings beside the RAW under the name it gave them, and what it
+/// changes there comes back to that photo. The XMP that Capsule wrote beside them is no edit, also
+/// where something changed it.
+#[test]
+fn the_settings_of_a_raw_beside_its_jpeg_keep_their_name_and_come_back() {
+    let mut desk = Desk::new();
+    let photos = desk.import(&[
+        ("a.NEF", &picture("1")),
+        ("a.jpg", &picture("2")),
+        ("a.NEF.xmp", b"one"),
+    ]);
+    let sent = desk.send(&photos);
+    assert_eq!((sent.renamed.len(), sent.xmp_aside), (0, 1), "{sent:#?}");
+    let files = desk.files();
+    assert_eq!(files["a.NEF.xmp"], b"one");
+    assert!(files.contains_key("a.NEF.capsule.xmp") && files.contains_key("a.jpg.xmp"));
+    assert_eq!(desk.send(&photos).written, [""; 0]);
+    desk.is_settled();
+
+    desk.put("a.NEF.xmp", b"two");
+    let report = desk.collect();
+    assert!(report.is_complete(), "{report:#?}");
+    assert_eq!(report.collected.len(), 1, "{report:#?}");
+    let held = desk.attached(&photos[0]);
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[0], ("a.NEF.xmp".to_owned(), b"two".to_vec(), true));
+    assert_eq!(desk.attached(&photos[1]), []);
+    desk.is_settled();
+
+    let before = desk.ws.asset_ids();
+    desk.put("a.NEF.capsule.xmp", b"changed");
+    let report = desk.collect();
+    assert_eq!(report.collected.len(), 0, "{report:#?}");
+    assert_eq!(report.unmatched.len(), 1, "{report:#?}");
+    assert_eq!(report.unmatched[0].path, "a.NEF.capsule.xmp");
+    assert_eq!(desk.ws.asset_ids(), before);
+}
+
 #[test]
 fn a_changed_original_replaces_nothing() {
     let mut desk = Desk::new();

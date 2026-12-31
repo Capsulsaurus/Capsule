@@ -1,6 +1,6 @@
 //! Deciding a whole export before a byte is written (rules A1, A3, O1, O2 and Z4).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::content_type::{VIDEO_TYPES, extension_for};
@@ -203,6 +203,23 @@ impl Plan {
         self.parts.iter().flat_map(|part| &part.entries)
     }
 
+    /// For how many photos the user's own files have both usual names of an XMP, so that Capsule's
+    /// has one that no other program looks for.
+    #[must_use]
+    pub fn xmp_aside(&self) -> usize {
+        let aside: HashSet<&str> = self
+            .entries()
+            .filter(|entry| entry.role == Role::Xmp)
+            .filter_map(|entry| entry.path.strip_suffix(document::XMP_ASIDE))
+            .collect();
+        // A photo can have such an ending in its own name, and its XMP is then a usual one.
+        let is_photo = |entry: &&Entry| {
+            matches!(entry.role, Role::Original | Role::Rendition)
+                && aside.contains(entry.path.as_str())
+        };
+        self.entries().filter(is_photo).count()
+    }
+
     /// The assets whose original must be fetched, and how many bytes that is.
     #[must_use]
     pub fn remote(&self) -> (Vec<Uuid>, u64) {
@@ -253,6 +270,14 @@ impl Item<'_> {
     fn imported_name(&self) -> Option<&str> {
         self.own.as_ref()?;
         self.asset.sidecar.original_filename.as_deref()
+    }
+
+    /// Whether one of its attached files is an XMP, which may have the name of Capsule's.
+    fn has_xmp(&self) -> bool {
+        let suffix = |file: &&AssetState| attached_name(file, self.asset).1;
+        self.attached
+            .iter()
+            .any(|file| suffix(file).eq_ignore_ascii_case("xmp"))
     }
 
     /// Whether both files, and their sidecars, have different names under one stem.
@@ -490,6 +515,7 @@ impl Workspace {
             refused = plan.refused.len(),
             search_remarks = plan.search_remarks.len(),
             renamed = plan.renamed.len(),
+            xmp_aside = plan.xmp_aside(),
             "export: planned"
         );
         Ok((plan, sent))
@@ -591,7 +617,8 @@ impl Workspace {
     /// Name every file. The files of one photo are one group, which is never split.
     ///
     /// The photos are named first, with the sidecar names that follow from theirs. The other names
-    /// depend on which photos share a stem, so they are given once every photo has its own.
+    /// depend on which photos share a stem, so they are given once every photo has its own. The files
+    /// of the user come before the XMP that Capsule writes, which takes a name they leave.
     fn lay_out(
         &self,
         items: Vec<Item<'_>>,
@@ -650,6 +677,20 @@ impl Workspace {
         let mut renamed = Vec::new();
         let mut out = Vec::with_capacity(groups.len());
         for (group, photos) in groups.iter().zip(&named) {
+            let (mut attached, mut attached_renamed) = (Vec::new(), Vec::new());
+            for (item, photo) in group.iter().zip(photos) {
+                if options.sidecars.xmp {
+                    // It was kept for the photo, and one of its own files may want it.
+                    taken.release(&format!("{}.xmp", photo.display()));
+                }
+                let beside = &beside[&stem_key(photo)];
+                for file in &item.attached {
+                    let (entry, rename) =
+                        self.attach(file, item, photo, beside, &mut taken, target);
+                    attached.push(entry);
+                    attached_renamed.extend(rename);
+                }
+            }
             let mut entries = Vec::new();
             for (item, photo) in group.iter().zip(photos) {
                 let alone = beside[&stem_key(photo)].len() == 1 && group.len() == 1;
@@ -663,15 +704,8 @@ impl Workspace {
                     renamed.extend(Renamed::if_so(item.asset, photo, imported, reason));
                 }
             }
-            for (item, photo) in group.iter().zip(photos) {
-                let beside = &beside[&stem_key(photo)];
-                for file in &item.attached {
-                    let (entry, rename) =
-                        self.attach(file, item, photo, beside, &mut taken, target);
-                    entries.push(entry);
-                    renamed.extend(rename);
-                }
-            }
+            entries.extend(attached);
+            renamed.extend(attached_renamed);
             out.push(entries);
         }
         (out, renamed)
@@ -715,7 +749,7 @@ impl Workspace {
             vec![by_stem, by_file]
         };
         names.retain(|name| !can_be_of || is_of(name) == Some(photo));
-        // Metadata that is written beside the photo may have either name.
+        // The JSON that Capsule writes, or another file of the user, may have either name.
         let numbered = (2..).map(|n| format!("{whole}.{n}.{suffix}"));
         let path = own
             .into_iter()
@@ -745,7 +779,7 @@ impl Workspace {
     }
 
     /// The photo of `item`, which leaves as `photo`, and what is written of its metadata. It is
-    /// `alone` when no other photo shares its stem.
+    /// `alone` when no other photo shares its stem. Its attached files have their names already.
     fn entries_of(
         &self,
         item: &Item<'_>,
@@ -779,18 +813,13 @@ impl Workspace {
         if options.sidecars.xmp {
             let long = format!("{media}.xmp");
             let short = format!("{}.xmp", photo.with_extension("").display());
-            // The user's own file of that name goes before Capsule's.
-            let is_users = |file: &&AssetState| {
-                let name = file.sidecar.original_filename.as_deref();
-                let short = Path::new(&short).file_name().and_then(|name| name.to_str());
-                name.map(names::key) == short.map(names::key)
-            };
-            let is_free = alone && !item.attached.iter().any(is_users);
-            let path = if short != long && is_free && taken.file(&short) {
-                taken.release(&long);
+            let path = if alone && short != long && taken.file(&short) {
                 short
-            } else {
+            } else if taken.file(&long) {
                 long
+            } else {
+                // Kept with the name of the photo, because it has an XMP of the user's.
+                format!("{media}{}", document::XMP_ASIDE)
             };
             let bytes = document::xmp(&item.copy, options.location).len() as u64;
             entries.push(entry(path, Role::Xmp, bytes, false));
@@ -839,6 +868,8 @@ fn name_media(
         let mut kept = photos.clone();
         if sidecars.xmp {
             kept.extend(photos.iter().map(|photo| format!("{photo}.xmp")));
+            let of_users = group.iter().zip(&photos).filter(|(item, _)| item.has_xmp());
+            kept.extend(of_users.map(|(_, photo)| format!("{photo}{}", document::XMP_ASIDE)));
         }
         if sidecars.json {
             kept.extend(photos.iter().map(|photo| format!("{photo}.json")));

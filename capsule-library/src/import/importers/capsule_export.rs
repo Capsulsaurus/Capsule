@@ -18,7 +18,8 @@
 //! A user can attach an XMP that an export once wrote to a photo, and it has that beginning too. The
 //! manifest tells the two apart. Where none lists the JSON sidecar, as in a folder copied out of an
 //! export, a file that a manifest calls an original stays, and the name beside the sidecar decides
-//! for the others: of two such files both stay (`twins_among`).
+//! for the others: of two such files both stay, unless one has the name that only Capsule gives
+//! (`twins_among`).
 //!
 //! Anything else stays a file to import. So does a file of these kinds that has a sidecar of its
 //! own, because it was an original in the library that wrote the export.
@@ -36,7 +37,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
-use crate::export::document::{JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_HEAD};
+use crate::export::document::{
+    JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_ASIDE, XMP_HEAD,
+};
 use crate::export::names::{MANIFEST, SUMS};
 use crate::export::{Role, edit};
 use crate::import::archive::{SourceFile, read_bounded};
@@ -182,6 +185,13 @@ pub(crate) fn take(
                 }
             }
         }
+        if !roles.contains_key(&path) {
+            // An export writes one, and no other program gives a file this name.
+            let aside = with_end(&photo, XMP_ASIDE);
+            if exported.contains(&aside) {
+                exported = vec![aside];
+            }
+        }
         let found = exported.len();
         if found > 1
             && !roles.contains_key(&path)
@@ -266,11 +276,21 @@ fn originals_among(own: &BTreeMap<PathBuf, Own>) -> HashSet<PathBuf> {
     originals
 }
 
-/// The names an export gives the XMP of `photo`: the shorter one when no other file shares its stem.
+/// The names an export gives the XMP of `photo`: the shorter one when no other file shares its stem,
+/// and the last where the user's files have the other two.
 fn twins_of(photo: &Path) -> BTreeSet<PathBuf> {
-    let mut long = photo.as_os_str().to_owned();
-    long.push(".xmp");
-    BTreeSet::from([long.into(), photo.with_extension("xmp")])
+    BTreeSet::from([
+        with_end(photo, ".xmp"),
+        photo.with_extension("xmp"),
+        with_end(photo, XMP_ASIDE),
+    ])
+}
+
+/// `path` with `end` after its whole name.
+fn with_end(path: &Path, end: &str) -> PathBuf {
+    let mut whole = path.as_os_str().to_owned();
+    whole.push(end);
+    whole.into()
 }
 
 /// The files of `exported` that are the twin of the JSON sidecar at `json`. Each is beside its photo

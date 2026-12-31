@@ -3485,6 +3485,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
     assert_eq!(dry["files"], 3);
     assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
     assert_eq!(dry["renamed"], json!([]));
+    assert_eq!(dry["xmp_aside"], json!(0));
     assert!(!out.exists(), "a dry run writes nothing");
 
     let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
@@ -3493,6 +3494,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
         (&json!(true), &json!(3))
     );
     assert_eq!(report["renamed"], json!([]));
+    assert_eq!(report["xmp_aside"], json!(0));
     assert!(out.join("capsule-export.zip").is_file());
 
     // One file needs no archive.

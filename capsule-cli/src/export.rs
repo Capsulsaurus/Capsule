@@ -98,6 +98,7 @@ pub struct DryRun<'a> {
     parts: Vec<PlannedPart<'a>>,
     pub(crate) refused: &'a [Refusal],
     renamed: &'a [Renamed],
+    xmp_aside: usize,
     warnings: &'a [String],
 }
 
@@ -121,6 +122,7 @@ impl<'a> DryRun<'a> {
             parts: plan.parts.iter().map(part).collect(),
             refused: &plan.refused,
             renamed: &plan.renamed,
+            xmp_aside: plan.xmp_aside(),
             warnings,
         }
     }
@@ -141,6 +143,7 @@ impl<'a> DryRun<'a> {
             let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
         }
         tell_renamed(&mut out, self.renamed);
+        tell_xmp_aside(&mut out, self.xmp_aside);
         let _ = writeln!(
             out,
             "{} files, about {}, to {}. Nothing was written.",
@@ -157,6 +160,17 @@ pub(crate) fn tell_renamed(out: &mut String, renamed: &[Renamed]) {
     for file in renamed {
         let (imported, path, reason) = (&file.imported, &file.path, file.reason);
         let _ = writeln!(out, "Renamed: {imported:?} is {path:?}: {reason}.");
+    }
+}
+
+/// A line that counts the photos beside which Capsule's own XMP has a name of its own.
+pub(crate) fn tell_xmp_aside(out: &mut String, photos: usize) {
+    if photos > 0 {
+        let _ = writeln!(
+            out,
+            "Beside {photos} photos the XMP that Capsule writes ends in .capsule.xmp, because your \
+             own files have the usual names. Other programs do not look for it."
+        );
     }
 }
 
@@ -285,6 +299,7 @@ pub fn render(report: &ExportReport) -> String {
         let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
     }
     tell_renamed(&mut out, &report.renamed);
+    tell_xmp_aside(&mut out, report.xmp_aside);
     for failure in &report.failed {
         let _ = writeln!(out, "Failed: {}: {}.", failure.asset, failure.reason);
     }
