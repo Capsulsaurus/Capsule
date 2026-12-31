@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, SystemTime};
 
 use capsule_app::cull::Refused;
 use capsule_app::pass::{Grade, StepFlag, Stored};
@@ -43,8 +44,13 @@ impl App {
         let (tell, done) = channel();
         let import = made.session.run(move |ws| {
             let album = ws.default_album_id();
-            for file in &files {
+            for (age, file) in (0..).zip(&files) {
                 write(file);
+                // The newest is the first of the list. Written one after the other, the second would
+                // be that where a new second begins between them.
+                let time = SystemTime::now() - Duration::from_secs(3600 * age);
+                let written = std::fs::File::options().write(true).open(file).unwrap();
+                written.set_modified(time).unwrap();
                 ws.import_asset(album, file).unwrap();
             }
             tell.send(()).unwrap();
