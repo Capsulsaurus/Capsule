@@ -1,7 +1,8 @@
 //! The app's window on a display that is no screen (`mise run test-desktop`), used as a person does:
 //! what is on it is read, a passphrase is typed, and a button is pressed.
 //!
-//! The folder chooser alone is left out. It is a window of the desktop, not of the app.
+//! The folder chooser is the one of GTK. The desktop's own, which the app gets where there is one, is
+//! left out: it is a window of the desktop, not of the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -336,6 +337,68 @@ fn a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten() {
     it.close();
     it.choose();
     assert!(it.is_asked().is_some());
+}
+
+/// Choose `folder` in the folder chooser that is open.
+#[expect(deprecated, reason = "it is what GTK shows where the desktop has none")]
+fn choose_in_the_chooser(app: &App, folder: &Path) {
+    let chooser = || {
+        let windows = gtk4::Window::list_toplevels().into_iter();
+        let mut choosers = windows.filter_map(|w| w.downcast::<gtk4::FileChooserDialog>().ok());
+        choosers.find(gtk4::prelude::WidgetExt::is_visible)
+    };
+    app.wait_until("the folder chooser", || chooser().is_some());
+    let chooser = chooser().expect("it is there");
+    let file = gio::File::for_path(folder);
+    chooser.set_file(&file).expect("the folder is there");
+    app.wait_until("the folder is selected", || {
+        chooser.file().is_some_and(|chosen| chosen.equal(&file))
+    });
+    chooser.response(gtk4::ResponseType::Accept);
+}
+
+/// `capsule library remember`, and then the app, on each way that a folder comes to it.
+#[gtk4::test]
+fn a_library_that_the_cli_remembers_opens_without_a_question_however_it_is_named() {
+    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS");
+    assert_eq!(
+        bus.as_deref(),
+        Ok("disabled:"),
+        "the chooser of a real desktop would come up: use `mise run test-desktop`"
+    );
+    let it = Remembering::start();
+    let library = it.scratch.path().join("library");
+    drop(make_library(&library));
+    capsule_cli::remember_as_typed(
+        &library,
+        PASSPHRASE,
+        Box::new(Arc::clone(&it.store)),
+        Notes::new(it.scratch.path().join("notes")),
+    )
+    .expect("the CLI remembers it");
+    assert_eq!(it.items(), 1);
+
+    let opens = |way: &str| {
+        it.app.wait_until(way, || {
+            let asked = it.app.shown::<adw::PasswordEntryRow>();
+            assert!(asked.is_empty(), "{way}: the passphrase is asked for");
+            it.app.texts().contains(&it.app.photos(0))
+        });
+        assert!(it.can_forget(), "{way}: it is known to be remembered");
+        it.close();
+    };
+    // `capsule-desktop library`, as GTK reads an argument.
+    let typed = |argument: &std::ffi::OsStr| {
+        let folder = gio::File::for_commandline_arg_and_cwd(argument, it.scratch.path());
+        it.app.window.choose_folder(&folder, Intent::Open);
+    };
+    typed("library".as_ref());
+    opens("a name");
+    typed(library.as_os_str());
+    opens("a whole path");
+    it.app.press(&it.app.say("open"));
+    choose_in_the_chooser(&it.app, &library);
+    opens("the folder chooser");
 }
 
 #[gtk4::test]

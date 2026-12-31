@@ -18,27 +18,6 @@ const FAST: Argon2Params = Argon2Params {
     p_cost: 1,
 };
 
-/// The mock, kept by the test while the code under test has it too.
-struct Shared(Arc<MockKeyStore>);
-
-impl KeyStore for Shared {
-    fn items(&self, library: Option<Uuid>) -> Result<Vec<Item>, KeyStoreError> {
-        self.0.items(library)
-    }
-    fn unlock(&self, item: Option<&Item>) -> Result<(), KeyStoreError> {
-        self.0.unlock(item)
-    }
-    fn secret(&self, item: &Item) -> Result<Zeroizing<Vec<u8>>, KeyStoreError> {
-        self.0.secret(item)
-    }
-    fn put(&self, library: Uuid, label: &str, secret: &[u8]) -> Result<(), KeyStoreError> {
-        self.0.put(library, label, secret)
-    }
-    fn delete(&self, item: &Item) -> Result<(), KeyStoreError> {
-        self.0.delete(item)
-    }
-}
-
 /// A person who answers from a script, and what they were told and asked.
 #[derive(Default)]
 struct Scripted {
@@ -90,7 +69,7 @@ fn setting() -> Setting {
     drop(Workspace::create_with_params(&root, PASSPHRASE.as_bytes(), FAST).unwrap());
     let store = Arc::new(MockKeyStore::new());
     let keys = Keys {
-        store: Some(Box::new(Shared(store.clone()))),
+        store: Some(Box::new(store.clone())),
         asks: false,
         notes: Notes::new(dir.path().join("notes")),
     };
