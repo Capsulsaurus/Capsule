@@ -37,6 +37,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
         empty: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
+        looked: std::collections::HashMap::new(),
         notes: Vec::new(),
         seen: HashMap::new(),
         streaming_recommended: None,
