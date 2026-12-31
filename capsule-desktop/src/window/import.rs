@@ -13,8 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Event, ImportFailure, Session};
-use capsule_cli::import_report::FileImportStatus;
-use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus};
+use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
     CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, ImportProgressEvent,
@@ -935,8 +934,7 @@ impl Importer {
             self.tallied(&tally.name, tally.files, tally.bytes, pattern)
         });
         let failed = report.outcomes.iter();
-        let failed =
-            failed.filter(|file| file.status == DryRunStatus::Not(FileImportStatus::Failed));
+        let failed = failed.filter(|file| import::needs_attention(file.status));
         self.draw_group("not_imported", failed, |file| {
             row(&file.path, file.error.as_deref().unwrap_or_default())
         });

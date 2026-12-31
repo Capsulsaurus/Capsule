@@ -350,3 +350,24 @@ fn the_share_goes_by_bytes_and_by_files_where_they_have_no_size() {
     progress.done(3, 50);
     assert_eq!(watch.look(now).unwrap().share(), Some(0.75));
 }
+
+#[test]
+fn a_check_lists_the_files_that_an_import_would_leave_with_their_reasons() {
+    for listed in [
+        FileImportStatus::Failed,
+        FileImportStatus::OriginalLost,
+        FileImportStatus::Empty,
+        FileImportStatus::BesideEmpty,
+        FileImportStatus::OtherEmpty,
+    ] {
+        assert!(needs_attention(DryRunStatus::Not(listed)), "{listed:?}");
+    }
+    assert!(!needs_attention(DryRunStatus::WouldImport));
+    for counted in [
+        FileImportStatus::Duplicate,
+        FileImportStatus::OriginalPutBack,
+        FileImportStatus::Excluded,
+    ] {
+        assert!(!needs_attention(DryRunStatus::Not(counted)), "{counted:?}");
+    }
+}

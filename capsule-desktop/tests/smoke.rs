@@ -1620,10 +1620,14 @@ impl App {
 
     /// Wait until the first files of the import that was just started are in the library.
     fn wait_for_first_files(&self) {
+        // Files that are only read are counted before, behind other words.
+        let importing = self.strings.get("app.progress.importing");
         self.wait_until("the first files", || {
             self.texts().iter().any(|text| {
-                let done = text.split(' ').next().and_then(|n| n.parse::<u32>().ok());
-                text.contains("files") && done.is_some_and(|done| done > 0)
+                let count = text.strip_prefix(&importing);
+                let count = count.and_then(|rest| rest.strip_prefix(" · "));
+                let done = count.and_then(|count| count.split(' ').next()?.parse::<u32>().ok());
+                done.is_some_and(|done| done > 0)
             })
         });
     }
