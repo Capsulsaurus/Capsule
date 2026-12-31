@@ -336,11 +336,11 @@ fn try_all(
     };
     progress.begin(Phase::Checking, Some(total));
     let work = |(path, bytes): &(PathBuf, u64), allowance: &dyn Allowance| {
-        progress.at(path);
         try_one(path, *bytes, allowance, progress)
     };
     ahead(&jobs, Limits::default(), work, |mut results| {
         for (job, file) in wanted.iter_mut().enumerate() {
+            progress.at(&file.path);
             // A job that panicked is done again, with nothing beside it.
             let result = match results.take(job).flatten() {
                 Some(result) => result,
@@ -404,10 +404,7 @@ fn try_one(
                 held.extend_from_slice(&buffer[..read]);
             }
             passed += read as u64;
-            // A picture is read in no time and decoded for long, so it counts once it is finished.
-            if !is_held {
-                progress.read(path, passed);
-            }
+            progress.read(path, passed);
         }
         let seen = passing.end();
         if seen.only_zeros {
