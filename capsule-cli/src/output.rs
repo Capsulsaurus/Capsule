@@ -4,6 +4,7 @@
 //!
 //! - [`say`] and [`say_block`]: what it found or did, for a person, on stdout;
 //! - [`tell`]: progress, a warning or a failure, on stderr, with `--json` too;
+//! - [`live`]: the one line at the bottom of a terminal that is drawn again and again;
 //! - [`finish`] and [`print_json`]: its report, as the `--json` document or in sentences.
 //!
 //! None of it is the log ([`capsule_app::logging`]), and no line of the log is output.
@@ -15,7 +16,7 @@
 
 use std::fmt::Display;
 use std::io::{self, Write as _};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use eyre::{Result, WrapErr as _};
 use serde::Serialize;
@@ -163,10 +164,58 @@ pub(crate) fn heard(printed: Result<()>) -> bool {
 }
 
 fn write_line(text: &str) -> Result<()> {
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{text}")
-        .and_then(|()| stdout.flush())
-        .wrap_err(NOT_WRITTEN)
+    above_live(|| {
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "{text}")
+            .and_then(|()| stdout.flush())
+            .wrap_err(NOT_WRITTEN)
+    })
+}
+
+/// The live line that is on the terminal now, empty when there is none. `None` is that there will be no
+/// more of them.
+static LIVE: Mutex<Option<String>> = Mutex::new(Some(String::new()));
+
+/// To the start of the line, with nothing on it.
+const CLEARED: &str = "\r\x1b[2K";
+
+/// Show `line` on stderr in place of the last live line. It is to fit the width of the terminal, which
+/// stderr has to be. What the others print goes above it.
+pub(crate) fn live(line: String) {
+    let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(last) = &mut *live {
+        let _ = write!(io::stderr().lock(), "{CLEARED}{line}");
+        *last = line;
+    }
+}
+
+/// Take the live line away, if there is one.
+pub(crate) fn live_done() {
+    let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(last) = live.as_mut().filter(|last| !last.is_empty()) {
+        let _ = write!(io::stderr().lock(), "{CLEARED}");
+        last.clear();
+    }
+}
+
+/// [`live_done`], for a process that ends now, whatever its other threads still show.
+pub(crate) fn live_over() {
+    live_done();
+    *LIVE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// Run `print`, which prints whole lines, with the live line out of its way. Also for stdout, which is
+/// mostly the same terminal.
+fn above_live<T>(print: impl FnOnce() -> T) -> T {
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(line) = live.as_deref().filter(|line| !line.is_empty()) else {
+        return print();
+    };
+    let _ = write!(io::stderr().lock(), "{CLEARED}");
+    let printed = print();
+    let _ = io::stdout().lock().flush();
+    let _ = write!(io::stderr().lock(), "{line}");
+    printed
 }
 
 const NOT_WRITTEN: &str = "The result could not be written to stdout";
@@ -178,18 +227,20 @@ static UNSAID: OnceLock<io::Error> = OnceLock::new();
 ///
 /// A line that cannot be printed never stops the work. [`said`] fails the command at its end.
 pub(crate) fn say(line: impl Display) {
-    keep_error(writeln!(io::stdout().lock(), "{line}"));
+    above_live(|| keep_error(writeln!(io::stdout().lock(), "{line}")));
 }
 
 /// Print `text`, which ends its own lines, on stdout.
 pub(crate) fn say_block(text: impl Display) {
-    keep_error(write!(io::stdout().lock(), "{text}"));
+    above_live(|| keep_error(write!(io::stdout().lock(), "{text}")));
 }
 
 /// Print a line of progress, a warning or a failure on stderr. There is nowhere to say that it
 /// could not be printed.
 pub(crate) fn tell(line: impl Display) {
-    let _ = writeln!(io::stderr().lock(), "{line}");
+    above_live(|| {
+        let _ = writeln!(io::stderr().lock(), "{line}");
+    });
 }
 
 fn keep_error(printed: io::Result<()>) {

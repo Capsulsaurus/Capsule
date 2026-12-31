@@ -14,6 +14,7 @@ use crate::import::progress::ImportOutcome;
 use crate::import::relocate::{CannotRelocate, LeftInPlace, Volume, volume_for};
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::lifecycle::{folded_source, outlook};
+use crate::progress::{Amount, Phase, Progress};
 
 /// What would become of one source file.
 #[derive(Debug, Clone)]
@@ -66,8 +67,9 @@ fn stays(volume: &Volume, candidate: &ImportCandidate, path: &Path) -> Option<Le
 pub fn foresee(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
+    progress: &Progress,
 ) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
-    forecast(plan, source, None)
+    forecast(plan, source, None, progress)
 }
 
 /// [`foresee`] for an import that relocates into the library at `root`, over a plan that
@@ -81,9 +83,10 @@ pub fn foresee_relocation(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
     root: &Path,
+    progress: &Progress,
 ) -> Result<Vec<(PathBuf, FileForecast)>, ForesightError> {
     let volume = volume_for(plan, source, root)?;
-    Ok(forecast(plan, source, Some(&volume))?)
+    Ok(forecast(plan, source, Some(&volume), progress)?)
 }
 
 #[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
@@ -91,7 +94,21 @@ fn forecast(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
     volume: Option<&Volume>,
+    progress: &Progress,
 ) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
+    let imported = plan
+        .actions
+        .iter()
+        .filter(|(_, decision)| decision.imports());
+    let files = |(candidate, decision): &(ImportCandidate, ImportDecision)| {
+        let paths = candidate.source_paths.iter();
+        paths.filter(|path| !decision.holds(path)).count() as u64
+    };
+    let total = Amount {
+        files: imported.map(files).sum(),
+        bytes: 0,
+    };
+    progress.begin(Phase::Dating, Some(total));
     let mut decisions = plan.actions.iter().map(|(_, decision)| decision);
     debug_assert!(
         decisions.all(|d| !matches!(d, ImportDecision::Undecided)),
@@ -145,6 +162,8 @@ fn forecast(
                 (false, false)
             };
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
+            progress.at(path);
+            progress.done(1, 0);
             if let Some(reason) = volume.and_then(|v| stays(v, candidate, path)) {
                 let outcome = ImportOutcome::LeftInPlace(reason);
                 files.push((path.clone(), FileForecast::Skip(outcome)));

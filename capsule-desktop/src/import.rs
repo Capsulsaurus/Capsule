@@ -279,7 +279,12 @@ fn read(
         }
         Err(error) => return Err(error.into()),
     };
-    let forecast = foresee(&plan, &source).map_err(ImportFailure::SourceGone)?;
+    let forecast = foresee(
+        &plan,
+        &source,
+        &capsule_library::progress::Progress::default(),
+    )
+    .map_err(ImportFailure::SourceGone)?;
     if stop.is_cancelled() {
         return Ok(None);
     }

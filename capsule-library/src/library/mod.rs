@@ -49,7 +49,7 @@ pub use paths::{
     provisional_thumbnail_path, receipts_path, sidecar_path, thumbnail_path, tmp_path,
     transcode_h264_path, transcode_live_path, uuid_shard,
 };
-pub use rebuild::rebuild_index;
+pub use rebuild::{rebuild_index, rebuild_index_watched};
 pub use receipts::{
     CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, ReceiptStoreError,
     append_receipt, authenticate_receipt, load_receipts, verify_receipt,

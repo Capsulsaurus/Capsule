@@ -55,6 +55,7 @@ use crate::import::roots::{SourceGone, unless_gone, watch};
 use crate::import::scanner::is_os_folder_metadata;
 use crate::import::steady::{is_unread, waits_on};
 use crate::import::walk::{Met, walk};
+use crate::progress::{Phase, Progress};
 
 mod layout;
 
@@ -87,6 +88,7 @@ const EDITED_MARKERS: &[&str] = &[
 #[derive(Debug, Default, Clone)]
 pub struct TakeoutAdapter {
     exclusions: Exclusions,
+    progress: Progress,
 }
 
 impl TakeoutAdapter {
@@ -101,7 +103,13 @@ impl TakeoutAdapter {
     /// record that is left out is not read.
     #[must_use]
     pub fn excluding(self, exclusions: Exclusions) -> Self {
-        Self { exclusions }
+        Self { exclusions, ..self }
+    }
+
+    /// Tell `progress` how far the reading of the export is.
+    #[must_use]
+    pub fn watched(self, progress: Progress) -> Self {
+        Self { progress, ..self }
     }
 }
 
@@ -116,8 +124,10 @@ impl SourceAdapter for TakeoutAdapter {
         }
         let mut walk = ExportWalk {
             excluder: self.exclusions.within(parts),
+            progress: self.progress.clone(),
             ..ExportWalk::default()
         };
+        self.progress.begin(Phase::Listing, None);
         for root in parts {
             walk.absorb_root(root)?;
         }
@@ -593,6 +603,7 @@ struct Pairs {
 /// Accumulated media, per-file sidecars, and album memberships across all export parts.
 #[derive(Default)]
 struct ExportWalk {
+    progress: Progress,
     excluder: Excluder,
     /// The files left out that are not media, the links to folders, and the album manifests that
     /// could not be read.
@@ -785,6 +796,8 @@ impl ExportWalk {
     /// Sort one file of `source`, which really is at `real`, into the media or the metadata
     /// channel, or leave it out.
     fn absorb_file(&mut self, source: &Path, path: PathBuf, real: &Path) -> Result<(), SourceGone> {
+        self.progress.at(&path);
+        self.progress.done(1, 0);
         if !self.met.insert(real.to_owned()) {
             tracing::debug!(
                 path = %path.display(),

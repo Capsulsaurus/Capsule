@@ -418,6 +418,8 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         report.empty,
         report.beside_empty,
         report.other_empty,
+        [],
+        "",
     );
     facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
     say_set_aside(

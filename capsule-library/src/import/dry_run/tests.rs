@@ -9,6 +9,7 @@ use crate::import::{
     execute_with_source_metadata, plan, plan_by_reading, scan_paths,
 };
 use crate::lifecycle::{DerivativeStatus, Workspace};
+use crate::progress::Progress;
 
 fn library(root: &std::path::Path) -> Workspace {
     let kdf = Argon2Params {
@@ -78,7 +79,7 @@ fn the_forecast_is_what_the_import_then_does() {
     let source = SourceMetadataIndex::empty();
 
     let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-    let forecast = foresee(&decided, &source).unwrap();
+    let forecast = foresee(&decided, &source, &Progress::default()).unwrap();
     let mut dates_foreseen: Vec<(PathBuf, Option<CaptureSource>)> = forecast
         .iter()
         .filter_map(|(path, file)| match file {
@@ -155,7 +156,7 @@ fn a_forecast_ends_when_its_source_is_gone() {
     let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
 
     fail(&photo, Op::Open, 4);
-    let foreseen = foresee(&plan, &source).unwrap();
+    let foreseen = foresee(&plan, &source, &Progress::default()).unwrap();
     let unreadable = ImportOutcome::CorruptUnreadable(String::new());
     assert!(
         matches!(&foreseen[..], [(path, FileForecast::Skip(outcome))]
@@ -164,7 +165,7 @@ fn a_forecast_ends_when_its_source_is_gone() {
     );
 
     lose(src.path(), &photo, Op::Open, 0);
-    let gone = foresee(&plan, &source).unwrap_err();
+    let gone = foresee(&plan, &source, &Progress::default()).unwrap_err();
     assert_eq!(gone, SourceGone(src.path().to_path_buf(), Some(photo)));
 }
 
@@ -176,7 +177,7 @@ fn dated_files(src: &std::path::Path) -> Vec<(String, CaptureSource)> {
     let source = SourceMetadataIndex::from_extracted(&extracted);
     let scan = extracted.to_scan_result();
     let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
-    foresee(&plan, &source)
+    foresee(&plan, &source, &Progress::default())
         .unwrap()
         .into_iter()
         .filter_map(|(path, file)| match file {
@@ -276,7 +277,7 @@ fn a_video_is_dated_by_the_first_of_its_times() {
     let scan = extracted.to_scan_result();
     let config = ImportConfig::default();
     let plan = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-    let forecast = foresee(&plan, &source).unwrap();
+    let forecast = foresee(&plan, &source, &Progress::default()).unwrap();
     let cancel = CancellationToken::new();
     let summary =
         execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel).unwrap();
@@ -369,7 +370,7 @@ fn the_container_of_a_video_goes_before_a_stand_in_of_its_record() {
     let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
     let config = ImportConfig::default();
     let plan = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-    let forecast = foresee(&plan, &source).unwrap();
+    let forecast = foresee(&plan, &source, &Progress::default()).unwrap();
     let cancel = CancellationToken::new();
     let summary =
         execute_with_source_metadata(&plan, &mut ws, &config, &source, |_| {}, &cancel).unwrap();
@@ -421,7 +422,7 @@ fn a_file_without_a_date_is_forecast_by_that_of_its_copy() {
     let (lib, config) = (TempDir::new().unwrap(), ImportConfig::default());
     let mut ws = library(lib.path());
     let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-    let forecast = foresee(&decided, &source).unwrap();
+    let forecast = foresee(&decided, &source, &Progress::default()).unwrap();
     let foreseen: Vec<_> = forecast
         .iter()
         .filter_map(|(path, file)| match file {
@@ -466,7 +467,7 @@ fn a_file_the_scan_could_not_read_is_foretold_as_unreadable() {
         let source = SourceMetadataIndex::empty();
 
         let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
-        let mut foretold = foresee(&decided, &source).unwrap();
+        let mut foretold = foresee(&decided, &source, &Progress::default()).unwrap();
         foretold.sort_by(|a, b| a.0.cmp(&b.0));
         let words = foretold.iter().map(|(_, file)| match file {
             FileForecast::Import { .. } => "imported",
@@ -532,7 +533,7 @@ fn the_copies_of_a_photo_that_waits_wait_with_it() {
                 let scan = extracted.to_scan_result();
                 let decided = plan_by_reading(&scan, ws.db(), &config, &source).unwrap();
                 let mut foretold = Vec::new();
-                for (path, file) in foresee(&decided, &source).unwrap() {
+                for (path, file) in foresee(&decided, &source, &Progress::default()).unwrap() {
                     match file {
                         FileForecast::Import { .. } => foretold.push(path),
                         FileForecast::Skip(ImportOutcome::CorruptUnreadable(why))

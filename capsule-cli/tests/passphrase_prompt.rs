@@ -3,42 +3,24 @@
 //! on until both answers are alike.
 #![cfg(unix)]
 
+mod terminal;
+
 use std::fs::File;
 use std::io::{Read as _, Write as _};
-use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+use std::os::fd::AsRawFd as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use capsule_e2e::{PASSWORD, Server};
 
+use self::terminal::{is_readable, terminal};
+
 const CHOSEN: &str = "a passphrase typed twice alike";
 
 /// How long a command may take. One that asks for more than the test answers would wait for ever.
 /// Less than the runner gives a test, so that the failure says what was on the screen.
 const BOUND: Duration = Duration::from_secs(90);
-
-/// How long one look at the terminal waits for the command to write something.
-const LOOK_MILLIS: libc::c_int = 5;
-
-/// The two ends of a new pseudo-terminal: the test's, and the command's.
-fn terminal() -> (File, OwnedFd) {
-    let (mut ours, mut theirs) = (-1, -1);
-    // SAFETY: `openpty` writes two descriptors it opened into the two out-parameters, and the null
-    // name, termios and winsize pointers are documented as "not wanted".
-    let opened = unsafe {
-        libc::openpty(
-            &raw mut ours,
-            &raw mut theirs,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
-    // SAFETY: both descriptors were just opened by `openpty` and nothing else owns them.
-    unsafe { (File::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) }
-}
 
 fn capsule(home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_capsule"));
@@ -52,17 +34,6 @@ fn capsule(home: &Path, args: &[&str]) -> Command {
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("XDG_STATE_HOME", home.join("state"));
     command
-}
-
-/// Whether `terminal` has something to read, or was closed at its other end, within [`LOOK_MILLIS`].
-fn is_readable(terminal: &File) -> bool {
-    let mut looked_at = libc::pollfd {
-        fd: terminal.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: the pointer is to one `pollfd`, which is as many as the count says.
-    unsafe { libc::poll(&raw mut looked_at, 1, LOOK_MILLIS) > 0 }
 }
 
 /// Whether `terminal` shows what is typed. A prompt for a secret turns that off after it is on the

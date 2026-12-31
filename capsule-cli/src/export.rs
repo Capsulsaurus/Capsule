@@ -7,25 +7,24 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use capsule_library::export::{
     Event, ExportReport, JobSummary, NoOriginal, Original, Originals, OriginalsHere, Plan, Refusal,
     Renamed,
 };
 use capsule_library::lifecycle::Workspace;
+use capsule_library::progress::{Amount, Phase};
 use capsule_sdk::fetch::BlobSource;
 use capsule_sdk::sync::FeedEntry;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::cli::ProgressArg;
 use crate::failure::Failure;
 use crate::human_bytes;
 use crate::output::tell;
+use crate::progress::Shown;
 use crate::restore::{self, RestoreOptions};
-
-/// How often plain progress says a line.
-const EVERY: Duration = Duration::from_secs(5);
 
 /// The originals this device holds, and the others from a server.
 pub struct FromServer<'a, B> {
@@ -216,60 +215,51 @@ pub fn warnings(plan: &Plan, free: Option<u64>) -> Vec<String> {
     said
 }
 
-/// How a run tells of itself on standard error.
+/// Tells how far an export is while it runs: its events with `--progress json`, and else as every long
+/// command does.
 #[derive(Debug)]
 pub struct Reporter {
-    as_json: bool,
-    files: usize,
-    done: usize,
-    written: u64,
-    said: Instant,
+    /// `None` with `--progress json`, whose events are the export's own.
+    shown: Option<Shown>,
 }
 
 impl Reporter {
-    /// One event per line, or a sentence every few seconds.
+    /// One event per line, or a live line, or a sentence every few seconds.
     #[must_use]
     pub fn new(as_json: bool) -> Self {
         Self {
-            as_json,
-            files: 0,
-            done: 0,
-            written: 0,
-            said: Instant::now(),
+            shown: (!as_json).then(|| Shown::begin(ProgressArg::Plain)),
         }
     }
 
     /// The line `event` calls for, if any.
-    pub fn line(&mut self, event: &Event<'_>) -> Option<String> {
-        if self.as_json {
+    fn line(&self, event: &Event<'_>) -> Option<String> {
+        let Some(shown) = &self.shown else {
             return serde_json::to_string(event).ok();
-        }
-        match event {
+        };
+        let progress = shown.progress();
+        match *event {
             Event::Planned { files, bytes, .. } => {
-                self.files = *files;
+                let total = Amount {
+                    files: files as u64,
+                    bytes,
+                };
+                progress.begin(Phase::Exporting, Some(total));
                 return Some(format!(
                     "Exporting {files} files, about {}",
-                    human_bytes(*bytes)
+                    human_bytes(bytes)
                 ));
             }
-            Event::EntryFinished { .. } => self.done += 1,
-            Event::Bytes { written } => self.written = *written,
-            _ => {}
+            Event::EntryStarted { path } => progress.at(Path::new(path)),
+            Event::EntryFinished { .. } => progress.done(1, 0),
+            Event::Bytes { written } => progress.reached(written),
+            Event::PartFinished { .. } | Event::Finished { .. } => {}
         }
-        if self.said.elapsed() < EVERY {
-            return None;
-        }
-        self.said = Instant::now();
-        Some(format!(
-            "{} of {} files, {} written",
-            self.done,
-            self.files,
-            human_bytes(self.written)
-        ))
+        None
     }
 
     /// Print it, and go on unless `stop` says otherwise.
-    pub fn hear(&mut self, event: &Event<'_>, stop: bool) -> ControlFlow<()> {
+    pub fn hear(&self, event: &Event<'_>, stop: bool) -> ControlFlow<()> {
         if let Some(line) = self.line(event) {
             tell(&line);
         }

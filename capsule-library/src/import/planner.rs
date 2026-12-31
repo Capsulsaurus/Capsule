@@ -30,6 +30,7 @@ use crate::import::scanner::passed_over_files;
 use crate::import::sources::shares_copies;
 use crate::library::{LibraryError, available_bytes};
 use crate::lifecycle::Previews;
+use crate::progress::{Amount, Phase, Progress};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
 /// and one file cannot be deleted out of an archive, nor the archive for the sake of one file.
@@ -73,6 +74,8 @@ pub struct ImportConfig {
     /// [`Workspace::make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
     /// A streaming import makes them whatever this says, because its originals leave the device.
     pub previews: Previews,
+    /// Is told how far the run is, or the reading for a dry run.
+    pub progress: Progress,
 }
 
 impl Default for ImportConfig {
@@ -86,6 +89,7 @@ impl Default for ImportConfig {
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
             previews: Previews::Now,
+            progress: Progress::default(),
         }
     }
 }
@@ -475,6 +479,13 @@ fn read_plan(
         far.total_files += 1;
         far.total_bytes += size(plan.seen(path).stat);
     }
+    config.progress.begin(
+        Phase::Checking,
+        Some(Amount {
+            files: far.total_files,
+            bytes: far.total_bytes,
+        }),
+    );
     let mut decider = Decider::new(config, source);
     let mut actions = Vec::with_capacity(plan.actions.len());
     let waiting = if shares_copies(config) {
@@ -487,7 +498,14 @@ fn read_plan(
             return Err(Box::new(ReadingStopped));
         }
         let mut files = Vec::new();
+        let mut before = far;
         for (path, role) in &candidate.members {
+            // Here and not at the end of a file, which more than one line below leaves.
+            config
+                .progress
+                .done(far.files - before.files, far.bytes - before.bytes);
+            before = far;
+            config.progress.at(path);
             far.files += 1;
             far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
             // Before the bytes are read, so that a change after it shows.
@@ -511,7 +529,8 @@ fn read_plan(
                 }
                 None => match plan.unread.get(path) {
                     Some(reason) => Err(io::Error::other(reason.clone())),
-                    None => SourceFile::open(path).and_then(hash_and_watch),
+                    None => SourceFile::open(path)
+                        .and_then(|file| hash_and_watch(config.progress.reading(file))),
                 },
             };
             if let Err(error) = &hash {
@@ -536,6 +555,9 @@ fn read_plan(
             plan.seen.insert(path.clone(), read);
             files.push((read, hash.map(|(hash, _)| hash).map_err(|e| e.to_string())));
         }
+        config
+            .progress
+            .done(far.files - before.files, far.bytes - before.bytes);
         let filled = without_empty(candidate, files, |(seen, _)| Some(*seen), |_| false);
         plan.empty.extend(filled.empty);
         let Some(candidate) = filled.candidate else {

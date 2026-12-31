@@ -15,6 +15,7 @@ use capsule_library::import::ImportRecords;
 use capsule_library::lifecycle::{
     Damage, DerivativesToMake, Finding, LifecycleError, LostRecords, Quarantined, Stray, Workspace,
 };
+use capsule_library::progress::Progress;
 use capsule_sdk::fetch::BlobSource;
 use capsule_sdk::sync::FeedEntry;
 use serde::Serialize;
@@ -194,13 +195,14 @@ impl CheckReport {
 pub fn check(
     workspace: &mut Workspace,
     options: CheckOptions<'_>,
+    progress: &Progress,
 ) -> Result<CheckReport, LifecycleError> {
     let CheckOptions {
         content,
         repair,
         from,
     } = options;
-    let mut found = workspace.check(content);
+    let mut found = workspace.check_watched(content, progress);
     let mut settled = HashMap::new();
     if repair {
         for finding in found.findings.clone() {

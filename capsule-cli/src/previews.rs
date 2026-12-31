@@ -9,17 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use capsule_library::import::CancellationToken;
 use capsule_library::lifecycle::{MissingDerivatives, MissingEvent, Workspace};
+use capsule_library::progress::{Amount, Phase};
 use colored::Colorize as _;
 use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::cli::ProgressArg;
 use crate::failure::{self, Failure};
 use crate::output::{Report, say_block, tell};
+use crate::progress::Shown;
 use crate::{export, failed, finish};
-
-/// Between how many photos a line says how far the run is.
-const PROGRESS_EVERY: usize = 100;
 
 /// A photo that could not be done, or not in full, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -147,6 +147,7 @@ pub(crate) fn make(
     ws: &Workspace,
     path: &Path,
     sent_unread: Vec<String>,
+    progress: ProgressArg,
     json: bool,
 ) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -160,29 +161,26 @@ pub(crate) fn make(
         failure::exit(json, &cut_off);
     });
     let cancel = CancellationToken::new();
-    let (mut total, mut done) = (0, 0);
+    let shown = Shown::begin(progress);
     let run = tokio::task::block_in_place(|| {
         ws.make_missing_derivatives(&cancel, |event| {
             if stop.load(Ordering::Relaxed) {
                 cancel.cancel();
             }
             match event {
-                MissingEvent::Found(found) => {
-                    total = found;
+                MissingEvent::Found(total) => {
                     if total > 0 {
                         tell(format!("Making previews of {total} photo(s)...").green());
                     }
+                    let total = Amount::of_files(total);
+                    shown.progress().begin(Phase::Previewing, Some(total));
                 }
-                MissingEvent::Done(_) => {
-                    done += 1;
-                    if done % PROGRESS_EVERY == 0 {
-                        tell(format!("  {done} of {total}"));
-                    }
-                }
+                MissingEvent::Done(_) => shown.progress().done(1, 0),
             }
         })
     });
     listening.abort();
+    drop(shown);
     let run = run.map_err(|error| failed(&error, format!("library previews failed: {error}")))?;
     finish(json, &PreviewsReport::of(run, sent_unread), |report| {
         say_block(render(report));

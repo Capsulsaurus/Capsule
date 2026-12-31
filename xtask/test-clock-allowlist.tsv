@@ -13,10 +13,10 @@
 # a test counts from: only a clock makes an `Instant`, and the test never reads it again.
 
 capsule-cli/src/camera_discovery/tests.rs	1	Origin of the test's own fake clock.
-capsule-cli/src/export/tests.rs	1	Origin: backdates the reporter's last line by its interval, so the next line is due.
 capsule-cli/src/oidc/tests.rs	3	Paused time.
 capsule-cli/src/peer/sync/tests.rs	1	Waits out the listen deadline over a real socket.
 capsule-cli/src/peer/tests.rs	7	The listen deadline over real sockets, and two waits until the listener has met the earlier connections.
+capsule-cli/src/progress/tests.rs	4	Origin.
 capsule-cli/src/remote/tests.rs	1	The mock server answers late over a real socket, so that uploads overlap or a time limit is met.
 capsule-cli/src/tui/library/tests.rs	1	Paused time.
 capsule-cli/src/tui/runtime/tests.rs	5	Paused time.
@@ -26,6 +26,7 @@ capsule-desktop/src/import/tests.rs	1	Origin.
 capsule-library/src/ambient/tests.rs	2	The test of the system clock itself: an id is stamped between two reads of it.
 capsule-library/src/lifecycle/open/tests.rs	1	A measurement of the comparison of the rows of a large library at open, ignored by default.
 capsule-library/src/lifecycle/search/tests/scale.rs	1	A measurement of search over a large library, ignored by default.
+capsule-library/src/progress/tests.rs	2	Origin.
 capsule-sdk/src/enrollment/tests.rs	1	Origin: a deadline that has passed as soon as it is set.
 capsule-sdk/src/federation/tests.rs	2	Origin of a revocation list's age, and the test that a signature carries the system clock's time.
 capsule-sdk/src/net/h3/tcp_leg/tests.rs	1	Bounds a real dial to an address that never answers.

@@ -108,9 +108,9 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          1 is left out by --exclude\n  \
          1 would have no previews until a build has its codec\n\
          Needs attention:\n  \
-         1 cannot be read\n  \
+         1 cannot be read\n      /s/bad.jpg\n  \
          1 is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \
-         look for a whole one\n  \
+         look for a whole one\n      /s/cut.mp4\n  \
          1 link to a folder is not followed; name the folder itself to import it\n  \
          1 does not say when it was taken and would be dated by its file\n  \
          1 has no usable date and would get the time of the import\n\

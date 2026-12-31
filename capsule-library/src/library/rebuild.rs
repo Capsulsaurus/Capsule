@@ -74,6 +74,7 @@ use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 use crate::library::media_name::{Record, asset_of_record};
+use crate::progress::{Amount, Phase, Progress};
 use crate::stacks::{Member, stands_for};
 
 /// A signed sidecar together with what its provenance chain, the sibling file, says of it.
@@ -109,8 +110,20 @@ struct ChainFacts {
 /// cannot admit it, and one unreadable file must not cost the whole library its index.
 ///
 /// Returns how many sidecars were skipped, and folders that could not be read.
-#[tracing::instrument(skip_all, fields(root = %library.root.display()))]
 pub fn rebuild_index(library: &Library) -> Result<usize, LibraryError> {
+    rebuild_index_watched(library, &Progress::default())
+}
+
+/// [`rebuild_index`], which tells `progress` how far it is.
+///
+/// # Errors
+///
+/// As [`rebuild_index`].
+#[tracing::instrument(skip_all, fields(root = %library.root.display()))]
+pub fn rebuild_index_watched(
+    library: &Library,
+    progress: &Progress,
+) -> Result<usize, LibraryError> {
     let media_dir = library.root.join("media");
     if !media_dir.exists() {
         tracing::info!("rebuild_index: no media directory; nothing to rebuild");
@@ -120,6 +133,7 @@ pub fn rebuild_index(library: &Library) -> Result<usize, LibraryError> {
     let mut signed: Vec<SignedOnDisk> = Vec::new();
     let mut skipped = 0usize;
 
+    progress.begin(Phase::Records, None);
     for entry in WalkDir::new(&media_dir) {
         let entry = match entry {
             Ok(entry) => entry,
@@ -137,10 +151,12 @@ pub fn rebuild_index(library: &Library) -> Result<usize, LibraryError> {
             continue;
         }
 
+        progress.at(path);
         match decode_signed(path, &media_dir) {
             Some(found) => signed.push(found),
             None => skipped += 1,
         }
+        progress.done(1, 0);
     }
 
     // A row whose sidecar is gone would otherwise keep answering location queries.
@@ -149,8 +165,10 @@ pub fn rebuild_index(library: &Library) -> Result<usize, LibraryError> {
     let mut hidden = 0usize;
     let mut trashed = 0usize;
 
+    progress.begin(Phase::Indexing, Some(Amount::of_files(signed.len())));
     for found in &signed {
         let row = index_signed(library, found)?;
+        progress.done(1, 0);
         hidden += usize::from(row.is_hidden);
         trashed += usize::from(row.is_deleted);
     }

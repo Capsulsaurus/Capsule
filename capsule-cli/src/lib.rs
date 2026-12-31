@@ -18,8 +18,7 @@ use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
     DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig, ImportOutcome,
     ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
-    scan_paths_with_records,
+    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_watched,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -29,6 +28,7 @@ use capsule_library::lifecycle::{
 };
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
+use capsule_library::progress::Progress;
 use capsule_sdk::deadline::shown_after;
 use capsule_sdk::net::admission::{
     Admission, Answer, Batch, HeldReason, NotAdmitted, Permit, RequestClass,
@@ -104,6 +104,7 @@ pub mod peering_state;
 pub mod place;
 pub mod places;
 mod previews;
+mod progress;
 pub mod reannounce;
 mod recovery_kit;
 pub mod remote;
@@ -254,10 +255,11 @@ fn read_import_source(
     library: &Path,
     exclusions: &Exclusions,
     human: bool,
+    progress: &Progress,
 ) -> Result<(ScanResult, SourceMetadataIndex)> {
     match provider {
         None => {
-            let scanned = scan_paths_with_records(paths, exclusions, foreign);
+            let scanned = scan_paths_watched(paths, exclusions, foreign, progress);
             let (scanned, index) = scanned.map_err(|e| {
                 if let Some(found) = e.downcast_ref::<ExportFound>() {
                     usage(foreign_export::ways_on(found, paths, library))
@@ -285,6 +287,7 @@ fn read_import_source(
             }
             let extracted = TakeoutAdapter::new()
                 .excluding(exclusions.clone())
+                .watched(progress.clone())
                 .extract(paths)
                 .map_err(|e| eyre!("Reading the export failed: {e}"))?;
             let index = SourceMetadataIndex::from_extracted(&extracted);
@@ -334,13 +337,13 @@ async fn import_streaming(
     plan: &capsule_library::import::ImportActionPlan,
     config: &ImportConfig,
     source: &SourceMetadataIndex,
+    stopper: &ImportStopper,
     json: bool,
 ) -> Result<()> {
     use capsule_library::import::StreamingEvent;
 
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let stopper = ImportStopper::default();
     let run = import_stream::StreamRun {
         plan,
         config,
@@ -693,7 +696,11 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Library { command } => match command {
             LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
             LibraryCommands::Info { path, json } => library::info(&path, json)?,
-            LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
+            LibraryCommands::Rebuild {
+                path,
+                progress,
+                json,
+            } => library::rebuild(&path, progress, json)?,
             LibraryCommands::RepairConfig { path, name, json } => {
                 library::repair_config(&path, name, json)?;
             }
@@ -703,6 +710,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 repair,
                 from,
                 passphrase_stdin,
+                progress,
                 json,
             } => {
                 if let Some(from) = from.as_deref().filter(|from| !from.is_dir()) {
@@ -724,16 +732,17 @@ async fn dispatch(command: Commands) -> Result<()> {
                     repair,
                     from: from.as_deref(),
                 };
-                check_workspace(&mut ws, options, json).await?;
+                check_workspace(&mut ws, options, progress, json).await?;
             }
             LibraryCommands::Previews {
                 library,
                 passphrase_stdin,
+                progress,
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
                 let unread = sent::note(&ws).await;
-                previews::make(&ws, &library, unread, json)?;
+                previews::make(&ws, &library, unread, progress, json)?;
             }
             LibraryCommands::Quarantine {
                 library,
@@ -801,6 +810,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             staged,
             stream,
             stage_log,
+            progress,
             json,
         } => {
             // With `--json` stdout carries exactly one document, the report, so every progress
@@ -842,6 +852,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     skip_unchanged,
                     no_previews,
                     passphrase_stdin,
+                    progress,
                     json,
                 });
             }
@@ -871,8 +882,20 @@ async fn dispatch(command: Commands) -> Result<()> {
             if human {
                 tell("Scanning source files…".cyan());
             }
-            let (scan_result, source_metadata) =
-                read_import_source(provider, foreign, &paths, &library, &exclusions, human)?;
+            let stopper = ImportStopper::default();
+            stopper.listen(json);
+            let shown = progress::Shown::begin(progress);
+            let (scan_result, source_metadata) = tokio::task::block_in_place(|| {
+                read_import_source(
+                    provider,
+                    foreign,
+                    &paths,
+                    &library,
+                    &exclusions,
+                    human,
+                    shown.progress(),
+                )
+            })?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
                 tell(format!("Found {candidates} candidate(s) ({files} file(s) total).").green());
@@ -899,6 +922,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     explicit_pick: album,
                     ..DefaultAlbumContext::default()
                 }),
+                progress: shown.progress().clone(),
                 ..Default::default()
             };
 
@@ -906,8 +930,17 @@ async fn dispatch(command: Commands) -> Result<()> {
                 .map_err(|e| import_run::failed("Planning the import failed", ws.root(), &e))?;
 
             if stream {
-                return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
-                    .await;
+                // It tells of each file itself, as it is sent.
+                drop(shown);
+                return import_streaming(
+                    &mut ws,
+                    &plan_result,
+                    &config,
+                    &source_metadata,
+                    &stopper,
+                    json,
+                )
+                .await;
             }
             // Asked here, not by the planner, which stays free of anything but its inputs.
             // Relocating needs no room for the originals, so there is nothing to offer for it.
@@ -925,19 +958,22 @@ async fn dispatch(command: Commands) -> Result<()> {
             if human {
                 tell("Importing…".cyan());
             }
-            let stopper = ImportStopper::default();
             stopper.begin(json);
 
             // The one execute path: a plain folder reaches it with an empty index, and
             // Capsule's own export with what its sidecars say; a `--provider` import reaches it with the
             // adapter's folded metadata, which lands inside each signed sidecar.
+            // The live line counts what was imported, and a line for each would push all else away.
+            let is_told = |outcome: &ImportOutcome| {
+                !shown.is_live() || !matches!(outcome, ImportOutcome::Imported { .. })
+            };
             let on_event = |event| {
                 if !human {
                     return;
                 }
                 match event {
                     ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
-                        for (path, outcome) in &outcomes {
+                        for (path, outcome) in outcomes.iter().filter(|(_, it)| is_told(it)) {
                             tell(progress_line(path, outcome));
                         }
                     }
@@ -959,6 +995,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             });
             stopper.end();
+            drop(shown);
             let summary =
                 executed.map_err(|e| import_run::failed("The import failed", ws.root(), &e))?;
             // Whoever stopped the import does not want what comes after it either.
@@ -3457,7 +3494,7 @@ async fn run_export(
         export::interrupted_twice(&asked, tokio::signal::ctrl_c).await;
         failure::exit(json, &cut_off);
     });
-    let mut reporter = export::Reporter::new(run.progress == ProgressArg::Json);
+    let reporter = export::Reporter::new(run.progress == ProgressArg::Json);
     let mut hear = |event: capsule_library::export::Event<'_>| {
         reporter.hear(&event, stop.load(Ordering::Relaxed))
     };
@@ -3499,6 +3536,7 @@ async fn run_export(
         })?
     };
     listening.abort();
+    drop(reporter);
     let report = outcome.map_err(|error| {
         if ws.export_plan(&plan.id).is_ok() {
             let hint = export::resume_hint(&plan.id, &library.library);
@@ -4427,14 +4465,19 @@ fn repair_failed(error: &repair::RepairError) -> eyre::Report {
 async fn check_workspace(
     workspace: &mut Workspace,
     options: integrity::CheckOptions<'_>,
+    progress: ProgressArg,
     json: bool,
 ) -> Result<()> {
     let repair = options.repair;
     let library = workspace.root().to_path_buf();
     // So that the check counts what `library previews` would make. What cannot be read is logged.
     let _ = sent::note(workspace).await;
-    let mut report = integrity::check(workspace, options)
+    // A repair that is cut off is gone on with by the next one, as it is after a crash.
+    ImportStopper::default().listen(json);
+    let shown = progress::Shown::begin(progress);
+    let mut report = integrity::check(workspace, options, shown.progress())
         .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
+    drop(shown);
     if repair && !report.originals_wanted().is_empty() {
         match fetch_originals(workspace, &report.originals_wanted()).await? {
             Ok(fetched) => report.settle_originals(&fetched),

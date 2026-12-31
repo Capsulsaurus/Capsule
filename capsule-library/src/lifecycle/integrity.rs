@@ -39,6 +39,7 @@ use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::media_name::{MediaName, Record, asset_named, classify_path, original_name};
 use crate::library::receipts::read_receipts;
+use crate::progress::{Amount, Phase, Progress};
 use crate::utils::paths::write_durable;
 
 /// The one version of a quarantine note this build writes and reads.
@@ -305,13 +306,23 @@ impl Workspace {
     /// than the signed one. With `content`, hash each original here against the digest
     /// its sidecar signs, which reads every byte of the library.
     pub fn check(&self, content: bool) -> IntegrityReport {
-        self.check_within(content.then_some(u64::MAX))
+        self.check_watched(content, &Progress::default())
+    }
+
+    /// [`check`](Self::check), which tells `progress` how far it is.
+    pub fn check_watched(&self, content: bool, progress: &Progress) -> IntegrityReport {
+        self.check_all(content.then_some(u64::MAX), progress)
     }
 
     /// [`check`](Self::check), hashing at most `budget` bytes of originals, or none without one. An
     /// original that would exceed it is passed over, and the report says that it was cut short.
-    #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
     pub fn check_within(&self, budget: Option<u64>) -> IntegrityReport {
+        self.check_all(budget, &Progress::default())
+    }
+
+    #[tracing::instrument(skip(self, progress), fields(root = %self.root.display()))]
+    fn check_all(&self, budget: Option<u64>, progress: &Progress) -> IntegrityReport {
+        progress.begin(Phase::Listing, None);
         let mut left = budget;
         let mut report = IntegrityReport::default();
         let mut found = Found::new();
@@ -329,6 +340,8 @@ impl Workspace {
             if entry.file_type().is_dir() {
                 continue;
             }
+            progress.at(entry.path());
+            progress.done(1, 0);
             unclaimed.look_at(self, &entry);
             // A link to a record counts: the library opens an asset through one.
             let may_be_record = entry.file_type().is_file() || entry.file_type().is_symlink();
@@ -350,12 +363,15 @@ impl Workspace {
         // A check changes no file.
         let names = OriginalNames::default();
         let entries: Vec<_> = found.iter().collect();
+        progress.begin(Phase::Records, Some(Amount::of_files(entries.len())));
         for of_one in entries.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
             let id = of_one[0].0.0;
+            progress.at(&of_one[0].0.1);
             let is_tombstone = self.is_tombstone(&id, of_one);
             if !is_tombstone && !self.judge_files(id, of_one, &names, &mut report) {
                 displaced.insert(id);
             }
+            progress.done(of_one.len() as u64, 0);
         }
         self.note_shared_folders(&mut report);
         report.strays = unclaimed.settle(self, &found, &report.findings);
@@ -363,18 +379,25 @@ impl Workspace {
         self.find_indexed_without_files(&found, &mut report);
         let mut assets: Vec<&AssetState> = self.assets.values().collect();
         assets.sort_unstable_by_key(|asset| asset.asset_id);
+        let to_read = |asset: &AssetState| match budget {
+            Some(_) => signed_size(asset).unwrap_or(0),
+            None => 0,
+        };
+        let total = Amount {
+            files: assets.len() as u64,
+            bytes: assets.iter().map(|asset| to_read(asset)).sum(),
+        };
+        progress.begin(Phase::Originals, Some(total));
         for asset in assets {
             report.assets += 1;
-            if displaced.contains(&asset.asset_id) {
-                continue;
-            }
-            if let Some(damage) = self.original_damage(asset, &mut left, &mut report) {
-                report.findings.push(self.finding(
-                    asset.asset_id,
-                    self.media_path(asset),
-                    damage,
-                    Some(asset),
-                ));
+            let path = self.media_path(asset);
+            progress.at(&path);
+            let damage = (!displaced.contains(&asset.asset_id))
+                .then(|| self.original_damage(asset, &mut left, progress, &mut report));
+            progress.done(1, to_read(asset));
+            if let Some(damage) = damage.flatten() {
+                let finding = self.finding(asset.asset_id, path, damage, Some(asset));
+                report.findings.push(finding);
             }
         }
         report
@@ -747,7 +770,7 @@ impl Workspace {
             .findings
             .retain(|found| found.asset_id != *asset_id || found.damage != Damage::OriginalMissing);
         let mut left = content.then_some(u64::MAX);
-        if let Some(damage) = self.original_damage(asset, &mut left, report) {
+        if let Some(damage) = self.original_damage(asset, &mut left, &Progress::default(), report) {
             let path = self.media_path(asset);
             let finding = self.finding(*asset_id, path, damage, Some(asset));
             report.findings.push(finding);
@@ -793,6 +816,7 @@ impl Workspace {
         &self,
         asset: &AssetState,
         left: &mut Option<u64>,
+        progress: &Progress,
         report: &mut IntegrityReport,
     ) -> Option<Damage> {
         let path = self.media_path(asset);
@@ -824,7 +848,8 @@ impl Workspace {
         };
         *left = after;
         report.originals_hashed += 1;
-        match hash_file(&path) {
+        let read = fs::File::open(&path);
+        match read.and_then(|file| hash::hash_reader(progress.reading(file))) {
             Ok(found) if found == asset.sidecar.hash => None,
             Ok(_) => Some(changed),
             Err(error) => {

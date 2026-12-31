@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use capsule_library::library::{
-    LibraryError, init_library, open_library_to_rebuild, rebuild_index,
+    LibraryError, init_library, open_library_to_rebuild, rebuild_index_watched,
 };
 use capsule_library::lifecycle::unanchored_sidecars;
 use colored::Colorize as _;
@@ -12,8 +12,11 @@ use eyre::{Result, eyre};
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::cli::ProgressArg;
+use crate::import_stop::ImportStopper;
 use crate::integrity::quoted;
 use crate::output::{Done, complete, print_json, say, tell};
+use crate::progress::Shown;
 
 complete!(Created<'_>, Info);
 use crate::{describe_library_error, library_info_unanchored, open_library_or_err};
@@ -127,10 +130,14 @@ pub(crate) fn info(path: &Path, json: bool) -> Result<()> {
 }
 
 /// `capsule library rebuild`.
-pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
+pub(crate) fn rebuild(path: &Path, progress: ProgressArg, json: bool) -> Result<()> {
     tell(format!("Rebuilding index for {}...", path.display()).yellow());
     let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, e))?;
-    let skipped = rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
+    ImportStopper::default().listen(json);
+    let shown = Shown::begin(progress);
+    let skipped =
+        rebuild_index_watched(&lib, shown.progress()).map_err(|e| eyre!("Rebuild failed: {e}"))?;
+    drop(shown);
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
     if json {
