@@ -391,6 +391,15 @@ fn capsules_xmp_is_known_by_its_own_name_and_a_numbered_one_is_the_users() {
             assert_eq!(read.notes, []);
         }
     }
+    // Also where something wrote over Capsule's, which is then a file like any other.
+    let files: [(&str, &[u8]); 4] = [
+        ("a.arw", b"raw"),
+        ("a.arw.json", &json),
+        ("a.arw.capsule.xmp", b"changed"),
+        ("a.arw.xmp", &xmp),
+    ];
+    let kept = read(&folder(&files), &[]).kept;
+    assert_eq!(kept, ["a.arw", "a.arw.capsule.xmp", "a.arw.xmp"]);
     // A manifest that calls such a file an original is believed.
     let files: [(&str, &[u8]); 4] = [
         ("a.arw", b"raw"),

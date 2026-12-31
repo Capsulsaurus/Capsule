@@ -164,8 +164,8 @@ pub struct ExportReport {
     pub search_remarks: Vec<String>,
     /// The originals that have another name than the one they were imported with.
     pub renamed: Vec<Renamed>,
-    /// For how many photos Capsule's own XMP has a name that no other program looks for, because the
-    /// user's files have the usual ones ([`Plan::xmp_aside`]).
+    /// For how many photos Capsule's own XMP has a name that no other program looks for, because
+    /// neither usual one was left ([`Plan::xmp_aside`]).
     pub xmp_aside: usize,
     /// How many originals hold the place their camera wrote into them.
     pub with_embedded_location: usize,

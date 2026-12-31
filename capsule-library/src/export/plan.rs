@@ -203,8 +203,8 @@ impl Plan {
         self.parts.iter().flat_map(|part| &part.entries)
     }
 
-    /// For how many photos the user's own files have both usual names of an XMP, so that Capsule's
-    /// has one that no other program looks for.
+    /// For how many photos Capsule's XMP has a name that no other program looks for, because a file of
+    /// the user has the name of the whole photo and the shorter one is not free either.
     #[must_use]
     pub fn xmp_aside(&self) -> usize {
         let aside: HashSet<&str> = self

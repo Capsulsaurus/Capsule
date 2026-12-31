@@ -107,6 +107,8 @@ fn a_send_lists_its_files_only_when_it_wrote_none() {
         lines.contains("Beside 2 photos the XMP that Capsule writes ends in .capsule.xmp"),
         "{lines}"
     );
+    sent.xmp_aside = 1;
+    assert!(render_sent(&sent, &name).contains("Beside 1 photo the XMP"));
     sent.dry_run = false;
     sent.xmp_aside = 0;
     sent.differing.clear();

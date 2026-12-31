@@ -186,10 +186,13 @@ pub(crate) fn take(
             }
         }
         if !roles.contains_key(&path) {
-            // An export writes one, and no other program gives a file this name.
+            // An export writes one, and no other program gives a file this name. So the others are
+            // the user's, also where this one was changed or does not read.
             let aside = with_end(&photo, XMP_ASIDE);
-            if exported.contains(&aside) {
-                exported = vec![aside];
+            let is_original = originals.contains(&aside)
+                || matches!(roles.get(&aside), Some(Role::Original | Role::Rendition));
+            if present.contains(aside.as_path()) && !is_original {
+                exported.retain(|twin| *twin == aside);
             }
         }
         let found = exported.len();
@@ -277,7 +280,7 @@ fn originals_among(own: &BTreeMap<PathBuf, Own>) -> HashSet<PathBuf> {
 }
 
 /// The names an export gives the XMP of `photo`: the shorter one when no other file shares its stem,
-/// and the last where the user's files have the other two.
+/// and the last where neither is left for it.
 fn twins_of(photo: &Path) -> BTreeSet<PathBuf> {
     BTreeSet::from([
         with_end(photo, ".xmp"),

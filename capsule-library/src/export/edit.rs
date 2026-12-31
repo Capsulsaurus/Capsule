@@ -234,7 +234,7 @@ pub struct Sent {
     /// The photos that have another name there than the one they were imported with.
     pub renamed: Vec<Renamed>,
     /// For how many photos the XMP that this send writes has a name that no other program looks for,
-    /// because the user's files have the usual ones.
+    /// because neither usual one was left.
     pub xmp_aside: usize,
     /// What the reader of the search has to know.
     pub search_remarks: Vec<String>,

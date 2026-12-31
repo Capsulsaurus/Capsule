@@ -166,10 +166,14 @@ pub(crate) fn tell_renamed(out: &mut String, renamed: &[Renamed]) {
 /// A line that counts the photos beside which Capsule's own XMP has a name of its own.
 pub(crate) fn tell_xmp_aside(out: &mut String, photos: usize) {
     if photos > 0 {
+        let photos = match photos {
+            1 => "1 photo".to_owned(),
+            several => format!("{several} photos"),
+        };
         let _ = writeln!(
             out,
-            "Beside {photos} photos the XMP that Capsule writes ends in .capsule.xmp, because your \
-             own files have the usual names. Other programs do not look for it."
+            "Beside {photos} the XMP that Capsule writes ends in .capsule.xmp, because a file of \
+             yours has the usual name. Other programs do not look for it."
         );
     }
 }
