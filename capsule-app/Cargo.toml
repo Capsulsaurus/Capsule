@@ -28,7 +28,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-uuid = { workspace = true }
+# The log file of a run (`logging`), which every client written in Rust sets up here.
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 # A test library derives its wrap key at a token cost, which a shipping build refuses.
