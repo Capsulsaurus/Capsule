@@ -407,7 +407,8 @@ fn a_stack_stays_hidden_without_the_file_that_was_marked() {
         }),
         ("trash", |ws, id, _| ws.soft_delete(id, 30).unwrap()),
         ("bulk trash", |ws, id, _| {
-            ws.apply_bulk(&[*id], BulkVerb::Trash(30), true).unwrap();
+            ws.apply_bulk(&[*id], BulkVerb::Trash(Some(30)), true)
+                .unwrap();
         }),
         ("move", |ws, id, to| {
             ws.move_to_album(id, to).unwrap();
@@ -435,6 +436,11 @@ fn a_stack_stays_hidden_without_the_file_that_was_marked() {
 
         let copy = ws.add_to_album(&b, to).unwrap().asset_id;
         assert!(ws.is_hidden(&copy), "{way}: a copy is in no stack");
+        // Deeper than its record, another device or a restore would refuse it.
+        assert_eq!(ws.asset(&copy).unwrap().sidecar.deepest_write(), 1);
+        ws.set_hidden(&copy, false).unwrap();
+        assert!(!ws.is_hidden(&copy), "{way}: a copy can be shown again");
+        ws.set_hidden(&copy, true).unwrap();
 
         take_away(&mut ws, &marked, to);
         for id in [&b, &c] {
@@ -443,6 +449,62 @@ fn a_stack_stays_hidden_without_the_file_that_was_marked() {
             assert_eq!(ws.verify(id).unwrap(), VerifyOutcome::Accept, "{way}");
         }
         assert_eq!(shown(&ws), 0, "{way}");
+    }
+}
+
+/// Marked or not, what comes back from the trash and the stack it comes back to are hidden together, and
+/// showing the stack shows a member in the trash too.
+#[test]
+fn a_restore_and_a_hidden_stack_go_together() {
+    for marked_in_trash in [true, false] {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Shoot").unwrap();
+        let [a, b, _] = import_trio(&mut ws, album, src.path());
+        let stack = burst(Uuid::now_v7());
+        ws.set_stack_membership(&a, stack.clone()).unwrap();
+        ws.set_stack_membership(&b, stack).unwrap();
+        ws.soft_delete(&a, 30).unwrap();
+        ws.set_hidden(if marked_in_trash { &a } else { &b }, true)
+            .unwrap();
+        assert_eq!(ws.is_hidden(&b), !marked_in_trash);
+
+        ws.restore(&a).unwrap();
+        for id in [&a, &b] {
+            assert_eq!(ws.asset(id).unwrap().sidecar.hidden.get(), Some(&true));
+        }
+
+        ws.soft_delete(&a, 30).unwrap();
+        ws.apply_bulk(&[b], BulkVerb::Unhide, false).unwrap();
+        ws.restore(&a).unwrap();
+        assert!(!ws.is_hidden(&a) && !ws.is_hidden(&b));
+    }
+}
+
+/// A write that was cut before its index rows leaves them as they were. The next open sets them right,
+/// in both directions.
+#[test]
+fn an_open_sets_the_hidden_rows_of_a_stack_right() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Shoot").unwrap();
+    let ids = import_trio(&mut ws, album, src.path());
+    let stack = burst(Uuid::now_v7());
+    for id in &ids {
+        ws.set_stack_membership(id, stack.clone()).unwrap();
+    }
+    for hidden in [true, false] {
+        ws.set_hidden(&ids[0], hidden).unwrap();
+        for id in &ids {
+            ws.db()
+                .update_asset_hidden(&id.to_string(), !hidden)
+                .unwrap();
+        }
+        assert!(ws.reconcile_stacks());
+        for id in &ids {
+            let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+            assert_eq!(row.is_hidden, hidden);
+        }
     }
 }
 

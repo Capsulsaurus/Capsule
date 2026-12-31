@@ -154,7 +154,7 @@ impl Workspace {
             if marked_hidden(&self.assets[&id]) || self.has_departed(&id) {
                 continue;
             }
-            if let Err(error) = self.ensure_editable(&id) {
+            if let Err(error) = self.ensure_writable(&id) {
                 tracing::warn!(asset_id = %id, %error, "a file of a hidden stack cannot be marked hidden here");
                 continue;
             }
@@ -318,8 +318,17 @@ impl Workspace {
                     let role = member.sidecar.stack_membership.get().and_then(Option::as_ref);
                     let is_primary = role.is_some_and(|stack| stack.role == StackRole::Primary);
                     let row = indexed.get(&(*stack, member.sidecar.uuid));
-                    row.is_some_and(|(indexed, _)| *indexed == is_primary)
+                    row.is_some_and(|(indexed, ..)| *indexed == is_primary)
                 };
+                for member in &members {
+                    let id = member.sidecar.uuid;
+                    let row = indexed.get(&(*stack, id));
+                    let is_hidden = self.is_hidden(&id);
+                    if row.is_some_and(|(.., indexed)| *indexed == Some(!is_hidden)) {
+                        db.update_asset_hidden(&id.to_string(), is_hidden)?;
+                        rows += 1;
+                    }
+                }
                 if !members.iter().all(is_indexed) {
                     tracing::debug!(%stack, members = members.len(), "reconcile: the rows of a stack are not those of the signed files");
                     write_stack(db, stack, &members, true)?;
@@ -330,11 +339,8 @@ impl Workspace {
                 let is_shown_right = |member: &Member<'_>| {
                     let id = member.sidecar.uuid;
                     let row = indexed.get(&(*stack, id));
-                    row.and_then(|(_, is_hidden)| *is_hidden) == Some(shown != Some(id))
+                    row.and_then(|(_, is_behind, _)| *is_behind) == Some(shown != Some(id))
                 };
-                if self.assets.has_hidden(stack) {
-                    rows += db.hide_stack(&stack.to_string())?;
-                }
                 // A statement for each stack would be most of the work where nothing is wrong.
                 if !members.iter().all(is_shown_right) {
                     rows += self.show_one_of(stack)?;
