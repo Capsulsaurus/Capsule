@@ -327,13 +327,15 @@ fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
     (report.links_not_followed, report.sidecars_without_pair) = (4, 5);
     (report.dated_by_filesystem, report.undated) = (6, 7);
     report.derivatives_deferred = 8;
+    (report.empty, report.beside_empty) = (90, 9);
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         let said = strings.dry_run(&report, bytes);
-        for (count, sentence) in (1..=8).zip(&said[1..]) {
+        // After what failed.
+        for (count, sentence) in [1, 2, 99, 3, 4, 5, 6, 7, 8].iter().zip(&said[1..]) {
             assert!(sentence.contains(&count.to_string()), "{locale}: {said:?}");
         }
-        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 9);
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 10);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
     }
 }

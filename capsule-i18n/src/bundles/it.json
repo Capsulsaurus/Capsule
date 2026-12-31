@@ -665,6 +665,7 @@
   "app.import_folders.count.by_file": "Con la data del loro file, perché non indicano quando sono stati scattati: {count}",
   "app.import_folders.count.damaged": "Importati, ma l’immagine non è leggibile: {count}",
   "app.import_folders.count.duplicates": "Già nella libreria o doppi nelle cartelle: {count}",
+  "app.import_folders.count.empty": "File vuoti, probabilmente copie non riuscite, e i file associati. Restano dove sono: {count}",
   "app.import_folders.count.excluded": "Esclusi come richiesto: {count}",
   "app.import_folders.count.failed": "Impossibili da leggere o importare: {count}",
   "app.import_folders.count.import_time": "Senza data, quindi hanno ricevuto l’ora dell’importazione: {count}",

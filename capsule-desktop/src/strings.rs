@@ -399,6 +399,7 @@ impl Strings {
         said.extend(self.counts(&[
             ("duplicates", report.duplicates),
             ("failed", report.errors),
+            ("empty", report.empty + report.beside_empty),
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
@@ -431,6 +432,10 @@ impl Strings {
             ("not_reached", summary.not_reached),
             ("duplicates", summary.duplicate_count()),
             ("failed", summary.error_count()),
+            (
+                "empty",
+                summary.empty_count() + summary.beside_empty_count(),
+            ),
             ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),

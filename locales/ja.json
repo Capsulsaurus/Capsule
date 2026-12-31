@@ -3329,6 +3329,11 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "空のファイル（コピーの失敗と思われます）とその付属ファイル。元の場所に残ります: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
   "app.import_folders.count.excluded": {
     "message": "指定どおり除外: {count}",
     "origin": "machine",

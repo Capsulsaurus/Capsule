@@ -963,6 +963,7 @@ impl Collecting<'_> {
         let seen = SeenSource {
             stat: Some(source.stat),
             hash: Some(source.hash),
+            only_zeros: source.only_zeros,
         };
         let asset_id = Uuid::now_v7();
         let unrecorded = |error| LifecycleError::Io(format!("the import record: {error}"));

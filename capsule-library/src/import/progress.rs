@@ -5,6 +5,7 @@ use capsule_core::import::scan::ScanNote;
 use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
+use crate::import::empty::EmptyFile;
 use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
@@ -57,6 +58,8 @@ pub enum ImportOutcome {
     PermissionDenied(String),
     /// A relocating run could not take the file, which stays where it is, untouched.
     LeftInPlace(LeftInPlace),
+    /// The file is empty, or belongs to one that is. It stays where it is.
+    Empty(EmptyFile),
     /// The import of the file failed after it was renamed into the library, and it could not be
     /// renamed back. It is whole, in the library, without being a photo of it.
     NotPutBack(Box<StrandedOriginal>),
@@ -369,6 +372,22 @@ impl ImportExecutionSummary {
                         | ImportOutcome::NotPutBack(_)
                 )
             })
+            .count()
+    }
+
+    /// How many files are empty, or have only zero bytes.
+    pub fn empty_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if !why.is_beside()))
+            .count()
+    }
+
+    /// How many sidecars were left beside the empty file they belong to.
+    pub fn beside_empty_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if why.is_beside()))
             .count()
     }
 

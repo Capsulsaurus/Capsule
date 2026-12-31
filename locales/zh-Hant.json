@@ -3329,6 +3329,11 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "空檔案（可能是複製失敗）及其附屬檔案，保留在原處：{count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
   "app.import_folders.count.excluded": {
     "message": "依你的要求排除：{count}",
     "origin": "machine",

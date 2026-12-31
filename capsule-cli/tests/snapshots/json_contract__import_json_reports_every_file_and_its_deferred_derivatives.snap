@@ -2,21 +2,23 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "redact_asset_ids(&run(&scratch,\n&[\"import\", path(&source), \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],))"
 ---
-status: 0
+status: 8
 --- stdout ---
 {
   "attributes_not_taken": 0,
+  "beside_empty": 0,
   "candidates": 4,
-  "dated_by_filesystem": 4,
+  "dated_by_filesystem": 3,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 2,
   "duplicates": 0,
+  "empty": 1,
   "errors": 0,
   "excluded": 0,
   "files": 4,
   "folder_albums": null,
   "formats_deferred": 0,
-  "imported": 4,
+  "imported": 3,
   "left_in_place": 0,
   "links_not_followed": 0,
   "not_joined": [],
@@ -38,18 +40,18 @@ status: 0
       "status": "imported"
     },
     {
-      "asset_id": "[ASSET_ID]",
+      "asset_id": null,
       "attributes_not_taken": [],
-      "capture_source": "filesystem",
+      "capture_source": null,
       "deferred_formats": 0,
-      "derivatives": "not_applicable",
-      "error": null,
+      "derivatives": null,
+      "error": "empty (0 bytes), probably a failed copy",
       "left_because": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/empty",
       "pictures_not_written": null,
       "preview_to_make": false,
-      "status": "imported"
+      "status": "empty"
     },
     {
       "asset_id": "[ASSET_ID]",
@@ -81,7 +83,7 @@ status: 0
     }
   ],
   "pictures_not_written": 0,
-  "planned": 4,
+  "planned": 3,
   "planned_bytes": 65,
   "previews_to_make": 0,
   "relocated": 0,
@@ -94,3 +96,4 @@ status: 0
   "xmp_not_read": 0
 }
 --- stderr ---
+{"error":{"code":null,"exit_status":8,"kind":"partial","message":"1 file(s) are empty, probably failed copies, and were not imported."},"schema":1}

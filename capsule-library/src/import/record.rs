@@ -290,6 +290,8 @@ pub struct SeenSource {
     pub(crate) stat: Option<SourceStat>,
     /// The hash of its bytes, where they were read or known.
     pub(crate) hash: Option<Hash32>,
+    /// Whether it has bytes and each of them is zero. Only known where they were read.
+    pub(crate) only_zeros: bool,
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -445,6 +447,11 @@ impl RunRecorder {
                 RecordedOutcome::Failed
             }
             ImportOutcome::LeftInPlace(why) => {
+                reason = Some(why.to_string());
+                RecordedOutcome::LeftInPlace
+            }
+            // Readers of this format know no word of its own for it.
+            ImportOutcome::Empty(why) => {
                 reason = Some(why.to_string());
                 RecordedOutcome::LeftInPlace
             }
@@ -711,9 +718,11 @@ impl RecordedMember {
     }
 
     /// Whether the file at its path, of which `stat` is known, is still the one the run looked at. A
-    /// sidecar goes by its name alone, because an editor may have written to it since.
+    /// sidecar goes by its name alone, because an editor may have written to it since, and so does an
+    /// empty file, which the run left for a whole one to replace.
     pub(crate) fn is_still(&self, stat: Option<SourceStat>) -> bool {
         self.role == MemberRole::Sidecar
+            || self.size == Some(0)
             || stat
                 .is_some_and(|stat| Some(stat.len) == self.size && modified(stat) == self.modified)
     }

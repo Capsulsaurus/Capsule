@@ -659,6 +659,7 @@
     <string name="app_import_folders_count_by_file">مؤرخة بتاريخ ملفها لأنها لا تذكر وقت التقاطها: %s</string>
     <string name="app_import_folders_count_damaged">استُوردت لكن تعذّرت قراءة الصورة: %s</string>
     <string name="app_import_folders_count_duplicates">موجودة في المكتبة أو مكررة في المجلدات: %s</string>
+    <string name="app_import_folders_count_empty">ملفات فارغة، يرجّح أنها نسخ فاشلة، مع الملفات المرتبطة بها. تبقى في مكانها: %s</string>
     <string name="app_import_folders_count_excluded">مستبعدة بناءً على طلبك: %s</string>
     <string name="app_import_folders_count_failed">تعذّرت قراءتها أو استيرادها: %s</string>
     <string name="app_import_folders_count_import_time">بلا تاريخ، لذا أخذت وقت الاستيراد: %s</string>

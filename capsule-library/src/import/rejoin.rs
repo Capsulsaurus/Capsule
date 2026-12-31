@@ -125,6 +125,7 @@ pub(crate) fn rejoin<'p>(
         actions: actions.collect(),
         counts: plan.counts.clone(),
         notes: plan.notes.clone(),
+        empty: plan.empty.clone(),
         seen: plan.seen.clone(),
         roots: plan.roots.clone(),
         unread: plan.unread.clone(),
@@ -171,6 +172,7 @@ fn join(
         let seen = SeenSource {
             stat: None,
             hash: Some(asset.sidecar.hash),
+            only_zeros: false,
         };
         members.push((path.clone(), member.role));
         gone.push((path, (asset.asset_id, seen)));

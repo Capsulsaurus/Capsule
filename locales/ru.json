@@ -3329,6 +3329,11 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
   "app.import_folders.count.excluded": {
     "message": "Исключено по вашему выбору: {count}",
     "origin": "machine",
