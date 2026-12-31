@@ -20,9 +20,10 @@ fn copy_of(root: &Path, bytes: &[u8]) -> PathBuf {
     panic!("the library has no copy");
 }
 
-/// A source goes once the server holds it, and the run is a success. When the library's copy is
-/// lost the source is the last one here: it stays, and the run is partial, with and
-/// without `--stream`.
+/// A source goes once the server holds it, and the run is a success. When the library's copy
+/// is lost, the import puts it back and the source stays. When that copy is damaged and has kept its
+/// size, the source is the last good one here: it stays, and the run is partial, with and without
+/// `--stream`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_move_that_keeps_a_source_is_partial() {
     let server = Box::pin(Server::boot()).await;
@@ -66,12 +67,25 @@ async fn a_move_that_keeps_a_source_is_partial() {
         assert_eq!(released.status.code(), Some(0), "{stderr}");
         assert!(!photo.exists(), "the server holds it");
 
-        std::fs::remove_file(copy_of(root.path(), &bytes)).expect("the copy is lost");
+        let copy = copy_of(root.path(), &bytes);
+        std::fs::remove_file(&copy).expect("the copy is lost");
+        let put_back = import(&["--push"]);
+        let stderr = String::from_utf8_lossy(&put_back.stderr);
+        assert_eq!(put_back.status.code(), Some(0), "{stderr}");
+        assert!(photo.exists(), "nothing takes this source away");
+        assert_eq!(std::fs::read(&copy).expect("the copy is back"), bytes);
+
+        std::fs::write(&copy, vec![0; bytes.len()]).expect("the copy is damaged");
         for mode in [&["--push"][..], &["--stream"], &["--stream", "--json"]] {
             let kept = import(mode);
             let stderr = String::from_utf8_lossy(&kept.stderr);
             assert_eq!(kept.status.code(), Some(8), "{mode:?}: {stderr}");
-            assert!(stderr.contains("1 source file(s) were kept"), "{stderr}");
+            let why = if mode == ["--push"] {
+                "Push failed"
+            } else {
+                "1 source file(s) were kept"
+            };
+            assert!(stderr.contains(why), "{stderr}");
             assert!(photo.exists(), "{mode:?}: the last copy here stays");
         }
     })

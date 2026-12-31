@@ -245,6 +245,9 @@ pub struct ImportActionPlan {
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
     pub empty: Vec<(PathBuf, EmptyFile)>,
+    /// The files whose photo the library knows and whose original it lost, and what becomes of them.
+    /// Only [`look_at_held`](Self::look_at_held) finds any.
+    pub lost: HashMap<PathBuf, ImportOutcome>,
     /// What the plan saw of each file it looked at, for the record of the run.
     pub seen: HashMap<PathBuf, SeenSource>,
     /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
@@ -656,6 +659,7 @@ fn in_order(
         actions: actions.collect(),
         counts: PlanCounts::default(),
         notes,
+        lost: HashMap::new(),
         empty: Vec::new(),
         seen,
         roots: scan.roots.clone(),
@@ -1000,7 +1004,7 @@ impl<'a> Decider<'a> {
 type Hashed<'a> = (&'a PathBuf, MemberRole, Hash32);
 
 /// The decision over `candidate` when `held` of its members are.
-fn decision_of(candidate: &ImportCandidate, held: Vec<HeldMember>) -> ImportDecision {
+pub(crate) fn decision_of(candidate: &ImportCandidate, held: Vec<HeldMember>) -> ImportDecision {
     if held.is_empty() {
         ImportDecision::Import
     } else if held.len() == candidate.source_paths.len() {

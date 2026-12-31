@@ -108,7 +108,7 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          1 is left out by --exclude\n  \
          1 would have no previews until a build has its codec\n\
          Needs attention:\n  \
-         1 cannot be read\n  \
+         1 cannot be read or imported\n  \
          1 is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \
          look for a whole one\n  \
          1 link to a folder is not followed; name the folder itself to import it\n  \

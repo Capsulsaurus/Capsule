@@ -675,6 +675,7 @@
   "app.import_folders.count.no_preview": "In un formato che Capsule non può ancora mostrare: {count}",
   "app.import_folders.count.not_joined": "Importati, ma mostrati separati dalla loro foto: {count}",
   "app.import_folders.count.not_reached": "Non raggiunti prima dell’interruzione: {count}",
+  "app.import_folders.count.put_back": "Originali che la libreria aveva perso e che tornano da questi file: {count}",
   "app.import_folders.count.undated": "Senza data, quindi riceverebbero l’ora dell’importazione: {count}",
   "app.import_folders.count.unpaired": "File di metadati senza la loro foto: {count}",
   "app.import_folders.description": "Capsule copia le tue foto nella libreria. Nelle cartelle scelte non viene modificato né eliminato nulla.",

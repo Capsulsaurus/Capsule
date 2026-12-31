@@ -3379,6 +3379,11 @@
     "origin": "machine",
     "source": "68198fe020c159f9"
   },
+  "app.import_folders.count.put_back": {
+    "message": "ライブラリから失われ、これらのファイルから元に戻るオリジナル: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
+  },
   "app.import_folders.count.undated": {
     "message": "日付がなく、読み込み日時が付くもの: {count}",
     "origin": "machine",

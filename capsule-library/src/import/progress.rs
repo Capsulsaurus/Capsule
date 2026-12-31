@@ -51,6 +51,20 @@ pub enum ImportOutcome {
     CopySkipped {
         of: PathBuf,
     },
+    /// The library knew the photo and had lost its original. A copy of this file is in its place now,
+    /// and the file stays where it is.
+    OriginalPutBack {
+        asset_id: Uuid,
+    },
+    /// The library knows the photo and has lost its original, and this file is not in its place. It
+    /// may be the last copy.
+    OriginalLost {
+        asset_id: Uuid,
+        /// Why it was not put back.
+        why: String,
+        /// Whether a repair of the library with the folder of this file is the way to go on.
+        needs_repair: bool,
+    },
     CorruptUnreadable(String),
     /// The file was written to while the run read it, so it was not imported. The next run takes it
     /// as it is then.
@@ -336,6 +350,14 @@ impl ImportExecutionSummary {
             .count()
     }
 
+    /// How many lost originals are back from a file of the source.
+    pub fn put_back_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::OriginalPutBack { .. }))
+            .count()
+    }
+
     /// How many exporter sidecars described no file of the export.
     pub fn sidecar_without_pair_count(&self) -> usize {
         self.outcomes
@@ -370,6 +392,7 @@ impl ImportExecutionSummary {
                         | ImportOutcome::ChangedSincePlan
                         | ImportOutcome::PermissionDenied(_)
                         | ImportOutcome::NotPutBack(_)
+                        | ImportOutcome::OriginalLost { .. }
                 )
             })
             .count()

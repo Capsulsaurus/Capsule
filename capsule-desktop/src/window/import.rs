@@ -872,6 +872,7 @@ impl Importer {
                     why.clone()
                 }
                 ImportOutcome::Empty(why) => why.to_string(),
+                ImportOutcome::OriginalLost { why, .. } => why.clone(),
                 ImportOutcome::ChangedSincePlan => changed.clone(),
                 _ => return None,
             };

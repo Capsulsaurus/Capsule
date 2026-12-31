@@ -46,7 +46,9 @@ fn signed_workspace(dir: &Path) -> Workspace {
 /// Always accepts the upload — the connected steady state.
 struct OkUploader;
 impl AssetUploader for OkUploader {
-    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, ws: &mut Workspace, asset: &StreamedImport) -> Result<(), UploadHalt> {
+        // As the real one does, which tells an original that was released from a lost one.
+        crate::lifecycle::record_receipt(ws, asset.asset_id);
         Ok(())
     }
 }
@@ -58,13 +60,13 @@ struct DisconnectOnNth {
     seen: Cell<u32>,
 }
 impl AssetUploader for DisconnectOnNth {
-    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, ws: &mut Workspace, asset: &StreamedImport) -> Result<(), UploadHalt> {
         let seen = self.seen.get() + 1;
         self.seen.set(seen);
         if seen == self.n {
             Err(UploadHalt::Disconnected("socket closed".into()))
         } else {
-            Ok(())
+            OkUploader.upload(ws, asset)
         }
     }
 }
@@ -1688,4 +1690,29 @@ fn a_streamed_jpeg_stands_for_a_heic_and_a_raw_in_every_order_of_runs() {
     crate::import::executor::tests::assert_the_jpeg_stands(|ws, src| {
         stream(ws, src);
     });
+}
+
+/// Issue #2109, for a run that uploads: a released original is away on purpose, so its source is a
+/// copy. One that is lost is put back.
+#[test]
+fn a_streamed_run_tells_a_released_original_from_a_lost_one() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::write(src.path().join("a.jpg"), b"streamed").unwrap();
+    for state in [StreamedState::Released, StreamedState::Duplicate] {
+        assert_eq!(stream(&mut ws, src.path()).outcomes[0].state, state);
+    }
+
+    let local = TempDir::new().unwrap();
+    fs::write(local.path().join("b.jpg"), b"imported here").unwrap();
+    let summary = crate::import::executor::tests::import_all(&mut ws, local.path());
+    let [(_, ImportOutcome::Imported { asset_id, .. })] = &summary.outcomes[..] else {
+        panic!("{:?}", summary.outcomes);
+    };
+    let original = ws.original_path(asset_id).unwrap();
+    fs::remove_file(&original).unwrap();
+    let report = stream(&mut ws, local.path());
+    assert_eq!(report.outcomes[0].state, StreamedState::OriginalPutBack);
+    assert_eq!(report.outcomes[0].asset_id, Some(*asset_id));
+    assert_eq!(fs::read(original).unwrap(), b"imported here");
 }

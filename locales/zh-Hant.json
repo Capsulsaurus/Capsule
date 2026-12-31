@@ -3379,6 +3379,11 @@
     "origin": "machine",
     "source": "68198fe020c159f9"
   },
+  "app.import_folders.count.put_back": {
+    "message": "圖庫遺失後從這些檔案復原的原始檔：{count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
+  },
   "app.import_folders.count.undated": {
     "message": "沒有日期，將使用匯入時間：{count}",
     "origin": "machine",

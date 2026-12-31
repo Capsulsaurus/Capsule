@@ -38,6 +38,7 @@ use crate::import::executor::{
 };
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
+use crate::import::held::HeldCheck;
 use crate::import::planner::{Decider, ImportActionPlan, ImportConfig};
 use crate::import::progress::{ImportOutcome, ImportStop, NotJoined};
 use crate::import::record::{RunRecorder, RunState};
@@ -179,6 +180,15 @@ pub enum StreamedState {
     /// Not imported, because the library held its bytes, or this run already imported a file with the
     /// same ones.
     Duplicate,
+    /// The library had lost its original, and a copy of this file is in its place now.
+    OriginalPutBack,
+    /// The library has lost its original, and this file is not in its place.
+    OriginalLost {
+        /// Why not.
+        why: String,
+        /// Whether a repair of the library with the folder of this file is the way to go on.
+        needs_repair: bool,
+    },
     /// The file is empty, or belongs to one that is. It stays where it is.
     Empty(EmptyFile),
     /// The file could not be read, or its signed-path import failed.
@@ -465,6 +475,7 @@ where
     let shares = shares_copies(config);
     let mut copies = RunCopies::new(plan, opts.source, shares);
     let mut decider = Decider::new(config, opts.source).holding(workspace.settle_index());
+    let mut check = HeldCheck::default();
     let rejoined = Rejoined::default();
     let reader = Reader::new(workspace, config, None, plan, &rejoined);
     let order = Order::of(plan, shares, ASIDE_BYTES, cancel).unwrap_or_else(|stop| {
@@ -496,7 +507,7 @@ where
             continue;
         };
         let taken = (filled.files, gone);
-        let decided = Decided::of(plan, candidate, taken, &mut decider, workspace);
+        let decided = Decided::of(plan, candidate, taken, &mut decider, &mut check, workspace);
         let flow = decided
             .map_err(|e| StreamingError::Db(e.to_string()))
             .and_then(|decided| {
@@ -530,6 +541,7 @@ where
     }
     report.nothing_read = sources.nothing_read();
 
+    check.settle(workspace);
     record.end(if report.is_halted() {
         RunState::Stopped
     } else {
@@ -556,6 +568,17 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         }
         ImportOutcome::CorruptUnreadable(reason) => (None, StreamedState::ImportFailed(reason)),
         ImportOutcome::Empty(why) => (None, StreamedState::Empty(why)),
+        ImportOutcome::OriginalPutBack { asset_id } => {
+            (Some(asset_id), StreamedState::OriginalPutBack)
+        }
+        ImportOutcome::OriginalLost {
+            asset_id,
+            why,
+            needs_repair,
+        } => {
+            let state = StreamedState::OriginalLost { why, needs_repair };
+            (Some(asset_id), state)
+        }
         other => (None, StreamedState::ImportFailed(format!("{other:?}"))),
     };
     StreamedOutcome {

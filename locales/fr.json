@@ -3379,6 +3379,11 @@
     "origin": "machine",
     "source": "68198fe020c159f9"
   },
+  "app.import_folders.count.put_back": {
+    "message": "Originaux que la bibliothèque avait perdus et qui reviennent de ces fichiers : {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
+  },
   "app.import_folders.count.undated": {
     "message": "Sans date, donc datés du moment de l’importation : {count}",
     "origin": "machine",

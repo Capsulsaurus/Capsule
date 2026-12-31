@@ -70,6 +70,8 @@ mod record_files;
 mod recovery_copy;
 mod relocate;
 mod reseal;
+#[cfg(test)]
+pub(crate) use self::reseal::tests::record_receipt;
 mod root_escrow;
 mod rotation;
 mod sealed_metadata;
@@ -144,6 +146,7 @@ pub use self::integrity::{
     CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,
     overlaps_library,
 };
+pub(crate) use self::integrity::{HeldOriginal, Unopened};
 pub use self::key_rotation::RootKeys;
 pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;

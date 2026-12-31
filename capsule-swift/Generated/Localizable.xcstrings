@@ -56705,6 +56705,88 @@
         }
       }
     },
+    "app.import_folders.count.put_back": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخ أصلية فقدتها المكتبة وتعود من هذه الملفات: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originale, die der Bibliothek fehlten und aus diesen Dateien zurückkommen: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originals that the library had lost and that come back from these files: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originales que la biblioteca había perdido y que vuelven desde estos archivos: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originaux que la bibliothèque avait perdus et qui reviennent de ces fichiers : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मूल फ़ाइलें जो लाइब्रेरी से खो गई थीं और इन फ़ाइलों से वापस आती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originali che la libreria aveva perso e che tornano da questi file: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブラリから失われ、これらのファイルから元に戻るオリジナル: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라이브러리에서 없어졌다가 이 파일들로 복구되는 원본: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originais que a biblioteca tinha perdido e que voltam destes arquivos: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оригиналы, утраченные медиатекой, которые восстанавливаются из этих файлов: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "资料库丢失后从这些文件恢复的原件：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖庫遺失後從這些檔案復原的原始檔：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.undated": {
       "localizations": {
         "ar": {

@@ -675,6 +675,7 @@
   "app.import_folders.count.no_preview": "Capsule 尚无法显示的格式：{count}",
   "app.import_folders.count.not_joined": "已导入，但与所属照片分开显示：{count}",
   "app.import_folders.count.not_reached": "停止前未处理：{count}",
+  "app.import_folders.count.put_back": "资料库丢失后从这些文件恢复的原件：{count}",
   "app.import_folders.count.undated": "没有日期，将使用导入时间：{count}",
   "app.import_folders.count.unpaired": "没有对应照片的元数据文件：{count}",
   "app.import_folders.description": "Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。",

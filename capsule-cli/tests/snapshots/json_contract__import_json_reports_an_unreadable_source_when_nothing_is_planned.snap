@@ -24,6 +24,7 @@ status: 8
   "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,
+  "originals_put_back": 0,
   "other_empty": 0,
   "outcomes": [
     {

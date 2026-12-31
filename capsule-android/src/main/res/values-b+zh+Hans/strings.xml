@@ -669,6 +669,7 @@
     <string name="app_import_folders_count_no_preview">Capsule 尚无法显示的格式：%s</string>
     <string name="app_import_folders_count_not_joined">已导入，但与所属照片分开显示：%s</string>
     <string name="app_import_folders_count_not_reached">停止前未处理：%s</string>
+    <string name="app_import_folders_count_put_back">资料库丢失后从这些文件恢复的原件：%s</string>
     <string name="app_import_folders_count_undated">没有日期，将使用导入时间：%s</string>
     <string name="app_import_folders_count_unpaired">没有对应照片的元数据文件：%s</string>
     <string name="app_import_folders_description">Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。</string>
