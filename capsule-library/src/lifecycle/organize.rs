@@ -322,9 +322,10 @@ impl Workspace {
                 };
                 for member in &members {
                     let id = member.sidecar.uuid;
-                    let row = indexed.get(&(*stack, id));
                     let is_hidden = self.is_hidden(&id);
-                    if row.is_some_and(|(.., indexed)| *indexed == Some(!is_hidden)) {
+                    // One that the index has in no stack yet may have a row all the same.
+                    let row = indexed.get(&(*stack, id));
+                    if row.is_none_or(|(.., indexed)| *indexed == Some(!is_hidden)) {
                         db.update_asset_hidden(&id.to_string(), is_hidden)?;
                         rows += 1;
                     }

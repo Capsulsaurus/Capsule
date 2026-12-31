@@ -403,7 +403,7 @@ fn a_stack_stays_hidden_without_the_file_that_was_marked() {
     type Way = fn(&mut Workspace, &Uuid, Uuid);
     let ways: [(&str, Way); 4] = [
         ("leave", |ws, id, _| {
-            ws.set_stack_membership(id, None).unwrap()
+            ws.set_stack_membership(id, None).unwrap();
         }),
         ("trash", |ws, id, _| ws.soft_delete(id, 30).unwrap()),
         ("bulk trash", |ws, id, _| {
