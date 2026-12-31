@@ -27,6 +27,11 @@ path = "src/bin/gen_tui_screens.rs"
 name = "capsule_cli"
 path = "src/lib.rs"
 
+[features]
+default = []
+# `unlock::remember_as_typed`, for the tests of a client that shares what the CLI remembers.
+test-support = []
+
 [dependencies]
 # `media-linked-codecs`: the lossy libjxl master (issue #437). The CLI is the
 # stabilize-first client that imports real libraries, and it builds only for desktop hosts, so it

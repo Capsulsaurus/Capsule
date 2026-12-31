@@ -1,7 +1,7 @@
 //! A key store in memory, for tests.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -132,5 +132,28 @@ impl KeyStore for MockKeyStore {
             return Err(KeyStoreError::Refused("not this one".to_owned()));
         }
         state.items.remove(&item.place).map(drop).ok_or_else(gone)
+    }
+}
+
+/// One that a test keeps while the code under test has it too.
+impl KeyStore for Arc<MockKeyStore> {
+    fn items(&self, library: Option<Uuid>) -> Result<Vec<Item>, KeyStoreError> {
+        self.as_ref().items(library)
+    }
+
+    fn unlock(&self, item: Option<&Item>) -> Result<(), KeyStoreError> {
+        self.as_ref().unlock(item)
+    }
+
+    fn secret(&self, item: &Item) -> Result<Zeroizing<Vec<u8>>, KeyStoreError> {
+        self.as_ref().secret(item)
+    }
+
+    fn put(&self, library: Uuid, label: &str, secret: &[u8]) -> Result<(), KeyStoreError> {
+        self.as_ref().put(library, label, secret)
+    }
+
+    fn delete(&self, item: &Item) -> Result<(), KeyStoreError> {
+        self.as_ref().delete(item)
     }
 }

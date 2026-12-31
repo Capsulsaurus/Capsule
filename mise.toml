@@ -620,6 +620,8 @@ for _ in $(seq 100); do
 done
 test -S "$runtime/broadway1.socket" || { echo "test-desktop: gtk4-broadwayd did not start" >&2; exit 1; }
 export XDG_RUNTIME_DIR="$runtime" GDK_BACKEND=broadway BROADWAY_DISPLAY=:0 GSETTINGS_BACKEND=memory
+# No test reaches the key store or the folder chooser of who runs it.
+export DBUS_SESSION_BUS_ADDRESS=disabled:
 # What a screen reader is told is kept to be read back with `test` alone.
 GTK_A11Y=none cargo nextest run --locked -p capsule-desktop --features gtk -E 'not binary(accessibility)'
 GTK_A11Y=test cargo nextest run --locked -p capsule-desktop --features gtk -E 'binary(accessibility)'

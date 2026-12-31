@@ -348,6 +348,17 @@ impl Window {
         self.imp().toasts.add_toast(toast);
     }
 
+    /// [`choose`](Self::choose) `folder`, as the folder chooser or the command line gives it.
+    pub fn choose_folder(&self, folder: &gio::File, intent: Intent) {
+        if let Some(path) = folder.path() {
+            self.choose(path, intent);
+        } else {
+            // A place that the system does not mount, such as a phone.
+            tracing::warn!(uri = %folder.uri(), "not a local folder");
+            self.say(Some(&Refusal::NoLibrary));
+        }
+    }
+
     /// Do `intent` with the folder at `path`: open the library that this computer remembers, ask for the
     /// passphrase, or say why not.
     pub fn choose(&self, path: PathBuf, intent: Intent) {
@@ -600,11 +611,7 @@ impl Window {
             self,
             async move {
                 match dialog.select_folder_future(Some(&window)).await {
-                    Ok(folder) => match folder.path() {
-                        Some(path) => window.choose(path, intent),
-                        // A place that the system does not mount, such as a phone.
-                        None => window.say(Some(&Refusal::NoLibrary)),
-                    },
+                    Ok(folder) => window.choose_folder(&folder, intent),
                     Err(error) if error.matches(gtk4::DialogError::Dismissed) => {}
                     Err(error) => {
                         tracing::error!(%error, "the folder chooser failed");
