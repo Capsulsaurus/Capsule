@@ -964,6 +964,7 @@ impl Collecting<'_> {
             stat: Some(source.stat),
             hash: Some(source.hash),
             only_zeros: source.only_zeros,
+            damage: None,
         };
         let asset_id = Uuid::now_v7();
         let unrecorded = |error| LifecycleError::Io(format!("the import record: {error}"));

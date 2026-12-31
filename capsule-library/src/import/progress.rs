@@ -5,7 +5,7 @@ use capsule_core::import::scan::ScanNote;
 use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
-use crate::import::empty::EmptyFile;
+use crate::import::empty::{DamagedFile, EmptyFile};
 use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
@@ -74,6 +74,8 @@ pub enum ImportOutcome {
     LeftInPlace(LeftInPlace),
     /// The file is empty, or belongs to one that is. It stays where it is.
     Empty(EmptyFile),
+    /// The file is damaged, or belongs to one that is. It stays where it is.
+    Damaged(DamagedFile),
     /// The import of the file failed after it was renamed into the library, and it could not be
     /// renamed back. It is whole, in the library, without being a photo of it.
     NotPutBack(Box<StrandedOriginal>),
@@ -192,6 +194,9 @@ pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
     /// The files that could not be put with the photo beside them. Each has its outcome as well.
     pub not_joined: Vec<NotJoined>,
+    /// The damaged files that were left where they are, with their whole copies. Each has its outcome
+    /// as well.
+    pub damaged: BTreeMap<PathBuf, Suspect>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.
@@ -419,6 +424,22 @@ impl ImportExecutionSummary {
         self.outcomes
             .iter()
             .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if why.is_beside()))
+            .count()
+    }
+
+    /// How many files are damaged and were left where they are.
+    pub fn damaged_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Damaged(DamagedFile::Itself(_))))
+            .count()
+    }
+
+    /// How many sidecars were left beside the damaged file they belong to.
+    pub fn beside_damaged_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Damaged(DamagedFile::Beside(_))))
             .count()
     }
 

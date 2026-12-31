@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::domain::MemberRole;
+use capsule_core::import::group::is_media;
 use capsule_core::import::scan::{ImportCandidate, SourceRoot};
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
@@ -24,6 +25,7 @@ use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
 use crate::library::LibraryGone;
 use crate::library::volume::{Trouble, is_of_the_device, trouble};
+use crate::import::suspects::{Looked, Looks, RunEnd, Suspect};
 use crate::lifecycle::ahead::{Allowance, Results};
 use crate::lifecycle::{
     LifecycleError, Previews, ReadSource, Watched, Workspace, read_failed, watched_from_now,
@@ -49,6 +51,7 @@ impl Taken {
                 stat: Some(staged.stat),
                 hash: Some(staged.hash),
                 only_zeros: staged.only_zeros,
+                damage: staged.damage,
             },
         }
     }
@@ -104,6 +107,10 @@ pub(crate) struct Reader<'a> {
     stayed: Mutex<HashMap<PathBuf, io::Result<(Hash32, FileTimes)>>>,
     /// The library.
     root: PathBuf,
+    /// Whether a damaged file is imported like any other.
+    include_damaged: bool,
+    /// What the reads told of the photos and videos.
+    looks: Mutex<Vec<(PathBuf, SourceStat, Looked)>>,
 }
 
 impl<'a> Reader<'a> {
@@ -129,6 +136,8 @@ impl<'a> Reader<'a> {
             order: None,
             stayed: Mutex::default(),
             root: workspace.root().to_path_buf(),
+            include_damaged: config.include_damaged,
+            looks: Mutex::default(),
         }
     }
 
@@ -180,12 +189,54 @@ impl<'a> Reader<'a> {
                 stat,
                 hash: Some(hash),
                 only_zeros: false,
+                damage: None,
             })
         })
     }
 
-    /// Read the file at `path` whole, to import it: with a copy, or where it is.
+    /// Read the file at `path` whole, to import it: with a copy, or where it is. What the read told of
+    /// it is noted, and that it is damaged is forgotten where such files are imported.
     fn read_whole(
+        &self,
+        path: &Path,
+        keep: bool,
+        over: &dyn Fn() -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
+        let mut read = self.read_to_import(path, keep, over)?;
+        if let Some(staged) = &mut read {
+            if self.include_damaged {
+                staged.damage = None;
+            } else if let Some(looked) = staged.looked.take()
+                && is_media(path)
+            {
+                let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+                looks.push((path.to_path_buf(), staged.stat, looked));
+            }
+        }
+        Ok(read)
+    }
+
+    /// The files of `outcomes` that were left because they are damaged, and what each is a copy of:
+    /// another file of the run, or a photo of the library.
+    pub(crate) fn damaged(
+        &self,
+        workspace: &Workspace,
+        outcomes: &HashMap<&Path, RunEnd>,
+    ) -> BTreeMap<PathBuf, Suspect> {
+        if !outcomes.values().any(|end| *end == RunEnd::Damaged) {
+            return BTreeMap::new();
+        }
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut looks = mem::take(&mut *looks);
+        looks.sort_by(|(a, ..), (b, ..)| a.cmp(b));
+        let mut all = Looks::default();
+        for (path, stat, looked) in &looks {
+            all.add(path, Some(*stat), looked);
+        }
+        all.of_run(workspace, outcomes)
+    }
+
+    fn read_to_import(
         &self,
         path: &Path,
         keep: bool,
@@ -278,14 +329,16 @@ impl<'a> Reader<'a> {
             Ok(staged) => staged,
             Err(error) => return Some(Err(error)),
         };
-        // There is nothing to decode where every byte is zero.
-        if staged.copy.is_err() || staged.only_zeros || self.is_likely_held(staged.hash, job) {
+        // There is nothing to decode where every byte is zero, and a damaged file stays.
+        let stays = staged.only_zeros || staged.damage.is_some();
+        if staged.copy.is_err() || stays || self.is_likely_held(staged.hash, job) {
             return Some(Ok(Taken::Staged(staged, watched)));
         }
         let seen = SeenSource {
             stat: Some(staged.stat),
             hash: Some(staged.hash),
             only_zeros: staged.only_zeros,
+            damage: None,
         };
         let read = ReadSource::read_ahead(staged, path, previews, watched, allowance)?;
         Some(

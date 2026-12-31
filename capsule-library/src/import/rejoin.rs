@@ -126,7 +126,7 @@ pub(crate) fn rejoin<'p>(
         counts: plan.counts.clone(),
         notes: plan.notes.clone(),
         lost: plan.lost.clone(),
-        empty: plan.empty.clone(),
+        unfit: plan.unfit.clone(),
         suspects: plan.suspects.clone(),
         looked: plan.looked.clone(),
         seen: plan.seen.clone(),
@@ -176,6 +176,7 @@ fn join(
             stat: None,
             hash: Some(asset.sidecar.hash),
             only_zeros: false,
+            damage: None,
         };
         members.push((path.clone(), member.role));
         gone.push((path, (asset.asset_id, seen)));
