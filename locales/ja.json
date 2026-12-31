@@ -894,6 +894,26 @@
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
   },
+  "app.culling.review.empty": {
+    "message": "不採用の写真はありません",
+    "origin": "machine",
+    "source": "5b641cda4657c84e"
+  },
+  "app.culling.review.explanation": {
+    "message": "「{list}」で不採用にした写真です。ゴミ箱に移動するまでライブラリに残ります。残したい写真は、選択して「フラグを解除」を押してください。",
+    "origin": "machine",
+    "source": "720036fdfe18ea15"
+  },
+  "app.culling.review.sweep": {
+    "message": "{count, plural, other {#枚をゴミ箱に移動…}}",
+    "origin": "machine",
+    "source": "ee0a318651aba552"
+  },
+  "app.culling.review.title": {
+    "message": "不採用の写真",
+    "origin": "machine",
+    "source": "5134a4ef3ae0843b"
+  },
   "app.culling.saved": {
     "message": "保存済み",
     "origin": "machine",
@@ -914,6 +934,11 @@
     "origin": "machine",
     "source": "6d1b24b312642b17"
   },
+  "app.culling.stack.hide": {
+    "message": "バージョンを隠す",
+    "origin": "machine",
+    "source": "7f2d6efc22632ca4"
+  },
   "app.culling.stack.members": {
     "message": "{count, plural, other {写真#枚}}",
     "origin": "machine",
@@ -923,6 +948,16 @@
     "message": "スタック、未決定",
     "origin": "machine",
     "source": "299e0e1a193d3559"
+  },
+  "app.culling.stack.show": {
+    "message": "{count, plural, other {#個のバージョンを表示}}",
+    "origin": "machine",
+    "source": "2065e38d00c4089e"
+  },
+  "app.culling.stack.show_any": {
+    "message": "バージョンを表示",
+    "origin": "machine",
+    "source": "4dea0e380d94c9b4"
   },
   "app.culling.stack.summary": {
     "message": "{state}、{members}",
@@ -4054,6 +4089,11 @@
     "origin": "machine",
     "source": "5156cfd18f64e1eb"
   },
+  "app.main_menu": {
+    "message": "メインメニュー",
+    "origin": "machine",
+    "source": "35f9896e9461c34e"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",
@@ -4338,6 +4378,16 @@
     "message": "ライブラリを閉じる",
     "origin": "machine",
     "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.close.hint": {
+    "message": "コマンドラインなどのほかのプログラムが使えるように、このライブラリを閉じます",
+    "origin": "machine",
+    "source": "6f3bcb504fac7add"
+  },
+  "app.open_library.closed": {
+    "message": "「{name}」を閉じました。ほかのプログラムで使えます。",
+    "origin": "machine",
+    "source": "f930b128ec81979c"
   },
   "app.open_library.create": {
     "message": "ライブラリを作成…",
@@ -8959,6 +9009,11 @@
     "origin": "machine",
     "source": "dbdc6d3a126815a6"
   },
+  "app.timeline.only_here": {
+    "message": "このコンピュータのみ",
+    "origin": "machine",
+    "source": "01723430c9642929"
+  },
   "app.timeline.permission.description": {
     "message": "ライブラリを表示するには写真へのアクセスを許可するか、Capsule に写真を直接読み込んでください。",
     "origin": "machine",
@@ -9924,10 +9979,30 @@
     "origin": "machine",
     "source": "0a71fc700b4559b4"
   },
+  "app.viewer.back": {
+    "message": "写真に戻る",
+    "origin": "machine",
+    "source": "0e8b38f72fb8fb34"
+  },
   "app.viewer.delete": {
     "message": "削除",
     "origin": "machine",
     "source": "e2d0a54968ead24e"
+  },
+  "app.viewer.details": {
+    "message": "詳細",
+    "origin": "machine",
+    "source": "45989de49fb7f66d"
+  },
+  "app.viewer.details.failed": {
+    "message": "詳細を読み込めませんでした。",
+    "origin": "machine",
+    "source": "3ad464d268e99834"
+  },
+  "app.viewer.details.none": {
+    "message": "記録なし",
+    "origin": "machine",
+    "source": "44985e2c9d2220fc"
   },
   "app.viewer.favorite": {
     "message": "お気に入り",
@@ -9940,9 +10015,9 @@
     "source": "f60db57fb97118b0"
   },
   "app.viewer.grid.undated": {
-    "message": "日付なし",
+    "message": "日付不明",
     "origin": "machine",
-    "source": "a2cec8c8a4fa9a22"
+    "source": "649308085e0e6678"
   },
   "app.viewer.info": {
     "message": "情報",
@@ -9964,6 +10039,16 @@
     "origin": "machine",
     "source": "36098489d074a766"
   },
+  "app.viewer.info.album": {
+    "message": "アルバム",
+    "origin": "machine",
+    "source": "f05e840e0069d662"
+  },
+  "app.viewer.info.altitude": {
+    "message": "高度",
+    "origin": "machine",
+    "source": "cbc2e75740ca7af8"
+  },
   "app.viewer.info.aperture": {
     "message": "絞り値",
     "origin": "machine",
@@ -9973,6 +10058,11 @@
     "message": "カメラ",
     "origin": "machine",
     "source": "03494b0d1f803522"
+  },
+  "app.viewer.info.caption": {
+    "message": "キャプション",
+    "origin": "machine",
+    "source": "87d296ec94898c86"
   },
   "app.viewer.info.caption.accessibility": {
     "message": "キャプション",
@@ -9994,10 +10084,50 @@
     "origin": "machine",
     "source": "1900b478a5860384"
   },
+  "app.viewer.info.codec": {
+    "message": "コーデック",
+    "origin": "machine",
+    "source": "e184853401081b4f"
+  },
+  "app.viewer.info.coordinates": {
+    "message": "座標",
+    "origin": "machine",
+    "source": "117c132e939b9f65"
+  },
   "app.viewer.info.date": {
     "message": "日付",
     "origin": "machine",
     "source": "99c40ab405926cb5"
+  },
+  "app.viewer.info.date_from": {
+    "message": "日付の情報源",
+    "origin": "machine",
+    "source": "c6753fcec3bd15d6"
+  },
+  "app.viewer.info.date_from.container": {
+    "message": "ビデオファイル",
+    "origin": "machine",
+    "source": "3b564cdf856836e6"
+  },
+  "app.viewer.info.date_from.embedded": {
+    "message": "写真またはビデオ自体",
+    "origin": "machine",
+    "source": "c2f9fb90fe14fcb6"
+  },
+  "app.viewer.info.date_from.exporter": {
+    "message": "書き出し元のサービス",
+    "origin": "machine",
+    "source": "6b9fc58bdb20368f"
+  },
+  "app.viewer.info.date_from.filesystem": {
+    "message": "ファイルの日付。撮影日時は不明です。",
+    "origin": "machine",
+    "source": "2ccfdf674b4cf010"
+  },
+  "app.viewer.info.date_from.import_clock": {
+    "message": "読み込んだ日時。撮影日時は不明です。",
+    "origin": "machine",
+    "source": "c69c0adce4927173"
   },
   "app.viewer.info.dimensions": {
     "message": "サイズ",
@@ -10009,20 +10139,80 @@
     "origin": "machine",
     "source": "4fc52a3c4c558b51"
   },
+  "app.viewer.info.exposure_bias": {
+    "message": "露出補正",
+    "origin": "machine",
+    "source": "f31488356e01eefc"
+  },
+  "app.viewer.info.file": {
+    "message": "ファイル",
+    "origin": "machine",
+    "source": "50009ce1da4d15e1"
+  },
+  "app.viewer.info.file_name": {
+    "message": "ファイル名",
+    "origin": "machine",
+    "source": "ca4c37cb4476ae2b"
+  },
+  "app.viewer.info.file_size": {
+    "message": "ファイルサイズ",
+    "origin": "machine",
+    "source": "cf18d7d7b624cfde"
+  },
+  "app.viewer.info.flash": {
+    "message": "フラッシュ",
+    "origin": "machine",
+    "source": "f3577cb543db90ce"
+  },
+  "app.viewer.info.flash.fired": {
+    "message": "発光",
+    "origin": "machine",
+    "source": "614aa365f41e275a"
+  },
+  "app.viewer.info.flash.off": {
+    "message": "発光なし",
+    "origin": "machine",
+    "source": "b23edd54c78ca64b"
+  },
   "app.viewer.info.focal_length": {
     "message": "焦点距離",
     "origin": "machine",
     "source": "602c4a8f8f3d9761"
+  },
+  "app.viewer.info.focal_length_35mm": {
+    "message": "35 mm換算",
+    "origin": "machine",
+    "source": "58402aae6248a7e7"
+  },
+  "app.viewer.info.frame_rate": {
+    "message": "フレームレート",
+    "origin": "machine",
+    "source": "e89bfd70fd11cad4"
+  },
+  "app.viewer.info.imported": {
+    "message": "読み込み日時",
+    "origin": "machine",
+    "source": "321f179c80ba93ea"
   },
   "app.viewer.info.iso": {
     "message": "ISO",
     "origin": "machine",
     "source": "6dc87bf3ac7649b7"
   },
+  "app.viewer.info.labels": {
+    "message": "ラベル",
+    "origin": "machine",
+    "source": "934b8899c3d918d4"
+  },
   "app.viewer.info.lens": {
     "message": "レンズ",
     "origin": "machine",
     "source": "4317a99a9ceae293"
+  },
+  "app.viewer.info.location": {
+    "message": "位置情報",
+    "origin": "machine",
+    "source": "15b61974b2707a7b"
   },
   "app.viewer.info.make": {
     "message": "メーカー",
@@ -10033,6 +10223,11 @@
     "message": "機種",
     "origin": "machine",
     "source": "5e2c614c23f02239"
+  },
+  "app.viewer.info.place": {
+    "message": "場所",
+    "origin": "machine",
+    "source": "e9463dccf0541a97"
   },
   "app.viewer.info.resolution": {
     "message": "解像度",

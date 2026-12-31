@@ -8107,9 +8107,165 @@
     "message": "{kind}, {date}, {position} of {total}",
     "context": "What a screen reader says of one photo in the grid. {kind} is \"Photo\" or \"Video\", {date} the day it was taken, {position} its number in the list and {total} how many there are."
   },
+  "app.viewer.back": {
+    "message": "Back to Photos",
+    "context": "Button on the page of one photo, and on the page of the rejects, of the Linux app: back to the grid of photos."
+  },
+  "app.viewer.details": {
+    "message": "Details",
+    "context": "Toggle button on the page of one photo: shows or hides the panel with the camera, the date, the place and more."
+  },
+  "app.viewer.details.none": {
+    "message": "Nothing recorded",
+    "context": "In the panel of details, in place of the rows of a group, such as the camera, of which the file says nothing."
+  },
+  "app.viewer.details.failed": {
+    "message": "The details couldn't be read.",
+    "context": "In the panel of details when they could not be read."
+  },
+  "app.viewer.info.location": {
+    "message": "Location",
+    "context": "Heading in the details of a photo over the place, the coordinates and the altitude."
+  },
+  "app.viewer.info.file": {
+    "message": "File",
+    "context": "Heading in the details of a photo over the file's name, type and size."
+  },
+  "app.viewer.info.file_name": {
+    "message": "File Name",
+    "context": "Label in the details of a photo: the name that the file had when it was imported."
+  },
+  "app.viewer.info.file_size": {
+    "message": "File Size",
+    "context": "Label in the details of a photo: how much space the file takes."
+  },
+  "app.viewer.info.imported": {
+    "message": "Imported",
+    "context": "Label in the details of a photo: when it was added to the library."
+  },
+  "app.viewer.info.album": {
+    "message": "Album",
+    "context": "Label in the details of a photo: the album or albums it is in."
+  },
+  "app.viewer.info.labels": {
+    "message": "Labels",
+    "context": "Label in the details of a photo: the words the user has put on it."
+  },
+  "app.viewer.info.caption": {
+    "message": "Caption",
+    "context": "Label in the details of a photo: the text that the user or the file gave it."
+  },
+  "app.viewer.info.place": {
+    "message": "Place",
+    "context": "Label in the details of a photo: the name of the place where it was taken."
+  },
+  "app.viewer.info.coordinates": {
+    "message": "Coordinates",
+    "context": "Label in the details of a photo: latitude and longitude."
+  },
+  "app.viewer.info.altitude": {
+    "message": "Altitude",
+    "context": "Label in the details of a photo: the height above sea level where it was taken."
+  },
+  "app.viewer.info.exposure_bias": {
+    "message": "Exposure Compensation",
+    "context": "Label in the details of a photo: the exposure compensation set on the camera, in EV."
+  },
+  "app.viewer.info.focal_length_35mm": {
+    "message": "35 mm Equivalent",
+    "context": "Label in the details of a photo: the focal length that gives the same view on 35 mm film."
+  },
+  "app.viewer.info.flash": {
+    "message": "Flash",
+    "context": "Label in the details of a photo, beside whether the flash fired."
+  },
+  "app.viewer.info.flash.fired": {
+    "message": "Fired",
+    "context": "Value beside Flash in the details of a photo: the flash was used."
+  },
+  "app.viewer.info.flash.off": {
+    "message": "Did not fire",
+    "context": "Value beside Flash in the details of a photo: the flash was not used."
+  },
+  "app.viewer.info.codec": {
+    "message": "Codec",
+    "context": "Label in the details of a video: the format its pictures are compressed with, such as H.264."
+  },
+  "app.viewer.info.frame_rate": {
+    "message": "Frame Rate",
+    "context": "Label in the details of a video: how many pictures it shows each second."
+  },
+  "app.viewer.info.date_from": {
+    "message": "Date Taken From",
+    "context": "Label in the details of a photo: where the library has its date from. The values follow as sentences."
+  },
+  "app.viewer.info.date_from.embedded": {
+    "message": "The photo or video itself",
+    "context": "Value beside Date Taken From: the photo's own data says when it was taken."
+  },
+  "app.viewer.info.date_from.exporter": {
+    "message": "The service it was exported from",
+    "context": "Value beside Date Taken From: the service that the photo was exported from recorded it."
+  },
+  "app.viewer.info.date_from.container": {
+    "message": "The video file",
+    "context": "Value beside Date Taken From, for a video: the file states one time for all of it."
+  },
+  "app.viewer.info.date_from.filesystem": {
+    "message": "The date of the file. When it was taken is unknown.",
+    "context": "Value beside Date Taken From: nobody knows when the photo was taken, and the date shown is only that of the file."
+  },
+  "app.viewer.info.date_from.import_clock": {
+    "message": "The time of the import. When it was taken is unknown.",
+    "context": "Value beside Date Taken From: nobody knows when the photo was taken, and the date shown is only that of the import."
+  },
+  "app.culling.stack.show": {
+    "message": "{count, plural, one {Show # Version} other {Show # Versions}}",
+    "context": "Button on a photo that stands for several versions of it, such as a RAW file and its JPEG or a burst: shows each of them. {count} is how many there are."
+  },
+  "app.culling.stack.show_any": {
+    "message": "Show Versions",
+    "context": "In the list of the keys: shows the versions of a photo that stands for several, without their number."
+  },
+  "app.culling.stack.hide": {
+    "message": "Hide Versions",
+    "context": "Button on one of several versions of a photo: shows a single photo in their place again."
+  },
+  "app.culling.review.title": {
+    "message": "Rejects",
+    "context": "Title of the page that lists the photos marked as rejects, before they go to the trash."
+  },
+  "app.culling.review.explanation": {
+    "message": "You rejected these photos in “{list}”. They stay in the library until you move them to the trash. To keep one, select it and press Unflag.",
+    "context": "Below the title of the page of the rejects. {list} is what they are from: All, an album, a month or a search. Unflag is the button of that name."
+  },
+  "app.culling.review.empty": {
+    "message": "No Rejects",
+    "context": "On the page of the rejects when there is none."
+  },
+  "app.culling.review.sweep": {
+    "message": "{count, plural, one {Move # to Trash…} other {Move # to Trash…}}",
+    "context": "Button on the page of the rejects. It asks once more before it moves them. {count} is how many there are."
+  },
+  "app.main_menu": {
+    "message": "Main Menu",
+    "context": "Name and tooltip of the button that opens the main menu of the Linux app."
+  },
+  "app.open_library.close.hint": {
+    "message": "Close this library, so that other programs, such as the command line, can use it",
+    "context": "Tooltip of the button Close Library in the Linux app. Only one program at a time can have a library open."
+  },
+  "app.open_library.closed": {
+    "message": "“{name}” is closed. Other programs can use it now.",
+    "context": "Shown for a moment after a library was closed in the Linux app. {name} is the library's name."
+  },
+  "app.timeline.only_here": {
+    "message": "Only on this computer",
+    "context": "Below the grid of photos of a library that has no account on a server: no other copy is known of."
+  },
   "app.viewer.grid.undated": {
-    "message": "No Date",
-    "context": "Stands where the day or the month would be, for photos that nobody knows the date of. Also a row in the list of months."
+    "message": "Unknown Date",
+    "context": "In place of the date of a photo of which nobody knows when it was taken, and the name of the group of them in the list of months."
   },
   "app.viewer.player.open": {
     "message": "Open in Video Player",
