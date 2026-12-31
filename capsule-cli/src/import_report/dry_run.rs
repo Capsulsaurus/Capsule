@@ -404,7 +404,12 @@ impl DryRunReport {
             "cannot be read or imported",
             "cannot be read or imported",
         );
-        facts.named(at(FileImportStatus::Failed), ABOVE);
+        let unread = [
+            FileImportStatus::Failed,
+            FileImportStatus::OriginalLost,
+            FileImportStatus::NotPutBack,
+        ];
+        facts.named(unread.into_iter().flat_map(&at), ABOVE);
         super::say_empty(
             &mut facts,
             self.empty,

@@ -80,7 +80,7 @@ a command that did part of its work has printed its document before:
 file could not be written.
 
 An import, its dry run, `library check`, `library rebuild` and `library previews` take `--progress json`. Then stderr has
-a line such as this at the start of each `phase` and every second, beside any warnings:
+a line such as this every second and when a new `phase` is seen, beside any warnings:
 
 ```json
 {
@@ -94,7 +94,7 @@ a line such as this at the start of each `phase` and every second, beside any wa
 }
 ```
 
-`total` is null while the files are still being listed, and the speed and the time left until they can be told. `bytes` is 0 in a total that has no size. A new phase may be added within this `schema`. `export --progress json` prints the events of the export
+A phase that ends within a tenth of a second may have no line, and the last line of a phase may come before it is complete: that a run ended, its report and its exit status say. `total` is null while the files are still being listed, and the speed and the time left until they can be told. `bytes` is 0 in a total that has no size. A new phase may be added within this `schema`. `export --progress json` prints the events of the export
 instead ([](/design/export/)).
 
 Some failures add `details`, an object with what the message says as fields. When a path given to

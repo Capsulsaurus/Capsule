@@ -16,7 +16,9 @@
 
 use std::fmt::Display;
 use std::io::{self, Write as _};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 use eyre::{Result, WrapErr as _};
 use serde::Serialize;
@@ -198,15 +200,46 @@ pub(crate) fn live_done() {
     }
 }
 
-/// [`live_done`], for a process that ends now, whatever its other threads still show.
+/// Whether the process ends now. What is printed from then on waits for no other thread.
+static OVER: AtomicBool = AtomicBool::new(false);
+
+/// How long the end of the process waits for a thread that prints. Its reader may never read.
+const HELD_UP: Duration = Duration::from_millis(300);
+
+/// [`live_done`], for a process that ends now, whatever its other threads still show or print.
 pub(crate) fn live_over() {
-    live_done();
-    *LIVE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    OVER.store(true, Ordering::Relaxed);
+    take_away(&LIVE, HELD_UP, || {
+        let _ = write!(io::stderr().lock(), "{CLEARED}");
+    });
+}
+
+/// Let there be no more of the line in `live`, and `clear` the last one. Not if another thread has it
+/// for longer than `limit`.
+fn take_away(live: &Mutex<Option<String>>, limit: Duration, clear: impl FnOnce()) {
+    let begun = Instant::now();
+    let mut live = loop {
+        match live.try_lock() {
+            Ok(live) => break live,
+            Err(TryLockError::Poisoned(live)) => break live.into_inner(),
+            Err(TryLockError::WouldBlock) if begun.elapsed() >= limit => {
+                tracing::debug!("the live line stays: a thread is held up printing");
+                return;
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    if live.take().is_some_and(|last| !last.is_empty()) {
+        clear();
+    }
 }
 
 /// Run `print`, which prints whole lines, with the live line out of its way. Also for stdout, which is
 /// mostly the same terminal.
 fn above_live<T>(print: impl FnOnce() -> T) -> T {
+    if OVER.load(Ordering::Relaxed) {
+        return print();
+    }
     let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(line) = live.as_deref().filter(|line| !line.is_empty()) else {
         return print();
@@ -241,6 +274,16 @@ pub(crate) fn tell(line: impl Display) {
     above_live(|| {
         let _ = writeln!(io::stderr().lock(), "{line}");
     });
+}
+
+/// [`tell`] for a task that has to go on, as one that hears Ctrl-C: the line may have to wait for a
+/// thread that is held up printing.
+pub(crate) fn tell_aside(line: impl Display) {
+    let line = line.to_string();
+    let telling = std::thread::Builder::new().name("tell".to_owned());
+    if let Err(error) = telling.spawn(move || tell(line)) {
+        tracing::warn!(%error, "a line could not be told");
+    }
 }
 
 fn keep_error(printed: io::Result<()>) {

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capsule_library::import::CancellationToken;
 
 use crate::failure::{self, Failure};
-use crate::output::{live_over, tell};
+use crate::output::{live_over, tell_aside};
 use crate::run_log;
 
 /// The status a shell gives a process that Ctrl-C ended.
@@ -44,7 +44,7 @@ impl ImportStopper {
         let stopper = self.clone();
         tokio::spawn(async move {
             let ended = stopper.ended(tokio::signal::ctrl_c, || {
-                tell("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
+                tell_aside("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
             });
             match ended.await {
                 Ended::Late => {}
