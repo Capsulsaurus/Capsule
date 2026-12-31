@@ -294,6 +294,22 @@ pub(in crate::lifecycle) fn may_be_purged_at(chain: &ProvenanceChain, now: Times
         .is_some_and(|until| now >= until)
 }
 
+/// Whether the delete at the head of `chain` shows that no purge of this photo has ended. Its window is
+/// open at `now`, and a purge before the end signs a delete that ends at once.
+///
+/// A clock that is before that delete is wrong, so it shows nothing.
+pub(in crate::lifecycle) fn was_never_purged(chain: &ProvenanceChain, now: Timestamp) -> bool {
+    let head = chain.records().last();
+    let Some(head) = head.filter(|head| head.manifest.core.action == Action::Delete) else {
+        return false;
+    };
+    let Ok(deleted_at) = head.manifest.core.timestamp.parse::<Timestamp>() else {
+        return false;
+    };
+    let is_open = signed_until(head).is_none_or(|until| deleted_at < until && now < until);
+    deleted_at <= now && is_open
+}
+
 /// Where a purge that has begun is recorded: `.library/purging/{uuid}`, outside the media
 /// shards, where a client that predates it could take the file for an original.
 const PURGING_DIR: &str = "purging";

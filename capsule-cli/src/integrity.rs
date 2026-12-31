@@ -128,6 +128,8 @@ impl CheckReport {
         self.findings
             .iter()
             .filter(|found| found.damage.is_original() && !found.repaired && found.reason.is_none())
+            // Nothing says how large it was and what was in it, so no search can know it.
+            .filter(|found| !found.hidden)
             .map(|found| found.asset_id)
             .collect()
     }
@@ -630,6 +632,11 @@ fn render_way_back(
             "  That file says which album the photo is in, what was changed, and whether it was in the trash. \
              Capsule cannot make it again. Put this one file back from a backup of the library, and \
              keep the one that is there, if any, outside the library's folder:\n    {path}"
+        ),
+        Damage::MetadataLost if found.hidden => writeln!(
+            out,
+            "  Capsule cannot make this file again. Put this one file back from a backup of the \
+             library:\n    {path}"
         ),
         Damage::MetadataLost => writeln!(
             out,

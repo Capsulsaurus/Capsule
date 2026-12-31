@@ -42,6 +42,114 @@ fn a_sound_library_reports_nothing() {
     assert_eq!(damage(&report), vec![]);
 }
 
+/// A photo in the trash can still be brought back, so what it lost is told like that of any other. One
+/// that kept only its history, or its sealed metadata too, looks to an open like a purged one.
+#[test]
+fn what_a_photo_in_the_trash_lost_is_told() {
+    use Damage::{MetadataLost, OriginalMissing, SidecarUnreadable};
+
+    for (lost, expected) in [
+        (&["jpg"][..], &[OriginalMissing][..]),
+        (
+            &["jpg", "sidecar.cbor"],
+            &[SidecarUnreadable, OriginalMissing],
+        ),
+        (
+            &["jpg", "sidecar.cbor", "metadata.bin"],
+            &[SidecarUnreadable, MetadataLost, OriginalMissing],
+        ),
+    ] {
+        for in_trash in [true, false] {
+            let lib = TempDir::new().unwrap();
+            let (mut ws, id) = library(&lib);
+            if in_trash {
+                ws.soft_delete(&id, 30).unwrap();
+            }
+            let original = ws.original_path(&id).unwrap();
+            for ending in lost {
+                let name = format!("{}.{ending}", id.simple());
+                fs::remove_file(original.with_file_name(name)).unwrap();
+            }
+            drop(ws);
+            let ws = reopen(&lib);
+            let expected: Vec<_> = expected.iter().map(|damage| (id, *damage)).collect();
+            assert_eq!(damage(&ws.check(true)), expected, "in trash: {in_trash}");
+            // The server confirmed that it has the original, so its absence here is no damage.
+            if lost.len() == 3 {
+                let receipts = Record::Receipts.path_in(original.parent().unwrap(), &id);
+                let other = TempDir::new().unwrap();
+                let (confirmed, theirs) = library(&other);
+                crate::lifecycle::reseal::tests::record_receipt(&confirmed, theirs);
+                let kept = confirmed.original_path(&theirs).unwrap();
+                let kept = Record::Receipts.path_in(kept.parent().unwrap(), &theirs);
+                fs::copy(kept, receipts).unwrap();
+                ws.db().remove_representations(&id.to_string()).unwrap();
+                assert_eq!(damage(&ws.check(true)), expected[..2]);
+            }
+        }
+    }
+}
+
+/// The sealed metadata brings such a photo back to the trash, with the time it had, and another copy
+/// of the original makes it whole.
+#[test]
+fn a_photo_in_the_trash_that_lost_its_files_comes_back_whole() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, id) = library(&lib);
+    ws.soft_delete(&id, 30).unwrap();
+    let until = ws.trash_entry(&id).unwrap().retention_until;
+    fs::remove_file(ws.original_path(&id).unwrap()).unwrap();
+    fs::remove_file(sidecar_file(&ws, &id)).unwrap();
+    drop(ws);
+
+    let mut ws = reopen(&lib);
+    assert!(ws.trash_entry(&id).is_none());
+    let mut report = ws.check(true);
+    let sidecar = report.findings[0].clone();
+    assert!(ws.repair(&sidecar).unwrap());
+    assert_eq!(ws.trash_entry(&id).unwrap().retention_until, until);
+    assert!(ws.tombstones().is_empty());
+    ws.check_original(&id, true, &mut report);
+    let missing = |found: &&Finding| found.damage == Damage::OriginalMissing;
+    let missing: Vec<_> = report.findings.iter().filter(missing).collect();
+    assert_eq!(missing.len(), 1, "told once");
+    assert_eq!(missing[0].path, ws.media_path(ws.asset(&id).unwrap()));
+
+    let copy = lib.path().join("copy");
+    fs::write(&copy, ORIGINAL).unwrap();
+    assert!(ws.put_back_original(&id, &copy).unwrap());
+    assert_eq!(damage(&ws.check(true)), []);
+    ws.restore(&id).unwrap();
+}
+
+/// What a purge left is no damage, whether it was early or in time, and whatever the clock says.
+#[test]
+fn a_purged_photo_is_no_damage() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, id) = library(&lib);
+    let trashed = |ws: &Workspace| ws.asset(&id).unwrap().chain.clone();
+    ws.soft_delete(&id, 30).unwrap();
+    let in_trash = trashed(&ws);
+    let now = Timestamp::now();
+    let days = |days: i64| now + jiff::SignedDuration::from_hours(24 * days);
+    assert!(was_never_purged(&in_trash, days(1)));
+    assert!(
+        !was_never_purged(&in_trash, days(31)),
+        "it may be purged by then"
+    );
+    assert!(!was_never_purged(&in_trash, days(-1)), "the clock is wrong");
+
+    ws.purge(&id).unwrap();
+    drop(ws);
+    let ws = reopen(&lib);
+    assert_eq!(ws.tombstones().len(), 1);
+    assert_eq!(damage(&ws.check(true)), []);
+    let chain = &ws.purged[&id];
+    for at in [-1, 0, 1, 31] {
+        assert!(!was_never_purged(chain, days(at)), "{at}");
+    }
+}
+
 /// A flipped byte in an original is found by hashing it and by nothing else. The damaged file is
 /// kept, and only the signed original takes its place.
 #[test]

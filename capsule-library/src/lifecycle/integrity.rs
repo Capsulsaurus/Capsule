@@ -20,6 +20,7 @@ use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest};
 use capsule_core::doctor::Code;
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -30,12 +31,14 @@ use self::originals::{Unclaimed, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
 use super::open::{read_chain, signed_original_extension};
+use super::organize::trash::was_never_purged;
 use super::original_names::OriginalNames;
 use super::placement::{is_month_folder, month_folder_of};
 use super::record_files::Records;
 use super::{AssetState, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::bounded::read_whole;
 use crate::library::media_name::{MediaName, Record, asset_named, classify_path, original_name};
+use crate::library::receipts::read_receipts;
 use crate::utils::paths::write_durable;
 
 /// The one version of a quarantine note this build writes and reads.
@@ -348,7 +351,7 @@ impl Workspace {
         let entries: Vec<_> = found.iter().collect();
         for of_one in entries.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
             let id = of_one[0].0.0;
-            let is_tombstone = self.purged.contains_key(&id) && !self.assets.contains_key(&id);
+            let is_tombstone = self.is_tombstone(&id, of_one);
             if !is_tombstone && !self.judge_files(id, of_one, &names, &mut report) {
                 displaced.insert(id);
             }
@@ -394,6 +397,22 @@ impl Workspace {
             "integrity: checked"
         );
         report
+    }
+
+    /// Whether the files `of_one` of the asset `id` are what a purge leaves. An open takes every chain
+    /// that ends in a delete and has neither a sidecar nor an original for that. A photo in the trash
+    /// that lost both looks the same, but its window is open, or its sealed metadata is there, which a
+    /// purge removes.
+    fn is_tombstone(&self, id: &Uuid, of_one: &[(&(Uuid, PathBuf), &Files)]) -> bool {
+        let Some(chain) = self
+            .purged
+            .get(id)
+            .filter(|_| !self.assets.contains_key(id))
+        else {
+            return false;
+        };
+        let has_metadata = of_one.iter().any(|(_, files)| files.metadata);
+        !was_never_purged(chain, Timestamp::now()) && !has_metadata
     }
 
     /// Judge the records of asset `id`, which are in the folders of `of_one`. Returns whether they are
@@ -623,6 +642,41 @@ impl Workspace {
         if let Some((damage, file)) = damage {
             report.findings.push(self.finding(id, file, damage, held));
         }
+        if held.is_none() && self.has_lost_its_original(dir, &id, files, names) {
+            let place = dir.join(id.simple().to_string());
+            let finding = self.finding(id, place, Damage::OriginalMissing, held);
+            report.findings.push(finding);
+        }
+    }
+
+    /// Whether the asset `id`, which did not open and has records in `dir`, has no original there and
+    /// this device should hold it, as [`should_hold_original`](Self::should_hold_original) says of one
+    /// that did.
+    fn has_lost_its_original(
+        &self,
+        dir: &Path,
+        id: &Uuid,
+        files: &Files,
+        names: &OriginalNames,
+    ) -> bool {
+        if self.assets.contains_key(id) || !files.names_asset() || names.ending(dir, id).is_some() {
+            return false;
+        }
+        let is_made_here = || {
+            let chain = read_chain(&Record::Chain.path_in(dir, id)).ok();
+            let by_chain = chain.and_then(|chain| {
+                let created = chain.records().first()?;
+                Some(created.manifest.core.created_by_device)
+            });
+            let sidecar = || self.read_sidecar(&Record::Sidecar.path_in(dir, id));
+            by_chain.or_else(|| sidecar().map(|sidecar| sidecar.device_id))
+                == Some(self.account.device.device_id)
+        };
+        let has_receipt = || {
+            read_receipts(&Record::Receipts.path_in(dir, id))
+                .is_ok_and(|receipts| !receipts.is_empty())
+        };
+        self.owns_original(id) || (is_made_here() && !has_receipt())
     }
 
     /// The folder the asset `id`, which did not open and whose records are in `recorded`, belongs in:
@@ -669,6 +723,10 @@ impl Workspace {
             return;
         };
         report.assets += 1;
+        // Said while the asset did not open, when nothing told what its original is.
+        report
+            .findings
+            .retain(|found| found.asset_id != *asset_id || found.damage != Damage::OriginalMissing);
         let mut left = content.then_some(u64::MAX);
         if let Some(damage) = self.original_damage(asset, &mut left, report) {
             let path = self.media_path(asset);
@@ -853,17 +911,18 @@ impl Workspace {
     /// or this device made the asset and holds no receipt for it. Any other absent original was
     /// never fetched, or was evicted.
     fn should_hold_original(&self, asset: &AssetState) -> bool {
-        let owned = self
-            .library
-            .db
-            .representations_for(&asset.asset_id.to_string())
-            .is_ok_and(|rows| {
-                rows.iter()
-                    .any(|row| row.tier == "original" && row.is_owned_original)
-            });
-        owned
+        self.owns_original(&asset.asset_id)
             || (asset.sidecar.device_id == self.account.device.device_id
                 && !self.has_receipt(asset))
+    }
+
+    /// Whether the index says that this device owns the original of `id`.
+    fn owns_original(&self, id: &Uuid) -> bool {
+        let rows = self.library.db.representations_for(&id.to_string());
+        rows.is_ok_and(|rows| {
+            rows.iter()
+                .any(|row| row.tier == "original" && row.is_owned_original)
+        })
     }
 
     pub(super) fn has_receipt(&self, asset: &AssetState) -> bool {
@@ -946,6 +1005,7 @@ impl Workspace {
         let asset = self.restore_one_asset(dir, id, &Records::read(dir, &id), &names)?;
         self.index_asset_row(&asset)?;
         self.hold_restored(asset, dir, &names);
+        self.purged.remove(&id);
         self.settle_apart(&[id], &names);
         self.unanchored
             .retain(|unanchored| unanchored.path != finding.path);
