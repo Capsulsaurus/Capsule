@@ -23,7 +23,7 @@ definitions the binary parses with and verified in CI.
 
 There is no stable release yet. An alpha for Linux, for use without a server, is installed as
 [](/guides/local-library/) says. From a checkout, `cargo run -p capsule-cli --` runs the binary
-against the working tree and `cargo install --path capsule-cli` installs it.
+against the working tree and `mise run install-cli` installs it.
 
 ## Documentation for your version
 
