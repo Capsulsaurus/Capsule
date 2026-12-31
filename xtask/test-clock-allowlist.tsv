@@ -22,6 +22,7 @@ capsule-cli/src/tui/library/tests.rs	1	Paused time.
 capsule-cli/src/tui/runtime/tests.rs	5	Paused time.
 capsule-core/src/media/srgb/tests.rs	1	An ignored measurement of the colour conversion.
 capsule-core/src/media/tests.rs	1	A measurement, ignored by default; it asserts nothing about time.
+capsule-core/src/media/whole/tests.rs	1	An upper bound on the work that a crafted file asks for: 20 s, where 0.1 s is usual.
 capsule-desktop/src/import/tests.rs	1	Origin.
 capsule-library/src/ambient/tests.rs	2	The test of the system clock itself: an id is stamped between two reads of it.
 capsule-library/src/lifecycle/open/tests.rs	1	A measurement of the comparison of the rows of a large library at open, ignored by default.
