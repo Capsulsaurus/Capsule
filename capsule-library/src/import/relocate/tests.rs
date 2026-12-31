@@ -351,7 +351,7 @@ fn a_file_is_read_and_not_copied() {
 /// Look at the file at `path` and hash it where it is, as a run that relocates does first.
 fn read_in_place(ws: &Workspace, path: &Path) -> StagedSource {
     let volume = Volume::of(ws.root()).unwrap();
-    let staged = Staging::of(ws.root()).read_in_place(path, &volume, &|| false);
+    let staged = Staging::of(ws.root()).read_in_place(path, &volume, &|_| false);
     staged.unwrap().unwrap()
 }
 

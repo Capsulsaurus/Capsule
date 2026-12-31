@@ -3370,7 +3370,7 @@
               "positional": false,
               "possible_values": [
                 {
-                  "help": "A sentence every few seconds",
+                  "help": "A live line on a terminal, and else a sentence every few seconds",
                   "name": "plain"
                 },
                 {
@@ -4054,7 +4054,7 @@
               "positional": false,
               "possible_values": [
                 {
-                  "help": "A sentence every few seconds",
+                  "help": "A live line on a terminal, and else a sentence every few seconds",
                   "name": "plain"
                 },
                 {
@@ -4625,6 +4625,31 @@
           ]
         },
         {
+          "default_values": [
+            "plain"
+          ],
+          "help": "How progress is told on stderr",
+          "id": "progress",
+          "long": "progress",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "A live line on a terminal, and else a sentence every few seconds",
+              "name": "plain"
+            },
+            {
+              "help": "One JSON event per line",
+              "name": "json"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "HOW"
+          ]
+        },
+        {
           "help": "Print the run as one JSON document on stdout: the totals, including how many originals arrived without derivatives and why, and each file's outcome. Not combined with `--push`; run `capsule push --json` for the push report",
           "id": "json",
           "long": "json",
@@ -5075,6 +5100,31 @@
               "takes_value": false
             },
             {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A live line on a terminal, and else a sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
               "help": "Print the report as one JSON document on stdout",
               "id": "json",
               "long": "json",
@@ -5309,6 +5359,31 @@
               "takes_value": false
             },
             {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A live line on a terminal, and else a sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
               "help": "Print the report as one JSON document on stdout",
               "id": "json",
               "long": "json",
@@ -5381,6 +5456,31 @@
               "takes_value": true,
               "value_names": [
                 "PATH"
+              ]
+            },
+            {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A live line on a terminal, and else a sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
               ]
             },
             {

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::cli::EditFolderCommands;
 use crate::failure::Failure;
+use crate::import_stop::ImportStopper;
 use crate::output::{Report, finish};
 use crate::{dataset_store, export, human_bytes, open_gated, open_workspace};
 
@@ -40,10 +41,12 @@ pub(crate) fn run(command: EditFolderCommands) -> Result<()> {
                 include_hidden,
                 dry_run: args.dry_run,
             };
-            let mut reporter = export::Reporter::new(false);
+            ImportStopper::default().listen(args.json);
+            let reporter = export::Reporter::new(false);
             let mut hear = |event: Event<'_>| reporter.hear(&event, false);
             let sent =
                 ws.send_to_edit(order, &args.folder, places, &mut OriginalsHere, &mut hear)?;
+            drop(reporter);
             for remark in &sent.search_remarks {
                 eprintln!("{}", format!("About the search: {remark}.").yellow());
             }

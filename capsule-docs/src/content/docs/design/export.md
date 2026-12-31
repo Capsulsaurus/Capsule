@@ -212,7 +212,7 @@ L1. `capsule export` reaches every option, and `resume`, `list` and `cancel` act
 
 L2. `--json` prints one report on standard output: job, outcomes, renamed originals and what was stripped.
 
-L3. Progress goes to standard error. Plain progress is a whole line every few seconds, with no spinner, cursor movement or colour, and JSON progress is one event per line.
+L3. Progress goes to standard error. Plain progress is what every long command shows ([](/design/apps/shared/client-logs/#what-the-terminal-shows)), and JSON progress is one of the events of :rule[R8] per line.
 
 L4. The exit status is non-zero when anything was refused or failed. A resumed job exits as an uninterrupted one would, and a run cut off before it could stop exits as a partial one.
 

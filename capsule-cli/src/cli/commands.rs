@@ -5,7 +5,7 @@ use capsule_core::domain::{GeoBox, GeoDisc};
 use clap::{Args, Subcommand, ValueEnum};
 use uuid::Uuid;
 
-use super::AlbumArgs;
+use super::{AlbumArgs, ProgressArg};
 
 /// The trinary culling flag as a command-line value (`--filter pick`). Maps onto
 /// `capsule_core`'s `CullFlag`; kept separate so the argument surface owns its own spelling.
@@ -212,6 +212,9 @@ pub(crate) enum Commands {
         /// the asset, the stage, and microseconds since the run began. No file name is written
         #[arg(long, value_name = "FILE")]
         stage_log: Option<PathBuf>,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
         /// Print the run as one JSON document on stdout: the totals, including how many
         /// originals arrived without derivatives and why, and each file's outcome. Not combined
         /// with `--push`; run `capsule push --json` for the push report
@@ -1091,6 +1094,9 @@ pub(crate) enum LibraryCommands {
     Rebuild {
         /// Path to the library
         path: PathBuf,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
         /// Print the outcome as one JSON document on stdout
         #[arg(long)]
         json: bool,
@@ -1175,6 +1181,9 @@ pub(crate) enum LibraryCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         passphrase_stdin: bool,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
         /// Print the report as one JSON document on stdout
         #[arg(long)]
         json: bool,
@@ -1193,6 +1202,9 @@ pub(crate) enum LibraryCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         passphrase_stdin: bool,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
         /// Print the report as one JSON document on stdout
         #[arg(long)]
         json: bool,

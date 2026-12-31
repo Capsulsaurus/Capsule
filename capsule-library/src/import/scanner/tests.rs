@@ -4,6 +4,7 @@ use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_
 use tempfile::TempDir;
 
 use super::*;
+use crate::progress::Progress;
 
 fn create_file(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
@@ -345,6 +346,7 @@ fn no_still_is_read_without_a_clip_to_pair() {
     let pairs = live_photo::pairs_read_by(
         &[still, clip],
         &[],
+        &Progress::default(),
         |_| Ok(None),
         |_| panic!("a still was read"),
     );

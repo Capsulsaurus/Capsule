@@ -10,6 +10,7 @@ use capsule_core::import::scan::SourceRoot;
 
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::steady::{Noting, SteadyFile, unless_unread, waits_on};
+use crate::progress::{Amount, Phase, Progress};
 
 /// The still and the clip of one Live Photo.
 pub(super) struct Pair {
@@ -41,8 +42,18 @@ pub(super) struct Found {
 /// # Errors
 ///
 /// [`SourceGone`], when a file could not be read and the one of `roots` it is in is no longer there.
-pub(super) fn pairs(files: &[PathBuf], roots: &[SourceRoot]) -> Result<Found, SourceGone> {
-    pairs_read_by(files, roots, clip_live_photo_id, still_live_photo_id)
+pub(super) fn pairs(
+    files: &[PathBuf],
+    roots: &[SourceRoot],
+    progress: &Progress,
+) -> Result<Found, SourceGone> {
+    pairs_read_by(
+        files,
+        roots,
+        progress,
+        clip_live_photo_id,
+        still_live_photo_id,
+    )
 }
 
 /// How the identifier of an open file is read.
@@ -52,15 +63,16 @@ type ReadIdentifier = fn(Noting<SteadyFile>) -> io::Result<Option<String>>;
 pub(super) fn pairs_read_by(
     files: &[PathBuf],
     roots: &[SourceRoot],
+    progress: &Progress,
     read_clip: ReadIdentifier,
     read_still: ReadIdentifier,
 ) -> Result<Found, SourceGone> {
-    let clips = by_identifier(files, roots, &["mov", "mp4"], read_clip)?;
+    let clips = by_identifier(files, roots, progress, &["mov", "mp4"], read_clip)?;
     if clips.found.is_empty() && clips.unread.is_empty() {
         return Ok(Found::default());
     }
     let still_extensions = ["heic", "heif", "jpg", "jpeg"];
-    let stills = by_identifier(files, roots, &still_extensions, read_still)?;
+    let stills = by_identifier(files, roots, progress, &still_extensions, read_still)?;
     let mut pairs = Vec::new();
     for (identifier, clips) in &clips.found {
         let Some(stills) = stills.found.get(identifier) else {
@@ -139,11 +151,19 @@ struct Identified {
 fn by_identifier(
     files: &[PathBuf],
     roots: &[SourceRoot],
+    progress: &Progress,
     extensions: &[&str],
     read: ReadIdentifier,
 ) -> Result<Identified, SourceGone> {
     let mut identified = Identified::default();
-    for path in files.iter().filter(|path| has_extension(path, extensions)) {
+    let files = || files.iter().filter(|path| has_extension(path, extensions));
+    let total = Amount {
+        files: files().count() as u64,
+        bytes: 0,
+    };
+    progress.begin(Phase::Pairing, Some(total));
+    for path in files() {
+        progress.at(path);
         let read = SteadyFile::open(path).and_then(|file| unless_unread(file, read));
         match unless_gone(roots, path, read)? {
             Ok(Ok(Some(identifier))) => {
@@ -168,6 +188,7 @@ fn by_identifier(
                 identified.unread.insert(path.clone(), error.to_string());
             }
         }
+        progress.done(1, 0);
     }
     Ok(identified)
 }

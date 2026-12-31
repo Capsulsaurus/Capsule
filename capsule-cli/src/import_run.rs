@@ -43,6 +43,7 @@ pub(crate) fn import_sources(
         workspace.root(),
         &Exclusions::default(),
         false,
+        &capsule_library::progress::Progress::default(),
     )?;
     import_scanned(workspace, &scan_result, &source_metadata)
 }

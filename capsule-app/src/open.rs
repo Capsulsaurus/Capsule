@@ -38,6 +38,12 @@ pub enum Credential<'a> {
     Key(&'a UnlockKey),
 }
 
+impl<'a> From<&'a UnlockKey> for Credential<'a> {
+    fn from(key: &'a UnlockKey) -> Self {
+        Self::Key(key)
+    }
+}
+
 impl<'a> From<&'a str> for Credential<'a> {
     fn from(passphrase: &'a str) -> Self {
         Self::Passphrase(passphrase)

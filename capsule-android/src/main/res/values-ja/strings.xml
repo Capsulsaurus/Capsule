@@ -932,6 +932,12 @@
     <string name="app_places_empty_title">撮影地なし</string>
     <string name="app_places_preview_open">開く</string>
     <string name="app_places_title">撮影地</string>
+    <string name="app_progress_bytes">%2$s 中 %1$s</string>
+    <string name="app_progress_dating">日付を読み取っています…</string>
+    <string name="app_progress_importing">ファイルを読み込んでいます…</string>
+    <string name="app_progress_pairing">Live Photosを探しています…</string>
+    <string name="app_progress_preparing">ファイルを比較しています…</string>
+    <string name="app_progress_working">処理しています…</string>
     <string name="app_quarantine_action_discard">破棄</string>
     <string name="app_quarantine_action_discard_description">保管されているデータを消去します。この操作は取り消せません。</string>
     <string name="app_quarantine_action_inspect">確認</string>
@@ -1090,6 +1096,26 @@
     <string name="app_recovery_verify_title">リカバリーフレーズを確認</string>
     <string name="app_recovery_verify_unconfigured_description">このアカウントにはまだリカバリーフレーズがないため、確認する項目はありません。</string>
     <string name="app_recovery_verify_unconfigured_title">リカバリー未設定</string>
+    <string name="app_remember_asking">キーストアの応答を待っています…</string>
+    <string name="app_remember_cost">このコンピュータで実行するすべてのプログラムと、あなたとしてサインインできるすべての人が、このライブラリを開けるようになります。</string>
+    <string name="app_remember_done">このコンピュータは「%s」を記憶しました。</string>
+    <string name="app_remember_failed">このコンピュータは「%s」を記憶していません。</string>
+    <string name="app_remember_forget">このコンピュータの記憶から消去…</string>
+    <string name="app_remember_forget_confirm">消去</string>
+    <string name="app_remember_forget_message">以後、開くにはパスフレーズが必要です。ライブラリの内容は変わりません。</string>
+    <string name="app_remember_forget_title">このコンピュータの記憶から「%s」を消去しますか？</string>
+    <string name="app_remember_forgotten">このコンピュータの記憶から「%s」を消去しました。</string>
+    <string name="app_remember_not_forgotten">このコンピュータはまだ「%s」を記憶している可能性があります。</string>
+    <string name="app_remember_not_now">このコンピュータはこのライブラリを記憶していますが、今は開けません。</string>
+    <string name="app_remember_offer">このコンピュータに記憶する</string>
+    <string name="app_remember_outdated">このコンピュータの記憶では、このライブラリを開けなくなりました。</string>
+    <string name="app_remember_replace">このコンピュータの記憶を置き換える</string>
+    <string name="app_remember_store_absent">応答するキーストアがありません。</string>
+    <string name="app_remember_store_locked">キーストアがロックされています。</string>
+    <string name="app_remember_store_no_collection">キーストアに既定のキーリングがありません。</string>
+    <string name="app_remember_store_refused">キーストアが拒否しました: %s</string>
+    <string name="app_remember_store_timed_out">キーストアが時間内に応答しませんでした。</string>
+    <string name="app_remember_unsure">このコンピュータは「%s」を記憶した可能性がありますが、一部の処理がうまくいきませんでした。</string>
     <string name="app_restore_commit_confirm_action">復元を適用</string>
     <string name="app_restore_commit_confirm_field">確認フレーズ</string>
     <string name="app_restore_commit_confirm_message">確認した変更をライブラリに書き込みます。確認のため、下にフレーズを入力してください。</string>
@@ -2616,6 +2642,9 @@
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">この場所の写真%d枚</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">%d 個のファイル</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">%d項目を削除</item>

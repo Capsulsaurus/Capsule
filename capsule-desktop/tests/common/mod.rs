@@ -210,6 +210,30 @@ pub(crate) fn filled(scratch: &Path, names: &[&str], make: impl Fn(&Path)) -> st
     path
 }
 
+/// A library of so many photos that a word about all of them is asked about first. Only the first and
+/// the last, `n0` and `n200`, have a caption, and none has a date: each is a write, and on a busy
+/// computer those of 201 photos take minutes.
+pub(crate) fn with_many(scratch: &Path) -> std::path::PathBuf {
+    const LAST: usize = 200;
+    let path = scratch.join("Library");
+    let files: Vec<_> = (0..=LAST)
+        .map(|at| scratch.join(format!("n{at}.heic")))
+        .collect();
+    for file in &files {
+        write_photo(file);
+    }
+    change(&make_library(&path), move |ws| {
+        let album = ws.default_album_id();
+        for (at, file) in files.iter().enumerate() {
+            let id = ws.import_asset(album, file).expect("an import");
+            if at == 0 || at == LAST {
+                ws.set_caption(&id, &format!("n{at}")).expect("a caption");
+            }
+        }
+    });
+    path
+}
+
 /// Do `work` in the open library, and wait for its end.
 pub(crate) fn change<T: Send + 'static>(
     opened: &library::Opened,

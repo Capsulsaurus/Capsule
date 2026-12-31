@@ -27,7 +27,7 @@ use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FolderAlbumError,
     FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportExecutionSummary,
     ImportProgressEvent, ImportRecords, Interlude, NotEnoughSpace, PlanCounts, SourceGone,
-    SourceMetadataIndex, execute_beside, plan, scan_paths_with_records,
+    SourceMetadataIndex, execute_beside, plan, scan_paths_watched,
 };
 use capsule_library::library::LibraryGone;
 use capsule_library::lifecycle::{
@@ -574,7 +574,7 @@ fn start_planning(
     );
     plan_apart(token, planner, move || {
         all_there(&sources).map_err(ImportFailure::SourceGone)?;
-        let (scan, source) = scan_paths_with_records(&sources, &exclusions, foreign)?;
+        let (scan, source) = scan_paths_watched(&sources, &exclusions, foreign, &config.progress)?;
         tracing::info!(
             candidates = scan.candidates.len(),
             covered_files = source.len(),

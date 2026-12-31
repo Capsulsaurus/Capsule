@@ -14,7 +14,7 @@ fn json_progress_is_one_event_per_line_and_plain_progress_is_sparse() {
         path: "a.jpg",
         failure: None,
     };
-    let mut json = Reporter::new(true);
+    let json = Reporter::new(true);
     let line = json.line(&planned).unwrap();
     assert!(!line.contains('\n'));
     let event: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -22,13 +22,20 @@ fn json_progress_is_one_event_per_line_and_plain_progress_is_sparse() {
         (&event["event"], &event["files"]),
         (&"planned".into(), &2.into())
     );
-    let mut plain = Reporter::new(false);
+    let plain = Reporter::new(false);
     let line = plain.line(&planned).unwrap();
     assert_eq!(line, "Exporting 2 files, about 2 KiB");
+    assert_eq!(plain.line(&Event::Bytes { written: 900 }), None);
     assert_eq!(plain.line(&finished), None);
-    plain.said = Instant::now().checked_sub(EVERY).unwrap();
-    let line = plain.line(&finished).unwrap();
-    assert_eq!(line, "2 of 2 files, 0 B written");
+    let shown = plain.shown.as_ref().unwrap().progress().snapshot().unwrap();
+    assert_eq!(
+        shown.done,
+        Amount {
+            files: 1,
+            bytes: 900
+        }
+    );
+    assert_eq!(shown.total.unwrap().files, 2);
 }
 
 /// The first Ctrl-C asks the run to stop and the second does not wait for it.

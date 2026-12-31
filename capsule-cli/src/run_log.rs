@@ -1,6 +1,7 @@
 //! The log of this run of `capsule` ([`capsule_app::logging`]), and what is said when there is none.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use capsule_app::logging::{self, Client, Options, RunLog, Shown, Trouble};
@@ -13,9 +14,19 @@ static LOG: OnceLock<RunLog> = OnceLock::new();
 /// What is to be said once the TUI has closed. A line on stderr would be drawn over its frame.
 static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Whether the lines of the log go to stderr, where they would run through a live line.
+static IS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_shown() -> bool {
+    IS_SHOWN.load(Ordering::Relaxed)
+}
+
 /// Start the log of the run of `command`, which is empty for the TUI. The TUI shows no log.
 pub(crate) fn start(command: &str, verbose: bool) {
     let tui = command.is_empty();
+    let is_asked =
+        std::env::var_os("RUST_LOG").is_some_and(|asked| !asked.is_empty() && asked != "off");
+    IS_SHOWN.store(verbose || is_asked, Ordering::Relaxed);
     let options = Options {
         client: if tui { Client::Tui } else { Client::Cli },
         version: env!("CARGO_PKG_VERSION"),
