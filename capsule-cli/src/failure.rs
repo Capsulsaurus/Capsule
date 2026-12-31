@@ -692,6 +692,7 @@ impl Classify for ShareCommandError {
             Self::Remote(error) => error.classify(),
             Self::Open(error) => error.classify(),
             Self::EmptyScope
+            | Self::OnlyHidden
             | Self::NotHeld { .. }
             | Self::Sharing(_)
             | Self::Passphrase(_)
