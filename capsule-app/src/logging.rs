@@ -57,6 +57,9 @@ const CAPPED: &[(&str, LevelFilter)] = &[
     ("quinn_proto", LevelFilter::DEBUG),
     ("reqwest", LevelFilter::DEBUG),
     ("rustls", LevelFilter::DEBUG),
+    // The messages on the session bus, which carry what the key store has.
+    ("secret_service", LevelFilter::INFO),
+    ("zbus", LevelFilter::INFO),
 ];
 
 /// A program that keeps a log, each in a folder of its own.

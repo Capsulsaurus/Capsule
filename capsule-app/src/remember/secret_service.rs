@@ -56,14 +56,15 @@ async fn connect<'a>() -> Result<Service<'a>, Error> {
 /// `error` as a client tells it.
 fn told(error: &Error) -> KeyStoreError {
     let why = match error {
-        Error::Unavailable => KeyStoreError::Absent,
-        Error::Locked | Error::Prompt => KeyStoreError::Locked,
-        Error::NoResult => KeyStoreError::NoCollection,
-        Error::Zbus(error) => told_by_the_bus(error),
-        Error::ZbusFdo(zbus::fdo::Error::ZBus(error)) => told_by_the_bus(error),
-        Error::ZbusFdo(
+        Error::Unavailable
+        | Error::ZbusFdo(
             zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_),
         ) => KeyStoreError::Absent,
+        Error::Locked | Error::Prompt => KeyStoreError::Locked,
+        Error::NoResult => KeyStoreError::NoCollection,
+        Error::Zbus(error) | Error::ZbusFdo(zbus::fdo::Error::ZBus(error)) => {
+            told_by_the_bus(error)
+        }
         other => KeyStoreError::Refused(other.to_string()),
     };
     tracing::debug!(%error, %why, "the key store");
@@ -103,14 +104,13 @@ async fn items_in(collection: &Collection<'_>, library: Option<Uuid>) -> Result<
     }
     let mut items = Vec::new();
     for found in collection.search_items(wanted).await? {
-        let library_id = match library {
-            Some(id) => Some(id),
-            None => {
-                let attributes = found.get_attributes().await?;
-                attributes
-                    .get(LIBRARY_ATTRIBUTE)
-                    .and_then(|id| Uuid::parse_str(id).ok())
-            }
+        let library_id = if library.is_some() {
+            library
+        } else {
+            let attributes = found.get_attributes().await?;
+            attributes
+                .get(LIBRARY_ATTRIBUTE)
+                .and_then(|id| Uuid::parse_str(id).ok())
         };
         items.push(Item {
             library_id,

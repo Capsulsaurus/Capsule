@@ -21,7 +21,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::failure::{Kind, of_kind, usage};
-use crate::output::{Done, finish};
+use crate::output::{Done, finish, say, tell};
 use crate::{ask, describe_open_error, failed, open_as_it_is, warn_unanchored};
 
 /// The person at the terminal, if there is one.
@@ -42,7 +42,7 @@ impl Person for Terminal {
     }
 
     fn say(&mut self, line: &str) {
-        eprintln!("{line}");
+        tell(line);
     }
 
     fn agrees(&mut self, question: &str) -> Result<bool> {
@@ -188,7 +188,7 @@ pub(crate) fn offer_to_replace(ws: &Workspace, unlock: &Unlock) {
     let is_json = crate::cli::wants_json(std::env::args_os());
     let keys = Keys::of_this_computer();
     if let Err(error) = replace_if_wanted(ws, unlock, is_json, &keys, &mut Terminal) {
-        eprintln!("{}", error.to_string().yellow());
+        tell(error.to_string().yellow());
     }
 }
 
@@ -306,14 +306,11 @@ pub(crate) fn remember(library: &Path, stdin: bool, json: bool) -> Result<()> {
     let keys = Keys::of_this_computer();
     let kept = remember_with(library, stdin, &keys, &mut Terminal)?;
     finish(json, &Done(&kept), |_| {
-        println!(
-            "{}",
-            format!("This computer remembers the library '{}'.", kept.name).green()
-        );
-        println!(
+        say(format!("This computer remembers the library '{}'.", kept.name).green());
+        say(format_args!(
             "`capsule library forget --library {}` ends that.",
             library.display()
-        );
+        ));
     })
 }
 
@@ -389,9 +386,9 @@ pub(crate) fn forget(which: Which<'_>, json: bool) -> Result<()> {
     let done = forget_with(&which, &Keys::of_this_computer())?;
     finish(json, &Done(&done), |_| {
         if done.was_remembered {
-            println!("{}", "This computer has forgotten the library.".green());
+            say("This computer has forgotten the library.".green());
         } else {
-            println!("This computer did not remember that library.");
+            say("This computer did not remember that library.");
         }
     })
 }
@@ -425,12 +422,12 @@ pub(crate) fn list(json: bool) -> Result<()> {
     let libraries = list_with(&Keys::of_this_computer())?;
     finish(json, &Done(&libraries), |_| {
         for item in &libraries.libraries {
-            println!("{}", line_of(item));
+            say(line_of(item));
         }
         if libraries.libraries.is_empty() {
-            println!("This computer remembers no library.");
+            say("This computer remembers no library.");
         } else {
-            println!("`capsule library forget --id ID` ends that for one of them.");
+            say("`capsule library forget --id ID` ends that for one of them.");
         }
     })
 }
