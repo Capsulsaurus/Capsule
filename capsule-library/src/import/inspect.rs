@@ -369,6 +369,17 @@ enum Read {
     Tried(Tried),
 }
 
+/// What to say of a file of `format` with `size` bytes that is not decoded here. `None` for one that
+/// is.
+fn undecoded(format: Option<StillFormat>, size: u64) -> Option<Decoded> {
+    if !format.is_some_and(SystemDecoder::reads) {
+        return Some(Decoded::NotTried);
+    }
+    // In the words of an import.
+    let too_large = || Decoded::Failed("the file is too large to decode".to_owned());
+    (size > MAX_HELD_STILL_BYTES).then(too_large)
+}
+
 /// Read the file at `path`, which has `size` bytes, once, judge it, and decode it if it is a picture
 /// that something here decodes. `None` if the run is over.
 fn try_one(
@@ -381,7 +392,8 @@ fn try_one(
     let read = || -> io::Result<Option<Read>> {
         let mut source = SourceFile::open(path)?;
         let format = StillFormat::detect(&read_head(&mut source)?, &ext);
-        let is_held = format.is_some_and(SystemDecoder::reads) && size <= MAX_HELD_STILL_BYTES;
+        let undecoded = undecoded(format, size);
+        let is_held = undecoded.is_none();
         if is_held && !allowance.take(size) {
             return Ok(None);
         }
@@ -411,9 +423,8 @@ fn try_one(
             tracing::debug!(path = %path.display(), passed, "inspect: a file has only zeros");
             return Ok(Some(Read::Zeros(passed)));
         }
-        if !is_held {
+        if let Some(decoded) = undecoded {
             let judgement = judged(path, &seen, passed, &mut source)?.into_judgement();
-            let decoded = Decoded::NotTried;
             return Ok(Some(Read::Tried(Tried { decoded, judgement })));
         }
         if allow_decode(&held, &ext, allowance).is_none() {

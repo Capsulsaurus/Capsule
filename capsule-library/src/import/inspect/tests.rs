@@ -258,3 +258,17 @@ fn a_picture_waits_for_memory_before_it_is_read_and_before_it_is_decoded() {
         assert_eq!(*asked.1.borrow(), expected[..(allowed + 1).min(2)]);
     }
 }
+
+/// A picture that is too large is no picture in a format that nothing here reads.
+#[test]
+fn a_picture_too_large_to_decode_is_told_with_the_reason() {
+    let tiff = Some(StillFormat::Tiff);
+    assert_eq!(undecoded(tiff, MAX_HELD_STILL_BYTES), None);
+    assert_eq!(
+        undecoded(tiff, MAX_HELD_STILL_BYTES + 1),
+        Some(Decoded::Failed(
+            "the file is too large to decode".to_owned()
+        ))
+    );
+    assert_eq!(undecoded(None, 1), Some(Decoded::NotTried));
+}
