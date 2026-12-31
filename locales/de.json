@@ -10315,34 +10315,34 @@
     "source": "99c40ab405926cb5"
   },
   "app.viewer.info.date_from": {
-    "message": "Datum stammt aus",
+    "message": "Datumsquelle",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "Der Videodatei",
+    "message": "Metadaten der Videodatei",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "Dem Foto oder Video selbst",
+    "message": "Metadaten",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "Dem Dienst, aus dem exportiert wurde",
+    "message": "Exportdaten",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "Dem Datum der Datei. Wann es aufgenommen wurde, ist unbekannt.",
+    "message": "Dateidatum. Der Aufnahmezeitpunkt ist unbekannt.",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "Dem Zeitpunkt des Imports. Wann es aufgenommen wurde, ist unbekannt.",
+    "message": "Unbekannt. Angezeigt wird das Datum des Imports.",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "Abmessungen",

@@ -94,7 +94,7 @@ pub use self::derivative::{
     encode_still_derivatives, generate_still_derivatives, provisional_thumbnail,
     sign_still_derivatives, still_generator, still_standing, still_variants,
 };
-pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
+pub use self::detect::{MAX_DECODE_PIXELS, MAX_RAW_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
 pub use self::jpeg_end::jpeg_picture_end;
 pub use self::rendition::{RenditionFormat, RenditionSize, render_still};

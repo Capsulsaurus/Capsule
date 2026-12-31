@@ -2034,11 +2034,11 @@
     <string name="app_viewer_info_coordinates">座標</string>
     <string name="app_viewer_info_date">日付</string>
     <string name="app_viewer_info_date_from">日付の情報源</string>
-    <string name="app_viewer_info_date_from_container">ビデオファイル</string>
-    <string name="app_viewer_info_date_from_embedded">写真またはビデオ自体</string>
-    <string name="app_viewer_info_date_from_exporter">書き出し元のサービス</string>
+    <string name="app_viewer_info_date_from_container">ビデオファイルのメタデータ</string>
+    <string name="app_viewer_info_date_from_embedded">メタデータ</string>
+    <string name="app_viewer_info_date_from_exporter">書き出し時の記録</string>
     <string name="app_viewer_info_date_from_filesystem">ファイルの日付。撮影日時は不明です。</string>
-    <string name="app_viewer_info_date_from_import_clock">読み込んだ日時。撮影日時は不明です。</string>
+    <string name="app_viewer_info_date_from_import_clock">不明。表示されているのは読み込みの日付です。</string>
     <string name="app_viewer_info_dimensions">サイズ</string>
     <string name="app_viewer_info_duration">再生時間</string>
     <string name="app_viewer_info_exposure_bias">露出補正</string>

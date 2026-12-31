@@ -259,26 +259,8 @@ impl Sources {
         surface: Surface,
         max_edge: u32,
     ) -> Result<PreviewImage, String> {
-        let intent = match surface {
-            Surface::Grid => Representation::Thumbnail,
-            Surface::Single => Representation::Preview,
-        };
-        let held = self.stored.iter().map(|stored| rung(stored.role));
-        let step = ladder(intent, held.collect(), None, max_edge);
-        let best = self
-            .stored
-            .iter()
-            .rev()
-            .find(|stored| rung(stored.role) == step.rung);
-        if step.rung == intent
-            && let Some(stored) = best
-        {
-            match decode_stored(decoder, stored, max_edge) {
-                Ok(image) => return Ok(image),
-                Err(error) => {
-                    tracing::warn!(%error, "preview: the stored one does not decode; using the original");
-                }
-            }
+        if let Some(image) = self.show_stored(decoder, surface, max_edge) {
+            return Ok(image);
         }
         let from_original = self.from_original(decoder, max_edge);
         from_original.or_else(|reason| {
@@ -288,6 +270,32 @@ impl Sources {
                 .find_map(|stored| decode_stored(decoder, stored, max_edge).ok())
                 .ok_or(reason)
         })
+    }
+
+    /// [`show`](Self::show) from the stored derivative of the surface's tier alone, which takes
+    /// milliseconds. `None` where there is none, or none that decodes: an original is never read here.
+    #[tracing::instrument(level = "debug", skip(self, decoder), fields(ext = %self.ext, stored = self.stored.len()))]
+    pub fn show_stored(
+        &self,
+        decoder: &dyn Decoder,
+        surface: Surface,
+        max_edge: u32,
+    ) -> Option<PreviewImage> {
+        let intent = match surface {
+            Surface::Grid => Representation::Thumbnail,
+            Surface::Single => Representation::Preview,
+        };
+        let held = self.stored.iter().map(|stored| rung(stored.role));
+        if ladder(intent, held.collect(), None, max_edge).rung != intent {
+            return None;
+        }
+        let mut stored = self.stored.iter().rev();
+        let stored = stored.find(|stored| rung(stored.role) == intent)?;
+        decode_stored(decoder, stored, max_edge)
+            .inspect_err(|error| {
+                tracing::warn!(%error, "preview: the stored one does not decode; using the original");
+            })
+            .ok()
     }
 
     fn from_original(&self, decoder: &dyn Decoder, max_edge: u32) -> Result<PreviewImage, String> {

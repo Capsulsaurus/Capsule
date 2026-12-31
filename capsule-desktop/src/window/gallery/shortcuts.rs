@@ -7,21 +7,43 @@ use gtk4::prelude::*;
 use super::viewer::{self, Ask};
 use crate::keys::{KEYS, towards};
 use crate::strings::Strings;
-use crate::zoom::Zoom;
 
 /// The keys of the page of one photo beside those of the pass, each with the string that names it.
 const VIEW: [(&str, &str, Ask); 6] = [
     ("i", "app.viewer.details", Ask::Details),
     ("o", "app.viewer.player.open", Ask::Play),
-    (
-        "<Control>1",
-        "app.viewer.zoom_actual",
-        Ask::Zoom(Zoom::Pixels(1)),
-    ),
-    ("<Control>0", "app.viewer.zoom_fit", Ask::Zoom(Zoom::Fit)),
+    ("<Control>1", "app.viewer.zoom_actual", Ask::Pixels),
+    ("<Control>0", "app.viewer.zoom_fit", Ask::Whole),
     ("plus", "app.viewer.zoom_in", Ask::Closer),
     ("minus", "app.viewer.zoom_out", Ask::Farther),
 ];
+
+/// What two fingers on a touchpad do on that page, each with the string that names it.
+const GESTURES: [(gtk4::ShortcutType, &str); 4] = [
+    (gtk4::ShortcutType::GestureStretch, "app.viewer.zoom_in"),
+    (gtk4::ShortcutType::GesturePinch, "app.viewer.zoom_out"),
+    (
+        gtk4::ShortcutType::GestureTwoFingerSwipeLeft,
+        "app.viewer.next_photo",
+    ),
+    (
+        gtk4::ShortcutType::GestureTwoFingerSwipeRight,
+        "app.viewer.previous_photo",
+    ),
+];
+
+/// The swipe to the other side where the language is written from right to left.
+fn towards_text(gesture: gtk4::ShortcutType, is_right_to_left: bool) -> gtk4::ShortcutType {
+    match gesture {
+        gtk4::ShortcutType::GestureTwoFingerSwipeLeft if is_right_to_left => {
+            gtk4::ShortcutType::GestureTwoFingerSwipeRight
+        }
+        gtk4::ShortcutType::GestureTwoFingerSwipeRight if is_right_to_left => {
+            gtk4::ShortcutType::GestureTwoFingerSwipeLeft
+        }
+        gesture => gesture,
+    }
+}
 
 /// What goes back one level, which the window answers.
 const BACK: &str = "Escape";
@@ -118,6 +140,16 @@ pub(super) fn window(strings: &Strings, parent: &impl IsA<gtk4::Window>) -> gtk4
     let is_right_to_left = strings.is_right_to_left();
     let pass = KEYS.map(|(key, verb)| (towards(key, is_right_to_left), strings.verb(verb)));
     let view = VIEW.map(|(key, name, _)| (key, strings.get(name)));
+    // GTK says below each what the fingers do.
+    let gestures = GESTURES.map(|(gesture, name)| {
+        let name = strings.get(name);
+        let shortcut = gtk4::ShortcutsShortcut::builder()
+            .shortcut_type(towards_text(gesture, is_right_to_left))
+            .title(&name)
+            .build();
+        viewer::name(&shortcut, &name);
+        shortcut
+    });
     let others = [
         (BACK, "common.back"),
         (CLOSE, "app.open_library.close"),
@@ -131,7 +163,11 @@ pub(super) fn window(strings: &Strings, parent: &impl IsA<gtk4::Window>) -> gtk4
         .build();
     section.add_group(&group("app.culling.title", pass.into()));
     let view = view.into_iter().chain(others).collect();
-    section.add_group(&group("app.viewer.keys", view));
+    let view = group("app.viewer.keys", view);
+    for gesture in &gestures {
+        view.add_shortcut(gesture);
+    }
+    section.add_group(&view);
     let window = gtk4::ShortcutsWindow::builder()
         .transient_for(parent)
         .modal(true)
