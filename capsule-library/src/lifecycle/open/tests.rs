@@ -384,6 +384,11 @@ fn a_library_created_from_the_master_key_opens_as_the_account() {
         a.device_id(),
         "a recovered device is a new device"
     );
+    assert_ne!(
+        Workspace::library_id(lib_a.path()).unwrap(),
+        Workspace::library_id(lib_b.path()).unwrap(),
+        "a computer remembers each of the two by itself"
+    );
 
     let directory = b.device_directory();
     assert!(directory.verify(&a.user_ik_public()));
@@ -670,6 +675,11 @@ fn binding_the_server_account_id_persists_and_re_signs_the_directory() {
 
     ws.bind_account_id(server_id).unwrap();
     assert_eq!(ws.user_id(), server_id);
+    assert_eq!(
+        Workspace::library_id(lib.path()).unwrap(),
+        Some(ws.device_id()),
+        "a computer that remembers the library still finds it"
+    );
     let account_path = lib.path().join(".library").join("account.cbor");
     assert!(
         !crate::utils::paths::tmp_path(&account_path).exists(),
@@ -1905,6 +1915,71 @@ fn an_unused_library_gets_its_account_on_the_first_open() {
     assert!(Workspace::has_account(lib.path()).unwrap());
     let again = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert_eq!(again.user_id(), user);
+}
+
+fn open_by_key(root: &Path, key: &UnlockKey) -> Result<Workspace> {
+    Workspace::open_with_key(root, key, FAST_PARAMS, &mut |_| ())
+}
+
+/// A remembered library opens by its key, also at another place, and no other library does.
+#[test]
+fn an_unlock_key_opens_its_library_and_no_other() {
+    let dir = TempDir::new().unwrap();
+    let (lib, moved) = (dir.path().join("a"), dir.path().join("b"));
+    let ws = fast_workspace(&lib);
+    let (user, device) = (ws.user_id(), ws.device_id());
+    drop(ws);
+    assert_eq!(Workspace::library_id(&lib).unwrap(), Some(device));
+    assert!(matches!(
+        Workspace::unlock_key(&lib, b"wrong"),
+        Err(LifecycleError::Crypto(CryptoError::Auth(_)))
+    ));
+    let key = Workspace::unlock_key(&lib, b"passphrase").unwrap();
+    assert!(Workspace::key_fits(&lib, &key).unwrap());
+    fs::rename(&lib, &moved).unwrap();
+    assert_eq!(open_by_key(&moved, &key).unwrap().user_id(), user);
+    assert_eq!(Workspace::library_id(&moved).unwrap(), Some(device));
+
+    // Another library with the same passphrase, where the first one was.
+    drop(fast_workspace(&lib));
+    assert_ne!(Workspace::library_id(&lib).unwrap(), Some(device));
+    assert!(!Workspace::key_fits(&lib, &key).unwrap());
+    assert!(matches!(
+        open_by_key(&lib, &key).map(drop),
+        Err(LifecycleError::Crypto(CryptoError::Auth(_)))
+    ));
+}
+
+/// A key is never what gives a library its account, and the refusal writes nothing.
+#[test]
+fn an_unlock_key_makes_no_account() {
+    let (used, unused) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    drop(fast_workspace(used.path()));
+    let key = Workspace::unlock_key(used.path(), b"passphrase").unwrap();
+    drop(crate::library::init::init_library(unused.path(), "Photos").unwrap());
+
+    let before = contents(unused.path());
+    assert_eq!(Workspace::library_id(unused.path()).unwrap(), None);
+    assert!(matches!(
+        Workspace::unlock_key(unused.path(), b"passphrase"),
+        Err(LifecycleError::NotFound(_))
+    ));
+    assert!(matches!(
+        Workspace::key_fits(unused.path(), &key),
+        Err(LifecycleError::NotFound(_))
+    ));
+    assert!(matches!(
+        open_by_key(unused.path(), &key).map(drop),
+        Err(LifecycleError::NotFound(_))
+    ));
+    assert_eq!(contents(unused.path()), before);
+
+    // One that lost its account file is refused as it is with a passphrase.
+    fs::remove_file(account_path(used.path())).unwrap();
+    assert!(matches!(
+        open_by_key(used.path(), &key).map(drop),
+        Err(LifecycleError::AccountFileMissing(_))
+    ));
 }
 
 /// What cannot be looked at is not taken for absent.

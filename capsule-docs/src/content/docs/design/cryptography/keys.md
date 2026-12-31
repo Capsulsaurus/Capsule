@@ -16,6 +16,9 @@ governs:
   - capsule-core/src/crypto/keys/mod.rs
   - capsule-core/src/crypto/keys/sealed_secret.rs
   - capsule-library/src/account.rs
+  - capsule-app/src/remember.rs
+  - capsule-app/src/remember/**
+  - capsule-cli/src/unlock.rs
 ---
 
 Someone who loses every device must get every photo back, and a server that holds all the ciphertext must learn nothing. Both follow from one shape: a hierarchy of keys with a single root that only the user can open.
@@ -156,6 +159,52 @@ R8. A library passphrase is wrapped in composed Unicode (NFC), so that `é` is o
 R9. Where a person sets a library passphrase, they type it twice, and are told first that nobody can reset it, before anything is imported. A caller that sends it on stdin sends it once. The password of a new server account is typed twice too.
 
 :::
+
+### A Library Remembered on a Computer
+
+A passphrase that has to be typed for every command ends up short and easy. A strong one that the computer remembers is better, so a person can let a computer remember a library. The system's key store then holds what opens it, under the lock of that person's own login. On Linux this is the freedesktop Secret Service, which GNOME Keyring and KWallet provide.
+
+What is stored is the **unlock key**: the key that Argon2id makes of the passphrase and the salt in the account file, and that unwraps the master key there.
+
+| What could be stored | What the key store alone gives away                  |
+| -------------------- | ---------------------------------------------------- |
+| The passphrase       | A secret a person chose, and may use elsewhere       |
+| The master key       | The root of the account                              |
+| **The unlock key**   | Nothing without an account file that it was made for |
+
+The salt is new each time the master key is wrapped, so an unlock key does not open an account file that was wrapped later. It still opens an older copy of the file, in a backup or a copied library, and the master key in that copy is the one in force unless the account's keys were replaced since. So forgetting a library does not take back a key that somebody already took. Only new keys do ([](#replacing-the-accounts-keys)).
+
+With the library beside it, each of the three opens everything. So the person chooses this, and the threat model says what it means (:rule[design/threat-model#N8]).
+
+:::rules[Remembered libraries]{complete}
+
+M1. Nothing is remembered unless the person asks for it, for one library at a time, on one computer. The place that offers it says what it costs: "Any program you run on this computer, and anyone who can sign in as you, could then open this library."
+
+M2. Only the unlock key is stored, never the passphrase or the master key, and only after it has opened the library. It goes to the system's key store, over an encrypted session, and nowhere else. It is never written to a file, printed, or logged, and neither is its length or a hash of it.
+
+M3. A library is known by its device's id in the account file, and never by its path. The id is there in the clear, is made with the library, moves and copies with its folder, and stays when the account's keys or its id on a server change. So a library that was moved opens, and so does a copy. Another library at the same path has another id and gets nothing. Two libraries of one account have two ids, because an enrollment and a recovery each make the keys of a new device. If the keys are replaced in one of two copies, the one item fits only one of them.
+
+M4. There is one item for each library, in the default collection of the key store. Its attributes are the schema `com.justin13888.capsule.UnlockKey` and the library's id, and no other. Its label has the library's name, its id and the day it was remembered, for the person who looks for it in the system's password app. The label is for reading only, and nothing is found by it. Take the label and the id as readable while the key store is locked.
+
+M5. A passphrase that a caller sends goes first, and the key store is then not asked. It is not asked either for a library that has no account file: that has no id, and gets its passphrase chosen as ever (:rule[R9]). Otherwise every item in the default collection with the schema and the id is tried. A secret that is not 32 bytes long counts as one that does not open. An unlock key is held to the same checks as a passphrase, and never makes an account. The passphrase is asked for when no item opens the library or the key store cannot be used. The reason is said, but for a library that was never remembered. So that this can be told when the key store does not answer, the client notes the ids of the libraries it remembered, and no more than the id, in a folder of its own. Forgetting removes the note. A note that is lost costs only the reason, which is then in the log. The reasons are: the item does not fit, no key store answers on this session, it is locked, it has no default collection, it refused, or it did not answer in time. An app that closes a library does not open it again by itself.
+
+M6. The key store's own question to unlock it is shown for the app, and for a command that has a terminal and runs on the person's own screen and not over a remote login. Each call has a time limit, and the wait for that question can be ended.
+
+M7. An item that does not open the library is left as it is until the passphrase has opened the library. Then Capsule offers to replace it. A command that got its passphrase on stdin or that answers in JSON offers nothing and replaces nothing.
+
+M8. Forgetting a library deletes every item with its id, whether the library is still there or not. If one cannot be deleted, because the key store is locked or refuses, forgetting fails and says so. A listing shows the label and the id of each item, also of a library that is gone or that got a new id by a recovery or an enrollment. Deleting the item in the system's password app does the same.
+
+M9. A remembered library opens for every command, those included that change who has access. Hidden photos and Recently Deleted stay behind a check of their own (:rule[design/local-gallery#SR1]). No command insists on the passphrase because the library is remembered. What a command asks otherwise stays: its confirmation, `--yes`, the recovery secret. Only the replacement of the account's keys needs the passphrase itself. It wraps the new master key under a new salt, and whoever took the old unlock key could open the new master key if that were kept.
+
+M10 (planned #2118). Before a change of who has access, or a command that writes key material out, it is recommended that the system confirms that the person is present: with the account password or a fingerprint on a desktop, with Face ID or a fingerprint on a phone. Where the system does not offer that, the command runs without it.
+
+:::
+
+No such check is built yet, and the key store does not stand in for it. GNOME unlocks the login keyring when the person signs in with a password, and from then on gives the item to any program of that person without a question. On Linux the check would come from polkit, which needs a file that an administrator installs ([#2118](https://github.com/Capsulsaurus/Capsule/issues/2118)).
+
+Inside a container, such as a toolbox, the key store is that of the computer if the container is given the session bus of the person's login. Where it is not, no key store answers, and :rule[M5] says so. Nothing is then remembered inside the container instead.
+
+The Android app does not ask for a passphrase at all and has a way of its own ([](/design/platform-integrations/)). The key stores of Apple's systems and of Windows are not used yet.
 
 ## Non-registered accounts
 
@@ -399,8 +448,18 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
 - Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
 - Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_and_restore_go_on_after_the_account_ended`, `capsule-server/tests/hand_off.rs::an_ended_account_hands_nothing_off`, `capsule-cli/tests/with_server/ended_account.rs`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
+- A remembered library is opted into and told its cost, :rule[M1]: `capsule-cli/src/unlock/tests.rs::remembering_says_what_it_costs_and_takes_only_the_right_passphrase`.
+- Only the unlock key is stored, :rule[M2]: `capsule-app/src/remember/tests.rs::only_the_unlock_key_is_stored`, `capsule-core/src/crypto/keys/keystore/tests.rs::an_unlock_key_opens_only_the_file_it_was_made_for`.
+- A library is known by its id, :rule[M3]: `capsule-app/src/remember/tests.rs::a_moved_library_opens_and_another_at_its_place_does_not`, `capsule-library/src/lifecycle/open/tests.rs::a_library_created_from_the_master_key_opens_as_the_account`, `binding_the_server_account_id_persists_and_re_signs_the_directory`, `capsule-library/src/lifecycle/key_rotation/tests.rs::new_keys_end_what_an_unlock_key_opens`.
+- One item for each library, :rule[M4]: `capsule-app/src/remember/tests.rs::every_item_of_a_library_is_tried_and_only_one_is_left`, `a_remembered_library_opens_until_it_is_forgotten`, `capsule-app/src/remember/secret_service/tests.rs::a_real_key_store_keeps_finds_replaces_and_deletes_an_item`. The last runs by hand against the key store of a session, and was tried with GNOME Keyring only.
+- What opens a library, in which order, and why the passphrase is asked for, :rule[M5]: `capsule-cli/src/unlock/tests.rs::a_passphrase_from_stdin_leaves_the_key_store_alone`, `the_prompt_says_why_it_comes_and_mentions_remembering`, `capsule-app/src/remember/tests.rs::a_remembered_library_is_noted_by_its_id_until_it_is_forgotten`, `capsule-app/src/remember/tests.rs::a_key_store_that_does_not_work_says_why`, `capsule-library/src/lifecycle/open/tests.rs::an_unlock_key_makes_no_account`.
+- When the key store asks, and how long it may take, :rule[M6]: `capsule-app/src/remember/tests.rs::a_locked_key_store_asks_once_and_only_where_it_may`, `capsule-cli/src/unlock/tests.rs::the_key_store_asks_only_on_the_persons_own_screen`, `capsule-app/src/remember/secret_service/tests.rs::a_call_that_does_not_end_is_ended`. Not tried: a key store's real question.
+- An item that does not fit, :rule[M7]: `capsule-cli/src/unlock/tests.rs::a_key_that_does_not_fit_is_replaced_only_when_the_person_wants_it`.
+- Forgetting, :rule[M8]: `capsule-app/src/remember/tests.rs::forgetting_fails_while_an_item_is_left`, `capsule-cli/src/unlock/tests.rs::a_library_that_is_gone_is_forgotten_by_its_id`.
+- Every command opens, :rule[M9]: `capsule-cli/src/unlock/tests.rs::a_remembered_library_opens_with_nobody_there`.
 
 ## Gaps
 
+- [#2117](https://github.com/Capsulsaurus/Capsule/issues/2117): the Linux app and the forms of the text interface still ask for the passphrase of a remembered library. A key store is used on Linux only.
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1386](https://github.com/Capsulsaurus/Capsule/issues/1386): sponsored accounts.

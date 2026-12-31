@@ -9,35 +9,23 @@ use capsule_core::search::compile::Word;
 use capsule_core::search::query::{Diagnostic, Expr};
 use capsule_core::search::{Compiled, Query};
 use capsule_core::sidecar::Predicate;
-use capsule_library::library::{GateError, GateKeeper, GatedView, LocalAuthError, LocalAuthGate};
+use capsule_library::library::{GateError, GateKeeper, GatedView};
 use capsule_library::lifecycle::{
     MatchClass, NameHit, SearchResults, SearchScope, Suggestions, Workspace,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
-/// Opening the library took its passphrase in this very run, which is the fresh credential a
-/// gated view asks for.
-struct PassphraseJustGiven;
+use crate::unlock::Fresh;
 
-impl LocalAuthGate for PassphraseJustGiven {
-    fn authenticate(&self, _: GatedView) -> Result<(), LocalAuthError> {
-        Ok(())
-    }
-}
-
-/// The scope of a search inside `view`, which the open workspace proves may be opened; the
-/// library's own scope for `None`.
+/// The scope of a search inside `view`, which `fresh` proves may be opened.
 ///
 /// # Errors
 ///
 /// [`GateError`] when the view does not open.
-pub fn scope(_unlocked: &Workspace, view: Option<GatedView>) -> Result<SearchScope, GateError> {
-    let Some(view) = view else {
-        return Ok(SearchScope::Library);
-    };
+pub(crate) fn gated(view: GatedView, fresh: &Fresh) -> Result<SearchScope, GateError> {
     let mut keeper = GateKeeper::new();
-    keeper.open(view, &PassphraseJustGiven)?;
+    keeper.open(view, fresh)?;
     keeper.guard(view).map(SearchScope::Gated)
 }
 

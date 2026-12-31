@@ -128,6 +128,8 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # Tests count how often the library is gone through.
 capsule-library = { path = "../capsule-library", features = ["test-support"] }
+# The key store in memory (`remember::testing`).
+capsule-app = { path = "../capsule-app", features = ["test-support"] }
 # AVIF fixtures, for the test that no platform decoder reads a guest's. At the commit
 # `[patch.crates-io]` in the root manifest names.
 gamut-avif = "3.0.0"

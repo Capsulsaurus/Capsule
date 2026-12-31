@@ -203,7 +203,8 @@ impl Workspace {
     }
 
     /// Whether `asset_id` is hidden, or the photo it is attached to is.
-    pub(crate) fn is_hidden_with_photo(&self, asset_id: &Uuid) -> bool {
+    #[must_use]
+    pub fn is_hidden_with_photo(&self, asset_id: &Uuid) -> bool {
         let hidden = |id: &Uuid| self.is_hidden(id);
         hidden(asset_id) || self.photo_of(asset_id).as_ref().is_some_and(hidden)
     }

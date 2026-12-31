@@ -198,6 +198,14 @@ To use the copy, copy it back to a local disk and open it there. Every command t
 so a library on a read-only disk or in a snapshot cannot be opened yet. Do not work in two copies of one library:
 they do not merge. For a second computer, see [](#sync-another-machine).
 
+**Let your computer remember a library.** On Linux, `capsule library remember --library ./photos` keeps what opens
+the library in the key store of your desktop, such as GNOME Keyring. Commands then ask for no passphrase. Any program you
+run on this computer, and anyone who can sign in as you, could then open this library. Choose a long passphrase and write
+it down all the same: another computer needs it, and so do hidden photos, the trash and `capsule auth rotate-keys`.
+`capsule library remembered` lists the libraries, and `capsule library forget --library ./photos` ends it. When a
+command can't reach the key store, as over a remote login or in a container without your desktop's session, it says so for
+a library that you let the computer remember, and asks for the passphrase.
+
 **The passphrase cannot be changed.** No command does that yet, and nobody can reset it. The copies are locked with
 it, so keep it written down, and not beside them.
 

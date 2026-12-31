@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use capsule_app::open::{DEFAULT_ALBUM_NAME, OpenError, Opener};
+use capsule_app::open::{Credential, DEFAULT_ALBUM_NAME, OpenError, Opener};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
@@ -24,7 +24,7 @@ use capsule_library::import::{
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews, SearchScope,
     StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
@@ -128,6 +128,7 @@ pub mod syncverify;
 mod trash;
 pub mod tui;
 mod two_factor;
+mod unlock;
 pub mod utils;
 pub mod verify;
 
@@ -694,6 +695,20 @@ async fn dispatch(command: Commands) -> Result<()> {
             LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
             LibraryCommands::Info { path, json } => library::info(&path, json)?,
             LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
+            LibraryCommands::Remember {
+                library,
+                passphrase_stdin,
+                json,
+            } => unlock::remember(&library, passphrase_stdin, json)?,
+            LibraryCommands::Forget { library, id, json } => {
+                let which = match (&library, id) {
+                    (Some(library), _) => unlock::Which::At(library),
+                    (None, Some(id)) => unlock::Which::Id(id),
+                    (None, None) => return Err(usage("Name the library with --library or --id.")),
+                };
+                unlock::forget(which, json)?;
+            }
+            LibraryCommands::Remembered { json } => unlock::list(json)?,
             LibraryCommands::RepairConfig { path, name, json } => {
                 library::repair_config(&path, name, json)?;
             }
@@ -761,8 +776,21 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 use tui::library::catalogue;
-                let ws = open_workspace(&library, passphrase_stdin)?;
+                let (ws, gate) = open_gated(&library, passphrase_stdin)?;
                 let mut listing = catalogue::listing(&catalogue::collect(&ws), view.into());
+                if !gate.is_passed() {
+                    let ids = ws.asset_ids().into_iter();
+                    let gated = ids
+                        .filter(|id| ws.is_hidden(id) || ws.is_trashed(id))
+                        .collect();
+                    let left_out = listing.leave_out(&gated);
+                    if left_out > 0 {
+                        tell(format_args!(
+                            "Left out: {left_out} photos that are hidden or in the trash. \
+                             --passphrase-stdin takes the passphrase and lists them too."
+                        ));
+                    }
+                }
                 let place = LocationQuery::new(bbox, near);
                 if let Some(place) = place {
                     listing.keep(&ws.assets_at(place)?);
@@ -1056,7 +1084,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let ws = open_workspace(&library, passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library, passphrase_stdin)?;
+            // It writes every original of the scope, and which of them are hidden is not known before
+            // the server's records are read.
+            gate.open(&ws)?;
             let scope = match (album, asset) {
                 (Some(album), _) => restore::RestoreScope::Album(album),
                 (None, Some(asset)) => restore::RestoreScope::Asset(asset),
@@ -1187,7 +1218,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             json,
         } => {
             let languages = Languages::new(languages)?;
-            let ws = open_workspace(&library, passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library, passphrase_stdin)?;
             let failed = |error: &show::ShowError| {
                 failed(
                     error,
@@ -1195,6 +1226,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             };
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
+            if ws.is_hidden_with_photo(&id) || ws.is_trashed(&id) {
+                gate.open(&ws)?;
+            }
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
             let place = ws.place_of(&id, &languages)?.map(Into::into);
             let view = show::collect(&ws, &id, place).ok_or_else(missing)?;
@@ -1741,9 +1775,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let passphrase = ask::library_passphrase(&library, passphrase_stdin)?;
+            let unlock = unlock::unlock(&library, passphrase_stdin)?;
             let options = doctor::Options { deep, budget, json };
-            doctor::run(&library, &passphrase, options).await?;
+            doctor::run(&library, unlock.credential(), options).await?;
         }
 
         // ── Server info ───────────────────────────────────────────────────
@@ -1942,20 +1976,12 @@ async fn auth_register(
         )?
     };
 
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
-    let mut workspace = as_capsule_cli(
-        Workspace::open_watched(
-            library,
-            passphrase.as_bytes(),
-            DeviceTier::Normal.params(),
-            &mut opening::told(library),
-        )
-        .map_err(|e| {
-            let why = describe_open_error(&e);
-            failed(&e, format!("Could not create the account: {why}"))
-        })?,
-    );
+    let mut workspace = open_as_it_is(library, unlock.credential()).map_err(|e| {
+        let why = describe_open_error(&e);
+        failed(&e, format!("Could not create the account: {why}"))
+    })?;
     warn_unanchored(&workspace);
 
     tell("Creating your Capsule account…".green());
@@ -2554,16 +2580,9 @@ async fn auth_escrow(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let mut workspace = as_capsule_cli(
-        Workspace::open_watched(
-            library,
-            passphrase.as_bytes(),
-            DeviceTier::Normal.params(),
-            &mut opening::told(library),
-        )
-        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
-    );
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
+    let mut workspace = open_as_it_is(library, unlock.credential())
+        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?;
     warn_unanchored(&workspace);
 
     let current = match current {
@@ -2784,7 +2803,8 @@ async fn auth_rotate_keys(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let passphrase = ask::library_passphrase(library, stdin.0)?;
-    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told(library))?;
+    let mut workspace =
+        open_workspace_with(library, (&**passphrase).into(), &mut opening::told(library))?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
@@ -3320,11 +3340,20 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 ///
 /// When the open found sidecars no provenance chain anchors, the [`unanchored_notice`] goes to
 /// stderr, so every verb over such a library says why some assets are missing.
+///
+/// What opens it is the passphrase, or what this computer remembers ([`unlock::unlock`]).
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let ws = open_workspace_with(library, &passphrase, &mut opening::told(library))?;
+    open_gated(library, passphrase_stdin).map(|(ws, _)| ws)
+}
+
+/// [`open_workspace`] for a command that can show hidden photos or the trash, which are behind the
+/// returned gate.
+fn open_gated(library: &Path, passphrase_stdin: bool) -> Result<(Workspace, unlock::Gate)> {
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
+    let ws = open_workspace_with(library, unlock.credential(), &mut opening::told(library))?;
     warn_unanchored(&ws);
-    Ok(ws)
+    unlock::offer_to_replace(&ws, &unlock);
+    Ok((ws, unlock::Gate::of(&unlock)))
 }
 
 /// Print the [`unanchored_notice`] of `ws` to stderr, when there is one.
@@ -3376,7 +3405,10 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             dry_run,
             run,
         } => {
-            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library.library, library.passphrase_stdin)?;
+            if what.include_hidden {
+                gate.open(&ws)?;
+            }
             let finder = dataset_store()?.geocoder()?;
             let languages = Languages::new::<&str>([])?;
             let places = Places {
@@ -3402,8 +3434,11 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             run_export(&ws, &plan, &library, run).await
         }
         ExportCommands::Resume { job, library, run } => {
-            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library.library, library.passphrase_stdin)?;
             let plan = ws.export_plan(&job)?;
+            if plan.options.include_hidden {
+                gate.open(&ws)?;
+            }
             let existing = plan.destination.ancestors().find(|path| path.is_dir());
             let free = existing.and_then(|path| available_bytes(path).ok());
             for warning in export::warnings(&plan, free) {
@@ -3522,8 +3557,11 @@ fn search_command(command: SearchCommands) -> Result<()> {
         finish(json, &Done(document), |_| print!("{lines}"))
     };
     let open = |args: &SearchArgs| -> Result<_> {
-        let ws = open_workspace(&args.library, args.passphrase_stdin)?;
-        let scope = search::scope(&ws, args.view.map(Into::into))?;
+        let (ws, gate) = open_gated(&args.library, args.passphrase_stdin)?;
+        let scope = match args.view {
+            Some(view) => search::gated(view.into(), &gate.open(&ws)?)?,
+            None => SearchScope::Library,
+        };
         Ok((ws, scope))
     };
     match command {
@@ -3830,14 +3868,14 @@ fn describe_open_error(error: &LifecycleError) -> String {
     }
 }
 
-/// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
+/// [`open_workspace`] with what opens it already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(
     library: &Path,
-    passphrase: &str,
+    credential: Credential<'_>,
     watch: &mut dyn FnMut(OpenProgress),
 ) -> Result<Workspace> {
-    let opened = opener().open_watched(library, passphrase, watch);
+    let opened = opener().open_watched(library, credential, watch);
     opened.map_err(|e| match &e {
         OpenError::Library(cause) => {
             let why = describe_open_error(cause);
@@ -3861,13 +3899,13 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
         )));
     }
     // Nothing may be printed over its screen.
-    open_workspace_with(library, passphrase, &mut |_| ())
+    open_workspace_with(library, passphrase.into(), &mut |_| ())
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
-fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    opener().open_as_it_is(library, passphrase, &mut opening::told(library))
+fn open_as_it_is(library: &Path, credential: Credential<'_>) -> Result<Workspace, LifecycleError> {
+    opener().open_as_it_is(library, credential, &mut opening::told(library))
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports
@@ -4655,7 +4693,10 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     } = run;
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let mut ws = open_workspace(library, passphrase_stdin)?;
+    let (mut ws, gate) = open_gated(library, passphrase_stdin)?;
+    if ws.shares_hidden(scope) {
+        gate.open(&ws)?;
+    }
     let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
     let request = share::CreateRequest {
         scope,

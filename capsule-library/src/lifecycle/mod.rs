@@ -1160,6 +1160,12 @@ impl Workspace {
         &self.root
     }
 
+    /// What the person called the library.
+    #[must_use]
+    pub fn library_name(&self) -> &str {
+        &self.library.config().library_name
+    }
+
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {
         Record::Chain.path_in(&self.dir_of(asset), &asset.asset_id)
     }

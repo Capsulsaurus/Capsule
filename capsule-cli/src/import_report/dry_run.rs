@@ -387,11 +387,8 @@ impl Opened {
             tracing::debug!("import dry run: the library has no account yet; none is made");
             return Ok(Self::New(Box::new(library)));
         }
-        let passphrase = crate::read_password(
-            passphrase_stdin.then_some("--passphrase-stdin"),
-            "Library passphrase".to_string(),
-        )?;
-        let ws = crate::open_as_it_is(root, &passphrase).map_err(|e| failed_to_open(&e))?;
+        let unlock = crate::unlock::unlock(root, passphrase_stdin)?;
+        let ws = crate::open_as_it_is(root, unlock.credential()).map_err(|e| failed_to_open(&e))?;
         crate::warn_unanchored(&ws);
         Ok(Self::Used(Box::new(ws)))
     }
