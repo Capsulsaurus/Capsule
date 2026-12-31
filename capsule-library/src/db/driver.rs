@@ -13,7 +13,7 @@ use crate::db::rows::{
 };
 
 /// What the index says of the members of stacks ([`DatabaseDriver::stack_roles`]).
-pub(crate) type StackRoles = HashMap<(Uuid, Uuid), (bool, Option<bool>)>;
+pub(crate) type StackRoles = HashMap<(Uuid, Uuid), (bool, Option<bool>, Option<bool>)>;
 
 pub struct DatabaseDriver {
     pub(in crate::db) conn: Connection,
@@ -528,17 +528,18 @@ impl DatabaseDriver {
     }
 
     /// Every member that the index has of a stack, by the stack and the asset: whether it is the
-    /// primary, and whether it is hidden behind another, which is `None` where it has no row
-    /// of its own. A row without two ids is left out, as if it were not there.
+    /// primary, whether it is hidden behind another, and whether it is a hidden asset. The last two are
+    /// `None` where it has no row of its own. A row without two ids is left out, as if it were not there.
     pub(crate) fn stack_roles(&self) -> Result<StackRoles, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT m.stack_id, m.asset_id, m.member_role = 'primary', a.is_stack_hidden
+            "SELECT m.stack_id, m.asset_id, m.member_role = 'primary', a.is_stack_hidden,
+                    a.is_hidden
              FROM stack_members m JOIN asset_stacks s ON s.id = m.stack_id
              LEFT JOIN assets a ON a.uuid = m.asset_id",
         )?;
         let rows = stmt.query_map([], |row| {
             let id = |at| row.get(at).map(|id: String| Uuid::parse_str(&id).ok());
-            Ok((id(0)?, id(1)?, (row.get(2)?, row.get(3)?)))
+            Ok((id(0)?, id(1)?, (row.get(2)?, row.get(3)?, row.get(4)?)))
         })?;
         rows.filter_map(|row| match row {
             Ok((stack, asset, role)) => Some(Ok(((stack?, asset?), role))),

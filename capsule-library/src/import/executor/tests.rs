@@ -15,7 +15,7 @@ use crate::import::planner::{ImportConfig, plan};
 use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
-use crate::lifecycle::Unwritable;
+use crate::lifecycle::{BulkVerb, Unwritable};
 
 fn noop_event(_: ImportProgressEvent) {}
 
@@ -897,6 +897,42 @@ fn a_new_file_beside_a_held_one_is_imported_and_stacked_with_it() {
         // A third run finds every member held.
         let again = import_all(&mut ws, src.path());
         assert_eq!((again.imported_count(), again.duplicate_count()), (0, 2));
+    }
+}
+
+/// Whoever hid a photo has not hidden the file that comes later: it was shown, and shared and exported,
+/// with the same picture. The JPEG would even stand for the stack in the timeline.
+#[test]
+fn a_file_that_joins_a_hidden_photo_is_hidden_with_it() {
+    for (first, later) in [
+        (&["a.jpg"][..], "a.arw"),
+        (&["a.arw"], "a.jpg"),
+        (&["a.arw", "a.jpg"], "a.heic"),
+        (&["a.arw", "a.heic"], "a.jpg"),
+    ] {
+        let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = signed_workspace(lib_dir.path());
+        for name in first {
+            write_files(src.path(), &[(name, name.as_bytes())]);
+        }
+        import_all(&mut ws, src.path());
+        let hidden = ws.asset_ids();
+        ws.apply_bulk(&hidden, BulkVerb::Hide, false).unwrap();
+
+        write_files(src.path(), &[(later, later.as_bytes())]);
+        assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+        assert_eq!(ws.asset_ids().len(), first.len() + 1);
+        for id in ws.asset_ids() {
+            let marked = ws.asset(&id).unwrap().sidecar.hidden.get();
+            assert_eq!(marked, Some(&true), "{first:?}, then {later}");
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+        assert!(ws.db().query_timeline(0, 10).unwrap().is_empty(), "{later}");
+
+        // It comes back with the stack.
+        ws.apply_bulk(&hidden, BulkVerb::Unhide, false).unwrap();
+        assert!(ws.asset_ids().iter().all(|id| !ws.is_hidden(id)));
+        assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 1);
     }
 }
 
@@ -2679,6 +2715,52 @@ fn folders_become_albums_once_and_only_new_assets_are_flagged() {
     assert_eq!((again.imported_count(), again.duplicate_count()), (0, 5));
     assert_eq!(ws.albums().len(), albums);
     assert_eq!(ws.assets_by_cull(CullFlag::Pick).len(), 5);
+}
+
+/// A RAW that is moved into the library, with the folders as albums, joins its JPEG that was hidden
+/// before, in the album of its folder, and is hidden with it. A newer copy of the JPEG elsewhere does not
+/// part them.
+#[test]
+fn a_relocated_raw_joins_its_hidden_jpeg_in_the_album_of_its_folder() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let import = |ws: &mut Workspace| {
+        let config = ImportConfig {
+            import_mode: ImportMode::Relocate,
+            folders: Some(folders_of(ws, src.path())),
+            ..ImportConfig::default()
+        };
+        let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        execute(&planned, ws, &config, noop_event, &CancellationToken::new()).unwrap()
+    };
+    write_files(src.path(), &[("Trip/a.jpg", b"the jpeg")]);
+    assert_eq!(import(&mut ws).imported_count(), 1);
+    let jpeg = ws.asset_ids()[0];
+    let trip = ws.asset(&jpeg).unwrap().album_id;
+    assert_eq!(ws.album_name(&trip), Some("Trip"));
+    ws.apply_bulk(&[jpeg], BulkVerb::Hide, false).unwrap();
+
+    let files = [
+        ("Trip/a.jpg", b"the jpeg".as_slice()),
+        ("Trip/a.arw", b"the raw"),
+        ("Unsorted/a.jpg", b"the jpeg"),
+    ];
+    write_files(src.path(), &files);
+    plan_in_order(src.path(), &["Unsorted", "Trip"]);
+    let summary = import(&mut ws);
+    assert_eq!(summary.imported_count(), 1);
+    let raw = became(&summary, &src.path().join("Trip/a.arw")).0.unwrap();
+    assert!(!src.path().join("Trip/a.arw").exists(), "it was moved");
+
+    assert_eq!(ws.asset(&raw).unwrap().album_id, trip);
+    let stack = |id| ws.stack_place(id).map(|place| place.stack_id);
+    assert!(stack(&raw).is_some() && stack(&raw) == stack(&jpeg));
+    let marked = ws.asset(&raw).unwrap().sidecar.hidden.get();
+    assert_eq!(marked, Some(&true));
+    assert!(ws.db().query_timeline(0, 10).unwrap().is_empty());
+    let named = ws.albums().into_iter().any(|(_, name)| name == "Unsorted");
+    assert!(!named, "a folder of doubles makes no album");
 }
 
 /// A folder of copies makes no album, unless the first copy fails and one of them is imported.

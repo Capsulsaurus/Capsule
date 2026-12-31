@@ -41,6 +41,7 @@ use uuid::Uuid;
 pub(super) use self::carry::went_to;
 use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_original};
 use super::duplicates::{TextField, left_behind};
+use super::held_assets::marked_hidden;
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
     AssetState, LifecycleError, Result, SealedMetadata, Workspace, asset_is_deleted, now_rfc3339,
@@ -233,11 +234,17 @@ impl Workspace {
         album_id: Uuid,
         photo: Option<Uuid>,
     ) -> Result<Uuid> {
-        let source = self
+        let mut source = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?
             .clone();
+        // The stack that hides the source does not go along. Marked before the copy is made, which gives
+        // what it takes the depth of its own first record.
+        if self.is_hidden(asset_id) && !marked_hidden(&source) {
+            let stamp = self.next_stamp(asset_id)?;
+            source.sidecar.hidden.set(true, stamp);
+        }
         let from = self.album(&source.album_id)?;
         let original = source
             .chain

@@ -1,6 +1,7 @@
 //! The append-only provenance chain: signing a lifecycle manifest, appending it under the
 //! sealing order (re-signing + re-sealing the sidecar), and the `verify_asset` self-check.
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use capsule_core::crypto::encryption::{
@@ -18,6 +19,7 @@ use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
+use super::held_assets::stack_of;
 use super::{
     AlbumKeys, AssetState, LifecycleError, Result, SealedMetadata, Workspace, now_rfc3339,
     original_error,
@@ -198,6 +200,7 @@ impl Workspace {
     /// to in the same write ([`Self::with_heirs`]), and the files attached to a photo follow it into
     /// and out of the trash ([`Self::with_attached`]).
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
+        let next = self.with_stacks_hidden(next)?;
         let next = self.with_attached(next)?;
         let next = self.with_heirs(next)?;
         let photos: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
@@ -220,9 +223,24 @@ impl Workspace {
     /// [`Self::commit_states`] of `next` and nothing else.
     pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
-        let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
+        let mut ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
+        let mut stacks: BTreeMap<Uuid, bool> = BTreeMap::new();
+        for asset in &next {
+            let before = self.assets.get(&asset.asset_id).and_then(stack_of);
+            for stack in [before, stack_of(asset)].into_iter().flatten() {
+                stacks.insert(stack, self.assets.has_hidden(&stack));
+            }
+        }
         for asset in next {
             self.assets.insert_written(asset);
+        }
+        // The rows of the others in a stack say whether it is hidden too.
+        for (stack, was_hidden) in stacks {
+            if self.assets.has_hidden(&stack) != was_hidden {
+                let others = self.assets.ids_of(&stack).into_iter();
+                let others: Vec<Uuid> = others.filter(|id| !ids.contains(id)).collect();
+                ids.extend(others);
+            }
         }
         let left = self.assets.take_left();
         let written = self.library.db.with_transaction(|| {

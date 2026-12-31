@@ -199,6 +199,25 @@ fn a_purge_after_retention_until_signs_nothing() {
     assert_eq!(chain_on_disk(&ws, capture_utc, &ids[0]).len(), before);
 }
 
+/// An edit in the trash comes after the delete, and a chain is a tombstone by the delete at its head.
+#[test]
+fn a_purge_after_an_edit_in_the_trash_ends_with_a_delete() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 2);
+    ws.soft_delete(&ids[0], 30).unwrap();
+    ws.set_hidden(&ids[0], true).unwrap();
+    let until = until_of(&ws, &ids[0]);
+
+    let reissue = ws.purge_at(&ids[0], until).unwrap().reissue.unwrap();
+    assert_eq!(reissue.manifest.core.action, Action::Delete);
+    drop(ws);
+
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    let kept = ws.purged_chain(&ids[0]).expect("a tombstone, not damage");
+    assert_eq!(kept.last(), Some(&reissue));
+    assert_eq!(ws.asset_ids(), [ids[1]]);
+}
+
 #[test]
 fn a_purge_leaves_no_original_derivative_or_cache_file_and_keeps_provenance() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());

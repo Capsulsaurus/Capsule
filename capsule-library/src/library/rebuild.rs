@@ -56,7 +56,7 @@
 //! account), and these are the device's own local plaintext files — the same rule
 //! `Workspace::open`'s add-id sweep follows. Verification is `verify_asset`'s job, on open.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -162,12 +162,13 @@ pub fn rebuild_index_watched(
     // A row whose sidecar is gone would otherwise keep answering location queries.
     library.db.clear_locations()?;
 
+    let hidden_stacks = hidden_stacks(&signed);
     let mut hidden = 0usize;
     let mut trashed = 0usize;
 
     progress.begin(Phase::Indexing, Some(Amount::of_files(signed.len())));
     for found in &signed {
-        let row = index_signed(library, found)?;
+        let row = index_signed(library, found, &hidden_stacks)?;
         progress.done(1, 0);
         hidden += usize::from(row.is_hidden);
         trashed += usize::from(row.is_deleted);
@@ -204,8 +205,9 @@ pub(crate) fn reindex_sidecars(
         .iter()
         .filter_map(|path| decode_signed(path, &media_dir))
         .collect();
+    let hidden_stacks = hidden_stacks(&signed);
     for found in &signed {
-        let row = index_signed(library, found)?;
+        let row = index_signed(library, found, &hidden_stacks)?;
         tracing::debug!(
             asset_id = %row.uuid,
             album_id = ?row.album_id,
@@ -263,8 +265,27 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
     }
 }
 
+/// The stack that the register of `sidecar` puts it in.
+fn signed_stack(sidecar: &SidecarV1) -> Option<Uuid> {
+    Some(sidecar.stack_membership.get()?.as_ref()?.stack_id)
+}
+
+/// The stacks of which a file that is not in the trash is marked hidden. Such a stack is hidden whole.
+fn hidden_stacks(signed: &[SignedOnDisk]) -> HashSet<Uuid> {
+    let marked = signed
+        .iter()
+        .filter(|found| !found.facts.is_deleted && found.sidecar.hidden.get() == Some(&true));
+    marked
+        .filter_map(|found| signed_stack(&found.sidecar))
+        .collect()
+}
+
 /// Upsert `found`'s `assets` row and replace its user tags and location, atomically, returning the row.
-fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, LibraryError> {
+fn index_signed(
+    library: &Library,
+    found: &SignedOnDisk,
+    hidden_stacks: &HashSet<Uuid>,
+) -> Result<AssetRow, LibraryError> {
     let facts = &found.facts;
     // The row already in the index, if any. A rebuild normally runs against a lost index
     // and finds nothing here; when it is run against a live one (`capsule rebuild`), this
@@ -274,8 +295,10 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
         .find_by_uuid(&found.sidecar.uuid.to_string())
         .ok()
         .flatten();
-    let row = signed_asset_row(&found.sidecar, facts, prior.as_ref());
-    let location = LocationRow::project(&found.sidecar, facts.is_deleted);
+    let mut row = signed_asset_row(&found.sidecar, facts, prior.as_ref());
+    let stack = signed_stack(&found.sidecar);
+    row.is_hidden |= stack.is_some_and(|stack| hidden_stacks.contains(&stack));
+    let location = LocationRow::project(&found.sidecar, facts.is_deleted || row.is_hidden);
     let tags: Vec<String> = found.sidecar.tags_user.value().into_iter().collect();
     tracing::trace!(
         asset_id = %row.uuid,

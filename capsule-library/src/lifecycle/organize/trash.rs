@@ -834,9 +834,14 @@ impl Workspace {
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, now = %now))]
     pub fn purge_at(&mut self, asset_id: &Uuid, now: Timestamp) -> Result<PurgeOutcome> {
         let entry = self.require_trashed(asset_id)?;
-        // Here and not only where the re-issue is signed: an expired delete signs nothing.
+        // Here and not only where the re-issue is signed: an expired delete at the head signs nothing.
         self.ensure_editable(asset_id)?;
-        let reissue = if entry.is_expired_at(now) {
+        // The kept chain is a tombstone by the delete at its head. An edit in the trash comes after that.
+        let is_headed_by_delete = {
+            let head = self.assets[asset_id].chain.records().last();
+            head.is_some_and(|head| head.manifest.core.action == Action::Delete)
+        };
+        let reissue = if entry.is_expired_at(now) && is_headed_by_delete {
             None
         } else {
             self.append_lifecycle(
@@ -848,7 +853,7 @@ impl Workspace {
                 }),
                 |_, _| {},
             )?;
-            tracing::info!(previous = ?entry.retention_until, "trash: early purge; signed a shorter-retention delete");
+            tracing::info!(previous = ?entry.retention_until, "trash: signed the delete that a purge ends with");
             self.assets[asset_id].chain.records().last().cloned()
         };
 

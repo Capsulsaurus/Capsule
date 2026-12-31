@@ -193,7 +193,7 @@ fn the_index_equals_brute_force_and_a_saved_search_equals_the_live_one() {
         let brute: HashSet<Uuid> = ws
             .assets
             .values()
-            .filter(|asset| view_of(asset) == View::Visible)
+            .filter(|asset| view_of(&ws, asset) == View::Visible)
             .filter(|asset| {
                 found
                     .compiled
