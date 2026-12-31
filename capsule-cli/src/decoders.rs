@@ -234,7 +234,7 @@ fn notice(report: &HeicReport) -> String {
     )
 }
 
-/// [`notice`], when there is something to tell.
+/// What to tell at the end of a command that left a HEIC without a picture. `None` where none was.
 #[must_use]
 pub fn heic_notice() -> Option<String> {
     heic_turned_away().as_ref().map(notice)

@@ -599,12 +599,14 @@ impl Importer {
             }
             Event::ImportFinished { outcome, cancelled } => self.finish(outcome, cancelled),
             Event::Ended => self.lose_session(),
-            // For the gallery.
-            // For the gallery, and for the page of the edit folder.
+            // For the gallery, and for the page of the edit folder. Nothing in the window makes the
+            // missing pictures yet.
             Event::Saved { .. }
             | Event::NotSaved { .. }
             | Event::Swept { .. }
-            | Event::EditFolder(_) => {}
+            | Event::EditFolder(_)
+            | Event::PicturesProgress(_)
+            | Event::PicturesMade { .. } => {}
         }
     }
 

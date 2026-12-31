@@ -1219,11 +1219,13 @@ impl Gallery {
                 browser.pass_mut().revert_unsaved();
                 is_lost
             }
-            // For the pages of the import and of the edit folder.
+            // For the pages of the import and of the edit folder, and for nobody yet.
             Event::ImportPlanned(_)
             | Event::ImportProgress(_)
             | Event::ImportFinished { .. }
-            | Event::EditFolder(_) => {
+            | Event::EditFolder(_)
+            | Event::PicturesProgress(_)
+            | Event::PicturesMade { .. } => {
                 return;
             }
         };
