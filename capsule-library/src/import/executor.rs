@@ -55,7 +55,7 @@ use crate::import::rejoin::{Rejoined, join_apart, recorded_groups, rejoin};
 use crate::import::relocate::steps::{Step, reach};
 use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
 use crate::import::roots::SourceGone;
-use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, TakenFile, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
 use crate::import::suspects::RunEnd;
@@ -903,10 +903,10 @@ impl<'a> RunCopies<'a> {
 /// `candidate` without its empty and damaged files, with what was read of the others ([`Sources::take`]).
 pub(crate) fn filled_of<'c>(
     candidate: &'c ImportCandidate,
-    (taken, gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+    (taken, gone): (Vec<TakenFile>, Option<ImportStop>),
     decider: &Decider<'_>,
     workspace: &Workspace,
-) -> rusqlite::Result<(Filled<'c, Result<Taken, ReadError>>, Option<ImportStop>)> {
+) -> rusqlite::Result<(Filled<'c, TakenFile>, Option<ImportStop>)> {
     if gone.is_some() {
         // The next run takes all of it.
         let filled = Filled {
@@ -924,7 +924,7 @@ pub(crate) fn filled_of<'c>(
             held.insert(hash);
         }
     }
-    let seen = |taken: &Result<Taken, ReadError>| {
+    let seen = |taken: &TakenFile| {
         let seen = taken.as_ref().ok()?.seen();
         let damage = seen
             .damage
@@ -990,7 +990,7 @@ impl Decided {
     pub(crate) fn of(
         plan: &ImportActionPlan,
         candidate: &ImportCandidate,
-        (taken, mut gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+        (taken, mut gone): (Vec<TakenFile>, Option<ImportStop>),
         decider: &mut Decider<'_>,
         check: &mut HeldCheck,
         workspace: &Workspace,
