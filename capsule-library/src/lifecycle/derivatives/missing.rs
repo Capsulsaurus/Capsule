@@ -185,6 +185,10 @@ impl Job {
             src: &self.original,
             exif: &ExifExtract::default(),
         });
+        if allowance.is_over() {
+            // Somebody waits for the end, and nobody for the pictures.
+            return Ok(Made::GivenUp);
+        }
         Ok(match still.decoded {
             Ok(decoded) => match encode_still_derivatives(&decoded, &self.lacks.wanted) {
                 Ok(encoded) => Made::Encoded(encoded),

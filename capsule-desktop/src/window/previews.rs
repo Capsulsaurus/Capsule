@@ -101,6 +101,8 @@ impl Maker {
             maker.how.upcast_ref(),
         ] {
             part.set_visible(false);
+            part.set_margin_start(6);
+            part.set_margin_end(6);
             maker.side.append(part);
         }
         maker.stop.connect_clicked(glib::clone!(
