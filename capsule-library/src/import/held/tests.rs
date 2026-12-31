@@ -181,6 +181,7 @@ fn a_lost_original_is_put_back_from_an_archive() {
         path: archive.join("a.jpg"),
         asset: fx.asset,
         state: HeldOriginal::Lost,
+        in_trash: false,
     };
     let outcome = member.put_back(&ws);
     assert!(
@@ -197,10 +198,11 @@ fn a_lost_original_in_the_trash_is_put_back_and_stays_in_the_trash() {
     let mut ws = fx.open();
     ws.soft_delete(&fx.asset, 30).unwrap();
     let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
-    assert_eq!(summary.duplicate_count(), 1, "its original is there");
+    assert_eq!(summary.in_trash_count(), 1, "its original is there");
     fs::remove_file(fx.file(".jpg")).unwrap();
     let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
-    assert_eq!(summary.put_back_count(), 1, "{:?}", summary.outcomes);
+    assert_eq!(summary.in_trash_count(), 1, "{:?}", summary.outcomes);
+    assert_eq!(fs::read(fx.file(".jpg")).unwrap(), b"the bytes of a photo");
     assert_eq!(
         ws.db()
             .find_by_uuid(&fx.asset.to_string())
@@ -208,6 +210,65 @@ fn a_lost_original_in_the_trash_is_put_back_and_stays_in_the_trash() {
             .map(|row| row.is_deleted),
         Some(true)
     );
+}
+
+/// Issue #2145: such a file was called a duplicate, and whoever clears the source for that and empties
+/// the trash deletes the last copy.
+#[test]
+fn a_file_whose_copy_is_in_the_trash_is_told_apart_and_no_mode_takes_it() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    ws.soft_delete(&fx.asset, 30).unwrap();
+    let foretold = fx.foretold(&ws);
+    assert!(
+        matches!(foretold[..], [FileForecast::Skip(ImportOutcome::DuplicateInTrash { asset_id })]
+            if asset_id == fx.asset),
+        "{foretold:?}"
+    );
+    for mode in [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate] {
+        let summary = import(&mut ws, fx.source.path(), mode);
+        let [(path, ImportOutcome::DuplicateInTrash { asset_id })] = &summary.outcomes[..] else {
+            panic!("{:?}", summary.outcomes);
+        };
+        assert_eq!((path, *asset_id), (&fx.photo(), fx.asset));
+        assert_eq!(
+            (summary.in_trash_count(), summary.duplicate_count()),
+            (1, 0)
+        );
+        assert_eq!(summary.held_sources(), [], "nothing for a Move to release");
+        assert_eq!(fs::read(fx.photo()).unwrap(), b"the bytes of a photo");
+        assert!(ws.is_trashed(&fx.asset), "nothing takes it out");
+        assert_eq!(ws.asset_ids().len(), 1, "and it is not imported again");
+    }
+    ws.restore(&fx.asset).unwrap();
+    let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+    assert_eq!(
+        (summary.in_trash_count(), summary.duplicate_count()),
+        (0, 1)
+    );
+}
+
+/// A photo that was moved to another album leaves an entry in the trash. The library has the photo all
+/// the same, whichever of the two the index gives first.
+#[test]
+fn a_file_with_a_copy_outside_the_trash_too_is_an_ordinary_duplicate() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    let album = ws.create_album("Trip").unwrap();
+    let moved = ws.move_to_album(&fx.asset, album).unwrap().asset_id;
+    for trashed in [None, Some(moved)] {
+        if let Some(trashed) = trashed {
+            // Then the first entry is the only one outside it.
+            ws.soft_delete(&trashed, 30).unwrap();
+            ws.restore(&fx.asset).unwrap();
+        }
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+        let [(_, ImportOutcome::DuplicateSkipped { existing_uuid })] = &summary.outcomes[..] else {
+            panic!("{:?}", summary.outcomes);
+        };
+        let kept = if trashed.is_some() { fx.asset } else { moved };
+        assert_eq!(*existing_uuid, kept.to_string());
+    }
 }
 
 /// Its records can say what the original was, once they are repaired. Until then nothing is taken for

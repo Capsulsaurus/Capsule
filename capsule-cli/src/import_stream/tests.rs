@@ -166,6 +166,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         outcomes: vec![
             outcome("/src/a.jpg", StreamedState::Released),
             outcome("/src/b.jpg", StreamedState::Duplicate),
+            outcome("/src/c.jpg", StreamedState::DuplicateInTrash),
         ],
         halted: None,
         not_joined: Vec::new(),
@@ -174,6 +175,13 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
     };
     let report = StreamImportReport::new(&plan, &run);
     assert_eq!((report.released, report.duplicates), (1, 1));
+    assert_eq!(report.duplicates_in_trash, 1);
+    assert_eq!(report.outcomes[2].reason.as_deref(), Some(IN_TRASH));
+    let said = summary_lines(&report).join("\n");
+    assert!(
+        said.contains("1 has its copy in the library's trash") && said.contains("/src/c.jpg"),
+        "{said}"
+    );
     let copy = &report.outcomes[1];
     assert_eq!(copy.path, "/src/b.jpg");
     assert_eq!(copy.status, StreamFileStatus::Duplicate);
@@ -184,7 +192,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         .iter()
         .map(|h| (h.source.clone(), h.asset_id))
         .collect();
-    assert_eq!(held, [("/src/b.jpg".into(), asset)]);
+    assert_eq!(held, [("/src/b.jpg".into(), asset)], "none in the trash");
 }
 
 /// What is set aside on purpose is named and counted, and is no failure.

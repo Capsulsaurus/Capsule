@@ -339,19 +339,20 @@ fn a_dry_run_is_told_with_what_there_is_to_say_in_every_language() {
     (report.dated_by_filesystem, report.undated) = (6, 7);
     report.derivatives_deferred = 8;
     (report.empty, report.beside_empty, report.other_empty) = (90, 9, 77);
+    report.duplicates_in_trash = 66;
     report.originals_put_back = 55;
     report.lost_photos_imported = 44;
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         let said = strings.dry_run(&report, bytes);
         // After what failed.
-        for (count, sentence) in [1, 55, 44, 2, 99, 77, 3, 4, 5, 6, 7, 8]
+        for (count, sentence) in [1, 66, 55, 44, 2, 99, 77, 3, 4, 5, 6, 7, 8]
             .iter()
             .zip(&said[1..])
         {
             assert!(sentence.contains(&count.to_string()), "{locale}: {said:?}");
         }
-        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 13);
+        assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 14);
         assert!(!said.concat().contains('{'), "{locale}: {said:?}");
     }
 }

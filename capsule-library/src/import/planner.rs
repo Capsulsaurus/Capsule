@@ -253,8 +253,8 @@ pub struct ImportActionPlan {
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
     pub empty: Vec<(PathBuf, EmptyFile)>,
-    /// The files whose photo the library knows and whose original it lost, and what becomes of them.
-    /// Only [`look_at_held`](Self::look_at_held) finds any.
+    /// The files whose photo the library knows and whose original it lost or has in its trash, and
+    /// what becomes of them. Only [`look_at_held`](Self::look_at_held) finds any.
     pub lost: HashMap<PathBuf, ImportOutcome>,
     /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
     /// files ([`plan_by_reading`]) knows of any.

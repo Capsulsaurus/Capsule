@@ -436,8 +436,10 @@ impl RunRecorder {
                 asset_id = Uuid::parse_str(existing_uuid).ok();
                 RecordedOutcome::Duplicate
             }
-            // The library has the bytes now. Readers of this format know no other word for it.
-            ImportOutcome::OriginalPutBack { asset_id: id } => {
+            // The library has the bytes now, or has them in its trash. Readers of this format know no
+            // other word for it.
+            ImportOutcome::OriginalPutBack { asset_id: id }
+            | ImportOutcome::DuplicateInTrash { asset_id: id } => {
                 asset_id = Some(*id);
                 RecordedOutcome::Duplicate
             }

@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Event, ImportFailure, Session};
-use capsule_cli::import_report::dry_run::DryRunReport;
+use capsule_cli::import_report::FileImportStatus;
+use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
     CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, ImportProgressEvent,
@@ -892,6 +893,12 @@ impl Importer {
         self.draw_group("not_imported", failed, |(path, why)| {
             row(&path.display().to_string(), &why)
         });
+        let in_trash = summary.outcomes.iter();
+        let in_trash =
+            in_trash.filter(|(_, it)| matches!(it, ImportOutcome::DuplicateInTrash { .. }));
+        self.draw_group("in_trash", in_trash, |(path, _)| {
+            row(&path.display().to_string(), "")
+        });
         self.draw_group("not_joined", summary.not_joined.iter(), |file| {
             row(&file.path.display().to_string(), &file.reason)
         });
@@ -938,6 +945,10 @@ impl Importer {
         self.draw_group("not_imported", failed, |file| {
             row(&file.path, file.error.as_deref().unwrap_or_default())
         });
+        let in_trash = report.outcomes.iter();
+        let is_in_trash = DryRunStatus::Not(FileImportStatus::DuplicateInTrash);
+        let in_trash = in_trash.filter(|file| file.status == is_in_trash);
+        self.draw_group("in_trash", in_trash, |file| row(&file.path, ""));
     }
 
     /// The row of a type or a folder, with a button that leaves it out where `pattern` can say so.

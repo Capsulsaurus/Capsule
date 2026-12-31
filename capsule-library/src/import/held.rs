@@ -2,7 +2,8 @@
 //! § Plan & Confirm).
 //!
 //! A row of the index says that the library had the bytes, not that it has them. A file is called a
-//! copy only after a look at the original, because whoever reads that word may delete the file.
+//! copy only after a look at the original, because whoever reads that word may delete the file. For the
+//! same reason one whose photo is in the trash is told apart: that copy goes with the trash.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -20,11 +21,21 @@ use crate::import::staging::{Kept, Staging};
 use crate::import::{ImportActionPlan, PlanCounts};
 use crate::lifecycle::{HeldOriginal, Unopened, Workspace};
 
-/// A member whose photo the library knows, and whose original it does not have.
+/// A member whose photo the library knows, and whose original it does not have, or has in its trash.
 pub(crate) struct LostMember {
     pub(crate) path: PathBuf,
     asset: Uuid,
     state: HeldOriginal,
+    in_trash: bool,
+}
+
+/// Whether `asset` is in the trash. The index says it of one that does not open.
+fn is_in_trash(workspace: &Workspace, asset: &Uuid) -> Result<bool, rusqlite::Error> {
+    if workspace.asset(asset).is_some() {
+        return Ok(workspace.is_trashed(asset));
+    }
+    let row = workspace.db().find_by_uuid(&asset.to_string())?;
+    Ok(row.is_some_and(|row| row.is_deleted))
 }
 
 /// Looks at the originals that the files of one run are copies of.
@@ -45,7 +56,8 @@ impl HeldCheck {
         })
     }
 
-    /// `decision` over `candidate` by what the library has, and the members whose original is lost.
+    /// `decision` over `candidate` by what the library has, and the members whose original is lost or
+    /// in the trash.
     /// `hash` is that of a member, and one that `is_settled` is not looked at.
     ///
     /// # Errors
@@ -133,15 +145,46 @@ impl HeldCheck {
             };
             found = other;
         }
+        let mut in_trash = is_in_trash(workspace, &found.0)?;
+        if in_trash
+            && is_photo
+            && let Some(kept) = self.outside_trash(workspace, bytes)?
+        {
+            (found, in_trash) = (kept, false);
+        }
         let (asset, state) = found;
-        if !matches!(state, HeldOriginal::Here | HeldOriginal::Away) {
+        if in_trash || !matches!(state, HeldOriginal::Here | HeldOriginal::Away) {
             lost.push(LostMember {
                 path: path.to_path_buf(),
                 asset,
                 state,
+                in_trash,
             });
         }
         Ok(Some(Holder::Asset(asset.to_string())))
+    }
+
+    /// A photo with these `bytes` that is not in the trash, such as the entry in another album of one
+    /// that was moved there.
+    fn outside_trash(
+        &self,
+        workspace: &Workspace,
+        bytes: Hash32,
+    ) -> Result<Option<(Uuid, HeldOriginal)>, rusqlite::Error> {
+        for id in workspace.db().ids_by_hash(&bytes.to_hex())? {
+            let Ok(id) = Uuid::parse_str(&id) else {
+                continue;
+            };
+            let state = self.state(workspace, &id);
+            let is_known = matches!(
+                state,
+                HeldOriginal::Here | HeldOriginal::Away | HeldOriginal::Lost
+            );
+            if is_known && !is_in_trash(workspace, &id)? {
+                return Ok(Some((id, state)));
+            }
+        }
+        Ok(None)
     }
 
     /// Take the photos of which nothing is left out of the index, where a photo with their bytes is
@@ -208,16 +251,28 @@ impl LostMember {
 
     /// What an import would do.
     fn foretell(&self) -> ImportOutcome {
-        self.refused().unwrap_or(ImportOutcome::OriginalPutBack {
-            asset_id: self.asset,
-        })
+        self.refused().unwrap_or_else(|| self.held_again())
     }
 
-    /// Put a copy of the source file in the place of the lost original, if it has the signed bytes.
-    /// The source stays where it is, in every mode.
+    /// What is said of the file once the library has the original.
+    fn held_again(&self) -> ImportOutcome {
+        let asset_id = self.asset;
+        if self.in_trash {
+            ImportOutcome::DuplicateInTrash { asset_id }
+        } else {
+            ImportOutcome::OriginalPutBack { asset_id }
+        }
+    }
+
+    /// Put a copy of the source file in the place of the original if that is lost, and if the file has
+    /// the signed bytes. The source stays where it is, in every mode. A photo in the trash stays there.
     pub(crate) fn put_back(&self, workspace: &Workspace) -> ImportOutcome {
         if let Some(refused) = self.refused() {
             return refused;
+        }
+        if matches!(self.state, HeldOriginal::Here | HeldOriginal::Away) {
+            tracing::info!(path = %self.path.display(), asset_id = %self.asset, "import: the library's copy of this file is in the trash; the file is not imported and stays");
+            return self.held_again();
         }
         let put_back = if archive_of(&self.path).is_none() {
             workspace
@@ -237,9 +292,7 @@ impl LostMember {
         match put_back {
             Ok(_) => {
                 tracing::info!(path = %self.path.display(), asset_id = %self.asset, "import: a lost original is back from its copy");
-                ImportOutcome::OriginalPutBack {
-                    asset_id: self.asset,
-                }
+                self.held_again()
             }
             Err(error) => {
                 tracing::error!(path = %self.path.display(), asset_id = %self.asset, %error, "import: a lost original could not be put back");
