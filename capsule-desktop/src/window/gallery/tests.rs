@@ -48,7 +48,7 @@ impl App {
                 write(file);
                 // The newest is the first of the list. Written one after the other, the second would
                 // be that where a new second begins between them.
-                let time = SystemTime::now() - Duration::from_secs(3600 * age);
+                let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 - 3600 * age);
                 let written = std::fs::File::options().write(true).open(file).unwrap();
                 written.set_modified(time).unwrap();
                 ws.import_asset(album, file).unwrap();
