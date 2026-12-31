@@ -102,7 +102,7 @@ impl Segments {
     /// The state after `byte`, which is at `self.at`.
     fn after(&mut self, state: State, byte: u8) -> State {
         match (state, byte) {
-            (State::Between, 0xFF) | (State::Code, 0xFF) => State::Code,
+            (State::Between | State::Code, 0xFF) => State::Code,
             (State::Between, _) | (State::Code, 0) => {
                 self.in_doubt = true;
                 State::Between
