@@ -129,6 +129,7 @@ run = [
   "mise run doc-tables-check",
   "mise run architecture-check",
   "mise run test-layout-check",
+  "mise run lockfiles-check",
   "mise run license-check",
   "mise run build-rust",
   "mise run build-check-wasm",
@@ -303,6 +304,29 @@ if grep -nE 'skipping [^:]+: |skipped: ' "$log" >&2; then
   echo "A skipped container tier is a failure here; check the container CLI (CAPSULE_TEST_CONTAINER_CLI)." >&2
   exit 1
 fi
+'''
+
+# A crate outside the workspace, such as a fuzz crate, has a lock file of its own, which goes stale when a
+# crate that it builds on gets a dependency, and nothing that builds the workspace reads it. Builds
+# nothing: seconds, and the network only for a manifest that cargo has not fetched yet.
+[tasks.lockfiles-check]
+description = "Verify every Cargo.lock still fits its manifests"
+shell = "bash -c"
+run = '''
+stale=0
+seen=0
+while IFS= read -r lock; do
+  seen=$((seen + 1))
+  if ! cargo metadata --locked --format-version 1 --manifest-path "${lock%.lock}.toml" >/dev/null; then
+    echo "lockfiles-check: $lock does not fit its manifests, or cargo could not tell (see above); if it is stale, run cargo metadata on ${lock%.lock}.toml without --locked, and commit it" >&2
+    stale=1
+  fi
+done < <(git ls-files -- 'Cargo.lock' '**/Cargo.lock')
+if [ "$seen" -eq 0 ]; then
+  echo "lockfiles-check: git named no Cargo.lock, so nothing was checked" >&2
+  exit 1
+fi
+exit "$stale"
 '''
 
 # The cargo-fuzz harness (testing plan, `capsule-core` row): one target per decoder of untrusted

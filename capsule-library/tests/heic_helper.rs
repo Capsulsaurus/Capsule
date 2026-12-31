@@ -104,6 +104,12 @@ fn a_photo_that_crashes_the_decoder_is_imported_and_stops_no_run() {
     let still_broken = ws.make_missing_derivatives(&cancel, |_| ()).unwrap();
     assert_eq!((still_broken.complete, still_broken.failed.len()), (2, 2));
     assert_eq!((still_broken.made, still_broken.remaining), (0, 0));
+    for (_, why) in &still_broken.failed {
+        assert!(
+            why.contains("does not say that the file is damaged"),
+            "{why}"
+        );
+    }
 
     // With a decoder that reads them, the same command makes the pictures of these two alone.
     fs::remove_file(scratch.join("crashes")).unwrap();

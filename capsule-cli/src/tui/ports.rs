@@ -1124,6 +1124,7 @@ impl Ports for LocalPorts {
 /// The original `request` names, read as `bytes`.
 fn original_of<'a>(request: &'a PreviewRequest, bytes: &'a [u8]) -> super::library::Original<'a> {
     super::library::Original {
+        path: &request.original,
         bytes,
         ext: &request.ext,
         from_guest: request.from_guest,
