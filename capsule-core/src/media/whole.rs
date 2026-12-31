@@ -79,6 +79,22 @@ impl fmt::Display for Damage {
     }
 }
 
+impl Damage {
+    /// Whether `text`, a reason that was written down, is that of a damage.
+    #[must_use]
+    pub fn is_told_by(text: &str) -> bool {
+        [
+            "cut short: ",
+            "it has no index: ",
+            "the index of its pictures is missing",
+            "its start is lost: ",
+            "written twice: ",
+        ]
+        .iter()
+        .any(|start| text.starts_with(start))
+    }
+}
+
 /// What is odd in a file that may be sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Note {

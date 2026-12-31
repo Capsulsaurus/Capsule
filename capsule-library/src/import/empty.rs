@@ -108,6 +108,13 @@ pub(crate) fn hash_and_watch(mut reader: impl Read) -> io::Result<(Hash32, bool)
     }
 }
 
+/// Whether `reason`, from an import record, says that a file with bytes was left for a whole one to
+/// replace it. One without bytes shows by its size.
+pub(crate) fn waits_for_a_whole_one(reason: &str) -> bool {
+    let is_of_zeros = reason.starts_with("all of its ") && reason.contains(" bytes are zero");
+    is_of_zeros || Damage::is_told_by(reason)
+}
+
 /// Why the file at `path`, of which `seen` is known, is empty, if it is.
 fn emptiness(path: &Path, seen: SeenSource) -> Option<EmptyFile> {
     if seen.hash? == hash_bytes(b"") {
