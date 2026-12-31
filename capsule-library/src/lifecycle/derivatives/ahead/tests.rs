@@ -77,6 +77,29 @@ fn results_come_in_the_order_of_the_jobs() {
     assert_eq!(taken, expected);
 }
 
+/// Who has other things to do looks first whether there is something to take.
+#[test]
+fn a_result_is_ready_once_its_job_is_done() {
+    let go = Mutex::new(false);
+    let gone = Condvar::new();
+    let work = |job: &u64, _: &dyn Allowance| {
+        let go = go.lock().unwrap();
+        drop(gone.wait_while(go, |go| !*go).unwrap());
+        *job
+    };
+    ahead(&[5, 6], PLENTY, work, |mut results| {
+        assert!(!results.is_ready(0, Duration::from_millis(1)));
+        *go.lock().unwrap() = true;
+        gone.notify_all();
+        assert!(results.is_ready(0, Duration::MAX));
+        assert_eq!(results.take(0), Some(5));
+        // One that is over, and one that never was: `take` answers at once.
+        assert!(results.is_ready(0, Duration::MAX));
+        assert!(results.is_ready(2, Duration::MAX));
+        assert_eq!(results.take(1), Some(6));
+    });
+}
+
 /// The allowance holds for everything but the job in turn, which needs none of it to go on. Each job
 /// here needs most of the allowance, and keeps half of that until its result is taken.
 #[test]

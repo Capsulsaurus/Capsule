@@ -927,6 +927,16 @@
     <string name="app_peering_trust_discovered">Não pareado</string>
     <string name="app_peering_trust_paired">Pareado</string>
     <string name="app_peering_trust_revoked">Pareamento revogado</string>
+    <string name="app_pictures_failed">Não foi possível criar as prévias: %s</string>
+    <string name="app_pictures_how">Como obter um decodificador</string>
+    <string name="app_pictures_make">Criar prévias</string>
+    <string name="app_pictures_making">Criando prévias…</string>
+    <string name="app_pictures_no_decoder_given_up">O decodificador do sistema falhou em muitas fotos HEIC seguidas, então o Capsule não o usará de novo até a próxima inicialização. As fotos em si estão seguras.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">Para mostrar fotos HEIC, o Capsule precisa do FFmpeg, que não foi encontrado aqui. As fotos em si estão seguras.</string>
+    <string name="app_pictures_no_decoder_unfit">Este computador tem o FFmpeg %s. Para mostrar fotos HEIC, o Capsule precisa do FFmpeg 7, 8 ou 9. As fotos em si estão seguras.</string>
+    <string name="app_pictures_no_decoder_without_hevc">O FFmpeg deste computador não consegue ler fotos HEIC: %s não tem decodificador HEVC. As fotos em si estão seguras.</string>
+    <string name="app_pictures_stop">Parar</string>
+    <string name="app_pictures_title">Miniaturas e prévias</string>
     <string name="app_places_approximate">Localização aproximada</string>
     <string name="app_places_empty_description">As fotos com dados de localização aparecerão aqui.</string>
     <string name="app_places_empty_title">Nenhum Lugar</string>
@@ -2661,6 +2671,11 @@
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d foto ou vídeo</item>
         <item quantity="other">%d fotos e vídeos</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">Não foi possível criar a prévia de %d foto.</item>
+        <item quantity="many">Não foi possível criar a prévia de %d fotos.</item>
+        <item quantity="other">Não foi possível criar a prévia de %d fotos.</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d foto neste lugar</item>

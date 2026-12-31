@@ -927,6 +927,16 @@
     <string name="app_peering_trust_discovered">Не сопряжено</string>
     <string name="app_peering_trust_paired">Сопряжено</string>
     <string name="app_peering_trust_revoked">Сопряжение отозвано</string>
+    <string name="app_pictures_failed">Не удалось создать превью: %s</string>
+    <string name="app_pictures_how">Как получить декодер</string>
+    <string name="app_pictures_make">Создать превью</string>
+    <string name="app_pictures_making">Создание превью…</string>
+    <string name="app_pictures_no_decoder_given_up">Декодер системы не справился со многими фото HEIC подряд, поэтому Capsule не будет использовать его до следующего запуска. Сами фото в безопасности.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">Чтобы показывать фото HEIC, Capsule нужен FFmpeg, а здесь он не найден. Сами фото в безопасности.</string>
+    <string name="app_pictures_no_decoder_unfit">На этом компьютере установлен FFmpeg %s. Чтобы показывать фото HEIC, Capsule нужен FFmpeg 7, 8 или 9. Сами фото в безопасности.</string>
+    <string name="app_pictures_no_decoder_without_hevc">FFmpeg на этом компьютере не может читать фото HEIC: в %s нет декодера HEVC. Сами фото в безопасности.</string>
+    <string name="app_pictures_stop">Остановить</string>
+    <string name="app_pictures_title">Миниатюры и превью</string>
     <string name="app_places_approximate">Приблизительное местоположение</string>
     <string name="app_places_empty_description">Здесь появятся фото с данными о местоположении.</string>
     <string name="app_places_empty_title">Нет мест</string>
@@ -2687,6 +2697,12 @@
         <item quantity="few">%d фото и видео</item>
         <item quantity="many">%d фото и видео</item>
         <item quantity="other">%d фото и видео</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">Не удалось создать превью для %d фото.</item>
+        <item quantity="few">Не удалось создать превью для %d фото.</item>
+        <item quantity="many">Не удалось создать превью для %d фото.</item>
+        <item quantity="other">Не удалось создать превью для %d фото.</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d фото в этом месте</item>

@@ -15,6 +15,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use uuid::Uuid;
 
+use super::super::previews::how_to;
 use super::super::{notice, page_with_bar, show_notice};
 use super::bar::{Bar, content, labelled};
 use super::facts;
@@ -88,6 +89,7 @@ impl Viewer {
         let refusal = adw::StatusPage::builder()
             .icon_name("image-missing-symbolic")
             .title(strings.get("app.viewer.unreadable.title"))
+            .child(&how_to(strings))
             .build();
         let waiting = gtk4::Spinner::builder()
             .spinning(true)
@@ -328,8 +330,9 @@ impl Viewer {
         self.stack.set_visible_child_name(WAITING);
     }
 
-    /// Say why there is no picture, once, and take away what zooms one.
-    pub(super) fn refuse(&self, reason: &str) {
+    /// Say why there is no picture, once, and take away what zooms one. `can_be_had` when a decoder
+    /// can be installed.
+    pub(super) fn refuse(&self, reason: &str, can_be_had: bool) {
         self.wait();
         self.say(None);
         for (button, ask) in &self.buttons {
@@ -340,6 +343,9 @@ impl Viewer {
         // A description is markup.
         let reason = glib::markup_escape_text(reason);
         self.refusal.set_description(Some(&reason));
+        if let Some(how) = self.refusal.child() {
+            how.set_visible(can_be_had);
+        }
         self.stack.set_visible_child_name(REFUSAL);
     }
 

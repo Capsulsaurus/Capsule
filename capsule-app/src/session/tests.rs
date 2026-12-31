@@ -1032,13 +1032,17 @@ fn missing_pictures_are_made_beside_a_pass() {
         }
     });
     let session = session.unwrap();
-    session.make_pictures().unwrap();
-    assert_eq!(session.make_pictures().err(), Some(ImportRefused::Running));
+    session.make_pictures(Vec::new, |_| ()).unwrap();
+    assert_eq!(
+        session.make_pictures(Vec::new, |_| ()).err(),
+        Some(ImportRefused::Running)
+    );
     let mut order = Vec::new();
     for event in &events {
         match event {
             Event::PicturesProgress(MissingEvent::Found(found)) => {
                 assert_eq!(found, 3);
+                assert!(session.is_reading_for_pictures());
                 session.flag(alone(1, ids[1], Reject), false).unwrap();
                 let ids = vec![ids[1]];
                 let swept = Sweep {
@@ -1058,6 +1062,7 @@ fn missing_pictures_are_made_beside_a_pass() {
                 let made = outcome.unwrap();
                 assert_eq!((made.thumbnails, made.elsewhere, made.remaining), (2, 1, 0));
                 assert!(!cancelled);
+                assert!(!session.is_reading_for_pictures());
                 break;
             }
             event => panic!("{event:?}"),
@@ -1065,8 +1070,105 @@ fn missing_pictures_are_made_beside_a_pass() {
     }
     assert_eq!(order, ["flag", "sweep", "photo", "photo", "photo"]);
     drop(go);
-    let stop = session.make_pictures().expect("the next may start");
+    let stop = session
+        .make_pictures(Vec::new, |_| ())
+        .expect("the next may start");
     stop.cancel();
     session.close();
     assert_eq!(scratch.open().cull_flag(&ids[1]), Reject);
+}
+
+/// A window that is closed waits for the photo that is read, which is none after a crash.
+#[test]
+fn a_crash_while_pictures_are_made_leaves_none_to_wait_for() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.create();
+    let album = ws.default_album_id();
+    let photo = scratch.path("0.png");
+    std::fs::write(&photo, png(900, 600)).unwrap();
+    ws.import_asset(album, &photo).unwrap();
+    std::fs::remove_dir_all(scratch.library().join("derivatives")).unwrap();
+    let (heard, events) = mpsc::channel();
+    let (go, gate) = mpsc::channel::<()>();
+    let session = Session::start(ws, move |event| {
+        let found = matches!(event, Event::PicturesProgress(MissingEvent::Found(_)));
+        heard.send(event).unwrap();
+        if found {
+            let _ = gate.recv();
+        }
+    });
+    let session = session.unwrap();
+    session.make_pictures(Vec::new, |_| ()).unwrap();
+    for event in &events {
+        match event {
+            Event::PicturesProgress(MissingEvent::Found(1)) => {
+                assert!(session.is_reading_for_pictures());
+                session.run(|_| panic!("a task that crashes")).unwrap();
+                go.send(()).unwrap();
+            }
+            Event::Ended => break,
+            event => panic!("{event:?}"),
+        }
+    }
+    assert!(!session.is_reading_for_pictures());
+}
+
+/// Somebody waits for an import, and nobody for the pictures: they stop, and what is asked after the
+/// import is done as before.
+#[test]
+fn the_making_of_pictures_gives_way_to_an_import() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.create();
+    let album = ws.default_album_id();
+    let ids = [900, 1000].map(|width| {
+        let photo = scratch.path(&format!("{width}.png"));
+        std::fs::write(&photo, png(width, 600)).unwrap();
+        ws.import_asset(album, &photo).unwrap()
+    });
+    std::fs::remove_dir_all(scratch.library().join("derivatives")).unwrap();
+    let new = scratch.path("new");
+    std::fs::create_dir(&new).unwrap();
+    std::fs::write(new.join("0.png"), png(1200, 600)).unwrap();
+    let (heard, events) = mpsc::channel();
+    let (go, gate) = mpsc::channel::<()>();
+    let session = Session::start(ws, move |event| {
+        let found = matches!(event, Event::PicturesProgress(MissingEvent::Found(_)));
+        heard.send(event).unwrap();
+        if found {
+            let _ = gate.recv();
+        }
+    });
+    let session = session.unwrap();
+    let stop = session.make_pictures(Vec::new, |_| ()).unwrap();
+    let mut order = Vec::new();
+    for event in &events {
+        match event {
+            Event::PicturesProgress(MissingEvent::Found(_)) => {
+                session.flag(alone(1, ids[0], Pick), false).unwrap();
+                session.import(import_of(&new)).unwrap();
+                assert!(stop.is_cancelled());
+                let refused = session.make_pictures(Vec::new, |_| ()).err();
+                assert_eq!(refused, Some(ImportRefused::Running));
+                go.send(()).unwrap();
+            }
+            Event::PicturesProgress(MissingEvent::Done(_)) => panic!("a photo after the stop"),
+            Event::Saved { .. } => order.push("flag"),
+            Event::PicturesMade { outcome, cancelled } => {
+                assert!(cancelled);
+                assert_eq!(outcome.unwrap().remaining, 2);
+                order.push("pictures");
+            }
+            Event::ImportPlanned(_) | Event::ImportProgress(_) => {}
+            Event::ImportFinished { outcome, cancelled } => {
+                assert!(!cancelled);
+                assert_eq!(outcome.unwrap().imported_count(), 1);
+                break;
+            }
+            event => panic!("{event:?}"),
+        }
+    }
+    assert_eq!(order, ["flag", "pictures"]);
+    session
+        .make_pictures(Vec::new, |_| ())
+        .expect("the import is over");
 }

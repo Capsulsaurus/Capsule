@@ -877,6 +877,7 @@ dependencies = [
 name = "capsule-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "capsule-app",
  "capsule-cli",
  "capsule-core",
@@ -888,6 +889,7 @@ dependencies = [
  "image",
  "jiff",
  "libadwaita",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

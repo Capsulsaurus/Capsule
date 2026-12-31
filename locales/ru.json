@@ -4714,6 +4714,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "Не удалось создать превью: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "Как получить декодер",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {Не удалось создать превью для {count} фото.} few {Не удалось создать превью для {count} фото.} many {Не удалось создать превью для {count} фото.} other {Не удалось создать превью для {count} фото.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "Создать превью",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "Создание превью…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "Декодер системы не справился со многими фото HEIC подряд, поэтому Capsule не будет использовать его до следующего запуска. Сами фото в безопасности.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "Чтобы показывать фото HEIC, Capsule нужен FFmpeg, а здесь он не найден. Сами фото в безопасности.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "На этом компьютере установлен FFmpeg {version}. Чтобы показывать фото HEIC, Capsule нужен FFmpeg 7, 8 или 9. Сами фото в безопасности.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "FFmpeg на этом компьютере не может читать фото HEIC: в {library} нет декодера HEVC. Сами фото в безопасности.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "Остановить",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "Миниатюры и превью",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "Приблизительное местоположение",
     "origin": "machine",

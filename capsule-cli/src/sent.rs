@@ -4,10 +4,16 @@
 //!
 //! [`Workspace::note_sent`]: capsule_library::lifecycle::Workspace::note_sent
 
+use std::path::Path;
+
+use capsule_app::open::sync_store_path;
 use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
 
 use crate::{db, peer, syncstore};
+
+const LEDGER: &str = "the ledger of what was handed to other devices";
+const DATABASE: &str = "the CLI's database";
 
 /// What is known outside the library.
 #[derive(Debug, Default)]
@@ -19,14 +25,21 @@ struct Known {
 }
 
 impl Known {
+    /// [`read`](Self::read) without a runtime, and without creating the CLI's database or bringing
+    /// an older one up to date.
+    fn from_disk(device: Uuid, database: Option<&Path>) -> Self {
+        let mut known = Self::default();
+        known.take(LEDGER, peer::handed_off(device));
+        let listed = database.map_or_else(|| Ok(Vec::new()), syncstore::listed_at);
+        known.take(DATABASE, listed);
+        known
+    }
+
     /// Of `device`. One source that cannot be read does not hide the other.
     async fn read(device: Uuid) -> Self {
         let mut known = Self::default();
-        known.take(
-            "the ledger of what was handed to other devices",
-            peer::handed_off(device),
-        );
-        known.take("the CLI's database", listed().await);
+        known.take(LEDGER, peer::handed_off(device));
+        known.take(DATABASE, listed().await);
         known
     }
 
@@ -54,6 +67,13 @@ pub(crate) async fn note(ws: &Workspace) -> Vec<String> {
     note_known(ws, known)
 }
 
+/// [`note`] for the desktop app, which does this each time that it looks for missing pictures and is
+/// not in an async context. It only reads.
+pub fn note_from_disk(ws: &Workspace) -> Vec<String> {
+    let database = sync_store_path();
+    note_known(ws, Known::from_disk(ws.device_id(), database.as_deref()))
+}
+
 fn note_known(ws: &Workspace, known: Known) -> Vec<String> {
     ws.note_sent(known.sent);
     if known.unread.is_empty() {
@@ -73,3 +93,6 @@ fn note_known(ws: &Workspace, known: Known) -> Vec<String> {
 pub(crate) async fn known_for_push(device: Uuid) -> Vec<Uuid> {
     Known::read(device).await.sent
 }
+
+#[cfg(test)]
+mod tests;

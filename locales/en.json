@@ -3587,6 +3587,50 @@
     "message": "{done} of {total}",
     "context": "How much data is done of all there is. Both are amounts such as \"85 MB\"."
   },
+  "app.pictures.title": {
+    "message": "Thumbnails and previews",
+    "context": "Accessible name of the progress bar beside the photos in the Linux app while missing thumbnails and previews are made."
+  },
+  "app.pictures.making": {
+    "message": "Making previews…",
+    "context": "Status beside the photos in the Linux app, at the start of a line that goes on with numbers. It makes the thumbnails and previews that the library does not have."
+  },
+  "app.pictures.stop": {
+    "message": "Stop",
+    "context": "Button that stops the making of missing previews in the Linux app. What was made stays."
+  },
+  "app.pictures.make": {
+    "message": "Make Previews",
+    "context": "Button in the Linux app that goes on with making missing previews after the user stopped it, or after it failed."
+  },
+  "app.pictures.how": {
+    "message": "How to Get a Decoder",
+    "context": "Button in the Linux app that opens the page of the documentation on how to install something that reads HEIC photos."
+  },
+  "app.pictures.failed": {
+    "message": "The previews couldn't be made: {detail}",
+    "context": "Notice in the Linux app when the library could not take the previews, such as on a full disk. {detail} is a technical message in English."
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {No preview could be made of {count} photo.} other {No preview could be made of {count} photos.}}",
+    "context": "Notice in the Linux app after missing previews were made. {count} is the number of photos that could not be read."
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "The FFmpeg on this computer can't read HEIC photos: {library} has no HEVC decoder. The photos themselves are safe.",
+    "context": "Shown in place of a HEIC photo in the Linux app, and beside the photos. {library} is the path of a file. FFmpeg and HEVC are names."
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "This computer has FFmpeg {version}. To show HEIC photos, Capsule needs FFmpeg 7, 8 or 9. The photos themselves are safe.",
+    "context": "Shown in place of a HEIC photo in the Linux app, and beside the photos. {version} is a number such as 6. FFmpeg is a name."
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "To show HEIC photos, Capsule needs FFmpeg, and none was found here. The photos themselves are safe.",
+    "context": "Shown in place of a HEIC photo in the Linux app, and beside the photos. FFmpeg is the name of a program library."
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "The system's decoder failed at many HEIC photos in a row, so Capsule doesn't use it again until the next start. The photos themselves are safe.",
+    "context": "Shown in place of a HEIC photo in the Linux app, and beside the photos. The decoder is a part of the system, not of Capsule."
+  },
   "app.open_library.unlock.action": {
     "message": "Unlock",
     "context": "Button (verb) that opens the library with the passphrase that was typed."
