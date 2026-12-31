@@ -10,6 +10,10 @@ publish.workspace = true
 # choose a preview, and cull it. The CLI and the Linux app share it. No widget, terminal or
 # argument-parser crate belongs here.
 
+[features]
+# `remember::testing`, a key store in memory. For a dev-dependency only.
+test-support = []
+
 [dependencies]
 capsule-core = { path = "../capsule-core" }
 capsule-library = { path = "../capsule-library" }
@@ -29,6 +33,17 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
+# What a key store returns is wiped (`remember`).
+zeroize = { workspace = true }
+
+# The key store of a Linux desktop, for a library the person lets the computer remember
+# (`remember`). Pure Rust, over the session bus: no C library is linked.
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6.0.0", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+tokio = { workspace = true, features = ["rt", "time"] }
+# The errors of the bus, to tell a key store that is absent from one that refuses. The version
+# `secret-service` has.
+zbus = { version = "6.11.1", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 # A test library derives its wrap key at a token cost, which a shipping build refuses.
