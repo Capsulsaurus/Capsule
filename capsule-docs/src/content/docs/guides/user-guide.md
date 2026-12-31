@@ -75,6 +75,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   now and then, and `--progress json` prints it for a script.
 - What needs your attention is at the end of the report, with the first files by name. `capsule imports list
   --library ./photos` names each import, and `capsule imports show` lists all files of one.
+- The whole report, with every file by name, is also kept in a file in the library. The last line of the import
+  names it, and `capsule imports report --library ./photos` prints the last one again.
 - A photo that you threw away is not imported again. If its copy in the library is in the trash, the report
   says so under what needs your attention, and the file stays where it is, also with `--move` and
   `--relocate`. Emptying the trash deletes the library's copy, so keep the file, or bring the photo back with
@@ -399,7 +401,7 @@ walk are in the library; once they are gone, so is that context.
     album has a new id there, and earlier records do not name it. So ask for the id it had before as well, which
     `imports find` shows as `asset_id`. Then use `imports find` on each further path this gives.
 
-  Then delete `.library/imports/<run id>.jsonl` in the library for each of them, while Capsule is not running. This
+  Then delete `.library/imports/<run id>.jsonl` and `<run id>.report.txt` in the library for each of them, while Capsule is not running. This
   forgets where every photo of those imports came from, and changes no photo.
 
 ## Something is missing or renamed

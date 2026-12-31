@@ -41,20 +41,35 @@ is a newer one, such as an automatic one, `zfs rollback` refuses and names `-r`,
 **2. Try the smallest folder.** You choose the passphrase here. Write it down, because nobody can reset it.
 
 ```sh
-capsule import ./2019 --library ./library --relocate --dry-run   # changes nothing; read "Needs attention:"
-capsule import ./2019 --library ./library --relocate             # good: "Done:", the same numbers
+capsule import ./2019 --library ./library --relocate --dry-run | tee -i /mnt/backup/dry-run-2019.txt   # changes nothing
+capsule inspect --decode ./2019 | tee -i /mnt/backup/inspect-2019.txt    # finds more damage; as slow as an import
+capsule import ./2019 --library ./library --relocate | tee -i /mnt/backup/import-2019.txt   # good: "Done:", the same numbers
 capsule library check --content --library ./library              # good: "0 problem(s) found"
 ```
 
-Both imports list under `Needs attention:` what to look at. A file that
+Keep the `-i` of `tee`, because Ctrl-C ends `tee` before the report without it, and give each run a file name of its own.
+The import also keeps its report in the library, and `capsule imports report --library ./library` prints the last one.
+
+**Read the first two outputs before the import.** Now you can still take a whole file from the other copy. The import checks
+how a JPEG, HEIC, TIFF, MP4, MOV or most RAW files are built and says of the others, such as PNG or CR3, that they "could
+not be checked for damage". `inspect --decode` decodes every photo it can. Look yourself at what neither can tell, and
+play a few videos, which nothing here decodes.
+
+Both imports list under `Needs attention:` what to look at. An import that left a photo or any other file ends with exit
+code 8, not 0, so `&&` after it does not go on, and after `| tee` the code is that of `tee`. A file that
 could not be read is not in the library. An empty photo or video is not either: it is probably a failed copy and stays
 where it is. Look for a whole one on the phone or in a backup, put it at the same place, and import again.
 
 **3. Import the rest.** Close programs that use the files, and stop sync tools. Name the folders beside `library`, not the
-one around it.
+one around it. **Import sorted folders first, and unsorted ones in a run after them.** Of a photo that is there twice, one
+run takes the copy that was changed last, whichever folder it is in, and that folder decides its album. Only a RAW with
+its JPEG in one folder goes before a copy of one of the two elsewhere. The other copies stay where they are.
+
+An import with `--relocate` needs 256 MiB free, 64 KiB for each file and up to 640 KiB for the preview of each photo. For
+100,000 photos that is up to 67 GiB. It stops before it runs out of room, and goes on when you run it again.
 
 ```sh
-capsule import ./2020 --library ./library --relocate             # takes several folders at once too
+capsule import ./2020 --library ./library --relocate | tee -i /mnt/backup/import-2020.txt   # takes several folders too
 capsule library check --content --library ./library              # reads every photo back
 find . -path ./library -prune -o -type f -print                  # what stayed behind, such as copies and empty files
 capsule library previews --library ./library                     # makes the previews that are missing, if any
