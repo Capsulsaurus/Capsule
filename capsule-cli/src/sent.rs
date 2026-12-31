@@ -67,8 +67,9 @@ pub(crate) async fn note(ws: &Workspace) -> Vec<String> {
     note_known(ws, known)
 }
 
-/// [`note`] for the desktop app, which does this each time that it looks for missing pictures and is
-/// not in an async context. It only reads.
+/// Tell `ws` what was sent, as `capsule library previews` does, for the desktop app: it does this each
+/// time that it looks for missing pictures, and is not in an async context. Only reads. Returns what
+/// could not be read: every photo is then noted as sent, unless the library is on no server.
 pub fn note_from_disk(ws: &Workspace) -> Vec<String> {
     let database = sync_store_path();
     note_known(ws, Known::from_disk(ws.device_id(), database.as_deref()))

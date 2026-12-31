@@ -1,10 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { git } from './git.mjs';
 
-const root = mkdtempSync(join(tmpdir(), 'capsule-git-'));
+// git prints the real path, and the folder for temporary files is a link on macOS.
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'capsule-git-')));
 
 afterEach(() => {
     vi.unstubAllEnvs();
