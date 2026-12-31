@@ -59,6 +59,7 @@ Frequently used tasks:
   CI runs them in its `desktop` job.
 - `install-cli` and `install-desktop`: a release build of the CLI in cargo's `bin` directory, and of the
   Linux app in `~/.local` with its launcher entry and icon.
+- `profile-build`: what makes a release build slow ([](#profiling-the-compiler)).
 - `rehearse-import`: a whole import of generated files with the release build of the CLI, killed on the way and
   compared byte for byte ([](/development/performance/#validation)). Run it by hand; no gate does.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
@@ -190,6 +191,21 @@ BLOB_ROOT=./target/capsule-server-blobs \
 ```
 
 `perf record --call-graph dwarf` works on the same binary.
+
+## Profiling the compiler
+
+```bash
+mise run profile-build          # the Linux app, as install-desktop builds it
+mise run profile-build cli      # or server
+```
+
+It builds the program from nothing with the `release` profile, in `target/profile-build`, so it takes as long as a
+first release build and leaves `target/release` alone. Then it prints the slowest crates and build scripts, and the
+slowest compiler phases of the final binary. There, `LLVM_thinlto` is the optimization across all crates, which is not
+the cost of the binary's own code. `LLVM_passes` is the code generated in the binary's crate, and that includes generic
+and async code of the libraries that is first used there. The `start` column shows what waited:
+crates of this repository that start one after another are a chain that more processors do not shorten. The path
+printed at the end is cargo's own chart of the build.
 
 ## Git hooks
 
