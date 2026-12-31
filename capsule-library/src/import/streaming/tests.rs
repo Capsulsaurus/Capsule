@@ -1716,3 +1716,40 @@ fn a_streamed_run_tells_a_released_original_from_a_lost_one() {
     assert_eq!(report.outcomes[0].asset_id, Some(*asset_id));
     assert_eq!(fs::read(original).unwrap(), b"imported here");
 }
+
+/// Nothing is left of the photo, and the one that takes its place is only on the server. The row of
+/// the lost one goes all the same, or the check would miss it for good.
+#[test]
+fn a_streamed_photo_takes_the_place_of_one_of_which_nothing_is_left() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(src.path().join("a.jpg"), b"lost, then streamed").unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    let summary = crate::import::executor::tests::import_all(&mut ws, src.path());
+    let [(_, ImportOutcome::Imported { asset_id: lost, .. })] = &summary.outcomes[..] else {
+        panic!("{:?}", summary.outcomes);
+    };
+    let folder = ws.original_path(lost).unwrap();
+    let folder = folder.parent().unwrap().to_path_buf();
+    drop(ws);
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name.starts_with(&lost.simple().to_string()) {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+    let kdf = capsule_core::crypto::primitives::Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mut ws = Workspace::open(lib_dir.path(), b"passphrase", kdf).unwrap();
+    assert_eq!(ws.check(false).findings.len(), 1, "the check misses it");
+
+    let report = stream(&mut ws, src.path());
+    assert_eq!(report.outcomes[0].state, StreamedState::Released);
+    assert_eq!(report.lost_before, 1);
+    let row = ws.db().find_by_uuid(&lost.to_string()).unwrap();
+    assert!(row.is_none(), "its row is gone");
+    assert_eq!(ws.check(false).findings, []);
+}
