@@ -890,7 +890,7 @@ fn signed_stacks(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
 /// The same by the index.
 fn stack_rows(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
     let rows = ws.db().stack_roles().unwrap().into_iter();
-    rows.map(|((stack, id), (is_primary, _))| (stack, id, is_primary))
+    rows.map(|((stack, id), (is_primary, ..))| (stack, id, is_primary))
         .collect()
 }
 

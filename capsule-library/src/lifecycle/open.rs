@@ -1789,6 +1789,8 @@ impl Workspace {
         }
         let had_none = self.reconcile_index();
         self.refused_rows().extend(had_none);
+        // What was refused is written whole. A row that only the stacks set back to visible has its place
+        // and its names again at the next open.
         let is_in_line =
             self.write_refused_rows() & self.reconcile_edits() & self.reconcile_stacks();
         let indexed = self.library.db.asset_ids().unwrap_or_else(|error| {
