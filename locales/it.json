@@ -3399,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "Foto che la libreria aveva perso e che entrano come nuove, senza l’album, le modifiche e la valutazione di prima: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "In un formato che Capsule non può ancora mostrare: {count}",
     "origin": "machine",
@@ -3413,6 +3418,11 @@
     "message": "Non raggiunti prima dell’interruzione: {count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "Originali che la libreria aveva perso e che tornano da questi file: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "Senza data, quindi riceverebbero l’ora dell’importazione: {count}",

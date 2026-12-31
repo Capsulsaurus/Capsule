@@ -3399,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "Fotos que la biblioteca había perdido y que entran como nuevas, sin su álbum, sus ediciones ni su valoración anteriores: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "En un formato que Capsule aún no puede mostrar: {count}",
     "origin": "machine",
@@ -3413,6 +3418,11 @@
     "message": "Sin procesar antes de detenerse: {count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "Originales que la biblioteca había perdido y que vuelven desde estos archivos: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "Sin fecha, así que recibirían la hora de la importación: {count}",

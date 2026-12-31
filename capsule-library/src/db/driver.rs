@@ -306,6 +306,17 @@ impl DatabaseDriver {
         }
     }
 
+    /// At most `limit` assets whose file was imported under `name`, in any case, by id.
+    pub fn assets_named(&self, name: &str, limit: usize) -> Result<Vec<Uuid>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT uuid FROM assets WHERE file_name = ?1 COLLATE NOCASE ORDER BY uuid LIMIT ?2",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map(params![name, limit], |row| row.get::<_, String>(0))?;
+        let ids = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
     /// The assets whose original has the plaintext digest `hash`, in hex, each with the photo it is
     /// attached to. By id.
     pub fn attachments_by_hash(&self, hash: &str) -> Result<Vec<AttachedHash>, rusqlite::Error> {

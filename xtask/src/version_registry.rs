@@ -744,6 +744,11 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
         "a message",
     ),
     (
+        "DNG_VERSION",
+        "capsule-core/src/media/whole/tiff.rs",
+        "a TIFF tag number",
+    ),
+    (
         "TAG_DNG_VERSION",
         "capsule-core/src/media/tiff_bounds.rs",
         "a TIFF tag number",

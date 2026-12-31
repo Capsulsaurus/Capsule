@@ -671,9 +671,11 @@
     <string name="app_import_folders_count_import_time">날짜가 없어 가져온 시간이 지정된 항목: %s</string>
     <string name="app_import_folders_count_imported">가져옴: %s</string>
     <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
+    <string name="app_import_folders_count_lost_before">라이브러리에서 없어졌다가 이전 앨범, 편집, 별점 없이 새 사진으로 들어오는 사진: %s</string>
     <string name="app_import_folders_count_no_preview">Capsule이 아직 표시할 수 없는 형식: %s</string>
     <string name="app_import_folders_count_not_joined">가져왔지만 해당 사진과 따로 표시됨: %s</string>
     <string name="app_import_folders_count_not_reached">중단 전에 처리하지 못함: %s</string>
+    <string name="app_import_folders_count_put_back">라이브러리에서 없어졌다가 이 파일들로 복구되는 원본: %s</string>
     <string name="app_import_folders_count_undated">날짜가 없어 가져온 시간이 지정될 항목: %s</string>
     <string name="app_import_folders_count_unpaired">사진이 없는 메타데이터 파일: %s</string>
     <string name="app_import_folders_description">Capsule은 사진을 보관함에 복사합니다. 선택한 폴더의 내용은 변경되거나 삭제되지 않습니다.</string>

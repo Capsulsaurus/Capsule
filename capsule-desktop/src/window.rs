@@ -1032,6 +1032,10 @@ fn listen(
                         importer.hear(event);
                     }
                 }
+                // Nothing in the window starts this yet.
+                Event::PicturesProgress(_) | Event::PicturesMade { .. } => {
+                    tracing::debug!(?event, "missing pictures are made");
+                }
                 Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {
                     if let Some(gallery) = gallery {
                         gallery.hear(event);

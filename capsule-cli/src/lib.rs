@@ -45,6 +45,7 @@ use colored::*;
 use dialoguer::{Input, Password};
 use eyre::{Result, eyre};
 
+pub use crate::decoders::tell_heic_notice;
 use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
 use crate::import_report::folders::{Filed, FolderReport, map_folders};
@@ -67,6 +68,7 @@ mod contact;
 pub mod crash;
 pub mod cull;
 pub mod db;
+mod decoders;
 pub mod demo;
 mod device;
 mod diagnostics;
@@ -427,7 +429,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
                     Some("original kept; its thumbnail or preview could not be written")
                 }
                 DerivativeStatus::DeferredNoCodec => {
-                    Some("previews deferred: no codec in this build")
+                    Some("no previews: nothing here reads this format")
                 }
                 DerivativeStatus::DecodeFailed => {
                     Some("original kept; its previews did not decode")
@@ -449,6 +451,15 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         }
         ImportOutcome::DuplicateSkipped { .. } => {
             format!("= {msg} ({})", import_report::HELD).yellow()
+        }
+        ImportOutcome::OriginalPutBack { .. } => {
+            format!("✓ {msg} ({})", import_report::PUT_BACK).green()
+        }
+        ImportOutcome::OriginalLost {
+            why, needs_repair, ..
+        } => {
+            let why = import_report::original_lost(path, why, *needs_repair);
+            format!("✗ {msg} ({why})").red()
         }
         ImportOutcome::CopySkipped { of } => {
             format!("= {msg} ({})", import_report::copy_of(of)).yellow()
@@ -1790,6 +1801,12 @@ async fn dispatch(command: Commands) -> Result<()> {
             path,
             json,
         } => diagnostics::run(path, ask_server, json).await?,
+        Commands::Decoders { file, json } => {
+            let report = decoders::look(file.as_deref());
+            finish(json, &report, |report| {
+                say_block(decoders::render(report));
+            })?;
+        }
         Commands::ServerKeys {
             library,
             trust,

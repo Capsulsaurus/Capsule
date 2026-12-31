@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_core::media::{self, Decoder};
+use capsule_library::decoder::SystemDecoder;
 use capsule_library::lifecycle::{LifecycleError, StoredDerivative, Workspace};
 use capsule_sdk::fetch::{
     LocalHoldings, PixelSize, RenderRequest, Rendition, Representation, RungSource, render_step,
@@ -47,7 +48,10 @@ impl std::fmt::Debug for PreviewImage {
 /// Why there is no preview for this format.
 pub fn previewable(ext: &str) -> Result<(), String> {
     match media::StillFormat::from_extension(ext) {
-        Some(format) if format.is_decodable() => Ok(()),
+        Some(format) if SystemDecoder::reads(format) => Ok(()),
+        Some(format @ media::StillFormat::Heic) => Err(format!(
+            "nothing on this system reads {format} stills; 'capsule decoders' says more"
+        )),
         Some(format) => Err(format!("this build has no decoder for {format} stills")),
         None => Err(format!(
             "a .{ext} original is not a still this build decodes"

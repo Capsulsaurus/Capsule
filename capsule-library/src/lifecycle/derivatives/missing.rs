@@ -5,6 +5,7 @@
 //! ([#1813](https://github.com/Capsulsaurus/Capsule/issues/1813)). What is missing is read from the
 //! library each time, so a run that was stopped, by a kill too, needs no record to go on.
 
+use std::borrow::Borrow;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -26,8 +27,9 @@ use super::super::{
 };
 use super::ahead::{Allowance, Limits, ahead};
 use super::{DerivativeRecord, ExistingDerivatives, Sealing, StillSource, decode_still};
+use crate::decoder::SystemDecoder;
 use crate::exif::ExifExtract;
-use crate::import::CancellationToken;
+use crate::import::{CancellationToken, Interlude};
 use crate::utils::paths::write_durable;
 
 /// What a run of [`Workspace::make_missing_derivatives`] found and did.
@@ -144,9 +146,10 @@ impl Job {
             }
             None => return Ok(Made::NotAPicture),
             Some(format)
-                if !format.is_decodable()
+                if !SystemDecoder::reads(format)
                     || (self.from_guest && format.needs_platform_decoder()) =>
             {
+                SystemDecoder::turn_away(format);
                 return Ok(Made::NoCodec);
             }
             Some(_) => {}
@@ -193,6 +196,43 @@ impl Job {
     }
 }
 
+/// Make what `ws` lacks. `between` may change the library before each photo is stored.
+#[tracing::instrument(skip_all, fields(threads = limits.threads))]
+fn make_missing<W: Borrow<Workspace>>(
+    mut ws: W,
+    mut between: impl FnMut(&mut W),
+    limits: Limits,
+    cancel: &CancellationToken,
+    mut on_event: impl FnMut(MissingEvent),
+) -> Result<MissingDerivatives> {
+    let (jobs, mut report) = ws.borrow().missing_jobs();
+    on_event(MissingEvent::Found(jobs.len()));
+    ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
+        for (at, job) in jobs.iter().enumerate() {
+            between(&mut ws);
+            if cancel.is_cancelled() {
+                report.remaining = jobs.len() - at;
+                break;
+            }
+            let made = results.take(at).unwrap_or_else(|| job.work(&()));
+            ws.borrow().settle(job, made, &mut report)?;
+            on_event(MissingEvent::Done(job.asset_id));
+        }
+        Ok(())
+    })?;
+    tracing::info!(
+        complete = report.complete,
+        made = report.made,
+        no_codec = report.no_codec,
+        elsewhere = report.elsewhere,
+        maybe_sent = report.maybe_sent,
+        failed = report.failed.len(),
+        remaining = report.remaining,
+        "derivatives: the missing ones were made"
+    );
+    Ok(report)
+}
+
 impl Workspace {
     /// Make every thumbnail and preview this build can and the library does not have, on every core.
     /// What exists stays as it is. `cancel` is heard between two photos, each of which is kept as soon
@@ -210,13 +250,43 @@ impl Workspace {
         self.make_missing_within(Limits::default(), cancel, on_event)
     }
 
-    #[tracing::instrument(skip_all, fields(assets = self.assets.len(), threads = limits.threads))]
+    /// [`make_missing_derivatives`](Self::make_missing_derivatives), letting `interlude` use the
+    /// library between two photos.
+    ///
+    /// # Errors
+    ///
+    /// As it.
+    pub fn make_missing_beside(
+        &mut self,
+        interlude: &mut dyn Interlude,
+        cancel: &CancellationToken,
+        on_event: impl FnMut(MissingEvent),
+    ) -> Result<MissingDerivatives> {
+        make_missing(
+            self,
+            |ws| {
+                if interlude.waiting() {
+                    interlude.serve(ws);
+                }
+            },
+            Limits::default(),
+            cancel,
+            on_event,
+        )
+    }
+
     pub(super) fn make_missing_within(
         &self,
         limits: Limits,
         cancel: &CancellationToken,
-        mut on_event: impl FnMut(MissingEvent),
+        on_event: impl FnMut(MissingEvent),
     ) -> Result<MissingDerivatives> {
+        make_missing(self, |_| (), limits, cancel, on_event)
+    }
+
+    /// What each photo lacks that this device can make, with those there is nothing to do for
+    /// counted.
+    fn missing_jobs(&self) -> (Vec<Job>, MissingDerivatives) {
         let mut report = MissingDerivatives::default();
         let mut jobs = Vec::new();
         for asset_id in self.asset_ids() {
@@ -241,37 +311,19 @@ impl Workspace {
                 }
             }
         }
-        on_event(MissingEvent::Found(jobs.len()));
-        ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
-            for (at, job) in jobs.iter().enumerate() {
-                if cancel.is_cancelled() {
-                    report.remaining = jobs.len() - at;
-                    break;
-                }
-                let made = results.take(at).unwrap_or_else(|| job.work(&()));
-                self.settle(job, made, &mut report)?;
-                on_event(MissingEvent::Done(job.asset_id));
-            }
-            Ok(())
-        })?;
-        tracing::info!(
-            complete = report.complete,
-            made = report.made,
-            no_codec = report.no_codec,
-            elsewhere = report.elsewhere,
-            maybe_sent = report.maybe_sent,
-            failed = report.failed.len(),
-            remaining = report.remaining,
-            "derivatives: the missing ones were made"
-        );
-        Ok(report)
+        (jobs, report)
     }
 
     /// Store what was made for `job`, and count in `report` what became of it.
     fn settle(&self, job: &Job, made: Made, report: &mut MissingDerivatives) -> Result<()> {
         match made {
             Made::Encoded(encoded) => {
-                let asset = &self.assets[&job.asset_id];
+                // It may have gone while the pictures were made.
+                let asset = self.assets.get(&job.asset_id);
+                let Some(asset) = asset.filter(|asset| !asset_is_deleted(asset)) else {
+                    report.elsewhere += 1;
+                    return Ok(());
+                };
                 match self.derivative_record(asset) {
                     Ok(record) => {
                         let Kept { roles, refused } =
@@ -453,7 +505,8 @@ impl Workspace {
             sized
         };
         let can_be_drawn = StillFormat::detect(&[], &asset.ext).is_some_and(|format| {
-            format.is_decodable() && !(asset.is_from_guest() && format.needs_platform_decoder())
+            SystemDecoder::reads(format)
+                && !(asset.is_from_guest() && format.needs_platform_decoder())
         });
         let mut missing = missing_from(&whole);
         missing.retain(|(tier, _)| !record.is_newer(tier.role()));

@@ -3399,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",
     "origin": "machine",
@@ -3413,6 +3418,11 @@
     "message": "لم يصل إليها قبل التوقف: {count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "نسخ أصلية فقدتها المكتبة وتعود من هذه الملفات: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "بلا تاريخ، لذا ستأخذ وقت الاستيراد: {count}",

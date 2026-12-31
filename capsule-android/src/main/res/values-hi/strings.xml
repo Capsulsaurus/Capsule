@@ -671,9 +671,11 @@
     <string name="app_import_folders_count_import_time">बिना तारीख, इसलिए इंपोर्ट का समय मिला: %s</string>
     <string name="app_import_folders_count_imported">इंपोर्ट हुईं: %s</string>
     <string name="app_import_folders_count_links">फ़ोल्डर के लिंक, जो नहीं खोले गए: %s</string>
+    <string name="app_import_folders_count_lost_before">फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: %s</string>
     <string name="app_import_folders_count_no_preview">ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: %s</string>
     <string name="app_import_folders_count_not_joined">इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: %s</string>
     <string name="app_import_folders_count_not_reached">रुकने से पहले नहीं पहुँची: %s</string>
+    <string name="app_import_folders_count_put_back">मूल फ़ाइलें जो लाइब्रेरी से खो गई थीं और इन फ़ाइलों से वापस आती हैं: %s</string>
     <string name="app_import_folders_count_undated">बिना तारीख, इसलिए इंपोर्ट का समय मिलेगा: %s</string>
     <string name="app_import_folders_count_unpaired">बिना फ़ोटो वाली मेटाडेटा फ़ाइलें: %s</string>
     <string name="app_import_folders_description">Capsule आपकी फ़ोटो लाइब्रेरी में कॉपी करता है। चुने गए फ़ोल्डर में कुछ भी बदला या हटाया नहीं जाता।</string>

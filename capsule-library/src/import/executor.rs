@@ -35,12 +35,14 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::decoder::SystemDecoder;
 use crate::import::archive::FileTimes;
 use crate::import::attributes;
 use crate::import::empty::{EmptyFile, Filled, without_empty};
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
+use crate::import::held::HeldCheck;
 use crate::import::importers::ExtractedMetadata;
 use crate::import::planner::{
     Decider, Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo, import_size,
@@ -324,6 +326,7 @@ fn run_batches(
     let mut decider = Decider::new(config, source)
         .knowing(&rejoined)
         .holding(workspace.settle_index());
+    let mut check = HeldCheck::default();
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -382,7 +385,8 @@ fn run_batches(
                         record_empty(&mut record, &filled.empty, |path| plan.seen(path));
                     if let Some(left) = filled.candidate.as_deref() {
                         let taken = (filled.files, gone);
-                        let mut decided = Decided::of(plan, left, taken, &mut decider, workspace)?;
+                        let mut decided =
+                            Decided::of(plan, left, taken, &mut decider, &mut check, workspace)?;
                         for (path, _) in &filled.empty {
                             decided.seen.insert(path.clone(), plan.seen(path));
                         }
@@ -432,6 +436,7 @@ fn run_batches(
         Ok(())
     })?;
 
+    summary.decided.lost_before = check.settle(workspace);
     record.end(if stopped.is_none() {
         RunState::Completed
     } else {
@@ -455,6 +460,8 @@ fn run_batches(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        put_back = summary.put_back_count(),
+        lost_before = summary.decided.lost_before,
         empty = summary.empty_count(),
         not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),
@@ -493,7 +500,7 @@ fn has_preview(path: &Path, config: &ImportConfig) -> bool {
     config.previews == Previews::Now
         && extension
             .and_then(|ext| StillFormat::from_extension(&ext))
-            .is_some_and(StillFormat::is_decodable)
+            .is_some_and(SystemDecoder::reads)
 }
 
 /// What the preview of the file at `path` is likely to take. A photo of few pixels has a small one or
@@ -940,18 +947,22 @@ pub(crate) struct Decided {
     unread: HashMap<PathBuf, ReadError>,
     /// The members an earlier run relocated. No outcome is told of them again.
     rejoined: HashSet<PathBuf>,
+    /// What became of the members whose photo the library knows and had lost.
+    lost: HashMap<PathBuf, ImportOutcome>,
     /// Why the run ends here, where a disk turned out to be gone. Nothing of the candidate is to be
     /// imported then.
     pub(crate) gone: Option<ImportStop>,
 }
 
 impl Decided {
-    /// Decide `candidate`, of whose members `taken` came, in their order ([`Sources::take`]).
+    /// Decide `candidate`, of whose members `taken` came, in their order ([`Sources::take`]). The
+    /// original of a photo that the library lost is put back from its copy here.
     pub(crate) fn of(
         plan: &ImportActionPlan,
         candidate: &ImportCandidate,
-        (taken, gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+        (taken, mut gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
         decider: &mut Decider<'_>,
+        check: &mut HeldCheck,
         workspace: &Workspace,
     ) -> Result<Self, rusqlite::Error> {
         let mut read = HashMap::new();
@@ -978,6 +989,21 @@ impl Decided {
         } else {
             decider.decide(candidate, &hashes, workspace.db())?
         };
+        let hash = |path: &Path| seen.get(path).and_then(|seen: &SeenSource| seen.hash);
+        let is_rejoined = |path: &Path| decider.is_rejoined(path);
+        let (decision, members) = check.look(workspace, candidate, decision, hash, is_rejoined)?;
+        let mut lost = HashMap::new();
+        for member in members {
+            let outcome = member.put_back(workspace);
+            // Where the library itself is gone, every original seems to be.
+            if let ImportOutcome::OriginalLost { why, .. } = &outcome
+                && let Some(trouble) = volume_trouble(workspace.root(), why, 0)
+            {
+                gone = Some(trouble.into());
+                break;
+            }
+            lost.insert(member.path, outcome);
+        }
         Ok(Self {
             size: import_size(candidate, &decision, &seen),
             decision,
@@ -990,6 +1016,7 @@ impl Decided {
                 .filter(|(path, _)| decider.is_rejoined(path))
                 .map(|(path, _)| path.clone())
                 .collect(),
+            lost,
             gone,
         })
     }
@@ -1017,6 +1044,9 @@ impl Decided {
             Some(ReadError::Left(_))
         );
         for (path, outcome) in &mut settled {
+            if let Some(found) = self.lost.get(path) {
+                *outcome = found.clone();
+            }
             match self.unread.get(path) {
                 Some(ReadError::Changed) => *outcome = ImportOutcome::ChangedSincePlan,
                 Some(ReadError::Left(reason)) => *outcome = ImportOutcome::LeftInPlace(*reason),

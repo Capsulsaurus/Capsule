@@ -79,8 +79,9 @@ pub enum StillFormat {
     /// the software decoder lacks (film grain, intra block copy) defers as an unsupported variant.
     /// The opt-in `media-avif-decode` feature offers it to the host's hardware decoder first.
     Avif,
-    /// HEIC / HEIF. Recognised, never decoded: libheif and its HEVC decoder libde265 are
-    /// LGPL-3.0, which licence policy excludes (issue #588).
+    /// HEIC / HEIF. Recognised, and never decoded by Capsule's own code, which links no HEVC
+    /// decoder. The two Linux programs hand it to one of the user's system, in a process of its own
+    /// (`media-heic-decode`, issue #2113).
     Heic,
     /// Sony ARW. Decoded by `rawshift-image`'s RAW pipeline, uncompressed or in Sony's lossless or
     /// lossy compression. Any other variant defers as unsupported.
@@ -105,8 +106,8 @@ pub enum StillFormat {
 /// Every format this build can read pixels out of — the codec-coverage table, in one place.
 ///
 /// Logged verbatim on a deferral so the gap is legible in the field rather than only in a doc.
-/// Every one is pure Rust, so the table is the same in every `media` build. HEIC is out by licence
-/// policy. The table a reader sees is in Thumbnails, and a test holds it to this one.
+/// Every one is pure Rust, so the table is the same in every `media` build. HEIC is not in it: only
+/// a decoder of the user's system reads one. The table a reader sees is in Thumbnails, and a test holds it to this one.
 pub const SUPPORTED_STILL_FORMATS: &[StillFormat] = &[
     StillFormat::Jpeg,
     StillFormat::Png,
@@ -145,9 +146,11 @@ impl StillFormat {
 
     /// Whether its pixels are read by the platform's own decoder and not by Rust code. A file from
     /// somebody outside the account is not given to one: a hostile file is what such decoders
-    /// break on. Only the `media-avif-decode` feature hands anything to one.
+    /// break on. A HEIC is read by no other; an AVIF is offered to one by the `media-avif-decode`
+    /// feature.
     pub const fn needs_platform_decoder(self) -> bool {
-        cfg!(feature = "media-avif-decode") && matches!(self, Self::Avif)
+        matches!(self, Self::Heic)
+            || (cfg!(feature = "media-avif-decode") && matches!(self, Self::Avif))
     }
 
     /// Whether the format is one of the RAW families, which decode through `rawshift-image`'s RAW

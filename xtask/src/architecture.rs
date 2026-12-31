@@ -77,6 +77,7 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     let metadata = cargo_metadata(root)?;
     violations.extend(shipped_test_features(&metadata));
     violations.extend(oracle_dependencies(&metadata));
+    violations.extend(system_decoder_users(&metadata));
     check_retired_references(root, &mut violations)?;
     protocol_date::check(root, &mut violations)?;
 
@@ -525,6 +526,48 @@ fn oracle_dependencies(metadata: &Value) -> Vec<String> {
         .filter(|name| ours.contains(name) || *name == "ml-dsa")
         .map(|name| format!("capsule-sandbox: it depends on `{name}`, which its oracle judges"))
         .collect()
+}
+
+/// The feature that reads a HEIC with a decoder of the user's own system, FFmpeg's among them, and
+/// the only ways it may be turned on (design/licensing, L6): `capsule-library` passes it to the core,
+/// and the CLI asks for it on Linux. The Linux app has it through the CLI, which is why nothing else
+/// that ships may depend on that. `metadata` is `cargo metadata --no-deps`.
+fn system_decoder_users(metadata: &Value) -> Vec<String> {
+    const FEATURE: &str = "media-heic-decode";
+    let asks = |list: &Value| {
+        let mut names = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        names.any(|name| name.rsplit('/').next() == Some(FEATURE))
+    };
+    let mut violations = Vec::new();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let name = package["name"].as_str().unwrap_or_default();
+        for (feature, enables) in package["features"].as_object().into_iter().flatten() {
+            if asks(enables) && (name, feature.as_str()) != ("capsule-library", FEATURE) {
+                violations.push(format!("{name}: feature `{feature}` turns on `{FEATURE}`"));
+            }
+        }
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            let on = dependency["name"].as_str().unwrap_or_default();
+            let is_linux = dependency["target"].as_str() == Some("cfg(target_os = \"linux\")");
+            if asks(&dependency["features"]) && !(name == "capsule-cli" && is_linux) {
+                violations.push(format!(
+                    "{name}: it asks `{on}` for `{FEATURE}`, which only capsule-cli may, on Linux"
+                ));
+            }
+            let ships = !matches!(name, "capsule-desktop" | "capsule-e2e")
+                && dependency["kind"].as_str() != Some("dev");
+            if on == "capsule-cli" && ships {
+                violations.push(format!(
+                    "{name}: it depends on capsule-cli, which brings `{FEATURE}`"
+                ));
+            }
+        }
+    }
+    violations
 }
 
 /// Non-default features, by package, that exist to build test fixtures and so may turn on a

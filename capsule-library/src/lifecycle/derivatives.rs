@@ -38,8 +38,8 @@ use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
     DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, EncodedStill,
-    GeneratedDerivative, MediaError, RawshiftDecoder, SealedDerivative, StillDerivatives,
-    StillFormat, decode_guarded, encode_still_derivatives, guarded, provisional_thumbnail,
+    GeneratedDerivative, MediaError, SealedDerivative, StillDerivatives, StillFormat,
+    decode_guarded, encode_still_derivatives, guarded, provisional_thumbnail,
     sign_still_derivatives, still_variants,
 };
 use capsule_core::sidecar::sidecar_v1::{Dimensions, Lqip as SidecarLqip};
@@ -49,6 +49,7 @@ use super::upload::{derivative_role_name, read_derivative_bytes};
 use super::{
     AlbumKeys, AssetState, DerivativeStatus, LifecycleError, Previews, Result, Workspace, media_dir,
 };
+use crate::decoder::SystemDecoder;
 use crate::exif::ExifExtract;
 use crate::utils::paths::{write_durable, write_replaceable};
 
@@ -296,7 +297,7 @@ pub(super) fn decode_still(source: &StillSource<'_>) -> DecodedStill {
     // header-derived even for a format with no codec: a HEIC is `image/heic` in the sidecar
     // whether or not this build can read its pixels.
     let sniffed = StillFormat::detect(plaintext, ext);
-    if (plaintext.len() as u64) < size && sniffed.is_some_and(StillFormat::is_decodable) {
+    if (plaintext.len() as u64) < size && sniffed.is_some_and(SystemDecoder::reads) {
         // The importer declined to hold a file this large for the decoder. Reported as a
         // failed decode, the bucket a still over the pixel budget lands in too: a
         // supported format that produced no derivative, worth someone looking at.
@@ -337,7 +338,7 @@ fn decode_with_this_build(
             op: capsule_core::media::FormatOp::Decode,
         });
     }
-    decode_guarded(&RawshiftDecoder, plaintext, ext)
+    decode_guarded(&SystemDecoder, plaintext, ext)
 }
 
 #[cfg(test)]

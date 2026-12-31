@@ -15,6 +15,8 @@ use libadwaita as adw;
 const APP_ID: &str = "com.justin13888.capsule";
 
 fn main() -> glib::ExitCode {
+    // First, because this may be the process that reads one photo and nothing else.
+    capsule_library::decoder::start();
     let options = Options {
         client: Client::Desktop,
         version: env!("CARGO_PKG_VERSION"),

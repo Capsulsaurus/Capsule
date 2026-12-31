@@ -355,7 +355,7 @@ description = "Mutation-test the CRDT, transfer, provenance and acceptance code 
 run = """
 cargo mutants --cargo-arg=--locked --test-tool nextest --timeout-multiplier 3 \
   --package capsule-core --package capsule-library --package capsule-sdk \
-  --features capsule-core/media-linked-codecs,capsule-core/media-avif-decode \
+  --features capsule-core/media-linked-codecs,capsule-core/media-avif-decode,capsule-core/media-heic-decode \
   --file 'capsule-core/src/metadata/crdt/**' \
   --file 'capsule-core/src/crypto/provenance/**' \
   --file capsule-core/src/crypto/verify_asset.rs \
