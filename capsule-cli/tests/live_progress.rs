@@ -234,6 +234,60 @@ fn an_interrupt_takes_the_line_away() {
     assert_eq!(screen(&written).last().unwrap(), "", "{written}");
 }
 
+/// How many bytes wait in `pipe` for somebody to read them.
+fn waiting(pipe: &impl std::os::fd::AsRawFd) -> libc::c_int {
+    let mut bytes = 0;
+    // SAFETY: `FIONREAD` writes one integer to the pointer, which outlives the call.
+    let asked = unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &raw mut bytes) };
+    assert_eq!(asked, 0);
+    bytes
+}
+
+#[test]
+fn an_interrupt_ends_a_command_whose_output_nobody_reads() {
+    let home = home(0);
+    // Their report is larger than a pipe.
+    for at in 0..1_500 {
+        let photo = home.path().join(format!("photos/{at}.jpg"));
+        std::fs::write(photo, at.to_string()).unwrap();
+    }
+    let mut command = dry_run(home.path(), &["--json"]);
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().unwrap();
+    let unread = child.stdout.take().unwrap();
+    let deadline = Instant::now() + BOUND;
+    let mut wait_until = |what: &str, is_so: &mut dyn FnMut(&mut std::process::Child) -> bool| {
+        while !is_so(&mut child) {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                panic!("not {what} after {BOUND:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // It stops growing when the pipe is full, which not every system makes as large.
+    let mut before = 0;
+    wait_until("held up", &mut |_| {
+        let now = waiting(&unread);
+        let is_full = now > 0 && now == before;
+        before = now;
+        is_full
+    });
+    let mut status = None;
+    let mut is_told = false;
+    wait_until("ended", &mut |child| {
+        if !std::mem::replace(&mut is_told, true) {
+            let id = libc::pid_t::try_from(child.id()).unwrap();
+            // SAFETY: it only sends a signal, to the child that was not waited for yet.
+            assert_eq!(unsafe { libc::kill(id, libc::SIGINT) }, 0);
+        }
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    assert_eq!(status.unwrap().code(), Some(130));
+    drop(unread);
+}
+
 #[test]
 fn without_a_terminal_nothing_is_drawn_and_events_come_when_asked_for() {
     let home = home(LARGE);

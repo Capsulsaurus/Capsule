@@ -90,18 +90,32 @@ fn a_phase_without_a_size_goes_by_files_and_another_phase_begins_anew() {
 }
 
 #[test]
-fn what_is_read_ahead_counts_before_the_file_has_its_turn() {
+fn what_is_read_ahead_counts_when_the_file_has_its_turn() {
     let progress = Progress::default();
-    progress.begin(Phase::Importing, Some(amount(3, 100)));
-    let [video, photo] = ["a.mp4", "b.jpg"].map(PathBuf::from);
+    progress.begin(Phase::Importing, Some(amount(4, 110)));
+    let done = || progress.snapshot().unwrap().done;
+    let [video, photo, known] = ["a.mp4", "b.jpg", "c.jpg"].map(PathBuf::from);
     progress.read(&video, 10);
-    progress.read(&photo, 5);
+    progress.read(&photo, 10);
+    assert_eq!(done(), amount(0, 0), "no file has its turn");
+    progress.at(&video);
+    assert_eq!(done(), amount(0, 10));
     progress.read(&video, 60);
-    assert_eq!(progress.snapshot().unwrap().done, amount(0, 65));
+    assert_eq!(done(), amount(0, 60), "it moves while a large file is read");
+    // It could not be kept, and is read again in its turn.
+    progress.read(&video, 5);
+    assert_eq!(done(), amount(0, 60));
+    // It counts with the size that the total has for it, once.
     progress.finished([&video], 1, 80);
-    assert_eq!(progress.snapshot().unwrap().done, amount(1, 85));
-    // One that nothing was read of, as a file that is known from an earlier run.
-    progress.finished([&PathBuf::from("c.jpg")], 1, 10);
+    assert_eq!(done(), amount(1, 80));
+
+    // Nothing was left to read of this one, and nothing is read of one from an earlier run.
+    progress.at(&photo);
+    assert_eq!(done(), amount(1, 90));
     progress.finished([&photo], 1, 10);
-    assert_eq!(progress.snapshot().unwrap().done, amount(3, 100));
+    progress.at(&known);
+    assert_eq!(done(), amount(2, 90));
+    // Two files that are one photo are done together.
+    progress.finished([&known, &PathBuf::from("c.mov")], 2, 20);
+    assert_eq!(done(), amount(4, 110));
 }
