@@ -403,7 +403,7 @@ impl Workspace {
     /// Whether the files `of_one` of the asset `id` are what a purge leaves. An open takes every chain
     /// that ends in a delete and has neither a sidecar nor an original for that. A photo in the trash
     /// that lost both looks the same, but its window is open, or its sealed metadata or its row in the
-    /// index is there, which a purge removes. An index that was made again has no such row.
+    /// index is there, which a purge removes. An index that was deleted and made again has no such row.
     fn is_tombstone(&self, id: &Uuid, of_one: &[(&(Uuid, PathBuf), &Files)]) -> bool {
         let Some(chain) = self
             .purged
@@ -413,15 +413,20 @@ impl Workspace {
             return false;
         };
         let has_metadata = of_one.iter().any(|(_, files)| files.metadata);
-        !was_never_purged(chain, Timestamp::now()) && !has_metadata && !self.is_indexed_unpurged(id)
+        !was_never_purged(chain, Timestamp::now())
+            && !has_metadata
+            && self.is_indexed_unpurged(id) != Some(true)
     }
 
     /// Whether the index has the asset `id` and no purge of it was begun: one that was cut may have left
-    /// the row, and the next open finishes it.
-    fn is_indexed_unpurged(&self, id: &Uuid) -> bool {
+    /// the row, and the next open finishes it. `None` when that cannot be told.
+    fn is_indexed_unpurged(&self, id: &Uuid) -> Option<bool> {
         let row = self.library.db.find_by_uuid(&id.to_string());
-        row.is_ok_and(|row| row.is_some())
-            && purges_begun(&self.root).is_some_and(|begun| !begun.contains(id))
+        let row = row.inspect_err(|error| tracing::warn!(%error, asset_id = %id, "integrity: the index does not say whether it has the asset"));
+        if row.ok()?.is_none() {
+            return Some(false);
+        }
+        Some(!purges_begun(&self.root)?.contains(id))
     }
 
     /// Judge the records of asset `id`, which are in the folders of `of_one`. Returns whether they are

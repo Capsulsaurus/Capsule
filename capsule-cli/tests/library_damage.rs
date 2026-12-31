@@ -627,7 +627,9 @@ fn a_photo_of_which_only_its_metadata_is_left_fails_the_check() {
     }
     let (ok, shown) = fx.check(&[]);
     assert!(!ok, "{shown}");
-    assert!(shown.contains("Capsule knows this photo"), "{shown}");
+    for part in ["Capsule knows this photo", "library quarantine", "--force"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
 }
 
 /// A purge that does not find the thumbnails says so. Once they are there again, a check names them

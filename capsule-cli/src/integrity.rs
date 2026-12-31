@@ -666,8 +666,10 @@ fn render_way_back(
         ),
         Damage::FilesMissing => writeln!(
             out,
-            "  They may be there under other names: look at the files that belong to no photo, below. \
-             Otherwise put them back from a backup of the library."
+            "  They may be there under other names: look at the files that belong to no photo, below, \
+             and at what a repair set aside, with `capsule library quarantine`. Otherwise put them back \
+             from a backup of the library. If you have the photo elsewhere, import that one file with \
+             `capsule import --force <FILE>`: without `--force` it is taken for a duplicate."
         ),
         Damage::OriginalCorrupt
         | Damage::OriginalMissing

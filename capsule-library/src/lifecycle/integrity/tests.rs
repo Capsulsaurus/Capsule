@@ -171,12 +171,31 @@ fn a_photo_past_its_window_that_lost_its_files_is_told() {
         }
         drop(ws);
         let ws = reopen(&lib);
+        let picture = ws.pictures_dir(original.parent().unwrap());
+        let picture = picture.join(format!("{}.thumbnail.webp", id.simple()));
+        fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        fs::write(&picture, "the last picture of it").unwrap();
         if !has_row {
             ws.db().purge_asset(&id.to_string()).unwrap();
         }
         let report = ws.check(true);
         let is_told = damage(&report).contains(&(id, Damage::OriginalMissing));
         assert_eq!(is_told, has_metadata || has_row, "{has_metadata} {has_row}");
+        // No repair removes a picture of a photo that is reported as lost.
+        assert_eq!(report.purged_pictures.is_empty(), is_told);
+        if has_row {
+            let named = IntegrityReport {
+                purged_pictures: report.strays.clone(),
+                ..IntegrityReport::default()
+            };
+            assert_eq!(ws.remove_purged_pictures(&named), Vec::<PathBuf>::new());
+            // Nor where it cannot be told whether a purge was begun.
+            let begun = lib.path().join(".library/purging");
+            fs::write(&begun, "no folder").unwrap();
+            assert_eq!(ws.remove_purged_pictures(&named), Vec::<PathBuf>::new());
+            fs::remove_file(&begun).unwrap();
+        }
+        assert!(picture.exists());
 
         // A purge that was begun may have left the row.
         if has_row {
