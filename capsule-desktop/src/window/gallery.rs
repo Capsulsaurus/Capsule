@@ -801,7 +801,7 @@ impl Gallery {
             self,
             move || {
                 gallery.is_to_look.set(false);
-                // What is ahead of one photo is more urgent, and `draw_photo` asks for it.
+                // What is ahead of one photo is more urgent, and `show_current` asks for it.
                 if gallery.viewer.borrow().is_none() {
                     let ahead = gallery.beyond_the_cells();
                     gallery.pictures.look_at(None, ahead);

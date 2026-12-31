@@ -664,9 +664,10 @@ impl Browser {
         let count = (last + 1).saturating_sub(first);
         let id = |at| self.photo(at).map(|photo| photo.id);
         if is_down {
-            (last + 1..=last + count).filter_map(id).collect()
+            let after = last + 1..(last + 1 + count).min(self.len());
+            after.filter_map(id).collect()
         } else {
-            let before = first.saturating_sub(count)..first;
+            let before = first.saturating_sub(count)..first.min(self.len());
             before.rev().filter_map(id).collect()
         }
     }
