@@ -373,6 +373,7 @@ fn an_import_says_whose_dates_only_stand_in_for_one_in_every_language() {
             deferred_formats: 0,
             preview_to_make: false,
             pictures_not_written: None,
+            not_decoded: None,
             left_out: Vec::new(),
             capture_source,
             attributes: Vec::new(),

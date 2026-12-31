@@ -603,9 +603,9 @@ fn every_control_of_one_photo_is_told_and_where_the_user_came_to_is_announced() 
     app.wait_for_controls(&page, &expected);
     assert_eq!(announced(), [picked.clone(), arrival(&none, &clip), video]);
 
-    // Back at the first, what it was given is said of it.
+    // Back at the first, what it was given is said of it, and it is shown whole again.
     app.key(Key::Left);
-    let expected = shown(&picked, app.bar(&[Verb::Undo], review), &larger);
+    let expected = shown(&picked, app.bar(&[Verb::Undo], review), &whole);
     app.wait_for_controls(&page, &expected);
     assert_eq!(announced(), [arrival(&picked, &photo)]);
 }
@@ -767,6 +767,10 @@ fn the_list_of_the_keys_names_each_with_its_key() {
         let key = gtk4::accelerator_get_label(key, held);
         (name, Some(key.to_string()))
     });
+    // What the fingers do has no keys.
+    let gestures = ["zoom_in", "zoom_out", "next_photo", "previous_photo"];
+    let gestures = gestures.map(|key| (app.get(&format!("app.viewer.{key}")), None));
+    let expected: Vec<_> = expected.into_iter().chain(gestures).collect();
     assert_eq!(entries(list.upcast_ref()), expected);
     list.close();
 }

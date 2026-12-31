@@ -36,6 +36,9 @@ pub enum ImportOutcome {
         /// Why its thumbnail or preview is not on disk although it was made. The photo is imported
         /// whole all the same.
         pictures_not_written: Option<String>,
+        /// Why its picture was not read, for [`DerivativeStatus::DecodeFailed`]: it may be damaged, or
+        /// larger than what is read here.
+        not_decoded: Option<String>,
         /// What the caption, keywords and rating embedded in the file have and the sidecar does
         /// not. The original keeps it.
         left_out: Vec<LeftOut>,

@@ -121,7 +121,7 @@ fn a_long_exposure_and_one_of_no_time_are_numbers_of_seconds() {
     }
 }
 
-/// Every source has a sentence, and those that only stand in for a date say so.
+/// Every source has its words, and those that only stand in for a date say so.
 #[test]
 fn where_a_date_is_from_is_told_until_the_user_gives_another() {
     use capsule_core::sidecar::CaptureSource as Source;
@@ -146,7 +146,8 @@ fn where_a_date_is_from_is_told_until_the_user_gives_another() {
         let said = values(&found);
         let key = format!("app.viewer.info.date_from.{}", source.as_str());
         assert_eq!(said, ["2024-02-03 04:05".to_owned(), strings.get(&key)]);
-        assert_eq!(said[1].contains("unknown"), source.is_stand_in());
+        let is_unknown = said[1].to_lowercase().contains("unknown");
+        assert_eq!(is_unknown, source.is_stand_in());
 
         found.info.sections[0].rows[0].imported = Some(InfoContent::NotRecorded);
         assert_eq!(values(&found).len(), 1, "the user gave the date");

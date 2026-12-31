@@ -25,7 +25,7 @@ use capsule_core::media::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{HeicReport, Place, UnfitFfmpeg, ffmpeg};
+use super::{HeicReport, LARGE_PIXELS, Place, UnfitFfmpeg, ffmpeg};
 
 /// What makes a start of the program this process and not the program.
 const ARGUMENT: &str = "__read-heic";
@@ -36,7 +36,8 @@ const FFMPEG_FOLDER: &str = "CAPSULE_FFMPEG_DIR";
 /// The variable that, set to `off`, keeps the program from opening a decoder of the system.
 const SWITCH: &str = "CAPSULE_HEIC";
 
-/// How long one file may take. A 48-megapixel photo takes a second or two on one core.
+/// How long one file may take for each [`LARGE_PIXELS`] it has or begins. A 48-megapixel photo takes a
+/// second or two on one core.
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// After this many files in a row without an answer it is not the files. Each may have cost twice
@@ -106,7 +107,7 @@ static HELPER: OnceLock<Helper> = OnceLock::new();
 
 impl Helper {
     /// A helper that runs `program` with `arguments` and the question's name, and gives it `limit`
-    /// for each file.
+    /// for each file, and more for a large one.
     #[must_use]
     pub fn new(program: PathBuf, arguments: Vec<OsString>, limit: Duration) -> Self {
         Self {
@@ -122,7 +123,7 @@ impl Helper {
 
     fn found(&self) -> &Found {
         self.found.get_or_init(|| {
-            let found = match self.ask(Question::Look, &[]) {
+            let found = match self.ask(Question::Look, &[], self.limit) {
                 Ok((Reply::Found(found), _)) => found,
                 Ok((reply, _)) => nothing(format!("the check answered {reply:?}")),
                 Err(reason) => nothing(reason),
@@ -176,7 +177,7 @@ impl Helper {
             self.turn_away();
             return Err(UNSUPPORTED);
         }
-        match self.ask(Question::Read, bytes) {
+        match self.ask(Question::Read, bytes, self.limit_for(bytes)) {
             Ok((Reply::Pixels { width, height }, rgba)) => {
                 self.unanswered.store(0, Ordering::Relaxed);
                 let image = RgbaImage {
@@ -223,17 +224,33 @@ impl Helper {
         }
     }
 
+    /// How long the process may take for the HEIC `bytes`.
+    fn limit_for(&self, bytes: &[u8]) -> Duration {
+        let pixels = probe_heic(bytes, "heic").map_or(0, |still| {
+            let (width, height) = still.stored_dimensions;
+            u64::from(width) * u64::from(height)
+        });
+        // The probe held them to the budget, so it is a small number.
+        let times = u32::try_from(pixels.div_ceil(LARGE_PIXELS)).unwrap_or(1);
+        self.limit * times.max(1)
+    }
+
     /// Ask the process, and when it gives no answer ask another without the graphics card, whose
     /// driver may be what failed.
-    fn ask(&self, question: Question, bytes: &[u8]) -> Result<(Reply, Vec<u8>), String> {
+    fn ask(
+        &self,
+        question: Question,
+        bytes: &[u8],
+        limit: Duration,
+    ) -> Result<(Reply, Vec<u8>), String> {
         let hardware = !self.without_hardware.load(Ordering::Relaxed)
             // Before the first answer there may be one.
             && self.found.get().is_none_or(|found| found.hardware);
-        let first = match self.ask_once(question, bytes, hardware) {
+        let first = match self.ask_once(question, bytes, limit, hardware) {
             Err(reason) if hardware => reason,
             answer => return answer,
         };
-        let second = match self.ask_once(question, bytes, false) {
+        let second = match self.ask_once(question, bytes, limit, false) {
             Ok(answer @ (Reply::Pixels { .. } | Reply::Found(_), _)) => {
                 tracing::warn!(
                     reason = first,
@@ -258,6 +275,7 @@ impl Helper {
         &self,
         question: Question,
         bytes: &[u8],
+        limit: Duration,
         hardware: bool,
     ) -> Result<(Reply, Vec<u8>), String> {
         let mut command = Command::new(&self.program);
@@ -283,10 +301,10 @@ impl Helper {
         let mut child = command
             .spawn()
             .map_err(|error| format!("the process to read it with did not start: {error}"))?;
-        let answer = exchange(&mut child, bytes, self.limit);
+        let answer = exchange(&mut child, bytes, limit);
         let ended = end(child);
         answer.map_err(|error| match error {
-            Silence::TooLate => format!("no answer in {} seconds", self.limit.as_secs_f32()),
+            Silence::TooLate => format!("no answer in {} seconds", limit.as_secs_f32()),
             Silence::Broken(error) => match ended {
                 Some(status) => format!("the process that read it ended early ({status}): {error}"),
                 None => error.to_string(),

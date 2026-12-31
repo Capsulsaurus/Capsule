@@ -89,14 +89,18 @@ pub enum MediaError {
         /// The height the decoder reported.
         height: u32,
     },
-    /// The header claims more pixels than [`MAX_DECODE_PIXELS`](super::MAX_DECODE_PIXELS)
-    /// allows, and the decode was refused **before** allocating.
+    /// The header claims more pixels than [`MAX_DECODE_PIXELS`](super::MAX_DECODE_PIXELS), or of a
+    /// RAW [`MAX_RAW_PIXELS`](super::MAX_RAW_PIXELS), allows, and the decode was refused **before** allocating.
     ///
     /// This is the decode-bomb guard, and it has to be a pre-decode check rather than a
     /// post-decode sanity assert: `rawshift-image` decodes to interleaved RGB `u16`, i.e. six
     /// bytes per pixel, so a 60000x60000 PNG asks for ~21 GB inside the decoder before Capsule
     /// ever sees a buffer.
-    #[error("{pixels} pixels exceeds the {limit}-pixel decode budget")]
+    #[error(
+        "the picture has {} megapixels, and Capsule reads at most {} here",
+        pixels.div_ceil(1_000_000),
+        limit / 1_000_000
+    )]
     PixelBudgetExceeded {
         /// The pixel count the header claims, or, for a frame refused after decode because its
         /// header understated it, the decoded frame's.
