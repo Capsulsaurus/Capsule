@@ -5,9 +5,10 @@
 
 use std::process::ExitCode;
 
+use capsule_cli::crash;
+
 fn main() -> ExitCode {
-    // A failure prints a sentence (`capsule_cli::run`); this is for a panic.
-    if let Err(error) = color_eyre::install() {
+    if let Err(error) = crash::install() {
         eprintln!("Error: {error}");
         return ExitCode::FAILURE;
     }
@@ -19,7 +20,7 @@ fn main() -> ExitCode {
         }
     };
     // Every subcommand's state is in this one future, too large for the stack.
-    let ending = runtime.block_on(Box::pin(capsule_cli::run()));
+    let ending = crash::guard(|| runtime.block_on(Box::pin(capsule_cli::run())));
     drop(runtime);
     ending.report()
 }

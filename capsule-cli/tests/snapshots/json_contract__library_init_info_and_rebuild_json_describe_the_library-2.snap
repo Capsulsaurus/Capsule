@@ -7,7 +7,8 @@ status: 0
 {
   "path": "[SCRATCH]/library",
   "rebuilt": true,
-  "schema": 1
+  "schema": 1,
+  "skipped": 0
 }
 --- stderr ---
 Rebuilding index for [SCRATCH]/library...

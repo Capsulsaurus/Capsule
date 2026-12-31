@@ -5,6 +5,7 @@ pub(crate) mod cut_off;
 pub(crate) mod derivative_root;
 pub(crate) mod error;
 pub(crate) mod filesystem;
+pub use filesystem::network_filesystem;
 pub(crate) mod init;
 pub(crate) mod key_pins;
 #[allow(clippy::module_inception)]

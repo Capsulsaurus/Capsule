@@ -107,18 +107,28 @@ struct ChainFacts {
 /// A sidecar that does not decode as the signed shape — a torn or foreign file, or a retired
 /// unsigned pre-signed-path record — is warned about and skipped: a rebuild holds no keys and
 /// cannot admit it, and one unreadable file must not cost the whole library its index.
+///
+/// Returns how many sidecars were skipped, and folders that could not be read.
 #[tracing::instrument(skip_all, fields(root = %library.root.display()))]
-pub fn rebuild_index(library: &Library) -> Result<(), LibraryError> {
+pub fn rebuild_index(library: &Library) -> Result<usize, LibraryError> {
     let media_dir = library.root.join("media");
     if !media_dir.exists() {
         tracing::info!("rebuild_index: no media directory; nothing to rebuild");
-        return Ok(());
+        return Ok(0);
     }
 
     let mut signed: Vec<SignedOnDisk> = Vec::new();
     let mut skipped = 0usize;
 
-    for entry in WalkDir::new(&media_dir).into_iter().filter_map(Result::ok) {
+    for entry in WalkDir::new(&media_dir) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(%error, "rebuild_index: a folder cannot be read; its photos are not indexed");
+                skipped += 1;
+                continue;
+            }
+        };
         let path = entry.path();
         if !path.is_file() {
             continue;
@@ -155,7 +165,7 @@ pub fn rebuild_index(library: &Library) -> Result<(), LibraryError> {
         signed_stacks,
         "rebuild_index: index rebuilt from on-disk sidecars"
     );
-    Ok(())
+    Ok(skipped)
 }
 
 /// Index the signed sidecars at `sidecars` — and only them — exactly as [`rebuild_index`]

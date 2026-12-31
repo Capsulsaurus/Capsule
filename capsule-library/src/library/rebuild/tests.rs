@@ -25,6 +25,26 @@ fn fast_params() -> Argon2Params {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_counted_as_skipped() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("library");
+    let lib = init_library(&root, "x").unwrap();
+    let month = root.join(FIXTURE_MEDIA);
+    fs::create_dir_all(&month).unwrap();
+    assert_eq!(rebuild_index(&lib).unwrap(), 0);
+    let allow = |mode| fs::set_permissions(&month, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    // Root reads it all the same.
+    let expected = usize::from(fs::read_dir(&month).is_err());
+    let skipped = rebuild_index(&lib);
+    allow(0o700);
+    assert_eq!(skipped.unwrap(), expected);
+}
+
 // ── the signed shape ────────────────────────────────────────────────────
 
 /// A signed sidecar as `lifecycle::write_signed_artifacts` would leave it on disk, minus the

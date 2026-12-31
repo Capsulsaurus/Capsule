@@ -5,7 +5,7 @@
 //! (see [`super::runtime`]), so the loop carries on: a hook that restored the terminal for that
 //! panic would leave the loop drawing on the main screen. [`init_terminal`] therefore replaces
 //! ratatui's hook with one that restores the terminal only for a panic on the thread that owns
-//! it, and only logs the rest, to the TUI log rather than over the frame.
+//! it. The rest is only logged, and told once the TUI has closed (see [`crate::crash`]).
 
 use std::io;
 use std::panic::{self, PanicHookInfo};
@@ -36,8 +36,8 @@ pub fn init_terminal() -> io::Result<DefaultTerminal> {
     Ok(terminal)
 }
 
-/// A hook that runs `restore` then `prior` for a panic on `owner`, and only logs a panic on any
-/// other thread: a contained task panic must not touch the terminal.
+/// A hook that runs `restore` then `prior` for a panic on `owner`. For one on any other thread `prior`
+/// logs it and prints nothing: a contained task panic must not touch the terminal.
 fn owner_thread_hook(
     owner: ThreadId,
     restore: impl Fn() + Send + Sync + 'static,
@@ -48,7 +48,8 @@ fn owner_thread_hook(
             restore();
             prior(info);
         } else {
-            tracing::error!(target: "capsule_cli::tui", panic = %info, "a task panicked; the TUI carries on");
+            tracing::error!(target: "capsule_cli::tui", "a task panicked; the TUI carries on");
+            crate::crash::quietly(|| prior(info));
         }
     })
 }

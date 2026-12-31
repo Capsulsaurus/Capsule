@@ -223,6 +223,25 @@ fn a_run_that_cannot_log_says_so_once_and_does_its_work() {
     assert!(!text(&out.stderr).contains("The log of this run is"));
 }
 
+#[test]
+fn a_file_that_stays_behind_is_in_the_report_and_no_warning_is_shown() {
+    let home = Home::new();
+    fs::write(home.path("more/empty.jpg"), b"").unwrap();
+    let out = home.import(None, &[]);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    let warned = lines(&home.logs()[0])
+        .iter()
+        .filter(|line| line["level"] == "WARN")
+        .count();
+    assert!(warned > 0, "the import warns in its log");
+    assert!(!has_log(stdout) && !has_log(stderr), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("empty.jpg (not imported: empty"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("is empty (0 bytes"), "{stdout}");
+}
+
 /// Neither the log on stderr nor the word that there is no file may end the process.
 #[test]
 fn a_closed_stderr_and_no_file_stop_nothing() {

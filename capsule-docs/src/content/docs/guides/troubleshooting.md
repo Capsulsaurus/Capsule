@@ -53,6 +53,8 @@ grep -rl 'IMG_2041' ~/.local/state/capsule/logs/cli
   when asked.
 - "This run writes no log" and "The log of this run is incomplete" mean that the folder could not be
   written to, or that its disk is full. The command does its work all the same.
+- "Capsule stopped because of a fault of its own" is a bug and not your mistake. Please report it with the
+  log. "Capsule had a fault of its own, and went on" is one too: the rest of the work was done.
 - You can delete any of these files: no client reads them. `capsule reset` leaves them.
 - The server logs to **stderr**, at `info` in a release build and at `debug` in a debug build.
   `LOG_FORMAT` sets its format: `pretty` by default in debug builds, `json` in release builds

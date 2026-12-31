@@ -130,12 +130,22 @@ pub(crate) fn info(path: &Path, json: bool) -> Result<()> {
 pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
     tell(format!("Rebuilding index for {}...", path.display()).yellow());
     let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, e))?;
-    rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
+    let skipped = rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
     if json {
-        return print_json(&Done(serde_json::json!({ "path": path, "rebuilt": true })));
+        return print_json(&Done(
+            serde_json::json!({ "path": path, "rebuilt": true, "skipped": skipped }),
+        ));
     }
     say("Index rebuilt successfully.".green());
+    if skipped > 0 {
+        say(format!(
+            "{skipped} record(s) or folder(s) of photos could not be read, and what they hold is not in \
+             it. Run `capsule library check --library {}` to see which.",
+            path.display()
+        )
+        .yellow());
+    }
     Ok(())
 }

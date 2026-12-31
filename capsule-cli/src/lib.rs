@@ -64,6 +64,7 @@ pub mod camera_import;
 pub mod camera_pairing;
 pub mod cli;
 mod contact;
+pub mod crash;
 pub mod cull;
 pub mod db;
 pub mod demo;
@@ -529,6 +530,9 @@ impl Ending {
             return failure::report(self.json, &error).into();
         }
         run_log::end(0);
+        if let Some(notice) = crash::notice() {
+            tell(notice.yellow());
+        }
         std::process::ExitCode::SUCCESS
     }
 }
@@ -1945,7 +1949,7 @@ async fn auth_register(
             library,
             passphrase.as_bytes(),
             DeviceTier::Normal.params(),
-            &mut opening::told(),
+            &mut opening::told(library),
         )
         .map_err(|e| {
             let why = describe_open_error(&e);
@@ -2556,7 +2560,7 @@ async fn auth_escrow(
             library,
             passphrase.as_bytes(),
             DeviceTier::Normal.params(),
-            &mut opening::told(),
+            &mut opening::told(library),
         )
         .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
     );
@@ -2780,7 +2784,7 @@ async fn auth_rotate_keys(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let passphrase = ask::library_passphrase(library, stdin.0)?;
-    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told())?;
+    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told(library))?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
@@ -3318,7 +3322,7 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// stderr, so every verb over such a library says why some assets are missing.
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
     let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let ws = open_workspace_with(library, &passphrase, &mut opening::told())?;
+    let ws = open_workspace_with(library, &passphrase, &mut opening::told(library))?;
     warn_unanchored(&ws);
     Ok(ws)
 }
@@ -3863,7 +3867,7 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
 fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    opener().open_as_it_is(library, passphrase, &mut opening::told())
+    opener().open_as_it_is(library, passphrase, &mut opening::told(library))
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports

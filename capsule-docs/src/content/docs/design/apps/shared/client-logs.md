@@ -7,6 +7,7 @@ governs:
   - capsule-cli/src/run_log.rs
   - capsule-cli/src/main.rs
   - capsule-cli/src/output.rs
+  - capsule-cli/src/crash.rs
   - capsule-desktop/src/main.rs
 ---
 
@@ -86,6 +87,10 @@ T3. A command that fails names its log file: on the last line, or as `log` in th
 
 T4. A command prints through one module, `output`, which knows the streams. A test counts the calls that still go around it, and refuses a new one.
 
+T5. A file that an import leaves out, or takes only in part, is in the command's own report, and never in the log alone. The log is for whoever looks for the cause.
+
+T6. A fault of the program itself is told in one sentence, with its place in the source and the path of the log. A crash is told as any failure is, and one that was caught is told at the end of a run that succeeds. The text of the panic is not shown, unless `RUST_BACKTRACE` is set.
+
 :::
 
 ## Failure Handling
@@ -103,10 +108,10 @@ T4. A command prints through one module, `output`, which knows the streams. A te
 
 - The file: :rule[L1]: `capsule-app/src/logging/tests.rs::runs_that_start_together_have_a_file_each`, `capsule-app/src/logging/tests.rs::a_file_that_is_there_is_never_opened_again`. :rule[L2]: `capsule-app/src/logging/tests.rs::a_line_says_when_where_and_within_what`, `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[L3]: `capsule-app/src/logging/tests.rs::the_file_holds_info_whatever_is_asked_for`. :rule[L5]: `capsule-app/src/logging/tests.rs::a_log_is_deleted_after_365_days_and_nothing_else_is`, `capsule-app/src/logging/tests.rs::a_clock_that_jumped_ahead_deletes_nothing`, `capsule-app/src/logging/tests.rs::old_logs_are_looked_for_once_a_day`, `capsule-app/src/logging/tests.rs::whole_months_are_deleted_with_their_folders_and_links_are_left`. :rule[L6]: `capsule-app/src/logging/tests.rs::only_the_owner_reads_a_log`. :rule[L7]: `capsule-app/src/logging/tests.rs::a_full_disk_is_told_once_and_the_next_line_is_whole`, `capsule-app/src/logging/tests.rs::a_log_that_cannot_be_written_is_told_once_and_stops_nothing`, `capsule-cli/tests/run_log.rs::a_run_that_cannot_log_says_so_once_and_does_its_work`, `capsule-cli/tests/run_log.rs::a_closed_stderr_and_no_file_stop_nothing`.
 - :rule[L4]: `capsule-app/src/logging/tests.rs::an_event_is_in_the_file_as_soon_as_it_is_logged`.
-- Content: :rule[C1]: `capsule-app/src/logging/tests.rs::a_panic_is_logged_without_a_text_that_was_made_at_run_time`, `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, `capsule-cli/tests/with_server/main.rs::escrow_and_two_factor_run_without_a_terminal`. :rule[C2]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, whose search and caption are arguments. :rule[C3]: `capsule-app/src/logging/tests.rs::a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for`. :rule[C4]: `capsule-cli/tests/run_log.rs::a_file_that_is_not_imported_is_named_in_the_log`. :rule[C5]: `capsule-cli/tests/run_log.rs::the_log_of_an_import_does_not_grow_with_the_files_that_went_well`.
-- The terminal: :rule[T1]: `capsule-app/src/logging/tests.rs::the_terminal_shows_what_is_asked_for_and_never_draws_over_a_screen`, `capsule-cli/tests/run_log.rs::verbose_and_rust_log_show_the_log_on_stderr`. :rule[T2]: `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[T3]: `capsule-cli/tests/run_log.rs::a_failure_names_its_log`. :rule[T4]: `capsule-cli/src/output/tests.rs::a_command_prints_through_this_module`.
+- Content: :rule[C1]: `capsule-app/src/logging/tests.rs::a_panic_is_logged_without_a_text_that_was_made_at_run_time`, `capsule-cli/src/crash/tests.rs::a_task_that_panicked_is_told_without_its_text`, `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, `capsule-cli/tests/with_server/main.rs::escrow_and_two_factor_run_without_a_terminal`. :rule[C2]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, whose search and caption are arguments. :rule[C3]: `capsule-app/src/logging/tests.rs::a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for`. :rule[C4]: `capsule-cli/tests/run_log.rs::a_file_that_is_not_imported_is_named_in_the_log`. :rule[C5]: `capsule-cli/tests/run_log.rs::the_log_of_an_import_does_not_grow_with_the_files_that_went_well`.
+- The terminal: :rule[T1]: `capsule-app/src/logging/tests.rs::the_terminal_shows_what_is_asked_for_and_never_draws_over_a_screen`, `capsule-cli/tests/run_log.rs::verbose_and_rust_log_show_the_log_on_stderr`. :rule[T2]: `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[T3]: `capsule-cli/tests/run_log.rs::a_failure_names_its_log`. :rule[T4]: `capsule-cli/src/output/tests.rs::a_command_prints_through_this_module`. :rule[T5]: `capsule-cli/tests/run_log.rs::a_file_that_stays_behind_is_in_the_report_and_no_warning_is_shown`, `capsule-library/src/lifecycle/import/tests.rs::the_end_of_a_long_exporter_caption_is_told_as_left_out`. :rule[T6]: `capsule-cli/src/crash/tests.rs::a_crash_is_one_sentence_without_the_text_of_the_panic`, `capsule-cli/src/crash/tests.rs::a_panic_that_was_caught_is_told_at_the_end_of_the_run`.
 - Not tested: that no secret is logged by a path these tests do not take, and the folder on macOS.
 
 ## Gaps
 
-The Android and Apple apps [#2116](https://github.com/Capsulsaurus/Capsule/issues/2116), commands that print by themselves [#2115](https://github.com/Capsulsaurus/Capsule/issues/2115).
+The Android and Apple apps [#2116](https://github.com/Capsulsaurus/Capsule/issues/2116), commands that print by themselves [#2115](https://github.com/Capsulsaurus/Capsule/issues/2115), facts that only the log has and crashes without a word [#2129](https://github.com/Capsulsaurus/Capsule/issues/2129).
