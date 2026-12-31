@@ -6,7 +6,8 @@ use std::sync::mpsc::{Receiver, channel};
 use capsule_app::session::Event;
 use capsule_core::media::whole::Damage;
 use capsule_library::import::{
-    FoundExport, ImportExecutionSummary, SourceGone, pattern_of_folder, scan_paths_with_records,
+    FoundExport, ImportExecutionSummary, ImportOutcome, SourceGone, pattern_of_folder,
+    scan_paths_with_records,
 };
 use capsule_library::progress::Phase;
 use tempfile::TempDir;
@@ -250,6 +251,42 @@ fn damaged_files_are_listed_with_their_whole_copies_and_come_in_when_it_is_asked
     assert_eq!((summary.imported_count(), summary.damaged_count()), (5, 3));
     let summary = scene.import(&taken);
     assert_eq!((summary.imported_count(), summary.damaged_count()), (3, 0));
+}
+
+/// The list of what is only in the trash has it, so those of damaged files do not.
+#[test]
+fn a_damaged_file_whose_photo_is_in_the_trash_is_in_one_list_only() {
+    let mut scene = Scene::new();
+    let cut = scene.new_files().join("cut.mp4");
+    std::fs::write(&cut, video(1, 30_000)).unwrap();
+    let taken = Request {
+        include_damaged: true,
+        ..scene.request()
+    };
+    let summary = scene.import(&taken);
+    let mut outcomes = summary.outcomes.iter();
+    let (_, outcome) = outcomes.find(|(path, _)| path == &cut).unwrap();
+    let ImportOutcome::Imported { asset_id, .. } = *outcome else {
+        panic!("{outcome:?}");
+    };
+    let trash = move |ws: &mut Workspace| ws.soft_delete(&asset_id, None).unwrap();
+    scene.session.run(trash).unwrap();
+
+    for request in [scene.request(), taken] {
+        let report = scene
+            .checked(request.clone(), KnownSources::default())
+            .report;
+        let mut files = report.outcomes.iter();
+        let file = files.find(|file| Path::new(&file.path) == cut).unwrap();
+        let in_trash = DryRunStatus::Not(FileImportStatus::DuplicateInTrash);
+        assert_eq!(file.status, in_trash);
+        assert!(!needs_attention(file.status));
+        assert_eq!(Doubtful::of_check(&report), Doubtful::default());
+
+        let summary = scene.import(&request);
+        assert_eq!(summary.in_trash_count(), 1);
+        assert_eq!(Doubtful::of_import(&summary.damaged), Doubtful::default());
+    }
 }
 
 /// Files are compared for it, so a stop is heard between two, and a closed library ends it.
