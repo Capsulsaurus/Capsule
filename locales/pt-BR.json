@@ -5529,6 +5529,106 @@
     "origin": "machine",
     "source": "56b7689e9ca393e2"
   },
+  "app.remember.asking": {
+    "message": "Aguardando o armazenamento de chaves…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "Qualquer programa que você executar neste computador, e qualquer pessoa que possa entrar como você, poderia então abrir esta biblioteca.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "Este computador lembra “{name}”.",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "Este computador não lembra “{name}”.",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "Esquecer neste computador…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "Esquecer",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "Depois disso, você precisará da frase secreta para abri-la. Nada muda na biblioteca.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "Esquecer “{name}” neste computador?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "Este computador esqueceu “{name}”.",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "Este computador talvez ainda lembre “{name}”.",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "Este computador lembra esta biblioteca, mas não consegue abri-la agora.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "Lembrar neste computador",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "O que este computador lembra não abre mais esta biblioteca.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "Substituir o que este computador lembra",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "Nenhum armazenamento de chaves responde.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "O armazenamento de chaves está bloqueado.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "O armazenamento de chaves não tem um chaveiro padrão.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "O armazenamento de chaves recusou: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "O armazenamento de chaves não respondeu a tempo.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "Este computador talvez lembre “{name}” agora, mas nem tudo deu certo.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
+  },
   "app.restore.commit.confirm.action": {
     "message": "Aplicar Restauração",
     "origin": "machine",

@@ -134,6 +134,9 @@ mod unlock;
 pub mod utils;
 pub mod verify;
 
+#[cfg(feature = "test-support")]
+pub use unlock::remember_as_typed;
+
 /// The stable product id this CLI reports on every manifest it authors. Combined with
 /// this crate's own semver and capsule-core's build-embedded commit, it composes the
 /// `client_version` grammar `capsule-cli/{semver}+{commit}[.dirty]`.

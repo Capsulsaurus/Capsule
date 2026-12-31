@@ -6,13 +6,18 @@
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capsule_app::pass::{StepFlag, Verb};
+use capsule_app::remember::Notes;
+use capsule_app::remember::testing::MockKeyStore;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_desktop::browse::Kind;
+use capsule_desktop::library::Intent;
 use capsule_desktop::pictures::Unreadable;
+use capsule_desktop::remember::Keys;
 use capsule_i18n::Value;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::translate::IntoGlib;
@@ -22,7 +27,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use tempfile::TempDir;
 
-use self::common::{App, CONTROL, filled, with_a_stack, write_photo};
+use self::common::{App, CONTROL, filled, with_a_stack, with_many, write_photo};
 
 mod common;
 
@@ -704,9 +709,7 @@ fn the_question_before_a_sweep_and_the_word_after_it_are_told() {
 #[gtk4::test]
 fn the_question_before_many_photos_change_is_told() {
     let scratch = TempDir::new().unwrap();
-    let names: Vec<String> = (0..201).map(|at| format!("n{at}.heic")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let path = filled(scratch.path(), &names, write_photo);
+    let path = with_many(scratch.path());
     let app = App::open(&path);
     app.wait_for(&app.photos(201));
     app.selection().select_all();
@@ -793,6 +796,28 @@ fn the_details_of_a_photo_are_told_by_name() {
     let toggle = app.get("app.viewer.details");
     let pressed = line(AccessibleRole::ToggleButton, &toggle, "", "pressed");
     assert!(found.contains(&pressed), "{found:#?}");
+}
+
+#[gtk4::test]
+fn what_is_offered_beside_the_passphrase_is_told_with_its_cost() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let app = App::start("en");
+    let notes = Notes::new(scratch.path().join("notes"));
+    app.window
+        .remember_with(Some(Keys::new(Arc::new(MockKeyStore::new()), notes)));
+    app.window.choose(path, Intent::Open);
+    let (offer, cost) = (app.get("app.remember.offer"), app.get("app.remember.cost"));
+    app.wait_for(&offer);
+    let told = controls(app.page().upcast_ref());
+    // The row, and the switch in it.
+    for more in [cost.as_str(), ""] {
+        let switch = line(AccessibleRole::Switch, &offer, more, "");
+        assert!(told.contains(&switch), "{told:#?}");
+    }
+    let passphrase = app.get("app.open_library.passphrase.field");
+    let text = plain(AccessibleRole::TextBox, &passphrase);
+    assert!(told.contains(&text), "{told:#?}");
 }
 
 /// The import's page, with the folder it was given and one pattern, before and after a check.

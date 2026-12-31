@@ -1,32 +1,37 @@
 //! The app's window on a display that is no screen (`mise run test-desktop`), used as a person does:
 //! what is on it is read, a passphrase is typed, and a button is pressed.
 //!
-//! The folder chooser alone is left out. It is a window of the desktop, not of the app.
+//! The folder chooser is the one of GTK. The desktop's own, which the app gets where there is one, is
+//! left out: it is a window of the desktop, not of the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use capsule_app::edit_folder::Memory;
 use capsule_app::pass::{StepFlag, Verb};
+use capsule_app::remember::testing::MockKeyStore;
+use capsule_app::remember::{KeyStore, KeyStoreError, NotOpened, Notes};
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_desktop::library::{self, Intent, Refusal, Step};
 use capsule_desktop::link::{self, Account, Linker, Status};
 use capsule_desktop::pictures::Unreadable;
 use capsule_desktop::play;
+use capsule_desktop::remember::Keys;
 use capsule_e2e::Server;
 use capsule_i18n::Value;
 use gtk4::gdk::{Key, ModifierType};
-use gtk4::glib;
 use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
+use gtk4::{gio, glib};
 use libadwaita as adw;
 use tempfile::TempDir;
 
 use self::common::{
     App, CONTROL, PASSPHRASE, change, filled, keys_of, make_library, photo, with_a_stack,
-    write_photo,
+    with_many, write_photo,
 };
 
 mod common;
@@ -202,6 +207,327 @@ fn a_library_that_does_not_open_is_told_why() {
     drop(held);
     app.unlock_with(PASSPHRASE);
     app.wait_for(&app.photos(0));
+}
+
+/// The app on a computer with a key store, and a library that is there already.
+struct Remembering {
+    app: App,
+    store: Arc<MockKeyStore>,
+    scratch: TempDir,
+}
+
+impl Remembering {
+    fn start() -> Self {
+        let scratch = TempDir::new().expect("a folder");
+        drop(make_library(&scratch.path().join("Photos")));
+        let app = App::start("en");
+        app.window.link_with(None);
+        app.window.note_edit_folders_in(None);
+        let store = Arc::new(MockKeyStore::new());
+        let notes = Notes::new(scratch.path().join("notes"));
+        let keys = Keys::new(Arc::clone(&store) as Arc<dyn KeyStore>, notes);
+        app.window.remember_with(Some(keys));
+        Self {
+            app,
+            store,
+            scratch,
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.scratch.path().join("Photos")
+    }
+
+    fn choose(&self) {
+        self.app.window.choose(self.path(), Intent::Open);
+    }
+
+    /// Have the page of the passphrase, and the switch on it if there is one.
+    fn is_asked(&self) -> Option<adw::SwitchRow> {
+        self.app.wait_for(&self.app.say("unlock.title"));
+        self.app.wait_until("the key store has answered", || {
+            !self.app.texts().contains(&self.say("asking"))
+        });
+        self.app.shown().pop()
+    }
+
+    fn say(&self, key: &str) -> String {
+        self.app.strings.get(&format!("app.remember.{key}"))
+    }
+
+    fn named(&self, key: &str) -> String {
+        let name = [("name", Value::Str("Photos"))];
+        self.app.strings.with(&format!("app.remember.{key}"), &name)
+    }
+
+    fn act(&self, action: &str) {
+        gtk4::prelude::WidgetExt::activate_action(&self.app.window, action, None)
+            .expect("the action");
+    }
+
+    fn close(&self) {
+        self.act("win.close-library");
+        self.app.wait_for(&self.app.say("welcome.description"));
+    }
+
+    /// Go back from the page of the passphrase, and see it gone.
+    fn leave(&self) {
+        assert!(self.app.escape());
+        self.app.wait_until("the first page", || {
+            self.app.shown::<adw::PasswordEntryRow>().is_empty()
+        });
+    }
+
+    fn can_forget(&self) -> bool {
+        gio::prelude::ActionGroupExt::is_action_enabled(&self.app.window, "forget")
+    }
+
+    fn forget(&self) {
+        self.act("win.forget");
+        self.app.wait_for(&self.named("forget.title"));
+        self.app.press(&self.say("forget.confirm"));
+    }
+
+    fn items(&self) -> usize {
+        self.store.state().items.len()
+    }
+}
+
+#[gtk4::test]
+fn a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten() {
+    use adw::prelude::PreferencesRowExt as _;
+    let it = Remembering::start();
+    it.choose();
+    let offer = it.is_asked().expect("it is offered");
+    assert_eq!(offer.title(), it.say("offer"));
+    assert!(it.app.texts().contains(&it.say("cost")));
+    assert!(!offer.is_active(), "nobody has asked for it");
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.app.photos(0));
+    assert!(!it.can_forget());
+    it.close();
+    assert_eq!(it.items(), 0);
+
+    it.choose();
+    it.is_asked().expect("it is offered").set_active(true);
+    // A passphrase that is wrong is not kept, and the choice stays.
+    it.app.unlock_with("wrong");
+    it.app
+        .wait_for(&it.app.strings.refusal(&Refusal::WrongPassphrase));
+    assert_eq!(it.items(), 0);
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.named("done"));
+    assert_eq!(it.items(), 1);
+    assert!(it.can_forget());
+
+    // Closed is closed. It opens when it is asked for.
+    let calls = it.store.state().calls;
+    it.close();
+    assert_eq!(it.store.state().calls, calls);
+    it.choose();
+    it.app.wait_until("the library", || {
+        assert!(it.app.shown::<adw::PasswordEntryRow>().is_empty());
+        it.app.texts().contains(&it.app.photos(0))
+    });
+
+    it.forget();
+    it.app.wait_for(&it.named("forgotten"));
+    assert_eq!(it.items(), 0);
+    assert!(!it.can_forget());
+    it.close();
+    it.choose();
+    assert!(it.is_asked().is_some());
+}
+
+/// Choose `folder` in the folder chooser that is open.
+#[expect(deprecated, reason = "it is what GTK shows where the desktop has none")]
+fn choose_in_the_chooser(app: &App, folder: &Path) {
+    let chooser = || {
+        let windows = gtk4::Window::list_toplevels().into_iter();
+        let mut choosers = windows.filter_map(|w| w.downcast::<gtk4::FileChooserDialog>().ok());
+        choosers.find(gtk4::prelude::WidgetExt::is_visible)
+    };
+    app.wait_until("the folder chooser", || chooser().is_some());
+    let chooser = chooser().expect("it is there");
+    let file = gio::File::for_path(folder);
+    chooser.set_file(&file).expect("the folder is there");
+    app.wait_until("the folder is selected", || {
+        chooser.file().is_some_and(|chosen| chosen.equal(&file))
+    });
+    chooser.response(gtk4::ResponseType::Accept);
+}
+
+/// `capsule library remember`, and then the app, on each way that a folder comes to it.
+#[gtk4::test]
+fn a_library_that_the_cli_remembers_opens_without_a_question_however_it_is_named() {
+    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS");
+    assert_eq!(
+        bus.as_deref(),
+        Ok("disabled:"),
+        "the chooser of a real desktop would come up: use `mise run test-desktop`"
+    );
+    let it = Remembering::start();
+    let library = it.scratch.path().join("library");
+    drop(make_library(&library));
+    capsule_cli::remember_as_typed(
+        &library,
+        PASSPHRASE,
+        Box::new(Arc::clone(&it.store)),
+        Notes::new(it.scratch.path().join("notes")),
+    )
+    .expect("the CLI remembers it");
+    assert_eq!(it.items(), 1);
+
+    let opens = |way: &str| {
+        it.app.wait_until(way, || {
+            let asked = it.app.shown::<adw::PasswordEntryRow>();
+            assert!(asked.is_empty(), "{way}: the passphrase is asked for");
+            it.app.texts().contains(&it.app.photos(0))
+        });
+        assert!(it.can_forget(), "{way}: it is known to be remembered");
+        it.close();
+    };
+    // `capsule-desktop library`, as GTK reads an argument.
+    let typed = |argument: &std::ffi::OsStr| {
+        let folder = gio::File::for_commandline_arg_and_cwd(argument, it.scratch.path());
+        it.app.window.choose_folder(&folder, Intent::Open);
+    };
+    typed("library".as_ref());
+    opens("a name");
+    typed(library.as_os_str());
+    opens("a whole path");
+    it.app.press(&it.app.say("open"));
+    choose_in_the_chooser(&it.app, &library);
+    opens("the folder chooser");
+}
+
+#[gtk4::test]
+fn a_key_that_does_not_fit_is_replaced_only_when_the_user_wants_it() {
+    use adw::prelude::PreferencesRowExt as _;
+    let it = Remembering::start();
+    let id = {
+        let opened = library::enter(&it.path(), Step::Unlock, PASSPHRASE).unwrap();
+        opened.id
+    };
+    let old = it.store.add(id, &[7; 32]);
+    for wanted in [false, true] {
+        it.choose();
+        let offer = it.is_asked().expect("it is offered");
+        assert_eq!(offer.title(), it.say("replace"));
+        assert!(it.app.texts().contains(&it.say("outdated")));
+        assert!(!offer.is_active());
+        offer.set_active(wanted);
+        it.app.unlock_with(PASSPHRASE);
+        it.app.wait_for(&it.app.photos(0));
+        if wanted {
+            it.app.wait_for(&it.named("done"));
+        }
+        assert_eq!(it.store.state().items.contains_key(&old), !wanted);
+        assert_eq!(it.items(), 1);
+        it.close();
+    }
+}
+
+#[gtk4::test]
+fn a_key_store_that_fails_is_told_only_to_whom_it_concerns() {
+    let it = Remembering::start();
+    it.store.state().down = Some(KeyStoreError::Absent);
+    it.choose();
+    assert!(it.is_asked().is_none(), "nothing can be offered");
+    let why = NotOpened::KeyStore(KeyStoreError::Absent);
+    let why = it.app.strings.not_opened(&why).unwrap();
+    assert!(!it.app.texts().contains(&why));
+    it.leave();
+
+    it.store.state().down = None;
+    it.choose();
+    it.is_asked().expect("it is offered").set_active(true);
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.named("done"));
+    it.store.state().down = Some(KeyStoreError::Absent);
+    it.forget();
+    let failed = Err(KeyStoreError::Absent);
+    it.app
+        .wait_for(&it.app.strings.forgotten("Photos", &failed));
+    assert!(it.can_forget(), "it is remembered still");
+    it.close();
+
+    it.choose();
+    it.app.wait_for(&why);
+    assert!(it.is_asked().is_none());
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.app.photos(0));
+}
+
+#[gtk4::test]
+fn a_slow_key_store_is_not_waited_for_by_who_types_or_goes_back() {
+    let it = Remembering::start();
+    it.choose();
+    it.is_asked().expect("it is offered").set_active(true);
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.named("done"));
+    it.close();
+
+    // It answers nothing while its state is held.
+    let held = it.store.state();
+    it.choose();
+    it.app.wait_for(&it.say("asking"));
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.app.photos(0));
+    drop(held);
+    it.close();
+
+    let held = it.store.state();
+    it.choose();
+    it.app.wait_for(&it.say("asking"));
+    it.leave();
+    drop(held);
+    // A second library is chosen after the late answer, and that alone opens.
+    let other = it.scratch.path().join("Other");
+    drop(make_library(&other));
+    it.app.window.choose(other, Intent::Open);
+    it.is_asked();
+    drop(library::enter(&it.path(), Step::Unlock, PASSPHRASE).expect("nobody holds it"));
+
+    // The key store that answers late opens the library where it is still waited for.
+    it.leave();
+    let held = it.store.state();
+    it.choose();
+    it.app.wait_for(&it.say("asking"));
+    drop(held);
+    it.app.wait_for(&it.app.photos(0));
+}
+
+#[gtk4::test]
+fn a_late_answer_that_opens_nothing_leaves_what_is_typed() {
+    let it = Remembering::start();
+    let held = it.store.state();
+    it.choose();
+    it.app.wait_for(&it.say("asking"));
+    let (half, rest) = PASSPHRASE.split_at(6);
+    let field = it.app.shown::<adw::PasswordEntryRow>().remove(0);
+    it.app.wait_until("the keys in the field", || {
+        it.app.has_keys_in::<adw::PasswordEntryRow>()
+    });
+    // As keys do it: at the cursor, in place of what is selected.
+    let typed = |text: &str| {
+        field.delete_selection();
+        let mut at = field.position();
+        field.insert_text(text, &mut at);
+        field.set_position(at);
+    };
+    typed(half);
+    drop(held);
+    it.app.wait_for(&it.say("offer"));
+    assert!(
+        !it.app.texts().contains(&it.say("asking")),
+        "it has answered"
+    );
+    assert!(it.app.has_keys_in::<adw::PasswordEntryRow>());
+    typed(rest);
+    assert_eq!(field.text(), PASSPHRASE);
+    it.app.press(&it.app.say("unlock.action"));
+    it.app.wait_for(&it.app.photos(0));
 }
 
 #[gtk4::test]
@@ -769,9 +1095,7 @@ fn an_undo_leads_back_to_the_photo_from_another_list() {
 #[gtk4::test]
 fn more_photos_than_one_word_may_change_are_asked_about() {
     let scratch = TempDir::new().unwrap();
-    let names: Vec<String> = (0..201).map(|at| format!("n{at}.heic")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let path = filled(scratch.path(), &names, write_photo);
+    let path = with_many(scratch.path());
     let app = App::open(&path);
     app.wait_for(&app.photos(201));
     let question = app.strings.change_many(201);
