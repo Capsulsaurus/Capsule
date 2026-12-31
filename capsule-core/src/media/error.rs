@@ -62,6 +62,15 @@ pub enum MediaError {
         /// The decoder's own message.
         detail: String,
     },
+    /// A decoder outside this process gave no answer: it ended early, took too long or did not
+    /// start. Apart from [`Decode`](Self::Decode), because it says nothing about the bytes.
+    #[error("the decoder of {format} gave no answer: {detail}")]
+    NoAnswer {
+        /// The format that was being decoded.
+        format: StillFormat,
+        /// What became of the decoder.
+        detail: String,
+    },
     /// A derivative encode failed. Same shape and same reasoning as
     /// [`Decode`](Self::Decode).
     #[error("encoding {format} failed: {detail}")]
@@ -148,3 +157,39 @@ pub enum MediaError {
     #[error("the decoder panicked")]
     DecoderPanic,
 }
+
+impl MediaError {
+    /// What a person is told when a picture was read and a smaller one was not made, whichever error
+    /// that ended with: an encoder can panic too, and that says nothing about the file.
+    pub const NOT_MADE_SMALLER: &str =
+        "the picture was read, but no smaller picture could be made from it";
+
+    /// The reason as a person is told it. [`Display`](std::fmt::Display) has the codec's own message
+    /// and is for the log, so whoever shows this logs the error as well.
+    ///
+    /// A decoder that fails does not prove damage, and this does not claim any.
+    pub fn in_plain_words(&self) -> String {
+        match self {
+            Self::Decode { .. }
+            | Self::ZeroDimension { .. }
+            | Self::BufferLengthMismatch { .. }
+            | Self::DecoderPanic => {
+                "the picture could not be read: the file may be damaged, or of \
+                                     a kind that Capsule does not read yet"
+                    .to_owned()
+            }
+            Self::NoAnswer { .. } => "the decoder gave no answer for this picture, which does not \
+                                      say that the file is damaged"
+                .to_owned(),
+            Self::Encode { .. } => Self::NOT_MADE_SMALLER.to_owned(),
+            Self::UnsupportedFormat { .. }
+            | Self::NotAStillImage
+            | Self::Rendition { .. }
+            | Self::PixelBudgetExceeded { .. }
+            | Self::Sign { .. } => self.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -84,6 +84,17 @@ pub enum ShareScope {
     Album(Uuid),
 }
 
+/// Whether a link to an album covers the hidden photos of the album. A link to one asset covers that
+/// asset either way, because its id names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HiddenAssets {
+    /// The link covers none of them.
+    #[default]
+    LeftOut,
+    /// The issuer asked for them, for this one link.
+    Included,
+}
+
 /// Identifies an issued share link for revocation. Internal owner-held handle (never in
 /// the URL), so a creation-time-leaking UUIDv7 is appropriate here — unlike the
 /// URL-exposed [`ShareLink::opaque_id`], which must be non-structured.
@@ -300,6 +311,8 @@ pub struct ShareLink {
     pub opaque_id: [u8; OPAQUE_ID_LEN],
     /// What the link grants access to.
     pub scope: ShareScope,
+    /// Whether the hidden photos of the scope are covered. The server is not told.
+    pub hidden: HiddenAssets,
     /// The link's secret and signing key. **Never** sent to the server; the server holds only
     /// [`wrapped_scope`](ShareLink::wrapped_scope) and what [`publish_share`] returns.
     pub keys: LinkKeys,
@@ -457,11 +470,12 @@ pub fn open_scope(
 /// material around a fresh link secret; the optional passphrase adds the second,
 /// client-side-unwrapped encapsulation layer.
 pub trait ShareLinkIssuer {
-    /// Issue a view-only link for `scope`, optionally expiring and/or
-    /// passphrase-wrapped.
+    /// Issue a view-only link for `scope`, with its hidden photos or without, optionally
+    /// expiring and/or passphrase-wrapped.
     fn create_link(
         &mut self,
         scope: ShareScope,
+        hidden: HiddenAssets,
         expires_at: Option<String>,
         passphrase: Option<&str>,
     ) -> Result<ShareLink, SharingError>;

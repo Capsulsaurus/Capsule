@@ -317,6 +317,7 @@ impl Ports for ScriptedPorts {
                 "https://photos.example.org/s/7c1e0f5a9b3d4e2f8a6c0b1d2e3f4a5b#k=Qm9va3MgYW5kIHBob3Rvcw",
             ),
             covered: 4,
+            hidden_left_out: 0,
             passphrase_protected: request.link_passphrase.is_some(),
             expires_at: request.expires_at,
         })

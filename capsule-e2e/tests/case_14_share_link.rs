@@ -17,7 +17,7 @@
 use capsule_cli::remote::RemoteConfig;
 use capsule_cli::session::SessionStore;
 use capsule_cli::share::{self, CreateRequest, IssuedShare, ShareCommandError};
-use capsule_core::sharing::{ShareScope, SharingError};
+use capsule_core::sharing::{HiddenAssets, ShareScope, SharingError};
 use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, Server};
@@ -168,6 +168,7 @@ async fn issue(
         &mut device.workspace,
         &CreateRequest {
             scope,
+            hidden: HiddenAssets::LeftOut,
             expires_at: None,
             passphrase: passphrase.map(str::to_owned),
         },

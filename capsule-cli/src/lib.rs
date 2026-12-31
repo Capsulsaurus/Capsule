@@ -1530,6 +1530,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 album,
                 asset,
+                include_hidden,
                 expires_at,
                 passphrase_stdin,
                 protect,
@@ -1543,9 +1544,15 @@ async fn dispatch(command: Commands) -> Result<()> {
                         unreachable!("clap requires --album unless --asset is present")
                     }
                 };
+                let hidden = if include_hidden {
+                    capsule_core::sharing::HiddenAssets::Included
+                } else {
+                    capsule_core::sharing::HiddenAssets::LeftOut
+                };
                 share_create(ShareCreateRun {
                     library: &library,
                     scope,
+                    hidden,
                     expires_at,
                     passphrase_stdin,
                     protect,
@@ -4737,6 +4744,8 @@ struct ShareCreateRun<'a> {
     library: &'a Path,
     /// What the link grants.
     scope: capsule_core::sharing::ShareScope,
+    /// `--include-hidden`.
+    hidden: capsule_core::sharing::HiddenAssets,
     /// `--expires-at` as typed.
     expires_at: Option<String>,
     /// Read the library passphrase from stdin.
@@ -4756,6 +4765,7 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     let ShareCreateRun {
         library,
         scope,
+        hidden,
         expires_at,
         passphrase_stdin,
         protect,
@@ -4765,12 +4775,13 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let (mut ws, gate) = open_gated(library, passphrase_stdin)?;
-    if ws.shares_hidden(scope) {
+    if ws.shares_hidden(scope, hidden) {
         gate.open(&ws)?;
     }
     let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
     let request = share::CreateRequest {
         scope,
+        hidden,
         expires_at,
         passphrase,
     };

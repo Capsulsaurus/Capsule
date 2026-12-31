@@ -205,7 +205,7 @@ impl Helper {
                     }
                 })
             }
-            Ok((Reply::Found(_), _)) => Err(MediaError::Decode {
+            Ok((Reply::Found(_), _)) => Err(MediaError::NoAnswer {
                 format,
                 detail: "the system's decoder answered something else".to_owned(),
             }),
@@ -219,7 +219,7 @@ impl Helper {
                 if in_a_row == GIVE_UP_AFTER {
                     tracing::error!(in_a_row, "decoder: no HEIC is given to it any more");
                 }
-                Err(MediaError::Decode { format, detail })
+                Err(MediaError::NoAnswer { format, detail })
             }
         }
     }

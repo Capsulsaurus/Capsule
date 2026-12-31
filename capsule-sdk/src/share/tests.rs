@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::sharing::{
-    LinkKeys, ScopeKind, ScopeMaterial, ShareLinkId, ShareScope, encapsulate_scope,
+    HiddenAssets, LinkKeys, ScopeKind, ScopeMaterial, ShareLinkId, ShareScope, encapsulate_scope,
     generate_opaque_id, publish_share,
 };
 use capsule_i18n::error_codes;
@@ -71,6 +71,7 @@ fn published(passphrase: Option<&str>) -> (ShareLink, SharePublication) {
         link_id: ShareLinkId(Uuid::now_v7()),
         opaque_id,
         scope: ShareScope::Asset(file_id),
+        hidden: HiddenAssets::LeftOut,
         keys,
         wrapped_scope,
         expires_at,

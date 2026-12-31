@@ -476,6 +476,24 @@ fn a_picture_over_the_limit_is_said_to_be_too_large() {
     assert_eq!(report.failed[0].1, why);
 }
 
+/// Neither the import nor a later run shows a decoder's own message.
+#[test]
+fn a_picture_that_does_not_decode_is_told_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let path = dir.path().join("torn.jpg");
+    fs::write(&path, &jpeg(16, 16, None)[..40]).unwrap();
+    let options = SignedImportOptions::default();
+    let imported = ws.import_asset_with(album, &path, &options).unwrap();
+    let why = imported.not_decoded.expect("the reason");
+    assert_eq!(
+        why,
+        "the picture could not be read: the file may be damaged, or of a kind that Capsule does \
+         not read yet"
+    );
+    assert_eq!(run(&ws).failed, [(imported.asset_id, why)]);
+}
+
 /// What a run cannot make is counted by its reason, and costs nothing else.
 #[test]
 fn what_cannot_be_made_is_said_and_stops_nothing() {
