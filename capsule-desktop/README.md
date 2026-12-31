@@ -89,6 +89,14 @@ window closes the library too. A command that finds the library in use says whic
 `Only on this computer`, below the grid, means that the library has no account on a server. For a linked
 library the app does not say yet which photos are only here.
 
+## Remember a library
+
+`Remember on This Computer`, where the passphrase is asked for, keeps what opens the library in the key
+store of the desktop, such as GNOME Keyring. The library then opens without the passphrase, in the app and
+for the command line. Any program you run on this computer, and anyone who can sign in as you, could
+then open it too. `Forget on This Computer`, in the menu, ends that. Where no key store answers, the app
+does not offer it.
+
 ## Import folders
 
 `Import…`, below the lists, asks for folders, on a mounted network share too, and imports them as

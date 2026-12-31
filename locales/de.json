@@ -5529,6 +5529,106 @@
     "origin": "machine",
     "source": "56b7689e9ca393e2"
   },
+  "app.remember.asking": {
+    "message": "Warten auf den Schlüsselspeicher …",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "Jedes Programm, das du auf diesem Computer ausführst, und jeder, der sich als du anmelden kann, könnte diese Mediathek dann öffnen.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "Dieser Computer hat sich „{name}“ gemerkt.",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "Dieser Computer hat sich „{name}“ nicht gemerkt.",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "Auf diesem Computer vergessen …",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "Vergessen",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "Danach brauchst du die Passphrase, um sie zu öffnen. In der Mediathek ändert sich nichts.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "„{name}“ auf diesem Computer vergessen?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "Dieser Computer hat „{name}“ vergessen.",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "Dieser Computer erinnert sich vielleicht noch an „{name}“.",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "Dieser Computer hat sich diese Mediathek gemerkt, kann sie aber gerade nicht öffnen.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "Auf diesem Computer merken",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "Was dieser Computer sich gemerkt hat, öffnet diese Mediathek nicht mehr.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "Ersetzen, was dieser Computer sich gemerkt hat",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "Es antwortet kein Schlüsselspeicher.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "Der Schlüsselspeicher ist gesperrt.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "Der Schlüsselspeicher hat keinen Standard-Schlüsselbund.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "Der Schlüsselspeicher hat abgelehnt: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "Der Schlüsselspeicher hat nicht rechtzeitig geantwortet.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "Dieser Computer hat sich „{name}“ vielleicht gemerkt, aber nicht alles hat geklappt.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
+  },
   "app.restore.commit.confirm.action": {
     "message": "Wiederherstellung anwenden",
     "origin": "machine",
