@@ -54,10 +54,14 @@ own:
 | ------------------ | ------------------------------------------------ |
 | Right, Left        | The next photo, the previous one                 |
 | `Ctrl+1`, `Ctrl+0` | Every pixel of the original, the whole photo     |
-| `+`, `-`           | Closer, up to four screen pixels to one, farther |
+| `+`, `-`           | A step closer, a step farther                    |
 | `O`                | The video, in the system's default player        |
 | `I`                | Show or hide the details                         |
 | Escape             | Back to the grid                                 |
+
+The mouse wheel zooms around the pointer. So do a pinch and, on a touchpad, two fingers with Ctrl held down. A double
+click goes to every pixel of the original and back. Drag a photo that is larger than the window, or move it with two
+fingers. Swipe to the side for the next photo while this one is shown whole.
 
 Escape goes back one level everywhere, as the button at the top left does: also from a search, from the
 rejects, and from several selected photos to one. `Details` shows the date and where that is from, the

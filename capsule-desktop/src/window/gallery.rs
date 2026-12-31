@@ -32,9 +32,9 @@ use crate::browse::{self, Browser, Choice, Filter, Found, Shelves, Step};
 use crate::keys;
 use crate::pictures::{self, Key, Outcome, Pictures, Reader, Size, edge_for};
 use crate::strings::Strings;
-use crate::zoom::Zoom;
 
 mod bar;
+mod canvas;
 mod facts;
 mod filters;
 mod photos;
@@ -431,7 +431,7 @@ impl Gallery {
     /// Have the keys go to the photos, or to the one that is shown.
     pub(super) fn take_keys(&self) {
         if let Some(viewer) = &*self.viewer.borrow() {
-            viewer.scroller.grab_focus();
+            viewer.frame.grab_focus();
         } else if !self.browser.borrow().is_empty() {
             self.grid.grab_focus();
         }
@@ -861,17 +861,7 @@ impl Gallery {
                 move |_| gallery.answer(ask)
             ));
         }
-        viewer.connect_pointer(glib::clone!(
-            #[weak(rename_to = gallery)]
-            self,
-            move || {
-                let zoom = gallery.viewer.borrow().as_ref().map(|v| v.zoom());
-                gallery.answer(match zoom {
-                    Some(Zoom::Fit) => Ask::Closer,
-                    _ => Ask::Zoom(Zoom::Fit),
-                });
-            }
-        ));
+        self.connect_canvas(&viewer);
         self.connect_bar(&viewer.culling);
         viewer.split.set_show_sidebar(self.is_detailed.get());
         viewer.split.connect_show_sidebar_notify(glib::clone!(
@@ -895,27 +885,11 @@ impl Gallery {
         // Before the scrolled picture, which would take the arrows for itself.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         viewer.page.add_controller(keys);
-        // The window was made larger, or smaller, so another size of picture may fill it.
-        viewer
-            .scroller
-            .hadjustment()
-            .connect_page_size_notify(glib::clone!(
-                #[weak(rename_to = gallery)]
-                self,
-                move |_| {
-                    // Not while the window is being laid out.
-                    glib::idle_add_local_once(glib::clone!(
-                        #[weak]
-                        gallery,
-                        move || gallery.resized()
-                    ));
-                }
-            ));
         viewer.page.connect_shown(glib::clone!(
-            #[weak(rename_to = scroller)]
-            viewer.scroller,
+            #[weak(rename_to = frame)]
+            viewer.frame,
             move |_| {
-                scroller.grab_focus();
+                frame.grab_focus();
             }
         ));
         self.playing.repeat_on(&viewer.player);
@@ -1175,7 +1149,6 @@ impl Gallery {
         self.grade_all();
         let viewer = self.viewer.borrow().clone();
         if let Some(viewer) = viewer {
-            viewer.is_only_whole.set(false);
             viewer.asked.set(Some(Instant::now()));
             viewer.say(None);
             self.show_current(&viewer);
@@ -1520,15 +1493,15 @@ impl Gallery {
                 false
             }
             Ask::Step(step) => self.browser.borrow_mut().step(step),
-            Ask::Zoom(to) => viewer.zoom_to(to),
-            Ask::Closer => viewer.zoom_to(viewer.zoom().closer()),
-            Ask::Farther => viewer.zoom_to(viewer.zoom().farther()),
+            Ask::Whole | Ask::Pixels | Ask::Closer | Ask::Farther => {
+                viewer.say(None);
+                viewer.zoom(ask);
+                self.sharpen(&viewer);
+                false
+            }
         };
         if !is_new {
             return;
-        }
-        if matches!(ask, Ask::Step(_)) {
-            viewer.is_only_whole.set(false);
         }
         viewer.asked.set(Some(asked));
         viewer.say(None);
@@ -1551,64 +1524,114 @@ impl Gallery {
         edge_for(pixels.ceil() as u32)
     }
 
-    /// How many pixels of the screen there are to one of the window's units.
     fn scale(&self) -> f64 {
         let window = self.window.upgrade();
         let surface = window.and_then(|window| window.surface());
         surface.map_or(1.0, |surface| surface.scale())
     }
 
-    fn resized(self: &Rc<Self>) {
-        let Some(viewer) = self.viewer.borrow().clone() else {
+    /// Have the gestures on the photo answered.
+    fn connect_canvas(self: &Rc<Self>, viewer: &Rc<Viewer>) {
+        let is_due = Rc::new(Cell::new(false));
+        viewer.canvas.connect(
+            glib::clone!(
+                #[weak(rename_to = gallery)]
+                self,
+                move || {
+                    // Not while the window is being laid out, and once for all that a frame changes.
+                    if is_due.replace(true) {
+                        return;
+                    }
+                    let is_due = Rc::clone(&is_due);
+                    glib::idle_add_local_once(glib::clone!(
+                        #[weak]
+                        gallery,
+                        move || {
+                            is_due.set(false);
+                            let viewer = gallery.viewer.borrow().clone();
+                            if let Some(viewer) = viewer {
+                                viewer.catch_up();
+                                gallery.sharpen(&viewer);
+                            }
+                        }
+                    ));
+                }
+            ),
+            glib::clone!(
+                #[weak(rename_to = gallery)]
+                self,
+                move |step| gallery.answer(Ask::Step(step))
+            ),
+        );
+        let click = gtk4::GestureClick::new();
+        click.connect_released(glib::clone!(
+            #[weak(rename_to = gallery)]
+            self,
+            move |_, presses, x, y| {
+                let viewer = gallery.viewer.borrow().clone();
+                if let Some(viewer) = viewer.filter(|_| presses == 2) {
+                    viewer.say(None);
+                    viewer.toggle(Some((x, y)));
+                    gallery.sharpen(&viewer);
+                }
+            }
+        ));
+        viewer.canvas.add_controller(click);
+    }
+
+    /// Read a larger picture if the photo is drawn larger than the one that is there. That one stays
+    /// until the other comes.
+    fn sharpen(self: &Rc<Self>, viewer: &Rc<Viewer>) {
+        let size = viewer.needs(self.filling());
+        let (Some(size), Some(now)) = (size, viewer.wanted.get()) else {
             return;
         };
-        let wanted = viewer.wanted.get().map(|key| key.size);
-        if matches!(wanted, Some(Size::Screen(_))) && wanted != Some(self.filling()) {
-            self.show_current(&viewer);
+        if size != now.size {
+            self.read(viewer, Key { size, ..now });
         }
     }
 
-    /// Show the current photo at the zoom that is chosen: at once if its picture is there, and
-    /// otherwise the best that is, until it comes.
+    /// Draw the picture at `key`, at once or when it comes.
+    fn read(self: &Rc<Self>, viewer: &Rc<Viewer>, key: Key) {
+        viewer.wanted.set(Some(key));
+        match self.pictures.get(key) {
+            Some(outcome) => self.draw(viewer, key, &outcome),
+            None => self.pictures.look_at(Some(key), self.ahead()),
+        }
+    }
+
+    /// What is read ahead of the user.
+    fn ahead(&self) -> Vec<Key> {
+        let size = self.filling();
+        let ahead = self.browser.borrow().ahead().into_iter();
+        ahead.map(|photo| Key { photo, size }).collect()
+    }
+
+    /// Show the current photo: at once if its picture is there, and otherwise the best that is, until
+    /// it comes. Another photo than before is shown whole.
     fn show_current(self: &Rc<Self>, viewer: &Rc<Viewer>) {
-        let (photo, at, count, ahead) = {
+        let (photo, at, count) = {
             let browser = self.browser.borrow();
             let Some(photo) = browser.current().copied() else {
                 return;
             };
-            (photo, browser.at(), browser.len(), browser.ahead())
+            (photo, browser.at(), browser.len())
         };
         self.keep_playing();
         let of = |size| Key {
             photo: photo.id,
             size,
         };
-        // Known before anything is drawn, so that what follows is for one picture and not for two.
-        if viewer.zoom() != Zoom::Fit
-            && let Some(Err(reason)) = self.pictures.get(of(Size::Actual))
-        {
-            self.keep_whole(viewer, &reason);
-        }
         // An undo may have led to another list.
         viewer.page.set_title(&self.title.title());
         let position = self.strings.position(at, count);
-        viewer.tell_position(&position, |ask| {
-            let zoom = viewer.zoom();
-            match ask {
-                Ask::Step(step) => self.browser.borrow().can(step),
-                Ask::Play => photo.is_video,
-                Ask::Details => true,
-                Ask::Zoom(to) => zoom != to,
-                Ask::Closer => zoom.closer() != zoom,
-                Ask::Farther => zoom.farther() != zoom,
-            }
+        viewer.tell_position(&position, |ask| match ask {
+            Ask::Step(step) => self.browser.borrow().can(step),
+            Ask::Play => photo.is_video,
+            _ => true,
         });
         let filling = self.filling();
-        let wanted = of(match viewer.zoom() {
-            Zoom::Fit => filling,
-            Zoom::Pixels(_) => Size::Actual,
-        });
-        let is_moved = viewer.wanted.replace(Some(wanted)).map(|key| key.photo) != Some(photo.id);
+        let is_moved = viewer.wanted.get().map(|key| key.photo) != Some(photo.id);
         // The name counts the places, and a stack that is opened or closed changes how many there are
         // while the photo stays.
         let day = photo.day.and_then(|day| text_of(day, "%x"));
@@ -1619,56 +1642,40 @@ impl Gallery {
         }
         self.tell_position();
         self.tell_details(viewer);
-        match self.pictures.get(wanted) {
-            Some(outcome) => self.draw(viewer, wanted, &outcome),
-            None if is_moved => {
-                let smaller = [filling, Size::Tile].map(|size| (size, self.pictures.get(of(size))));
-                let smaller = smaller
-                    .into_iter()
-                    .find_map(|(size, got)| Some((size, got?.ok()?)));
-                match smaller {
-                    Some((size, picture)) => {
-                        viewer.draw_fitting(&picture, size.is_whole(&picture));
-                    }
-                    None => viewer.wait(),
-                }
-            }
-            // The picture that is there stays until a better one comes.
-            None => {}
+        if !is_moved {
+            self.sharpen(viewer);
+            return;
         }
-        let ahead = ahead.into_iter().map(|photo| Key {
-            photo,
-            size: filling,
-        });
-        self.pictures.look_at(Some(wanted), ahead);
-    }
-
-    /// Show the current photo whole, and say why it cannot be larger. The zoom that was chosen holds
-    /// for the next photo. Without any picture the page itself says why, and takes this away.
-    fn keep_whole(&self, viewer: &Viewer, reason: &pictures::Unreadable) {
-        viewer.is_only_whole.set(true);
-        viewer.say(Some(&self.strings.unreadable(reason)));
+        viewer.start_over();
+        let wanted = of(filling);
+        if self.pictures.get(wanted).is_none() {
+            match self.pictures.get(of(Size::Tile)) {
+                Some(Ok(picture)) => viewer.draw(&picture, Size::Tile.is_whole(&picture)),
+                _ => viewer.wait(),
+            }
+        }
+        self.read(viewer, wanted);
+        // Also when it was there already.
+        self.pictures.look_at(Some(wanted), self.ahead());
     }
 
     /// Draw the picture that was wanted.
     fn draw(self: &Rc<Self>, viewer: &Rc<Viewer>, key: Key, outcome: &Outcome) {
-        match (outcome, key.size) {
-            (Ok(picture), size) => {
-                let zoomed = viewer
-                    .zoom()
-                    .size(picture.width, picture.height, self.scale());
-                match zoomed {
-                    Some(zoomed) => viewer.draw_at(picture, zoomed),
-                    None => viewer.draw_fitting(picture, size.is_whole(picture)),
-                }
+        match outcome {
+            // What a zoom read is better than what fills the window, which may come after it.
+            Ok(picture) if viewer.has_better_than(picture) => {}
+            Ok(picture) => {
+                let is_whole = key.size == Size::Actual || key.size.is_whole(picture);
+                viewer.draw(picture, is_whole);
             }
-            (Err(reason), Size::Actual) => {
-                self.keep_whole(viewer, reason);
-                // This draws what there is, or asks for it. Nothing is drawn yet for this key.
-                self.show_current(viewer);
+            Err(reason) if key.size == Size::Actual => {
+                viewer.keep_to_stored(&self.strings.unreadable(reason));
+                // It may not have come yet when the original was asked for.
+                let size = viewer.needs(self.filling()).unwrap_or(self.filling());
+                self.read(viewer, Key { size, ..key });
                 return;
             }
-            (Err(reason), _) => {
+            Err(reason) => {
                 let reason = self.strings.unreadable(reason);
                 viewer.refuse(&reason);
                 viewer.announce(&reason);
