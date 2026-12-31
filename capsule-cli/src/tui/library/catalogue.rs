@@ -434,6 +434,32 @@ impl Listing {
         }
     }
 
+    /// Take the ids of `assets` out of the albums and the stacks, and a stack that then has no member.
+    /// Returns how many places they were in. The timeline has no hidden photo and none in the trash.
+    pub(crate) fn leave_out(&mut self, assets: &HashSet<Uuid>) -> usize {
+        let mut left_out = 0;
+        let mut stays = |id: &Uuid| {
+            let stays = !assets.contains(id);
+            left_out += usize::from(!stays);
+            stays
+        };
+        match self {
+            Self::Timeline { .. } => {}
+            Self::Albums { albums } => {
+                for album in albums {
+                    album.assets.retain(&mut stays);
+                }
+            }
+            Self::Stacks { stacks } => {
+                for stack in &mut *stacks {
+                    stack.members.retain(|member| stays(&member.asset_id));
+                }
+                stacks.retain(|stack| !stack.members.is_empty());
+            }
+        }
+        left_out
+    }
+
     /// Whether the view lists nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {

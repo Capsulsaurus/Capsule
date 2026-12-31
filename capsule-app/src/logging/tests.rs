@@ -80,6 +80,8 @@ fn a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for() {
     let lines = logged(Some("trace"), || {
         tracing::trace!(target: "h2::codec", "bytes");
         tracing::debug!(target: "h2::codec", "a frame");
+        tracing::debug!(target: "zbus::connection", "a message of the bus");
+        tracing::debug!(target: "secret_service::session", "a secret");
         tracing::trace!(target: "h2o", "another crate");
     });
     assert_eq!(messages(&lines), ["a frame", "another crate"]);

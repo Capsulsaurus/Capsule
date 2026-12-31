@@ -12,7 +12,7 @@ use capsule_library::places::Languages;
 use super::*;
 use crate::catalogue::{Catalogue, View};
 use crate::pass::{CullingPass, Grade, Photo};
-use crate::testing::{Scratch, break_index, burst, mend_index};
+use crate::testing::{Scratch, break_index, burst, mend_index, png};
 
 struct Desk {
     session: Session,
@@ -1005,4 +1005,68 @@ fn why_an_import_ended_is_told_by_kind() {
         let is_of_a_disk = !matches!(failure, ImportFailure::Other(_) | ImportFailure::Export(_));
         assert_eq!(failure_of.can_go_on(), is_of_a_disk);
     }
+}
+
+/// What is asked meanwhile is done between two photos, and a photo that went to the trash meanwhile
+/// gets no picture.
+#[test]
+fn missing_pictures_are_made_beside_a_pass() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.create();
+    let album = ws.default_album_id();
+    let ids = [900, 1000, 1100].map(|width| {
+        let photo = scratch.path(&format!("{width}.png"));
+        std::fs::write(&photo, png(width, 600)).unwrap();
+        ws.import_asset(album, &photo).unwrap()
+    });
+    std::fs::remove_dir_all(scratch.library().join("derivatives")).unwrap();
+    let (heard, events) = mpsc::channel();
+    let (go, gate) = mpsc::channel::<()>();
+    let session = Session::start(ws, move |event| {
+        let found = matches!(event, Event::PicturesProgress(MissingEvent::Found(_)));
+        heard.send(event).unwrap();
+        if found {
+            // Hold the run before its first photo until the photo was swept. The next one is not
+            // held, because nobody is there to let it go.
+            let _ = gate.recv();
+        }
+    });
+    let session = session.unwrap();
+    session.make_pictures().unwrap();
+    assert_eq!(session.make_pictures().err(), Some(ImportRefused::Running));
+    let mut order = Vec::new();
+    for event in &events {
+        match event {
+            Event::PicturesProgress(MissingEvent::Found(found)) => {
+                assert_eq!(found, 3);
+                session.flag(alone(1, ids[1], Reject), false).unwrap();
+                let ids = vec![ids[1]];
+                let swept = Sweep {
+                    ids,
+                    ..Sweep::default()
+                };
+                session.sweep(swept).unwrap();
+                go.send(()).unwrap();
+            }
+            Event::PicturesProgress(MissingEvent::Done(_)) => order.push("photo"),
+            Event::Saved { .. } => order.push("flag"),
+            Event::Swept { ids: swept, .. } => {
+                assert_eq!(swept, [ids[1]]);
+                order.push("sweep");
+            }
+            Event::PicturesMade { outcome, cancelled } => {
+                let made = outcome.unwrap();
+                assert_eq!((made.thumbnails, made.elsewhere, made.remaining), (2, 1, 0));
+                assert!(!cancelled);
+                break;
+            }
+            event => panic!("{event:?}"),
+        }
+    }
+    assert_eq!(order, ["flag", "sweep", "photo", "photo", "photo"]);
+    drop(go);
+    let stop = session.make_pictures().expect("the next may start");
+    stop.cancel();
+    session.close();
+    assert_eq!(scratch.open().cull_flag(&ids[1]), Reject);
 }

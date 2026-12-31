@@ -87,6 +87,17 @@ impl HeldAssets {
         self.stacks.keys()
     }
 
+    /// The members of `stack`, in the trash too.
+    pub(super) fn members_of(&self, stack: &Uuid) -> Vec<Member<'_>> {
+        let held = self.stacks.get(stack).into_iter().flatten();
+        held.filter_map(|id| self.get(id))
+            .map(|asset| Member {
+                sidecar: &asset.sidecar,
+                in_trash: asset_is_deleted(asset),
+            })
+            .collect()
+    }
+
     /// Which member stands for `stack` ([`stands_for`]), with `newer` in place of what is held of it.
     pub(super) fn stands_for(&self, stack: &Uuid, newer: Option<&AssetState>) -> Option<Uuid> {
         let held = self.stacks.get(stack).into_iter().flatten();

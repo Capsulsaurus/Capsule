@@ -598,6 +598,19 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Say what reads HEIC photos on this computer: the graphics card, or the FFmpeg library
+    ///
+    /// Capsule reads them with a decoder of the system and has none of its own. A container, such as a
+    /// toolbox, has other libraries than the computer it runs on, so run this where Capsule runs. No
+    /// library is needed. Exits non-zero when FILE could not be read.
+    Decoders {
+        /// Also read this photo, as an import would, and say how long it took
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// Print what was found as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// List the keys the server signs its receipts with, and which of them a library trusts. A
     /// new key is trusted by itself when the one before it signed it in
     ServerKeys {
@@ -1096,6 +1109,46 @@ pub(crate) enum LibraryCommands {
         #[arg(long)]
         name: Option<String>,
         /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Let this computer open a library without its passphrase
+    ///
+    /// The key store of the system, such as GNOME Keyring or KWallet, then holds a key that opens the
+    /// library, and never the passphrase. Any program you run on this computer, and anyone who can
+    /// sign in as you, could then open this library. Hidden photos and the trash still ask for the
+    /// passphrase, and so does 'capsule auth rotate-keys'. The library is known by its id, so it can be
+    /// moved. Keep the passphrase: another computer needs it.
+    Remember {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the library as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete what this computer remembers of a library, which then asks for its passphrase again
+    ///
+    /// Whoever took the key before can still open the library with it. 'capsule auth rotate-keys' ends
+    /// that.
+    Forget {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH", required_unless_present = "id")]
+        library: Option<PathBuf>,
+        /// The library's id from 'capsule library remembered', for one that is not here any more
+        #[arg(long, value_name = "ID", conflicts_with = "library")]
+        id: Option<Uuid>,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the libraries this computer remembers
+    Remembered {
+        /// Print the list as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

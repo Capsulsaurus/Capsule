@@ -45,7 +45,8 @@ the next login. To remove the app, delete the three files.
 further folder gets a window of its own. Each start writes a log file under
 `~/.local/state/capsule/logs/desktop`, and what `RUST_LOG` asks for goes to stderr too when it is set.
 
-The list beside the grid has all photos, the albums and the months, and a search field that reads what
+The list beside the grid has all photos, the albums and the months. Photos and videos that do not say when
+they were taken are at its end, under `Unknown Date`, and at the end of each list. There is also a search field that reads what
 `capsule search` does. Press Enter in it to search. Enter or a double click on a photo shows it on its
 own:
 
@@ -55,7 +56,12 @@ own:
 | `Ctrl+1`, `Ctrl+0` | Every pixel of the original, the whole photo     |
 | `+`, `-`           | Closer, up to four screen pixels to one, farther |
 | `O`                | The video, in the system's default player        |
+| `I`                | Show or hide the details                         |
 | Escape             | Back to the grid                                 |
+
+Escape goes back one level everywhere, as the button at the top left does: also from a search, from the
+rejects, and from several selected photos to one. `Details` shows the date and where that is from, the
+camera, the lens and the exposure, the place, the file and the album. `capsule show` tells more.
 
 Photos are culled in the grid and one at a time, with the same keys. `Ctrl+?` lists them all:
 
@@ -63,15 +69,25 @@ Photos are culled in the grid and one at a time, with the same keys. `Ctrl+?` li
 | ---------------- | ------------------------------------------------------------- |
 | `P`, `X`, `U`    | Pick, reject, take the flag away, and go on                   |
 | `1` to `5`, `0`  | Give stars, take them away, and go on                         |
-| `E`, `C`         | Open the stack, close it                                      |
+| `E`, `C`         | Show the versions of a photo (a RAW and its JPEG), hide them  |
 | `Ctrl+Z`         | Take back the last flag or stars, and return to the photo     |
-| `Ctrl+Backspace` | List the rejects, and from that list move them to the trash   |
+| `Ctrl+Backspace` | Show the rejects, and from there move them to the trash       |
 
 In the grid, a flag or stars go to everything that is selected (`Shift` or `Ctrl` with a click or an
 arrow, or `Ctrl+A`). A flag on a closed stack goes to all of its photos, and stars go to its cover.
 Filter, above the grid, leaves the photos with a flag, with stars or of a type, within the album,
-month or search that is shown. What was swept to the trash is brought back with
+month or search that is shown. `Review Rejects` shows the rejects of the list on a page of their own. Nothing
+goes to the trash before `Move to Trash` there. What was swept to the trash is brought back with
 `capsule trash restore`.
+
+## Close the library
+
+One program at a time can have a library open. `Close Library`, above the grid and in the menu, or
+`Ctrl+W` closes it and leaves the window open, so that the command line can use the library. Closing the
+window closes the library too. A command that finds the library in use says which program has it.
+
+`Only on this computer`, below the grid, means that the library has no account on a server. For a linked
+library the app does not say yet which photos are only here.
 
 ## Import folders
 

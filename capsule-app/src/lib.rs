@@ -3,6 +3,7 @@
 //! The CLI, its TUI and the Linux app answer to one behaviour, so it is written once, here:
 //!
 //! - [`open`]: unlock a library, without harm to what a newer version of Capsule wrote;
+//! - [`remember`]: let the computer's key store open it;
 //! - [`catalogue`]: what is in it, in the order a screen lists it, read a page at a time;
 //! - [`preview`]: which stored picture stands for a photo, and its pixels;
 //! - [`cull`]: flag a selection and sweep the rejects, in one call, as `capsule cull` does;
@@ -22,6 +23,7 @@ pub mod logging;
 pub mod open;
 pub mod pass;
 pub mod preview;
+pub mod remember;
 pub mod session;
 
 #[cfg(test)]

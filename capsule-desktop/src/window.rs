@@ -7,20 +7,21 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use capsule_app::edit_folder::Memory;
 use capsule_app::session::Event;
 use capsule_i18n::Value;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
-use gtk4::{Align, gio, glib};
+use gtk4::{Align, gdk, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 use zeroize::Zeroizing;
 
 use self::edit_folder::Editor;
-use self::gallery::Gallery;
+use self::gallery::{CLOSE, Gallery, labelled};
 use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
@@ -33,6 +34,9 @@ const NAME: &str = "Capsule";
 const WELCOME: &str = "welcome";
 const PASSPHRASE: &str = "passphrase";
 const LIBRARY: &str = "library";
+
+/// How long something may take before the user is told that it does.
+const SOON: Duration = Duration::from_millis(500);
 
 mod edit_folder;
 mod gallery;
@@ -80,6 +84,8 @@ mod imp {
         pub(super) edit_folders: RefCell<Option<Memory>>,
         /// The window is closed once the file that is being imported, sent or collected is.
         pub(super) is_closing: Cell<bool>,
+        /// The library is being closed, and what was asked of it is still written.
+        pub(super) is_letting_go: Cell<bool>,
         /// Has the gallery, the importer and the editor hear the session, and ends with it.
         pub(super) listening: RefCell<Option<glib::JoinHandle<()>>>,
         /// Where the open library is.
@@ -114,6 +120,13 @@ mod imp {
 
     impl WindowImpl for Window {
         fn close_request(&self) -> glib::Propagation {
+            if self.is_letting_go.get() {
+                // The program ends with its last window, and what is not written yet with it. Goes on
+                // when the library is closed.
+                self.is_closing.set(true);
+                gtk::prelude::WidgetExt::set_visible(&*self.obj(), false);
+                return glib::Propagation::Stop;
+            }
             if self.obj().is_busy() {
                 // A file can be large and its disk slow, and nobody wants to look at that. Goes on when
                 // the import, or the edit folder, is over.
@@ -158,6 +171,8 @@ impl Window {
         window.note_edit_folders_in(Memory::of_this_user());
         // Added and not pushed, so it is there to come back to.
         pages.add(&window.welcome());
+        window.answer_actions();
+        window.answer_keys();
         // Whoever goes back leaves no passphrase behind.
         pages.connect_popped(glib::clone!(
             #[weak]
@@ -186,6 +201,110 @@ impl Window {
         have_toasts_told(shown, window.strings().get("common.close"));
         adw::prelude::AdwApplicationWindowExt::set_content(&window, Some(toasts));
         window
+    }
+
+    /// What the menu and the keys ask of the window.
+    fn answer_actions(&self) {
+        let action = |name: &str, answer: fn(&Self)| {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            action.connect_activate(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, _| answer(&window)
+            ));
+            self.add_action(&action);
+        };
+        action("import", |window| window.import([]));
+        action("keys", |window| {
+            if let Some(gallery) = &*window.imp().gallery.borrow() {
+                gallery.show_keys();
+            }
+        });
+        action("close-library", Self::close_library);
+    }
+
+    /// Whether there is a library that they can be asked of.
+    fn enable_actions(&self, is_open: bool) {
+        for name in ["import", "keys", "close-library"] {
+            let action = self.lookup_action(name);
+            if let Some(action) = action.and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(is_open);
+            }
+        }
+    }
+
+    /// Escape goes back one level from wherever the keys are, and Ctrl+W closes the library, or the
+    /// window when none is open.
+    fn answer_keys(&self) {
+        let keys = gtk4::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, held| {
+                let held = held & gtk4::accelerator_get_default_mod_mask();
+                // A question is answered first, by itself.
+                if window.visible_dialog().is_some() {
+                    return glib::Propagation::Proceed;
+                }
+                // Nothing leads anywhere until the library is closed.
+                if window.imp().is_letting_go.get() {
+                    return glib::Propagation::Stop;
+                }
+                let is_answered = if (key, held) == (gdk::Key::Escape, gdk::ModifierType::empty()) {
+                    window.go_back()
+                } else if gtk4::accelerator_parse(CLOSE) == Some((key.to_lower(), held)) {
+                    if window.imp().session.borrow().is_some() {
+                        window.close_library();
+                    } else {
+                        window.close();
+                    }
+                    true
+                } else {
+                    false
+                };
+                if is_answered {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        self.add_controller(keys);
+        // What had the keys was hidden or went away. Without another they would go nowhere.
+        self.connect_focus_widget_notify(|window| {
+            if GtkWindowExt::focus(window).is_none() {
+                glib::idle_add_local_once(glib::clone!(
+                    #[weak]
+                    window,
+                    move || window.give_keys()
+                ));
+            }
+        });
+    }
+
+    /// Have the keys go to the photos when nothing has them.
+    fn give_keys(&self) {
+        let is_free = GtkWindowExt::focus(self).is_none() && self.visible_dialog().is_none();
+        let gallery = self.imp().gallery.borrow().clone();
+        if let Some(gallery) = gallery.filter(|_| is_free) {
+            gallery.take_keys();
+        }
+    }
+
+    /// Go back one level. False on the first one.
+    fn go_back(&self) -> bool {
+        let pages = &self.imp().pages;
+        let Some(page) = pages.visible_page() else {
+            return false;
+        };
+        if page.tag().as_deref() == Some(LIBRARY) {
+            let gallery = self.imp().gallery.borrow().clone();
+            return gallery.is_some_and(|gallery| gallery.back());
+        }
+        page.can_pop() && pages.pop()
     }
 
     /// Tell something that is good to know, for a moment.
@@ -262,7 +381,7 @@ impl Window {
             .description(strings.get("app.open_library.welcome.description"))
             .child(&body)
             .build();
-        page(Some(WELCOME), NAME, &status)
+        page(None, Some(WELCOME), NAME, &status)
     }
 
     fn ask_for_folder(&self, intent: Intent) {
@@ -327,7 +446,12 @@ impl Window {
         let working = spinner(&strings.get("app.open_library.working"));
         body.append(&working);
 
-        let page = page(Some(PASSPHRASE), &title, &narrow(&body));
+        let page = page(
+            Some(&strings.get("common.back")),
+            Some(PASSPHRASE),
+            &title,
+            &narrow(&body),
+        );
         let form = Form {
             page: page.clone(),
             path,
@@ -425,18 +549,8 @@ impl Window {
     }
 
     fn show_library(&self, opened: Opened) -> Result<(), Refusal> {
-        let strings = self.strings();
         let name = library::name_of(&opened.path);
 
-        let close = pill(&strings.get("app.open_library.close"));
-        close.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |close| {
-                close.set_sensitive(false);
-                window.close_library();
-            }
-        ));
         let importer = Importer::new(self);
         let body = column();
         body.append(&importer.side);
@@ -447,13 +561,17 @@ impl Window {
         // It is still on the page of the library that was open before.
         link.unparent();
         body.append(link);
-        body.append(&close);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
         let listening = listen(self, &gallery, &importer, &editor, opened.events);
         self.imp().listening.replace(Some(listening));
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
+        page.connect_shown(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.give_keys()
+        ));
 
         self.imp().path.replace(opened.path);
         self.imp().session.replace(Some(session));
@@ -463,6 +581,7 @@ impl Window {
         self.imp().form.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
+        self.enable_actions(true);
         self.show_link_status();
         Ok(())
     }
@@ -533,6 +652,29 @@ impl Window {
     /// Let the library go, and show the first page once it is free to be opened again and what it did
     /// not save is told.
     fn close_library(&self) {
+        self.enable_actions(false);
+        self.imp().is_letting_go.set(true);
+        self.imp().pages.set_sensitive(false);
+        let closing = adw::Toast::builder()
+            .title(self.strings().get("app.open_library.closing"))
+            .use_markup(false)
+            .timeout(0)
+            .build();
+        // Most are closed at once, and then there is nothing to say.
+        glib::timeout_add_local_once(
+            SOON,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                closing,
+                move || {
+                    if window.imp().is_letting_go.get() {
+                        window.imp().toasts.add_toast(closing);
+                    }
+                }
+            ),
+        );
         drop(self.imp().hold.take());
         let gallery = self.let_gallery_go();
         let listening = self.imp().listening.take();
@@ -551,7 +693,20 @@ impl Window {
                     let _ = listening.await;
                 }
                 drop(gallery);
+                closing.dismiss();
+                window.imp().is_letting_go.set(false);
+                window.imp().pages.set_sensitive(true);
                 window.imp().pages.replace_with_tags(&[WELCOME]);
+                if window.imp().is_closing.get() {
+                    window.close();
+                    return;
+                }
+                if closed.is_ok() {
+                    let name = library::name_of(&window.imp().path.borrow());
+                    let name = [("name", Value::Str(&name))];
+                    let closed = window.strings().with("app.open_library.closed", &name);
+                    window.tell(&closed);
+                }
                 window.say(closed.err().as_ref());
             }
         ));
@@ -597,6 +752,10 @@ fn listen(
                     if let Some(importer) = importer {
                         importer.hear(event);
                     }
+                }
+                // Nothing in the window starts this yet.
+                Event::PicturesProgress(_) | Event::PicturesMade { .. } => {
+                    tracing::debug!(?event, "missing pictures are made");
                 }
                 Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {
                     if let Some(gallery) = gallery {
@@ -702,13 +861,44 @@ async fn off_thread<T: Send + 'static>(
 
 /// A page. One that can be left and asked for again at once has no `tag`: the page that is still
 /// sliding away would have it too, and the new one would not be shown.
-fn page(tag: Option<&str>, title: &str, content: &impl IsA<gtk4::Widget>) -> adw::NavigationPage {
+///
+/// `back` is the text of the button that leaves it, which a page that nothing leads to has not.
+fn page(
+    back: Option<&str>,
+    tag: Option<&str>,
+    title: &str,
+    content: &impl IsA<gtk4::Widget>,
+) -> adw::NavigationPage {
+    page_with_bar(back, tag, title, content).0
+}
+
+/// [`page`], and its bar for more buttons.
+fn page_with_bar(
+    back: Option<&str>,
+    tag: Option<&str>,
+    title: &str,
+    content: &impl IsA<gtk4::Widget>,
+) -> (adw::NavigationPage, adw::HeaderBar) {
+    // libadwaita's own button is an arrow without a text.
+    let bar = adw::HeaderBar::builder().show_back_button(false).build();
     let view = adw::ToolbarView::new();
-    view.add_top_bar(&adw::HeaderBar::new());
+    view.add_top_bar(&bar);
     view.set_content(Some(content));
     let page = adw::NavigationPage::new(&view, title);
     page.set_tag(tag);
-    page
+    if let Some(back) = back {
+        let back = labelled("go-previous-symbolic", back);
+        page.bind_property("can-pop", &back, "sensitive")
+            .sync_create()
+            .build();
+        back.connect_clicked(|back| {
+            if back.activate_action("navigation.pop", None).is_err() {
+                tracing::error!("the page is on no view");
+            }
+        });
+        bar.pack_start(&back);
+    }
+    (page, bar)
 }
 
 /// `content` in the middle, no wider than is easy to read.

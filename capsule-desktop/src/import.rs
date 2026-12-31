@@ -316,14 +316,22 @@ fn finish(
 
 fn report(foretold: Foretold, ws: &Workspace) -> Checked {
     let Foretold {
-        plan,
+        mut plan,
         folders,
         albums,
-        forecast,
+        mut forecast,
         candidates,
         files,
         flag,
     } = foretold;
+    if let Err(error) = plan.look_at_held(ws) {
+        tracing::warn!(%error, "a dry run could not look for the originals of copies");
+    }
+    for (path, file) in &mut forecast {
+        if let Some(found) = plan.lost.get(path) {
+            *file = FileForecast::Skip(found.clone());
+        }
+    }
     let folder_albums = folders.map(|folders| {
         let id = plan.album.as_ref().map(|album| album.album_id);
         let name = albums.into_iter().find(|(held, _)| Some(*held) == id);
@@ -403,6 +411,7 @@ impl Progress {
                         ImportOutcome::Imported { .. } => self.imported += 1,
                         ImportOutcome::CorruptUnreadable(_)
                         | ImportOutcome::ChangedSincePlan
+                        | ImportOutcome::OriginalLost { .. }
                         | ImportOutcome::PermissionDenied(_) => self.failed += 1,
                         _ => {}
                     }

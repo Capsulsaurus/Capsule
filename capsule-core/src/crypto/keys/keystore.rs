@@ -580,15 +580,17 @@ fn composed(passphrase: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
 }
 
 impl AccountFile {
-    /// The master key, unwrapped with `passphrase` as it was typed and then in NFC: a file from
-    /// before [`Account::to_file_with`] composed it is under the bytes that were typed.
-    fn unwrap_master(&self, passphrase: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    /// The key that `passphrase` makes for this file, and the master key it opens. The passphrase is
+    /// taken as it was typed and then in NFC: a file from before [`Account::to_file_with`] composed it
+    /// is under the bytes that were typed.
+    fn unwrap_master(
+        &self,
+        passphrase: &[u8],
+    ) -> Result<(pwkdf::UnlockKey, Zeroizing<Vec<u8>>), CryptoError> {
         let unwrap = |passphrase: &[u8]| {
-            pwkdf::unwrap(
-                pwkdf::WrapPurpose::LibraryPassphrase,
-                &self.wrapped_master,
-                passphrase,
-            )
+            let key = self.wrapped_master.unlock_key(passphrase)?;
+            let master = self.master_under(&key)?;
+            Ok((key, master))
         };
         match unwrap(passphrase) {
             Err(CryptoError::Auth(why)) => match composed(passphrase) {
@@ -600,6 +602,35 @@ impl AccountFile {
             },
             done => done,
         }
+    }
+
+    fn master_under(&self, key: &pwkdf::UnlockKey) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        pwkdf::unwrap_with_key(
+            pwkdf::WrapPurpose::LibraryPassphrase,
+            &self.wrapped_master,
+            key,
+        )
+    }
+
+    /// The key that opens this file in place of `passphrase`, for a computer that remembers the
+    /// library.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Auth`] when `passphrase` does not open the file, and
+    /// [`CryptoError::PasswordCost`] when the file declares a refused cost.
+    pub fn unlock_key(&self, passphrase: &[u8]) -> Result<pwkdf::UnlockKey, CryptoError> {
+        self.unwrap_master(passphrase).map(|(key, _)| key)
+    }
+
+    /// As [`unlock`](Self::unlock), with the key that [`unlock_key`](Self::unlock_key) returned.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`unlock`](Self::unlock). A key of an earlier or another file is
+    /// [`CryptoError::Auth`].
+    pub fn unlock_with_key(&self, key: &pwkdf::UnlockKey) -> Result<Account, CryptoError> {
+        self.account_under(&self.master_under(key)?, None)
     }
 
     /// Rename this file to the account id `user_id`, re-sealing what is bound to that id.
@@ -651,9 +682,15 @@ impl AccountFile {
         passphrase: &[u8],
         element: Option<Arc<dyn HardwareKeyAgreement>>,
     ) -> Result<Account, CryptoError> {
-        let master: [u8; 32] = self
-            .unwrap_master(passphrase)?
-            .as_slice()
+        self.account_under(&self.unwrap_master(passphrase)?.1, element)
+    }
+
+    fn account_under(
+        &self,
+        master: &[u8],
+        element: Option<Arc<dyn HardwareKeyAgreement>>,
+    ) -> Result<Account, CryptoError> {
+        let master: [u8; 32] = master
             .try_into()
             .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
         let master = MasterKey::from_bytes(master);

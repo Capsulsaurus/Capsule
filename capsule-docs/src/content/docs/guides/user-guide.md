@@ -58,6 +58,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   Each file is read from the source once. One that changes while it is read is not imported and is named, so
   run the command again for it. An import that is sure not to fit the free space is refused before it begins,
   and one that runs out of space stops, and goes on when you free some and run it again.
+- A file is called a copy of a photo in the library only if the library still has that photo's file. If the
+  library has lost it, the import puts it back from yours, and yours stays where it is. The report says so.
 - `--no-previews` leaves the previews out, which take about 0.6 MB for each photo. `capsule library previews
   --library ./photos` makes them later, on all cores, but it has to read every photo again, so on a slow disk
   let the import make them. The same command makes what is missing after a power cut, and after an update what
@@ -81,6 +83,13 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   that failed, for example from a phone. The report lists each one as `empty`, and the file stays where it is.
   Copy it again from where it came from and run the import again: it then takes the whole file. Other files of
   0 bytes, such as a `.nomedia`, stay too. Nothing is missing there, and they are listed as `other_empty`.
+- The dry run also lists photos and videos that are damaged, such as one that a failed copy cut short or wrote
+  twice into one file. It says why, and names the whole copy if it finds one. Look first at those under
+  `Damaged, and no whole copy was found`, because the source may have the only one. A file under
+  `Perhaps damaged` is often fine. **For now the import takes damaged files like any other.** To keep the
+  list, add `--json` and write it to a file:
+  `capsule import <SOURCE> --library <LIBRARY> --dry-run --json > dry-run.json`. Each such file has a `verdict`
+  and a `verdict_reason` there.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
@@ -122,7 +131,7 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates and empty files.
+    are, and so do duplicates, empty files, and files from which the import put a lost original back.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not
@@ -203,6 +212,14 @@ with `--relocate` or `--move` there may be no other copy of your photos.
 To use the copy, copy it back to a local disk and open it there. Every command that opens a library writes to it,
 so a library on a read-only disk or in a snapshot cannot be opened yet. Do not work in two copies of one library:
 they do not merge. For a second computer, see [](#sync-another-machine).
+
+**Let your computer remember a library.** On Linux, `capsule library remember --library ./photos` keeps what opens
+the library in the key store of your desktop, such as GNOME Keyring. Commands then ask for no passphrase. Any program you
+run on this computer, and anyone who can sign in as you, could then open this library. Choose a long passphrase and write
+it down all the same: another computer needs it, and so do hidden photos, the trash and `capsule auth rotate-keys`.
+`capsule library remembered` lists the libraries, and `capsule library forget --library ./photos` ends it. When a
+command can't reach the key store, as over a remote login or in a container without your desktop's session, it says so for
+a library that you let the computer remember, and asks for the passphrase.
 
 **The passphrase cannot be changed.** No command does that yet, and nobody can reset it. The copies are locked with
 it, so keep it written down, and not beside them.

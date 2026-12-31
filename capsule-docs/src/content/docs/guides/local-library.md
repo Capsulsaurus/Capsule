@@ -22,8 +22,10 @@ build that made it until its photos are imported again.
 The alpha cannot do this yet:
 
 - **Upload or sync.** It is for one library on one computer.
-- **Show videos or HEIC photos.** They are imported whole, without a thumbnail. RAW files have one, with colours that are
-  off for most cameras.
+- **Show videos.** They are imported whole, without a thumbnail. RAW files have one, with colours that are off for most
+  cameras.
+- **Show HEIC photos by itself.** It needs a decoder of your system. `capsule decoders` says whether there is one, and
+  [](/guides/troubleshooting/#heic-photos-have-no-pictures) how to get one.
 - **Show photos in the terminal.** Use the Linux app, which you
   [build from source](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md), or an image viewer
   (step 7).
@@ -188,7 +190,9 @@ a photo that you lose here then stays in the copy.
 A photo is a `pick`, a `reject`, or `neutral`, which means not reviewed. A flag deletes nothing.
 
 **In the Linux app**, open the library with `capsule-desktop ./photos`. `P` picks, `X` rejects, `U` takes the flag away,
-and `Ctrl+Z` takes back the last one. Close the app before you use the command line again.
+and `Ctrl+Z` takes back the last one. `Escape` goes back one level from everywhere, and `I` shows the camera, the date and
+more beside a photo. Before you use the command line again, press `Close Library` or `Ctrl+W`, or close the window: only
+one program at a time can have the library open.
 
 **On the command line**, a photo has an id, which is its file's name in `photos/media/`. Look at the files there with an
 image viewer, but never change, rename or delete one:

@@ -69,8 +69,8 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::bounded::read_whole;
-use crate::db::LocationRow;
 use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
+use crate::db::{DatabaseDriver, LocationRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 use crate::library::media_name::{Record, asset_of_record};
@@ -451,77 +451,85 @@ fn write_signed_stacks(
     signed: &[SignedOnDisk],
     is_whole: bool,
 ) -> Result<usize, rusqlite::Error> {
-    // stack id → its members, as (asset uuid, membership).
-    let mut groups: HashMap<Uuid, Vec<(Uuid, StackMembership)>> = HashMap::new();
-    let mut found_of: HashMap<Uuid, Vec<Member<'_>>> = HashMap::new();
+    let mut stacks: HashMap<Uuid, Vec<Member<'_>>> = HashMap::new();
     for found in signed {
         if let Some(Some(membership)) = found.sidecar.stack_membership.get() {
-            groups
-                .entry(membership.stack_id)
-                .or_default()
-                .push((found.sidecar.uuid, membership.clone()));
-            let of = found_of.entry(membership.stack_id).or_default();
-            of.push(Member {
+            let members = stacks.entry(membership.stack_id).or_default();
+            members.push(Member {
                 sidecar: &found.sidecar,
                 in_trash: found.facts.is_deleted,
             });
         }
     }
+    for (stack_id, members) in &stacks {
+        write_stack(&library.db, stack_id, members, is_whole)?;
+    }
+    Ok(stacks.len())
+}
+
+/// Write the rows of the stack `stack_id` from the signed registers of `members`. With `is_whole`
+/// they are all it has, and the rows it had are removed first.
+pub(crate) fn write_stack(
+    db: &DatabaseDriver,
+    stack_id: &Uuid,
+    members: &[Member<'_>],
+    is_whole: bool,
+) -> Result<(), rusqlite::Error> {
+    let Some(primary) = stands_for(members.iter().copied()).map(|id| id.to_string()) else {
+        return Ok(());
+    };
+    let signed = members.iter().filter_map(|member| {
+        let membership = member.sidecar.stack_membership.get()?.as_ref()?;
+        Some((member.sidecar.uuid, membership))
+    });
+    let mut signed: Vec<(Uuid, &StackMembership)> = signed.collect();
+    // Deterministic order regardless of directory-walk order: declared index first,
+    // then asset id.
+    signed.sort_by_key(|(uuid, m)| (m.member_index, *uuid));
+    db.show_of_stack(&stack_id.to_string(), &primary)?;
+    let stack_type = signed
+        .first()
+        .map_or("custom", |(_, m)| stack_type_str(m.stack_type));
 
     let now = now_secs();
-    for (stack_id, members) in &mut groups {
-        // Deterministic order regardless of directory-walk order: declared index first,
-        // then asset id.
-        members.sort_by_key(|(uuid, m)| (m.member_index, *uuid));
-        let of = found_of.remove(stack_id).unwrap_or_default();
-        let Some(primary) = stands_for(of.into_iter()).map(|id| id.to_string()) else {
-            continue;
-        };
-        library.db.show_of_stack(&stack_id.to_string(), &primary)?;
-        let stack_type = members
-            .first()
-            .map_or("custom", |(_, m)| stack_type_str(m.stack_type));
-
-        let stack_row = AssetStackRow {
-            id: stack_id.to_string(),
-            stack_type: stack_type.to_string(),
-            primary_asset_id: primary.clone(),
-            cover_asset_id: Some(primary.clone()),
-            is_collapsed: true,
-            // The register records the grouping, not how it came about, so a rebuilt stack
-            // makes no claim to have been auto-detected.
-            is_auto_generated: false,
-            created_at: now,
-            modified_at: now,
-        };
-        if is_whole {
-            library.db.delete_stack(&stack_row.id)?;
-            library.db.insert_stack(&stack_row)?;
-        } else if let Err(e) = library.db.insert_stack(&stack_row) {
-            // The members that are indexed already brought it.
-            tracing::debug!(stack_id = %stack_id, error = %e, "rebuild_index: stack row already present");
-        }
-
-        for (i, (uuid, membership)) in members.iter().enumerate() {
-            let member_row = StackMemberRow {
-                // By the asset and not by its number, which the row of another may have.
-                id: format!("{stack_id}#{uuid}"),
-                stack_id: stack_id.to_string(),
-                asset_id: uuid.to_string(),
-                sequence_order: membership.member_index.map_or(i as i64, i64::from),
-                member_role: stack_role_str(membership.role).to_string(),
-                created_at: now,
-            };
-            library.db.insert_stack_member(&member_row)?;
-        }
-        tracing::debug!(
-            stack_id = %stack_id,
-            members = members.len(),
-            primary_asset_id = %primary,
-            "rebuild_index: stack reconstructed from signed stack_membership registers"
-        );
+    let stack_row = AssetStackRow {
+        id: stack_id.to_string(),
+        stack_type: stack_type.to_string(),
+        primary_asset_id: primary.clone(),
+        cover_asset_id: Some(primary.clone()),
+        is_collapsed: true,
+        // The register records the grouping, not how it came about, so a rebuilt stack
+        // makes no claim to have been auto-detected.
+        is_auto_generated: false,
+        created_at: now,
+        modified_at: now,
+    };
+    if is_whole {
+        db.delete_stack(&stack_row.id)?;
+        db.insert_stack(&stack_row)?;
+    } else if let Err(e) = db.insert_stack(&stack_row) {
+        // The members that are indexed already brought it.
+        tracing::debug!(stack_id = %stack_id, error = %e, "rebuild_index: stack row already present");
     }
-    Ok(groups.len())
+
+    for (i, (uuid, membership)) in signed.iter().enumerate() {
+        db.insert_stack_member(&StackMemberRow {
+            // By the asset and not by its number, which the row of another may have.
+            id: format!("{stack_id}#{uuid}"),
+            stack_id: stack_id.to_string(),
+            asset_id: uuid.to_string(),
+            sequence_order: membership.member_index.map_or(i as i64, i64::from),
+            member_role: stack_role_str(membership.role).to_string(),
+            created_at: now,
+        })?;
+    }
+    tracing::debug!(
+        stack_id = %stack_id,
+        members = signed.len(),
+        primary_asset_id = %primary,
+        "index: stack written from the signed stack_membership registers"
+    );
+    Ok(())
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────

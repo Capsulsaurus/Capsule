@@ -141,6 +141,7 @@ fn forecast(
             let left = volume.filter(|_| unread);
             let left = left.and_then(|volume| stays(volume, candidate, &path));
             let outcome = left.map_or(outcome, ImportOutcome::LeftInPlace);
+            let outcome = plan.lost.get(&path).cloned().unwrap_or(outcome);
             (path, FileForecast::Skip(outcome))
         }));
         for held in decision.held() {

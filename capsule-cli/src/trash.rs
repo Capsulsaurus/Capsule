@@ -85,7 +85,9 @@ fn counted(count: usize) -> String {
 
 /// Run `capsule trash list`.
 pub(crate) fn list(args: &AlbumArgs) -> Result<()> {
-    let listing = listing(&open(args)?, Timestamp::now());
+    let (ws, gate) = crate::open_gated(&args.library, args.passphrase_stdin)?;
+    gate.open(&ws)?;
+    let listing = listing(&ws, Timestamp::now());
     if args.json {
         return print_json(&listing);
     }

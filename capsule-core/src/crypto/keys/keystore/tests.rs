@@ -175,6 +175,48 @@ fn a_sealed_device_key_is_not_accepted_as_an_identity() {
     }
 }
 
+/// The key of a file opens that file and any copy of it, and no file that was wrapped again, even under
+/// the same passphrase. It is not shown.
+#[test]
+fn an_unlock_key_opens_only_the_file_it_was_made_for() {
+    let account = Account::create(TestIds::new(120).ids());
+    let file = account.to_file_with(b"passphrase", fast()).unwrap();
+    let key = file.unlock_key(b"passphrase").unwrap();
+    assert!(file.unlock_key(b"another").is_err());
+
+    let opened = file.unlock_with_key(&key).unwrap();
+    assert_eq!(opened.user_id, account.user_id);
+    assert_eq!(opened.master.as_bytes(), account.master.as_bytes());
+    let mut renamed = file.clone();
+    renamed.rebind(&account, Uuid::from_u128(7));
+    assert!(renamed.unlock_with_key(&key).is_ok(), "the same wrap");
+
+    let again = account.to_file_with(b"passphrase", fast()).unwrap();
+    let refused = again.unlock_with_key(&key);
+    assert!(matches!(refused, Err(CryptoError::Auth(_))));
+
+    let kept = pwkdf::UnlockKey::from_slice(key.as_bytes()).unwrap();
+    assert!(file.unlock_with_key(&kept).is_ok());
+    for length in [0, 31, 33] {
+        assert!(pwkdf::UnlockKey::from_slice(&vec![0; length]).is_none());
+    }
+    assert_eq!(format!("{key:?}"), "UnlockKey(..)");
+}
+
+/// The key is made of the form of the passphrase that opens the file, and is held to the same cost.
+#[test]
+fn an_unlock_key_takes_the_same_checks_as_a_passphrase() {
+    let account = Account::create(TestIds::new(121).ids());
+    let mut file = account
+        .to_file_with("caf\u{e9}".as_bytes(), fast())
+        .unwrap();
+    let key = file.unlock_key("cafe\u{301}".as_bytes()).unwrap();
+    assert!(file.unlock_with_key(&key).is_ok());
+    file.wrapped_master.mem_kib = u32::MAX;
+    let refused = file.unlock_with_key(&key);
+    assert!(matches!(refused, Err(CryptoError::PasswordCost { .. })));
+}
+
 #[test]
 fn wrong_passphrase_fails_to_unlock() {
     let acct = Account::create(TestIds::new(106).ids());

@@ -28,8 +28,7 @@ use capsule_core::crypto::verify_asset::{
 use capsule_core::derivative_format::PREVIEW_LONG_EDGE;
 use capsule_core::media::video::{self, VideoFacts, read_video};
 use capsule_core::media::{
-    Decoder as _, MAX_DECODE_PIXELS, RawshiftDecoder, StillFormat, capped_dimensions, guarded,
-    jpeg_picture_end,
+    Decoder as _, MAX_DECODE_PIXELS, StillFormat, capped_dimensions, guarded, jpeg_picture_end,
 };
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
@@ -58,6 +57,7 @@ use super::{
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
+use crate::decoder::SystemDecoder;
 use crate::exif::{
     ExifExtract, LeftOut, ResolvedCapture, extract_exif, extract_exif_from_bytes, is_held_for_exif,
     resolve_timezone,
@@ -647,7 +647,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
     let times = source.times();
     let head = read_head(&mut source)?;
     let status = match StillFormat::detect(&head, &ext) {
-        Some(format) if format.is_decodable() => DerivativeStatus::Decoded,
+        Some(format) if SystemDecoder::reads(format) => DerivativeStatus::Decoded,
         Some(_) => DerivativeStatus::DeferredNoCodec,
         None => {
             video_derivatives_deferred(DerivativeStatus::NotAKnownStill, &content_type_for(&ext))
@@ -804,7 +804,7 @@ fn derive_bytes(width: u32, height: u32, previews: Previews) -> u64 {
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
 pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
-    let probed = guarded("probe", || RawshiftDecoder.probe(bytes, ext));
+    let probed = guarded("probe", || SystemDecoder.probe(bytes, ext));
     let pixels = probed.map_or(0, |still| {
         let (width, height) = still.stored_dimensions;
         u64::from(width) * u64::from(height)
@@ -939,7 +939,7 @@ impl ReadSource {
         let mut file = SourceFile::open(copy.path())?;
         let size = stat.len;
         let head = read_head(&mut file)?;
-        let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
+        let decodable = StillFormat::detect(&head, &ext).is_some_and(SystemDecoder::reads);
         let allowance = ahead.map(|(allowance, _)| allowance);
         let mut taken = 0;
         let mut scanned = None;

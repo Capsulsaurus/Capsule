@@ -308,7 +308,12 @@ impl Importer {
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .child(&clamp)
             .build();
-        let page = page(None, &self.say("title"), &scroller);
+        let page = page(
+            Some(&self.strings.get("common.back")),
+            None,
+            &self.say("title"),
+            &scroller,
+        );
         self.page.replace(Some(page.clone()));
         window.imp().pages.push(&page);
     }
@@ -599,12 +604,14 @@ impl Importer {
             }
             Event::ImportFinished { outcome, cancelled } => self.finish(outcome, cancelled),
             Event::Ended => self.lose_session(),
-            // For the gallery.
-            // For the gallery, and for the page of the edit folder.
+            // For the gallery, and for the page of the edit folder. Nothing in the window makes the
+            // missing pictures yet.
             Event::Saved { .. }
             | Event::NotSaved { .. }
             | Event::Swept { .. }
-            | Event::EditFolder(_) => {}
+            | Event::EditFolder(_)
+            | Event::PicturesProgress(_)
+            | Event::PicturesMade { .. } => {}
         }
     }
 
@@ -872,6 +879,7 @@ impl Importer {
                     why.clone()
                 }
                 ImportOutcome::Empty(why) => why.to_string(),
+                ImportOutcome::OriginalLost { why, .. } => why.clone(),
                 ImportOutcome::ChangedSincePlan => changed.clone(),
                 _ => return None,
             };

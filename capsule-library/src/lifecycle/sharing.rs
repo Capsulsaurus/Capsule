@@ -19,6 +19,15 @@ impl Workspace {
         self.share_links.get(link)
     }
 
+    /// Whether a link over `scope` would give out a hidden photo.
+    #[must_use]
+    pub fn shares_hidden(&self, scope: ShareScope) -> bool {
+        let covered = self.covered_assets(scope).unwrap_or_default();
+        covered
+            .iter()
+            .any(|asset| self.is_hidden_with_photo(&asset.asset_id))
+    }
+
     /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of
     /// the album that is not in trash. An asset in trash is not shareable: asset scope refuses it,
     /// and album scope leaves it out.

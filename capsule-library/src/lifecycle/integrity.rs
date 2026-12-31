@@ -250,6 +250,29 @@ enum OriginalState {
     Unknown(String),
 }
 
+/// What the library has of the original of an asset, as far as one look tells: by its size, and not by
+/// its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeldOriginal {
+    /// It is there, in the signed size.
+    Here,
+    /// It is not on this device and does not have to be, because the server has it.
+    Away,
+    /// It is not there, or what is there has another size.
+    Lost,
+    /// It is not there, and the asset did not open although there are records of it.
+    Unopened,
+    /// Nothing is left that a file could be compared with.
+    Gone,
+    /// It could not be looked at, for this reason.
+    Unknown(String),
+}
+
+/// The assets with a file under `media/` that did not open: whether the original of each is there. Or
+/// why they could not be listed.
+#[derive(Debug)]
+pub(crate) struct Unopened(std::result::Result<BTreeMap<Uuid, bool>, String>);
+
 /// What the file system says of a path, before a byte is read.
 enum Look {
     Absent,
@@ -805,6 +828,67 @@ impl Workspace {
     }
 
     /// The name asset `id` was imported with, by its sidecar in `dir`.
+    /// Look at the original of the asset `id`. `unopened` is asked only for one that did not open.
+    pub(crate) fn held_original<'u>(
+        &self,
+        id: &Uuid,
+        unopened: impl FnOnce() -> &'u Unopened,
+    ) -> HeldOriginal {
+        let Some(asset) = self.assets.get(id) else {
+            return match &unopened().0 {
+                Err(why) => HeldOriginal::Unknown(why.clone()),
+                Ok(files) => match files.get(id) {
+                    Some(true) => HeldOriginal::Here,
+                    Some(false) if !self.purged.contains_key(id) => HeldOriginal::Unopened,
+                    _ => HeldOriginal::Gone,
+                },
+            };
+        };
+        match look(&self.media_path(asset)) {
+            Look::Absent if self.should_hold_original(asset) => HeldOriginal::Lost,
+            Look::Absent => HeldOriginal::Away,
+            Look::NoFile(why) => HeldOriginal::Unknown(why),
+            Look::File { size, .. } if signed_size(asset).is_some_and(|signed| signed != size) => {
+                HeldOriginal::Lost
+            }
+            Look::File { .. } => HeldOriginal::Here,
+        }
+    }
+
+    /// List the files under `media/` of the assets that did not open.
+    pub(crate) fn list_unopened(&self) -> Unopened {
+        let mut files = BTreeMap::new();
+        for entry in WalkDir::new(self.root.join("media")).min_depth(1) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::error!(%error, "integrity: a part of media/ could not be read");
+                    return Unopened(Err(error.to_string()));
+                }
+            };
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let Some((id, name)) = classify_path(entry.path()) else {
+                continue;
+            };
+            let has_original = match name {
+                MediaName::Original(_) => true,
+                // Sealed metadata alone opens nothing.
+                MediaName::Record(Record::Sidecar | Record::Chain) => false,
+                _ => continue,
+            };
+            if !self.assets.contains_key(&id) {
+                *files.entry(id).or_default() |= has_original;
+            }
+        }
+        tracing::info!(
+            unopened = files.len(),
+            "integrity: listed the files of assets that did not open"
+        );
+        Unopened(Ok(files))
+    }
+
     fn imported_name(&self, dir: &Path, id: &Uuid) -> Option<String> {
         self.read_sidecar(&Record::Sidecar.path_in(dir, id))?
             .original_filename

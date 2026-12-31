@@ -287,7 +287,7 @@ fn an_asset_with_more_than_its_create_is_refused() {
 }
 
 /// Store a custody receipt for `asset`, as a push that reached the server does.
-pub(in crate::lifecycle) fn record_receipt(ws: &Workspace, asset: Uuid) {
+pub(crate) fn record_receipt(ws: &Workspace, asset: Uuid) {
     let bundle = ws.upload_bundle(&asset).unwrap();
     let key = HybridSigningKey::from_seed64(&[0x42; 64]);
     let core = CustodyReceiptCore {

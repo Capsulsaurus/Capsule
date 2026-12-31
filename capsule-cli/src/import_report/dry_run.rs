@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use capsule_core::media::whole::{Judgement, Verdict};
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    DefaultAlbumContext, Exclusions, FileForecast, ForeignExports, ForesightError, ImportConfig,
-    ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts, foresee,
-    foresee_relocation, plan_by_reading, plan_relocation,
+    CopyOf, DefaultAlbumContext, Exclusions, FileForecast, ForeignExports, ForesightError,
+    ImportConfig, ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts,
+    Suspect, foresee, foresee_relocation, plan_by_reading, plan_relocation,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -63,6 +64,36 @@ pub struct DryRunFile {
     pub left_because: Option<&'static str>,
     /// For one that would not, why.
     pub error: Option<String>,
+    /// For a photo or video that would be imported and has something odd, whether it is whole.
+    pub verdict: Option<FileVerdict>,
+    /// What the verdict goes by.
+    pub verdict_reason: Option<String>,
+    /// For a damaged file, the whole file of the import that it is a copy of.
+    pub damaged_copy_of: Option<String>,
+    /// For a damaged file, the asset with the whole file that it is a copy of.
+    pub damaged_copy_of_asset: Option<String>,
+}
+
+/// Whether a file is whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileVerdict {
+    /// It is, and has bytes after its end, as phones and cameras write them.
+    Sound,
+    /// It is odd, as some sound files are too.
+    CannotTell,
+    /// Its container proves that it is not.
+    Damaged,
+}
+
+impl From<Verdict> for FileVerdict {
+    fn from(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::Sound => Self::Sound,
+            Verdict::CannotTell => Self::CannotTell,
+            Verdict::Damaged => Self::Damaged,
+        }
+    }
 }
 
 /// How many files would be imported of one extension or folder.
@@ -97,7 +128,13 @@ pub struct DryRunReport {
     pub would_import: usize,
     /// Files the library already holds, or that the source holds twice.
     pub duplicates: usize,
-    /// Files that could not be read.
+    /// Files whose copy would become the original that the library has lost.
+    pub originals_put_back: usize,
+    /// Photos among those to import that the library has lost with all their files, so that they would
+    /// be new ones.
+    pub lost_photos_imported: usize,
+    /// Files that could not be read, and those whose original the library lost and cannot take from
+    /// them.
     pub errors: usize,
     /// Files `--relocate` could not move, which would stay where they are and not be imported.
     pub left_in_place: usize,
@@ -108,6 +145,12 @@ pub struct DryRunReport {
     pub beside_empty: usize,
     /// Files with no bytes that are no photo or video by their name. They would stay where they are.
     pub other_empty: usize,
+    /// Photos and videos that are damaged. An import takes them as it takes any other.
+    pub damaged: usize,
+    /// Those of them of which no whole copy was found.
+    pub damaged_without_copy: usize,
+    /// Photos and videos of which it cannot be told whether they are damaged.
+    pub cannot_tell: usize,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -151,6 +194,7 @@ impl DryRunReport {
             files,
             planned: counts.to_import,
             planned_bytes: counts.total_size,
+            lost_photos_imported: counts.lost_before,
             ..Self::default()
         };
         let mut by_extension = BTreeMap::new();
@@ -185,6 +229,10 @@ impl DryRunReport {
                         derivatives_deferred: Some(previews_deferred),
                         left_because: None,
                         error: None,
+                        verdict: None,
+                        verdict_reason: None,
+                        damaged_copy_of: None,
+                        damaged_copy_of_asset: None,
                     }
                 }
                 FileForecast::Skip(outcome) => {
@@ -199,12 +247,17 @@ impl DryRunReport {
                         derivatives_deferred: None,
                         left_because: line.left_because,
                         error: line.error,
+                        verdict: None,
+                        verdict_reason: None,
+                        damaged_copy_of: None,
+                        damaged_copy_of_asset: None,
                     }
                 }
             });
         }
         report.outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         report.duplicates = skipped.duplicate_count();
+        report.originals_put_back = skipped.put_back_count();
         report.errors = skipped.error_count();
         report.left_in_place = skipped.left_in_place_count();
         report.empty = skipped.empty_count();
@@ -216,6 +269,84 @@ impl DryRunReport {
         report.by_extension = largest_first(by_extension);
         report.by_folder = largest_first(by_folder);
         report
+    }
+
+    /// Say of the files that would be imported which of them are not plainly sound.
+    pub fn judge(&mut self, suspects: &BTreeMap<PathBuf, Suspect>) {
+        let by_path: BTreeMap<String, &Suspect> = suspects
+            .iter()
+            .map(|(path, suspect)| (path.display().to_string(), suspect))
+            .collect();
+        for file in &mut self.outcomes {
+            let suspect = by_path.get(&file.path);
+            let Some(suspect) = suspect.filter(|_| file.status == DryRunStatus::WouldImport) else {
+                continue;
+            };
+            let verdict = suspect.judgement.verdict().into();
+            file.verdict = Some(verdict);
+            file.verdict_reason = match &suspect.judgement {
+                Judgement::Sound => None,
+                Judgement::Noted(note) => Some(note.to_string()),
+                Judgement::Damaged(damage) => Some(damage.to_string()),
+            };
+            match &suspect.copy_of {
+                Some(CopyOf::Asset(id)) => file.damaged_copy_of_asset = Some(id.clone()),
+                Some(CopyOf::File(path)) => file.damaged_copy_of = Some(path.display().to_string()),
+                None => {}
+            }
+            self.cannot_tell += usize::from(verdict == FileVerdict::CannotTell);
+            if verdict == FileVerdict::Damaged {
+                self.damaged += 1;
+                self.damaged_without_copy += usize::from(suspect.copy_of.is_none());
+            }
+        }
+    }
+
+    /// The files that are not plainly sound: first the damaged ones without a whole copy, which are
+    /// the ones to look at before a source is cleared.
+    fn render_verdicts(&self, out: &mut String) {
+        let copy = |file: &DryRunFile| {
+            let asset = file.damaged_copy_of_asset.as_ref();
+            let asset = asset.map(|id| format!("asset {id} in the library"));
+            file.damaged_copy_of.clone().or(asset)
+        };
+        let damaged = |file: &&DryRunFile| file.verdict == Some(FileVerdict::Damaged);
+        let files = || self.outcomes.iter();
+        let alone: Vec<_> = files()
+            .filter(damaged)
+            .filter(|f| copy(f).is_none())
+            .collect();
+        let copied: Vec<_> = files()
+            .filter(damaged)
+            .filter(|f| copy(f).is_some())
+            .collect();
+        let unsure: Vec<_> = files()
+            .filter(|file| file.verdict == Some(FileVerdict::CannotTell))
+            .collect();
+        for (title, files) in [
+            (
+                "Damaged, and no whole copy was found, neither here nor by this name in the library:",
+                alone,
+            ),
+            ("Damaged, and there is a whole copy:", copied),
+            (
+                "Perhaps damaged. Some sound files are like this too:",
+                unsure,
+            ),
+        ] {
+            if files.is_empty() {
+                continue;
+            }
+            let _ = writeln!(out, "{title}");
+            for file in files {
+                let why = file.verdict_reason.as_deref().unwrap_or_default();
+                let _ = write!(out, "- {} ({why}", file.path);
+                if let Some(copy) = copy(file) {
+                    let _ = write!(out, "; the whole copy is {copy}");
+                }
+                out.push_str(")\n");
+            }
+        }
     }
 
     /// What would be done in numbers, one on each line.
@@ -235,22 +366,44 @@ impl DryRunReport {
              would stay where they are",
         );
         facts.plain(
+            self.originals_put_back,
+            "original that the library has lost would be put back from a file here",
+            "originals that the library has lost would be put back from files here",
+        );
+        facts.plain(
+            self.lost_photos_imported,
+            "photo that the library has lost would come in as a new one, without the album, the \
+             edits and the rating it had",
+            "photos that the library has lost would come in as new ones, without the albums, the \
+             edits and the ratings they had",
+        );
+        facts.plain(
             self.excluded,
             "is left out by --exclude",
             "are left out by --exclude",
         );
         facts.plain(
             self.derivatives_deferred,
-            "would have no previews until a build has its codec",
-            "would have no previews until a build has their codec",
+            "would have no previews, because nothing here reads its format",
+            "would have no previews, because nothing here reads their format",
         );
+        let judged = |verdict: FileVerdict| {
+            let files = self.outcomes.iter();
+            files
+                .filter(move |file| file.verdict == Some(verdict))
+                .map(|file| file.path.as_str())
+        };
         let at = |status: FileImportStatus| {
             let files = self.outcomes.iter();
             files
                 .filter(move |file| file.status == DryRunStatus::Not(status))
                 .map(|file| file.path.as_str())
         };
-        facts.attention(self.errors, "cannot be read", "cannot be read");
+        facts.attention(
+            self.errors,
+            "cannot be read or imported",
+            "cannot be read or imported",
+        );
         facts.named(at(FileImportStatus::Failed), ABOVE);
         super::say_empty(
             &mut facts,
@@ -260,6 +413,18 @@ impl DryRunReport {
             at(FileImportStatus::Empty),
             ABOVE,
         );
+        facts.attention(
+            self.damaged,
+            "is damaged, is listed above, and would be imported as it is",
+            "are damaged, are listed above, and would be imported as they are",
+        );
+        facts.named(judged(FileVerdict::Damaged), ABOVE);
+        facts.attention(
+            self.cannot_tell,
+            "is perhaps damaged and is listed above",
+            "are perhaps damaged and are listed above",
+        );
+        facts.named(judged(FileVerdict::CannotTell), ABOVE);
         facts.attention(
             self.left_in_place,
             "cannot be moved in place and would stay where it is",
@@ -304,6 +469,9 @@ impl DryRunReport {
                     super::HELD
                 }
                 DryRunStatus::Not(FileImportStatus::Duplicate) => "a copy",
+                DryRunStatus::Not(FileImportStatus::OriginalPutBack) => {
+                    "the library has lost its original of this photo, and this file would put it back"
+                }
                 DryRunStatus::Not(FileImportStatus::Excluded) => "left out by --exclude",
                 DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
                 DryRunStatus::Not(
@@ -320,6 +488,7 @@ impl DryRunReport {
             }
             out.push_str(")\n");
         }
+        self.render_verdicts(&mut out);
         for (title, tallies) in [
             ("By extension:", &self.by_extension),
             ("By folder:", &self.by_folder),
@@ -408,11 +577,8 @@ impl Opened {
             tracing::debug!("import dry run: the library has no account yet; none is made");
             return Ok(Self::New(Box::new(library)));
         }
-        let passphrase = crate::read_password(
-            passphrase_stdin.then_some("--passphrase-stdin"),
-            "Library passphrase".to_string(),
-        )?;
-        let ws = crate::open_as_it_is(root, &passphrase).map_err(|e| failed_to_open(&e))?;
+        let unlock = crate::unlock::unlock(root, passphrase_stdin)?;
+        let ws = crate::open_as_it_is(root, unlock.credential()).map_err(|e| failed_to_open(&e))?;
         crate::warn_unanchored(&ws);
         Ok(Self::Used(Box::new(ws)))
     }
@@ -475,6 +641,9 @@ pub fn filed(file: &FileForecast) -> Option<Filed> {
         FileForecast::Skip(ImportOutcome::DuplicateSkipped { existing_uuid }) => {
             existing_uuid.parse().ok().map(Filed::HeldBy)
         }
+        FileForecast::Skip(ImportOutcome::OriginalPutBack { asset_id }) => {
+            Some(Filed::HeldBy(*asset_id))
+        }
         FileForecast::Skip(ImportOutcome::CopySkipped { of }) => {
             Some(Filed::CopyOf(of.display().to_string()))
         }
@@ -530,6 +699,12 @@ pub(crate) fn run(request: Request) -> Result<()> {
         None => plan_by_reading(&scan, library.db(), &config, &source),
     }
     .map_err(|e| eyre!("Planning the import failed: {e}"))?;
+    if let Opened::Used(ws) = &library {
+        plan.look_for_whole_copies(ws)
+            .map_err(|e| eyre!("Looking for whole copies in the library failed: {e}"))?;
+        plan.look_at_held(ws)
+            .map_err(|e| eyre!("Looking for the originals of copies failed: {e}"))?;
+    }
     let tight = plan
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
@@ -577,6 +752,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         &plan.counts,
         forecast,
     );
+    report.judge(&plan.suspects);
     report.folder_albums = folder_albums;
     report.flag = request.flag;
     tracing::info!(

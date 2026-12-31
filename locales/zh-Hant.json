@@ -894,6 +894,26 @@
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
   },
+  "app.culling.review.empty": {
+    "message": "沒有已排除的照片",
+    "origin": "machine",
+    "source": "5b641cda4657c84e"
+  },
+  "app.culling.review.explanation": {
+    "message": "這些是你在「{list}」中排除的照片。在你將它們移到垃圾桶之前，它們仍留在圖庫中。若要保留某張照片，請選取它並按「取消標記」。",
+    "origin": "machine",
+    "source": "720036fdfe18ea15"
+  },
+  "app.culling.review.sweep": {
+    "message": "{count, plural, other {將 # 張移到垃圾桶…}}",
+    "origin": "machine",
+    "source": "ee0a318651aba552"
+  },
+  "app.culling.review.title": {
+    "message": "已排除的照片",
+    "origin": "machine",
+    "source": "5134a4ef3ae0843b"
+  },
   "app.culling.saved": {
     "message": "已儲存",
     "origin": "machine",
@@ -914,6 +934,11 @@
     "origin": "machine",
     "source": "6d1b24b312642b17"
   },
+  "app.culling.stack.hide": {
+    "message": "隱藏各版本",
+    "origin": "machine",
+    "source": "7f2d6efc22632ca4"
+  },
   "app.culling.stack.members": {
     "message": "{count, plural, other {# 張照片}}",
     "origin": "machine",
@@ -923,6 +948,16 @@
     "message": "堆疊，未決定",
     "origin": "machine",
     "source": "299e0e1a193d3559"
+  },
+  "app.culling.stack.show": {
+    "message": "{count, plural, other {顯示 # 個版本}}",
+    "origin": "machine",
+    "source": "2065e38d00c4089e"
+  },
+  "app.culling.stack.show_any": {
+    "message": "顯示各版本",
+    "origin": "machine",
+    "source": "4dea0e380d94c9b4"
   },
   "app.culling.stack.summary": {
     "message": "{state}，{members}",
@@ -3364,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：{count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "Capsule 尚無法顯示的格式：{count}",
     "origin": "machine",
@@ -3378,6 +3418,11 @@
     "message": "停止前未處理：{count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "圖庫遺失後從這些檔案復原的原始檔：{count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "沒有日期，將使用匯入時間：{count}",
@@ -4064,6 +4109,11 @@
     "origin": "machine",
     "source": "5156cfd18f64e1eb"
   },
+  "app.main_menu": {
+    "message": "主選單",
+    "origin": "machine",
+    "source": "35f9896e9461c34e"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",
@@ -4348,6 +4398,21 @@
     "message": "關閉圖庫",
     "origin": "machine",
     "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.close.hint": {
+    "message": "關閉此圖庫，讓命令列等其他程式可以使用",
+    "origin": "machine",
+    "source": "6f3bcb504fac7add"
+  },
+  "app.open_library.closed": {
+    "message": "「{name}」已關閉。其他程式現在可以使用它。",
+    "origin": "machine",
+    "source": "f930b128ec81979c"
+  },
+  "app.open_library.closing": {
+    "message": "正在關閉圖庫…",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
   },
   "app.open_library.create": {
     "message": "建立圖庫⋯",
@@ -8969,6 +9034,11 @@
     "origin": "machine",
     "source": "dbdc6d3a126815a6"
   },
+  "app.timeline.only_here": {
+    "message": "僅在這部電腦上",
+    "origin": "machine",
+    "source": "01723430c9642929"
+  },
   "app.timeline.permission.description": {
     "message": "請允許取用照片以查看您的圖庫，或直接將照片匯入 Capsule。",
     "origin": "machine",
@@ -9934,10 +10004,30 @@
     "origin": "machine",
     "source": "0a71fc700b4559b4"
   },
+  "app.viewer.back": {
+    "message": "返回照片",
+    "origin": "machine",
+    "source": "0e8b38f72fb8fb34"
+  },
   "app.viewer.delete": {
     "message": "刪除",
     "origin": "machine",
     "source": "e2d0a54968ead24e"
+  },
+  "app.viewer.details": {
+    "message": "詳細資料",
+    "origin": "machine",
+    "source": "45989de49fb7f66d"
+  },
+  "app.viewer.details.failed": {
+    "message": "無法讀取詳細資料。",
+    "origin": "machine",
+    "source": "3ad464d268e99834"
+  },
+  "app.viewer.details.none": {
+    "message": "沒有記錄",
+    "origin": "machine",
+    "source": "44985e2c9d2220fc"
   },
   "app.viewer.favorite": {
     "message": "喜好項目",
@@ -9950,9 +10040,9 @@
     "source": "f60db57fb97118b0"
   },
   "app.viewer.grid.undated": {
-    "message": "無日期",
+    "message": "日期不明",
     "origin": "machine",
-    "source": "a2cec8c8a4fa9a22"
+    "source": "649308085e0e6678"
   },
   "app.viewer.info": {
     "message": "資訊",
@@ -9974,6 +10064,16 @@
     "origin": "machine",
     "source": "36098489d074a766"
   },
+  "app.viewer.info.album": {
+    "message": "相簿",
+    "origin": "machine",
+    "source": "f05e840e0069d662"
+  },
+  "app.viewer.info.altitude": {
+    "message": "海拔",
+    "origin": "machine",
+    "source": "cbc2e75740ca7af8"
+  },
   "app.viewer.info.aperture": {
     "message": "光圈",
     "origin": "machine",
@@ -9983,6 +10083,11 @@
     "message": "相機",
     "origin": "machine",
     "source": "03494b0d1f803522"
+  },
+  "app.viewer.info.caption": {
+    "message": "說明",
+    "origin": "machine",
+    "source": "87d296ec94898c86"
   },
   "app.viewer.info.caption.accessibility": {
     "message": "說明",
@@ -10004,10 +10109,50 @@
     "origin": "machine",
     "source": "1900b478a5860384"
   },
+  "app.viewer.info.codec": {
+    "message": "編解碼器",
+    "origin": "machine",
+    "source": "e184853401081b4f"
+  },
+  "app.viewer.info.coordinates": {
+    "message": "座標",
+    "origin": "machine",
+    "source": "117c132e939b9f65"
+  },
   "app.viewer.info.date": {
     "message": "日期",
     "origin": "machine",
     "source": "99c40ab405926cb5"
+  },
+  "app.viewer.info.date_from": {
+    "message": "日期來源",
+    "origin": "machine",
+    "source": "c6753fcec3bd15d6"
+  },
+  "app.viewer.info.date_from.container": {
+    "message": "影片檔案",
+    "origin": "machine",
+    "source": "3b564cdf856836e6"
+  },
+  "app.viewer.info.date_from.embedded": {
+    "message": "照片或影片本身",
+    "origin": "machine",
+    "source": "c2f9fb90fe14fcb6"
+  },
+  "app.viewer.info.date_from.exporter": {
+    "message": "匯出它的服務",
+    "origin": "machine",
+    "source": "6b9fc58bdb20368f"
+  },
+  "app.viewer.info.date_from.filesystem": {
+    "message": "檔案的日期。拍攝時間不明。",
+    "origin": "machine",
+    "source": "2ccfdf674b4cf010"
+  },
+  "app.viewer.info.date_from.import_clock": {
+    "message": "匯入的時間。拍攝時間不明。",
+    "origin": "machine",
+    "source": "c69c0adce4927173"
   },
   "app.viewer.info.dimensions": {
     "message": "尺寸",
@@ -10019,20 +10164,80 @@
     "origin": "machine",
     "source": "4fc52a3c4c558b51"
   },
+  "app.viewer.info.exposure_bias": {
+    "message": "曝光補償",
+    "origin": "machine",
+    "source": "f31488356e01eefc"
+  },
+  "app.viewer.info.file": {
+    "message": "檔案",
+    "origin": "machine",
+    "source": "50009ce1da4d15e1"
+  },
+  "app.viewer.info.file_name": {
+    "message": "檔案名稱",
+    "origin": "machine",
+    "source": "ca4c37cb4476ae2b"
+  },
+  "app.viewer.info.file_size": {
+    "message": "檔案大小",
+    "origin": "machine",
+    "source": "cf18d7d7b624cfde"
+  },
+  "app.viewer.info.flash": {
+    "message": "閃光燈",
+    "origin": "machine",
+    "source": "f3577cb543db90ce"
+  },
+  "app.viewer.info.flash.fired": {
+    "message": "已閃光",
+    "origin": "machine",
+    "source": "614aa365f41e275a"
+  },
+  "app.viewer.info.flash.off": {
+    "message": "未閃光",
+    "origin": "machine",
+    "source": "b23edd54c78ca64b"
+  },
   "app.viewer.info.focal_length": {
     "message": "焦距",
     "origin": "machine",
     "source": "602c4a8f8f3d9761"
+  },
+  "app.viewer.info.focal_length_35mm": {
+    "message": "35 mm 等效焦距",
+    "origin": "machine",
+    "source": "58402aae6248a7e7"
+  },
+  "app.viewer.info.frame_rate": {
+    "message": "影格率",
+    "origin": "machine",
+    "source": "e89bfd70fd11cad4"
+  },
+  "app.viewer.info.imported": {
+    "message": "匯入時間",
+    "origin": "machine",
+    "source": "321f179c80ba93ea"
   },
   "app.viewer.info.iso": {
     "message": "ISO",
     "origin": "machine",
     "source": "6dc87bf3ac7649b7"
   },
+  "app.viewer.info.labels": {
+    "message": "標籤",
+    "origin": "machine",
+    "source": "934b8899c3d918d4"
+  },
   "app.viewer.info.lens": {
     "message": "鏡頭",
     "origin": "machine",
     "source": "4317a99a9ceae293"
+  },
+  "app.viewer.info.location": {
+    "message": "位置",
+    "origin": "machine",
+    "source": "15b61974b2707a7b"
   },
   "app.viewer.info.make": {
     "message": "製造商",
@@ -10043,6 +10248,11 @@
     "message": "型號",
     "origin": "machine",
     "source": "5e2c614c23f02239"
+  },
+  "app.viewer.info.place": {
+    "message": "地點",
+    "origin": "machine",
+    "source": "e9463dccf0541a97"
   },
   "app.viewer.info.resolution": {
     "message": "解析度",

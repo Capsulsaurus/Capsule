@@ -52,9 +52,10 @@
 //! family whose preview upstream finds, and never developed, uploaded or signed. They are a stand-in on
 //! the render ladder until an encoded tier exists, not a derivative.
 //!
-//! HEIC sniffs correctly and refuses to decode, by decision: libheif and libde265 are LGPL-3.0 and
-//! excluded by policy (`rawshift-image`'s gamut HEIC decoder needs a hardware HEVC decoder besides,
-//! and is not enabled).
+//! HEIC sniffs correctly, and [`RawshiftDecoder`] refuses to decode it in every build: Capsule links
+//! no HEVC decoder. With the opt-in `media-heic-decode`, which the two Linux programs enable, the
+//! `*_heic_*` functions read one through a decoder the user's own system has, in a process of its
+//! own.
 //!
 //! [`rawshift-image`]: https://docs.rs/rawshift-image
 
@@ -72,12 +73,17 @@ mod tiff_bounds;
 // of `native` alone.
 #[cfg(feature = "native")]
 pub mod video;
+pub mod whole;
 
 // `native`-gated because `lifecycle` is its only caller and `lifecycle` is `native`-gated: a
 // `--features media` build without `native` (which the aarch64 cross-check uses, to isolate the
 // codecs from SQLite's C build) would otherwise carry an unused re-export.
 #[cfg(feature = "native")]
 pub use self::decode::guarded;
+#[cfg(feature = "media-heic-decode")]
+pub use self::decode::heic::{
+    HeicDecoders, HeicRefusal, heic_decoders, heic_still, probe_heic, read_heic_pixels,
+};
 pub use self::decode::{
     DecodedFrame, DecodedImage, Decoder, EmbeddedPreview, MediaMetadata, RawshiftDecoder,
     decode_embedded_preview, decode_frame, decode_guarded, extract_embedded_preview,

@@ -213,6 +213,8 @@ rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "5f7
 # does not export, and the containers of videos.
 rawshift-image-metadata = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35" }
 rawshift-video = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35", default-features = false }
+# Of the same repository: what says which FFmpeg `rawshift-image`'s `libav` would decode a HEIC with.
+rawshift-libav = { git = "https://github.com/visualcommons/rawshift", rev = "5f70406a400526763ad8683246dfce2f92cb0e35", default-features = false }
 # Geolocation primitives behind `capsule_core::exif::gps` and `capsule_core::domain::gps_datum`:
 # EXIF GPS tag values to a validated fix (`exif` feature), and the China datum transforms
 # (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). `map` is the Web Mercator tile

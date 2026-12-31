@@ -249,8 +249,8 @@ impl Strings {
             Verb::Stars(stars) => return self.stars(stars),
             Verb::Next => "app.culling.action.next",
             Verb::Previous => "app.culling.action.previous",
-            Verb::ExpandStack => "app.culling.action.expand_stack",
-            Verb::CollapseStack => "app.culling.action.collapse_stack",
+            Verb::ExpandStack => "app.culling.stack.show_any",
+            Verb::CollapseStack => "app.culling.stack.hide",
             Verb::Undo => "app.culling.action.undo",
             Verb::Sweep => "app.culling.action.sweep",
         })
@@ -363,6 +363,25 @@ impl Strings {
         self.counted("app.culling.sweep.title", count)
     }
 
+    /// The button that shows each of the `count` versions of a photo.
+    #[must_use]
+    pub fn show_versions(&self, count: usize) -> String {
+        self.counted("app.culling.stack.show", count)
+    }
+
+    /// The button that moves the `count` rejects to the trash.
+    #[must_use]
+    pub fn sweep_these(&self, count: usize) -> String {
+        self.counted("app.culling.review.sweep", count)
+    }
+
+    /// What the page of the rejects is for. They are from the list called `list`.
+    #[must_use]
+    pub fn review(&self, list: &str) -> String {
+        let list = [("list", Value::Str(list))];
+        self.with("app.culling.review.explanation", &list)
+    }
+
     /// How many went there.
     #[must_use]
     pub fn swept(&self, count: usize) -> String {
@@ -398,6 +417,8 @@ impl Strings {
         let mut said = vec![self.with("app.import_folders.check.result", &files)];
         said.extend(self.counts(&[
             ("duplicates", report.duplicates),
+            ("put_back", report.originals_put_back),
+            ("lost_before", report.lost_photos_imported),
             ("failed", report.errors),
             ("empty", report.empty + report.beside_empty),
             ("empty_other", report.other_empty),
@@ -432,6 +453,8 @@ impl Strings {
         said.extend(self.counts(&[
             ("not_reached", summary.not_reached),
             ("duplicates", summary.duplicate_count()),
+            ("put_back", summary.put_back_count()),
+            ("lost_before", summary.decided.lost_before),
             ("failed", summary.error_count()),
             (
                 "empty",

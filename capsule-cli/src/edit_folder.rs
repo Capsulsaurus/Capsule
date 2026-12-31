@@ -16,7 +16,7 @@ use crate::cli::EditFolderCommands;
 use crate::failure::Failure;
 use crate::import_stop::ImportStopper;
 use crate::output::{Report, finish};
-use crate::{dataset_store, export, human_bytes, open_workspace};
+use crate::{dataset_store, export, human_bytes, open_gated, open_workspace};
 
 /// Run `capsule edit-folder`.
 pub(crate) fn run(command: EditFolderCommands) -> Result<()> {
@@ -26,7 +26,10 @@ pub(crate) fn run(command: EditFolderCommands) -> Result<()> {
             what,
             include_hidden,
         } => {
-            let ws = open_workspace(&args.library, args.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&args.library, args.passphrase_stdin)?;
+            if include_hidden {
+                gate.open(&ws)?;
+            }
             let finder = dataset_store()?.geocoder()?;
             let languages = Languages::new::<&str>([])?;
             let places = Places {
