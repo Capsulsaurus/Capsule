@@ -263,6 +263,24 @@ fn failures_past_the_limit_are_counted() {
     );
 }
 
+#[test]
+fn files_whose_copy_is_in_the_trash_are_named() {
+    let mut report = report(0, FAILURES_SHOWN + 1);
+    report.errors = 0;
+    report.duplicates_in_trash = report.outcomes.len();
+    for file in &mut report.outcomes {
+        file.status = FileImportStatus::DuplicateInTrash;
+    }
+    let lines = report_lines(&report);
+    let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let named = text
+        .iter()
+        .filter(|line| line.starts_with("In the trash: "));
+    assert_eq!(named.count(), FAILURES_SHOWN, "{text:?}");
+    let more = "…and 1 more in the trash; `capsule import --json` lists every one.";
+    assert!(text.iter().any(|line| line == more), "{text:?}");
+}
+
 fn draw(state: &AppState) -> String {
     let mut terminal = Terminal::new(TestBackend::new(90, 20)).expect("test terminal");
     terminal

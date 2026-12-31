@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">Nicht lesbar oder nicht importierbar: %s</string>
     <string name="app_import_folders_count_import_time">Ohne Datum, haben daher die Zeit des Imports: %s</string>
     <string name="app_import_folders_count_imported">Importiert: %s</string>
+    <string name="app_import_folders_count_in_trash">Im Papierkorb und weg, sobald er geleert wird. Sie werden nicht importiert und bleiben, wo sie sind: %s</string>
     <string name="app_import_folders_count_left_damaged">Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: %s</string>
     <string name="app_import_folders_count_links">Verknüpfungen zu Ordnern, nicht verfolgt: %s</string>
     <string name="app_import_folders_count_lost_before">Fotos, die der Bibliothek verloren gingen und als neue hereinkommen, ohne ihr früheres Album, ihre Bearbeitungen und ihre Bewertung: %s</string>
@@ -693,6 +694,7 @@
     <string name="app_import_folders_flag">Markierung für neue Fotos</string>
     <string name="app_import_folders_folders_add">Ordner hinzufügen …</string>
     <string name="app_import_folders_folders_choose">Ordner für den Import auswählen</string>
+    <string name="app_import_folders_in_trash">Nur im Papierkorb</string>
     <string name="app_import_folders_loose">Dateien in keinem Ordner</string>
     <string name="app_import_folders_more">Hier nicht gezeigt: %s</string>
     <string name="app_import_folders_no_extension">Ohne Endung</string>

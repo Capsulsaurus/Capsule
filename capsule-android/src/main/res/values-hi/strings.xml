@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">पढ़ी या इंपोर्ट नहीं हो सकीं: %s</string>
     <string name="app_import_folders_count_import_time">बिना तारीख, इसलिए इंपोर्ट का समय मिला: %s</string>
     <string name="app_import_folders_count_imported">इंपोर्ट हुईं: %s</string>
+    <string name="app_import_folders_count_in_trash">ट्रैश में हैं और उसे ख़ाली करने पर चली जाएँगी। ये आयात नहीं होतीं और अपनी जगह रहती हैं: %s</string>
     <string name="app_import_folders_count_left_damaged">क्षतिग्रस्त फ़ाइलें और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %s</string>
     <string name="app_import_folders_count_links">फ़ोल्डर के लिंक, जो नहीं खोले गए: %s</string>
     <string name="app_import_folders_count_lost_before">फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: %s</string>
@@ -693,6 +694,7 @@
     <string name="app_import_folders_flag">नई फ़ोटो का फ़्लैग</string>
     <string name="app_import_folders_folders_add">फ़ोल्डर जोड़ें…</string>
     <string name="app_import_folders_folders_choose">इंपोर्ट के लिए फ़ोल्डर चुनें</string>
+    <string name="app_import_folders_in_trash">केवल ट्रैश में</string>
     <string name="app_import_folders_loose">किसी फ़ोल्डर में नहीं</string>
     <string name="app_import_folders_more">यहाँ नहीं दिखाई गईं: %s</string>
     <string name="app_import_folders_no_extension">बिना एक्सटेंशन</string>

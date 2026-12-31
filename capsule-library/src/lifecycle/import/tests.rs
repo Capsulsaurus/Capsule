@@ -385,6 +385,22 @@ fn a_missing_receipt_keeps_the_source() {
     assert!(src.exists());
 }
 
+/// The server's copy goes with the trash as the library's does, so custody is no reason to delete the
+/// source. It may have been put there after the import, while an upload went on.
+#[test]
+fn a_source_whose_asset_is_in_the_trash_is_kept_on_custody() {
+    let (lib, src_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, asset, src) = moved_asset(lib.path(), src_dir.path(), b"thrown away");
+    ws.soft_delete(&asset, 30).unwrap();
+    let server = CannedServer::new(true, true);
+
+    let decision = ws.release_move_source(&server, asset, &src).unwrap();
+
+    assert_eq!(decision, ReleaseDecision::Retain(RetainReason::InTrash));
+    assert!(src.exists());
+    assert_eq!(server.asked.get(), 0);
+}
+
 /// A source edited after import no longer is what the server holds: deleting it would
 /// lose the edit, so it is kept even on full custody, and the server is not asked.
 #[test]

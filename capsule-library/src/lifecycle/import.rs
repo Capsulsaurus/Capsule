@@ -2477,7 +2477,8 @@ impl Workspace {
     ///
     /// `Err` inside the `Ok` is the reason the source is kept: a library copy that is torn or
     /// missing, a source edited since it was imported, or a `src` that is the library copy
-    /// itself. Deleting it could lose bytes nothing else holds, whatever the server says.
+    /// itself. Deleting it could lose bytes nothing else holds, whatever the server says. It is kept
+    /// too when the asset is in the trash, with which both copies go.
     ///
     /// # Errors
     ///
@@ -2492,6 +2493,10 @@ impl Workspace {
             .assets
             .get(&asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        if self.is_trashed(&asset_id) {
+            tracing::warn!("move release: the asset is in the trash; keeping the source");
+            return Ok(Err(RetainReason::InTrash));
+        }
         let media_path = self.media_path(asset);
         if is_same_file(src, &media_path) {
             tracing::warn!("move release: the source is the library copy itself; keeping it");

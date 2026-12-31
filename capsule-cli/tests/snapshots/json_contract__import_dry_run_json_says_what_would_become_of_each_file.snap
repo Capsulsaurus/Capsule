@@ -30,6 +30,7 @@ status: 0
   "derivatives_deferred": 0,
   "dry_run": true,
   "duplicates": 1,
+  "duplicates_in_trash": 0,
   "empty": 0,
   "errors": 0,
   "excluded": 1,

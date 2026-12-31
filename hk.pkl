@@ -63,6 +63,9 @@ hooks {
       // The dump of what the apps see goes stale with a doc comment in capsule-sdk. A minute after a
       // change to capsule-core, two or three for the first build, and seconds when nothing changed.
       ["gen-bindings-check"]  { glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "capsule-core-kotlin/src/main/**", "capsule-core-swift/Sources/**", "capsule-sdk/bindings-surface.json", "mise-tasks/gen-bindings"); check = "mise run gen-bindings --check" }
+      // The browser's build of capsule-core has no `native` feature, and no other step builds it so.
+      // Seconds after a change to capsule-core, a minute for the first build.
+      ["build-check-wasm"]    { glob = List("capsule-core/**/*.rs", "capsule-wasm/**/*.rs", "**/Cargo.toml", "Cargo.lock"); check = "mise run build-check-wasm" }
       ["test-layout-check"]   { glob = List("**/*.rs", "xtask/test-clock-allowlist.tsv"); check = "mise run test-layout-check" }
       ["license-check"]       { glob = List("**/Cargo.toml", "Cargo.lock", "deny.toml"); check = "mise run license-check" }
 

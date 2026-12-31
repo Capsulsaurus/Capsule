@@ -75,6 +75,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   now and then, and `--progress json` prints it for a script.
 - What needs your attention is at the end of the report, with the first files by name. `capsule imports list
   --library ./photos` names each import, and `capsule imports show` lists all files of one.
+- A photo that you threw away is not imported again. If its copy in the library is in the trash, the report
+  says so under what needs your attention, and the file stays where it is, also with `--move` and
+  `--relocate`. Emptying the trash deletes the library's copy, so keep the file, or bring the photo back with
+  `capsule trash restore`.
 - To see first what an import would do, add `--dry-run`. It imports nothing, and shows what would come in by
   extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
   taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
@@ -138,7 +142,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   - Close every program that has the files open, and stop sync tools that write to the folder.
   - Look first with `--dry-run`. It names the files that cannot be moved, such as links, files with a
     second hard link, files of another user, and files of another Capsule library. They stay where they
-    are, and so do duplicates, empty files, and files from which the import put a lost original back.
+    are, and so do duplicates, files whose copy is in the trash, empty files, and files from which the
+    import put a lost original back.
   - A dry run reads the whole folder to find duplicates, and the import then reads it all again. For
     10 TB on one spinning disk that is about 11 to 14 hours more. Try a dry run of one folder first.
   - Before you delete what is left of the folder, read the report. Every file in it that is not

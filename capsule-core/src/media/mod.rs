@@ -73,6 +73,8 @@ mod tiff_bounds;
 // of `native` alone.
 #[cfg(feature = "native")]
 pub mod video;
+// `native`-gated for its caller too: it judges the files of an import, and `import` is `native`.
+#[cfg(feature = "native")]
 pub mod whole;
 
 // `native`-gated because `lifecycle` is its only caller and `lifecycle` is `native`-gated: a

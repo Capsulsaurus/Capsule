@@ -1207,6 +1207,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         "planned",
         "planned_bytes",
         "duplicates",
+        "duplicates_in_trash",
         "errors",
         "empty",
         "beside_empty",
