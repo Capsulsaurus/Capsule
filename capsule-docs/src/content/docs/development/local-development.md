@@ -214,5 +214,7 @@ printed at the end is cargo's own chart of the build.
 
 - **pre-commit** runs auto-fixing formatters and linters on staged files and re-stages the fixes.
 - **pre-push** runs read-only checks, tests and `check-commits` (convco). When a Rust file changed, that
-  includes `doc-check-rust`, so a documentation link that does not resolve stops the push. When a file that
+  includes `doc-check-rust`, so a documentation link that does not resolve stops the push. When one of `capsule-core` or
+  `capsule-wasm` changed, it includes `build-check-wasm`, which needs the `wasm32-unknown-unknown` target of the
+  toolchain in use. When a file that
   this site is built from changed, it includes `build-docs`, as the docs job on GitHub does.

@@ -28,9 +28,9 @@ use uuid::Uuid;
 use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence, not_joined_sentence, original_lost,
-    say_attributes, say_copies, say_empty, say_lost_before, say_put_back, say_set_aside,
-    say_stand_in_dates,
+    IN_THE_RECORD, IN_TRASH, NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence,
+    not_joined_sentence, original_lost, say_attributes, say_copies, say_empty, say_in_trash,
+    say_lost_before, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -69,6 +69,9 @@ pub enum StreamFileStatus {
     /// The library already holds these bytes, or the source has them twice. `asset_id` names the
     /// asset that has them.
     Duplicate,
+    /// The library has these bytes only in its trash, as the asset that `asset_id` names, and they go
+    /// when the trash is emptied. The file stays where it is, also with `--move`.
+    DuplicateInTrash,
     /// The library knew the photo and had lost its original, which a copy of this file now is.
     OriginalPutBack,
     /// The library has lost its original of the photo, and this file did not take its place.
@@ -165,8 +168,11 @@ pub struct StreamImportReport {
     pub released: usize,
     /// Files imported whose local original stays: not confirmed yet, or the upload paused.
     pub retained: usize,
-    /// Files the library already held, or that the source held twice.
+    /// Files the library already held outside its trash, or that the source held twice.
     pub duplicates: usize,
+    /// Files the library has only in its trash. They stay where they are and may be the last copies
+    /// once the trash is emptied.
+    pub duplicates_in_trash: usize,
     /// Files whose copy is now the original that the library had lost.
     pub originals_put_back: usize,
     /// Photos among the imported ones that the library had lost with all their files, so that they are
@@ -253,6 +259,10 @@ impl StreamImportReport {
         outcomes.extend(run.outcomes.iter().map(|o| {
             let (status, reason) = match &o.state {
                 StreamedState::Duplicate => (StreamFileStatus::Duplicate, None),
+                StreamedState::DuplicateInTrash => (
+                    StreamFileStatus::DuplicateInTrash,
+                    Some(IN_TRASH.to_owned()),
+                ),
                 StreamedState::Released => (StreamFileStatus::Released, None),
                 StreamedState::Retained(reason) => {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
@@ -292,6 +302,7 @@ impl StreamImportReport {
             released: count(StreamFileStatus::Released),
             retained: count(StreamFileStatus::Retained) + count(StreamFileStatus::UploadPaused),
             duplicates: count(StreamFileStatus::Duplicate),
+            duplicates_in_trash: count(StreamFileStatus::DuplicateInTrash),
             originals_put_back: count(StreamFileStatus::OriginalPutBack),
             lost_photos_imported: run.lost_before,
             errors: count(StreamFileStatus::Failed) + count(StreamFileStatus::OriginalLost),
@@ -432,6 +443,14 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         report.errors,
         "could not be read or imported",
         "could not be read or imported",
+    );
+    let in_trash = report.outcomes.iter();
+    let in_trash = in_trash.filter(|file| file.status == StreamFileStatus::DuplicateInTrash);
+    say_in_trash(
+        &mut facts,
+        report.duplicates_in_trash,
+        in_trash.map(|file| file.path.as_str()),
+        IN_THE_RECORD,
     );
     say_empty(
         &mut facts,

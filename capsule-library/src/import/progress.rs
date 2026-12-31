@@ -50,6 +50,11 @@ pub enum ImportOutcome {
     DuplicateSkipped {
         existing_uuid: String,
     },
+    /// The library's copy of the file is in the trash, where it stays, and it goes when the trash is
+    /// emptied. The file stays where it is, in any mode: it may be the last copy then.
+    DuplicateInTrash {
+        asset_id: Uuid,
+    },
     /// A second copy, in the same source, of the file at this path. Only that one is imported.
     CopySkipped {
         of: PathBuf,
@@ -326,7 +331,8 @@ impl ImportExecutionSummary {
     /// ([`Workspace::release_move_source`](crate::lifecycle::Workspace::release_move_source)):
     /// the executor never deletes one itself. A duplicate is listed so a re-run of a Move import
     /// whose first run kept its sources can release them; the gate's read-back check still
-    /// refuses any source whose bytes do not hash to that asset's signed original.
+    /// refuses any source whose bytes do not hash to that asset's signed original. A file whose copy
+    /// is in the trash is not listed, because that copy goes with the trash.
     pub fn held_sources(&self) -> Vec<(PathBuf, Uuid)> {
         self.outcomes
             .iter()
@@ -340,7 +346,7 @@ impl ImportExecutionSummary {
             .collect()
     }
 
-    /// How many files the library already held, or the source held twice.
+    /// How many files the library already held outside its trash, or the source held twice.
     pub fn duplicate_count(&self) -> usize {
         self.outcomes
             .iter()
@@ -350,6 +356,14 @@ impl ImportExecutionSummary {
                     ImportOutcome::DuplicateSkipped { .. } | ImportOutcome::CopySkipped { .. }
                 )
             })
+            .count()
+    }
+
+    /// How many files the library has only in its trash.
+    pub fn in_trash_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::DuplicateInTrash { .. }))
             .count()
     }
 

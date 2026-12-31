@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">無法讀取或匯入：%s</string>
     <string name="app_import_folders_count_import_time">沒有日期，已使用匯入時間：%s</string>
     <string name="app_import_folders_count_imported">已匯入：%s</string>
+    <string name="app_import_folders_count_in_trash">在垃圾桶中，清空後即消失。這些檔案不會輸入，仍留在原處：%s</string>
     <string name="app_import_folders_count_links">指向檔案夾的連結（未跟隨）：%s</string>
     <string name="app_import_folders_count_lost_before">圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：%s</string>
     <string name="app_import_folders_count_no_preview">Capsule 尚無法顯示的格式：%s</string>
@@ -692,6 +693,7 @@
     <string name="app_import_folders_flag">新照片的旗標</string>
     <string name="app_import_folders_folders_add">加入檔案夾…</string>
     <string name="app_import_folders_folders_choose">選擇要匯入的檔案夾</string>
+    <string name="app_import_folders_in_trash">僅在垃圾桶中</string>
     <string name="app_import_folders_loose">不在檔案夾中的檔案</string>
     <string name="app_import_folders_more">此處未顯示：%s</string>
     <string name="app_import_folders_no_extension">無副檔名</string>

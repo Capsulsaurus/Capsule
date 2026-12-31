@@ -478,6 +478,7 @@ fn run_batches(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        in_trash = summary.in_trash_count(),
         put_back = summary.put_back_count(),
         lost_before = summary.decided.lost_before,
         empty = summary.empty_count(),
@@ -965,7 +966,7 @@ pub(crate) struct Decided {
     unread: HashMap<PathBuf, ReadError>,
     /// The members an earlier run relocated. No outcome is told of them again.
     rejoined: HashSet<PathBuf>,
-    /// What became of the members whose photo the library knows and had lost.
+    /// What became of the members whose photo the library knows and had lost, or has in its trash.
     lost: HashMap<PathBuf, ImportOutcome>,
     /// Why the run ends here, where a disk turned out to be gone. Nothing of the candidate is to be
     /// imported then.

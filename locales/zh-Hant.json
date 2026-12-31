@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "在垃圾桶中，清空後即消失。這些檔案不會輸入，仍留在原處：{count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.links": {
     "message": "指向檔案夾的連結（未跟隨）：{count}",
     "origin": "machine",
@@ -3503,6 +3508,11 @@
     "message": "選擇要匯入的檔案夾",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "僅在垃圾桶中",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, other {大約還剩 # 天}}",

@@ -84,6 +84,7 @@ pub(crate) fn import_scanned(
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,
+        duplicates_in_trash = report.duplicates_in_trash,
         errors = report.errors,
         "import: finished"
     );
