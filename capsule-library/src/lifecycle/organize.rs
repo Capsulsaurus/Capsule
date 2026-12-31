@@ -18,7 +18,7 @@ use super::album::{
 };
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 use crate::library::rebuild::write_stack;
-use crate::stacks::Member;
+use crate::stacks::{Member, stands_for};
 
 mod bulk;
 pub(super) mod trash;
@@ -225,26 +225,37 @@ impl Workspace {
     /// that refused a row, or an import that was cut before it wrote the stack, leaves a member without
     /// a row or with the role it had: the rows of such a stack are written anew, as a rebuild does.
     ///
-    /// Cheap where nothing is wrong: one pass over the rows of the members. A failure
+    /// Cheap where nothing is wrong: it reads no file, and one statement reads the rows of all members. A failure
     /// is a warning, and the next open tries again. Returns whether the index is in line now.
     pub(super) fn reconcile_stacks(&self) -> bool {
         let shown: rusqlite::Result<usize> = self.library.db.with_transaction(|| {
             let db = &self.library.db;
             let indexed = db.stack_roles()?;
-            let is_indexed = |stack: &Uuid, member: &Member<'_>| {
-                let role = member.sidecar.stack_membership.get().and_then(Option::as_ref);
-                let is_primary = role.is_some_and(|stack| stack.role == StackRole::Primary);
-                indexed.contains(&(*stack, member.sidecar.uuid, is_primary))
-            };
             let mut rows = 0;
             for stack in self.assets.stacks() {
                 let members = self.assets.members_of(stack);
-                if !members.iter().all(|member| is_indexed(stack, member)) {
+                let is_indexed = |member: &Member<'_>| {
+                    let role = member.sidecar.stack_membership.get().and_then(Option::as_ref);
+                    let is_primary = role.is_some_and(|stack| stack.role == StackRole::Primary);
+                    let row = indexed.get(&(*stack, member.sidecar.uuid));
+                    row.is_some_and(|(indexed, _)| *indexed == is_primary)
+                };
+                if !members.iter().all(is_indexed) {
                     tracing::debug!(%stack, members = members.len(), "reconcile: the rows of a stack are not those of the signed files");
                     write_stack(db, stack, &members, true)?;
                     rows += members.len();
+                    continue;
                 }
-                rows += self.show_one_of(stack)?;
+                let shown = stands_for(members.iter().copied());
+                let is_shown_right = |member: &Member<'_>| {
+                    let id = member.sidecar.uuid;
+                    let row = indexed.get(&(*stack, id));
+                    row.and_then(|(_, is_hidden)| *is_hidden) == Some(shown != Some(id))
+                };
+                // A statement for each stack would be most of the work where nothing is wrong.
+                if !members.iter().all(is_shown_right) {
+                    rows += self.show_one_of(stack)?;
+                }
             }
             Ok(rows)
         });

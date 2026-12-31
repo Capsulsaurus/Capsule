@@ -850,7 +850,9 @@ fn signed_stacks(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
 
 /// The same by the index.
 fn stack_rows(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
-    ws.db().stack_roles().unwrap().into_iter().collect()
+    let rows = ws.db().stack_roles().unwrap().into_iter();
+    rows.map(|((stack, id), (is_primary, _))| (stack, id, is_primary))
+        .collect()
 }
 
 /// An open brings the rows of a stack in line with the signed files, whatever is wrong with them, and
@@ -872,6 +874,9 @@ fn an_open_brings_the_rows_of_a_stack_in_line() {
         "DELETE FROM stack_members WHERE member_role = 'primary'",
         "DELETE FROM stack_members WHERE member_role <> 'primary'",
         "DELETE FROM stack_members; DELETE FROM asset_stacks",
+        // What a kill leaves between the rows of the assets and those of their stacks.
+        "DELETE FROM stack_members; DELETE FROM asset_stacks;
+         UPDATE assets SET is_stack_hidden = 0",
         "UPDATE stack_members SET member_role = 'primary'",
         "UPDATE stack_members SET member_role = 'alternate'",
     ] {
