@@ -3,6 +3,7 @@ name = "capsule-library"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # All of a client's local state over the stateless `capsule-core`: the SQLite index, the on-disk

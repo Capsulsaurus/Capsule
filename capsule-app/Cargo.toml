@@ -3,6 +3,7 @@ name = "capsule-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # What a client written in Rust does with an open library, without a screen: open it, list it,
