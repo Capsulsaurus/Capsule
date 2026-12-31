@@ -666,6 +666,7 @@
   "app.import_folders.count.damaged": "Importados, pero la imagen no se puede leer: {count}",
   "app.import_folders.count.duplicates": "Ya en la fototeca o repetidos en las carpetas: {count}",
   "app.import_folders.count.empty": "Archivos vacíos, probablemente copias fallidas, y sus archivos asociados. Se quedan donde están: {count}",
+  "app.import_folders.count.empty_other": "Archivos vacíos que, por su nombre, no son fotos ni vídeos. Se quedan donde están: {count}",
   "app.import_folders.count.excluded": "Omitidos como pediste: {count}",
   "app.import_folders.count.failed": "No se pudieron leer o importar: {count}",
   "app.import_folders.count.import_time": "Sin fecha, así que recibieron la hora de la importación: {count}",

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::domain::MemberRole;
-use capsule_core::import::group::{is_video, photo_of_sidecar, stands_at};
+use capsule_core::import::group::{is_media, is_video, photo_of_sidecar, stands_at};
 use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
 
@@ -26,12 +26,22 @@ pub enum EmptyFile {
     /// It has this many bytes, and each of them is zero.
     #[error("all of its {0} bytes are zero, probably a failed copy")]
     OnlyZeros(u64),
+    /// It has no bytes, and its name is not that of a photo or video, so it may be empty on purpose, as
+    /// a `.nomedia` is.
+    #[error("empty (0 bytes), and by its name no photo or video")]
+    OtherNoBytes,
     /// It is a sidecar of the file at this path, which is one of the above, and waits for it.
     #[error("it belongs to {}, which is empty, and stays beside it", .0.display())]
     Beside(PathBuf),
 }
 
 impl EmptyFile {
+    /// Whether it is probably what is left of a photo or video whose copy failed.
+    #[must_use]
+    pub const fn is_failed_copy(&self) -> bool {
+        matches!(self, Self::NoBytes | Self::OnlyZeros(_))
+    }
+
     /// Whether it holds something itself, and only the file it belongs to is empty.
     #[must_use]
     pub const fn is_beside(&self) -> bool {
@@ -84,10 +94,14 @@ pub(crate) fn hash_and_watch(mut reader: impl Read) -> io::Result<(Hash32, bool)
     }
 }
 
-/// Why the file of which `seen` is known is empty, if it is.
-fn emptiness(seen: SeenSource) -> Option<EmptyFile> {
+/// Why the file at `path`, of which `seen` is known, is empty, if it is.
+fn emptiness(path: &Path, seen: SeenSource) -> Option<EmptyFile> {
     if seen.hash? == hash_bytes(b"") {
-        Some(EmptyFile::NoBytes)
+        Some(if is_media(path) {
+            EmptyFile::NoBytes
+        } else {
+            EmptyFile::OtherNoBytes
+        })
     } else if seen.only_zeros {
         Some(EmptyFile::OnlyZeros(seen.stat.map_or(0, |stat| stat.len)))
     } else {
@@ -124,7 +138,7 @@ pub(crate) fn without_empty<T>(
         .zip(&files)
         .map(|((path, _), file)| {
             seen(file)
-                .and_then(emptiness)
+                .and_then(|seen| emptiness(path, seen))
                 .filter(|_| !is_held(path.as_path()))
         })
         .collect();

@@ -370,7 +370,9 @@ fn undecodable_stills_are_never_skipped_at_plan_time() {
         "every candidate must plan as Import"
     );
     // Bytes that are not there are no original.
-    assert!(matches!(&plan.empty[..], [(path, EmptyFile::NoBytes)] if path.ends_with("empty.dat")));
+    assert!(
+        matches!(&plan.empty[..], [(path, EmptyFile::OtherNoBytes)] if path.ends_with("empty.dat"))
+    );
     // Undecodable originals are charged against the import byte total like any other file —
     // they really are being copied into the library.
     assert!(plan.counts.total_size > 0);

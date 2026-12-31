@@ -55967,6 +55967,88 @@
         }
       }
     },
+    "app.import_folders.count.empty_other": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات فارغة ليست صورًا أو مقاطع فيديو بحسب أسمائها. تبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty files that are no photos or videos by their names. They stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos vacíos que, por su nombre, no son fotos ni vídeos. Se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers vides qui, d’après leur nom, ne sont ni des photos ni des vidéos. Ils restent à leur place : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "खाली फ़ाइलें, जो नाम से फ़ोटो या वीडियो नहीं हैं। वे अपनी जगह पर रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File vuoti che, dal nome, non sono foto né video. Restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前からは写真でも動画でもない空のファイル。元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름으로 보아 사진이나 동영상이 아닌 빈 파일. 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos vazios que, pelo nome, não são fotos nem vídeos. Ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从名称看不是照片或视频的空文件，保留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從名稱看不是照片或影片的空檔案，保留在原處：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.excluded": {
       "localizations": {
         "ar": {

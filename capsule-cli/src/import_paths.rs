@@ -36,6 +36,8 @@ enum Problem {
     OverlapsLibrary,
     /// `--relocate`: it is on another file system than the library.
     OtherFilesystem,
+    /// It is neither a file nor a folder.
+    NotAFile,
     /// It could not be looked at.
     Unreadable,
 }
@@ -85,10 +87,17 @@ impl WrongPath {
         }
     }
 
-    /// `path`, if nothing can be looked at there. What only a failing disk or share says is left to the
+    /// `path`, if nothing can be looked at there, or nothing that can be imported. What only a failing disk or share says is left to the
     /// scan, which tries again.
     fn missing(path: &Path, given_as: GivenAs) -> Option<Self> {
-        let error = std::fs::metadata(path).err()?;
+        let error = match std::fs::metadata(path) {
+            Ok(meta) if given_as == GivenAs::Source && !meta.is_file() && !meta.is_dir() => {
+                let reason = "it is neither a file nor a folder".to_owned();
+                return Some(Self::new(path, given_as, Problem::NotAFile, reason));
+            }
+            Ok(_) => return None,
+            Err(error) => error,
+        };
         let (problem, reason) = match error.kind() {
             ErrorKind::NotFound if path.is_symlink() => (
                 Problem::NotFound,
@@ -140,6 +149,9 @@ fn next_step(wrong: &[WrongPath], several: bool) -> String {
         if several {
             steps.push("Leave a path out that is not meant to be imported.".to_owned());
         }
+    }
+    if has(GivenAs::Source, Problem::NotAFile) {
+        steps.push("Name a file, or the folder with the photos.".to_owned());
     }
     if has(GivenAs::Source, Problem::NoPermission) || has(GivenAs::Library, Problem::NoPermission) {
         steps.push("Give yourself permission to read the folders on the way to it.".to_owned());

@@ -660,6 +660,7 @@
     <string name="app_import_folders_count_damaged">Importati, ma l’immagine non è leggibile: %s</string>
     <string name="app_import_folders_count_duplicates">Già nella libreria o doppi nelle cartelle: %s</string>
     <string name="app_import_folders_count_empty">File vuoti, probabilmente copie non riuscite, e i file associati. Restano dove sono: %s</string>
+    <string name="app_import_folders_count_empty_other">File vuoti che, dal nome, non sono foto né video. Restano dove sono: %s</string>
     <string name="app_import_folders_count_excluded">Esclusi come richiesto: %s</string>
     <string name="app_import_folders_count_failed">Impossibili da leggere o importare: %s</string>
     <string name="app_import_folders_count_import_time">Senza data, quindi hanno ricevuto l’ora dell’importazione: %s</string>

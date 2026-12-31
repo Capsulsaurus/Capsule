@@ -135,7 +135,6 @@ pub fn repair_config(root: &Path, name: &str) -> Result<(), LibraryError> {
     write_library_config(&path, &config).map_err(|e| LibraryError::Cbor(e.to_string()))
 }
 
-/// `error`, or what explains it: that no library is at `root`, or no version file.
 /// Whether nothing at `root` is a library, nor one that was cut off while it was made or restored.
 #[must_use]
 pub fn holds_no_library(root: &Path) -> bool {
@@ -143,6 +142,7 @@ pub fn holds_no_library(root: &Path) -> bool {
     !root.join(".library").exists() && matches!(explained(root, error), LibraryError::NoLibrary(_))
 }
 
+/// `error`, or what explains it: that no library is at `root`, or no version file.
 fn explained(root: &Path, error: LibraryError) -> LibraryError {
     if let Some(explained) = cut_off::explain(root) {
         explained

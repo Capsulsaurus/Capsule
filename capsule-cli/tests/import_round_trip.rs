@@ -1163,6 +1163,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         ("papers/scan.pdf", b"%PDF-1.4"),
         ("papers/@eaDir/scan.pdf/thumb.jpg", b"a thumbnail"),
         ("papers/empty", b""),
+        ("papers/cut.png", b""),
     ] {
         let path = fx.source.join(name);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("create a folder");
@@ -1176,7 +1177,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         args.extend(["--exclude", "*.mov", "--exclude", "@eaDir"]);
         args.extend(dry);
         let out = spawn(&fx.home, &args, true);
-        // The empty file and the link that leads nowhere make both runs partial.
+        // The link that leads nowhere makes both runs partial.
         assert_eq!(out.status.code(), Some(8));
         serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
     };
@@ -1202,6 +1203,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         "errors",
         "empty",
         "beside_empty",
+        "other_empty",
         "sidecars_without_pair",
         "excluded",
         "links_not_followed",
@@ -1210,7 +1212,8 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         assert_eq!(count(&dry, name), count(&done, name), "{name}");
     }
     assert_eq!((count(&dry, "duplicates"), count(&dry, "errors")), (1, 1));
-    assert_eq!((count(&dry, "empty"), count(&dry, "beside_empty")), (1, 0));
+    let empty = ["empty", "beside_empty", "other_empty"].map(|name| count(&dry, name));
+    assert_eq!(empty, [1, 0, 1]);
     assert_eq!(
         (count(&dry, "excluded"), count(&dry, "links_not_followed")),
         (2, 1)
@@ -2068,6 +2071,8 @@ fn hundreds_of_empty_files_stay_where_they_are_until_they_are_copied_again() {
             ("Camera 1/IMG_1.arw", b"the raw beside an empty file"),
             ("Camera 2/good.mp4", b"a good video"),
             ("Camera 3/again.jpg", b"a good photo"),
+            // Empty on purpose.
+            ("Camera 3/.nomedia", b""),
         ],
     );
     let run = |more: &[&str]| {
@@ -2082,6 +2087,7 @@ fn hundreds_of_empty_files_stay_where_they_are_until_they_are_copied_again() {
         .collect();
     let assert_told = |report: &serde_json::Value, copies: u64| {
         assert_eq!(count(report, "empty"), EMPTY);
+        assert_eq!(count(report, "other_empty"), 1);
         assert_eq!(
             (count(report, "duplicates"), count(report, "errors")),
             (copies, 0)
@@ -2102,7 +2108,7 @@ fn hundreds_of_empty_files_stay_where_they_are_until_they_are_copied_again() {
     );
     assert_told(&done, 1);
     let left = files_of(&photos);
-    assert_eq!(left.len() as u64, EMPTY + 1, "and the second good copy");
+    assert_eq!(left.len() as u64, EMPTY + 2, "and the second good copy");
     for name in &empty {
         assert!(left.contains(&photos.join(name)), "{name}");
     }

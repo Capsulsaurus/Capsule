@@ -47,8 +47,8 @@ capsule library check --content --library ./library              # good: "0 prob
 ```
 
 Both imports list under `Needs attention:` what to look at. A file that
-could not be read is not in the library. An empty file is not either: it is probably a failed copy and stays where it is.
-Look for a whole one on the phone or in a backup, put it at the same place, and import again.
+could not be read is not in the library. An empty photo or video is not either: it is probably a failed copy and stays
+where it is. Look for a whole one on the phone or in a backup, put it at the same place, and import again.
 
 **3. Import the rest.** Close programs that use the files, and stop sync tools. Name the folders beside `library`, not the
 one around it.

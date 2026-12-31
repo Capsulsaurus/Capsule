@@ -116,12 +116,27 @@ fn a_sidecar_waits_for_its_empty_photo() {
 }
 
 #[test]
-fn an_empty_file_beside_no_photo_is_empty_whatever_its_name() {
-    for name in ["clip.mp4", "notes.txt", "README"] {
+fn only_an_empty_photo_or_video_is_called_a_failed_copy() {
+    let other = "empty (0 bytes), and by its name no photo or video";
+    let names = [
+        ("clip.MP4", EMPTY),
+        ("a.dng", EMPTY),
+        ("a.webp", EMPTY),
+        ("notes.txt", other),
+        ("Icon", other),
+        (".nomedia", other),
+    ];
+    for (name, why) in names {
         let (left, _, empty) = left_of(&[(name, b"")]);
         assert_eq!(left, []);
-        assert_eq!(empty, [(name.to_owned(), EMPTY.to_owned())]);
+        assert_eq!(empty, [(name.to_owned(), why.to_owned())]);
     }
+    // A name says nothing of a file that has a size.
+    let (_, _, empty) = left_of(&[("notes.txt", &[0; 3])]);
+    assert_eq!(
+        empty[0].1,
+        "all of its 3 bytes are zero, probably a failed copy"
+    );
 }
 
 /// What an earlier run took is in the library, whatever its bytes are, and what could not be read is
