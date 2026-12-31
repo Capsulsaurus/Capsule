@@ -1,5 +1,7 @@
 //! `capsule-desktop [FOLDER]...`: the Linux app. Each folder is a library, and gets a window.
 
+use std::io::Write as _;
+
 use capsule_app::logging::{self, Client, Options, Shown};
 use capsule_desktop::library::Intent;
 use capsule_desktop::strings::Strings;
@@ -21,7 +23,10 @@ fn main() -> glib::ExitCode {
     // For who started it in a terminal; the app itself works without a log.
     let log = logging::start(
         options,
-        Box::new(|trouble| eprintln!("capsule-desktop: the log: {trouble}")),
+        Box::new(|trouble| {
+            // No `eprintln!`, which panics when nobody reads stderr.
+            let _ = writeln!(std::io::stderr(), "capsule-desktop: the log: {trouble}");
+        }),
     );
 
     let app = adw::Application::builder()

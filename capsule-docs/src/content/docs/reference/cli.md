@@ -69,7 +69,7 @@ a command that did part of its work has printed its document before:
         "code": null,
         "exit_status": 5,
         "kind": "not_authenticated",
-        "log": "/home/ada/.local/state/capsule/logs/cli/cli-20261230T101530Z-019b6e5a-6c1e-7d3a-9a40-3f1c2b7d8e90.jsonl",
+        "log": "/home/ada/.local/state/capsule/logs/cli/2026-12/cli-20261230T101530Z-019b6e5a-6c1e-7d3a-9a40-3f1c2b7d8e90.jsonl",
         "message": "Not authenticated. Run 'capsule auth login' first."
     },
     "schema": 1

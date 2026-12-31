@@ -11,15 +11,16 @@
 //! A log is never the reason that something else fails. When its file cannot be opened or written,
 //! the client is told once, as a [`Trouble`], and the run goes on.
 
+use std::any::Any;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use capsule_core::client_build::{BUILD_COMMIT, BUILD_DIRTY_SUFFIX};
 use directories::{ProjectDirs, UserDirs};
-use jiff::civil::DateTime;
+use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use tracing::level_filters::LevelFilter;
@@ -32,8 +33,15 @@ use uuid::Uuid;
 /// How long the log of a run is kept: 365 days.
 pub const KEPT_FOR: SignedDuration = SignedDuration::from_hours(365 * 24);
 
+/// The file in [`root`] whose time is that of the last look for old logs, and how long that lasts.
+const PRUNED: &str = "last-pruned";
+const PRUNED_EVERY: SignedDuration = SignedDuration::from_hours(24);
+
 /// How the start time is written in a file name: UTC, and in the order of time when sorted.
 const START: &str = "%Y%m%dT%H%M%SZ";
+
+/// How the month of a folder is written, likewise.
+const MONTH: &str = "%Y-%m";
 
 const EXTENSION: &str = ".jsonl";
 
@@ -221,7 +229,7 @@ pub fn start(options: Options<'_>, on_trouble: OnTrouble) -> RunLog {
         arch = std::env::consts::ARCH,
         "the run started"
     );
-    if let Some(root) = root {
+    if let Some(root) = root.filter(|root| is_due(root, now)) {
         prune(&root, now);
     }
     RunLog { path, started }
@@ -256,7 +264,11 @@ fn subscriber(
             .with_filter(LevelFilter::INFO.or(floor).and(capped()))
     });
     let shown = shown.filter(asked).map(|asked| {
-        tracing_subscriber::fmt::layer()
+        let mut layer = tracing_subscriber::fmt::layer();
+        if !io::stderr().is_terminal() {
+            layer.set_ansi(false);
+        }
+        layer
             .compact()
             .with_writer(io::stderr)
             .with_filter(filter(asked).and(capped()))
@@ -273,15 +285,31 @@ fn is_within_cap(target: &str, level: Level) -> bool {
         .is_none_or(|(_, most)| level <= *most)
 }
 
-/// Log a panic before whatever else is done about it.
+/// Log a panic before whatever else is done about it: the place, the thread and the way there.
 fn log_panics() {
     let next = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
-        let message = panic.payload_as_str().unwrap_or("no message");
         let at = panic.location().map(ToString::to_string);
-        tracing::error!(at, message, "a thread panicked");
+        let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(
+            at,
+            thread = thread.name(),
+            text = safe_text(panic.payload()),
+            %backtrace,
+            "a thread panicked"
+        );
         next(panic);
     }));
+}
+
+/// The text of a panic when it is written in the source as it stands. One that was put together at
+/// run time can quote a caption, and is left out: the place says which panic it is.
+fn safe_text(payload: &dyn Any) -> &'static str {
+    payload
+        .downcast_ref::<&'static str>()
+        .copied()
+        .unwrap_or("left out, as it was made at run time")
 }
 
 /// The name of the file of the run `run` of `client` that started at `start`.
@@ -291,6 +319,17 @@ fn file_name(client: Client, start: Timestamp, run: Uuid) -> String {
         client.name(),
         start.strftime(START)
     )
+}
+
+/// The folder of the runs that started in the month of `at`, whose names sort by time.
+fn month_of(at: Timestamp) -> String {
+    at.strftime(MONTH).to_string()
+}
+
+/// Whether `name` is one that [`month_of`] gives.
+fn is_month(name: &str) -> bool {
+    let first = Date::strptime("%Y-%m-%d", format!("{name}-01"));
+    first.is_ok_and(|first| first.strftime(MONTH).to_string() == name)
 }
 
 /// When the run of the file `name` started, or `None` for a file that is none of `client`'s.
@@ -312,9 +351,11 @@ fn open(
     start: Timestamp,
     run: Uuid,
 ) -> Result<(PathBuf, File), Trouble> {
-    let folder = root.ok_or(Trouble::NoFolder)?.join(client.name());
+    let client_folder = root.ok_or(Trouble::NoFolder)?.join(client.name());
+    let folder = client_folder.join(month_of(start));
     let path = folder.join(file_name(client, start, run));
-    let opened = private_folder(&folder).and_then(|()| {
+    let made = private_folder(&client_folder).and_then(|()| private_folder(&folder));
+    let opened = made.and_then(|()| {
         let mut options = OpenOptions::new();
         options.append(true).create_new(true);
         #[cfg(unix)]
@@ -344,23 +385,75 @@ fn private_folder(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether [`prune`] is due: it was not done within a day before `now`. The time is that of a file
+/// in `root`, so other starts read no folder.
+fn is_due(root: &Path, now: Timestamp) -> bool {
+    let done = root.join(PRUNED);
+    let last = fs::metadata(&done).and_then(|found| found.modified()).ok();
+    let last = last.and_then(|at| Timestamp::try_from(at).ok());
+    if last.is_some_and(|last| last <= now && now - PRUNED_EVERY < last) {
+        return false;
+    }
+    let marked = File::create(&done).and_then(|file| {
+        let now = now.try_into().map_err(io::Error::other)?;
+        file.set_modified(now)
+    });
+    if let Err(error) = marked {
+        tracing::debug!(%error, "the time of the deletion of old logs is not kept");
+    }
+    true
+}
+
 /// Delete the logs under `root` of runs that started, and were last written to, more than
-/// [`KEPT_FOR`] before `now`. Whatever has another name than ours stays, and so does a link.
+/// [`KEPT_FOR`] before `now`, and the folders of months that this leaves empty. Only the months that
+/// can have one are read. Whatever has another name than ours stays, and so does a link.
+///
+/// When every earlier log is that old, nothing is deleted: more likely than a year without a run is
+/// a clock that is wrong. The next day has a log of this one, and deletes them.
 fn prune(root: &Path, now: Timestamp) {
     let oldest = now - KEPT_FOR;
-    let (mut deleted, mut failed) = (0_u32, 0_u32);
+    let (last_month, this_month) = (month_of(oldest), month_of(now));
+    let mut old = Vec::new();
+    let mut has_recent = false;
     for client in Client::ALL {
-        let Ok(entries) = fs::read_dir(root.join(client.name())) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let old = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| started_at(client, name))
-                .is_some_and(|start| start < oldest);
-            if !old || !written_before(&entry, oldest) {
+        for month in entries(&root.join(client.name())) {
+            let Some(name) = month.file_name().to_str().map(str::to_owned) else {
                 continue;
+            };
+            // Not of a link, which could lead anywhere.
+            if !is_month(&name) || !month.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            if name <= last_month {
+                // The month of the limit has some on either side of it.
+                has_recent |= name == last_month
+                    && entries(&month.path())
+                        .filter_map(|entry| started(client, &entry))
+                        .any(|start| start >= oldest);
+                old.push((client, month.path()));
+            } else {
+                has_recent |= name < this_month
+                    || entries(&month.path())
+                        .filter_map(|entry| started(client, &entry))
+                        .any(|start| start.as_second() < now.as_second());
+            }
+        }
+    }
+    let (mut deleted, mut failed) = (0_u32, 0_u32);
+    for (client, month) in old {
+        for entry in entries(&month) {
+            let Some(start) = started(client, &entry) else {
+                continue;
+            };
+            if start >= oldest || !written_before(&entry, oldest) {
+                continue;
+            }
+            if !has_recent {
+                tracing::warn!(
+                    "every earlier log is older than 365 days; none is deleted, as the clock may be \
+                     wrong"
+                );
+                return;
             }
             match fs::remove_file(entry.path()) {
                 Ok(()) => deleted += 1,
@@ -372,10 +465,22 @@ fn prune(root: &Path, now: Timestamp) {
                 }
             }
         }
+        // It refuses a folder that still holds something.
+        let _ = fs::remove_dir(&month);
     }
     if deleted + failed > 0 {
         tracing::info!(deleted, failed, "logs older than 365 days are deleted");
     }
+}
+
+/// What is in `folder`, or nothing when it cannot be read.
+fn entries(folder: &Path) -> impl Iterator<Item = fs::DirEntry> + use<> {
+    fs::read_dir(folder).into_iter().flatten().flatten()
+}
+
+/// When the run of the file `entry` started, if it is a log of `client`.
+fn started(client: Client, entry: &fs::DirEntry) -> Option<Timestamp> {
+    started_at(client, entry.file_name().to_str()?)
 }
 
 /// Whether `entry` is a file, and no link to one, that was last written to before `oldest`.

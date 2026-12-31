@@ -28,19 +28,19 @@ Each start of a client opens a file of its own, in a folder of its own:
 | `capsule` with its screens | `~/.local/state/capsule/logs/tui`     |
 | The Linux app              | `~/.local/state/capsule/logs/desktop` |
 
-`XDG_STATE_HOME` moves them. On macOS they are under `~/Library/Logs/Capsule`. A name says which client ran, when it started and which run it was: `cli-20261230T101530Z-019b6e5a-….jsonl`. The id is a UUIDv7, so names sort by time.
+In each there is a folder for each month, such as `2026-12`. `XDG_STATE_HOME` moves them. On macOS they are under `~/Library/Logs/Capsule`. A name says which client ran, when it started and which run it was: `cli-20261230T101530Z-019b6e5a-….jsonl`. The id is a UUIDv7, so names sort by time.
 
 :::rules[The file]{open="the Android and Apple apps"}
 
 L1. Each run of a client writes a log file of its own, which is made for it and opened by no other run. Files are never combined, appended to by a later run, or written over. So two runs at once cannot mix, and a long search reads the runs apart.
 
-L2. A file is JSON lines: one object for each event, with its time, level, place in the code, fields and the spans it happened in. The first line names the client, its version and commit, the command and the run id. The last one has the exit status. A file without a last line is of a run that was killed.
+L2. A file is JSON lines: one object for each event, with its time, level, place in the code, fields and the spans it happened in. The first line names the client, its version and commit, the command and the run id. The line `the run ended` has the exit status, and a file without it is of a run that was killed.
 
-L3. A file holds every event of `INFO` and above, whatever `RUST_LOG` says. `RUST_LOG` only adds to it.
+L3. A file holds every `tracing` event of `INFO` and above, whatever `RUST_LOG` says. `RUST_LOG` only adds to it. What a dependency writes to the older `log` interface is not taken.
 
 L4. An event is written when it happens and not held in memory, so a killed process loses none.
 
-L5. A file is kept for 365 days. Each start deletes the files whose run started, and that were last written to, longer ago. It deletes by the exact form of our own names, in our own folders, and follows no link.
+L5. A file is kept for 365 days. Once a day, a start deletes the files whose run started, and that were last written to, longer ago. When every earlier file is that old it deletes none, because a wrong clock is more likely than a year without a run. It deletes by the exact form of our own names, in our own folders, and follows no link.
 
 L6. Only the owner can read a log: the folders are 0700 and the files 0600.
 
@@ -52,13 +52,15 @@ L8 (planned #2116). The Android and Apple apps follow the same rules, with the c
 
 The web client has no log file. A page can keep nothing that the browser may not throw away, so it logs to the browser's console alone.
 
+A command makes one file, of a kilobyte or a few. A script that runs a hundred thousand commands leaves as many files. So they lie in a folder for each month, and the search for old ones is made once a day and reads only the months that can have one.
+
 ## What Goes In
 
 `INFO` is what recovery needs: what a run was asked for, what it decided, what it left undone, and each file it could not import, with the reason. A duplicate is in the import record ([](/design/import/pipeline/#import-record)), not here. `DEBUG` is each step. An import of a whole archive has hundreds of thousands of files, so an event for each file that went well is `DEBUG`.
 
 :::rules[Content]{complete}
 
-C1. No log holds a key, a passphrase, a token, a recovery code, or the text of a caption or label, at any level. A type that carries one has a `Debug` that hides it.
+C1. No log holds a key, a passphrase, a token, a recovery code, or the text of a caption or label, at any level. A type that carries one has a `Debug` that hides it, and the text of a panic is logged only when it is a constant of the source.
 
 C2. The command line is never logged as it was typed, only the names of the command. An argument can be a link with its secret, a join code or a search. A command may log an argument that it knows to be a path or a flag.
 
@@ -94,14 +96,14 @@ T4. A command prints through one module, `output`, which knows the streams. A te
 | The disk is full                        | Says once that the log is incomplete, and keeps trying each event |
 | `RUST_LOG` does not read                | Says so, and logs as if it was not set                            |
 | The process is killed                   | The file ends at the last event                                   |
-| A thread panics                         | The message and the place are logged before anything else         |
+| A thread panics                         | The place, the thread and a backtrace are logged first            |
 | Another run deletes the same old file   | Nothing: it is gone, as it should be                              |
 
 ## Validation
 
-- The file: :rule[L1]: `capsule-app/src/logging/tests.rs::runs_that_start_together_have_a_file_each`, `capsule-app/src/logging/tests.rs::a_file_that_is_there_is_never_opened_again`. :rule[L2]: `capsule-app/src/logging/tests.rs::a_line_says_when_where_and_within_what`, `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[L3]: `capsule-app/src/logging/tests.rs::the_file_holds_info_whatever_is_asked_for`. :rule[L5]: `capsule-app/src/logging/tests.rs::a_log_is_deleted_after_365_days_and_nothing_else_is`. :rule[L6]: `capsule-app/src/logging/tests.rs::only_the_owner_reads_a_log`. :rule[L7]: `capsule-app/src/logging/tests.rs::a_full_disk_is_told_once_and_the_next_line_is_whole`, `capsule-app/src/logging/tests.rs::a_log_that_cannot_be_written_is_told_once_and_stops_nothing`, `capsule-cli/tests/run_log.rs::a_run_that_cannot_log_says_so_once_and_does_its_work`.
+- The file: :rule[L1]: `capsule-app/src/logging/tests.rs::runs_that_start_together_have_a_file_each`, `capsule-app/src/logging/tests.rs::a_file_that_is_there_is_never_opened_again`. :rule[L2]: `capsule-app/src/logging/tests.rs::a_line_says_when_where_and_within_what`, `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[L3]: `capsule-app/src/logging/tests.rs::the_file_holds_info_whatever_is_asked_for`. :rule[L5]: `capsule-app/src/logging/tests.rs::a_log_is_deleted_after_365_days_and_nothing_else_is`, `capsule-app/src/logging/tests.rs::a_clock_that_jumped_ahead_deletes_nothing`, `capsule-app/src/logging/tests.rs::old_logs_are_looked_for_once_a_day`, `capsule-app/src/logging/tests.rs::whole_months_are_deleted_with_their_folders_and_links_are_left`. :rule[L6]: `capsule-app/src/logging/tests.rs::only_the_owner_reads_a_log`. :rule[L7]: `capsule-app/src/logging/tests.rs::a_full_disk_is_told_once_and_the_next_line_is_whole`, `capsule-app/src/logging/tests.rs::a_log_that_cannot_be_written_is_told_once_and_stops_nothing`, `capsule-cli/tests/run_log.rs::a_run_that_cannot_log_says_so_once_and_does_its_work`, `capsule-cli/tests/run_log.rs::a_closed_stderr_and_no_file_stop_nothing`.
 - :rule[L4]: `capsule-app/src/logging/tests.rs::an_event_is_in_the_file_as_soon_as_it_is_logged`.
-- Content: :rule[C1]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, `capsule-cli/tests/with_server/main.rs::escrow_and_two_factor_run_without_a_terminal`. :rule[C2]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, whose search and caption are arguments. :rule[C3]: `capsule-app/src/logging/tests.rs::a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for`. :rule[C4]: `capsule-cli/tests/run_log.rs::a_file_that_is_not_imported_is_named_in_the_log`. :rule[C5]: `capsule-cli/tests/run_log.rs::the_log_of_an_import_does_not_grow_with_the_files_that_went_well`.
+- Content: :rule[C1]: `capsule-app/src/logging/tests.rs::a_panic_is_logged_without_a_text_that_was_made_at_run_time`, `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, `capsule-cli/tests/with_server/main.rs::escrow_and_two_factor_run_without_a_terminal`. :rule[C2]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, whose search and caption are arguments. :rule[C3]: `capsule-app/src/logging/tests.rs::a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for`. :rule[C4]: `capsule-cli/tests/run_log.rs::a_file_that_is_not_imported_is_named_in_the_log`. :rule[C5]: `capsule-cli/tests/run_log.rs::the_log_of_an_import_does_not_grow_with_the_files_that_went_well`.
 - The terminal: :rule[T1]: `capsule-app/src/logging/tests.rs::the_terminal_shows_what_is_asked_for_and_never_draws_over_a_screen`, `capsule-cli/tests/run_log.rs::verbose_and_rust_log_show_the_log_on_stderr`. :rule[T2]: `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[T3]: `capsule-cli/tests/run_log.rs::a_failure_names_its_log`. :rule[T4]: `capsule-cli/src/output/tests.rs::a_command_prints_through_this_module`.
 - Not tested: that no secret is logged by a path these tests do not take, and the folder on macOS.
 

@@ -142,7 +142,10 @@ impl Machine {
         }
         let folder = self.home.join("state/capsule/logs/cli");
         let mut read = 0;
-        for entry in std::fs::read_dir(folder).expect("the logs") {
+        let months = std::fs::read_dir(folder).expect("the logs");
+        let files = months
+            .flat_map(|month| std::fs::read_dir(month.expect("a month").path()).expect("its logs"));
+        for entry in files {
             let path = entry.expect("a log").path();
             let logged = std::fs::read_to_string(&path).expect("UTF-8");
             read += 1;

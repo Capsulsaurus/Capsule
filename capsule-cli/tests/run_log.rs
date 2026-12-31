@@ -77,10 +77,13 @@ impl Home {
 
     /// The files of the logs, in the order that their runs started.
     fn logs(&self) -> Vec<PathBuf> {
-        let Ok(found) = fs::read_dir(self.path("state/capsule/logs/cli")) else {
+        let Ok(months) = fs::read_dir(self.path("state/capsule/logs/cli")) else {
             return Vec::new();
         };
-        let mut found: Vec<_> = found.map(|entry| entry.unwrap().path()).collect();
+        let mut found: Vec<_> = months
+            .flat_map(|month| fs::read_dir(month.unwrap().path()).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
         // The id of a run is in the order of time as well.
         found.sort();
         found
@@ -218,6 +221,25 @@ fn a_run_that_cannot_log_says_so_once_and_does_its_work() {
     // Nor does a failure name one.
     let out = home.run(&["library", "info", &home.path("missing")], None);
     assert!(!text(&out.stderr).contains("The log of this run is"));
+}
+
+/// Neither the log on stderr nor the word that there is no file may end the process.
+#[test]
+fn a_closed_stderr_and_no_file_stop_nothing() {
+    let home = Home::new();
+    fs::write(home.path("state"), b"").unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_capsule"))
+        .args(["library", "rebuild", &home.path("library"), "--verbose"])
+        .env("HOME", home.dir.path())
+        .env("XDG_STATE_HOME", home.path("state"))
+        .env("RUST_LOG", "debug")
+        .stdout(Stdio::null())
+        .stderr(writer)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
 }
 
 /// The events of the log of the last run.

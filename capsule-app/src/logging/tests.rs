@@ -183,6 +183,7 @@ fn only_the_owner_reads_a_log() {
     fs::set_permissions(root.join("cli"), fs::Permissions::from_mode(0o755)).unwrap();
     log(&root);
     assert_eq!(mode(&root.join("cli")), 0o700);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
 }
 
 #[test]
@@ -202,7 +203,11 @@ fn a_folder_that_cannot_be_made_is_a_trouble() {
 
 /// `name` under the folder of `client`, last written to at `written`.
 fn put(root: &Path, client: Client, name: &str, written: Timestamp) -> PathBuf {
-    let folder = root.join(client.name());
+    put_in(root, client, &month_of(written), name, written)
+}
+
+fn put_in(root: &Path, client: Client, month: &str, name: &str, written: Timestamp) -> PathBuf {
+    let folder = root.join(client.name()).join(month);
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     let file = File::create(&path).unwrap();
@@ -222,7 +227,13 @@ fn a_log_is_deleted_after_365_days_and_nothing_else_is() {
     let kept = [
         put(root, Client::Cli, &name(Client::Cli, young), young),
         // An app that was open for long.
-        put(root, Client::Desktop, &name(Client::Desktop, old), now),
+        put_in(
+            root,
+            Client::Desktop,
+            "2025-12",
+            &name(Client::Desktop, old),
+            now,
+        ),
         // None of ours.
         put(root, Client::Cli, "notes.jsonl", old),
         put(root, Client::Cli, "cli-20200101T000000Z-mine.jsonl", old),
@@ -234,7 +245,7 @@ fn a_log_is_deleted_after_365_days_and_nothing_else_is() {
         ),
         put(root, Client::Cli, &name(Client::Tui, old), old),
     ];
-    let folder = root.join("cli").join(name(Client::Cli, old));
+    let folder = root.join("cli/2025-12").join(name(Client::Cli, old));
     fs::create_dir(&folder).unwrap();
 
     prune(root, now);
@@ -242,6 +253,80 @@ fn a_log_is_deleted_after_365_days_and_nothing_else_is() {
     assert!(gone.iter().all(|path| !path.exists()), "{gone:?}");
     assert!(kept.iter().all(|path| path.exists()), "{kept:?}");
     assert!(folder.is_dir());
+}
+
+#[test]
+fn whole_months_are_deleted_with_their_folders_and_links_are_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = at("2026-12-30T12:00:00Z");
+    let name = |start| file_name(Client::Cli, start, Uuid::now_v7());
+    let recent = at("2026-12-29T12:00:00Z");
+    put(root, Client::Cli, &name(recent), recent);
+    let old = at("2025-03-03T12:00:00Z");
+    for _ in 0..3 {
+        put(root, Client::Cli, &name(old), old);
+    }
+    let elsewhere = put(&root.join("elsewhere"), Client::Cli, &name(old), old);
+    let not_a_month = put_in(root, Client::Cli, "saved", &name(old), old);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(elsewhere.parent().unwrap(), root.join("cli/2025-02")).unwrap();
+
+    prune(root, now);
+
+    assert!(!root.join("cli/2025-03").exists());
+    assert!(root.join("cli/2026-12").is_dir());
+    assert!(elsewhere.exists() && not_a_month.exists());
+}
+
+#[test]
+fn a_clock_that_jumped_ahead_deletes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = at("2030-01-01T00:00:00Z");
+    let old = at("2026-12-30T12:00:00Z");
+    let name = |start| file_name(Client::Cli, start, Uuid::now_v7());
+    let kept = put(dir.path(), Client::Cli, &name(old), old);
+    // The log of this very run.
+    put(dir.path(), Client::Cli, &name(now), now);
+    prune(dir.path(), now);
+    assert!(kept.exists());
+    // A day later there is a recent one, so the clock was right.
+    prune(dir.path(), now + PRUNED_EVERY);
+    assert!(!kept.exists());
+}
+
+#[test]
+fn old_logs_are_looked_for_once_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = at(START_OF_RUN);
+    let hour = SignedDuration::from_hours(1);
+    assert!(is_due(dir.path(), now));
+    assert!(!is_due(dir.path(), now + hour));
+    assert!(is_due(dir.path(), now + PRUNED_EVERY));
+    // The clock was ahead, and is right again.
+    assert!(is_due(dir.path(), now));
+    // Where nothing can be kept, each start looks.
+    assert!(is_due(&dir.path().join("missing"), now));
+}
+
+/// The hook is the process's, and nextest gives each test one of its own.
+#[test]
+fn a_panic_is_logged_without_a_text_that_was_made_at_run_time() {
+    let lines = logged(None, || {
+        log_panics();
+        let caption = String::from("\u{e9} private");
+        let _ = std::panic::catch_unwind(|| caption[1..].len());
+        let _ = std::panic::catch_unwind(|| panic!("the queue is gone"));
+    });
+    assert_eq!(messages(&lines), ["a thread panicked"; 2]);
+    assert!(!lines[0].to_string().contains("private"), "{}", lines[0]);
+    for line in &lines {
+        let fields = &line["fields"];
+        assert!(fields["at"].as_str().unwrap().contains("logging/tests.rs"));
+        assert!(fields["thread"].as_str().is_some());
+        assert!(!fields["backtrace"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(lines[1]["fields"]["text"], "the queue is gone");
 }
 
 /// Takes `room` bytes and then is full, until it is given more.

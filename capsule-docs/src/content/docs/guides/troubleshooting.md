@@ -34,16 +34,16 @@ ls ~/.local/state/capsule/logs/desktop    # the Linux app
 ```
 
 On macOS they are in `~/Library/Logs/Capsule`. `capsule status` prints the folder as its Log Directory. A
-name has the start time, in UTC. Each line is a JSON object, which `jq` reads. This prints what went wrong in one run:
+name has the start time, in UTC, and there is a folder for each month. Each line is a JSON object, which `jq` reads. This prints what went wrong in one run:
 
 ```sh
-jq 'select(.level == "WARN" or .level == "ERROR")' ~/.local/state/capsule/logs/cli/cli-20261230T101530Z-*.jsonl
+jq 'select(.level == "WARN" or .level == "ERROR")' ~/.local/state/capsule/logs/cli/2026-12/cli-20261230T101530Z-*.jsonl
 ```
 
 And this finds the runs that had trouble with one photo. `capsule imports find` says which run imported it.
 
 ```sh
-grep -l 'IMG_2041' ~/.local/state/capsule/logs/cli/*.jsonl
+grep -rl 'IMG_2041' ~/.local/state/capsule/logs/cli
 ```
 
 - The terminal shows what a command says, and no log. `--verbose` shows the log on stderr as well.
