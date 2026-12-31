@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">لا توجد أماكن</string>
     <string name="app_places_preview_open">فتح</string>
     <string name="app_places_title">الأماكن</string>
+    <string name="app_progress_bytes">%1$s من %2$s</string>
+    <string name="app_progress_dating">جارٍ قراءة التواريخ…</string>
+    <string name="app_progress_importing">جارٍ استيراد الملفات…</string>
+    <string name="app_progress_pairing">جارٍ البحث عن Live Photos…</string>
+    <string name="app_progress_preparing">جارٍ مقارنة الملفات…</string>
+    <string name="app_progress_working">جارٍ العمل…</string>
     <string name="app_quarantine_action_discard">تجاهل</string>
     <string name="app_quarantine_action_discard_description">إتلاف ما تم الاحتفاظ به. لا يمكن التراجع عن ذلك.</string>
     <string name="app_quarantine_action_inspect">فحص</string>
@@ -2720,6 +2726,14 @@
         <item quantity="few">%d صور في هذا المكان</item>
         <item quantity="many">%d صورة في هذا المكان</item>
         <item quantity="other">%d صورة في هذا المكان</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="zero">%d ملف</item>
+        <item quantity="one">ملف واحد (%d)</item>
+        <item quantity="two">ملفان (%d)</item>
+        <item quantity="few">%d ملفات</item>
+        <item quantity="many">%d ملفًا</item>
+        <item quantity="other">%d ملف</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="zero">حذف %d عنصر</item>

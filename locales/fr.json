@@ -4739,6 +4739,41 @@
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
   },
+  "app.progress.bytes": {
+    "message": "{done} sur {total}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "Lecture des dates…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, one {{count} fichier} many {{count} fichiers} other {{count} fichiers}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "Importation des fichiers…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Recherche des Live Photos…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "Comparaison des fichiers…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "En cours…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
+  },
   "app.quarantine.action.discard": {
     "message": "Supprimer",
     "origin": "machine",

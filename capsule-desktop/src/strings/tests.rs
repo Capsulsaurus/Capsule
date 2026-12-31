@@ -7,6 +7,7 @@ use capsule_library::import::{
     ExportFound, FoundExport, ImportOutcome, JoinKind, NotJoined, SourceGone,
 };
 use capsule_library::library::LibraryGone;
+use capsule_library::progress::{Amount, Snapshot};
 
 use super::*;
 
@@ -418,6 +419,50 @@ fn the_time_left_is_told_roughly_and_never_as_too_short() {
                 "{locale}: {said}"
             );
         }
+    }
+}
+
+#[test]
+fn how_far_a_check_is_begins_with_what_it_does() {
+    let strings = Strings::for_languages(["en"]);
+    let far = |phase, done, total, rate, left| Far {
+        now: Snapshot {
+            phase,
+            turn: 0,
+            done,
+            total,
+            current: None,
+        },
+        rate,
+        left,
+    };
+    let amount = |files, bytes| Amount { files, bytes };
+    let size = |bytes: u64| format!("{bytes} B");
+    for (far, said) in [
+        (
+            far(Phase::Listing, amount(0, 0), None, None, None),
+            "Looking through the folders…",
+        ),
+        (
+            far(Phase::Listing, amount(1, 0), None, None, None),
+            "Looking through the folders… · 1 file",
+        ),
+        (
+            far(
+                Phase::Checking,
+                amount(3, 50),
+                Some(amount(9, 200)),
+                Some(10),
+                Some(Duration::from_secs(15)),
+            ),
+            "Checking the files… · 3 of 9 files · 50 B of 200 B · 10 B per second · About 1 minute left",
+        ),
+        (
+            far(Phase::Dating, amount(2, 0), Some(amount(9, 0)), None, None),
+            "Reading the dates… · 2 of 9 files",
+        ),
+    ] {
+        assert_eq!(strings.far(&far, size), said);
     }
 }
 

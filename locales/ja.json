@@ -4739,6 +4739,41 @@
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
   },
+  "app.progress.bytes": {
+    "message": "{total} 中 {done}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "日付を読み取っています…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, other {{count} 個のファイル}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "ファイルを読み込んでいます…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Live Photosを探しています…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "ファイルを比較しています…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "処理しています…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
+  },
   "app.quarantine.action.discard": {
     "message": "破棄",
     "origin": "machine",

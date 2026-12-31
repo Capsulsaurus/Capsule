@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">No Places</string>
     <string name="app_places_preview_open">Open</string>
     <string name="app_places_title">Places</string>
+    <string name="app_progress_bytes">%1$s of %2$s</string>
+    <string name="app_progress_dating">Reading the dates…</string>
+    <string name="app_progress_importing">Importing the files…</string>
+    <string name="app_progress_pairing">Looking for Live Photos…</string>
+    <string name="app_progress_preparing">Comparing the files…</string>
+    <string name="app_progress_working">Working…</string>
     <string name="app_quarantine_action_discard">Discard</string>
     <string name="app_quarantine_action_discard_description">Destroy what was kept. This can\'t be undone.</string>
     <string name="app_quarantine_action_inspect">Inspect</string>
@@ -2652,6 +2658,10 @@
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d photo at this place</item>
         <item quantity="other">%d photos at this place</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Delete %d Item</item>

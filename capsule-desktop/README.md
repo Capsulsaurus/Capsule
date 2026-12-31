@@ -109,6 +109,12 @@ its pattern. Files without an extension have no button, because no pattern match
 check reads every file, so it can take as long as the import. The check and the report of the import say
 how many files have no date of their own and get that of the file, or the time of the import.
 
+Both say from the start what they do: they list the folders, read the files and their dates, and an import
+then copies them. While the folders are listed, the number of files so far is shown, since nobody knows
+yet how many there are. Then a bar shows the files and the amount of data that are done, with the
+speed, the time left and the current file. `Stop Checking` leads back to the choice at once. Folders that
+are being listed are listed to the end first, unseen.
+
 Photos can be looked through and culled while an import runs. `Show New Photos` adds what came in to the
 list that is shown. A stopped import, and one whose source went away, can be continued: files that were
 imported before are not read again.

@@ -3555,6 +3555,34 @@
     "message": "This computer may still remember “{name}”.",
     "context": "Message when the computer could not forget a library. A sentence with the reason follows. {name} is the name of the library's folder."
   },
+  "app.progress.pairing": {
+    "message": "Looking for Live Photos…",
+    "context": "Status in the Linux app while a check or an import of folders runs, at the start of a line that goes on with numbers. It looks which stills and clips are one Live Photo."
+  },
+  "app.progress.dating": {
+    "message": "Reading the dates…",
+    "context": "Status in the Linux app while a check or an import of folders runs, at the start of a line that goes on with numbers. It reads when the new photos were taken."
+  },
+  "app.progress.preparing": {
+    "message": "Comparing the files…",
+    "context": "Status in the Linux app while a check or an import of folders runs, at the start of a line that goes on with numbers. It looks which files may be copies of each other, before the import."
+  },
+  "app.progress.importing": {
+    "message": "Importing the files…",
+    "context": "Status in the Linux app while a check or an import of folders runs, at the start of a line that goes on with numbers. It copies the files into the library."
+  },
+  "app.progress.working": {
+    "message": "Working…",
+    "context": "Status in the Linux app while something runs that has no words of its own."
+  },
+  "app.progress.files": {
+    "message": "{count, plural, one {{count} file} other {{count} files}}",
+    "context": "How many files were found so far, while nobody knows how many there are."
+  },
+  "app.progress.bytes": {
+    "message": "{done} of {total}",
+    "context": "How much data is done of all there is. Both are amounts such as \"85 MB\"."
+  },
   "app.open_library.unlock.action": {
     "message": "Unlock",
     "context": "Button (verb) that opens the library with the passphrase that was typed."

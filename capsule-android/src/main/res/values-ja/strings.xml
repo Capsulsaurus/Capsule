@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">撮影地なし</string>
     <string name="app_places_preview_open">開く</string>
     <string name="app_places_title">撮影地</string>
+    <string name="app_progress_bytes">%2$s 中 %1$s</string>
+    <string name="app_progress_dating">日付を読み取っています…</string>
+    <string name="app_progress_importing">ファイルを読み込んでいます…</string>
+    <string name="app_progress_pairing">Live Photosを探しています…</string>
+    <string name="app_progress_preparing">ファイルを比較しています…</string>
+    <string name="app_progress_working">処理しています…</string>
     <string name="app_quarantine_action_discard">破棄</string>
     <string name="app_quarantine_action_discard_description">保管されているデータを消去します。この操作は取り消せません。</string>
     <string name="app_quarantine_action_inspect">確認</string>
@@ -2635,6 +2641,9 @@
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">この場所の写真%d枚</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">%d 個のファイル</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">%d項目を削除</item>

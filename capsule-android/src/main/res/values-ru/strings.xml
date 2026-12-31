@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">Нет мест</string>
     <string name="app_places_preview_open">Открыть</string>
     <string name="app_places_title">Места</string>
+    <string name="app_progress_bytes">%1$s из %2$s</string>
+    <string name="app_progress_dating">Чтение дат…</string>
+    <string name="app_progress_importing">Импорт файлов…</string>
+    <string name="app_progress_pairing">Поиск Live Photos…</string>
+    <string name="app_progress_preparing">Сравнение файлов…</string>
+    <string name="app_progress_working">Выполняется…</string>
     <string name="app_quarantine_action_discard">Удалить</string>
     <string name="app_quarantine_action_discard_description">Уничтожить сохранённые данные. Это действие нельзя отменить.</string>
     <string name="app_quarantine_action_inspect">Просмотреть</string>
@@ -2686,6 +2692,12 @@
         <item quantity="few">%d фото в этом месте</item>
         <item quantity="many">%d фото в этом месте</item>
         <item quantity="other">%d фото в этом месте</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d файл</item>
+        <item quantity="few">%d файла</item>
+        <item quantity="many">%d файлов</item>
+        <item quantity="other">%d файла</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Удалить %d объект</item>

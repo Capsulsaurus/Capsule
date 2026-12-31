@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">沒有地點</string>
     <string name="app_places_preview_open">打開</string>
     <string name="app_places_title">地點</string>
+    <string name="app_progress_bytes">%1$s，共 %2$s</string>
+    <string name="app_progress_dating">正在讀取日期…</string>
+    <string name="app_progress_importing">正在匯入檔案…</string>
+    <string name="app_progress_pairing">正在尋找原況照片…</string>
+    <string name="app_progress_preparing">正在比較檔案…</string>
+    <string name="app_progress_working">處理中…</string>
     <string name="app_quarantine_action_discard">捨棄</string>
     <string name="app_quarantine_action_discard_description">銷毀保留的內容。此動作無法還原。</string>
     <string name="app_quarantine_action_inspect">檢查</string>
@@ -2635,6 +2641,9 @@
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">此地點有 %d 張照片</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">%d 個檔案</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">刪除 %d 個項目</item>

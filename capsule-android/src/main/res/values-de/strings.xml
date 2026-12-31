@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">Keine Orte</string>
     <string name="app_places_preview_open">Öffnen</string>
     <string name="app_places_title">Orte</string>
+    <string name="app_progress_bytes">%1$s von %2$s</string>
+    <string name="app_progress_dating">Die Daten werden gelesen …</string>
+    <string name="app_progress_importing">Die Dateien werden importiert …</string>
+    <string name="app_progress_pairing">Live Photos werden gesucht …</string>
+    <string name="app_progress_preparing">Die Dateien werden verglichen …</string>
+    <string name="app_progress_working">Es läuft …</string>
     <string name="app_quarantine_action_discard">Verwerfen</string>
     <string name="app_quarantine_action_discard_description">Das Aufbewahrte vernichten. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="app_quarantine_action_inspect">Untersuchen</string>
@@ -2652,6 +2658,10 @@
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d Foto an diesem Ort</item>
         <item quantity="other">%d Fotos an diesem Ort</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d Datei</item>
+        <item quantity="other">%d Dateien</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">%d Objekt löschen</item>

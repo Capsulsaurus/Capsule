@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">Aucun lieu</string>
     <string name="app_places_preview_open">Ouvrir</string>
     <string name="app_places_title">Lieux</string>
+    <string name="app_progress_bytes">%1$s sur %2$s</string>
+    <string name="app_progress_dating">Lecture des dates…</string>
+    <string name="app_progress_importing">Importation des fichiers…</string>
+    <string name="app_progress_pairing">Recherche des Live Photos…</string>
+    <string name="app_progress_preparing">Comparaison des fichiers…</string>
+    <string name="app_progress_working">En cours…</string>
     <string name="app_quarantine_action_discard">Supprimer</string>
     <string name="app_quarantine_action_discard_description">Détruire ce qui a été conservé. Cette action est irréversible.</string>
     <string name="app_quarantine_action_inspect">Inspecter</string>
@@ -2659,6 +2665,11 @@
         <item quantity="one">%d photo à cet endroit</item>
         <item quantity="many">%d de photos à cet endroit</item>
         <item quantity="other">%d photos à cet endroit</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d fichier</item>
+        <item quantity="many">%d fichiers</item>
+        <item quantity="other">%d fichiers</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Supprimer %d élément</item>

@@ -1702,6 +1702,30 @@ fn asked_in<'a>(app: &'a App, folder: &'a str) -> impl Fn() -> bool + 'a {
 }
 
 #[gtk4::test]
+fn a_check_says_what_it_does_at_once_and_is_left_at_once() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    write_photo(&new.join("one.png"));
+    let app = App::open(&path);
+    app.window.import([new]);
+    app.wait_for(&app.import_say("description"));
+
+    // Nothing of the check can have been heard yet.
+    app.press(&app.import_say("check.action"));
+    assert!(app.texts().contains(&app.import_say("planning")));
+    app.press(&app.import_say("check.stop"));
+    assert!(app.button(&app.import_say("check.action")).is_sensitive());
+
+    // The next one is not taken for the one that was left.
+    app.press(&app.import_say("check.action"));
+    app.wait_for(&app.import_say("by_type"));
+    app.wait_for(&app.import_say("description"));
+}
+
+#[gtk4::test]
 fn a_check_shows_what_an_import_would_do_and_what_it_should_leave_out() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Library");

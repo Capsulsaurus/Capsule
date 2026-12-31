@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">장소 없음</string>
     <string name="app_places_preview_open">열기</string>
     <string name="app_places_title">장소</string>
+    <string name="app_progress_bytes">%2$s 중 %1$s</string>
+    <string name="app_progress_dating">날짜를 읽는 중…</string>
+    <string name="app_progress_importing">파일을 가져오는 중…</string>
+    <string name="app_progress_pairing">Live Photo를 찾는 중…</string>
+    <string name="app_progress_preparing">파일을 비교하는 중…</string>
+    <string name="app_progress_working">작업 중…</string>
     <string name="app_quarantine_action_discard">폐기</string>
     <string name="app_quarantine_action_discard_description">보관된 항목을 파기합니다. 이 작업은 실행 취소할 수 없습니다.</string>
     <string name="app_quarantine_action_inspect">검사</string>
@@ -2635,6 +2641,9 @@
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">이 장소의 사진 %d장</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">파일 %d개</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">항목 %d개 삭제</item>

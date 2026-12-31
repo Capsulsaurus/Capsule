@@ -931,6 +931,12 @@
     <string name="app_places_empty_title">कोई स्थान नहीं</string>
     <string name="app_places_preview_open">खोलें</string>
     <string name="app_places_title">स्थान</string>
+    <string name="app_progress_bytes">%2$s में से %1$s</string>
+    <string name="app_progress_dating">तारीखें पढ़ी जा रही हैं…</string>
+    <string name="app_progress_importing">फ़ाइलें इंपोर्ट की जा रही हैं…</string>
+    <string name="app_progress_pairing">Live Photos खोजी जा रही हैं…</string>
+    <string name="app_progress_preparing">फ़ाइलों की तुलना की जा रही है…</string>
+    <string name="app_progress_working">काम चल रहा है…</string>
     <string name="app_quarantine_action_discard">हटाएँ</string>
     <string name="app_quarantine_action_discard_description">जो रखा गया था उसे नष्ट करें। इसे पूर्ववत नहीं किया जा सकता।</string>
     <string name="app_quarantine_action_inspect">जाँचें</string>
@@ -2652,6 +2658,10 @@
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">इस स्थान पर %d फ़ोटो</item>
         <item quantity="other">इस स्थान पर %d फ़ोटो</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d फ़ाइल</item>
+        <item quantity="other">%d फ़ाइलें</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">%d आइटम हटाएँ</item>
