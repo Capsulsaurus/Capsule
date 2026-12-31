@@ -11,7 +11,7 @@ use capsule_core::import::scan::ScanNote;
 use capsule_core::media::whole::Judgement;
 use capsule_library::decoder::heic_report;
 use capsule_library::import::{
-    Decoded, Exclusions, Found, Inspected, Inspection, Recognised, Support, inspect,
+    Decoded, EmptyFile, Exclusions, Found, Inspected, Inspection, Recognised, Support, inspect,
 };
 use eyre::{Result, eyre};
 use serde::Serialize;
@@ -19,7 +19,9 @@ use serde::Serialize;
 use crate::cli::ProgressArg;
 use crate::decoders::{HeicDecoder, missing};
 use crate::failure::{Failure, usage};
+use crate::import_paths::check_sources;
 use crate::import_report::dry_run::FileVerdict;
+use crate::import_stop::ImportStopper;
 use crate::output::{Report, finish, say_block};
 use crate::progress::Shown;
 
@@ -48,7 +50,7 @@ enum Status {
     LookedAt,
     /// It goes with a photo beside it, as an XMP file does.
     Sidecar,
-    /// It has no bytes.
+    /// It has no bytes, or `--decode` found nothing but zeros in it, which `error` says then.
     Empty,
     /// It could not be read; `error` says why.
     Failed,
@@ -83,7 +85,7 @@ struct FileLine {
     verdict: Option<FileVerdict>,
     /// What the verdict goes by.
     verdict_reason: Option<String>,
-    /// Why it was not read or not decoded.
+    /// Why it was not read or not decoded, or that it has only zeros.
     error: Option<String>,
 }
 
@@ -157,6 +159,10 @@ fn line(file: Inspected) -> FileLine {
     match file.found {
         Found::Sidecar => line.status = Status::Sidecar,
         Found::Empty => line.status = Status::Empty,
+        Found::Zeros(bytes) => {
+            line.status = Status::Empty;
+            line.error = Some(EmptyFile::OnlyZeros(bytes).to_string());
+        }
         Found::Unreadable(error) => {
             line.status = Status::Failed;
             line.bytes = None;
@@ -317,8 +323,11 @@ impl InspectReport {
         let at = |status: Status| files().filter(move |file| file.status == status);
         list(
             &mut out,
-            "Empty (0 bytes):",
-            at(Status::Empty).map(|file| (file.path.clone(), None::<String>)),
+            "Empty:",
+            at(Status::Empty).map(|file| {
+                let why = file.error.clone();
+                (file.path.clone(), why.or(Some("0 bytes".to_owned())))
+            }),
             limit,
         );
         list(
@@ -470,10 +479,12 @@ fn kind(path: &str, it: Recognised) -> String {
 ///
 /// # Errors
 ///
-/// A pattern that is no glob, a source that went away, and the report's own shortfall.
+/// A pattern that is no glob, a path that is wrong, a source that went away, and the report's own shortfall.
 #[tracing::instrument(skip_all, fields(sources = request.paths.len(), decode = request.decode))]
 pub(crate) fn run(request: &Request) -> Result<()> {
     let exclusions = Exclusions::new(&request.exclude).map_err(|e| usage(e.to_string()))?;
+    check_sources(&request.paths)?;
+    ImportStopper::default().listen(request.json);
     let shown = Shown::begin(request.progress);
     let inspection = inspect(
         &request.paths,

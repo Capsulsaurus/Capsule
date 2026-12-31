@@ -815,7 +815,7 @@ fn derive_bytes(width: u32, height: u32, previews: Previews) -> u64 {
 
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
-pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
+pub(crate) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
     let probed = guarded("probe", || SystemDecoder.probe(bytes, ext));
     let pixels = probed.map_or(0, |still| {
         let (width, height) = still.stored_dimensions;

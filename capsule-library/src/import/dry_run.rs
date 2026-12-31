@@ -31,7 +31,8 @@ pub enum FileForecast {
         /// later one. Found from the start of the file: a damaged file, or a variant of a format
         /// this build does not decode, only shows when the import decodes it.
         previews_deferred: bool,
-        /// What it was recognised as. `None` for a file that would be attached to a photo.
+        /// What it was recognised as. `None` for a file that would be attached to a
+        /// photo and is no picture itself.
         recognised: Option<Recognised>,
     },
     /// It would be reported as this without being imported.
@@ -219,7 +220,9 @@ fn forecast(
                         })
                     },
                     previews_deferred: file.previews_deferred,
-                    recognised: (candidate.photo_of(path).is_none()).then_some(file.recognised),
+                    recognised: (candidate.photo_of(path).is_none()
+                        || file.recognised.is_taken_for_media())
+                    .then_some(file.recognised),
                 },
                 Err(error) => {
                     FileForecast::Skip(ImportOutcome::CorruptUnreadable(error.to_string()))

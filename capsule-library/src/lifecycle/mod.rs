@@ -142,8 +142,8 @@ pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 use self::held_assets::HeldAssets;
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::{
-    MAX_HELD_STILL_BYTES, ReadSource, Watched, folded_source, outlook, read_failed, read_head,
-    scan_embedded, video_type_of, watched_from_now,
+    MAX_HELD_STILL_BYTES, ReadSource, Watched, allow_decode, folded_source, outlook, read_failed,
+    read_head, scan_embedded, video_type_of, watched_from_now,
 };
 pub use self::integrity::{
     CopiedOriginals, Damage, Finding, IntegrityReport, Located, Quarantined, Stray,

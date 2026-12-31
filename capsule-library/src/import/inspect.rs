@@ -2,15 +2,12 @@
 //! import/pipeline § What Is Understood).
 
 use std::collections::HashSet;
-use std::io::{self, Read as _};
+use std::io::{self, Cursor, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
-use std::thread;
 
 use capsule_core::import::group::is_media;
 use capsule_core::import::scan::{ScanNote, SourceRoot};
-use capsule_core::media::whole::Judgement;
+use capsule_core::media::whole::{Judgement, Passing};
 use capsule_core::media::{MediaError, StillFormat, decode_guarded};
 use serde::Serialize;
 
@@ -19,13 +16,11 @@ use crate::import::archive::SourceFile;
 use crate::import::exclude::Exclusions;
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::scanner::list;
-use crate::import::suspects::look_at;
+use crate::import::suspects::judged;
 use crate::library::media_name::{NO_ENDING, original_ending};
-use crate::lifecycle::{MAX_HELD_STILL_BYTES, read_head, video_type_of};
+use crate::lifecycle::ahead::{Allowance, Limits, ahead};
+use crate::lifecycle::{MAX_HELD_STILL_BYTES, allow_decode, read_head, video_type_of};
 use crate::progress::{Amount, Phase, Progress};
-
-/// The most files that are decoded at a time. One large photo can take 2.5 GB.
-const AT_A_TIME: usize = 4;
 
 /// What an import would make of a file, as far as its start and its name tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -53,6 +48,13 @@ pub struct Recognised {
     pub name_differs: bool,
 }
 
+impl Recognised {
+    /// Whether an import takes the file for a picture or video, whatever it lies beside.
+    pub(crate) fn is_taken_for_media(self) -> bool {
+        self.support != Support::Unrecognised
+    }
+}
+
 /// The containers of video, by how a file starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Container {
@@ -65,14 +67,16 @@ enum Container {
 
 impl Container {
     fn of_start(head: &[u8]) -> Option<Self> {
-        const FIRST_BOXES: [&[u8]; 5] = [b"moov", b"mdat", b"wide", b"free", b"skip"];
+        const FIRST_BOXES: [&[u8]; 2] = [b"moov", b"mdat"];
+        // English words too, so the length before them has to be that of a small box.
+        const FILLERS: [&[u8]; 3] = [b"wide", b"free", b"skip"];
         const SOUND: [&[u8]; 3] = [b"M4A ", b"M4B ", b"M4P "];
         let kind = head.get(4..8)?;
         let brand = head.get(8..12);
         if kind == b"ftyp" {
             let is_sound = brand.is_some_and(|brand| SOUND.contains(&brand));
             (!is_sound).then_some(Self::Boxes)
-        } else if FIRST_BOXES.contains(&kind) {
+        } else if FIRST_BOXES.contains(&kind) || (FILLERS.contains(&kind) && head[0] == 0) {
             Some(Self::Boxes)
         } else if head.starts_with(b"\x1A\x45\xDF\xA3") {
             Some(Self::Matroska)
@@ -139,6 +143,9 @@ pub(crate) fn recognise(head: &[u8], ext: &str) -> Recognised {
         };
     }
     let Some(named) = video_type_of(ext) else {
+        // The brand of a sound file can be the one of an MP4.
+        let is_sound = matches!(ext, "m4a" | "m4b" | "m4p" | "m4r");
+        let container = container.filter(|it| !(is_sound && *it == Container::Boxes));
         // An import goes by the name of a video, so it does not take this for one.
         return Recognised {
             support: Support::Unrecognised,
@@ -198,6 +205,9 @@ pub enum Found {
     Sidecar,
     /// It has no bytes.
     Empty,
+    /// It has this many bytes, and all are zero, as a failed copy leaves them. It shows only when the
+    /// file is read whole.
+    Zeros(u64),
     /// It could not be read.
     Unreadable(String),
 }
@@ -260,7 +270,11 @@ pub fn inspect(
         progress.done(1, 0);
         let (bytes, found) = match looked {
             Ok((0, _)) => (0, Found::Empty),
-            Ok((bytes, _)) if sidecars.contains(path.as_path()) => (bytes, Found::Sidecar),
+            Ok((bytes, recognised))
+                if sidecars.contains(path.as_path()) && !recognised.is_taken_for_media() =>
+            {
+                (bytes, Found::Sidecar)
+            }
             Ok((bytes, recognised)) => {
                 tracing::trace!(path = %path.display(), ?recognised, "inspect: a file was looked at");
                 let tried = None;
@@ -298,7 +312,8 @@ fn look_at_start(path: &Path) -> io::Result<(u64, Recognised)> {
     Ok((bytes, recognise(&head, &original_ending(path))))
 }
 
-/// Read every picture and video of `files` whole.
+/// Read every picture and video of `files` whole, and decode the pictures within the memory that an
+/// import allows itself.
 fn try_all(
     files: &mut [Inspected],
     roots: &[SourceRoot],
@@ -311,77 +326,118 @@ fn try_all(
         _ => false,
     };
     let mut wanted: Vec<&mut Inspected> = files.iter_mut().filter(|file| is_tried(file)).collect();
+    let jobs: Vec<(PathBuf, u64)> = wanted
+        .iter()
+        .map(|file| (file.path.clone(), file.bytes))
+        .collect();
     let total = Amount {
-        files: wanted.len() as u64,
-        bytes: wanted.iter().map(|file| file.bytes).sum(),
+        files: jobs.len() as u64,
+        bytes: jobs.iter().map(|(_, bytes)| bytes).sum(),
     };
     progress.begin(Phase::Checking, Some(total));
-    let next = AtomicUsize::new(0);
-    let gone = Mutex::new(None);
-    let tried = Mutex::new(Vec::with_capacity(wanted.len()));
-    let work = || {
-        while let Some(file) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) {
-            progress.at(&file.path);
-            match unless_gone(roots, &file.path, try_one(file)) {
-                Ok(found) => {
-                    let mut tried = tried.lock().unwrap_or_else(PoisonError::into_inner);
-                    tried.push((file.path.clone(), found));
-                }
-                Err(error) => {
-                    // Nobody else begins another file.
-                    next.store(wanted.len(), Ordering::Relaxed);
-                    *gone.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+    let work = |(path, bytes): &(PathBuf, u64), allowance: &dyn Allowance| {
+        progress.at(path);
+        try_one(path, *bytes, allowance, progress)
+    };
+    ahead(&jobs, Limits::default(), work, |mut results| {
+        for (job, file) in wanted.iter_mut().enumerate() {
+            // A job that panicked is done again, with nothing beside it.
+            let result = match results.take(job).flatten() {
+                Some(result) => result,
+                None => try_one(&file.path, file.bytes, &(), progress)
+                    .expect("a file that need not wait is not given up"),
+            };
+            progress.finished([&file.path], 1, file.bytes);
+            match (unless_gone(roots, &file.path, result)?, &mut file.found) {
+                (Ok(Read::Zeros(bytes)), found) => *found = Found::Zeros(bytes),
+                (Ok(Read::Tried(it)), Found::File { tried, .. }) => *tried = Some(it),
+                (Ok(Read::Tried(_)), _) => {}
+                (Err(error), found) => {
+                    tracing::warn!(path = %file.path.display(), %error, "inspect: a file could not be read whole");
+                    *found = Found::Unreadable(error.to_string());
                 }
             }
-            progress.finished([&file.path], 1, file.bytes);
         }
-    };
-    let workers = thread::available_parallelism().map_or(1, usize::from);
-    thread::scope(|scope| {
-        for _ in 0..workers.min(AT_A_TIME) {
-            scope.spawn(work);
-        }
-    });
-    if let Some(gone) = gone.into_inner().unwrap_or_else(PoisonError::into_inner) {
-        return Err(gone);
-    }
-    let mut results = tried.into_inner().unwrap_or_else(PoisonError::into_inner);
-    // Both are in the order of the paths then, and each file has one result.
-    results.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-    for (file, (_, result)) in wanted.iter_mut().zip(results) {
-        match (result, &mut file.found) {
-            (Ok(found), Found::File { tried, .. }) => *tried = Some(found),
-            (Ok(_), _) => {}
-            (Err(error), found) => *found = Found::Unreadable(error.to_string()),
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
-fn try_one(file: &Inspected) -> io::Result<Tried> {
-    let looked = look_at(&file.path, &Progress::default())?;
-    let ext = original_ending(&file.path);
-    let mut source = SourceFile::open(&file.path)?;
-    let format = StillFormat::detect(&read_head(&mut source)?, &ext);
-    let is_read = format.is_some_and(SystemDecoder::reads);
-    let decoded = if is_read && file.bytes <= MAX_HELD_STILL_BYTES {
-        let mut bytes = Vec::new();
-        source.read_to_end(&mut bytes)?;
-        match decode_guarded(&SystemDecoder, &bytes, &ext) {
+/// What reading a file whole gave.
+enum Read {
+    /// It has this many bytes, and all are zero.
+    Zeros(u64),
+    Tried(Tried),
+}
+
+/// Read the file at `path`, which has `size` bytes, once, judge it, and decode it if it is a picture
+/// that something here decodes. `None` if the run is over.
+fn try_one(
+    path: &Path,
+    size: u64,
+    allowance: &dyn Allowance,
+    progress: &Progress,
+) -> Option<io::Result<Read>> {
+    let ext = original_ending(path);
+    let read = || -> io::Result<Option<Read>> {
+        let mut source = SourceFile::open(path)?;
+        let format = StillFormat::detect(&read_head(&mut source)?, &ext);
+        let is_held = format.is_some_and(SystemDecoder::reads) && size <= MAX_HELD_STILL_BYTES;
+        if is_held && !allowance.take(size) {
+            return Ok(None);
+        }
+        let mut held = Vec::new();
+        let mut passing = Passing::new(source.len()?);
+        let mut buffer = vec![0; 64 * 1024];
+        let mut passed = 0;
+        loop {
+            let read = match source.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if allowance.is_over() {
+                return Ok(None);
+            }
+            passing.see(&buffer[..read]);
+            if is_held {
+                held.extend_from_slice(&buffer[..read]);
+            }
+            passed += read as u64;
+            // A picture is read in no time and decoded for long, so it counts once it is finished.
+            if !is_held {
+                progress.read(path, passed);
+            }
+        }
+        let seen = passing.end();
+        if seen.only_zeros {
+            tracing::debug!(path = %path.display(), passed, "inspect: a file has only zeros");
+            return Ok(Some(Read::Zeros(passed)));
+        }
+        if !is_held {
+            let judgement = judged(path, &seen, passed, &mut source)?.into_judgement();
+            let decoded = Decoded::NotTried;
+            return Ok(Some(Read::Tried(Tried { decoded, judgement })));
+        }
+        if allow_decode(&held, &ext, allowance).is_none() {
+            return Ok(None);
+        }
+        // The picture is dropped at once, so the judge, who may decode too, has the memory of it.
+        let decoded = match decode_guarded(&SystemDecoder, &held, &ext) {
             Ok(picture) => Decoded::Picture(picture.width(), picture.height()),
             Err(error @ MediaError::UnsupportedFormat { .. }) => {
                 Decoded::NoDecoder(error.to_string())
             }
             Err(error) => Decoded::Failed(error.to_string()),
-        }
-    } else {
-        Decoded::NotTried
+        };
+        let judgement = judged(path, &seen, passed, &mut Cursor::new(&held))?.into_judgement();
+        Ok(Some(Read::Tried(Tried { decoded, judgement })))
     };
-    tracing::debug!(path = %file.path.display(), ?decoded, "inspect: a file was read whole");
-    Ok(Tried {
-        decoded,
-        judgement: looked.into_judgement(),
-    })
+    let read = read();
+    if let Ok(Some(Read::Tried(tried))) = &read {
+        tracing::debug!(path = %path.display(), ?tried, "inspect: a file was read whole");
+    }
+    read.transpose()
 }
 
 #[cfg(test)]

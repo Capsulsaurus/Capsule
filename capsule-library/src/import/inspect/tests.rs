@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::fs;
 
 use tempfile::TempDir;
@@ -74,6 +75,19 @@ fn a_name_alone_is_no_recognition() {
         (b"IIRO\x08\0\0\0", "orf", (Unrecognised, None, false)),
         (b"%PDF-1.4", "pdf", (Unrecognised, None, false)),
         (MP4, "3gp", (Unrecognised, Some("video/mp4"), true)),
+        // Text, and a small box of the same name.
+        (b"The free software", "md", (Unrecognised, None, false)),
+        (
+            b"\0\0\0\x08free\0\0\0\0",
+            "bin",
+            (Unrecognised, Some("video/mp4"), false),
+        ),
+        // Sound that says it is an MP4.
+        (
+            b"\0\0\0\x18ftypmp42\0\0\0\0",
+            "m4a",
+            (Unrecognised, None, false),
+        ),
         (
             b"\0\0\0\x18ftypM4A \0\0\0\0",
             "m4a",
@@ -127,7 +141,7 @@ fn each_file_is_told_once_and_nothing_is_decoded_unasked() {
                     other => panic!("{other:?}"),
                 },
                 Found::Sidecar => "sidecar",
-                Found::Empty => "empty",
+                Found::Empty | Found::Zeros(_) => "empty",
                 Found::Unreadable(error) => panic!("{error}"),
             };
             (name, word)
@@ -186,4 +200,61 @@ fn a_source_that_is_not_there_is_a_file_that_cannot_be_read() {
             ..
         }]
     ));
+}
+
+/// Both are what an import says of them.
+#[test]
+fn a_failed_copy_and_a_picture_named_like_a_sidecar_are_not_hidden() {
+    let (src, jpeg) = (TempDir::new().unwrap(), jpeg(64, 32, None));
+    let zeros = vec![0; 70_000];
+    for (name, bytes) in [
+        ("a.jpg", &jpeg[..]),
+        ("a.txt", &jpeg[..]),
+        ("zeros.jpg", &zeros[..500]),
+        ("zeros.mp4", &zeros[..]),
+    ] {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    let found = run(&src, &[], true);
+    for at in 0..2 {
+        let Found::File {
+            tried: Some(tried), ..
+        } = &found[at].1
+        else {
+            panic!("{found:?}")
+        };
+        assert_eq!(tried.decoded, Decoded::Picture(64, 32), "{at}");
+    }
+    assert_eq!(found[2].1, Found::Zeros(500));
+    assert_eq!(found[3].1, Found::Zeros(70_000));
+}
+
+/// A picture is not read into memory, and not decoded, before its share of the allowance is given.
+#[test]
+fn a_picture_waits_for_memory_before_it_is_read_and_before_it_is_decoded() {
+    struct Asked(Cell<usize>, RefCell<Vec<u64>>);
+    impl Allowance for Asked {
+        fn take(&self, bytes: u64) -> bool {
+            self.1.borrow_mut().push(bytes);
+            self.1.borrow().len() <= self.0.get()
+        }
+        fn give_back(&self, _: u64) {}
+        fn take_staging(&self, _: u64) -> bool {
+            true
+        }
+        fn is_over(&self) -> bool {
+            false
+        }
+    }
+    let (src, jpeg) = (TempDir::new().unwrap(), jpeg(64, 32, None));
+    let path = src.path().join("a.jpg");
+    fs::write(&path, &jpeg).unwrap();
+    let size = jpeg.len() as u64;
+    for allowed in 0..=2 {
+        let asked = Asked(Cell::new(allowed), RefCell::default());
+        let read = try_one(&path, size, &asked, &Progress::default());
+        assert_eq!(read.is_some(), allowed == 2);
+        let expected = [size, 64 * 32 * 16];
+        assert_eq!(*asked.1.borrow(), expected[..(allowed + 1).min(2)]);
+    }
 }
