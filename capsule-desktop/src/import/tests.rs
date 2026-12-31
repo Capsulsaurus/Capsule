@@ -258,16 +258,17 @@ fn whole_copies_are_not_looked_for_after_a_stop_or_in_a_closed_library() {
     let scene = Scene::new();
     let part = scene.new_files().join("part.mp4");
     std::fs::write(&part, video(1, 30_000)).unwrap();
+    // Named by its record alone, which is not enough to rely on.
     let suspect = Suspect {
         judgement: Judgement::Damaged(Damage::Unfinished),
-        copy_of: None,
+        copy_of: Some(CopyOf::Asset(Uuid::nil().to_string())),
     };
     let library = Arc::downgrade(&scene.session);
     let look = |library: &Weak<Session>, stop: &CancellationToken| {
         let mut watch = Watch::default();
         let mut suspects = BTreeMap::from([(part.clone(), suspect.clone())]);
         name_whole_copies(library, &mut suspects, stop, &watch.progress);
-        assert_eq!(suspects[&part], suspect);
+        assert_eq!(suspects[&part].copy_of, None);
         watch.look(some_time()).unwrap().now.done.files
     };
     let (go_on, stop) = (CancellationToken::new(), CancellationToken::new());

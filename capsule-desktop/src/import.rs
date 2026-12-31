@@ -404,7 +404,8 @@ fn read(
 }
 
 /// Have the library look for what each damaged file is a copy of. It answers others between two of them,
-/// because files are compared for it. Without an answer a file is listed as one without a whole copy.
+/// because files are compared for it. Without an answer a file is listed as one without a whole copy of
+/// the library, also where the check has named one: only its record was seen so far.
 fn name_whole_copies(
     library: &Weak<Session>,
     suspects: &mut BTreeMap<PathBuf, Suspect>,
@@ -424,12 +425,20 @@ fn name_whole_copies(
     );
     let total = Amount::of_files(damaged.len());
     progress.begin(Phase::Originals, Some(total));
-    for (path, suspect) in damaged {
+    let asked: Vec<_> = damaged
+        .into_iter()
+        .map(|(path, suspect)| {
+            let as_it_was = suspect.clone();
+            suspect.copy_of.take_if(|of| matches!(of, CopyOf::Asset(_)));
+            (path, suspect, as_it_was)
+        })
+        .collect();
+    for (path, suspect, mut looked) in asked {
         if stop.is_cancelled() {
             return;
         }
         let (tell, told) = mpsc::channel();
-        let (at, mut looked) = (path.clone(), suspect.clone());
+        let at = path.clone();
         let look = move |ws: &mut Workspace| {
             let result = looked.look_for_whole_copy(&at, ws).map(|()| looked);
             // The check may have crashed.
