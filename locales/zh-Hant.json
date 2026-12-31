@@ -10262,32 +10262,32 @@
   "app.viewer.info.date_from": {
     "message": "日期來源",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "影片檔案",
+    "message": "影片檔案的中繼資料",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "照片或影片本身",
+    "message": "中繼資料",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "匯出它的服務",
+    "message": "匯出記錄",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "檔案的日期。拍攝時間不明。",
+    "message": "檔案日期。拍攝時間不明。",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "匯入的時間。拍攝時間不明。",
+    "message": "不明。顯示的是匯入日期。",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "尺寸",

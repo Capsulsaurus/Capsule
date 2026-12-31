@@ -2024,11 +2024,11 @@
     <string name="app_viewer_info_coordinates">Coordenadas</string>
     <string name="app_viewer_info_date">Fecha</string>
     <string name="app_viewer_info_date_from">Origen de la fecha</string>
-    <string name="app_viewer_info_date_from_container">El archivo de vídeo</string>
-    <string name="app_viewer_info_date_from_embedded">La propia foto o el propio vídeo</string>
-    <string name="app_viewer_info_date_from_exporter">El servicio del que se exportó</string>
-    <string name="app_viewer_info_date_from_filesystem">La fecha del archivo. No se sabe cuándo se tomó.</string>
-    <string name="app_viewer_info_date_from_import_clock">El momento de la importación. No se sabe cuándo se tomó.</string>
+    <string name="app_viewer_info_date_from_container">Metadatos del archivo de vídeo</string>
+    <string name="app_viewer_info_date_from_embedded">Metadatos</string>
+    <string name="app_viewer_info_date_from_exporter">Registro de exportación</string>
+    <string name="app_viewer_info_date_from_filesystem">Fecha del archivo. No se sabe cuándo se tomó.</string>
+    <string name="app_viewer_info_date_from_import_clock">Desconocido. La fecha que se muestra es la de la importación.</string>
     <string name="app_viewer_info_dimensions">Dimensiones</string>
     <string name="app_viewer_info_duration">Duración</string>
     <string name="app_viewer_info_exposure_bias">Compensación de exposición</string>

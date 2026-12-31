@@ -8320,28 +8320,28 @@
     "context": "Label in the details of a video: how many pictures it shows each second."
   },
   "app.viewer.info.date_from": {
-    "message": "Date Taken From",
-    "context": "Label in the details of a photo: where the library has its date from. The values follow as sentences."
+    "message": "Date Source",
+    "context": "Label in the details of a photo: where the library has the date of the photo from."
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "The photo or video itself",
-    "context": "Value beside Date Taken From: the photo's own data says when it was taken."
+    "message": "Metadata",
+    "context": "Value beside Date Source: the metadata in the photo or video itself says when it was taken."
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "The service it was exported from",
-    "context": "Value beside Date Taken From: the service that the photo was exported from recorded it."
+    "message": "Export record",
+    "context": "Value beside Date Source: the service or program that the photo was exported from recorded the date."
   },
   "app.viewer.info.date_from.container": {
-    "message": "The video file",
-    "context": "Value beside Date Taken From, for a video: the file states one time for all of it."
+    "message": "Metadata of the video file",
+    "context": "Value beside Date Source, for a video: the file states one time for all of it."
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "The date of the file. When it was taken is unknown.",
-    "context": "Value beside Date Taken From: nobody knows when the photo was taken, and the date shown is only that of the file."
+    "message": "File date. When it was taken is unknown.",
+    "context": "Value beside Date Source: nobody knows when the photo was taken, and the date shown is only that of the file."
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "The time of the import. When it was taken is unknown.",
-    "context": "Value beside Date Taken From: nobody knows when the photo was taken, and the date shown is only that of the import."
+    "message": "Unknown. The date shown is that of the import.",
+    "context": "Value beside Date Source: nobody knows when the photo was taken, and the date shown is only that of the import."
   },
   "app.culling.stack.show": {
     "message": "{count, plural, one {Show # Version} other {Show # Versions}}",

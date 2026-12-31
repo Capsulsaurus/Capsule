@@ -10262,32 +10262,32 @@
   "app.viewer.info.date_from": {
     "message": "날짜 출처",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "비디오 파일",
+    "message": "동영상 파일의 메타데이터",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "사진 또는 비디오 자체",
+    "message": "메타데이터",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "내보낸 서비스",
+    "message": "내보내기 기록",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "파일 날짜. 촬영 시간은 알 수 없습니다.",
+    "message": "파일 날짜입니다. 촬영 시점은 알 수 없습니다.",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "가져온 시간. 촬영 시간은 알 수 없습니다.",
+    "message": "알 수 없음. 표시된 날짜는 가져온 날짜입니다.",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "크기",

@@ -173440,13 +173440,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Datum stammt aus"
+            "value": "Datumsquelle"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Date Taken From"
+            "value": "Date Source"
           }
         },
         "es": {
@@ -173458,7 +173458,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Origine de la date"
+            "value": "Source de la date"
           }
         },
         "hi": {
@@ -173516,79 +173516,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ملف الفيديو"
+            "value": "البيانات الوصفية لملف الفيديو"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Videodatei"
+            "value": "Metadaten der Videodatei"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The video file"
+            "value": "Metadata of the video file"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El archivo de vídeo"
+            "value": "Metadatos del archivo de vídeo"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le fichier vidéo"
+            "value": "Métadonnées du fichier vidéo"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "वीडियो फ़ाइल"
+            "value": "वीडियो फ़ाइल का मेटाडेटा"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il file video"
+            "value": "Metadati del file video"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ビデオファイル"
+            "value": "ビデオファイルのメタデータ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "비디오 파일"
+            "value": "동영상 파일의 메타데이터"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O arquivo de vídeo"
+            "value": "Metadados do arquivo de vídeo"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видеофайл"
+            "value": "Метаданные видеофайла"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "视频文件"
+            "value": "视频文件的元数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "影片檔案"
+            "value": "影片檔案的中繼資料"
           }
         }
       }
@@ -173598,79 +173598,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الصورة أو الفيديو نفسه"
+            "value": "البيانات الوصفية"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Foto oder Video selbst"
+            "value": "Metadaten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The photo or video itself"
+            "value": "Metadata"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La propia foto o el propio vídeo"
+            "value": "Metadatos"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La photo ou la vidéo elle-même"
+            "value": "Métadonnées"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "खुद फ़ोटो या वीडियो"
+            "value": "मेटाडेटा"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La foto o il video stesso"
+            "value": "Metadati"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "写真またはビデオ自体"
+            "value": "メタデータ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사진 또는 비디오 자체"
+            "value": "메타데이터"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A própria foto ou o próprio vídeo"
+            "value": "Metadados"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сама фотография или само видео"
+            "value": "Метаданные"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "照片或视频本身"
+            "value": "元数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "照片或影片本身"
+            "value": "中繼資料"
           }
         }
       }
@@ -173680,79 +173680,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الخدمة التي صُدّر منها"
+            "value": "سجل التصدير"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Dienst, aus dem exportiert wurde"
+            "value": "Exportdaten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The service it was exported from"
+            "value": "Export record"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El servicio del que se exportó"
+            "value": "Registro de exportación"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le service d'où provient l'export"
+            "value": "Données d'exportation"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "वह सेवा जहाँ से एक्सपोर्ट किया गया"
+            "value": "एक्सपोर्ट रिकॉर्ड"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il servizio da cui è stato esportato"
+            "value": "Dati di esportazione"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "書き出し元のサービス"
+            "value": "書き出し時の記録"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "내보낸 서비스"
+            "value": "내보내기 기록"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O serviço de onde foi exportado"
+            "value": "Registro de exportação"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сервис, из которого экспортировано"
+            "value": "Данные экспорта"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出它的服务"
+            "value": "导出记录"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "匯出它的服務"
+            "value": "匯出記錄"
           }
         }
       }
@@ -173768,25 +173768,25 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Datum der Datei. Wann es aufgenommen wurde, ist unbekannt."
+            "value": "Dateidatum. Der Aufnahmezeitpunkt ist unbekannt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The date of the file. When it was taken is unknown."
+            "value": "File date. When it was taken is unknown."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La fecha del archivo. No se sabe cuándo se tomó."
+            "value": "Fecha del archivo. No se sabe cuándo se tomó."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La date du fichier. La date de prise de vue est inconnue."
+            "value": "Date du fichier. La date de prise de vue est inconnue."
           }
         },
         "hi": {
@@ -173798,7 +173798,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La data del file. Non si sa quando è stata scattata."
+            "value": "Data del file. Non si sa quando è stata scattata."
           }
         },
         "ja": {
@@ -173810,31 +173810,31 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "파일 날짜. 촬영 시간은 알 수 없습니다."
+            "value": "파일 날짜입니다. 촬영 시점은 알 수 없습니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A data do arquivo. Não se sabe quando foi feita."
+            "value": "Data do arquivo. Não se sabe quando foi tirada."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дата файла. Время съёмки неизвестно."
+            "value": "Дата файла. Когда сделан снимок, неизвестно."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件的日期。拍摄时间未知。"
+            "value": "文件日期。拍摄时间未知。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "檔案的日期。拍攝時間不明。"
+            "value": "檔案日期。拍攝時間不明。"
           }
         }
       }
@@ -173844,79 +173844,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "وقت الاستيراد. وقت الالتقاط غير معروف."
+            "value": "غير معروف. التاريخ المعروض هو تاريخ الاستيراد."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Zeitpunkt des Imports. Wann es aufgenommen wurde, ist unbekannt."
+            "value": "Unbekannt. Angezeigt wird das Datum des Imports."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The time of the import. When it was taken is unknown."
+            "value": "Unknown. The date shown is that of the import."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El momento de la importación. No se sabe cuándo se tomó."
+            "value": "Desconocido. La fecha que se muestra es la de la importación."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le moment de l'import. La date de prise de vue est inconnue."
+            "value": "Inconnue. La date affichée est celle de l'importation."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "आयात का समय। कब लिया गया, यह पता नहीं है।"
+            "value": "अज्ञात। दिखाई गई तारीख इंपोर्ट की है।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il momento dell'importazione. Non si sa quando è stata scattata."
+            "value": "Sconosciuta. La data mostrata è quella dell'importazione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "読み込んだ日時。撮影日時は不明です。"
+            "value": "不明。表示されているのは読み込みの日付です。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "가져온 시간. 촬영 시간은 알 수 없습니다."
+            "value": "알 수 없음. 표시된 날짜는 가져온 날짜입니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O momento da importação. Não se sabe quando foi feita."
+            "value": "Desconhecida. A data exibida é a da importação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Время импорта. Время съёмки неизвестно."
+            "value": "Неизвестно. Показана дата импорта."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入的时间。拍摄时间未知。"
+            "value": "未知。显示的是导入日期。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "匯入的時間。拍攝時間不明。"
+            "value": "不明。顯示的是匯入日期。"
           }
         }
       }
