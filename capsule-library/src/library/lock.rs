@@ -90,6 +90,50 @@ impl Drop for LibraryLock {
     }
 }
 
+/// The app, as the system names its process.
+const APP: &str = "capsule-desktop";
+
+/// The command line, as the system names its process.
+const CLI: &str = "capsule";
+
+/// Who has a library open, and what frees it. The record has no name of the program, and the process
+/// still runs while its lock holds, so on this computer the system is asked.
+pub(crate) fn held_by(pid: u32, hostname: &str) -> String {
+    let is_here = hostname != "unknown" && hostname == current_hostname();
+    let program = is_here.then(|| program_of(pid)).flatten();
+    describe_holder(program.as_deref(), pid, hostname)
+}
+
+fn describe_holder(program: Option<&str>, pid: u32, hostname: &str) -> String {
+    match program {
+        Some(APP) => format!(
+            "the library is open in the Capsule app ({APP}, process {pid}). To free it, choose Close \
+             Library there, press Ctrl+W, or close the app's window"
+        ),
+        Some(CLI) => format!(
+            "the library is open in another {CLI} command (process {pid}). Wait until it is done, or \
+             stop it, and try again"
+        ),
+        // Its holder is still writing the record, or it cannot be read.
+        _ if pid == 0 => {
+            "the library is open in another program. Close it there, and try again".to_owned()
+        }
+        // A container may have this computer's name and numbers of its own. So the name of any other
+        // program could be of one that has nothing to do with the library.
+        _ => format!(
+            "the library is open in another program (process {pid} on {hostname}). Close it there, \
+             and try again"
+        ),
+    }
+}
+
+/// What the system calls the process `pid`. `None` where it does not say.
+fn program_of(pid: u32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 pub(crate) fn current_hostname() -> String {
     #[cfg(target_os = "linux")]
     {

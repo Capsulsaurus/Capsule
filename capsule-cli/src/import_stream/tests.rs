@@ -69,7 +69,7 @@ fn the_report_names_what_was_not_taken() {
     assert_eq!(
         summary_lines(&report).join("\n"),
         "Done:\n  3 files were imported, uploaded and released from this device\nNeeds attention:\n  \
-         1 has a caption, keyword or rating that was not all taken; its original keeps it\n  \
+         1 has a caption, keyword, rating or place that was not all taken; its original or its export keeps it\n  \
          1 has XMP metadata that was not read and may hold a caption, keywords or a rating; its original \
          keeps it\n  \
          1 has extended attributes, such as a file manager's tags, that the library does not have; \

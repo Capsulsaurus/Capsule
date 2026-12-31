@@ -231,7 +231,7 @@ impl Workspace {
     /// ([`EntryDatum::to_storable`]) and stored as `gcj02`. A latitude outside `[-90, 90]`, a
     /// longitude outside `[-180, 180]`, a non-finite value, or a BD-09 point the fold cannot
     /// certify is [`LifecycleError::InvalidLocation`] and nothing is appended.
-    #[tracing::instrument(skip(self, datum), fields(asset_id = %asset_id))]
+    #[tracing::instrument(skip(self, lat, lon, datum), fields(asset_id = %asset_id))]
     pub fn set_location(
         &mut self,
         asset_id: &Uuid,

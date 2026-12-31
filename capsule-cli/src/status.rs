@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use capsule_app::logging;
 use capsule_library::lifecycle::Workspace;
 use colored::*;
 use eyre::{Result, eyre};
@@ -46,6 +47,8 @@ pub(crate) struct LocalEnvStatus {
     pub available_disk_space: Option<u64>,
     /// Directory for ephemeral cache files
     pub cache_dir: Option<PathBuf>,
+    /// Directory with a folder of logs for each client, one file for each run
+    pub log_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -186,6 +189,7 @@ impl LocalEnvStatus {
             data_dir,
             available_disk_space,
             cache_dir,
+            log_dir: logging::root(),
         })
     }
 
@@ -215,6 +219,14 @@ impl LocalEnvStatus {
                 "  {} {}",
                 "Cache Directory:".dimmed(),
                 cache_dir.display().to_string().dimmed()
+            );
+        }
+
+        if let Some(log_dir) = &self.log_dir {
+            println!(
+                "  {} {}",
+                "Log Directory:".dimmed(),
+                log_dir.display().to_string().dimmed()
             );
         }
 

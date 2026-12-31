@@ -29,9 +29,9 @@ use uuid::Uuid;
 use crate::cli::commands::DropCommands;
 use crate::failure::{Failure, failed, usage};
 use crate::i18n::error_message;
-use crate::output::{Report, finish, print_json_list};
+use crate::output::{Report, finish, print_json_list, tell};
 use crate::remote::{self, RemoteConfig};
-use crate::{open_workspace, progress, push_options, server_wait, session_store};
+use crate::{open_workspace, push_options, server_wait, session_store};
 
 /// Run one `capsule drop` command but `link`.
 pub(crate) async fn run(command: DropCommands) -> Result<()> {
@@ -259,7 +259,7 @@ async fn adopt(
     json: bool,
 ) -> Result<()> {
     let inbox = Inbox::sign_in().await?;
-    let run = adopt_each(&inbox, &mut workspace, which, album, json).await;
+    let run = adopt_each(&inbox, &mut workspace, which, album).await;
     let mut results = inbox.done(run).await?;
 
     let made: Vec<Uuid> = results
@@ -349,7 +349,6 @@ async fn adopt_each(
     workspace: &mut Workspace,
     which: Option<&[String]>,
     album: Uuid,
-    json: bool,
 ) -> Result<Vec<Adopted>> {
     let mut waiting = inbox.waiting().await?;
     let mut results = Vec::new();
@@ -373,10 +372,7 @@ async fn adopt_each(
     inbox.restore_links(workspace, &waiting).await?;
     let mut provisioned = Vec::new();
     for drop in waiting {
-        progress(
-            json,
-            format!("Fetching {} ({} bytes)…", drop.drop_id, drop.size),
-        );
+        tell(format!("Fetching {} ({} bytes)…", drop.drop_id, drop.size));
         let asset = workspace.adopted_asset(&drop.descriptor.ciphertext_hash);
         let made = match asset {
             Some(asset) => Ok(asset),
@@ -571,7 +567,7 @@ async fn send(url: &str, files: &[PathBuf], passphrase_stdin: bool, json: bool) 
         files: Vec::new(),
     };
     for path in files {
-        progress(json, format!("Sending {}…", path.display()));
+        tell(format!("Sending {}…", path.display()));
         let error = send_one(&guest, &link, path).await.err();
         if let Some(error) = &error {
             tracing::warn!(path = %path.display(), %error, "drop: a file was not sent");

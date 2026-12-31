@@ -6,6 +6,8 @@ use colored::Colorize as _;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::output::tell;
+
 /// One file, as `--json` reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LeftFile {
@@ -75,7 +77,7 @@ pub(crate) fn line(file: &LeftFile) -> String {
 /// Print a [`line()`] for each of `files`.
 pub(crate) fn show(files: &[LeftFile]) {
     for file in files {
-        eprintln!("{}", line(file).red());
+        tell(line(file).red());
     }
 }
 

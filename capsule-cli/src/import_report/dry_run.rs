@@ -25,7 +25,7 @@ use super::{FileImportStatus, file_outcome};
 use crate::cli::ImportProviderArg;
 use crate::failure::{failed, usage};
 use crate::human_bytes;
-use crate::output::finish;
+use crate::output::{finish, say_block, tell};
 
 /// What one file would become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -387,11 +387,8 @@ impl Opened {
             tracing::debug!("import dry run: the library has no account yet; none is made");
             return Ok(Self::New(Box::new(library)));
         }
-        let passphrase = crate::read_password(
-            passphrase_stdin.then_some("--passphrase-stdin"),
-            "Library passphrase".to_string(),
-        )?;
-        let ws = crate::open_as_it_is(root, &passphrase).map_err(|e| failed_to_open(&e))?;
+        let unlock = crate::unlock::unlock(root, passphrase_stdin)?;
+        let ws = crate::open_as_it_is(root, unlock.credential()).map_err(|e| failed_to_open(&e))?;
         crate::warn_unanchored(&ws);
         Ok(Self::Used(Box::new(ws)))
     }
@@ -509,7 +506,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
     if tight && !request.relocate && plan.counts.to_import > 0 {
-        eprintln!("{}", crate::stream_offer_line().yellow());
+        tell(crate::stream_offer_line().yellow());
     }
     let forecast = match relocates_into {
         Some(root) => foresee_relocation(&plan, &source, root),
@@ -562,7 +559,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         "import dry run: finished"
     );
     finish(request.json, &report, |report| {
-        print!("{}", report.render());
+        say_block(report.render());
     })
 }
 

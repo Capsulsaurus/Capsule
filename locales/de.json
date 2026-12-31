@@ -894,6 +894,26 @@
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
   },
+  "app.culling.review.empty": {
+    "message": "Keine abgelehnten Fotos",
+    "origin": "machine",
+    "source": "5b641cda4657c84e"
+  },
+  "app.culling.review.explanation": {
+    "message": "Diese Fotos hast du in „{list}“ abgelehnt. Sie bleiben in der Mediathek, bis du sie in den Papierkorb legst. Um eines zu behalten, wähle es aus und drücke „Markierung entfernen“.",
+    "origin": "machine",
+    "source": "720036fdfe18ea15"
+  },
+  "app.culling.review.sweep": {
+    "message": "{count, plural, one {# in den Papierkorb legen …} other {# in den Papierkorb legen …}}",
+    "origin": "machine",
+    "source": "ee0a318651aba552"
+  },
+  "app.culling.review.title": {
+    "message": "Abgelehnte Fotos",
+    "origin": "machine",
+    "source": "5134a4ef3ae0843b"
+  },
   "app.culling.saved": {
     "message": "Gespeichert",
     "origin": "machine",
@@ -914,6 +934,11 @@
     "origin": "machine",
     "source": "6d1b24b312642b17"
   },
+  "app.culling.stack.hide": {
+    "message": "Versionen ausblenden",
+    "origin": "machine",
+    "source": "7f2d6efc22632ca4"
+  },
   "app.culling.stack.members": {
     "message": "{count, plural, one {# Foto} other {# Fotos}}",
     "origin": "machine",
@@ -923,6 +948,16 @@
     "message": "Stapel, unentschieden",
     "origin": "machine",
     "source": "299e0e1a193d3559"
+  },
+  "app.culling.stack.show": {
+    "message": "{count, plural, one {# Version zeigen} other {# Versionen zeigen}}",
+    "origin": "machine",
+    "source": "2065e38d00c4089e"
+  },
+  "app.culling.stack.show_any": {
+    "message": "Versionen zeigen",
+    "origin": "machine",
+    "source": "4dea0e380d94c9b4"
   },
   "app.culling.stack.summary": {
     "message": "{state}, {members}",
@@ -4064,6 +4099,11 @@
     "origin": "machine",
     "source": "5156cfd18f64e1eb"
   },
+  "app.main_menu": {
+    "message": "Hauptmenü",
+    "origin": "machine",
+    "source": "35f9896e9461c34e"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",
@@ -4348,6 +4388,21 @@
     "message": "Mediathek schließen",
     "origin": "machine",
     "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.close.hint": {
+    "message": "Diese Mediathek schließen, damit andere Programme wie die Befehlszeile sie verwenden können",
+    "origin": "machine",
+    "source": "6f3bcb504fac7add"
+  },
+  "app.open_library.closed": {
+    "message": "„{name}“ ist geschlossen. Andere Programme können sie jetzt verwenden.",
+    "origin": "machine",
+    "source": "f930b128ec81979c"
+  },
+  "app.open_library.closing": {
+    "message": "Mediathek wird geschlossen …",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
   },
   "app.open_library.create": {
     "message": "Mediathek anlegen …",
@@ -8969,6 +9024,11 @@
     "origin": "machine",
     "source": "dbdc6d3a126815a6"
   },
+  "app.timeline.only_here": {
+    "message": "Nur auf diesem Computer",
+    "origin": "machine",
+    "source": "01723430c9642929"
+  },
   "app.timeline.permission.description": {
     "message": "Erlaube den Zugriff auf Fotos, um deine Mediathek zu sehen, oder importiere Fotos direkt in Capsule.",
     "origin": "machine",
@@ -9934,10 +9994,30 @@
     "origin": "machine",
     "source": "0a71fc700b4559b4"
   },
+  "app.viewer.back": {
+    "message": "Zurück zu den Fotos",
+    "origin": "machine",
+    "source": "0e8b38f72fb8fb34"
+  },
   "app.viewer.delete": {
     "message": "Löschen",
     "origin": "machine",
     "source": "e2d0a54968ead24e"
+  },
+  "app.viewer.details": {
+    "message": "Details",
+    "origin": "machine",
+    "source": "45989de49fb7f66d"
+  },
+  "app.viewer.details.failed": {
+    "message": "Die Details konnten nicht gelesen werden.",
+    "origin": "machine",
+    "source": "3ad464d268e99834"
+  },
+  "app.viewer.details.none": {
+    "message": "Nichts angegeben",
+    "origin": "machine",
+    "source": "44985e2c9d2220fc"
   },
   "app.viewer.favorite": {
     "message": "Favorit",
@@ -9950,9 +10030,9 @@
     "source": "f60db57fb97118b0"
   },
   "app.viewer.grid.undated": {
-    "message": "Kein Datum",
+    "message": "Unbekanntes Datum",
     "origin": "machine",
-    "source": "a2cec8c8a4fa9a22"
+    "source": "649308085e0e6678"
   },
   "app.viewer.info": {
     "message": "Info",
@@ -9974,6 +10054,16 @@
     "origin": "machine",
     "source": "36098489d074a766"
   },
+  "app.viewer.info.album": {
+    "message": "Album",
+    "origin": "machine",
+    "source": "f05e840e0069d662"
+  },
+  "app.viewer.info.altitude": {
+    "message": "Höhe",
+    "origin": "machine",
+    "source": "cbc2e75740ca7af8"
+  },
   "app.viewer.info.aperture": {
     "message": "Blende",
     "origin": "machine",
@@ -9983,6 +10073,11 @@
     "message": "Kamera",
     "origin": "machine",
     "source": "03494b0d1f803522"
+  },
+  "app.viewer.info.caption": {
+    "message": "Bildunterschrift",
+    "origin": "machine",
+    "source": "87d296ec94898c86"
   },
   "app.viewer.info.caption.accessibility": {
     "message": "Bildunterschrift",
@@ -10004,10 +10099,50 @@
     "origin": "machine",
     "source": "1900b478a5860384"
   },
+  "app.viewer.info.codec": {
+    "message": "Codec",
+    "origin": "machine",
+    "source": "e184853401081b4f"
+  },
+  "app.viewer.info.coordinates": {
+    "message": "Koordinaten",
+    "origin": "machine",
+    "source": "117c132e939b9f65"
+  },
   "app.viewer.info.date": {
     "message": "Datum",
     "origin": "machine",
     "source": "99c40ab405926cb5"
+  },
+  "app.viewer.info.date_from": {
+    "message": "Datum stammt aus",
+    "origin": "machine",
+    "source": "c6753fcec3bd15d6"
+  },
+  "app.viewer.info.date_from.container": {
+    "message": "Der Videodatei",
+    "origin": "machine",
+    "source": "3b564cdf856836e6"
+  },
+  "app.viewer.info.date_from.embedded": {
+    "message": "Dem Foto oder Video selbst",
+    "origin": "machine",
+    "source": "c2f9fb90fe14fcb6"
+  },
+  "app.viewer.info.date_from.exporter": {
+    "message": "Dem Dienst, aus dem exportiert wurde",
+    "origin": "machine",
+    "source": "6b9fc58bdb20368f"
+  },
+  "app.viewer.info.date_from.filesystem": {
+    "message": "Dem Datum der Datei. Wann es aufgenommen wurde, ist unbekannt.",
+    "origin": "machine",
+    "source": "2ccfdf674b4cf010"
+  },
+  "app.viewer.info.date_from.import_clock": {
+    "message": "Dem Zeitpunkt des Imports. Wann es aufgenommen wurde, ist unbekannt.",
+    "origin": "machine",
+    "source": "c69c0adce4927173"
   },
   "app.viewer.info.dimensions": {
     "message": "Abmessungen",
@@ -10019,20 +10154,80 @@
     "origin": "machine",
     "source": "4fc52a3c4c558b51"
   },
+  "app.viewer.info.exposure_bias": {
+    "message": "Belichtungskorrektur",
+    "origin": "machine",
+    "source": "f31488356e01eefc"
+  },
+  "app.viewer.info.file": {
+    "message": "Datei",
+    "origin": "machine",
+    "source": "50009ce1da4d15e1"
+  },
+  "app.viewer.info.file_name": {
+    "message": "Dateiname",
+    "origin": "machine",
+    "source": "ca4c37cb4476ae2b"
+  },
+  "app.viewer.info.file_size": {
+    "message": "Dateigröße",
+    "origin": "machine",
+    "source": "cf18d7d7b624cfde"
+  },
+  "app.viewer.info.flash": {
+    "message": "Blitz",
+    "origin": "machine",
+    "source": "f3577cb543db90ce"
+  },
+  "app.viewer.info.flash.fired": {
+    "message": "Ausgelöst",
+    "origin": "machine",
+    "source": "614aa365f41e275a"
+  },
+  "app.viewer.info.flash.off": {
+    "message": "Nicht ausgelöst",
+    "origin": "machine",
+    "source": "b23edd54c78ca64b"
+  },
   "app.viewer.info.focal_length": {
     "message": "Brennweite",
     "origin": "machine",
     "source": "602c4a8f8f3d9761"
+  },
+  "app.viewer.info.focal_length_35mm": {
+    "message": "Kleinbild-Äquivalent",
+    "origin": "machine",
+    "source": "58402aae6248a7e7"
+  },
+  "app.viewer.info.frame_rate": {
+    "message": "Bildrate",
+    "origin": "machine",
+    "source": "e89bfd70fd11cad4"
+  },
+  "app.viewer.info.imported": {
+    "message": "Importiert",
+    "origin": "machine",
+    "source": "321f179c80ba93ea"
   },
   "app.viewer.info.iso": {
     "message": "ISO",
     "origin": "machine",
     "source": "6dc87bf3ac7649b7"
   },
+  "app.viewer.info.labels": {
+    "message": "Labels",
+    "origin": "machine",
+    "source": "934b8899c3d918d4"
+  },
   "app.viewer.info.lens": {
     "message": "Objektiv",
     "origin": "machine",
     "source": "4317a99a9ceae293"
+  },
+  "app.viewer.info.location": {
+    "message": "Ort",
+    "origin": "machine",
+    "source": "15b61974b2707a7b"
   },
   "app.viewer.info.make": {
     "message": "Hersteller",
@@ -10043,6 +10238,11 @@
     "message": "Modell",
     "origin": "machine",
     "source": "5e2c614c23f02239"
+  },
+  "app.viewer.info.place": {
+    "message": "Ortsname",
+    "origin": "machine",
+    "source": "e9463dccf0541a97"
   },
   "app.viewer.info.resolution": {
     "message": "Auflösung",

@@ -86,7 +86,7 @@ impl EntryDatum {
             EntryDatum::Bd09 => Crs::Bd09,
         };
         let coord = Coordinate::new(lat, lon, crs).map_err(|source| {
-            debug!(lat, lon, datum = ?self, %source, "entered coordinate refused");
+            debug!(datum = ?self, %source, "entered coordinate refused");
             DatumFoldError::Invalid { source }
         })?;
         storable(coord)
@@ -169,8 +169,6 @@ pub(crate) fn storable(coord: Coordinate) -> Result<StorableFix, DatumFoldError>
             let bound = folded.max_error().meters();
             if bound.is_nan() || bound > BD09_FOLD_BOUND_METRES {
                 warn!(
-                    lat = coord.lat(),
-                    lon = coord.lon(),
                     max_error_m = bound,
                     "refusing BD-09 fold: bound exceeds the documented contract"
                 );

@@ -388,7 +388,7 @@ async fn password_sign_in_disabled_within(
 ///
 /// The whole flow is [`AuthClient::login`]; the CLI only exports the resulting
 /// [`capsule_sdk::auth::PersistedSession`] to its store. Tokens are never logged.
-#[instrument(skip(store, password))]
+#[instrument(skip(store, email, password))]
 pub async fn auth_login(
     remote: &RemoteConfig,
     store: &SessionStore,

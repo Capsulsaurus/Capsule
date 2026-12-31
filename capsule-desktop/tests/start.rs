@@ -9,21 +9,29 @@ use tempfile::TempDir;
 
 struct Running {
     child: Child,
+    /// Where it keeps its log.
+    _state: TempDir,
     log: BufReader<ChildStderr>,
 }
 
 impl Running {
     fn start(folders: &[&Path]) -> Self {
+        let state = TempDir::new().expect("a folder for its log");
         let mut child = Command::new(env!("CARGO_BIN_EXE_capsule-desktop"))
             .args(folders)
             // Without a session bus the app never hands its folders to one that already runs.
             .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
             .env("RUST_LOG", "capsule_desktop=debug")
+            .env("XDG_STATE_HOME", state.path())
             .stderr(Stdio::piped())
             .spawn()
             .expect("the app is started");
         let log = BufReader::new(child.stderr.take().expect("its log is read"));
-        Self { child, log }
+        Self {
+            child,
+            _state: state,
+            log,
+        }
     }
 
     /// Read the log up to the line that holds `text`. An app that ended has no such line, and

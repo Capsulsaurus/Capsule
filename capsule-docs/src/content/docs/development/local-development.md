@@ -134,9 +134,9 @@ server.
 
 Logs go to **stderr** and stdout is data: `serve` prints `listening on <url>` and operator commands
 print their report. `LOG_FORMAT` is `pretty` in debug builds and `json` in release. `RUST_LOG`
-filters. Without it a debug build logs at `debug`. A release build of the server logs at `info`, because its log is the
-record of what it did. One of the CLI logs at `warn`: a person reads what a command prints, and a script the last line
-of stderr.
+filters. Without it a debug build logs at `debug` and a release build at `info`, because the log is the
+record of what the server did. That is the server. A client logs each run to a file instead, and shows it on stderr with
+`--verbose` or `RUST_LOG` ([](/design/apps/shared/client-logs/)).
 
 ### The operator commands
 

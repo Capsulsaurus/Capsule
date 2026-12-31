@@ -176,7 +176,7 @@ pub struct StreamImportReport {
     pub excluded: usize,
     /// Symbolic links to folders, which are not followed.
     pub links_not_followed: usize,
-    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    /// Imported files that have a caption, keyword, rating or place that was not all taken.
     pub text_not_taken: usize,
     /// Imported files with an XMP packet that was not read, counted as without `--stream`.
     pub xmp_not_read: usize,

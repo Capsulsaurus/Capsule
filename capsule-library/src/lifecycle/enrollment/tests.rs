@@ -87,6 +87,8 @@ fn an_untampered_ceremony_admits_the_new_device() {
     drop(library);
     let library = Workspace::open(&root, b"device b", FAST_PARAMS).unwrap();
     assert_eq!(library.device_id(), b_id);
+    assert_eq!(Workspace::library_id(&root).unwrap(), Some(b_id));
+    assert_ne!(a.device_id(), b_id);
     assert_eq!(library.user_id(), a.user_id());
     assert_eq!(library.user_ik_public(), a.user_ik_public());
     assert_eq!(library.default_album_id(), a.default_album_id());

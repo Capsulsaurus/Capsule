@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use capsule_app::open::{DEFAULT_ALBUM_NAME, OpenError, Opener};
+use capsule_app::open::{Credential, DEFAULT_ALBUM_NAME, OpenError, Opener};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
@@ -24,7 +24,7 @@ use capsule_library::import::{
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
-    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews,
+    DerivativeStatus, LifecycleError, LocationQuery, OpenProgress, Places, Previews, SearchScope,
     StrandedOriginal, Workspace,
 };
 use capsule_library::places::Languages;
@@ -34,7 +34,7 @@ use capsule_sdk::net::admission::{
     Admission, Answer, Batch, HeldReason, NotAdmitted, Permit, RequestClass,
 };
 use cli::{
-    AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
+    AuthCommands, CacheCommands, CameraCommands, Commands, DropCommands, DropLinkCommands,
     EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs, ExportRunArgs,
     FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands,
     MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs, PeerCommands,
@@ -49,7 +49,7 @@ use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
 use crate::import_report::folders::{Filed, FolderReport, map_folders};
 use crate::import_stop::ImportStopper;
-use crate::output::{Done, finish, print_json, print_json_list};
+use crate::output::{Done, finish, print_json, print_json_list, say, say_block, tell};
 use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
@@ -64,6 +64,7 @@ pub mod camera_import;
 pub mod camera_pairing;
 pub mod cli;
 mod contact;
+pub mod crash;
 pub mod cull;
 pub mod db;
 pub mod demo;
@@ -110,6 +111,7 @@ pub mod repair;
 mod reports;
 mod reset;
 pub mod restore;
+mod run_log;
 pub mod search;
 mod sent;
 mod server_keys;
@@ -126,6 +128,7 @@ pub mod syncverify;
 mod trash;
 pub mod tui;
 mod two_factor;
+mod unlock;
 pub mod utils;
 pub mod verify;
 
@@ -273,13 +276,12 @@ fn read_import_source(
         }
         Some(provider @ ImportProviderArg::Takeout) => {
             if human {
-                println!(
-                    "{}",
+                tell(
                     format!(
                         "Reading the source as a {} export.",
                         provider.display_name()
                     )
-                    .cyan()
+                    .cyan(),
                 );
             }
             let extracted = TakeoutAdapter::new()
@@ -317,7 +319,7 @@ fn folder_report(
 /// Print which album each folder went into.
 fn print_folders(report: Option<&FolderReport>) {
     for line in report.map_or_default(FolderReport::lines) {
-        println!("{line}");
+        say(&line);
     }
 }
 
@@ -351,16 +353,10 @@ async fn import_streaming(
         // The first event of the window. What comes before it ends at once on Ctrl-C.
         StreamingEvent::Preflight { .. } => stopper.begin(json),
         StreamingEvent::Released { asset_id } if !json => {
-            println!(
-                "{}",
-                format!("✓   {asset_id} uploaded and released").green()
-            );
+            tell(format!("✓   {asset_id} uploaded and released").green());
         }
         StreamingEvent::Retained { asset_id, reason } if !json => {
-            println!(
-                "{}",
-                format!("=   {asset_id} kept on this device ({})", reason.as_str()).yellow()
-            );
+            tell(format!("=   {asset_id} kept on this device ({})", reason.as_str()).yellow());
         }
         _ => {}
     })
@@ -380,15 +376,15 @@ async fn import_streaming(
             .filter(|o| o.reason.is_some())
             .map(|o| format!("  {}: {}", o.path, o.reason.as_deref().unwrap_or_default()))
         {
-            println!("{}", line.yellow());
+            say(line.yellow());
         }
         print_folders(report.folder_albums.as_ref());
         print_summary(&import_stream::summary_lines(report));
         print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
-            println!("{}", remote::move_release_line(moved).green());
+            say(remote::move_release_line(moved).green());
             for outcome in moved.outcomes.iter().filter(|o| !o.released) {
-                println!("{}", remote::kept_source_line(outcome).yellow());
+                say(remote::kept_source_line(outcome).yellow());
             }
         }
     })
@@ -398,9 +394,9 @@ async fn import_streaming(
 fn print_summary(lines: &[String]) {
     for (at, line) in lines.iter().enumerate() {
         match line.as_str() {
-            _ if at == 0 => println!("{}", line.green()),
-            import_report::NEEDS_ATTENTION => println!("{}", line.yellow()),
-            line => println!("{line}"),
+            _ if at == 0 => say(line.green()),
+            import_report::NEEDS_ATTENTION => say(line.yellow()),
+            line => say(line),
         }
     }
 }
@@ -408,7 +404,7 @@ fn print_summary(lines: &[String]) {
 /// Name each file that an import could not put with the photo beside it.
 fn print_not_joined(files: &[import_report::NotJoinedFile]) {
     for file in files {
-        println!("{}", format!("✗ {}", file.line()).red());
+        say(format!("✗ {}", file.line()).red());
     }
 }
 
@@ -488,8 +484,8 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
 /// Returns how it ended, for [`Ending::report`].
 pub async fn run() -> Ending {
     let json = cli::wants_json(std::env::args_os());
-    let cli: Cli = match cli::try_parse_from(tui::is_interactive(), std::env::args_os()) {
-        Ok(cli) => cli,
+    let (cli, command) = match cli::parse(tui::is_interactive(), std::env::args_os()) {
+        Ok(parsed) => parsed,
         // Help that was asked for goes to stdout and is a success, as `clap` has it.
         Err(error) if json && error.use_stderr() => {
             let message = error.render().to_string().trim_end().to_owned();
@@ -500,15 +496,20 @@ pub async fn run() -> Ending {
         }
         Err(error) => error.exit(),
     };
+    // A command line that does not parse, and help, leave no log: nothing was run.
+    run_log::start(&command, cli.verbose);
     remote::RemoteConfig::from_env().trust_configured_ca();
-    let outcome = match cli.command {
-        Some(command) => Box::pin(dispatch(command)).await,
+    let outcome = if let Some(command) = cli.command {
+        Box::pin(dispatch(command)).await
+    } else {
         // The parser lets a bare invocation through only on a terminal.
-        None => tui::run().await,
+        let closed = tui::run().await;
+        run_log::tell_waiting();
+        closed
     };
     Ending {
         json,
-        failure: outcome.err(),
+        failure: outcome.and_then(|()| output::said()).err(),
     }
 }
 
@@ -526,10 +527,14 @@ impl Ending {
     /// Call it once the runtime is gone. A task that ends with the runtime may log, and the
     /// failure is the last line of stderr.
     pub fn report(self) -> std::process::ExitCode {
-        self.failure
-            .map_or(std::process::ExitCode::SUCCESS, |error| {
-                failure::report(self.json, &error).into()
-            })
+        if let Some(error) = self.failure {
+            return failure::report(self.json, &error).into();
+        }
+        run_log::end(0);
+        if let Some(notice) = crash::notice() {
+            tell(notice.yellow());
+        }
+        std::process::ExitCode::SUCCESS
     }
 }
 
@@ -690,6 +695,20 @@ async fn dispatch(command: Commands) -> Result<()> {
             LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
             LibraryCommands::Info { path, json } => library::info(&path, json)?,
             LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
+            LibraryCommands::Remember {
+                library,
+                passphrase_stdin,
+                json,
+            } => unlock::remember(&library, passphrase_stdin, json)?,
+            LibraryCommands::Forget { library, id, json } => {
+                let which = match (&library, id) {
+                    (Some(library), _) => unlock::Which::At(library),
+                    (None, Some(id)) => unlock::Which::Id(id),
+                    (None, None) => return Err(usage("Name the library with --library or --id.")),
+                };
+                unlock::forget(which, json)?;
+            }
+            LibraryCommands::Remembered { json } => unlock::list(json)?,
             LibraryCommands::RepairConfig { path, name, json } => {
                 library::repair_config(&path, name, json)?;
             }
@@ -745,7 +764,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if json {
                     print_json_list("quarantined", &held)?;
                 } else {
-                    print!("{}", integrity::render_quarantine(&held));
+                    say_block(integrity::render_quarantine(&held));
                 }
             }
             LibraryCommands::List {
@@ -757,8 +776,21 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 use tui::library::catalogue;
-                let ws = open_workspace(&library, passphrase_stdin)?;
+                let (ws, gate) = open_gated(&library, passphrase_stdin)?;
                 let mut listing = catalogue::listing(&catalogue::collect(&ws), view.into());
+                if !gate.is_passed() {
+                    let ids = ws.asset_ids().into_iter();
+                    let gated = ids
+                        .filter(|id| ws.is_hidden(id) || ws.is_trashed(id))
+                        .collect();
+                    let left_out = listing.leave_out(&gated);
+                    if left_out > 0 {
+                        tell(format_args!(
+                            "Left out: {left_out} photos that are hidden or in the trash. \
+                             --passphrase-stdin takes the passphrase and lists them too."
+                        ));
+                    }
+                }
                 let place = LocationQuery::new(bbox, near);
                 if let Some(place) = place {
                     listing.keep(&ws.assets_at(place)?);
@@ -769,9 +801,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if json {
                     print_json(&listing)?;
                 } else if place.is_some() && listing.is_empty() {
-                    println!("No assets in the timeline were taken there.");
+                    say("No assets in the timeline were taken there.");
                 } else {
-                    print!("{}", catalogue::render_listing(&listing));
+                    say_block(catalogue::render_listing(&listing));
                 }
             }
         },
@@ -802,6 +834,18 @@ async fn dispatch(command: Commands) -> Result<()> {
             // With `--json` stdout carries exactly one document, the report, so every progress
             // line below is for a person only.
             let human = !json;
+            tracing::info!(
+                ?paths,
+                library = %library.display(),
+                dry_run,
+                r#move,
+                relocate,
+                stream,
+                push,
+                skip_unchanged,
+                no_previews,
+                "import: asked for"
+            );
             // Before the passphrase is asked for, and before the scan, which can take long.
             import_paths::check(&paths, &library, relocate)?;
             let exclusions = Exclusions::new(&exclude).map_err(|e| usage(e.to_string()))?;
@@ -830,14 +874,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 });
             }
             if human {
-                println!(
-                    "{}",
+                tell(
                     format!(
                         "Importing {} into library {}…",
                         display_paths(&paths),
                         library.to_string_lossy()
                     )
-                    .green()
+                    .green(),
                 );
             }
 
@@ -854,16 +897,13 @@ async fn dispatch(command: Commands) -> Result<()> {
 
             // Phase 1: Scan (plain tree) or extract (third-party export).
             if human {
-                println!("{}", "Scanning source files…".cyan());
+                tell("Scanning source files…".cyan());
             }
             let (scan_result, source_metadata) =
                 read_import_source(provider, foreign, &paths, &library, &exclusions, human)?;
             let (candidates, files) = (scan_result.candidates.len(), scan_result.total_files());
             if human {
-                println!(
-                    "{}",
-                    format!("Found {candidates} candidate(s) ({files} file(s) total).").green()
-                );
+                tell(format!("Found {candidates} candidate(s) ({files} file(s) total).").green());
             }
 
             // Phase 2: Plan
@@ -906,12 +946,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                 && plan_result.counts.total_size > 0
             {
                 // On stderr, so it never disturbs the `--json` document.
-                eprintln!("{}", stream_offer_line().yellow());
+                tell(stream_offer_line().yellow());
             }
 
             // Phase 3: Execute. Which files are new shows as each is read.
             if human {
-                println!("{}", "Importing…".cyan());
+                tell("Importing…".cyan());
             }
             let stopper = ImportStopper::default();
             stopper.begin(json);
@@ -926,11 +966,11 @@ async fn dispatch(command: Commands) -> Result<()> {
                 match event {
                     ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
                         for (path, outcome) in &outcomes {
-                            println!("{}", progress_line(path, outcome));
+                            tell(progress_line(path, outcome));
                         }
                     }
                     ImportProgressEvent::SourceNoted { path, outcome } => {
-                        println!("{}", progress_line(&path, &outcome));
+                        tell(progress_line(&path, &outcome));
                     }
                     _ => {}
                 }
@@ -964,7 +1004,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             let imported = finish(json, &report, |report| {
                 print_folders(report.folder_albums.as_ref());
                 if nothing {
-                    println!("{}", "Nothing to import.".yellow());
+                    say("Nothing to import.".yellow());
                 }
                 print_summary(&import_report::summary_lines(report));
                 print_not_joined(&report.not_joined);
@@ -999,13 +1039,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 pushed?;
                 released?;
             } else if !moved.is_empty() {
-                // On stderr under `--json`, which owns stdout.
-                let line = remote::sources_kept_offline_line(moved.len());
-                if human {
-                    println!("{}", line.yellow());
-                } else {
-                    eprintln!("{line}");
-                }
+                tell(remote::sources_kept_offline_line(moved.len()).yellow());
             }
             imported?;
         }
@@ -1050,7 +1084,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let ws = open_workspace(&library, passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library, passphrase_stdin)?;
+            // It writes every original of the scope, and which of them are hidden is not known before
+            // the server's records are read.
+            gate.open(&ws)?;
             let scope = match (album, asset) {
                 (Some(album), _) => restore::RestoreScope::Album(album),
                 (None, Some(asset)) => restore::RestoreScope::Asset(asset),
@@ -1181,7 +1218,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             json,
         } => {
             let languages = Languages::new(languages)?;
-            let ws = open_workspace(&library, passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library, passphrase_stdin)?;
             let failed = |error: &show::ShowError| {
                 failed(
                     error,
@@ -1189,6 +1226,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             };
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
+            if ws.is_hidden_with_photo(&id) || ws.is_trashed(&id) {
+                gate.open(&ws)?;
+            }
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
             let place = ws.place_of(&id, &languages)?.map(Into::into);
             let view = show::collect(&ws, &id, place).ok_or_else(missing)?;
@@ -1227,7 +1267,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let ws = open_workspace(&library, passphrase_stdin)?;
                 let geocoder = dataset_store()?.geocoder()?;
                 let report = places::names(&ws, &geocoder, &languages, |line| {
-                    progress(json, line);
+                    tell(line);
                 })?;
                 if json {
                     print_json(&report)?;
@@ -1250,7 +1290,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let plan = catalogue.plan(&selection, &store)?;
                 ask::confirm(yes || plan.missing.is_empty(), places::fetch_prompt(&plan))?;
                 let report = places::fetch(&plan, catalogue, &store, |line| {
-                    progress(json, line);
+                    tell(line);
                 })
                 .await?;
                 if json {
@@ -1722,7 +1762,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             let library = library
                 .map(|library| open_workspace(&library, passphrase_stdin))
                 .transpose()?;
-            progress(json, "Checking Capsule status...".blue());
+            tell("Checking Capsule status...".blue());
             let status = status::StatusInfo::collect(library.as_ref()).await?;
             finish(json, &status, status::StatusInfo::display)?;
         }
@@ -1735,9 +1775,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let passphrase = ask::library_passphrase(&library, passphrase_stdin)?;
+            let unlock = unlock::unlock(&library, passphrase_stdin)?;
             let options = doctor::Options { deep, budget, json };
-            doctor::run(&library, &passphrase, options).await?;
+            doctor::run(&library, unlock.credential(), options).await?;
         }
 
         // ── Server info ───────────────────────────────────────────────────
@@ -1782,8 +1822,7 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Match ─────────────────────────────────────────────────────────
         Commands::Match { path, json } => {
-            progress(
-                json,
+            tell(
                 format!(
                     "Matching metadata for file: {}",
                     path.to_string_lossy().blue()
@@ -1937,23 +1976,15 @@ async fn auth_register(
         )?
     };
 
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
     // Before the server hears of the account: opening writes the library's keys if it has none.
-    let mut workspace = as_capsule_cli(
-        Workspace::open_watched(
-            library,
-            passphrase.as_bytes(),
-            DeviceTier::Normal.params(),
-            &mut opening::told(),
-        )
-        .map_err(|e| {
-            let why = describe_open_error(&e);
-            failed(&e, format!("Could not create the account: {why}"))
-        })?,
-    );
+    let mut workspace = open_as_it_is(library, unlock.credential()).map_err(|e| {
+        let why = describe_open_error(&e);
+        failed(&e, format!("Could not create the account: {why}"))
+    })?;
     warn_unanchored(&workspace);
 
-    progress(json, "Creating your Capsule account…".green());
+    tell("Creating your Capsule account…".green());
     let registered = match remote::auth_register(&remote, &store, &mut workspace, &email, &password)
         .await
     {
@@ -2054,7 +2085,7 @@ async fn auth_login(
         PASSWORD_PROMPT.to_owned(),
     )?;
 
-    progress(json, "Logging in to Capsule…".green());
+    tell("Logging in to Capsule…".green());
     let step = match remote::auth_login(&remote, &store, &email, &password).await {
         Ok(step) => step,
         Err(error) => {
@@ -2065,7 +2096,7 @@ async fn auth_login(
         }
     };
 
-    let second_factor = finish_second_factor(&remote, &store, step, code_stdin, json).await?;
+    let second_factor = finish_second_factor(&remote, &store, step, code_stdin).await?;
 
     if json {
         let report = LoginReport {
@@ -2207,37 +2238,23 @@ fn dataset_store() -> Result<DatasetStore> {
     Ok(DatasetStore::new(data.join("places")))
 }
 
-/// A progress line for a person: on stdout normally, on stderr under `--json`, which owns
-/// stdout for its one document.
-fn progress(json: bool, line: impl std::fmt::Display) {
-    if json {
-        eprintln!("{line}");
-    } else {
-        println!("{line}");
-    }
-}
-
 /// Finish a sign-in that answered a second-factor challenge, by asking for the code.
 ///
 /// The first factor verified and the sign-in may not be finished. The code comes from a prompt, or
 /// with `code_stdin` from the next line of stdin. Shared by the password and the identity-provider sign-ins, which honour the
 /// same factor.
 ///
-/// Returns whether a code was asked for. With `json` the notice goes to stderr.
+/// Returns whether a code was asked for.
 async fn finish_second_factor(
     remote: &remote::RemoteConfig,
     store: &session::SessionStore,
     step: remote::LoginStep,
     code_stdin: bool,
-    json: bool,
 ) -> Result<bool> {
     let remote::LoginStep::SecondFactorRequired { mfa_token } = step else {
         return Ok(false);
     };
-    progress(
-        json,
-        "This account has two-factor authentication switched on.".yellow(),
-    );
+    tell("This account has two-factor authentication switched on.".yellow());
     let code = two_factor::read_code(code_stdin)?;
     if let Err(error) = remote::auth_verify_totp(remote, store, &mfa_token, code.trim()).await {
         return Err(failed(
@@ -2324,7 +2341,7 @@ async fn finish_oidc_login(
     flow: &'static str,
     (code_stdin, json): (bool, bool),
 ) -> Result<()> {
-    let second_factor = finish_second_factor(remote, store, step, code_stdin, json).await?;
+    let second_factor = finish_second_factor(remote, store, step, code_stdin).await?;
     if json {
         let report = OidcLoginReport {
             signed_in: true,
@@ -2353,11 +2370,8 @@ async fn auth_login_oidc(no_browser: bool, code_stdin: bool, json: bool) -> Resu
         )
     })?;
 
-    progress(
-        json,
-        "Signing in to Capsule through your identity provider…".green(),
-    );
-    let step = oidc_in_browser(&ceremony, no_browser, json)
+    tell("Signing in to Capsule through your identity provider…".green());
+    let step = oidc_in_browser(&ceremony, no_browser)
         .await
         .map_err(|error| {
             failed(
@@ -2373,15 +2387,14 @@ async fn auth_login_oidc(no_browser: bool, code_stdin: bool, json: bool) -> Resu
 async fn oidc_in_browser<C: oidc::Ceremony>(
     ceremony: &C,
     no_browser: bool,
-    json: bool,
 ) -> Result<C::Outcome, oidc::OidcLoginError> {
     let show = |authorization_url: &str, waited: std::time::Duration| {
-        progress(json, OIDC_OPEN_ADDRESS);
-        progress(json, authorization_url);
+        tell(OIDC_OPEN_ADDRESS);
+        tell(authorization_url);
         if !no_browser && !oidc::open_in_browser(authorization_url) {
-            progress(json, OIDC_NO_BROWSER.yellow());
+            tell(OIDC_NO_BROWSER.yellow());
         }
-        progress(json, oidc_waiting_line(waited));
+        tell(oidc_waiting_line(waited));
     };
     oidc::login(
         ceremony,
@@ -2429,7 +2442,7 @@ async fn auth_reauth(proof: ReauthProof, json: bool) -> Result<()> {
             let ceremony = oidc::SdkReauthentication::new(&remote, &store)
                 .await
                 .map_err(|error| refused(&error))?;
-            oidc_in_browser(&ceremony, no_browser, json)
+            oidc_in_browser(&ceremony, no_browser)
                 .await
                 .map_err(|error| {
                     failed(
@@ -2482,25 +2495,19 @@ async fn auth_login_oidc_device(code_stdin: bool, json: bool) -> Result<()> {
         )
     })?;
 
-    progress(
-        json,
-        "Signing in to Capsule through your identity provider, from another device…".green(),
-    );
+    tell("Signing in to Capsule through your identity provider, from another device…".green());
     let show = |pending: &capsule_sdk::auth::OidcDeviceAuthorization,
                 waited: std::time::Duration| {
         // Provider-authored, printed to a terminal: control characters are dropped, as the
         // server already refused any code carrying one.
-        progress(json, DEVICE_OPEN_ADDRESS);
-        progress(json, printable(&pending.verification_uri));
-        progress(
-            json,
-            device_code_line(&printable(&pending.user_code)).bold(),
-        );
+        tell(DEVICE_OPEN_ADDRESS);
+        tell(printable(&pending.verification_uri));
+        tell(device_code_line(&printable(&pending.user_code)).bold());
         if let Some(complete) = &pending.verification_uri_complete {
-            progress(json, DEVICE_OPEN_COMPLETE);
-            progress(json, printable(complete));
+            tell(DEVICE_OPEN_COMPLETE);
+            tell(printable(complete));
         }
-        progress(json, device_waiting_line(waited));
+        tell(device_waiting_line(waited));
     };
     let step = oidc::login_device(&ceremony, show, oidc::DEVICE_TIMEOUT)
         .await
@@ -2573,16 +2580,9 @@ async fn auth_escrow(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let mut workspace = as_capsule_cli(
-        Workspace::open_watched(
-            library,
-            passphrase.as_bytes(),
-            DeviceTier::Normal.params(),
-            &mut opening::told(),
-        )
-        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?,
-    );
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
+    let mut workspace = open_as_it_is(library, unlock.credential())
+        .map_err(|e| failed(&e, escrow_failed(&describe_open_error(&e))))?;
     warn_unanchored(&workspace);
 
     let current = match current {
@@ -2599,10 +2599,7 @@ async fn auth_escrow(
     };
 
     let path = library.display().to_string();
-    progress(
-        json,
-        format!("Setting up recovery for the library at {path}…").green(),
-    );
+    tell(format!("Setting up recovery for the library at {path}…").green());
     let confirm = |secret: &capsule_sdk::recovery::MintedSecret| {
         let hex = zeroize::Zeroizing::new(secret.to_hex());
         if json {
@@ -2806,7 +2803,8 @@ async fn auth_rotate_keys(
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let passphrase = ask::library_passphrase(library, stdin.0)?;
-    let mut workspace = open_workspace_with(library, &passphrase, &mut opening::told())?;
+    let mut workspace =
+        open_workspace_with(library, (&**passphrase).into(), &mut opening::told(library))?;
     warn_unanchored(&workspace);
     let secret = zeroize::Zeroizing::new(read_password(
         stdin.1.then_some("--recovery-secret-stdin"),
@@ -2958,10 +2956,7 @@ async fn auth_recover(
     let passphrase = ask::new_library_passphrase(passphrase_stdin)?;
 
     let path = library.display().to_string();
-    progress(
-        json,
-        format!("Recovering your account into {path}…").green(),
-    );
+    tell(format!("Recovering your account into {path}…").green());
     let params = DeviceTier::Normal.params();
     if let Some(kit) = kit {
         let passphrase = passphrase.as_bytes();
@@ -3063,7 +3058,7 @@ async fn auth_logout(json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
-    progress(json, "Logging out from Capsule…".yellow());
+    tell("Logging out from Capsule…".yellow());
     match remote::auth_logout(&remote, &store).await {
         Ok(signed_out) if json => {
             print_json(&LogoutReport { signed_out })?;
@@ -3143,12 +3138,9 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
         .await
         .map_err(|e| eyre!("Failed to open local database: {e}"))?;
 
-    progress(
-        json,
-        format!("Syncing from {}…", remote.sync_endpoint).green(),
-    );
+    tell(format!("Syncing from {}…", remote.sync_endpoint).green());
     if dry_run {
-        progress(json, "Dry run: no changes will be persisted.".yellow());
+        tell("Dry run: no changes will be persisted.".yellow());
     }
 
     let mut workspace = library
@@ -3348,20 +3340,29 @@ fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
 ///
 /// When the open found sidecars no provenance chain anchors, the [`unanchored_notice`] goes to
 /// stderr, so every verb over such a library says why some assets are missing.
+///
+/// What opens it is the passphrase, or what this computer remembers ([`unlock::unlock`]).
 fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
-    let passphrase = ask::library_passphrase(library, passphrase_stdin)?;
-    let ws = open_workspace_with(library, &passphrase, &mut opening::told())?;
+    open_gated(library, passphrase_stdin).map(|(ws, _)| ws)
+}
+
+/// [`open_workspace`] for a command that can show hidden photos or the trash, which are behind the
+/// returned gate.
+fn open_gated(library: &Path, passphrase_stdin: bool) -> Result<(Workspace, unlock::Gate)> {
+    let unlock = unlock::unlock(library, passphrase_stdin)?;
+    let ws = open_workspace_with(library, unlock.credential(), &mut opening::told(library))?;
     warn_unanchored(&ws);
-    Ok(ws)
+    unlock::offer_to_replace(&ws, &unlock);
+    Ok((ws, unlock::Gate::of(&unlock)))
 }
 
 /// Print the [`unanchored_notice`] of `ws` to stderr, when there is one.
 fn warn_unanchored(ws: &Workspace) {
     if let Some(notice) = unanchored_notice(ws.unanchored_sidecars().len()) {
-        eprintln!("{}", notice.yellow());
+        tell(notice.yellow());
     }
     for stranded in ws.stranded_originals() {
-        eprintln!("{}", stranded_notice(stranded).yellow());
+        tell(stranded_notice(stranded).yellow());
     }
 }
 
@@ -3404,7 +3405,10 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             dry_run,
             run,
         } => {
-            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library.library, library.passphrase_stdin)?;
+            if what.include_hidden {
+                gate.open(&ws)?;
+            }
             let finder = dataset_store()?.geocoder()?;
             let languages = Languages::new::<&str>([])?;
             let places = Places {
@@ -3421,21 +3425,24 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             let free = existing.and_then(|path| available_bytes(path).ok());
             let warnings = export::warnings(&plan, free);
             for warning in &warnings {
-                eprintln!("{}", warning.yellow());
+                tell(warning.yellow());
             }
             if dry_run {
                 let dry = export::DryRun::new(&plan, &warnings);
-                return finish(library.json, &dry, |dry| print!("{}", dry.render()));
+                return finish(library.json, &dry, |dry| say_block(dry.render()));
             }
             run_export(&ws, &plan, &library, run).await
         }
         ExportCommands::Resume { job, library, run } => {
-            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library.library, library.passphrase_stdin)?;
             let plan = ws.export_plan(&job)?;
+            if plan.options.include_hidden {
+                gate.open(&ws)?;
+            }
             let existing = plan.destination.ancestors().find(|path| path.is_dir());
             let free = existing.and_then(|path| available_bytes(path).ok());
             for warning in export::warnings(&plan, free) {
-                eprintln!("{}", warning.yellow());
+                tell(warning.yellow());
             }
             run_export(&ws, &plan, &library, run).await
         }
@@ -3445,7 +3452,7 @@ async fn export_command(command: ExportCommands) -> Result<()> {
                 let document = serde_json::json!({ "jobs": jobs });
                 print_json(&Done(document))?;
             } else {
-                print!("{}", export::render_jobs(&jobs));
+                say_block(export::render_jobs(&jobs));
             }
             Ok(())
         }
@@ -3454,7 +3461,7 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             if library.json {
                 print_json(&Done(serde_json::json!({ "cancelled": job })))?;
             } else {
-                println!("Cancelled. The files it finished are where it wrote them.");
+                say("Cancelled. The files it finished are where it wrote them.");
             }
             Ok(())
         }
@@ -3483,8 +3490,7 @@ async fn run_export(
     let cut_off = export::cut_off(&plan.id, &library.library);
     let listening = tokio::spawn(async move {
         export::interrupted_twice(&asked, tokio::signal::ctrl_c).await;
-        failure::print(json, &cut_off);
-        std::process::exit(cut_off.kind.exit_status().into());
+        failure::exit(json, &cut_off);
     });
     let mut reporter = export::Reporter::new(run.progress == ProgressArg::Json);
     let mut hear = |event: capsule_library::export::Event<'_>| {
@@ -3541,7 +3547,7 @@ async fn run_export(
         library: &library.library,
     };
     finish(library.json, &ran, |ran| {
-        print!("{}", export::render(ran.report));
+        say_block(export::render(ran.report));
     })
 }
 
@@ -3551,8 +3557,11 @@ fn search_command(command: SearchCommands) -> Result<()> {
         finish(json, &Done(document), |_| print!("{lines}"))
     };
     let open = |args: &SearchArgs| -> Result<_> {
-        let ws = open_workspace(&args.library, args.passphrase_stdin)?;
-        let scope = search::scope(&ws, args.view.map(Into::into))?;
+        let (ws, gate) = open_gated(&args.library, args.passphrase_stdin)?;
+        let scope = match args.view {
+            Some(view) => search::gated(view.into(), &gate.open(&ws)?)?,
+            None => SearchScope::Library,
+        };
         Ok((ws, scope))
     };
     match command {
@@ -3859,14 +3868,14 @@ fn describe_open_error(error: &LifecycleError) -> String {
     }
 }
 
-/// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
+/// [`open_workspace`] with what opens it already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(
     library: &Path,
-    passphrase: &str,
+    credential: Credential<'_>,
     watch: &mut dyn FnMut(OpenProgress),
 ) -> Result<Workspace> {
-    let opened = opener().open_watched(library, passphrase, watch);
+    let opened = opener().open_watched(library, credential, watch);
     opened.map_err(|e| match &e {
         OpenError::Library(cause) => {
             let why = describe_open_error(cause);
@@ -3890,13 +3899,13 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
         )));
     }
     // Nothing may be printed over its screen.
-    open_workspace_with(library, passphrase, &mut |_| ())
+    open_workspace_with(library, passphrase.into(), &mut |_| ())
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer
 /// version wrote kept from being taken for damage.
-fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
-    opener().open_as_it_is(library, passphrase, &mut opening::told())
+fn open_as_it_is(library: &Path, credential: Credential<'_>) -> Result<Workspace, LifecycleError> {
+    opener().open_as_it_is(library, credential, &mut opening::told(library))
 }
 
 /// How a restore of `scope` into `out` runs, on the connection class the desktop source reports
@@ -4471,7 +4480,7 @@ async fn check_workspace(
         }
     }
     finish(json, &report, |report| {
-        print!("{}", integrity::render(report, repair, &library));
+        say_block(integrity::render(report, repair, &library));
     })
 }
 
@@ -4578,10 +4587,7 @@ async fn drop_link_create(
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    progress(
-        json,
-        format!("Issuing an upload link on {}…", remote.sync_endpoint).green(),
-    );
+    tell(format!("Issuing an upload link on {}…", remote.sync_endpoint).green());
     let now = jiff::Timestamp::now();
     let issued = drop_links::create(&remote, &store, ws, caps, passphrase, now)
         .await
@@ -4687,7 +4693,10 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     } = run;
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let mut ws = open_workspace(library, passphrase_stdin)?;
+    let (mut ws, gate) = open_gated(library, passphrase_stdin)?;
+    if ws.shares_hidden(scope) {
+        gate.open(&ws)?;
+    }
     let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
     let request = share::CreateRequest {
         scope,
@@ -4695,10 +4704,7 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
         passphrase,
     };
 
-    progress(
-        json,
-        format!("Issuing a share link on {}…", remote.sync_endpoint).green(),
-    );
+    tell(format!("Issuing a share link on {}…", remote.sync_endpoint).green());
     match share::create(&remote, &store, &mut ws, &request, jiff::Timestamp::now()).await {
         Ok(issued) if json => {
             print_json(&issued)?;
@@ -5549,23 +5555,15 @@ async fn list(include_deleted: bool, json: bool) -> Result<()> {
 }
 
 fn open_library_or_err(path: &Path) -> Result<Library> {
-    open_library(path).map_err(|e| describe_library_error(path, e))
+    open_library(path).map_err(|e| describe_library_error(path, &e))
 }
 
-fn describe_library_error(path: &Path, error: LibraryError) -> eyre::Report {
-    match error {
-        LibraryError::Locked { pid, hostname, .. } => eyre!(
-            "Library at {} is locked by PID {} on {}. Is another Capsule instance running?",
-            path.display(),
-            pid,
-            hostname
-        ),
-        other => eyre!(
-            "Failed to open library at {}: {}",
-            path.display(),
-            library::describe_error(&other)
-        ),
-    }
+fn describe_library_error(path: &Path, error: &LibraryError) -> eyre::Report {
+    eyre!(
+        "Failed to open library at {}: {}",
+        path.display(),
+        library::describe_error(error)
+    )
 }
 
 #[cfg(test)]

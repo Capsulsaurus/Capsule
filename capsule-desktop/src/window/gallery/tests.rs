@@ -329,6 +329,34 @@ fn a_flag_that_fails_while_the_library_closes_is_told_on_the_first_page() {
     assert!(app.is_told(NOT_SAVED));
 }
 
+/// The program ends with its last window, so that waits for what is not on disk yet.
+#[gtk4::test]
+fn a_window_that_is_closed_while_its_library_closes_waits_for_the_last_flag() {
+    let app = App::open();
+    let one = app.photo(0);
+    let go_on = app.hold(|_| {});
+    app.gallery.cull(Verb::Pick);
+    app.window.close_library();
+    app.wait_until(|| app.is_told("app.open_library.closing"));
+    // GTK lists a window until it is closed, also one that is hidden.
+    let is_open = || {
+        let mut windows = gtk4::Window::list_toplevels().into_iter();
+        windows.any(|window| window == app.window)
+    };
+    app.window.close();
+    assert!(!app.window.is_visible() && is_open(), "it waits");
+    go_on.send(()).unwrap();
+    app.wait_until(|| !is_open());
+    let path = app.scratch.path().join("Library");
+    let opened = library::enter(&path, Asked::Unlock, PASSPHRASE).unwrap();
+    let (tell, flag) = channel();
+    let asked = opened
+        .session
+        .run(move |ws| tell.send(ws.cull_flag(&one)).unwrap());
+    asked.unwrap();
+    assert_eq!(flag.recv().unwrap(), CullFlag::Pick);
+}
+
 /// Photos that go to the trash between the reading of the library and its answer.
 #[gtk4::test]
 fn a_photo_swept_while_the_library_is_read_again_does_not_come_back() {

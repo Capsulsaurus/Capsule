@@ -69,11 +69,15 @@ a command that did part of its work has printed its document before:
         "code": null,
         "exit_status": 5,
         "kind": "not_authenticated",
+        "log": "/home/ada/.local/state/capsule/logs/cli/2026-12/cli-20261230T101530Z-019b6e5a-6c1e-7d3a-9a40-3f1c2b7d8e90.jsonl",
         "message": "Not authenticated. Run 'capsule auth login' first."
     },
     "schema": 1
 }
 ```
+
+`log` is the file with the log of that run ([](/guides/troubleshooting/#logs)). It is missing when the command line was wrong or the
+file could not be written.
 
 Some failures add `details`, an object with what the message says as fields. When a path given to
 `capsule import` is wrong, `details.paths` has each such path with what it was taken as (`given_as`:

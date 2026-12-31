@@ -28,12 +28,12 @@ fn only_a_panic_on_the_owner_thread_restores_the_terminal() {
         0,
         "other thread: no restore"
     );
-    assert_eq!(prior_ran.load(Ordering::SeqCst), 0);
+    assert_eq!(prior_ran.load(Ordering::SeqCst), 1, "it is logged");
 
     let own = panic::catch_unwind(|| panic!("the loop panicked"));
     assert!(own.is_err());
     assert_eq!(restored.load(Ordering::SeqCst), 1, "owner thread: restored");
-    assert_eq!(prior_ran.load(Ordering::SeqCst), 1);
+    assert_eq!(prior_ran.load(Ordering::SeqCst), 2);
 
     panic::set_hook(previous);
 }

@@ -31,7 +31,7 @@ impl Workspace {
     /// `group_id` plus the creator's own constituent as a sibling hint. The interactive
     /// membership ceremony is not performed here; this produces the invite *data*.
     /// `home_server` is this constituent's origin identity.
-    #[tracing::instrument(skip(self), fields(album_id = %album_id))]
+    #[tracing::instrument(skip(self, group_name), fields(album_id = %album_id))]
     pub fn create_album_group(
         &mut self,
         album_id: Uuid,

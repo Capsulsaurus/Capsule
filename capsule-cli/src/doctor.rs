@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use capsule_app::open::Credential;
 use capsule_core::crypto::CryptoError;
 use capsule_core::doctor::{Code, Found, Report, Verdict};
 use capsule_core::notify::AlertClass;
@@ -39,10 +40,14 @@ pub(crate) struct Options {
 }
 
 /// Check `library` and the account signed in to, print the report, and exit by its verdict.
-#[tracing::instrument(skip(passphrase))]
-pub(crate) async fn run(library: &Path, passphrase: &str, options: Options) -> Result<()> {
+#[tracing::instrument(skip(credential))]
+pub(crate) async fn run(
+    library: &Path,
+    credential: Credential<'_>,
+    options: Options,
+) -> Result<()> {
     let mut report = Report::default();
-    let workspace = match crate::open_as_it_is(library, passphrase) {
+    let workspace = match crate::open_as_it_is(library, credential) {
         Ok(workspace) => Some(workspace),
         Err(error) => {
             let (reason, found) = unopened(library, error)?;

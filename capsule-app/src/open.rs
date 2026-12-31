@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use capsule_core::crypto::primitives::DeviceTier;
+use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_library::lifecycle::{LifecycleError, OpenProgress, Workspace};
 use directories::ProjectDirs;
 use rusqlite::{Connection, OpenFlags};
@@ -26,6 +27,21 @@ pub enum OpenError {
     /// It has no default album, and none could be made.
     #[error("the default album: {0}")]
     DefaultAlbum(LifecycleError),
+}
+
+/// What opens a library.
+#[derive(Clone, Copy)]
+pub enum Credential<'a> {
+    /// Its passphrase. A library that has none yet gets this one.
+    Passphrase(&'a str),
+    /// What the key store of the computer has for it ([`remember`](crate::remember)).
+    Key(&'a UnlockKey),
+}
+
+impl<'a> From<&'a str> for Credential<'a> {
+    fn from(passphrase: &'a str) -> Self {
+        Self::Passphrase(passphrase)
+    }
 }
 
 /// Who opens a library, and what it must know to do no harm.
@@ -48,8 +64,12 @@ impl Opener<'_> {
     /// # Errors
     ///
     /// [`OpenError`].
-    pub fn open(&self, library: &Path, passphrase: &str) -> Result<Workspace, OpenError> {
-        self.open_watched(library, passphrase, &mut |_| ())
+    pub fn open<'a>(
+        &self,
+        library: &Path,
+        credential: impl Into<Credential<'a>>,
+    ) -> Result<Workspace, OpenError> {
+        self.open_watched(library, credential, &mut |_| ())
     }
 
     /// [`open`](Self::open), telling `watch` how far it is ([`Workspace::open_watched`]).
@@ -58,14 +78,14 @@ impl Opener<'_> {
     ///
     /// [`OpenError`].
     #[tracing::instrument(skip_all, fields(library = %library.display()))]
-    pub fn open_watched(
+    pub fn open_watched<'a>(
         &self,
         library: &Path,
-        passphrase: &str,
+        credential: impl Into<Credential<'a>>,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Workspace, OpenError> {
         let mut ws = self
-            .open_as_it_is(library, passphrase, watch)
+            .open_as_it_is(library, credential, watch)
             .map_err(OpenError::Library)?;
         // An album's keys are durable, so this finds the one made before and never replaces it.
         let default_album = ws.default_album_id();
@@ -80,15 +100,20 @@ impl Opener<'_> {
     /// # Errors
     ///
     /// The library could not be unlocked or read.
-    pub fn open_as_it_is(
+    pub fn open_as_it_is<'a>(
         &self,
         library: &Path,
-        passphrase: &str,
+        credential: impl Into<Credential<'a>>,
         watch: &mut dyn FnMut(OpenProgress),
     ) -> Result<Workspace, LifecycleError> {
         let params = DeviceTier::Normal.params();
-        let mut ws = Workspace::open_watched(library, passphrase.as_bytes(), params, watch)?
-            .with_client_id(self.client_id, self.client_version);
+        let opened = match credential.into() {
+            Credential::Passphrase(passphrase) => {
+                Workspace::open_watched(library, passphrase.as_bytes(), params, watch)?
+            }
+            Credential::Key(key) => Workspace::open_with_key(library, key, params, watch)?,
+        };
+        let mut ws = opened.with_client_id(self.client_id, self.client_version);
         if let Some(store) = &self.sync_store {
             let newer = newer_held(store);
             tracing::debug!(newer = newer.len(), "assets held from a newer version");

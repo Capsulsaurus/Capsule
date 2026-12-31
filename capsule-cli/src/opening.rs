@@ -1,9 +1,14 @@
 //! What the CLI says while a library takes long to open: the first time on a disk that seeks, and
 //! after all its files were copied or restored.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
+use capsule_library::library::network_filesystem;
 use capsule_library::lifecycle::OpenProgress;
+use colored::Colorize as _;
+
+use crate::output::tell;
 
 /// How long an open may take without a word.
 const QUIET: Duration = Duration::from_secs(3);
@@ -19,15 +24,28 @@ const HINT_KEPT: &str = "This library is read from its files, which takes long o
 const HINT: &str = "This library is read from its files, which takes long on a hard disk. The next \
                     time takes as long, because its disk or folder can keep no copy of the records.";
 
-/// Prints how far an open is to stderr, so that the document of `--json` stays by itself.
-pub(crate) fn told() -> impl FnMut(OpenProgress) {
+/// Prints how far the open of `library` is to stderr, so that the document of `--json` stays by itself,
+/// and first of all when it is on a filesystem that does not keep it safe.
+pub(crate) fn told(library: &Path) -> impl FnMut(OpenProgress) + use<> {
+    if let Some(kind) = network_filesystem(library) {
+        tell(network_notice(&kind).yellow());
+    }
     let begun = Instant::now();
     let mut opening = Opening::default();
     move |progress| {
         for line in opening.lines(progress, begun.elapsed()) {
-            eprintln!("{line}");
+            tell(&line);
         }
     }
+}
+
+/// What is said of a library on the network filesystem `kind`.
+fn network_notice(kind: &str) -> String {
+    format!(
+        "This library is on a network drive ({kind}), which does not keep it safe when two computers \
+         use it or the connection breaks. Open it from one computer at a time, and move it to a \
+         local disk."
+    )
 }
 
 /// What was said of an open so far.
