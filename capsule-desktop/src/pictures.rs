@@ -1,11 +1,14 @@
 //! The pictures of the grid and the single view: decoded away from the thread that draws, ahead of
 //! where the user looks, and kept in a cache that has a limit.
 //!
-//! [`Pictures`] decides what is read next and what is kept. It knows no library: what reads one
-//! picture is a function that it is given, and [`Reader`] is the one for an open library. Every
-//! picture is the core's pixels (`capsule_app::preview`), so GTK is never given an encoded photo.
+//! [`Pictures`] decides what is read next and what is kept. It knows no library: what reads is a
+//! [`Read`] that it is given, and [`Reader`] is the one for an open library. A picture is read in
+//! three steps with threads of their own: the library is asked what it has, for all cells at once; a
+//! stored picture is decoded, which takes milliseconds; and only a photo without one waits for its
+//! original, which can take seconds and then holds up no stored picture. Every picture is the core's pixels (`capsule_app::preview`), so GTK is never given an encoded photo.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -15,6 +18,7 @@ use capsule_app::preview::{PreviewImage, Sources, Surface, previewable};
 use capsule_app::session::Session;
 use capsule_core::media::{Decoder, StillFormat};
 use capsule_library::decoder::{HeicReport, heic_report};
+use capsule_library::lifecycle::Workspace;
 use uuid::Uuid;
 
 use crate::browse::is_video;
@@ -47,6 +51,15 @@ impl Size {
         };
         let shown = picture.width.max(picture.height);
         shown < edge && shown != TILE_EDGE
+    }
+
+    /// What is shown at this size, and the longest edge it has there.
+    const fn surface(self) -> (Surface, u32) {
+        match self {
+            Self::Tile => (Surface::Grid, TILE_EDGE),
+            Self::Screen(edge) => (Surface::Single, edge),
+            Self::Actual => (Surface::Single, u32::MAX),
+        }
     }
 }
 
@@ -112,6 +125,25 @@ impl From<&HeicReport> for NoDecoder {
 /// A picture, or why there is none.
 pub type Outcome = Result<PreviewImage, Unreadable>;
 
+/// The steps of reading a picture. All are slow, so none runs on the thread that draws.
+pub trait Read: Send + Sync + 'static {
+    /// What there is of a photo.
+    type Found: Send;
+
+    /// What there is of each of `keys`, in their order, or why there is no picture.
+    fn find(&self, keys: &[Key]) -> Vec<Result<Self::Found, Unreadable>>;
+
+    /// The answer, where it needs no original: the stored picture, or that there can be none.
+    fn stored(&self, key: Key, found: &Self::Found) -> Option<Outcome>;
+
+    /// The picture from the original, or from whatever else there is.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none.
+    fn original(&self, key: Key, found: &Self::Found) -> Outcome;
+}
+
 /// Reads the pictures of an open library.
 pub struct Reader {
     /// `None` once the library is let go.
@@ -139,51 +171,69 @@ impl Reader {
     pub fn let_go(&self) {
         lock(&self.session).take();
     }
+}
 
-    /// Read and decode a picture. Slow, so never on the thread that draws.
-    ///
-    /// # Errors
-    ///
-    /// Why there is none.
-    #[tracing::instrument(level = "debug", skip(self))]
-    pub fn read(&self, key: Key) -> Outcome {
-        let sources = self.sources(key)?;
-        let shown = match key.size {
-            Size::Tile => sources.show(&*self.decoder, Surface::Grid, TILE_EDGE),
-            Size::Screen(edge) => sources.show(&*self.decoder, Surface::Single, edge),
-            Size::Actual => sources.show(&*self.decoder, Surface::Single, u32::MAX),
+impl Read for Reader {
+    type Found = Sources;
+
+    /// Asks the thread that owns the library, once for all: during an import it answers between two
+    /// files, so a question for each photo would wait for a file each.
+    #[tracing::instrument(level = "debug", skip_all, fields(keys = keys.len()))]
+    fn find(&self, keys: &[Key]) -> Vec<Result<Sources, Unreadable>> {
+        let closed = || Unreadable::Other("the library is closed".to_owned());
+        let (answer, found) = channel();
+        let asked = keys.to_vec();
+        let ask = move |ws: &mut Workspace| {
+            let found = asked.into_iter().map(|key| sources(ws, key)).collect();
+            // Nobody waits any more when the window was closed.
+            let _ = answer.send(found);
         };
+        let is_asked = lock(&self.session)
+            .as_ref()
+            .is_some_and(|session| session.run(ask).is_ok());
+        let found = is_asked.then(|| found.recv().ok()).flatten();
+        found.unwrap_or_else(|| keys.iter().map(|_| Err(closed())).collect())
+    }
+
+    #[tracing::instrument(level = "debug", skip(self, sources))]
+    fn stored(&self, key: Key, sources: &Sources) -> Option<Outcome> {
+        let (surface, edge) = key.size.surface();
+        if let Some(picture) = sources.show_stored(&*self.decoder, surface, edge) {
+            return Some(Ok(picture));
+        }
+        if !sources.stored.is_empty() {
+            return None;
+        }
+        // Said at once, and not after the originals that are waited for.
+        let reason = previewable(&sources.ext).err();
+        let reason = reason.or_else(|| sources.original.is_none().then(String::new))?;
+        Some(Err(why(sources, reason)))
+    }
+
+    #[tracing::instrument(level = "debug", skip(self, sources))]
+    fn original(&self, key: Key, sources: &Sources) -> Outcome {
+        let (surface, edge) = key.size.surface();
+        let shown = sources.show(&*self.decoder, surface, edge);
         shown.map_err(|reason| {
             tracing::debug!(%reason, "a photo has no picture");
-            why(&sources, reason)
+            why(sources, reason)
         })
     }
+}
 
-    /// What the library has of the photo, asked of the thread that owns it.
-    fn sources(&self, key: Key) -> Result<Sources, Unreadable> {
-        let Key { photo, size } = key;
-        let (answer, sources) = channel();
-        let ended = || Unreadable::Other("the library is closed".to_owned());
-        lock(&self.session)
-            .as_ref()
-            .ok_or_else(ended)?
-            .run(move |ws| {
-                let surface = match size {
-                    // The stored preview is no use for the original's pixels.
-                    Size::Tile | Size::Actual => Surface::Grid,
-                    Size::Screen(_) => Surface::Single,
-                };
-                // Nobody waits any more when the window was closed.
-                let _ = answer.send(Sources::of(ws, &photo, surface));
-            })
-            .map_err(|_| ended())?;
-        let found = sources.recv().map_err(|_| ended())?;
-        let mut sources = found.map_err(|error| Unreadable::Other(error.to_string()))?;
-        if size == Size::Actual {
-            sources.stored.clear();
-        }
-        Ok(sources)
+/// What `ws` has of the photo of `key`.
+fn sources(ws: &Workspace, key: Key) -> Result<Sources, Unreadable> {
+    let surface = match key.size {
+        // The stored preview is no use for the original's pixels.
+        Size::Tile | Size::Actual => Surface::Grid,
+        Size::Screen(_) => Surface::Single,
+    };
+    let found = Sources::of(ws, &key.photo, surface);
+    let mut sources = found.map_err(|error| Unreadable::Other(error.to_string()))?;
+    if key.size == Size::Actual {
+        sources.stored.clear();
     }
+    Ok(sources)
 }
 
 /// Why `sources` gave no picture, when the core's reason was `reason`.
@@ -205,9 +255,19 @@ fn why(sources: &Sources, reason: String) -> Unreadable {
     Unreadable::Other(reason)
 }
 
-/// How many pictures are read at a time. A decoder of a 24 megapixel original holds some 250 MB, and
-/// a photo without a stored tier needs its original, so this bounds the memory and not the cores.
+/// How many originals are read at a time. A decoder of a 24 megapixel original holds some 250 MB, so
+/// this bounds the memory and not the cores.
 const READERS: usize = 3;
+
+/// For how many cells the library is asked at once: a screen full of them.
+const ASKED_AT_ONCE: usize = 64;
+
+/// How many stored pictures are decoded at a time: half of the cores, because the thread that draws
+/// and an import need theirs. Each takes 28 MB at most.
+fn decoders() -> usize {
+    let cores = thread::available_parallelism().map_or(1, NonZero::get);
+    (cores / 2).clamp(2, 8)
+}
 
 /// How many bytes of pixels are kept: two dozen or so for the window, and the grid's many times
 /// over.
@@ -219,31 +279,47 @@ const REFUSAL_COST: usize = 4 << 10;
 /// The pictures that are read, waited for and kept.
 ///
 /// Dropping it ends its threads, each after the picture it is at, and waits for none.
-pub struct Pictures {
-    shared: Arc<Shared>,
+pub struct Pictures<R: Read> {
+    shared: Arc<Shared<R::Found>>,
 }
 
-struct Shared {
-    desk: Mutex<Desk>,
-    /// Something is wanted, or the end is here.
-    work: Condvar,
+struct Shared<F> {
+    desk: Mutex<Desk<F>>,
+    /// The library has something to be asked, or the end is here, as with the other two.
+    asking: Condvar,
+    /// A picture may be stored.
+    decoding: Condvar,
+    /// A picture needs its original.
+    developing: Condvar,
 }
 
-/// What is wanted, most urgent first, and what is there.
-#[derive(Default)]
-struct Desk {
+/// How far the reading of a picture is.
+enum Stage<F> {
+    /// The library is asked what it has.
+    Asked,
+    /// That is known, and nobody has looked at it.
+    Found(F),
+    /// No stored picture serves.
+    Lacking(F),
+    /// A thread is at it: whether with the original.
+    Reading(bool),
+}
+
+/// What is wanted, most urgent first, and what is there. A key is wanted until its picture is there.
+struct Desk<F> {
     /// The picture in the single view.
     now: Option<Key>,
     /// The cells on the screen, in the order they came.
     shown: VecDeque<Key>,
     /// What the user is heading for, the likeliest first.
     ahead: VecDeque<Key>,
-    reading: HashSet<Key>,
+    /// Those that were begun.
+    stages: HashMap<Key, Stage<F>>,
     cache: Cache,
     closed: bool,
 }
 
-impl std::fmt::Debug for Pictures {
+impl<R: Read> std::fmt::Debug for Pictures<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let desk = lock(&self.shared.desk);
         f.debug_struct("Pictures")
@@ -253,45 +329,51 @@ impl std::fmt::Debug for Pictures {
     }
 }
 
-impl Pictures {
-    /// Read pictures with `read`, and keep at most `limit` bytes of them. `on_ready` is called on a
-    /// thread of the reading with each one that was read, so it should pass it on and return.
+impl<R: Read> Pictures<R> {
+    /// Read pictures with `reader`, and keep at most `limit` bytes of them. `on_ready` is called on
+    /// a thread of the reading with each one that was read, so it should pass it on and return.
     ///
     /// # Errors
     ///
     /// The system gave no thread.
     pub fn start(
         limit: usize,
-        read: impl Fn(Key) -> Outcome + Send + Sync + 'static,
+        reader: Arc<R>,
         on_ready: impl Fn(Key, Outcome) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        let cache = Cache {
-            limit,
-            ..Cache::default()
-        };
         let desk = Desk {
-            cache,
-            ..Desk::default()
+            now: None,
+            shown: VecDeque::new(),
+            ahead: VecDeque::new(),
+            stages: HashMap::new(),
+            cache: Cache {
+                limit,
+                ..Cache::default()
+            },
+            closed: false,
         };
         // Made first, so that the threads end when one of them cannot be had.
         let pictures = Self {
             shared: Arc::new(Shared {
                 desk: Mutex::new(desk),
-                work: Condvar::new(),
+                asking: Condvar::new(),
+                decoding: Condvar::new(),
+                developing: Condvar::new(),
             }),
         };
-        let work = Arc::new((read, on_ready));
+        let on_ready = Arc::new(on_ready);
+        let spawn = |work: Work<R>| {
+            let shared = Arc::clone(&pictures.shared);
+            let (reader, on_ready) = (Arc::clone(&reader), Arc::clone(&on_ready));
+            let thread = thread::Builder::new().name("capsule-pictures".to_owned());
+            thread.spawn(move || work(&shared, &reader, &*on_ready))
+        };
+        spawn(ask::<R>)?;
+        for _ in 0..decoders() {
+            spawn(decode::<R>)?;
+        }
         for _ in 0..READERS {
-            let (shared, work) = (Arc::clone(&pictures.shared), Arc::clone(&work));
-            thread::Builder::new()
-                .name("capsule-pictures".to_owned())
-                .spawn(move || {
-                    while let Some(key) = shared.next() {
-                        let outcome = work.0(key);
-                        shared.keep(key, &outcome);
-                        work.1(key, outcome);
-                    }
-                })?;
+            spawn(develop::<R>)?;
         }
         Ok(pictures)
     }
@@ -305,87 +387,189 @@ impl Pictures {
     /// Read `key` for a cell that came on the screen, after those that came before it.
     pub fn want(&self, key: Key) {
         let mut desk = lock(&self.shared.desk);
-        if desk.is_open(key) && !desk.shown.contains(&key) {
+        if !desk.cache.kept.contains_key(&key) && !desk.shown.contains(&key) {
             desk.shown.push_back(key);
             drop(desk);
-            self.shared.work.notify_one();
+            self.shared.wake();
         }
     }
 
     /// The cell that wanted `key` left the screen. A picture that is being read is still kept.
     pub fn forget(&self, key: Key) {
-        lock(&self.shared.desk)
-            .shown
-            .retain(|wanted| *wanted != key);
+        let mut desk = lock(&self.shared.desk);
+        desk.shown.retain(|wanted| *wanted != key);
+        desk.clear_up();
     }
 
     /// Read `now` before all else, and `ahead` when nothing on the screen waits. Both replace what
     /// the last call asked for.
     pub fn look_at(&self, now: Option<Key>, ahead: impl IntoIterator<Item = Key>) {
         let mut desk = lock(&self.shared.desk);
-        desk.now = now.filter(|key| desk.is_open(*key));
-        let ahead = ahead.into_iter().filter(|key| desk.is_open(*key)).collect();
-        desk.ahead = ahead;
+        desk.now = now.filter(|key| !desk.cache.kept.contains_key(key));
+        let ahead = ahead.into_iter();
+        desk.ahead = ahead
+            .filter(|key| !desk.cache.kept.contains_key(key))
+            .collect();
+        desk.clear_up();
         drop(desk);
-        self.shared.work.notify_all();
+        self.shared.wake();
     }
 }
 
-impl Drop for Pictures {
+impl<R: Read> Drop for Pictures<R> {
     fn drop(&mut self) {
         let mut desk = lock(&self.shared.desk);
         desk.closed = true;
         desk.cache = Cache::default();
+        desk.stages.clear();
         drop(desk);
-        self.shared.work.notify_all();
+        self.shared.wake();
     }
 }
 
-impl Shared {
-    /// Wait for the most urgent key and take it. `None` at the end.
-    fn next(&self) -> Option<Key> {
+/// What a thread of the reading does until the end. The last argument is told of each picture.
+type Work<R> = fn(&Shared<<R as Read>::Found>, &R, &dyn Fn(Key, Outcome));
+
+/// Ask the library what it has of what is wanted.
+fn ask<R: Read>(shared: &Shared<R::Found>, reader: &R, on_ready: &dyn Fn(Key, Outcome)) {
+    while let Some(keys) = shared.next(&shared.asking, Desk::take_new) {
+        let found = reader.find(&keys);
+        let mut refused = Vec::new();
+        let mut desk = lock(&shared.desk);
+        for (key, found) in keys.into_iter().zip(found) {
+            match found {
+                Ok(found) => {
+                    desk.stages.insert(key, Stage::Found(found));
+                }
+                Err(reason) => refused.push((key, reason)),
+            }
+        }
+        desk.clear_up();
+        drop(desk);
+        shared.decoding.notify_all();
+        for (key, reason) in refused {
+            shared.keep(key, Err(reason), on_ready);
+        }
+    }
+}
+
+/// Decode stored pictures, and pass on what has none. An original is never read here.
+fn decode<R: Read>(shared: &Shared<R::Found>, reader: &R, on_ready: &dyn Fn(Key, Outcome)) {
+    while let Some((key, found)) = shared.next(&shared.decoding, Desk::take_found) {
+        if let Some(outcome) = reader.stored(key, &found) {
+            shared.keep(key, outcome, on_ready);
+        } else {
+            let mut desk = lock(&shared.desk);
+            desk.stages.insert(key, Stage::Lacking(found));
+            desk.clear_up();
+            drop(desk);
+            shared.developing.notify_one();
+        }
+    }
+}
+
+/// Read originals.
+fn develop<R: Read>(shared: &Shared<R::Found>, reader: &R, on_ready: &dyn Fn(Key, Outcome)) {
+    while let Some((key, found)) = shared.next(&shared.developing, Desk::take_lacking) {
+        shared.keep(key, reader.original(key, &found), on_ready);
+        // What is only ahead may have waited for this reader to be free.
+        shared.developing.notify_one();
+    }
+}
+
+impl<F> Shared<F> {
+    fn wake(&self) {
+        for work in [&self.asking, &self.decoding, &self.developing] {
+            work.notify_all();
+        }
+    }
+
+    /// Wait until `take` gives something. `None` at the end.
+    fn next<T>(&self, work: &Condvar, take: fn(&mut Desk<F>) -> Option<T>) -> Option<T> {
         let mut desk = lock(&self.desk);
         loop {
             if desk.closed {
                 return None;
             }
-            if let Some(key) = desk.take() {
-                desk.reading.insert(key);
-                return Some(key);
+            if let Some(taken) = take(&mut desk) {
+                return Some(taken);
             }
-            desk = self.work.wait(desk).unwrap_or_else(PoisonError::into_inner);
+            desk = work.wait(desk).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    fn keep(&self, key: Key, outcome: &Outcome) {
+    /// The reading of `key` is over.
+    fn keep(&self, key: Key, outcome: Outcome, on_ready: &dyn Fn(Key, Outcome)) {
         let mut desk = lock(&self.desk);
-        desk.reading.remove(&key);
+        desk.stages.remove(&key);
+        desk.now.take_if(|now| *now == key);
+        desk.shown.retain(|wanted| *wanted != key);
+        desk.ahead.retain(|wanted| *wanted != key);
         if !desk.closed {
             desk.cache.keep(key, outcome.clone());
         }
+        drop(desk);
+        on_ready(key, outcome);
     }
 }
 
-impl Desk {
-    /// Whether `key` is still to be read, and nobody is at it.
-    fn is_open(&self, key: Key) -> bool {
-        !self.reading.contains(&key) && !self.cache.kept.contains_key(&key)
+impl<F> Desk<F> {
+    fn wanted(&self) -> impl Iterator<Item = Key> {
+        let urgent = self.now.iter().chain(&self.shown);
+        urgent.chain(&self.ahead).copied()
     }
 
-    fn take(&mut self) -> Option<Key> {
-        loop {
-            let urgent = self.now.take().or_else(|| self.shown.pop_front());
+    /// Drop what was found of what nobody wants any more, so that it is asked again when somebody
+    /// does. What a thread is at goes on.
+    fn clear_up(&mut self) {
+        let wanted: HashSet<Key> = self.wanted().collect();
+        self.stages.retain(|key, stage| {
+            matches!(stage, Stage::Asked | Stage::Reading(_)) || wanted.contains(key)
+        });
+    }
+
+    /// What the library is to be asked next: many cells at once, or one picture for the window,
+    /// whose stored file is a hundred times larger.
+    fn take_new(&mut self) -> Option<Vec<Key>> {
+        let new = |key: &Key| !self.stages.contains_key(key);
+        let first = self.wanted().find(new)?;
+        let mut keys = vec![first];
+        if first.size == Size::Tile {
+            let cells = self.wanted().filter(|key| key.size == Size::Tile);
+            let mut seen = HashSet::from([first]);
+            let others = cells.filter(new).filter(|key| seen.insert(*key));
+            keys.extend(others.take(ASKED_AT_ONCE - 1));
+        }
+        let asked = keys.iter().map(|key| (*key, Stage::Asked));
+        self.stages.extend(asked);
+        Some(keys)
+    }
+
+    fn take_found(&mut self) -> Option<(Key, F)> {
+        let is_found = |key: &Key| matches!(self.stages.get(key), Some(Stage::Found(_)));
+        let key = self.wanted().find(is_found)?;
+        self.begin(key, false)
+    }
+
+    fn take_lacking(&mut self) -> Option<(Key, F)> {
+        let is_lacking = |key: &Key| matches!(self.stages.get(key), Some(Stage::Lacking(_)));
+        let mut urgent = self.now.iter().chain(&self.shown).copied();
+        let key = urgent.find(is_lacking).or_else(|| {
             // One reader stays free of what nobody looks at yet, for the next key press.
-            let is_free = self.reading.len() + 1 < READERS;
-            let key = match urgent {
-                Some(key) => key,
-                None if is_free => self.ahead.pop_front()?,
-                None => return None,
-            };
-            // It may have been wanted twice.
-            if self.is_open(key) {
-                return Some(key);
-            }
+            let stages = self.stages.values();
+            let busy = stages.filter(|stage| matches!(stage, Stage::Reading(true)));
+            let is_free = busy.count() + 1 < READERS;
+            let mut ahead = self.ahead.iter().copied();
+            is_free.then(|| ahead.find(is_lacking)).flatten()
+        })?;
+        self.begin(key, true)
+    }
+
+    /// Take what was found of `key`, and note that a thread is at it.
+    fn begin(&mut self, key: Key, with_original: bool) -> Option<(Key, F)> {
+        match self.stages.insert(key, Stage::Reading(with_original))? {
+            Stage::Found(found) | Stage::Lacking(found) => Some((key, found)),
+            Stage::Asked | Stage::Reading(_) => None,
         }
     }
 }

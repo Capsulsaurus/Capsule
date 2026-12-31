@@ -331,9 +331,6 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
     assert!(!files(&ws, id).keys().any(|name| name.contains(".tmp")));
 }
 
-/// A record that is there and cannot be read may be whole. Neither a run nor a first upload writes
-/// over it, and the run says so. In one that a newer version added a tier to, that entry stays byte
-/// for byte while the run makes what this version knows. The other photos get theirs.
 /// The app looks each time it opens the library, so it reads no stored picture.
 #[test]
 fn a_run_beside_others_tells_a_whole_picture_by_its_size() {
@@ -366,6 +363,9 @@ fn a_run_beside_others_tells_a_whole_picture_by_its_size() {
     assert_eq!(run(&ws).thumbnails, 1);
 }
 
+/// A record that is there and cannot be read may be whole. Neither a run nor a first upload writes
+/// over it, and the run says so. In one that a newer version added a tier to, that entry stays byte
+/// for byte while the run makes what this version knows. The other photos get theirs.
 #[test]
 fn a_record_that_cannot_be_read_and_the_entry_of_a_newer_version_stay() {
     let dir = tempfile::tempdir().unwrap();
