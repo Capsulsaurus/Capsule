@@ -10,7 +10,8 @@ use crate::strings::Strings;
 use crate::zoom::Zoom;
 
 /// The keys of the page of one photo beside those of the pass, each with the string that names it.
-const VIEW: [(&str, &str, Ask); 5] = [
+const VIEW: [(&str, &str, Ask); 6] = [
+    ("i", "app.viewer.details", Ask::Details),
     ("o", "app.viewer.player.open", Ask::Play),
     (
         "<Control>1",
@@ -22,8 +23,14 @@ const VIEW: [(&str, &str, Ask); 5] = [
     ("minus", "app.viewer.zoom_out", Ask::Farther),
 ];
 
+/// What goes back one level, which the window answers.
+const BACK: &str = "Escape";
+
+/// What closes the library, which the window answers.
+pub(in crate::window) const CLOSE: &str = "<Control>w";
+
 /// What GNOME opens the list of the keys with.
-const HELP: &str = "<Control>question";
+pub(super) const HELP: &str = "<Control>question";
 
 /// A key press, without what does not matter: Caps Lock, and which of two keys for one sign it was.
 #[derive(Debug, Clone, Copy)]
@@ -111,14 +118,19 @@ pub(super) fn window(strings: &Strings, parent: &impl IsA<gtk4::Window>) -> gtk4
     let is_right_to_left = strings.is_right_to_left();
     let pass = KEYS.map(|(key, verb)| (towards(key, is_right_to_left), strings.verb(verb)));
     let view = VIEW.map(|(key, name, _)| (key, strings.get(name)));
-    let help = (HELP, strings.get("app.culling.shortcuts"));
+    let others = [
+        (BACK, "common.back"),
+        (CLOSE, "app.open_library.close"),
+        (HELP, "app.culling.shortcuts"),
+    ];
+    let others = others.map(|(key, name)| (key, strings.get(name)));
     let section = gtk4::ShortcutsSection::builder()
         .section_name("keys")
         .max_height(12)
         .visible(true)
         .build();
     section.add_group(&group("app.culling.title", pass.into()));
-    let view = view.into_iter().chain([help]).collect();
+    let view = view.into_iter().chain(others).collect();
     section.add_group(&group("app.viewer.keys", view));
     let window = gtk4::ShortcutsWindow::builder()
         .transient_for(parent)

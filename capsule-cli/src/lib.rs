@@ -5514,23 +5514,15 @@ async fn list(include_deleted: bool, json: bool) -> Result<()> {
 }
 
 fn open_library_or_err(path: &Path) -> Result<Library> {
-    open_library(path).map_err(|e| describe_library_error(path, e))
+    open_library(path).map_err(|e| describe_library_error(path, &e))
 }
 
-fn describe_library_error(path: &Path, error: LibraryError) -> eyre::Report {
-    match error {
-        LibraryError::Locked { pid, hostname, .. } => eyre!(
-            "Library at {} is locked by PID {} on {}. Is another Capsule instance running?",
-            path.display(),
-            pid,
-            hostname
-        ),
-        other => eyre!(
-            "Failed to open library at {}: {}",
-            path.display(),
-            library::describe_error(&other)
-        ),
-    }
+fn describe_library_error(path: &Path, error: &LibraryError) -> eyre::Report {
+    eyre!(
+        "Failed to open library at {}: {}",
+        path.display(),
+        library::describe_error(error)
+    )
 }
 
 #[cfg(test)]

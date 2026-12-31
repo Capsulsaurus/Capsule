@@ -1,6 +1,7 @@
 //! The lists of a library, also of one with 300,000 photos, what a filter leaves of them, and the way
 //! through them.
 
+use std::collections::HashSet;
 use std::fs;
 
 use capsule_app::pass::StepFlag;
@@ -160,10 +161,17 @@ fn a_library_is_read_with_its_dates_albums_and_videos() {
             let ids = [&clip, &still].map(|file| ws.import_asset(album, file).unwrap());
             ws.set_caption(&ids[1], "Lisbon harbour").unwrap();
             let found = search(ws, "lisbon").unwrap();
-            answer.send((ids, album, Shelves::read(ws), found)).unwrap();
+            let undated = Shelves::read(ws);
+            ws.set_capture_timestamp(&ids[0], "2020-05-06T07:08:09Z".parse().unwrap())
+                .unwrap();
+            let read = (undated, Shelves::read(ws));
+            answer.send((ids, album, read, found)).unwrap();
         })
         .unwrap();
-    let ([clip, still], album, shelves, found) = read.recv().unwrap();
+    let ([clip, still], album, (undated, shelves), found) = read.recv().unwrap();
+    // Their files have a date, and that is not when they were taken.
+    let months: Vec<_> = undated.months().iter().map(|month| month.first).collect();
+    assert_eq!(months, [None]);
     assert_eq!((shelves.len(), shelves.albums()[0].id), (2, album));
     assert_eq!(shelves.count(&Choice::Album(album)), 2);
     let ids = vec![still];
@@ -172,8 +180,38 @@ fn a_library_is_read_with_its_dates_albums_and_videos() {
     for at in 0..2 {
         let photo = browser.photo(at).unwrap();
         assert_eq!(photo.is_video, photo.id == clip);
-        assert!(photo.day.is_some());
+        let given = (photo.id == clip).then(|| date(2020, 5, 6));
+        assert_eq!((photo.day, at), (given, usize::from(photo.id != clip)));
     }
+}
+
+/// The clock of an import is newer than any photo, so by their time these would come first.
+#[test]
+fn photos_without_a_date_are_at_the_end_of_every_list() {
+    let photo = |number: u128, day| Photo {
+        id: Uuid::from_u128(number),
+        day,
+        is_video: false,
+        grade: Grade::default(),
+        stack: None,
+    };
+    let day = |day| Some(date(2026, 3, day));
+    let photos = vec![
+        photo(1, None),
+        photo(2, day(9)),
+        photo(3, None),
+        photo(4, day(2)),
+    ];
+    let ids: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
+    let album = (Uuid::nil(), "Trip".to_owned(), ids.clone());
+    let mut browser = Browser::new(Shelves::new(photos, &ids, [album]));
+    assert_eq!(numbers(&browser), [2, 4, 1, 3]);
+    for choice in [Choice::Album(Uuid::nil()), Choice::Found(ids)] {
+        browser.choose(choice, Filter::default());
+        assert_eq!(numbers(&browser), [2, 4, 1, 3]);
+    }
+    let some: HashSet<Uuid> = [1, 4, 9].map(Uuid::from_u128).into();
+    assert_eq!(browser.places_of(&some), [1, 2]);
 }
 
 // ── Stacks and filters ───────────────────────────────────────────────────────

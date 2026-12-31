@@ -188,7 +188,9 @@ a photo that you lose here then stays in the copy.
 A photo is a `pick`, a `reject`, or `neutral`, which means not reviewed. A flag deletes nothing.
 
 **In the Linux app**, open the library with `capsule-desktop ./photos`. `P` picks, `X` rejects, `U` takes the flag away,
-and `Ctrl+Z` takes back the last one. Close the app before you use the command line again.
+and `Ctrl+Z` takes back the last one. `Escape` goes back one level from everywhere, and `I` shows the camera, the date and
+more beside a photo. Before you use the command line again, press `Close Library` or `Ctrl+W`, or close the window: only
+one program at a time can have the library open.
 
 **On the command line**, a photo has an id, which is its file's name in `photos/media/`. Look at the files there with an
 image viewer, but never change, rename or delete one:

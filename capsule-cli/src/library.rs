@@ -129,7 +129,7 @@ pub(crate) fn info(path: &Path, json: bool) -> Result<()> {
 /// `capsule library rebuild`.
 pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
     tell(format!("Rebuilding index for {}...", path.display()).yellow());
-    let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, e))?;
+    let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, &e))?;
     let skipped = rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;

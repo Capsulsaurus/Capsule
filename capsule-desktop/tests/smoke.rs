@@ -19,6 +19,7 @@ use capsule_e2e::Server;
 use capsule_i18n::Value;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib;
+use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use tempfile::TempDir;
@@ -168,6 +169,11 @@ fn a_library_is_made_closed_and_opened_again() {
 
     app.press(&app.say("close"));
     app.wait_for(&app.say("welcome.description"));
+    let closed = app
+        .strings
+        .with("app.open_library.closed", &[("name", Value::Str(name))]);
+    app.wait_for(&closed);
+    drop(library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it"));
     app.window.choose(path.clone(), Intent::Open);
     app.unlock_with("wrong");
     app.wait_for(&app.strings.refusal(&Refusal::WrongPassphrase));
@@ -237,6 +243,8 @@ fn a_library_is_linked_to_a_server_after_the_window_was_closed_half_way() {
 
     let app = open();
     app.wait_for(&app.link_say("status.unlinked"));
+    let only_here = app.strings.get("app.timeline.only_here");
+    app.wait_for(&only_here);
     app.press(&app.link_say("offer"));
     let create = app.link_say("form.action");
     app.wait_for(&create);
@@ -283,6 +291,7 @@ fn a_library_is_linked_to_a_server_after_the_window_was_closed_half_way() {
 
     let app = open();
     app.wait_for(&app.strings.link_status(&linked)[0]);
+    assert!(!app.texts().contains(&only_here));
 }
 
 #[gtk4::test]
@@ -658,8 +667,11 @@ fn a_range_is_rejected_at_once_and_the_rejects_are_looked_through_before_they_go
 
     // The sweep leads to the rejects first, each on its own, and one of them is taken back.
     app.key_with(Key::BackSpace, CONTROL);
-    let rejects = app.strings.flag(CullFlag::Reject);
-    app.wait_for(&[app.photos(3), rejects].join(" · "));
+    app.wait_for(&app.strings.get("app.culling.review.title"));
+    app.wait_for(&app.photos(3));
+    let all = app.strings.get("app.timeline.level.all");
+    app.wait_for(&app.strings.review(&all));
+    app.wait_for(&app.strings.sweep_these(3));
     app.selection().select_item(1, true);
     app.key(Key::u);
     app.key_with(Key::BackSpace, CONTROL);
@@ -667,12 +679,19 @@ fn a_range_is_rejected_at_once_and_the_rejects_are_looked_through_before_they_go
     app.wait_for(&question);
     app.press(&app.strings.get("common.cancel"));
     app.wait_until("no question", || !app.texts().contains(&question));
-    app.press_icon("app.culling.action.sweep");
+    app.press(&app.strings.sweep_these(2));
     app.wait_for(&question);
     app.press(&app.strings.get("app.culling.sweep.confirm"));
     app.wait_for(&app.strings.swept(2));
-    app.filter("app.culling.filter.flag", 0);
-    app.wait_for(&app.photos(3));
+    // Back to the photos, of which the filter from before is shown.
+    assert!(app.escape());
+    app.wait_for(
+        &[
+            app.photos(2),
+            app.strings.get("app.search.filter.media.photo"),
+        ]
+        .join(" · "),
+    );
 
     app.window.close();
     let expected = [
@@ -720,7 +739,7 @@ fn an_empty_list_has_the_keys_still() {
     app.wait_for(&app.photos(2));
     app.key(Key::p);
     app.key_with(Key::BackSpace, CONTROL);
-    app.wait_for(&app.strings.get("app.culling.empty.title"));
+    app.wait_for(&app.strings.get("app.culling.review.empty"));
     let focus = gtk4::prelude::GtkWindowExt::focus(&app.window).expect("something has the keys");
     let mut above = std::iter::successors(Some(focus), WidgetExt::parent);
     assert!(above.any(|widget| widget.is::<adw::ToolbarView>() && !keys_of(&widget).is_empty()));
@@ -780,26 +799,28 @@ fn every_verb_has_a_button_with_its_name_on_both_pages() {
     let app = App::open(&path);
     app.wait_for(&app.photos(4));
     let check = || {
-        let verbs = [
-            Verb::Pick,
-            Verb::Neutral,
-            Verb::Reject,
-            Verb::ExpandStack,
-            Verb::CollapseStack,
-            Verb::Undo,
-        ];
+        let verbs = [Verb::Pick, Verb::Neutral, Verb::Reject, Verb::Undo];
         let mut names: Vec<String> = verbs.map(|verb| app.strings.verb(verb)).into();
         names.push(app.strings.get("app.culling.action.review"));
+        names.push(app.strings.show_versions(2));
         for name in names {
             let mut buttons = app.shown::<gtk4::Button>().into_iter();
             let button = buttons.find(|b| b.tooltip_text().as_deref() == Some(&name));
             let button = button.unwrap_or_else(|| panic!("no {name:?}"));
             let role = gtk4::AccessibleRole::Button;
             assert!(gtk4::test_accessible_has_role(&button, role), "{name:?}");
+            // It says so too, and not only when it is pointed at.
+            let content = button.child().and_downcast::<adw::ButtonContent>();
+            assert_eq!(content.expect("a text").label(), name);
         }
     };
+    // Only a photo with versions offers to show them.
+    let versions = app.strings.show_versions(2);
+    assert!(!app.texts().contains(&versions));
+    app.selection().select_item(2, true);
+    app.wait_for(&versions);
     check();
-    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.grid().emit_by_name::<()>("activate", &[&2u32]);
     app.wait_until("the page", || app.shown::<gtk4::GridView>().is_empty());
     check();
 
@@ -807,6 +828,272 @@ fn every_verb_has_a_button_with_its_name_on_both_pages() {
     let mut windows = gtk4::Window::list_toplevels().into_iter();
     let list = windows.find_map(|window| window.downcast::<gtk4::ShortcutsWindow>().ok());
     list.expect("the list of the keys").close();
+}
+
+// ── The way back ─────────────────────────────────────────────────────────────
+
+impl App {
+    /// Press a key where only the window answers it, as when nothing else took it.
+    fn key_of_window(&self, key: Key, held: ModifierType) -> bool {
+        let code: u32 = key.into_glib();
+        keys_of(self.window.upcast_ref())
+            .into_iter()
+            .any(|keys| keys.emit_by_name::<bool>("key-pressed", &[&code, &code, &held]))
+    }
+
+    /// Press Escape. Whether there was a level to go back to.
+    fn escape(&self) -> bool {
+        self.key_of_window(Key::Escape, ModifierType::empty())
+    }
+
+    /// Whether the widget with the keys is a `T` or in one.
+    fn has_keys_in<T: IsA<gtk4::Widget>>(&self) -> bool {
+        let focus = gtk4::prelude::GtkWindowExt::focus(&self.window);
+        let mut above = std::iter::successors(focus, WidgetExt::parent);
+        above.any(|widget| widget.is::<T>())
+    }
+
+    fn open_photo(&self, at: u32) {
+        self.grid().emit_by_name::<()>("activate", &[&at]);
+        self.wait_until("the page", || self.shown::<gtk4::GridView>().is_empty());
+    }
+}
+
+/// The keys have to be somewhere on the page, or no key does anything there: also where there is no
+/// picture.
+#[gtk4::test]
+fn a_photo_a_video_and_a_damaged_file_have_the_keys_and_lead_back() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(
+        scratch.path(),
+        &["one.png", "clip.mp4", "bad.heic"],
+        write_photo,
+    );
+    let app = App::open(&path);
+    app.wait_for(&app.photos(3));
+    app.wait_until("the keys in the grid", || {
+        app.has_keys_in::<gtk4::GridView>()
+    });
+    assert!(!app.escape(), "this is the first level");
+    for at in 0..3 {
+        app.open_photo(at);
+        app.wait_until("the keys on the page", || {
+            app.has_keys_in::<gtk4::ScrolledWindow>() && !app.has_keys_in::<gtk4::GridView>()
+        });
+        app.wait_for(&app.strings.position(at as usize, 3));
+        if at.is_multiple_of(2) {
+            assert!(app.escape());
+        } else {
+            app.press_icon("app.viewer.back");
+        }
+        app.wait_until("the keys in the grid", || {
+            app.has_keys_in::<gtk4::GridView>()
+        });
+        app.wait_for(&app.strings.position(at as usize, 3));
+    }
+    // Stepped to, they keep them as well.
+    app.open_photo(0);
+    for at in [1, 2] {
+        app.key(Key::Right);
+        app.wait_for(&app.strings.position(at, 3));
+        app.wait_until("the reason", || app.has_keys_in::<gtk4::ScrolledWindow>());
+    }
+    assert!(app.escape());
+}
+
+#[gtk4::test]
+fn escape_leaves_the_rejects_for_the_photos_as_they_were() {
+    let scratch = TempDir::new().unwrap();
+    let names = ["one.png", "two.png", "three.png", "clip.mp4"];
+    let path = filled(scratch.path(), &names, write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(4));
+    app.key(Key::x);
+    app.filter("app.culling.filter.type", 1);
+    let photos = [
+        app.photos(3),
+        app.strings.get("app.search.filter.media.photo"),
+    ]
+    .join(" · ");
+    app.wait_for(&photos);
+    app.selection().select_item(1, true);
+    app.selection().select_item(2, false);
+    app.wait_for(&app.strings.selected(2));
+
+    let title = app.strings.get("app.culling.review.title");
+    for leave in ["escape", "button"] {
+        app.key_with(Key::BackSpace, CONTROL);
+        app.wait_for(&title);
+        app.wait_for(&app.photos(1));
+        app.wait_for(&app.strings.position(0, 1));
+        if leave == "escape" {
+            assert!(app.escape());
+        } else {
+            app.press_icon("app.viewer.back");
+        }
+        app.wait_for(&photos);
+        assert!(!app.texts().contains(&title));
+        app.wait_for(&app.strings.selected(2));
+        assert!(app.selection().is_selected(1) && app.selection().is_selected(2));
+    }
+    // Then the selection goes, and after that there is nothing to leave.
+    assert!(app.escape());
+    app.wait_until("one photo", || app.selection().selection().size() == 1);
+    assert!(!app.escape());
+
+    // A list that is chosen from there has the filter of before, and not the rejects alone.
+    app.key_with(Key::BackSpace, CONTROL);
+    app.wait_for(&title);
+    app.choose_list(&app.strings.get("app.timeline.level.all"));
+    app.wait_for(&photos);
+    assert!(!app.escape(), "it was chosen, so it is the first level");
+}
+
+#[gtk4::test]
+fn escape_leaves_a_search_for_the_list_it_was_made_in() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(
+        scratch.path(),
+        &["one.png", "two.png", "three.png"],
+        write_photo,
+    );
+    let app = App::open(&path);
+    app.wait_for(&app.photos(3));
+    app.selection().select_item(2, true);
+    app.wait_for(&app.strings.position(2, 3));
+    app.search("one");
+    app.wait_for(&app.photos(1));
+    app.search("two");
+    app.wait_for(&app.strings.position(0, 1));
+    app.key(Key::x);
+    app.key_with(Key::BackSpace, CONTROL);
+    app.wait_for(&app.strings.get("app.culling.review.title"));
+    let field = app.shown::<gtk4::SearchEntry>().remove(0);
+    assert_eq!(field.text(), "");
+    assert!(app.escape());
+    app.wait_for("two");
+    assert_eq!(field.text(), "two");
+    field.emit_by_name::<()>("stop-search", &[]);
+    app.wait_for(&app.strings.position(2, 3));
+    app.wait_until("the keys in the grid", || {
+        app.has_keys_in::<gtk4::GridView>()
+    });
+    assert_eq!(field.text(), "");
+    // The field tells of its change a moment later, which must not lead anywhere else.
+    app.selection().select_item(1, true);
+    let was_heard = std::rc::Rc::new(std::cell::Cell::new(false));
+    glib::timeout_add_local_once(Duration::from_millis(500), {
+        let was_heard = std::rc::Rc::clone(&was_heard);
+        move || was_heard.set(true)
+    });
+    app.wait_until("a moment", || was_heard.get());
+    app.wait_for(&app.strings.position(1, 3));
+}
+
+#[gtk4::test]
+fn an_undo_on_the_page_of_a_reject_names_the_list_it_leads_to() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.key(Key::p);
+    app.key(Key::x);
+    app.key_with(Key::BackSpace, CONTROL);
+    let rejects = app.strings.get("app.culling.review.title");
+    app.wait_for(&rejects);
+    app.open_photo(0);
+    app.wait_until("the page's title", || app.texts().contains(&rejects));
+    // The reject is in this list, and the pick before it is not.
+    app.key_with(Key::z, CONTROL);
+    app.key_with(Key::z, CONTROL);
+    app.wait_for(&app.strings.position(0, 2));
+    app.wait_until("the other title", || !app.texts().contains(&rejects));
+}
+
+/// A search from the rejects of a search takes the place of that search.
+#[gtk4::test]
+fn an_emptied_search_from_the_rejects_of_a_search_leads_to_the_list() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "two.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.search("one");
+    app.wait_for(&app.photos(1));
+    app.key(Key::x);
+    app.key_with(Key::BackSpace, CONTROL);
+    app.wait_for(&app.strings.get("app.culling.review.title"));
+    app.search("two");
+    app.wait_for("two");
+    let field = app.shown::<gtk4::SearchEntry>().remove(0);
+    field.set_text("");
+    app.wait_for(&app.photos(2));
+    assert_eq!(field.text(), "");
+    assert!(!app.escape());
+}
+
+#[gtk4::test]
+fn the_menu_and_a_key_close_the_library_from_every_page() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    for way in ["key", "action"] {
+        let app = App::open(&path);
+        app.wait_for(&app.photos(1));
+        if way == "key" {
+            app.open_photo(0);
+            assert!(app.key_of_window(Key::w, CONTROL));
+        } else {
+            gtk4::prelude::WidgetExt::activate_action(&app.window, "win.close-library", None)
+                .expect("the action");
+        }
+        app.wait_for(&app.say("welcome.description"));
+        drop(library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it"));
+        // Without a library there is nothing to close but the window.
+        assert!(app.key_of_window(Key::w, CONTROL));
+        assert!(!app.window.is_visible());
+    }
+}
+
+#[gtk4::test]
+fn the_details_are_beside_a_photo_and_a_video_until_they_are_hidden() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png", "clip.mp4"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(2));
+    app.open_photo(0);
+    assert!(!app.texts().contains(&"one.png".to_owned()));
+    app.key(Key::i);
+    app.wait_for("one.png");
+    app.wait_for("2000 × 1000");
+    app.wait_for(&app.strings.get("app.viewer.details.none"));
+    app.key(Key::Right);
+    app.wait_for("clip.mp4");
+    app.wait_for("video/mp4");
+    assert!(!app.texts().contains(&"one.png".to_owned()));
+    // They stay open for the next photo that is opened.
+    assert!(app.escape());
+    app.wait_until("the grid", || !app.shown::<gtk4::GridView>().is_empty());
+    app.open_photo(0);
+    app.wait_for("one.png");
+    app.key(Key::i);
+    app.wait_until("no details", || {
+        !app.texts().contains(&"one.png".to_owned())
+    });
+}
+
+#[gtk4::test]
+fn the_window_can_be_as_narrow_as_a_phone() {
+    let scratch = TempDir::new().unwrap();
+    let path = with_a_stack(scratch.path());
+    let app = App::open(&path);
+    app.wait_for(&app.photos(4));
+    app.window.set_default_size(360, 640);
+    app.wait_until("a narrow window", || app.window.width() == 360);
+    app.open_photo(2);
+    app.wait_for(&app.strings.show_versions(2));
+    assert_eq!(app.window.width(), 360);
+    app.key(Key::i);
+    app.wait_for("three.png");
+    assert_eq!(app.window.width(), 360);
 }
 
 // ── The system's player ──────────────────────────────────────────────────────
@@ -917,7 +1204,8 @@ rm "$1.beside" && printf %s "$1" > "$0.new" && mv "$0.new" "$0.saw""#;
     // A photo is not for a player.
     app.key(Key::Right);
     app.wait_for(&app.strings.position(1, 2));
-    assert!(!app.icon("app.viewer.player.open").is_sensitive());
+    let open = app.strings.get("app.viewer.player.open");
+    assert!(!app.texts().contains(&open));
     app.key(Key::o);
     assert!(!app.texts().contains(&opening));
 

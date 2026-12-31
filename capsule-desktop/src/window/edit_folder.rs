@@ -221,7 +221,12 @@ impl Editor {
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .child(&clamp)
             .build();
-        let page = page(None, &self.say("title"), &scroller);
+        let page = page(
+            Some(&self.strings.get("common.back")),
+            None,
+            &self.say("title"),
+            &scroller,
+        );
         self.page.replace(Some(page.clone()));
         window.imp().pages.push(&page);
     }

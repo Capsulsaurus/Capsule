@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use capsule_core::sidecar::LIBRARY_CONFIG_VERSION;
 use thiserror::Error;
 
-use crate::library::lock::current_hostname;
+use crate::library::lock::{current_hostname, held_by};
 
 #[derive(Debug, Error)]
 pub enum LibraryError {
@@ -80,7 +80,8 @@ pub enum LibraryError {
     #[error("{} is sound, so there is nothing to repair. Nothing was changed", .0.display())]
     ConfigSound(PathBuf),
 
-    #[error("library is locked by PID {pid} on {hostname} (locked at {locked_at})")]
+    /// Somebody has it open. The text says who, and how it is freed.
+    #[error("{}", held_by(*pid, hostname))]
     Locked {
         pid: u32,
         hostname: String,
