@@ -327,6 +327,8 @@ fn spawn_at(scratch: &Scratch, args: &[&str], rust_log: &str, endpoint: &str) ->
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("CAPSULE_ENDPOINT", endpoint)
+        // Whether the machine has a decoder for HEIC would change what an import reports.
+        .env("CAPSULE_HEIC", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

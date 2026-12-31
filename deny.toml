@@ -108,6 +108,9 @@ multiple-versions = "warn"
 # cannot enforce that, because these binding crates carry a permissive licence (WTFPL, MIT) while
 # the C library they link or vendor is LGPL, or GPL once x264 or x265 is in it. So they are
 # refused by name. Lifting a ban is a policy change: update the licensing doc first.
+# `rawshift-libav` (MIT or Apache-2.0) links nothing: it opens the FFmpeg of the user's system at run
+# time, for HEIC in the two Linux programs alone (licensing doc, L6). `cargo xtask architecture-check`
+# holds who may enable it.
 deny = [
     { crate = "ffmpeg-next", reason = "ffmpeg is excluded from every build; video comes from rawshift-video (licensing doc)" },
     { crate = "ffmpeg-sys-next", reason = "ffmpeg is excluded from every build; video comes from rawshift-video (licensing doc)" },
@@ -117,6 +120,7 @@ deny = [
     { crate = "rsmpeg", reason = "ffmpeg is excluded from every build; video comes from rawshift-video (licensing doc)" },
     { crate = "rusty_ffmpeg", reason = "ffmpeg is excluded from every build; video comes from rawshift-video (licensing doc)" },
     { crate = "ac-ffmpeg", reason = "ffmpeg is excluded from every build; video comes from rawshift-video (licensing doc)" },
+    { crate = "rawshift-libav", wrappers = ["capsule-core", "rawshift-image-heic", "rawshift-video-libav"], reason = "opens the system's FFmpeg; only through capsule-core's media-heic-decode (licensing doc, L6)" },
     { crate = "x264", reason = "binds the GPL libx264; video comes from rawshift-video (licensing doc)" },
     { crate = "x264-sys", reason = "binds the GPL libx264; video comes from rawshift-video (licensing doc)" },
     { crate = "x265-sys", reason = "binds the GPL libx265; video comes from rawshift-video (licensing doc)" },

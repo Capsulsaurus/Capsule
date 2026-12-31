@@ -707,8 +707,8 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     );
     facts.plain(
         report.derivatives_deferred,
-        "has no previews until a build has its codec",
-        "have no previews until a build has their codec",
+        "has no previews, because nothing here reads its format",
+        "have no previews, because nothing here reads their format",
     );
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();

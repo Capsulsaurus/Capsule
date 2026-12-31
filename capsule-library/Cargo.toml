@@ -18,6 +18,7 @@ publish.workspace = true
 # see `capsule-core`'s manifest for the build-host requirements each carries.
 media-linked-codecs = ["capsule-core/media-linked-codecs"]
 media-avif-decode = ["capsule-core/media-avif-decode"]
+media-heic-decode = ["capsule-core/media-heic-decode"]
 # `test-support` exposes `Workspace::export_backup_with_params`, which lets a caller choose the
 # backup artifact's Argon2id wrap cost, and turns on `capsule-core`'s matching entry points.
 # **Never in `default`, and never in a shipping manifest**: a weak cost produces a
@@ -99,7 +100,8 @@ tss-esapi = { version = "7", optional = true }
 # (no libc link, aligned with the rustls/no-openssl ethos); windows-sys exposes the Win32
 # `GetDiskFreeSpaceExW`.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+# `process`: what the process that reads a HEIC gives up (`decoder::helper`), without `unsafe`.
+rustix = { version = "1", features = ["fs", "process"] }
 
 # `Win32_System_TpmBaseServices` adds the TBS (TPM Base Services) surface —
 # `Tbsi_Context_Create` / `Tbsip_Submit_Command` / `Tbsi_Is_Tpm_Present` — the Windows path of

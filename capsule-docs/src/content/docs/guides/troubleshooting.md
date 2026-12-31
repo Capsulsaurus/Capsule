@@ -177,6 +177,47 @@ could be checked.
   capture time disagrees with the original's EXIF, and `--apply` corrects them. Each correction is
   a permanent signed record, so run it without `--apply` first.
 
+### HEIC photos have no pictures
+
+A phone's HEIC photos are HEVC video frames, and Capsule has no decoder for those. On Linux it uses one of your system: the
+graphics card's, or the library of FFmpeg 7, 8 or 9. Without one the originals are imported whole, and have no thumbnail and
+no preview. Ask what is there:
+
+```sh
+capsule decoders              # says what it found, and where it looked
+capsule decoders IMG_0001.HEIC   # also reads one photo, and needs no library
+```
+
+Run it where Capsule runs. **A toolbox or another container has libraries of its own**, so what is installed on the computer
+does not count inside, and the other way round. The library is what counts, not the program: a single `ffmpeg` file that lists
+an HEVC decoder is of no use here.
+
+- **Fedora Workstation.** Fedora's own FFmpeg leaves HEVC out. Add [RPM Fusion](https://rpmfusion.org/Configuration), then
+  its library:
+
+  ```sh
+  sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+  sudo dnf install libavcodec-freeworld
+  ```
+
+- **A Fedora toolbox**, on Silverblue too. Do the same inside the toolbox, and run Capsule there. Nothing needs a restart.
+- **Fedora Silverblue, outside a toolbox.** The system is an image. `rpm-ostree install` adds the same two packages, and they
+  count after a restart. Until then, run Capsule in a toolbox.
+- **Debian 13, Ubuntu 25.10 and later, Arch.** The system's own FFmpeg has HEVC. Install the package `ffmpeg`.
+- **Ubuntu 24.04** has FFmpeg 6, which is too old for Capsule. Run Capsule in a container of a newer system, or wait for
+  [#2119](https://github.com/Capsulsaurus/Capsule/issues/2119). The photos themselves are imported safely meanwhile.
+- **An FFmpeg in a folder of its own.** Set `CAPSULE_FFMPEG_DIR` to the folder that has its `libavcodec.so` and
+  `libavutil.so`.
+
+Then make the pictures. Nothing is imported again:
+
+```sh
+capsule library previews --library ~/Photos.capsule
+```
+
+Each photo is read in a process of its own. One that crashes the decoder, or that it does not finish in 30 seconds, stays
+without a picture and is named. `CAPSULE_HEIC=off` keeps Capsule from using any decoder of the system.
+
 ## Check a library's integrity
 
 If photos look missing or damaged, **stop and don't delete anything** while you find out:

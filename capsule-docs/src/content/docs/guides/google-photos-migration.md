@@ -157,7 +157,8 @@ the import, which is why the verification below is not optional.
 - **Google's export is the ceiling.** Capsule imports what Takeout put in the archive; it cannot
   detect an item Google left out. Compare against Google's own item count.
 - **A format Capsule cannot decode still imports.** The original is stored byte for byte; only its
-  thumbnail or preview may be missing (HEIC decoding is not built in, for example).
+  thumbnail or preview may be missing. HEIC photos need a decoder of your system
+  ([](/guides/troubleshooting/#heic-photos-have-no-pictures)).
 - **Google can change Takeout's layout.** A change in how it names or arranges files can degrade
   pairing without an error. Run the checklist below on every migration, not just the first.
 

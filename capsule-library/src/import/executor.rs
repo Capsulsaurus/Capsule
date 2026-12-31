@@ -35,6 +35,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::decoder::SystemDecoder;
 use crate::import::archive::FileTimes;
 use crate::import::attributes;
 use crate::import::empty::{EmptyFile, Filled, without_empty};
@@ -499,7 +500,7 @@ fn has_preview(path: &Path, config: &ImportConfig) -> bool {
     config.previews == Previews::Now
         && extension
             .and_then(|ext| StillFormat::from_extension(&ext))
-            .is_some_and(StillFormat::is_decodable)
+            .is_some_and(SystemDecoder::reads)
 }
 
 /// What the preview of the file at `path` is likely to take. A photo of few pixels has a small one or

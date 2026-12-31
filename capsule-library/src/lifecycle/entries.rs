@@ -46,6 +46,7 @@ use super::{
     AssetState, LifecycleError, Result, SealedMetadata, Workspace, asset_is_deleted, now_rfc3339,
     original_error,
 };
+use crate::decoder::SystemDecoder;
 use crate::exif::ExifExtract;
 
 /// One album's entry of a photo.
@@ -587,7 +588,7 @@ impl Workspace {
             StreamError::Io(error) => original_error(asset_id, &error),
             other => LifecycleError::Io(format!("{}: {other}", media.display())),
         })?;
-        let decodable = StillFormat::detect(&still, ext).is_some_and(StillFormat::is_decodable);
+        let decodable = StillFormat::detect(&still, ext).is_some_and(SystemDecoder::reads);
         if decodable && enc.plaintext_size <= MAX_HELD_STILL_BYTES {
             file.seek(SeekFrom::Start(0)).map_err(failed)?;
             still.clear();

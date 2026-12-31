@@ -45,6 +45,7 @@ use colored::*;
 use dialoguer::{Input, Password};
 use eyre::{Result, eyre};
 
+pub use crate::decoders::heic_notice;
 use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
 use crate::import_report::folders::{Filed, FolderReport, map_folders};
@@ -66,6 +67,7 @@ pub mod cli;
 mod contact;
 pub mod cull;
 pub mod db;
+mod decoders;
 pub mod demo;
 mod device;
 mod diagnostics;
@@ -428,7 +430,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
                     Some("original kept; its thumbnail or preview could not be written")
                 }
                 DerivativeStatus::DeferredNoCodec => {
-                    Some("previews deferred: no codec in this build")
+                    Some("no previews: nothing here reads this format")
                 }
                 DerivativeStatus::DecodeFailed => {
                     Some("original kept; its previews did not decode")
@@ -1756,6 +1758,12 @@ async fn dispatch(command: Commands) -> Result<()> {
             path,
             json,
         } => diagnostics::run(path, ask_server, json).await?,
+        Commands::Decoders { file, json } => {
+            let report = decoders::look(file.as_deref());
+            finish(json, &report, |report| {
+                print!("{}", decoders::render(report));
+            })?;
+        }
         Commands::ServerKeys {
             library,
             trust,

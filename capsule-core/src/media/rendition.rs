@@ -10,7 +10,7 @@ use gamut_jpeg::JpegEncoder;
 use gamut_png::PngEncoder;
 use rawshift_image::formats::{detect_standard_format, read_standard_image_metadata};
 
-use super::decode::{Decoder as _, RawshiftDecoder, guarded};
+use super::decode::{Decoder, guarded};
 use super::derivative::rgb8;
 use super::error::MediaError;
 use super::resize::downscale_rgba8;
@@ -84,20 +84,21 @@ impl RenditionSize {
     }
 }
 
-/// Decode the still in `bytes`, upright, and encode it as `format` within `size`.
+/// Decode the still in `bytes` with `decoder`, upright, and encode it as `format` within `size`.
 ///
 /// # Errors
 ///
 /// The [`MediaError`] of the step that failed; a panicking codec is one too.
 #[tracing::instrument(level = "debug", skip_all, fields(bytes = bytes.len(), ext, ?format, ?size))]
 pub fn render_still(
+    decoder: &dyn Decoder,
     bytes: &[u8],
     ext: &str,
     format: RenditionFormat,
     size: RenditionSize,
 ) -> Result<Vec<u8>, MediaError> {
     guarded("rendition", || {
-        let decoded = RawshiftDecoder.decode(bytes, ext)?;
+        let decoded = decoder.decode(bytes, ext)?;
         let cap = size.long_edge(decoded.width(), decoded.height());
         let frame = downscale_rgba8(&decoded.image, cap);
         let profile = if decoded.format.is_raw() {

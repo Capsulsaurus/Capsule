@@ -379,8 +379,8 @@ impl DryRunReport {
         );
         facts.plain(
             self.derivatives_deferred,
-            "would have no previews until a build has its codec",
-            "would have no previews until a build has their codec",
+            "would have no previews, because nothing here reads its format",
+            "would have no previews, because nothing here reads their format",
         );
         facts.attention(
             self.errors,

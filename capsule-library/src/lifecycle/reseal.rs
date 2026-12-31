@@ -57,6 +57,7 @@ use super::derivatives::{
 use super::entries::WrappedCreate;
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
 use super::{AssetState, LifecycleError, Result, SealedMetadata, Workspace, now_rfc3339};
+use crate::decoder::SystemDecoder;
 use crate::exif::ExifExtract;
 use crate::library::media_name::Record;
 
@@ -216,8 +217,7 @@ impl Workspace {
         let mut source = fs::File::open(&media_path).map_err(read_err)?;
         let size = source.metadata().map_err(read_err)?.len();
         let head = read_head(&mut source).map_err(read_err)?;
-        let decodable =
-            StillFormat::detect(&head, &asset.ext).is_some_and(StillFormat::is_decodable);
+        let decodable = StillFormat::detect(&head, &asset.ext).is_some_and(SystemDecoder::reads);
         let held = if decodable && size <= MAX_HELD_STILL_BYTES {
             let mut whole = Vec::new();
             source.read_to_end(&mut whole).map_err(read_err)?;
