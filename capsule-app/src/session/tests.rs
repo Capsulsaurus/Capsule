@@ -147,14 +147,13 @@ fn a_flag_that_is_there_already_is_not_written_again() {
     assert_eq!(desk.ask(move |ws| records(ws, &id)), before);
 }
 
-/// The pass holds the cover only. The hidden member and the one in the trash keep their flags.
+/// The pass holds the cover only. The member in the trash keeps its flag.
 #[test]
 fn a_stack_is_written_whole_and_undone_whole() {
     let scratch = Scratch::new();
     let (mut ws, ids) = scratch.with_photos(5);
     burst(&mut ws, &ids);
     ws.set_cull(&ids[1], Pick).unwrap();
-    ws.set_hidden(&ids[3], true).unwrap();
     ws.soft_delete(&ids[4], None).unwrap();
     let catalogue = Catalogue::read(&ws);
     let cover = catalogue.entry(ids[0]).map(Photo::from);
@@ -166,8 +165,8 @@ fn a_stack_is_written_whole_and_undone_whole() {
     let serial = given.serial;
     desk.session.flag(given, false).unwrap();
     let (stored, refused) = desk.settle(&mut pass, serial);
-    assert_eq!((stored.len(), refused.len()), (3, 0));
-    let expected = [Reject, Reject, Reject, Neutral, Neutral];
+    assert_eq!((stored.len(), refused.len()), (4, 0));
+    let expected = [Reject, Reject, Reject, Reject, Neutral];
     assert_eq!(desk.flags(&ids), expected);
     pass.append(late);
     assert_eq!(flag_of(&pass, ids[1]), Some(Reject));

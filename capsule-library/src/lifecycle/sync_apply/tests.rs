@@ -2,10 +2,12 @@ use capsule_core::cbor;
 use capsule_core::crypto::encryption::blob_commitment;
 use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::signed_kind::SignedKind;
+use capsule_core::search::compile::NameKind;
 use tempfile::TempDir;
 
 use super::*;
 use crate::lifecycle::fast_workspace;
+use crate::lifecycle::search::SearchScope;
 
 /// The three byte strings a feed entry carries for one asset, exactly as `upload_bundle`
 /// puts them on the wire.
@@ -1174,6 +1176,29 @@ fn an_adopted_remote_create_takes_the_trash_verbs_and_its_records_chain_onto_the
     assert!(b.asset(&asset).is_none());
     assert!(b.tombstones().contains(&asset));
     assert!(b.db().find_by_uuid(&asset.to_string()).unwrap().is_none());
+}
+
+/// A create can be hidden from the start: the copy of a hidden photo in another album is. The index has it
+/// so at once, although its rows are written before the asset is held.
+#[test]
+fn a_hidden_create_is_hidden_when_it_is_adopted() {
+    let mut pair = pair();
+    pair.a.set_hidden(&pair.asset, true).unwrap();
+    let album = pair.a.create_album("Second").unwrap();
+    let copy = pair.a.add_to_album(&pair.asset, album).unwrap().asset_id;
+    let albums = pair.a.album_store_snapshot().unwrap();
+    pair.b.apply_album_store(&albums);
+    pair.b.persist_albums().unwrap();
+    (pair.asset, pair.album) = (copy, album);
+    pair.adopt_create();
+
+    assert!(pair.b.is_hidden(&copy));
+    let row = pair.b.db().find_by_uuid(&copy.to_string()).unwrap();
+    assert!(row.unwrap().is_hidden);
+    // Names are counted from the index alone.
+    let scope = SearchScope::Library;
+    let shown = pair.b.suggest("harbour", &[NameKind::Label], scope, 9);
+    assert!(shown.unwrap().names.is_empty());
 }
 
 /// A record another device appends to an adopted asset advances the held chain: the tags and

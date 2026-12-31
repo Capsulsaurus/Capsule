@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::album::{
     read_doc_file, remember_version, remove_label, seen_versions, stack_doc_path, write_record,
 };
+use super::held_assets::{marked_hidden, stack_of};
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 use crate::library::rebuild::write_stack;
 use crate::stacks::{Member, stands_for};
@@ -102,13 +103,92 @@ impl Workspace {
         })
     }
 
-    /// Whether an asset is currently hidden — `false` if never written or the asset is unknown
-    /// (the wire-absent default is *visible*).
+    /// Whether an asset is hidden: it is marked so, or another file of its stack is that is not in the
+    /// trash, because a stack is hidden as a whole. `false` for an unknown asset. Every view, export and
+    /// link asks this, and not the asset's own mark
+    /// ([Organization — Hidden Assets](https://docs/design/organization/#hidden-assets)).
     pub fn is_hidden(&self, asset_id: &Uuid) -> bool {
         self.assets
             .get(asset_id)
-            .and_then(|a| a.sidecar.hidden.get().copied())
-            .unwrap_or_default()
+            .is_some_and(|asset| self.counts_as_hidden(asset))
+    }
+
+    /// [`is_hidden`](Self::is_hidden) of a state that may not be held yet.
+    pub(super) fn counts_as_hidden(&self, asset: &AssetState) -> bool {
+        marked_hidden(asset) || stack_of(asset).is_some_and(|stack| self.assets.has_hidden(&stack))
+    }
+
+    /// `next`, with the hidden mark on every file of a hidden stack that a file joins or leaves, the
+    /// trash included, so that the mark is never lost with the one file that had it. A file that cannot
+    /// be edited here is left out: it counts as hidden while another of its stack is.
+    pub(super) fn with_stacks_hidden(&mut self, next: Vec<AssetState>) -> Result<Vec<AssetState>> {
+        let mut unmarked = BTreeSet::new();
+        for asset in &next {
+            let Some(before) = self.assets.get(&asset.asset_id) else {
+                continue;
+            };
+            let (from, to) = (stack_of(before), stack_of(asset));
+            if from == to && asset_is_deleted(before) == asset_is_deleted(asset) {
+                continue;
+            }
+            let brings = marked_hidden(asset) && !asset_is_deleted(asset);
+            for stack in [from, to].into_iter().flatten() {
+                if self.assets.has_hidden(&stack) || (brings && to == Some(stack)) {
+                    unmarked.insert(asset.asset_id);
+                    unmarked.extend(self.assets.ids_of(&stack));
+                }
+            }
+        }
+        if unmarked.is_empty() {
+            return Ok(next);
+        }
+        // What `next` says is held meanwhile, so that a mark is a record on top of it.
+        let mut order: Vec<Uuid> = Vec::with_capacity(next.len());
+        let mut held = Vec::with_capacity(next.len());
+        for asset in next {
+            order.push(asset.asset_id);
+            held.extend(self.assets.insert(asset.asset_id, asset));
+        }
+        let mut marked = Ok(());
+        for id in unmarked {
+            if marked_hidden(&self.assets[&id]) || self.has_departed(&id) {
+                continue;
+            }
+            if let Err(error) = self.ensure_writable(&id) {
+                tracing::warn!(asset_id = %id, %error, "a file of a hidden stack cannot be marked hidden here");
+                continue;
+            }
+            let state = self.next_stamp(&id).and_then(|stamp| {
+                self.next_state(&id, Action::MetadataUpdate, None, |s, _| {
+                    s.hidden.set(true, stamp);
+                })
+            });
+            match state {
+                Ok(state) => {
+                    tracing::debug!(asset_id = %id, "stack: a file is marked hidden with its stack");
+                    let before = self.assets.insert(id, state);
+                    if !order.contains(&id) {
+                        order.push(id);
+                        held.extend(before);
+                    }
+                }
+                Err(error) => {
+                    marked = Err(error);
+                    break;
+                }
+            }
+        }
+        let next = order.iter().map(|id| self.assets[id].clone()).collect();
+        for before in held {
+            self.assets.insert(before.asset_id, before);
+        }
+        marked.map(|()| next)
+    }
+
+    /// Whether `asset_id` is in the trash because it was moved to another album.
+    pub(super) fn has_departed(&self, asset_id: &Uuid) -> bool {
+        self.trash_entry(asset_id)
+            .is_some_and(|entry| entry.departed)
     }
 
     /// Set (or clear, with `None`) this asset's stack membership (LWW register) and emit a
@@ -238,8 +318,18 @@ impl Workspace {
                     let role = member.sidecar.stack_membership.get().and_then(Option::as_ref);
                     let is_primary = role.is_some_and(|stack| stack.role == StackRole::Primary);
                     let row = indexed.get(&(*stack, member.sidecar.uuid));
-                    row.is_some_and(|(indexed, _)| *indexed == is_primary)
+                    row.is_some_and(|(indexed, ..)| *indexed == is_primary)
                 };
+                for member in &members {
+                    let id = member.sidecar.uuid;
+                    let is_hidden = self.is_hidden(&id);
+                    // One that the index has in no stack yet may have a row all the same.
+                    let row = indexed.get(&(*stack, id));
+                    if row.is_none_or(|(.., indexed)| *indexed == Some(!is_hidden)) {
+                        db.update_asset_hidden(&id.to_string(), is_hidden)?;
+                        rows += 1;
+                    }
+                }
                 if !members.iter().all(is_indexed) {
                     tracing::debug!(%stack, members = members.len(), "reconcile: the rows of a stack are not those of the signed files");
                     write_stack(db, stack, &members, true)?;
@@ -250,7 +340,7 @@ impl Workspace {
                 let is_shown_right = |member: &Member<'_>| {
                     let id = member.sidecar.uuid;
                     let row = indexed.get(&(*stack, id));
-                    row.and_then(|(_, is_hidden)| *is_hidden) == Some(shown != Some(id))
+                    row.and_then(|(_, is_behind, _)| *is_behind) == Some(shown != Some(id))
                 };
                 // A statement for each stack would be most of the work where nothing is wrong.
                 if !members.iter().all(is_shown_right) {

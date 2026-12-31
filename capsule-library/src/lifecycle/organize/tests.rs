@@ -374,6 +374,140 @@ fn burst(stack_id: Uuid) -> Option<StackMembership> {
     })
 }
 
+/// Another device's hiding of a stack comes one record after the other, and an earlier build took a file
+/// into a hidden stack without the mark. The stack counts as hidden all the same.
+#[test]
+fn a_stack_of_which_one_file_is_marked_counts_as_hidden() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Shoot").unwrap();
+    let [a, b, other] = import_trio(&mut ws, album, src.path());
+    let stack = burst(Uuid::now_v7());
+    ws.set_stack_membership(&a, stack.clone()).unwrap();
+    ws.set_stack_membership(&b, stack.clone()).unwrap();
+    ws.set_hidden(&a, true).unwrap();
+    assert!(ws.is_hidden(&a) && ws.is_hidden(&b) && !ws.is_hidden(&other));
+    assert_eq!(ws.asset(&b).unwrap().sidecar.hidden.get(), None);
+    // Hiding the stack marks the one that has no mark.
+    let marked = ws.apply_bulk(&[a], BulkVerb::Hide, false).unwrap();
+    assert_eq!(marked.iter().map(|c| c.asset_id).collect::<Vec<_>>(), [b]);
+    // A hidden photo hides those it is stacked with, and one that joins a hidden stack is marked.
+    ws.set_stack_membership(&other, stack).unwrap();
+    assert_eq!(ws.asset(&other).unwrap().sidecar.hidden.get(), Some(&true));
+}
+
+/// The one marked file leaves the stack, goes to the trash or to another album. The others stay hidden,
+/// in the index too, and so does what is copied out of the stack.
+#[test]
+fn a_stack_stays_hidden_without_the_file_that_was_marked() {
+    type Way = fn(&mut Workspace, &Uuid, Uuid);
+    let ways: [(&str, Way); 4] = [
+        ("leave", |ws, id, _| {
+            ws.set_stack_membership(id, None).unwrap();
+        }),
+        ("trash", |ws, id, _| ws.soft_delete(id, 30).unwrap()),
+        ("bulk trash", |ws, id, _| {
+            ws.apply_bulk(&[*id], BulkVerb::Trash(Some(30)), true)
+                .unwrap();
+        }),
+        ("move", |ws, id, to| {
+            ws.move_to_album(id, to).unwrap();
+        }),
+    ];
+    for (way, take_away) in ways {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Shoot").unwrap();
+        let to = ws.create_album("Other").unwrap();
+        let [marked, b, c] = import_trio(&mut ws, album, src.path());
+        let stack = burst(Uuid::now_v7());
+        for id in [&marked, &b, &c] {
+            ws.set_stack_membership(id, stack.clone()).unwrap();
+        }
+        ws.set_hidden(&marked, true).unwrap();
+        let shown = |ws: &Workspace| ws.db().query_timeline(0, 10).unwrap().len();
+        assert_eq!(
+            shown(&ws),
+            0,
+            "{way}: the rows of the others are hidden too"
+        );
+        crate::library::rebuild_index(&ws.library).unwrap();
+        assert_eq!(shown(&ws), 0, "{way}: and after a rebuild");
+
+        let copy = ws.add_to_album(&b, to).unwrap().asset_id;
+        assert!(ws.is_hidden(&copy), "{way}: a copy is in no stack");
+        // Deeper than its record, another device or a restore would refuse it.
+        assert_eq!(ws.asset(&copy).unwrap().sidecar.deepest_write(), 1);
+        ws.set_hidden(&copy, false).unwrap();
+        assert!(!ws.is_hidden(&copy), "{way}: a copy can be shown again");
+        ws.set_hidden(&copy, true).unwrap();
+
+        take_away(&mut ws, &marked, to);
+        for id in [&b, &c] {
+            let mark = ws.asset(id).unwrap().sidecar.hidden.get();
+            assert_eq!(mark, Some(&true), "{way}");
+            assert_eq!(ws.verify(id).unwrap(), VerifyOutcome::Accept, "{way}");
+        }
+        assert_eq!(shown(&ws), 0, "{way}");
+    }
+}
+
+/// Marked or not, what comes back from the trash and the stack it comes back to are hidden together, and
+/// showing the stack shows a member in the trash too.
+#[test]
+fn a_restore_and_a_hidden_stack_go_together() {
+    for marked_in_trash in [true, false] {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Shoot").unwrap();
+        let [a, b, _] = import_trio(&mut ws, album, src.path());
+        let stack = burst(Uuid::now_v7());
+        ws.set_stack_membership(&a, stack.clone()).unwrap();
+        ws.set_stack_membership(&b, stack).unwrap();
+        ws.soft_delete(&a, 30).unwrap();
+        ws.set_hidden(if marked_in_trash { &a } else { &b }, true)
+            .unwrap();
+        assert_eq!(ws.is_hidden(&b), !marked_in_trash);
+
+        ws.restore(&a).unwrap();
+        for id in [&a, &b] {
+            assert_eq!(ws.asset(id).unwrap().sidecar.hidden.get(), Some(&true));
+        }
+
+        ws.soft_delete(&a, 30).unwrap();
+        ws.apply_bulk(&[b], BulkVerb::Unhide, false).unwrap();
+        ws.restore(&a).unwrap();
+        assert!(!ws.is_hidden(&a) && !ws.is_hidden(&b));
+    }
+}
+
+/// A write that was cut before its index rows leaves them as they were. The next open sets them right,
+/// in both directions.
+#[test]
+fn an_open_sets_the_hidden_rows_of_a_stack_right() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Shoot").unwrap();
+    let ids = import_trio(&mut ws, album, src.path());
+    let stack = burst(Uuid::now_v7());
+    for id in &ids {
+        ws.set_stack_membership(id, stack.clone()).unwrap();
+    }
+    for hidden in [true, false] {
+        ws.set_hidden(&ids[0], hidden).unwrap();
+        for id in &ids {
+            ws.db()
+                .update_asset_hidden(&id.to_string(), !hidden)
+                .unwrap();
+        }
+        assert!(ws.reconcile_stacks());
+        for id in &ids {
+            let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+            assert_eq!(row.is_hidden, hidden);
+        }
+    }
+}
+
 /// Regions are signed `metadata-update`s: add, label, unlabel and delete each land in the
 /// sidecar, the asset still verifies, and the regions survive a reopen.
 #[test]

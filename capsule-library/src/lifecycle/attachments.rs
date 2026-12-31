@@ -20,7 +20,6 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::entries::went_to;
-use super::held_assets::stack_of;
 use super::provenance::Deletion;
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
@@ -203,16 +202,12 @@ impl Workspace {
         photo.sidecar.photo().is_none().then_some(photo.asset_id)
     }
 
-    /// Whether `asset_id` is hidden, or another file of its stack is, or the photo it is attached to. What
-    /// leaves the library asks this: a file that joined the stack of a hidden photo later is not hidden
-    /// itself (#2150).
+    /// Whether `asset_id` is hidden ([`Workspace::is_hidden`]), or the photo it is attached to. What
+    /// leaves the library asks this.
     #[must_use]
     pub fn is_hidden_with_photo(&self, asset_id: &Uuid) -> bool {
-        let hidden = |id: &Uuid| {
-            let stack = self.assets.get(id).and_then(stack_of);
-            self.is_hidden(id) || stack.is_some_and(|stack| self.assets.has_hidden(&stack))
-        };
-        hidden(asset_id) || self.photo_of(asset_id).as_ref().is_some_and(hidden)
+        let photo = self.photo_of(asset_id);
+        self.is_hidden(asset_id) || photo.is_some_and(|photo| self.is_hidden(&photo))
     }
 
     /// The files attached to the photo `asset_id` that are not in the trash, by name and then the

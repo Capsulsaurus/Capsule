@@ -325,7 +325,7 @@ pub(crate) fn collect_alone(
         gps_capture: sidecar.gps_capture.clone(),
         place,
         cull: sidecar.cull.get().copied().unwrap_or_default(),
-        hidden: sidecar.hidden.get().copied().unwrap_or(false),
+        hidden: ws.is_hidden(asset_id),
         in_trash: ws.is_trashed(asset_id),
         original_here: ws.has_original(asset_id),
         stack: ws.stack_place(asset_id).map(|m| (m.stack_id, m.role)),
