@@ -44,7 +44,8 @@ pub enum CopyOf {
 }
 
 /// What one read of a file told.
-pub(crate) struct Looked {
+#[derive(Debug, Clone)]
+pub struct Looked {
     pub(crate) hash: Hash32,
     pub(crate) only_zeros: bool,
     head: Option<Hash32>,

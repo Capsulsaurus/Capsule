@@ -74,4 +74,4 @@ pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,
 };
-pub use suspects::{CopyOf, Suspect};
+pub use suspects::{CopyOf, Looked, Suspect};

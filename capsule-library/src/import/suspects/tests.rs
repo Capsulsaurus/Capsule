@@ -5,6 +5,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::planner::{ImportConfig, plan_by_reading};
+use crate::import::record::KnownSources;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
 use crate::import::{CancellationToken, execute};
@@ -164,4 +165,41 @@ fn a_sound_file_is_read_once() {
         assert_eq!(look_at(&path).unwrap().judgement, Judgement::Sound);
         assert_eq!(faults::bytes_read(&path) - before, bytes.len() as u64);
     }
+}
+
+/// A dry run that does not read again what an earlier one read says the same of it, also when the
+/// whole copy or the damaged file is all that is new.
+#[test]
+fn a_file_that_is_not_read_again_keeps_its_verdict() {
+    let lib = TempDir::new().unwrap();
+    let workspace = fast_workspace(lib.path());
+    let (old, new) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let whole = video();
+    let cut = old.path().join("cut.mp4");
+    fs::write(&cut, &whole[..20_000]).unwrap();
+    let source = SourceMetadataIndex::empty();
+    let plan_of = |folders: &[&TempDir], known: KnownSources| {
+        let paths: Vec<_> = folders.iter().map(|dir| dir.path().to_path_buf()).collect();
+        let config = ImportConfig {
+            known,
+            ..ImportConfig::default()
+        };
+        plan_by_reading(&scan(&paths).unwrap(), workspace.db(), &config, &source).unwrap()
+    };
+    let first = plan_of(&[&old], KnownSources::default());
+    assert_eq!(first.suspects[&cut].copy_of, None);
+
+    let before = faults::bytes_read(&cut);
+    let again = plan_of(&[&old], KnownSources::read_by(&first));
+    assert_eq!(again.suspects, first.suspects);
+    // The scan looks at the start of every video.
+    assert!(
+        faults::bytes_read(&cut) - before < 1000,
+        "it was read again"
+    );
+
+    let good = new.path().join("whole.mp4");
+    fs::write(&good, &whole).unwrap();
+    let both = plan_of(&[&old, &new], KnownSources::read_by(&again));
+    assert_eq!(both.suspects[&cut].copy_of, Some(CopyOf::File(good)));
 }

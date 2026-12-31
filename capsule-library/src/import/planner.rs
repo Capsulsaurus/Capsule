@@ -249,6 +249,8 @@ pub struct ImportActionPlan {
     /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
     /// files ([`plan_by_reading`]) knows of any.
     pub suspects: BTreeMap<PathBuf, Suspect>,
+    /// What was told of each file that such a plan read, for [`KnownSources::read_by`].
+    pub looked: HashMap<PathBuf, Looked>,
     /// What the plan saw of each file it looked at, for the record of the run.
     pub seen: HashMap<PathBuf, SeenSource>,
     /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
@@ -509,10 +511,10 @@ fn read_plan(
                 files.push((plan.seen(path), Err(reason.to_string())));
                 continue;
             }
-            let hash = match config.known.hash_of(path, stat) {
+            let hash = match config.known.looked_at(path, stat) {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
-                    Ok(Looked::known(known))
+                    Ok(known.clone())
                 }
                 None => match plan.unread.get(path) {
                     Some(reason) => Err(io::Error::other(reason.clone())),
@@ -543,6 +545,7 @@ fn read_plan(
             };
             if let Ok(found) = &hash {
                 looks.add(path, stat, found);
+                plan.looked.insert(path.clone(), found.clone());
             }
             plan.seen.insert(path.clone(), read);
             files.push((
@@ -673,6 +676,7 @@ fn in_order(
         notes,
         empty: Vec::new(),
         suspects: BTreeMap::new(),
+        looked: HashMap::new(),
         seen,
         roots: scan.roots.clone(),
         unread: scan.unread.clone(),
