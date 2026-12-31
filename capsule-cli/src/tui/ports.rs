@@ -933,6 +933,7 @@ impl Ports for LocalPorts {
                     .map_err(|e| e.to_string())?;
             let create = crate::share::CreateRequest {
                 scope: request.scope,
+                hidden: capsule_core::sharing::HiddenAssets::LeftOut,
                 expires_at: request.expires_at,
                 passphrase: request.link_passphrase.map(|p| p.expose().to_owned()),
             };

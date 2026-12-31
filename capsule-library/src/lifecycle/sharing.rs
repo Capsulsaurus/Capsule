@@ -3,9 +3,9 @@
 
 use capsule_core::crypto::provenance::ManifestCore;
 use capsule_core::sharing::{
-    LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId, ShareLinkIssuer,
-    ShareLinkRecord, SharePublication, ShareScope, SharedAsset, SharingError, encapsulate_scope,
-    generate_opaque_id, publish_share,
+    HiddenAssets, LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId,
+    ShareLinkIssuer, ShareLinkRecord, SharePublication, ShareScope, SharedAsset, SharingError,
+    encapsulate_scope, generate_opaque_id, publish_share,
 };
 use capsule_core::sidecar::{ExportPrivacy, sidecar_for_export};
 use uuid::Uuid;
@@ -21,19 +21,35 @@ impl Workspace {
 
     /// Whether a link over `scope` would give out a hidden photo.
     #[must_use]
-    pub fn shares_hidden(&self, scope: ShareScope) -> bool {
-        let covered = self.covered_assets(scope).unwrap_or_default();
+    pub fn shares_hidden(&self, scope: ShareScope, hidden: HiddenAssets) -> bool {
+        let covered = self.covered_assets(scope, hidden).unwrap_or_default();
         covered
             .iter()
             .any(|asset| self.is_hidden_with_photo(&asset.asset_id))
     }
 
+    /// How many hidden photos a link over `scope` leaves out. None when the scope is one asset.
+    ///
+    /// # Errors
+    ///
+    /// What [`shared_assets`](Self::shared_assets) returns.
+    pub fn hidden_left_out(
+        &self,
+        scope: ShareScope,
+        hidden: HiddenAssets,
+    ) -> std::result::Result<usize, SharingError> {
+        let all = self.covered_assets(scope, HiddenAssets::Included)?.len();
+        Ok(all - self.covered_assets(scope, hidden)?.len())
+    }
+
     /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of
     /// the album that is not in trash. An asset in trash is not shareable: asset scope refuses it,
-    /// and album scope leaves it out.
+    /// and album scope leaves it out. Album scope leaves a hidden photo out too, with the files
+    /// attached to it, unless `hidden` includes them.
     fn covered_assets(
         &self,
         scope: ShareScope,
+        hidden: HiddenAssets,
     ) -> std::result::Result<Vec<&AssetState>, SharingError> {
         match scope {
             ShareScope::Asset(asset_id) => {
@@ -55,6 +71,10 @@ impl Workspace {
                     .assets
                     .values()
                     .filter(|asset| asset.album_id == album_id && !asset_is_deleted(asset))
+                    .filter(|asset| {
+                        hidden == HiddenAssets::Included
+                            || !self.is_hidden_with_photo(&asset.asset_id)
+                    })
                     .collect();
                 covered.sort_by_key(|asset| asset.asset_id);
                 Ok(covered)
@@ -70,6 +90,7 @@ impl Workspace {
     fn scope_material(
         &self,
         scope: ShareScope,
+        hidden: HiddenAssets,
     ) -> std::result::Result<ScopeMaterial, SharingError> {
         let mut material = ScopeMaterial {
             kind: match scope {
@@ -78,7 +99,7 @@ impl Workspace {
             },
             file_keys: std::collections::BTreeMap::new(),
         };
-        for asset in self.covered_assets(scope)? {
+        for asset in self.covered_assets(scope, hidden)? {
             let asset_id = asset.asset_id;
             let album = self
                 .albums
@@ -117,10 +138,11 @@ impl Workspace {
     pub fn shared_assets(
         &self,
         scope: ShareScope,
+        hidden: HiddenAssets,
         privacy: ExportPrivacy,
     ) -> std::result::Result<Vec<SharedAsset>, SharingError> {
         Ok(self
-            .covered_assets(scope)?
+            .covered_assets(scope, hidden)?
             .into_iter()
             .map(|asset| {
                 let head = head_core(asset);
@@ -172,7 +194,7 @@ impl Workspace {
                 "share link: the issuer opted in to retain metadata"
             );
         }
-        let assets = self.shared_assets(link.scope, privacy)?;
+        let assets = self.shared_assets(link.scope, link.hidden, privacy)?;
         let covered = assets.len();
         let publication = publish_share(
             &link.wrapped_scope,
@@ -210,10 +232,11 @@ impl ShareLinkIssuer for Workspace {
     fn create_link(
         &mut self,
         scope: ShareScope,
+        hidden: HiddenAssets,
         expires_at: Option<String>,
         passphrase: Option<&str>,
     ) -> std::result::Result<ShareLink, SharingError> {
-        let material = self.scope_material(scope)?;
+        let material = self.scope_material(scope, hidden)?;
         let keys = LinkKeys::generate();
         let opaque_id = generate_opaque_id();
         let wrapped_scope = encapsulate_scope(
@@ -241,6 +264,7 @@ impl ShareLinkIssuer for Workspace {
             link_id,
             opaque_id,
             scope,
+            hidden,
             keys,
             wrapped_scope,
             expires_at,

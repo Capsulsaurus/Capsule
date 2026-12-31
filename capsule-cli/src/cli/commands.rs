@@ -1915,7 +1915,7 @@ pub(crate) enum ShareCommands {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
-        /// Share every asset of this album that is not in trash
+        /// Share every asset of this album that is neither in the trash nor hidden
         #[arg(
             long,
             value_name = "ALBUM_ID",
@@ -1923,9 +1923,12 @@ pub(crate) enum ShareCommands {
             conflicts_with = "asset"
         )]
         album: Option<Uuid>,
-        /// Share this one asset
+        /// Share this one asset, also when it is hidden
         #[arg(long, value_name = "ASSET_ID")]
         asset: Option<Uuid>,
+        /// The album's hidden photos too, in this one link
+        #[arg(long, conflicts_with = "asset")]
+        include_hidden: bool,
         /// When the link stops opening, as an RFC 3339 timestamp (e.g. 2026-12-31T23:59:59Z)
         #[arg(long, value_name = "TIMESTAMP")]
         expires_at: Option<String>,
@@ -1941,7 +1944,7 @@ pub(crate) enum ShareCommands {
         #[arg(long, requires = "protect")]
         link_passphrase_stdin: bool,
         /// Print the issued link as one JSON document on stdout: its opaque id, URL, how many
-        /// assets it covers, whether it is passphrase-protected, and its expiry
+        /// assets it covers and how many hidden photos it leaves out, whether it is passphrase-protected, and its expiry
         #[arg(long)]
         json: bool,
     },

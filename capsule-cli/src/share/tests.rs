@@ -113,6 +113,7 @@ fn every_local_refusal_is_described_in_its_own_words() {
 fn a_request_never_prints_its_link_passphrase() {
     let request = CreateRequest {
         scope: ShareScope::Asset(uuid::Uuid::nil()),
+        hidden: HiddenAssets::LeftOut,
         expires_at: None,
         passphrase: Some("hunter2-correct-horse".to_owned()),
     };
@@ -127,6 +128,7 @@ fn an_issued_share_keeps_its_secret_out_of_debug_and_in_the_document() {
         opaque_id: "a5".repeat(16),
         url: "https://capsule.example/s/a5#v1.the-secret".to_owned(),
         covered: 3,
+        hidden_left_out: 0,
         passphrase_protected: false,
         expires_at: None,
     };
@@ -190,9 +192,13 @@ impl EmptyScopeFixture {
         }
     }
 
-    async fn create_album_link(&mut self) -> Result<IssuedShare, ShareCommandError> {
+    async fn create_album_link(
+        &mut self,
+        hidden: HiddenAssets,
+    ) -> Result<IssuedShare, ShareCommandError> {
         let request = CreateRequest {
             scope: ShareScope::Album(self.album),
+            hidden,
             expires_at: None,
             passphrase: None,
         };
@@ -216,7 +222,7 @@ impl Drop for EmptyScopeFixture {
 #[tokio::test]
 async fn an_album_with_no_asset_is_refused_as_empty_before_any_request() {
     let mut fixture = EmptyScopeFixture::with_assets(0);
-    let outcome = fixture.create_album_link().await;
+    let outcome = fixture.create_album_link(HiddenAssets::LeftOut).await;
     assert!(
         matches!(outcome, Err(ShareCommandError::EmptyScope)),
         "{outcome:?}"
@@ -233,7 +239,7 @@ async fn an_album_whose_every_asset_is_in_trash_is_refused_as_empty_before_any_r
     for id in fixture.ids.clone() {
         fixture.ws.soft_delete(&id, 30).expect("trash");
     }
-    let outcome = fixture.create_album_link().await;
+    let outcome = fixture.create_album_link(HiddenAssets::LeftOut).await;
     assert!(
         matches!(outcome, Err(ShareCommandError::EmptyScope)),
         "{outcome:?}"
@@ -251,7 +257,7 @@ async fn an_album_with_one_asset_outside_trash_gets_past_the_scope_check() {
     let mut fixture = EmptyScopeFixture::with_assets(2);
     let trashed = fixture.ids[0];
     fixture.ws.soft_delete(&trashed, 30).expect("trash");
-    let outcome = fixture.create_album_link().await;
+    let outcome = fixture.create_album_link(HiddenAssets::LeftOut).await;
     assert!(
         matches!(
             outcome,
@@ -259,6 +265,39 @@ async fn an_album_with_one_asset_outside_trash_gets_past_the_scope_check() {
         ),
         "{outcome:?}"
     );
+}
+
+#[tokio::test]
+async fn an_album_of_hidden_photos_is_refused_before_any_request_unless_asked() {
+    let mut fixture = EmptyScopeFixture::with_assets(2);
+    for id in fixture.ids.clone() {
+        fixture.ws.set_hidden(&id, true).expect("hide");
+    }
+    let refused = fixture
+        .create_album_link(HiddenAssets::LeftOut)
+        .await
+        .expect_err("nothing to share");
+    assert!(
+        matches!(refused, ShareCommandError::OnlyHidden),
+        "{refused:?}"
+    );
+    assert!(describe_error(&refused).contains("--include-hidden"));
+    assert!(!fixture.dir.join("session.json").exists());
+    let asked = fixture.create_album_link(HiddenAssets::Included).await;
+    assert!(
+        matches!(
+            asked,
+            Err(ShareCommandError::Remote(RemoteError::NotAuthenticated))
+        ),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_link_says_how_many_hidden_photos_it_leaves_out() {
+    assert_eq!(left_out_note(0), None);
+    assert!(left_out_note(1).is_some_and(|note| note.starts_with("1 hidden photo of")));
+    assert!(left_out_note(2).is_some_and(|note| note.starts_with("2 hidden photos of")));
 }
 
 #[test]
