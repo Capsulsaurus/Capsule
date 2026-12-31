@@ -6,13 +6,15 @@
 //! picture is the core's pixels (`capsule_app::preview`), so GTK is never given an encoded photo.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use capsule_app::preview::{PreviewImage, Sources, Surface, previewable};
 use capsule_app::session::Session;
-use capsule_core::media::Decoder;
+use capsule_core::media::{Decoder, StillFormat};
+use capsule_library::decoder::{HeicReport, heic_report};
 use uuid::Uuid;
 
 use crate::browse::is_video;
@@ -75,10 +77,36 @@ pub enum Unreadable {
     Video,
     /// It is in a format that no decoder of this build reads: its extension, in capitals.
     Format(String),
+    /// It is a HEIC, and this computer has nothing that reads one: what was found of it.
+    NoDecoder(NoDecoder),
     /// Its original is not on this device, and nothing smaller is either.
     NotHere,
     /// Anything else, in English: a damaged file, say.
     Other(String),
+}
+
+/// Why nothing on this computer reads a HEIC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoDecoder {
+    /// The FFmpeg library at this place leaves HEVC out.
+    WithoutHevc(PathBuf),
+    /// FFmpeg is there in a version that Capsule cannot use.
+    Unfit(u32),
+    /// No FFmpeg library is where programs look for one.
+    NoFfmpeg,
+    /// The decoder ended without an answer so often that it is no longer asked.
+    GivenUp,
+}
+
+impl From<&HeicReport> for NoDecoder {
+    fn from(report: &HeicReport) -> Self {
+        match (&report.unfit, &report.library) {
+            _ if report.given_up => Self::GivenUp,
+            (Some(unfit), _) => Self::Unfit(unfit.version),
+            (None, Some(library)) => Self::WithoutHevc(library.clone()),
+            (None, None) => Self::NoFfmpeg,
+        }
+    }
 }
 
 /// A picture, or why there is none.
@@ -164,6 +192,11 @@ fn why(sources: &Sources, reason: String) -> Unreadable {
         return Unreadable::Video;
     }
     if previewable(&sources.ext).is_err() {
+        if StillFormat::from_extension(&sources.ext) == Some(StillFormat::Heic)
+            && let Some(report) = heic_report()
+        {
+            return Unreadable::NoDecoder(NoDecoder::from(&report));
+        }
         return Unreadable::Format(sources.ext.to_uppercase());
     }
     if sources.original.is_none() {

@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "Não foi possível criar as prévias: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "Como obter um decodificador",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {Não foi possível criar a prévia de {count} foto.} many {Não foi possível criar a prévia de {count} fotos.} other {Não foi possível criar a prévia de {count} fotos.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "Criar prévias",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "Criando prévias…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "O decodificador do sistema falhou em muitas fotos HEIC seguidas, então o Capsule não o usará de novo até a próxima inicialização. As fotos em si estão seguras.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "Para mostrar fotos HEIC, o Capsule precisa do FFmpeg, que não foi encontrado aqui. As fotos em si estão seguras.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "Este computador tem o FFmpeg {version}. Para mostrar fotos HEIC, o Capsule precisa do FFmpeg 7, 8 ou 9. As fotos em si estão seguras.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "O FFmpeg deste computador não consegue ler fotos HEIC: {library} não tem decodificador HEVC. As fotos em si estão seguras.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "Parar",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "Miniaturas e prévias",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "Localização aproximada",
     "origin": "machine",

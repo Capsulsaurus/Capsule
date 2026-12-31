@@ -6,9 +6,11 @@
 //! library each time, so a run that was stopped, by a kill too, needs no record to go on.
 
 use std::borrow::Borrow;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
@@ -56,7 +58,8 @@ pub struct MissingDerivatives {
     pub maybe_sent: usize,
     /// Photos nothing could be made of, or not everything, and why.
     pub failed: Vec<(Uuid, String)>,
-    /// Photos a cancelled run did not come to.
+    /// Photos a cancelled run did not come to. One that was not even looked at counts, whether or not
+    /// it lacks something.
     pub remaining: usize,
 }
 
@@ -182,6 +185,10 @@ impl Job {
             src: &self.original,
             exif: &ExifExtract::default(),
         });
+        if allowance.is_over() {
+            // Somebody waits for the end, and nobody for the pictures.
+            return Ok(Made::GivenUp);
+        }
         Ok(match still.decoded {
             Ok(decoded) => match encode_still_derivatives(&decoded, &self.lacks.wanted) {
                 Ok(encoded) => Made::Encoded(encoded),
@@ -196,30 +203,70 @@ impl Job {
     }
 }
 
-/// Make what `ws` lacks. `between` may change the library before each photo is stored.
+/// How many photos are looked at before somebody else may use the library.
+const LOOKED_AT_ONCE: usize = 32;
+
+/// How long nobody else may use the library while a picture is waited for.
+const PATIENCE: Duration = Duration::from_millis(20);
+
+/// How many photos each thread is given before it is asked again which are wanted first.
+const GIVEN_AT_ONCE: usize = 4;
+
+/// Make what `ws` lacks. `between` may change the library before each photo is stored, and while one
+/// is waited for. Those that `first` names come before the others.
 #[tracing::instrument(skip_all, fields(threads = limits.threads))]
 fn make_missing<W: Borrow<Workspace>>(
     mut ws: W,
     mut between: impl FnMut(&mut W),
+    first: Option<&dyn Fn() -> Vec<Uuid>>,
     limits: Limits,
     cancel: &CancellationToken,
     mut on_event: impl FnMut(MissingEvent),
 ) -> Result<MissingDerivatives> {
-    let (jobs, mut report) = ws.borrow().missing_jobs();
-    on_event(MissingEvent::Found(jobs.len()));
-    ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
-        for (at, job) in jobs.iter().enumerate() {
-            between(&mut ws);
-            if cancel.is_cancelled() {
-                report.remaining = jobs.len() - at;
-                break;
-            }
-            let made = results.take(at).unwrap_or_else(|| job.work(&()));
-            ws.borrow().settle(job, made, &mut report)?;
-            on_event(MissingEvent::Done(job.asset_id));
+    let mut report = MissingDerivatives::default();
+    let mut jobs = Vec::new();
+    let ids = ws.borrow().asset_ids();
+    // A run beside somebody at the screen begins each time the library is opened, and reading all
+    // pictures would keep the disk busy for minutes. One that was asked for looks properly.
+    let by_size = first.is_some();
+    for (at, ids_now) in ids.chunks(LOOKED_AT_ONCE).enumerate() {
+        between(&mut ws);
+        if cancel.is_cancelled() {
+            report.remaining = jobs.len() + ids.len() - at * LOOKED_AT_ONCE;
+            return Ok(report);
         }
-        Ok(())
-    })?;
+        for asset_id in ids_now {
+            jobs.extend(ws.borrow().missing_job(asset_id, by_size, &mut report));
+        }
+    }
+    on_event(MissingEvent::Found(jobs.len()));
+    while !jobs.is_empty() && report.remaining == 0 {
+        let mut now = jobs.len();
+        if let Some(first) = first {
+            let wanted: HashMap<Uuid, usize> = first().into_iter().zip(0..).collect();
+            // Stable, so the others keep their order.
+            jobs.sort_by_key(|job| wanted.get(&job.asset_id).copied().unwrap_or(usize::MAX));
+            now = now.min(limits.threads * GIVEN_AT_ONCE);
+        }
+        let later = jobs.split_off(now);
+        ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
+            for (at, job) in jobs.iter().enumerate() {
+                between(&mut ws);
+                while !cancel.is_cancelled() && !results.is_ready(at, PATIENCE) {
+                    between(&mut ws);
+                }
+                if cancel.is_cancelled() {
+                    report.remaining = jobs.len() - at + later.len();
+                    break;
+                }
+                let made = results.take(at).unwrap_or_else(|| job.work(&()));
+                ws.borrow().settle(job, made, &mut report)?;
+                on_event(MissingEvent::Done(job.asset_id));
+            }
+            Ok(())
+        })?;
+        jobs = later;
+    }
     tracing::info!(
         complete = report.complete,
         made = report.made,
@@ -251,7 +298,9 @@ impl Workspace {
     }
 
     /// [`make_missing_derivatives`](Self::make_missing_derivatives), letting `interlude` use the
-    /// library between two photos.
+    /// library between two photos and while one is waited for. It takes half of the cores, and the
+    /// photos that `first` names come before the others: it is asked again every few photos. A
+    /// stored picture counts as whole when it has the size that was signed, and is not read.
     ///
     /// # Errors
     ///
@@ -259,6 +308,7 @@ impl Workspace {
     pub fn make_missing_beside(
         &mut self,
         interlude: &mut dyn Interlude,
+        first: &dyn Fn() -> Vec<Uuid>,
         cancel: &CancellationToken,
         on_event: impl FnMut(MissingEvent),
     ) -> Result<MissingDerivatives> {
@@ -269,7 +319,8 @@ impl Workspace {
                     interlude.serve(ws);
                 }
             },
-            Limits::default(),
+            Some(first),
+            Limits::beside_others(),
             cancel,
             on_event,
         )
@@ -281,37 +332,43 @@ impl Workspace {
         cancel: &CancellationToken,
         on_event: impl FnMut(MissingEvent),
     ) -> Result<MissingDerivatives> {
-        make_missing(self, |_| (), limits, cancel, on_event)
+        make_missing(self, |_| (), None, limits, cancel, on_event)
     }
 
-    /// What each photo lacks that this device can make, with those there is nothing to do for
-    /// counted.
-    fn missing_jobs(&self) -> (Vec<Job>, MissingDerivatives) {
-        let mut report = MissingDerivatives::default();
-        let mut jobs = Vec::new();
-        for asset_id in self.asset_ids() {
-            let asset = &self.assets[&asset_id];
-            if asset_is_deleted(asset) {
-                continue;
-            }
-            let lacks = self
-                .derivative_record(asset)
-                .map(|record| self.lacks(asset, &record));
-            if lacks
-                .as_ref()
-                .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
-            {
-                report.complete += 1;
-            } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
-                report.elsewhere += 1;
+    /// What the photo lacks that this device can make. One that there is nothing to do for is counted
+    /// in `report`. `by_size` tells a whole picture by its size alone.
+    fn missing_job(
+        &self,
+        asset_id: &Uuid,
+        by_size: bool,
+        report: &mut MissingDerivatives,
+    ) -> Option<Job> {
+        // It may have gone since the photos were listed.
+        let asset = self.assets.get(asset_id)?;
+        if asset_is_deleted(asset) {
+            return None;
+        }
+        let lacks = self.derivative_record(asset).map(|record| {
+            if by_size {
+                self.lacks_beside(asset, &record, self.sized_ones(asset, &record.manifests()))
             } else {
-                match lacks {
-                    Ok(lacks) => jobs.push(self.job(asset, lacks)),
-                    Err(reason) => report.failed.push(left_alone(asset_id, &reason)),
-                }
+                self.lacks(asset, &record)
+            }
+        });
+        if lacks
+            .as_ref()
+            .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
+        {
+            report.complete += 1;
+        } else if !self.may_derive(asset) || !self.has_original(asset_id) {
+            report.elsewhere += 1;
+        } else {
+            match lacks {
+                Ok(lacks) => return Some(self.job(asset, lacks)),
+                Err(reason) => report.failed.push(left_alone(*asset_id, &reason)),
             }
         }
-        (jobs, report)
+        None
     }
 
     /// Store what was made for `job`, and count in `report` what became of it.
@@ -411,8 +468,17 @@ impl Workspace {
     /// chain. A second manifest after the old one would send the picture twice, or link to one that
     /// is not sent. Once others may have the chain, it goes on.
     fn lacks(&self, asset: &AssetState, record: &DerivativeRecord) -> Lacks {
+        self.lacks_beside(asset, record, self.whole_ones(asset, &record.manifests()))
+    }
+
+    /// [`lacks`](Self::lacks), where the pictures of `whole` are the whole ones.
+    fn lacks_beside(
+        &self,
+        asset: &AssetState,
+        record: &DerivativeRecord,
+        mut whole: Vec<DerivativeManifest>,
+    ) -> Lacks {
         let manifests = &record.manifests();
-        let mut whole = self.whole_ones(asset, manifests);
         let mut anew: Vec<DerivativeRole> = Vec::new();
         for DerivativeManifest { core, .. } in manifests {
             let is_whole = whole
@@ -500,9 +566,7 @@ impl Workspace {
         let whole = if content {
             self.whole_ones(asset, &manifests)
         } else {
-            let mut sized = manifests.clone();
-            sized.retain(|manifest| self.has_signed_size(asset, manifest));
-            sized
+            self.sized_ones(asset, &manifests)
         };
         let can_be_drawn = StillFormat::detect(&[], &asset.ext).is_some_and(|format| {
             SystemDecoder::reads(format)
@@ -525,6 +589,20 @@ impl Workspace {
             .filter(|(_, was_made)| *was_made || can_be_drawn)
             .collect();
         Ok((gaps, withheld))
+    }
+
+    /// Those of `manifests` whose picture is here with the size that was signed. No picture is read,
+    /// so one of zeros passes.
+    fn sized_ones(
+        &self,
+        asset: &AssetState,
+        manifests: &[DerivativeManifest],
+    ) -> Vec<DerivativeManifest> {
+        let sized = manifests.iter();
+        sized
+            .filter(|manifest| self.has_signed_size(asset, manifest))
+            .cloned()
+            .collect()
     }
 
     /// Whether the picture of `manifest` is here with the size that was signed, or the original

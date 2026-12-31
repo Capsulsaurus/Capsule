@@ -926,6 +926,16 @@
     <string name="app_peering_trust_discovered">未ペアリング</string>
     <string name="app_peering_trust_paired">ペアリング済み</string>
     <string name="app_peering_trust_revoked">ペアリング取り消し済み</string>
+    <string name="app_pictures_failed">プレビューを作成できませんでした: %s</string>
+    <string name="app_pictures_how">デコーダーの入手方法</string>
+    <string name="app_pictures_make">プレビューを作成</string>
+    <string name="app_pictures_making">プレビューを作成しています…</string>
+    <string name="app_pictures_no_decoder_given_up">システムのデコーダーが多くのHEIC写真で続けて失敗したため、Capsuleは次に起動するまで使用しません。写真そのものは安全です。</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">HEIC写真を表示するには、CapsuleにFFmpegが必要ですが、ここには見つかりませんでした。写真そのものは安全です。</string>
+    <string name="app_pictures_no_decoder_unfit">このコンピューターにはFFmpeg %sがあります。HEIC写真を表示するには、CapsuleにFFmpeg 7、8、9のいずれかが必要です。写真そのものは安全です。</string>
+    <string name="app_pictures_no_decoder_without_hevc">このコンピューターのFFmpegはHEIC写真を読み込めません。%sにHEVCデコーダーがありません。写真そのものは安全です。</string>
+    <string name="app_pictures_stop">停止</string>
+    <string name="app_pictures_title">サムネイルとプレビュー</string>
     <string name="app_places_approximate">おおよその位置</string>
     <string name="app_places_empty_description">位置情報のある写真がここに表示されます。</string>
     <string name="app_places_empty_title">撮影地なし</string>
@@ -2638,6 +2648,9 @@
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="other">写真とビデオ%d件</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="other">%d枚の写真のプレビューを作成できませんでした。</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">この場所の写真%d枚</item>

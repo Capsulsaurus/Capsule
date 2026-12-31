@@ -21,7 +21,7 @@ use crate::browse::{Filter, Kind, Photo};
 use crate::import::Far;
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
-use crate::pictures::Unreadable;
+use crate::pictures::{NoDecoder, Unreadable};
 use crate::play;
 
 /// The app's strings in one language.
@@ -262,12 +262,48 @@ impl Strings {
                 "app.viewer.unreadable.format",
                 &[("format", Value::Str(format))],
             ),
+            Unreadable::NoDecoder(why) => self.no_decoder(why),
             Unreadable::NotHere => self.get("app.viewer.unreadable.not_here"),
             Unreadable::Other(detail) => self.with(
                 "app.viewer.unreadable.other",
                 &[("detail", Value::Str(detail))],
             ),
         }
+    }
+
+    /// Why no HEIC has a picture on this computer.
+    #[must_use]
+    pub fn no_decoder(&self, why: &NoDecoder) -> String {
+        match why {
+            NoDecoder::WithoutHevc(library) => {
+                let library = library.display().to_string();
+                self.with(
+                    "app.pictures.no_decoder.without_hevc",
+                    &[("library", Value::Str(&library))],
+                )
+            }
+            NoDecoder::Unfit(version) => {
+                let version = version.to_string();
+                self.with(
+                    "app.pictures.no_decoder.unfit",
+                    &[("version", Value::Str(&version))],
+                )
+            }
+            NoDecoder::NoFfmpeg => self.get("app.pictures.no_decoder.no_ffmpeg"),
+            NoDecoder::GivenUp => self.get("app.pictures.no_decoder.given_up"),
+        }
+    }
+
+    /// The making of what was missing came to an end before its time.
+    #[must_use]
+    pub fn pictures_failed(&self, detail: &str) -> String {
+        self.with("app.pictures.failed", &[("detail", Value::Str(detail))])
+    }
+
+    /// Of how many photos no preview could be made.
+    #[must_use]
+    pub fn pictures_left_out(&self, count: usize) -> String {
+        self.counted("app.pictures.left_out", count)
     }
 
     /// Why a video was not opened in the system's player, and what to do about it.
@@ -787,12 +823,11 @@ const fn doing(phase: Phase) -> &'static str {
         Phase::Dating => "app.progress.dating",
         Phase::Preparing => "app.progress.preparing",
         Phase::Importing => "app.progress.importing",
+        Phase::Previewing => "app.pictures.making",
         // Not in a check or an import.
-        Phase::Records
-        | Phase::Originals
-        | Phase::Indexing
-        | Phase::Previewing
-        | Phase::Exporting => "app.progress.working",
+        Phase::Records | Phase::Originals | Phase::Indexing | Phase::Exporting => {
+            "app.progress.working"
+        }
     }
 }
 
