@@ -321,6 +321,22 @@ fn a_tiff_whose_picture_was_not_looked_at_is_never_called_sound() {
     assert_eq!(judged(&parts, "tif"), Judgement::NotChecked);
     let whole: [Field; 2] = [(0x0111, LONG, 1, 38), (0x0117, LONG, 1, 9000)];
     assert_eq!(judged(&tiff(&[&whole], &data), "tif"), Judgement::Sound);
+    // A second picture that does not say how long it is.
+    let first: [Field; 3] = [whole[0], whole[1], (0x014A, LONG, 1, 50)];
+    let second: [Field; 1] = [(0x0111, LONG, 1, 50)];
+    let half_told = tiff(&[&first, &second], &data);
+    assert_eq!(judged(&half_told, "tif"), Judgement::NotChecked);
+    // A scan of so many pages that not each is looked at.
+    for (count, told) in [(64, Judgement::Sound), (65, Judgement::NotChecked)] {
+        let pages: Vec<&[Field]> = vec![&whole; count];
+        let mut scan = tiff(&pages, &data);
+        for page in 1..count {
+            // Each directory of two fields has 30 bytes and ends with where the next one is.
+            let next = 8 + 30 * page;
+            scan[next - 4..next].copy_from_slice(&(next as u32).to_le_bytes());
+        }
+        assert_eq!(judged(&scan, "tif"), told, "{count} pages");
+    }
     let pages: [Field; 3] = [whole[0], whole[1], (0x014A, LONG, 65, 38)];
     assert_eq!(
         judged(&tiff(&[&pages], &data), "tif"),

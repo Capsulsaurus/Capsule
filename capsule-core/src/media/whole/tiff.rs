@@ -166,6 +166,8 @@ impl<R: Read + Seek> Tiff<'_, R> {
             found.is_passed_over = list.is_none();
             found.children = list.unwrap_or_default();
         }
+        // Where only one of the two is there, it does not say how much of the picture there is.
+        found.is_passed_over |= offsets.is_some() != sizes.is_some();
         if let (Some(offsets), Some(sizes)) = (offsets, sizes) {
             found.has_picture = true;
             match self.past(offsets, sizes)? {
@@ -256,7 +258,11 @@ pub(super) fn judge(
             }
         }
         // The next picture of the same level. Where that leads nowhere is no matter.
-        if directory.next > 0 && !seen.contains(&directory.next) && seen.len() < MAX_DIRECTORIES {
+        if directory.next > 0 && !seen.contains(&directory.next) {
+            if seen.len() >= MAX_DIRECTORIES {
+                is_passed_over = true;
+                continue;
+            }
             seen.push(directory.next);
             match tiff.directory(directory.next)? {
                 Some(next) => waiting.push(next),
