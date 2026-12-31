@@ -1,5 +1,6 @@
 //! What the app says, from the catalogs under `locales/`, in the user's language.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
+use capsule_cli::import_report::kinds_not_checked;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
@@ -497,6 +499,18 @@ impl Strings {
             .collect()
     }
 
+    /// How many files are of `kinds` that are not checked for damage, if there are any.
+    fn not_checked(&self, kinds: &BTreeMap<String, usize>) -> Option<String> {
+        let count = i64::try_from(kinds.values().sum::<usize>()).unwrap_or(i64::MAX);
+        let named = kinds_not_checked(kinds);
+        let args = [
+            ("count", Value::Int(count)),
+            ("kinds", Value::Str(&named)),
+            ("command", Value::Str("capsule inspect --decode")),
+        ];
+        (count > 0).then(|| self.with("app.import_folders.count.not_checked", &args))
+    }
+
     /// What an import would do, a sentence for each thing there is to say.
     #[must_use]
     pub fn dry_run(&self, report: &DryRunReport, size: Size) -> Vec<String> {
@@ -517,6 +531,9 @@ impl Strings {
             ),
             ("damaged_taken", report.damaged_included),
             ("cannot_tell", report.cannot_tell),
+        ]));
+        said.extend(self.not_checked(&report.not_checked_kinds));
+        said.extend(self.counts(&[
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
@@ -579,6 +596,9 @@ impl Strings {
                 "left_damaged",
                 summary.damaged_count() + summary.beside_damaged_count(),
             ),
+        ]));
+        said.extend(self.not_checked(&summary.not_checked));
+        said.extend(self.counts(&[
             ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),

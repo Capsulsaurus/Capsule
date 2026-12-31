@@ -2839,6 +2839,10 @@
     "message": "Perhaps damaged, and imported all the same: {count}",
     "context": "Line of the report of a check. {count} is a number of photos and videos that look odd, as some undamaged files do too. They are imported."
   },
+  "app.import_folders.count.not_checked": {
+    "message": "Not checked for damage, because Capsule can't check these formats yet: {count} ({kinds}). {command} finds more.",
+    "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are imported and may be damaged without Capsule knowing it. {kinds} lists the endings of their names with a number for each, such as .mkv: 2, .png: 1. {command} is a command for the terminal, which decodes the photos, and is not translated."
+  },
   "app.import_folders.no_extension": {
     "message": "Without an extension",
     "context": "Stands for the files whose name has no extension such as .jpg."

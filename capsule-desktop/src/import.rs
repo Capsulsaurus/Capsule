@@ -179,7 +179,8 @@ impl Doubtful {
             match file.verdict {
                 Some(FileVerdict::Damaged) => all.add_damaged(doubt),
                 Some(FileVerdict::CannotTell) => all.perhaps.push(doubt),
-                Some(FileVerdict::Sound) | None => {}
+                // Those that were not checked are counted by their kinds.
+                Some(FileVerdict::Sound | FileVerdict::NotChecked) | None => {}
             }
         }
         all

@@ -992,7 +992,8 @@ pub(crate) fn say_unrecognised(facts: &mut Facts, count: usize) {
 }
 
 /// The `kinds` of files that were not checked for damage, with their numbers.
-pub(crate) fn kinds_not_checked(kinds: &BTreeMap<String, usize>) -> String {
+#[must_use]
+pub fn kinds_not_checked(kinds: &BTreeMap<String, usize>) -> String {
     let kinds: Vec<String> = kinds
         .iter()
         .map(|(kind, files)| format!(".{kind}: {files}"))

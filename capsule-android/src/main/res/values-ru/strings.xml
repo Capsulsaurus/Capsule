@@ -677,6 +677,7 @@
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
     <string name="app_import_folders_count_lost_before">Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: %s</string>
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>
+    <string name="app_import_folders_count_not_checked">Не проверены на повреждения, потому что Capsule пока не умеет проверять эти форматы: %1$s (%2$s). %3$s находит больше.</string>
     <string name="app_import_folders_count_not_joined">Импортировано, но показано отдельно от своего фото: %s</string>
     <string name="app_import_folders_count_not_reached">Не обработано до остановки: %s</string>
     <string name="app_import_folders_count_put_back">Оригиналы, утраченные медиатекой, которые восстанавливаются из этих файлов: %s</string>

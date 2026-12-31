@@ -685,6 +685,7 @@
   "app.import_folders.count.links": "指向文件夹的链接（未跟随）：{count}",
   "app.import_folders.count.lost_before": "资料库丢失后作为新照片导入、不带原来的相簿、编辑和评分的照片：{count}",
   "app.import_folders.count.no_preview": "Capsule 尚无法显示的格式：{count}",
+  "app.import_folders.count.not_checked": "未检查是否损坏，因为 Capsule 尚无法检查这些格式：{count}（{kinds}）。{command} 能发现更多问题。",
   "app.import_folders.count.not_joined": "已导入，但与所属照片分开显示：{count}",
   "app.import_folders.count.not_reached": "停止前未处理：{count}",
   "app.import_folders.count.put_back": "资料库丢失后从这些文件恢复的原件：{count}",

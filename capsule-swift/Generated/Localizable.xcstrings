@@ -57909,6 +57909,88 @@
         }
       }
     },
+    "app.import_folders.count.not_checked": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تُفحص بحثًا عن التلف، لأن Capsule لا يستطيع فحص هذه التنسيقات بعد: %1$@ (%2$@). يكتشف الأمر %3$@ المزيد."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht auf Schäden geprüft, weil Capsule diese Formate noch nicht prüfen kann: %1$@ (%2$@). %3$@ findet mehr."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not checked for damage, because Capsule can't check these formats yet: %1$@ (%2$@). %3$@ finds more."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin comprobar si están dañados, porque Capsule todavía no puede comprobar estos formatos: %1$@ (%2$@). %3$@ encuentra más."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sans vérification des dommages, car Capsule ne peut pas encore vérifier ces formats : %1$@ (%2$@). %3$@ en trouve davantage."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "क्षति के लिए जाँची नहीं गईं, क्योंकि Capsule अभी इन फ़ॉर्मैट की जाँच नहीं कर सकता: %1$@ (%2$@)। %3$@ और भी ढूँढता है।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non controllati per eventuali danni, perché Capsule non può ancora controllare questi formati: %1$@ (%2$@). %3$@ ne trova di più."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule がまだ確認できない形式のため、破損を確認していないファイル: %1$@ (%2$@)。%3$@ ならさらに見つけられます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule이 아직 검사할 수 없는 형식이라 손상 여부를 확인하지 않은 파일: %1$@ (%2$@). %3$@ 명령은 더 많이 찾아냅니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem verificação de danos, porque o Capsule ainda não consegue verificar estes formatos: %1$@ (%2$@). %3$@ encontra mais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не проверены на повреждения, потому что Capsule пока не умеет проверять эти форматы: %1$@ (%2$@). %3$@ находит больше."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未检查是否损坏，因为 Capsule 尚无法检查这些格式：%1$@（%2$@）。%3$@ 能发现更多问题。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未檢查是否損壞，因為 Capsule 尚無法檢查這些格式：%1$@（%2$@）。%3$@ 能發現更多問題。"
+          }
+        }
+      }
+    },
     "app.import_folders.count.not_joined": {
       "localizations": {
         "ar": {

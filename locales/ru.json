@@ -3359,6 +3359,11 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
+  "app.import_folders.count.not_checked": {
+    "message": "Не проверены на повреждения, потому что Capsule пока не умеет проверять эти форматы: {count} ({kinds}). {command} находит больше.",
+    "origin": "machine",
+    "source": "0c663a0ea3b7af8e"
+  },
   "app.import_folders.count.damaged": {
     "message": "Импортировано, но изображение не читается: {count}",
     "origin": "machine",

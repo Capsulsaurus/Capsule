@@ -3359,6 +3359,11 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
+  "app.import_folders.count.not_checked": {
+    "message": "Capsule이 아직 검사할 수 없는 형식이라 손상 여부를 확인하지 않은 파일: {count} ({kinds}). {command} 명령은 더 많이 찾아냅니다.",
+    "origin": "machine",
+    "source": "0c663a0ea3b7af8e"
+  },
   "app.import_folders.count.damaged": {
     "message": "가져왔지만 이미지를 읽을 수 없음: {count}",
     "origin": "machine",

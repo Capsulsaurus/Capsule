@@ -685,6 +685,7 @@
   "app.import_folders.count.links": "[Ļîñķš ţö ƒöļðéŕš, ñöţ ƒöļļöŵéð: {count} one two three]",
   "app.import_folders.count.lost_before": "[Þĥöţöš ţĥåţ ţĥé ļîƀŕåŕý ĥåð ļöšţ åñð ţĥåţ çöɱé îñ åš ñéŵ öñéš, ŵîţĥöûţ ţĥéîŕ öļð åļƀûɱ, éðîţš åñð ŕåţîñĝ: {count} one two three four five six seven eight]",
   "app.import_folders.count.no_preview": "[Îñ å ƒöŕɱåţ Çåþšûļé çåñ'ţ šĥöŵ ýéţ: {count} one two three]",
+  "app.import_folders.count.not_checked": "[Ñöţ çĥéçķéð ƒöŕ ðåɱåĝé, ƀéçåûšé Çåþšûļé çåñ'ţ çĥéçķ ţĥéšé ƒöŕɱåţš ýéţ: {count} ({kinds}). {command} ƒîñðš ɱöŕé. one two three four five six]",
   "app.import_folders.count.not_joined": "[Îɱþöŕţéð, ƀûţ šĥöŵñ åþåŕţ ƒŕöɱ ţĥé þĥöţö ţĥéý ƀéļöñĝ ţö: {count} one two three four]",
   "app.import_folders.count.not_reached": "[Ñöţ ŕéåçĥéð ƀéƒöŕé îţ šţöþþéð: {count} one two three]",
   "app.import_folders.count.put_back": "[Öŕîĝîñåļš ţĥåţ ţĥé ļîƀŕåŕý ĥåð ļöšţ åñð ţĥåţ çöɱé ƀåçķ ƒŕöɱ ţĥéšé ƒîļéš: {count} one two three four five six]",
