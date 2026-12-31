@@ -36,6 +36,7 @@ status: 8
       "derivatives": null,
       "error": "failed to read [SCRATCH]/source/broken.jpg: No such file or directory (os error 2)",
       "left_because": null,
+      "not_decoded": null,
       "not_taken": [],
       "path": "[SCRATCH]/source/broken.jpg",
       "pictures_not_written": null,
