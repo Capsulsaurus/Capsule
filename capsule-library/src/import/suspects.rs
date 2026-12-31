@@ -5,18 +5,19 @@
 //! file begins with the same bytes proves nothing, since a photo that was taken out of a motion photo
 //! does too. It only names the whole copy of a file that is damaged.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::import::group::is_media;
 use capsule_core::media::RawshiftDecoder;
-use capsule_core::media::whole::{Damage, HEAD, Judgement, Passing};
+use capsule_core::media::whole::{Damage, HEAD, Judgement, Passed, Passing};
+use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat};
-use crate::import::planner::ImportActionPlan;
+use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
 use crate::lifecycle::Workspace;
 use crate::progress::Progress;
 
@@ -26,7 +27,7 @@ const MAX_COMPARED: usize = 32;
 /// The largest JPEG that is decoded to tell whether its picture is all there.
 const MAX_DECODED: u64 = 256 * 1024 * 1024;
 
-/// A file that is not plainly sound.
+/// A file that is not plainly sound, or that was not checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suspect {
     /// What it is, with the reason.
@@ -52,6 +53,8 @@ pub struct Looked {
     head: Option<Hash32>,
     twice: Option<Hash32>,
     judgement: Judgement,
+    /// Whether only its hash is known, by the record of an earlier run.
+    pub(crate) is_recorded: bool,
 }
 
 impl Looked {
@@ -63,6 +66,20 @@ impl Looked {
             head: None,
             twice: None,
             judgement: Judgement::Sound,
+            is_recorded: true,
+        }
+    }
+
+    /// Whether it could not be checked for damage.
+    pub(crate) fn is_not_checked(&self) -> bool {
+        self.judgement == Judgement::NotChecked
+    }
+
+    /// What proves that the file is damaged.
+    pub(crate) const fn damage(&self) -> Option<Damage> {
+        match self.judgement {
+            Judgement::Damaged(damage) => Some(damage),
+            _ => None,
         }
     }
 }
@@ -83,28 +100,61 @@ pub(crate) fn look_at(path: &Path, progress: &Progress) -> io::Result<Looked> {
         }
     }
     drop(counted);
-    let passed = passing.end();
-    let mut judgement = Judgement::Sound;
-    if is_media(path) {
-        let ext = path.extension().unwrap_or_default().to_string_lossy();
-        judgement = passed.judge(&ext.to_lowercase(), &mut file)?;
-        if judgement.needs_a_decoder() && file.len()? <= MAX_DECODED {
-            let mut bytes = Vec::new();
-            file.seek(SeekFrom::Start(0))?;
-            file.read_to_end(&mut bytes)?;
-            judgement = judgement.settle(&bytes, &RawshiftDecoder);
-        }
-        if judgement != Judgement::Sound {
-            tracing::debug!(path = %path.display(), ?judgement, "import: a file is not plainly sound");
-        }
-    }
+    let len = file.len()?;
+    judged(path, &passing.end(), len, &mut file)
+}
+
+/// What is told of the file at `path`, whose bytes `passed`, and which is a photo or video by its name.
+/// What did not show in passing is read from `file`, which has the same `len` bytes.
+pub(crate) fn judged(
+    path: &Path,
+    passed: &Passed,
+    len: u64,
+    file: &mut (impl Read + Seek),
+) -> io::Result<Looked> {
+    let judgement = if is_media(path) {
+        judge(path, passed, len, file)?
+    } else {
+        Judgement::Sound
+    };
     Ok(Looked {
         hash: passed.hash,
         only_zeros: passed.only_zeros,
         head: passed.head,
         twice: passed.twice,
         judgement,
+        is_recorded: false,
     })
+}
+
+/// Whether the file at `path`, whatever its name, is whole. The rest is as for [`judged`].
+pub(crate) fn judge(
+    path: &Path,
+    passed: &Passed,
+    len: u64,
+    file: &mut (impl Read + Seek),
+) -> io::Result<Judgement> {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let mut judgement = passed.judge(&ext.to_lowercase(), file)?;
+    if judgement.needs_a_decoder() && len <= MAX_DECODED {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_end(&mut bytes)?;
+        judgement = judgement.settle(&bytes, &RawshiftDecoder);
+    }
+    if judgement != Judgement::Sound {
+        tracing::debug!(path = %path.display(), ?judgement, "import: a file is not plainly sound");
+    }
+    Ok(judgement)
+}
+
+/// What became of a file of a run, for the search of whole copies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunEnd {
+    /// It was left because it is damaged.
+    Damaged,
+    /// The library has it as the asset with this id.
+    In(Uuid),
 }
 
 /// What was told of the files of a run, to name what the damaged ones are copies of.
@@ -136,33 +186,96 @@ impl Looks {
         }
     }
 
-    /// The suspects among the files that `plan` imports. A copy of a file that is imported or held
-    /// is told of as that.
-    pub(crate) fn suspects(
-        self,
+    /// The suspects among the files of `plan`, but for the copies of another file of it. One that the
+    /// library knows is among them, because the library may have lost it, and then it is imported.
+    pub(crate) fn of_plan(
+        &self,
         plan: &ImportActionPlan,
         db: &DatabaseDriver,
     ) -> Result<BTreeMap<PathBuf, Suspect>, rusqlite::Error> {
-        let imports = plan.actions.iter().filter(|(_, d)| d.imports());
-        let imported: std::collections::HashSet<&Path> = imports
-            .flat_map(|(c, d)| c.source_paths.iter().filter(|path| !d.holds(path)))
+        let copies = |d: &ImportDecision, path: &Path| {
+            let by = |held: &HeldMember| matches!(held.by, Holder::EarlierFile { .. });
+            d.held().iter().any(|held| held.path == path && by(held))
+        };
+        let files = plan.actions.iter();
+        let wanted: HashSet<&Path> = files
+            .flat_map(|(c, d)| c.source_paths.iter().filter(|path| !copies(d, path)))
+            .chain(plan.unfit.iter().map(|(path, _)| path))
             .map(PathBuf::as_path)
             .collect();
+        let as_file = |path: &Path| (path.to_path_buf(), CopyOf::File(path.to_path_buf()));
+        let known = |half: &Hash32| {
+            let row = db.find_by_hash(&half.to_hex())?;
+            Ok(row.map(|row| CopyOf::Asset(row.uuid)))
+        };
+        self.named(|path| wanted.contains(path), as_file, known)
+    }
+
+    /// The damaged files among those of a run that ended in `ends`. A whole copy that the library has
+    /// now is named as its asset, and looked at there if its source is gone. One in the trash is not.
+    pub(crate) fn of_run(
+        &self,
+        workspace: &Workspace,
+        ends: &HashMap<&Path, RunEnd>,
+    ) -> BTreeMap<PathBuf, Suspect> {
+        let was_left = |path: &Path| ends.get(path) == Some(&RunEnd::Damaged);
+        let place = |path: &Path| match ends.get(path) {
+            // A photo in the trash is no copy to rely on. The file it is a copy of is, if it is there.
+            Some(RunEnd::In(asset)) if !(workspace.is_trashed(asset) && path.exists()) => {
+                let moved = workspace.original_path(asset).filter(|_| !path.exists());
+                let at = moved.unwrap_or_else(|| path.to_path_buf());
+                (at, CopyOf::Asset(asset.to_string()))
+            }
+            _ => (path.to_path_buf(), CopyOf::File(path.to_path_buf())),
+        };
+        let known = |half: &Hash32| {
+            let row = workspace.db().find_by_hash(&half.to_hex())?;
+            Ok(row.map(|row| CopyOf::Asset(row.uuid)))
+        };
+        let mut found = self.named(was_left, place, known).and_then(|mut suspects| {
+            look_in_library(&mut suspects, workspace)?;
+            Ok(suspects)
+        });
+        if let Err(error) = &found {
+            // The import is done. That the copies are not named does not make it fail.
+            tracing::warn!(%error, "import: the whole copies of damaged files were not looked for");
+            let left = self.suspects.iter().filter(|(path, ..)| was_left(path));
+            let unnamed = left.map(|(path, judgement, ..)| {
+                let judgement = judgement.clone();
+                (
+                    path.clone(),
+                    Suspect {
+                        judgement,
+                        copy_of: None,
+                    },
+                )
+            });
+            found = Ok(unnamed.collect());
+        }
+        found.unwrap_or_default()
+    }
+
+    /// The suspects that are `wanted`. `place` is where a file of the run is now, and how it is named,
+    /// and `known` the photo of the library with a hash.
+    fn named(
+        &self,
+        wanted: impl Fn(&Path) -> bool,
+        place: impl Fn(&Path) -> (PathBuf, CopyOf),
+        known: impl Fn(&Hash32) -> Result<Option<CopyOf>, rusqlite::Error>,
+    ) -> Result<BTreeMap<PathBuf, Suspect>, rusqlite::Error> {
         let mut suspects = BTreeMap::new();
         for (path, judgement, head, twice) in &self.suspects {
-            if !imported.contains(path.as_path()) {
+            if !wanted(path) {
                 continue;
             }
             let copy_of = match (judgement, twice) {
                 (Judgement::Damaged(Damage::WrittenTwice { .. }), Some(half)) => {
                     match self.whole.get(half) {
-                        Some(path) => Some(CopyOf::File(path.clone())),
-                        None => {
-                            (db.find_by_hash(&half.to_hex())?).map(|row| CopyOf::Asset(row.uuid))
-                        }
+                        Some(path) => Some(place(path).1),
+                        None => known(half)?,
                     }
                 }
-                (Judgement::Damaged(_), _) => self.longer(path, *head).map(CopyOf::File),
+                (Judgement::Damaged(_), _) => self.longer(path, *head, &place),
                 _ => None,
             };
             let judgement = judgement.clone();
@@ -172,63 +285,147 @@ impl Looks {
     }
 
     /// A file of the run that begins with all the bytes of the one at `path`, whose start is `head`.
-    fn longer(&self, path: &Path, head: Option<Hash32>) -> Option<PathBuf> {
-        let alike = self.by_head.get(&head?)?.iter();
-        let mut alike = alike.map(|(other, _)| other).take(MAX_COMPARED);
-        alike.find(|other| begins_with(other, path)).cloned()
+    fn longer(
+        &self,
+        path: &Path,
+        head: Option<Hash32>,
+        place: impl Fn(&Path) -> (PathBuf, CopyOf),
+    ) -> Option<CopyOf> {
+        let alike = self.by_head.get(&head?)?.iter().take(MAX_COMPARED);
+        let mut alike = alike.map(|(other, _)| place(other));
+        let (_, name) = alike.find(|(at, _)| begins_with(at, path))?;
+        Some(name)
     }
 }
 
 impl ImportActionPlan {
     /// Look in the library for what the damaged files are copies of, where the sources had nothing:
-    /// among the photos with the name of the file. One of another name is not found. A photo that was
-    /// found by its hash is named only if its original is here.
+    /// among the photos with the name of the file. One of another name is not found. A photo is named
+    /// only if it is not in the trash, and its original is here and has the bytes.
     ///
     /// # Errors
     ///
     /// The index could not be read.
     pub fn look_for_whole_copies(&mut self, workspace: &Workspace) -> Result<(), rusqlite::Error> {
-        for (path, suspect) in &mut self.suspects {
-            // The index knows a photo whose original is lost or elsewhere too.
-            if let (Judgement::Damaged(Damage::WrittenTwice { half }), Some(CopyOf::Asset(id))) =
-                (&suspect.judgement, &suspect.copy_of)
-            {
-                let original = id.parse().ok().and_then(|id| workspace.original_path(&id));
-                let len = original
-                    .and_then(|path| path.metadata().ok())
-                    .map(|m| m.len());
-                suspect.copy_of.take_if(|_| len != Some(*half));
-            }
-            let damaged = matches!(suspect.judgement, Judgement::Damaged(_));
-            if !damaged || suspect.copy_of.is_some() {
-                continue;
-            }
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let named = workspace.db().assets_named(&name, MAX_COMPARED)?;
-            let found = named.into_iter().find(|id| {
-                let original = workspace.original_path(id);
-                original.is_some_and(|original| begins_with(&original, path))
-            });
-            suspect.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
+        look_in_library(&mut self.suspects, workspace)
+    }
+}
+
+/// The original of the asset `id`, unless it is in the trash: whoever empties that deletes it.
+fn kept_original(workspace: &Workspace, id: &Uuid) -> Option<PathBuf> {
+    let original = workspace.original_path(id);
+    original.filter(|_| !workspace.is_trashed(id))
+}
+
+/// Whether the asset `id` is not in the trash, and its original has the bytes that the damaged file at
+/// `path` has once. The index knows a photo whose original is lost, elsewhere or changed on the disk too.
+fn holds(workspace: &Workspace, id: &Uuid, path: &Path, damage: Damage) -> bool {
+    kept_original(workspace, id).is_some_and(|original| match damage {
+        // An import that was told to take damaged files may have brought in a half that is one.
+        Damage::WrittenTwice { half } => {
+            is_the_first(&original, path, half) && !is_damaged(&original)
         }
+        _ => begins_with(&original, path),
+    })
+}
+
+/// Name for each damaged one of `suspects` without a whole copy the photo of the library that is one.
+/// A photo that was named before gives way to another one with its hash if it is in the trash or its
+/// original does not have the bytes.
+fn look_in_library(
+    suspects: &mut BTreeMap<PathBuf, Suspect>,
+    workspace: &Workspace,
+) -> Result<(), rusqlite::Error> {
+    suspects
+        .iter_mut()
+        .try_for_each(|(path, suspect)| suspect.look_for_whole_copy(path, workspace))
+}
+
+impl Suspect {
+    /// [`ImportActionPlan::look_for_whole_copies`] for this one, the file at `path`. Files are read for
+    /// it, so whoever shares the library with others gives it back between two.
+    ///
+    /// # Errors
+    ///
+    /// The index could not be read.
+    pub fn look_for_whole_copy(
+        &mut self,
+        path: &Path,
+        workspace: &Workspace,
+    ) -> Result<(), rusqlite::Error> {
+        let Judgement::Damaged(damage) = self.judgement else {
+            return Ok(());
+        };
+        if let Some(CopyOf::Asset(id)) = &self.copy_of {
+            let named: Option<Uuid> = id.parse().ok();
+            let mut found = named.filter(|id| holds(workspace, id, path, damage));
+            if found.is_none() {
+                if named.is_some_and(|id| workspace.is_trashed(&id)) {
+                    tracing::debug!(path = %path.display(), asset = %id, "import: a photo in the trash is no whole copy");
+                } else {
+                    tracing::warn!(path = %path.display(), asset = %id, "import: the original of a photo is not here, is damaged, or does not have the bytes that its record says");
+                }
+                let hash = named.and_then(|id| workspace.asset(&id));
+                let same = match hash {
+                    Some(asset) => workspace.db().ids_by_hash(&asset.sidecar.hash.to_hex())?,
+                    None => Vec::new(),
+                };
+                let mut same = same.iter().filter_map(|id| id.parse().ok());
+                found = same.find(|id| holds(workspace, id, path, damage));
+            }
+            self.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
+        }
+        if self.copy_of.is_some() {
+            return Ok(());
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let named = workspace.db().assets_named(&name, MAX_COMPARED)?;
+        let found = named.into_iter().find(|id| {
+            let original = kept_original(workspace, id);
+            original.is_some_and(|original| begins_with(&original, path) && !is_damaged(&original))
+        });
+        self.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
         Ok(())
     }
+}
+
+/// Whether the file at `path` is damaged too, or does not read. It is read whole for that, which only
+/// happens to one that holds all the bytes of a damaged file.
+fn is_damaged(path: &Path) -> bool {
+    let looked = look_at(path, &Progress::default());
+    looked.map_or(true, |looked| looked.damage().is_some())
 }
 
 /// Whether the file `whole` is longer than `part` and begins with all of its bytes. The end of `part`
 /// is compared first, because many files of one camera begin alike. A file that does not read is no
 /// answer.
 fn begins_with(whole: &Path, part: &Path) -> bool {
-    let compared = || -> io::Result<bool> {
-        let mut files = [SourceFile::open(whole)?, SourceFile::open(part)?];
+    compared(whole, part, |files| {
         let len = files[1].len()?;
         if files[0].len()? <= len || len == 0 {
             return Ok(false);
         }
         let end = len.saturating_sub(HEAD);
-        Ok(same(&mut files, end, len - end)? && same(&mut files, 0, end)?)
-    };
-    compared().unwrap_or_else(|error| {
+        Ok(same(files, end, len - end)? && same(files, 0, end)?)
+    })
+}
+
+/// Whether the file `whole` is the first `half` bytes of `twice`, and no more.
+fn is_the_first(whole: &Path, twice: &Path, half: u64) -> bool {
+    compared(whole, twice, |files| {
+        Ok(files[0].len()? == half && same(files, 0, half)?)
+    })
+}
+
+/// What `compare` says of the files `whole` and `part`. A file that does not read is no answer.
+fn compared(
+    whole: &Path,
+    part: &Path,
+    compare: impl Fn(&mut [SourceFile; 2]) -> io::Result<bool>,
+) -> bool {
+    let opened = || Ok([SourceFile::open(whole)?, SourceFile::open(part)?]);
+    let answer = opened().and_then(|mut files| compare(&mut files));
+    answer.unwrap_or_else(|error: io::Error| {
         tracing::warn!(whole = %whole.display(), part = %part.display(), %error, "import: two files could not be compared");
         false
     })

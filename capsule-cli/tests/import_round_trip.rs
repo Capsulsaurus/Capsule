@@ -950,7 +950,7 @@ fn a_photo_dated_by_its_file_says_so_and_is_found_later() {
     std::fs::remove_dir_all(&fx.source).expect("start over");
     std::fs::create_dir_all(&fx.source).expect("a source");
     let scan = fx.source.join("scan.jpg");
-    std::fs::write(&scan, b"\xFF\xD8\xFF a scan").expect("write a photo");
+    std::fs::write(&scan, b"\xFF\xD8\xFF\xD9 a scan").expect("write a photo");
     let file = std::fs::File::options().write(true).open(&scan).unwrap();
     file.set_modified(
         std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_646_370_367),
@@ -1158,7 +1158,7 @@ fn files_of(library: &Path) -> BTreeSet<PathBuf> {
 #[test]
 fn a_dry_run_and_the_import_agree_on_every_count() {
     let fx = fixture();
-    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1";
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1\0\0\0\x0Cmeta\0\0\0\0";
     for (name, bytes) in [
         ("copies/renamed.jpg", &fx.image[..]),
         ("phone/IMG_1.HEIC", heic),
@@ -1212,10 +1212,13 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         "empty",
         "beside_empty",
         "other_empty",
+        "damaged",
+        "beside_damaged",
         "sidecars_without_pair",
         "excluded",
         "links_not_followed",
         "derivatives_deferred",
+        "unrecognised",
     ] {
         assert_eq!(count(&dry, name), count(&done, name), "{name}");
     }
@@ -1231,6 +1234,7 @@ fn a_dry_run_and_the_import_agree_on_every_count() {
         2,
         "the HEIC and the video"
     );
+    assert_eq!(count(&dry, "unrecognised"), 1, "the document");
     let foretold: BTreeMap<String, String> = statuses(&dry)
         .into_iter()
         .map(|(path, status)| (path, status.replace("would_import", "imported")))
@@ -2672,7 +2676,9 @@ fn a_dry_run_lists_the_damaged_files_and_their_whole_copies() {
     let files = report["outcomes"].as_array().expect("a list of files");
     let verdicts: Vec<_> = files.iter().map(|file| &file["verdict"]).collect();
     let (damaged, unsure) = ("damaged", "cannot_tell");
-    let expected = serde_json::json!([damaged, null, damaged, "sound", unsure, damaged]);
+    // The index of the longer recording is empty, so nothing says that it is whole.
+    let expected = [damaged, "not_checked", damaged, "sound", unsure, damaged];
+    let expected = serde_json::json!(expected);
     assert_eq!(serde_json::json!(verdicts), expected);
     for (name, count) in [
         ("damaged", 3),
@@ -2707,6 +2713,74 @@ fn a_dry_run_lists_the_damaged_files_and_their_whole_copies() {
         "{told}"
     );
     assert!(!told.contains("d.jpg ("), "a trailer is usual:\n{told}");
+}
+
+/// The import that follows such a dry run: what is damaged stays and is named with its whole copy, the
+/// run says so with its exit code, and `--include-damaged` takes it.
+#[test]
+fn an_import_leaves_damaged_files_and_names_their_whole_copies() {
+    let fx = fixture();
+    let photos = fx.home.join("photos");
+    std::fs::create_dir(&photos).expect("create the source");
+    let data: Vec<u8> = (0..30_000_u32)
+        .map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let video = [
+        &b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x75\x38mdat"[..],
+        &data,
+        b"\0\0\0\x08moov",
+    ]
+    .concat();
+    write_files(
+        &photos,
+        &[
+            ("cut.mp4", &video[..20_000]),
+            ("twice.mp4", &[&video[..], &video].concat()),
+            ("twice.xmp", b"<x/>"),
+            ("whole.mp4", &video),
+            ("z.mov", &video[..9_000]),
+        ],
+    );
+    let run = |more: &[&str], code: i32| {
+        let args = ["import", path(&photos), "--library", path(&fx.library)];
+        let args = [&args[..], &["--passphrase-stdin"], more].concat();
+        let out = spawn(&fx.home, &args, true);
+        let told = String::from_utf8(out.stdout).expect("text");
+        assert_eq!(out.status.code(), Some(code), "{more:?}: {told}");
+        told
+    };
+    let json = |told: String| -> serde_json::Value { serde_json::from_str(&told).expect("JSON") };
+    let dry = json(run(&["--dry-run", "--json"], 0));
+    let told = run(&["--dry-run"], 0);
+    let (_, summary) = told.split_once("Needs attention:").expect("a summary");
+    assert_eq!(summary.matches("twice.mp4").count(), 1, "{summary}");
+    let done = json(run(&["--json"], 8));
+    for report in [&dry, &done] {
+        assert_eq!(report["damaged"], 3);
+        assert_eq!(report["beside_damaged"], 1);
+    }
+    assert_eq!(
+        (&dry["would_import"], &done["imported"]),
+        (&1.into(), &1.into())
+    );
+    assert_eq!(statuses(&dry).len(), statuses(&done).len());
+    let (_, asset) = sole_asset_on_disk(&fx.library);
+    let files = done["damaged_files"].as_array().expect("a list");
+    assert_eq!(files.len(), 3);
+    for file in files {
+        assert_eq!(file["copy_of_asset"], asset.to_string(), "{file}");
+    }
+    assert_eq!(files_of(&photos).len(), 5, "nothing is deleted");
+
+    let told = run(&[], 8);
+    assert!(
+        told.contains("Damaged, and there is a whole copy:"),
+        "{told}"
+    );
+    assert!(told.contains("3 are damaged"), "{told}");
+    let all = json(run(&["--include-damaged", "--json"], 0));
+    assert_eq!((&all["imported"], &all["damaged"]), (&4.into(), &0.into()));
+    run(&[], 0);
 }
 
 /// A library nobody has imported into yet has no account, and a dry run does not make one.

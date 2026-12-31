@@ -5,6 +5,7 @@ use std::path::Path;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
+use capsule_core::media::whole::Damage;
 use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::CullFlag;
 use jiff::Timestamp;
@@ -1112,14 +1113,15 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
 
 /// An empty file is not uploaded in place of a photo, nor a duplicate of another empty one.
 #[test]
-fn a_streamed_run_leaves_empty_files_and_streams_those_beside_them() {
+fn a_streamed_run_leaves_empty_and_damaged_files_and_streams_those_beside_them() {
     let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let mut ws = signed_workspace(lib_dir.path());
-    let files: [(&str, &[u8]); 4] = [
+    let files: [(&str, &[u8]); 5] = [
         ("a.jpg", b""),
         ("a.arw", b"raw"),
         ("b.mp4", b""),
         ("c.heic", &[0; 9000]),
+        ("d.mp4", b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x63mdat"),
     ];
     write_newest_first(src.path(), &files);
     let report = stream(&mut ws, src.path());
@@ -1136,8 +1138,11 @@ fn a_streamed_run_leaves_empty_files_and_streams_those_beside_them() {
         state("c.heic"),
         StreamedState::Empty(EmptyFile::OnlyZeros(9000))
     );
+    let unfinished = DamagedFile::Itself(Damage::Unfinished);
+    assert_eq!(state("d.mp4"), StreamedState::Damaged(unfinished));
+    assert!(report.damaged.contains_key(&src.path().join("d.mp4")));
     assert_eq!(state("a.arw"), StreamedState::Released);
-    assert_eq!(report.outcomes.len(), 4);
+    assert_eq!(report.outcomes.len(), 5);
     assert_eq!(ws.asset_ids().len(), 1);
     assert!(src.path().join("b.mp4").exists());
 }
@@ -1469,8 +1474,8 @@ fn a_file_that_is_gone_makes_no_album_when_streamed() {
     assert_eq!(names, ["Imports", "b"]);
 }
 
-/// The window stacks a pair that lies apart under one folder by its copy in another, in the album
-/// that holds both.
+/// The window stacks a pair that lies apart under one folder and together in another, in the album of
+/// the one that has it together.
 #[test]
 fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
     let src = TempDir::new().unwrap();
@@ -1490,7 +1495,7 @@ fn a_streamed_pair_apart_in_one_album_is_stacked_by_its_copy() {
         .iter()
         .map(|id| ws.asset(id).unwrap())
         .map(|asset| {
-            assert_eq!(ws.album_name(&asset.album_id), Some("x"));
+            assert_eq!(ws.album_name(&asset.album_id), Some("y"));
             let stack = asset.sidecar.stack_membership.get();
             stack.and_then(Option::as_ref).map(|stack| stack.stack_id)
         })
@@ -1787,4 +1792,34 @@ fn a_streamed_photo_takes_the_place_of_one_of_which_nothing_is_left() {
     let row = ws.db().find_by_uuid(&lost.to_string()).unwrap();
     assert!(row.is_none(), "its row is gone");
     assert_eq!(ws.check(false).findings, []);
+}
+
+/// #2158, through the window: a newer copy does not part a pair, and one that came before is named.
+#[test]
+fn a_newer_copy_does_not_part_a_streamed_pair() {
+    let copy: (&str, &[u8]) = ("b/1.jpg", b"the jpeg");
+    let pair: [(&str, &[u8]); 2] = [("a/1.arw", b"the raw"), ("a/1.jpg", b"the jpeg")];
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_newest_first(src.path(), &[copy, pair[0], pair[1]]);
+    let mut ws = signed_workspace(lib.path());
+    let report = stream_folders(&mut ws, src.path(), || ());
+    assert_eq!((report.released_count(), report.not_joined), (2, vec![]));
+    for id in ws.asset_ids() {
+        let asset = ws.asset(&id).unwrap();
+        assert_eq!(ws.album_name(&asset.album_id), Some("a"));
+    }
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    write_newest_first(src.path(), &[copy]);
+    stream_folders(&mut ws, src.path(), || ());
+    write_newest_first(src.path(), &pair);
+    let report = stream_folders(&mut ws, src.path(), || ());
+    let [apart] = &report.not_joined[..] else {
+        panic!("{:?}", report.not_joined);
+    };
+    assert_eq!(apart.path, src.path().join("a/1.arw"));
+    assert_eq!(stream_folders(&mut ws, src.path(), || ()).not_joined, []);
 }

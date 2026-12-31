@@ -7,13 +7,15 @@
 //! why: `deferred` is the expected gap a later build backfills (a HEIC, a RAW, a video), while
 //! `decode_failed` is a format this build decodes whose bytes did not.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use capsule_core::exif::LeftOut;
+use capsule_core::media::whole::Judgement;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace,
-    NotJoined, way_past,
+    CopyOf, DamagedFile, EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind,
+    NotEnoughSpace, NotJoined, Suspect, way_past,
 };
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -60,6 +62,10 @@ pub enum FileImportStatus {
     BesideEmpty,
     /// It has no bytes, and is no photo or video by its name. It stays where it is.
     OtherEmpty,
+    /// A photo or video that is damaged. It stays where it is, and `error` says what proves it.
+    Damaged,
+    /// A sidecar of such a file, which stays beside it.
+    BesideDamaged,
     /// `--relocate` could not move it, and it stays where it is, untouched; `error` says why.
     LeftInPlace,
     /// `--relocate` moved it, its import failed, and it could not be moved back. It is whole at the
@@ -196,14 +202,15 @@ pub struct StrandedFile {
 }
 
 /// A file that is in the library but could not be put with the photo beside it. It is shown by itself,
-/// and the same command tries again.
+/// and the same command tries again, unless the two are in two albums.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotJoinedFile {
     /// The source file.
     pub path: String,
     /// The asset that holds it.
     pub asset_id: String,
-    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like.
+    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like,
+    /// `album` for one of those that is in another album than the file beside it.
     pub kind: &'static str,
     /// Why.
     pub error: String,
@@ -217,6 +224,7 @@ impl From<&NotJoined> for NotJoinedFile {
             kind: match file.kind {
                 JoinKind::Photo => "photo",
                 JoinKind::Stack => "stack",
+                JoinKind::Album => "album",
             },
             error: file.reason.clone(),
         }
@@ -234,12 +242,105 @@ impl NotJoinedFile {
 }
 
 /// What is said of files that are not with the photo beside them.
-pub(crate) const NOT_JOINED: &str = "file(s) are in the library but could not be put with the photo beside \
+const NOT_JOINED: &str = "file(s) are in the library but could not be put with the photo beside \
      them, so they are shown by themselves; run the same command again to try again";
 
+/// What is said of files that are in another album than the file beside them.
+const PARTED: &str = "file(s) are in another album than the file beside them, such as the RAW of a \
+     JPEG, so the two are no stack";
+
+/// How many of `files` could not be put with the photo beside them, and how many are in another album.
+fn apart(files: &[NotJoinedFile]) -> [(usize, &'static str); 2] {
+    let parted = files.iter().filter(|file| file.kind == "album").count();
+    [(files.len() - parted, NOT_JOINED), (parted, PARTED)]
+}
+
+/// Say how many `files` are not with the photo beside them.
+pub(crate) fn say_apart(facts: &mut Facts, files: &[NotJoinedFile]) {
+    for (count, what) in apart(files) {
+        facts.attention(count, what, what);
+    }
+}
+
 /// How many files are not with the photo beside them, and what to do.
-pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
-    (count > 0).then(|| format!("{count} {NOT_JOINED}."))
+pub(crate) fn not_joined_sentences(files: &[NotJoinedFile]) -> impl Iterator<Item = String> {
+    let apart = apart(files).into_iter().filter(|(count, _)| *count > 0);
+    apart.map(|(count, what)| format!("{count} {what}."))
+}
+
+/// A damaged file that was not imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DamagedFileLine {
+    /// The source file.
+    pub path: String,
+    /// What proves that it is damaged.
+    pub reason: String,
+    /// The whole file of this import that it is a damaged copy of, if one was found.
+    pub copy_of: Option<String>,
+    /// The same as a photo of the library.
+    pub copy_of_asset: Option<String>,
+}
+
+impl DamagedFileLine {
+    fn has_copy(&self) -> bool {
+        self.copy_of.is_some() || self.copy_of_asset.is_some()
+    }
+}
+
+/// The lines for `damaged`, those without a whole copy first, each sorted by path.
+pub(crate) fn damaged_files(damaged: &BTreeMap<PathBuf, Suspect>) -> Vec<DamagedFileLine> {
+    let mut lines: Vec<DamagedFileLine> = damaged
+        .iter()
+        .filter_map(|(path, suspect)| {
+            let Judgement::Damaged(damage) = suspect.judgement else {
+                return None;
+            };
+            let (copy_of, copy_of_asset) = match &suspect.copy_of {
+                Some(CopyOf::File(path)) => (Some(path.display().to_string()), None),
+                Some(CopyOf::Asset(id)) => (None, Some(id.clone())),
+                None => (None, None),
+            };
+            Some(DamagedFileLine {
+                path: path.display().to_string(),
+                reason: damage.to_string(),
+                copy_of,
+                copy_of_asset,
+            })
+        })
+        .collect();
+    lines.sort_by_key(DamagedFileLine::has_copy);
+    lines
+}
+
+/// The titles of the two lists of damaged files.
+pub(crate) const DAMAGED_ALONE: &str =
+    "Damaged, and no whole copy was found, neither here nor by this name in the library:";
+pub(crate) const DAMAGED_COPIED: &str = "Damaged, and there is a whole copy:";
+
+/// How a whole copy is named, which is a file or an asset.
+pub(crate) fn whole_copy(file: Option<&str>, asset: Option<&str>) -> Option<String> {
+    let asset = asset.map(|id| format!("asset {id} in the library"));
+    file.map(ToOwned::to_owned).or(asset)
+}
+
+/// The damaged files as a person reads them.
+pub(crate) fn damaged_lines(files: &[DamagedFileLine]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (title, has_copy) in [(DAMAGED_ALONE, false), (DAMAGED_COPIED, true)] {
+        let mut files = files
+            .iter()
+            .filter(|file| file.has_copy() == has_copy)
+            .peekable();
+        if files.peek().is_some() {
+            lines.push(title.to_owned());
+        }
+        lines.extend(files.map(|file| {
+            let copy = whole_copy(file.copy_of.as_deref(), file.copy_of_asset.as_deref());
+            let copy = copy.map_or_default(|copy| format!("; the whole copy is {copy}"));
+            format!("- {} ({}{copy})", file.path, file.reason)
+        }));
+    }
+    lines
 }
 
 /// The outcome of a `capsule import` run.
@@ -281,6 +382,14 @@ pub struct ImportReport {
     /// Files with no bytes that are no photo or video by their name, such as `.nomedia`. They stay
     /// where they are, and nothing is missing.
     pub other_empty: usize,
+    /// Photos and videos that are damaged. They stay where they are.
+    pub damaged: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_damaged: usize,
+    /// Imported photos and videos that could not be checked for damage. They may be damaged.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
@@ -290,6 +399,8 @@ pub struct ImportReport {
     pub links_not_followed: usize,
     /// Imported files whose derivatives are deferred until something reads their format.
     pub derivatives_deferred: usize,
+    /// Imported files that are taken for no picture or video, sidecars of a photo apart.
+    pub unrecognised: usize,
     /// Imported files whose preview `capsule library previews` makes.
     pub previews_to_make: usize,
     /// Imported files whose thumbnail or preview could not be written.
@@ -318,10 +429,14 @@ pub struct ImportReport {
     pub not_reached: usize,
     /// Files were to be read and each failed as those of a dead disk do.
     pub nothing_read: bool,
+    /// The file of the library that keeps this report for people, with every file of the run by name.
+    pub report_file: Option<String>,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
     /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
     pub not_joined: Vec<NotJoinedFile>,
+    /// The damaged files, those of which no whole copy was found first. Each is in `outcomes` too.
+    pub damaged_files: Vec<DamagedFileLine>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -356,10 +471,16 @@ impl ImportReport {
             empty: summary.empty_count(),
             beside_empty: summary.beside_empty_count(),
             other_empty: summary.other_empty_count(),
+            damaged: summary.damaged_count(),
+            beside_damaged: summary.beside_damaged_count(),
+            damaged_files: damaged_files(&summary.damaged),
+            not_checked: summary.not_checked.values().sum(),
+            not_checked_kinds: summary.not_checked.clone(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
+            unrecognised: unrecognised(summary),
             previews_to_make: summary.previews_to_make(),
             pictures_not_written: summary.pictures_not_written(),
             derivatives_decode_failed: summary.decode_failed_count(),
@@ -379,6 +500,7 @@ impl ImportReport {
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
             nothing_read: summary.nothing_read,
+            report_file: None,
             stranded: Vec::new(),
             not_joined: summary.not_joined.iter().map(Into::into).collect(),
             outcomes,
@@ -422,8 +544,9 @@ impl ImportReport {
             ));
         }
         parts.extend(empty_sentence(self.empty));
+        parts.extend(damaged_sentence(self.damaged));
         parts.extend(stranded_sentence(self.stranded.len()));
-        parts.extend(not_joined_sentence(self.not_joined.len()));
+        parts.extend(not_joined_sentences(&self.not_joined));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -488,6 +611,16 @@ impl ImportReport {
 pub(crate) fn empty_sentence(count: usize) -> Option<String> {
     (count > 0).then(|| {
         format!("{count} file(s) are empty, probably failed copies, and were not imported.")
+    })
+}
+
+/// Say how many damaged files were not imported, if there are any.
+pub(crate) fn damaged_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} photo(s) or video(s) are damaged and were not imported; '--include-damaged' \
+             imports them as they are."
+        )
     })
 }
 
@@ -676,6 +809,13 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             };
             line.error = Some(why.to_string());
         }
+        ImportOutcome::Damaged(why) => {
+            line.status = match why {
+                DamagedFile::Itself(_) => FileImportStatus::Damaged,
+                DamagedFile::Beside(_) => FileImportStatus::BesideDamaged,
+            };
+            line.error = Some(why.to_string());
+        }
         ImportOutcome::NotPutBack(stranded) => {
             line.status = FileImportStatus::NotPutBack;
             line.error = Some(not_put_back(stranded));
@@ -765,6 +905,8 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         "has no previews, because nothing here reads its format",
         "have no previews, because nothing here reads their format",
     );
+    say_unrecognised(&mut facts, report.unrecognised);
+    say_not_checked(&mut facts, &report.not_checked_kinds);
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
     let left = left.filter(|file| file.preview_to_make && file.pictures_not_written.is_none());
@@ -798,6 +940,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         at(FileImportStatus::Empty),
         IN_THE_RECORD,
     );
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
     facts.attention(
         report.left_in_place,
         "could not be moved in place and is where it was",
@@ -805,7 +948,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     );
     facts.named(at(FileImportStatus::LeftInPlace), IN_THE_RECORD);
     facts.attention(report.stranded.len(), STRANDED, STRANDED);
-    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_apart(&mut facts, &report.not_joined);
     say_set_aside(
         &mut facts,
         report.sidecars_without_pair,
@@ -843,6 +986,51 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     let mut lines = vec![head];
     lines.extend(facts.lines(report.stopped.is_none()));
     lines
+}
+
+/// The files that `summary` imported and took for no picture or video. A file that goes with a photo
+/// has no capture time of its own.
+fn unrecognised(summary: &ImportExecutionSummary) -> usize {
+    let outcomes = summary.outcomes.iter();
+    let unrecognised = outcomes.filter(|(_, outcome)| {
+        matches!(
+            outcome,
+            ImportOutcome::Imported {
+                derivatives: DerivativeStatus::NotAKnownStill,
+                capture_source: Some(_),
+                ..
+            }
+        )
+    });
+    unrecognised.count()
+}
+
+/// Say how many files are taken for no picture or video.
+pub(crate) fn say_unrecognised(facts: &mut Facts, count: usize) {
+    facts.plain(
+        count,
+        "is in no format that Capsule recognises, so it is kept as it is and has no preview",
+        "are in no format that Capsule recognises, so they are kept as they are and have no previews",
+    );
+}
+
+/// The `kinds` of files that were not checked for damage, with their numbers.
+#[must_use]
+pub fn kinds_not_checked(kinds: &BTreeMap<String, usize>) -> String {
+    let kinds: Vec<String> = kinds
+        .iter()
+        .map(|(kind, files)| format!(".{kind}: {files}"))
+        .collect();
+    kinds.join(", ")
+}
+
+/// Say how many files could not be checked for damage. It is no fault of theirs.
+pub(crate) fn say_not_checked(facts: &mut Facts, kinds: &BTreeMap<String, usize>) {
+    let named = kinds_not_checked(kinds);
+    let more =
+        "'capsule inspect --decode' on the source decodes the photos among them and finds more";
+    let said = format!("could not be checked for damage ({named}); {more}");
+    facts.plain(kinds.values().sum(), &said, &said);
 }
 
 /// Say how many originals the library had lost and has again.
@@ -910,6 +1098,28 @@ pub(crate) fn say_empty<'p>(
         beside,
         "belongs to an empty file and stays beside it",
         "belong to an empty file and stay beside it",
+    );
+}
+
+/// Say how many files are damaged and how many belong to one.
+pub(crate) fn say_damaged<'p>(
+    facts: &mut Facts,
+    damaged: usize,
+    beside: usize,
+    paths: impl IntoIterator<Item = &'p str>,
+    rest_in: &'static str,
+) {
+    facts.attention(
+        damaged,
+        "is damaged, is listed above, and stays where it is; '--include-damaged' imports it as it is",
+        "are damaged, are listed above, and stay where they are; '--include-damaged' imports them \
+         as they are",
+    );
+    facts.named(paths, rest_in);
+    facts.attention(
+        beside,
+        "belongs to a damaged file and stays beside it",
+        "belong to a damaged file and stay beside it",
     );
 }
 

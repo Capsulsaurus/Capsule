@@ -261,6 +261,94 @@ fn a_file_written_twice_is_damaged_and_gives_the_hash_of_the_first() {
     }
 }
 
+/// Of these kinds nothing is known, however much of a file is lost.
+#[test]
+fn a_kind_that_is_not_checked_is_never_called_sound() {
+    let matroska = [b"\x1A\x45\xDF\xA3".as_slice(), &frames(9000)].concat();
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &frames(9000)].concat();
+    let webp = [b"RIFF\0\0\0\0WEBPVP8 ".as_slice(), &frames(9000)].concat();
+    let avif = [
+        boxed(b"ftyp", b"avif\0\0\0\0avif"),
+        boxed(b"mdat", &frames(9000)),
+    ]
+    .concat();
+    for (ext, bytes) in [
+        ("mkv", matroska),
+        ("png", png),
+        ("webp", webp),
+        ("avif", avif),
+    ] {
+        for len in [bytes.len(), bytes.len() / 2] {
+            let judgement = judged(&bytes[..len], ext);
+            assert_eq!(judgement, Judgement::NotChecked, "{ext}, {len} bytes");
+            assert_eq!(judgement.verdict(), Verdict::NotChecked);
+        }
+    }
+}
+
+/// A few bytes after its end are usual in a sound file. In one that has lost its index they are no
+/// reason to call it sound, and neither is an index that says nothing.
+#[test]
+fn a_file_of_boxes_whose_index_says_nothing_is_never_called_sound() {
+    let data = boxed(b"mdat", &frames(9000));
+    let lost = [ftyp(b"isom"), data.clone()].concat();
+    for after in [3, 4000] {
+        let bytes = [&lost[..], &vec![0; after]].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked, "{after}");
+    }
+    for index in [vec![], frames(500)] {
+        let bytes = [ftyp(b"isom"), data.clone(), boxed(b"moov", &index)].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked);
+        let bytes = [&bytes[..], &[0; 4000]].concat();
+        assert_eq!(judged(&bytes, "mp4"), Judgement::NotChecked);
+    }
+    for (ext, brand) in [("mp4", b"isom"), ("heic", b"heic")] {
+        let bytes = [&ftyp(brand)[..], &[0xFE; 9000]].concat();
+        assert_eq!(judged(&bytes, ext), Judgement::NotChecked, "{ext}");
+    }
+}
+
+/// Without a picture, or with one in too many parts to look at, nothing was looked at.
+#[test]
+fn a_tiff_whose_picture_was_not_looked_at_is_never_called_sound() {
+    const LONG: u16 = 4;
+    let data = frames(9000);
+    let without = tiff(&[&[(0x0100, LONG, 1, 64)]], &data);
+    assert_eq!(judged(&without, "tif"), Judgement::NotChecked);
+    let many = (1 << 20) + 1;
+    let lists: [Field; 2] = [(0x0111, LONG, many, 38), (0x0117, LONG, many, 38)];
+    let parts = tiff(&[&lists], &vec![1; 5 << 20]);
+    assert_eq!(judged(&parts, "tif"), Judgement::NotChecked);
+    let whole: [Field; 2] = [(0x0111, LONG, 1, 38), (0x0117, LONG, 1, 9000)];
+    assert_eq!(judged(&tiff(&[&whole], &data), "tif"), Judgement::Sound);
+    // A second picture that does not say how long it is.
+    let first: [Field; 3] = [whole[0], whole[1], (0x014A, LONG, 1, 50)];
+    let second: [Field; 1] = [(0x0111, LONG, 1, 50)];
+    let half_told = tiff(&[&first, &second], &data);
+    assert_eq!(judged(&half_told, "tif"), Judgement::NotChecked);
+    // A scan of so many pages that not each is looked at.
+    for (count, told) in [(64, Judgement::Sound), (65, Judgement::NotChecked)] {
+        let pages: Vec<&[Field]> = vec![&whole; count];
+        let mut scan = tiff(&pages, &data);
+        for page in 1..count {
+            // Each directory of two fields has 30 bytes and ends with where the next one is.
+            let next = 8 + 30 * page;
+            scan[next - 4..next].copy_from_slice(&(next as u32).to_le_bytes());
+        }
+        assert_eq!(judged(&scan, "tif"), told, "{count} pages");
+    }
+    let pages: [Field; 3] = [whole[0], whole[1], (0x014A, LONG, 65, 38)];
+    assert_eq!(
+        judged(&tiff(&[&pages], &data), "tif"),
+        Judgement::NotChecked
+    );
+}
+
+#[test]
+fn bytes_of_no_known_format_are_not_written_twice() {
+    assert_eq!(judged(&[7; 9000], "mp4"), Judgement::NotChecked);
+}
+
 /// A second copy that differs, or is not whole, is none.
 #[test]
 fn a_picture_followed_by_most_of_itself_is_noted() {
@@ -379,7 +467,7 @@ fn a_video_without_its_index_is_a_recording_that_was_cut_off() {
 #[test]
 fn a_track_whose_frames_are_in_another_file_says_nothing() {
     let bytes = [ftyp(b"qt  "), moov_with(&[4_000_000_000], FRAME, 0)].concat();
-    assert_eq!(judged(&bytes, "mov"), Judgement::Sound);
+    assert_eq!(judged(&bytes, "mov"), Judgement::NotChecked);
 }
 
 #[test]
@@ -413,15 +501,16 @@ fn only_a_dng_is_judged_by_where_its_picture_lies() {
 fn an_unknown_start_is_noted_and_a_blank_one_is_damage() {
     let page = b"<html>not found</html>".repeat(301);
     assert_eq!(judged(&page, "jpg"), Judgement::Noted(Note::UnknownStart));
-    assert_eq!(judged(&page, "mp4"), Judgement::Sound);
-    assert_eq!(judged(b"\0\x05\x16\x07 of a Mac", "jpg"), Judgement::Sound);
+    assert_eq!(judged(&page, "mp4"), Judgement::NotChecked);
+    let of_a_mac = b"\0\x05\x16\x07 of a Mac";
+    assert_eq!(judged(of_a_mac, "jpg"), Judgement::NotChecked);
     let mut blank = video();
     blank[..4096].fill(0);
     assert_eq!(
         judged(&blank, "mp4"),
         Judgement::Damaged(Damage::BlankStart)
     );
-    assert_eq!(judged(&blank, "txt"), Judgement::Sound);
+    assert_eq!(judged(&blank, "txt"), Judgement::NotChecked);
     // A file with nothing in it is not judged here.
     assert_eq!(judged(b"", "jpg"), Judgement::Sound);
     assert_eq!(judged(&[0; 9000], "jpg"), Judgement::Sound);
@@ -493,7 +582,7 @@ fn a_format_of_boxes_that_is_not_named_is_not_judged() {
     let cut = &video()[ftyp(b"isom").len()..9000];
     for brand in [b"crx ", b"avif"] {
         let bytes = [&ftyp(brand)[..], cut].concat();
-        assert_eq!(judged(&bytes, "cr3"), Judgement::Sound);
+        assert_eq!(judged(&bytes, "cr3"), Judgement::NotChecked);
     }
 }
 
@@ -510,8 +599,24 @@ fn a_small_file_cannot_ask_for_much_work() {
     }
     let index = [vec![0; 4], boxed(b"pitm", &[0; 6]), boxed(b"iloc", &places)].concat();
     let bytes = [ftyp(b"heic"), boxed(b"meta", &index)].concat();
-    assert_eq!(judged(&bytes, "heic"), Judgement::Sound);
+    assert_eq!(judged(&bytes, "heic"), Judgement::NotChecked);
     let below: Vec<Field> = vec![(0x014A, 4, 1 << 20, 8); 400];
     let _ = judged(&tiff(&[&below], &vec![1; 4 << 20]), "dng");
     assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());
+}
+
+/// An import record holds a damage as its text, and a later run has to know it again.
+#[test]
+fn the_text_of_each_damage_is_known_again() {
+    for damage in [
+        Damage::CutShort { missing: None },
+        Damage::CutShort { missing: Some(7) },
+        Damage::Unfinished,
+        Damage::NoIndex,
+        Damage::BlankStart,
+        Damage::WrittenTwice { half: 7 },
+    ] {
+        assert!(Damage::is_told_by(&damage.to_string()), "{damage}");
+    }
+    assert!(!Damage::is_told_by("it is not a plain file"));
 }

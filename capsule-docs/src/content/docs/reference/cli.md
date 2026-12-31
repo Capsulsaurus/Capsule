@@ -157,6 +157,9 @@ no failure.
 with an empty list when there is nothing, and `show` exits 2 when there is no such run. `list`, `find` and
 `paths` exit 8 when the record of a run could not be read, because what they print may be incomplete.
 
+`capsule imports report` prints the report that an import kept, of the last run or of the one named, and
+exits 2 when there is none.
+
 `capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`

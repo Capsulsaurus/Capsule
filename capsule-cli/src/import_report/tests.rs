@@ -388,7 +388,8 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     assert_eq!(
         summary_line(&report),
         "Done:\n  5 files were imported\n  1 is a byte-for-byte copy of a file in the library or earlier in \
-         this import, and stays where it is\n  2 have no previews, because nothing here reads their format\n\
+         this import, and stays where it is\n  2 have no previews, because nothing here reads their format\n  \
+         1 is in no format that Capsule recognises, so it is kept as it is and has no preview\n\
          Needs attention:\n  1 could not be read or imported\n      /src/locked\n  1 in a supported format did not decode; its original is kept\n      /src/broken.jpg"
     );
 
@@ -593,6 +594,26 @@ fn a_file_that_is_not_with_its_photo_makes_the_run_partial() {
         lines.contains("✗ /src/a.dop: it is in the library as"),
         "{lines}"
     );
+}
+
+/// A file that is in another album than the one beside it is told of apart, because running the same
+/// import again changes nothing.
+#[test]
+fn a_file_in_another_album_than_the_one_beside_it_makes_the_run_partial() {
+    let mut summary = summary();
+    summary.outcomes.pop();
+    summary.not_joined.push(NotJoined {
+        path: "/src/a.arw".into(),
+        asset_id: Uuid::from_u128(9),
+        kind: JoinKind::Album,
+        reason: "it is elsewhere".to_owned(),
+    });
+    let report = ImportReport::new(6, 6, &summary);
+    assert_eq!(report.shortfall().unwrap().kind, Kind::Partial);
+    let told = report.left_undone().unwrap();
+    assert!(told.starts_with("1 file(s) are in another album"), "{told}");
+    assert!(!told.contains("run the same command again"), "{told}");
+    assert_eq!(report.not_joined[0].kind, "album");
 }
 
 #[test]

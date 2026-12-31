@@ -152,3 +152,22 @@ fn each_source_that_cannot_be_relocated_is_named() {
     assert!(failure.message.contains("contains it or lies in it"));
     assert!(failure.message.contains("a library that are apart"));
 }
+
+#[test]
+fn a_look_without_a_library_names_each_wrong_path_too() {
+    let dir = folder();
+    let at = |name: &str| dir.path().join(name);
+    check_sources(&[at("photos")]).expect("nothing is wrong");
+    let error = check_sources(&[at("photos"), at("incoming")]).expect_err("a path is wrong");
+    let failure = Failure::of(&error);
+    assert_eq!(failure.kind, Kind::Usage);
+    let expected = format!(
+        "Nothing was looked at, because a path is wrong:\n  \"{}\"",
+        at("incoming").display()
+    );
+    assert!(
+        failure.message.starts_with(&expected),
+        "{}",
+        failure.message
+    );
+}

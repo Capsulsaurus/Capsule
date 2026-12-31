@@ -538,15 +538,15 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
         let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
         let source = SourceMetadataIndex::empty();
         let plan = plan_by_reading(&scan, ws.db(), &configured(ws, known), &source);
-        plan.unwrap().counts
+        plan.unwrap()
     };
     // Other bytes behind the same size and time: only a run that reads them can tell. This is
     // what the check misses, and why it is asked for.
     fs::write(&photo, b"two").unwrap();
     let file = File::options().write(true).open(&photo).unwrap();
     file.set_modified(stamp).unwrap();
-    assert_eq!(decide(&ws, true).duplicates, 1);
-    assert_eq!(decide(&ws, false).to_import, 1);
+    assert_eq!(decide(&ws, true).counts.duplicates, 1);
+    assert_eq!(decide(&ws, false).counts.to_import, 1);
 
     let read = crate::import::steady::faults::bytes_read(&photo);
     let config = configured(&ws, true);
@@ -565,18 +565,31 @@ fn an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not() 
     assert_eq!(now, read, "the run itself does not read it either");
 
     file.set_modified(stamp + Duration::from_secs(1)).unwrap();
-    assert_eq!(decide(&ws, true).to_import, 1, "another time is read");
+    assert_eq!(
+        decide(&ws, true).counts.to_import,
+        1,
+        "another time is read"
+    );
     fs::write(&photo, b"longer").unwrap();
     file.set_modified(stamp).unwrap();
-    assert_eq!(decide(&ws, true).to_import, 1, "another size is read");
+    assert_eq!(
+        decide(&ws, true).counts.to_import,
+        1,
+        "another size is read"
+    );
 
     // An asset that is gone from the library is imported again.
     fs::write(&photo, b"one").unwrap();
     file.set_modified(stamp).unwrap();
-    assert_eq!(decide(&ws, true).duplicates, 1);
+    assert_eq!(decide(&ws, true).counts.duplicates, 1);
     ws.soft_delete(&asset, 30).unwrap();
     ws.purge(&asset).unwrap();
-    assert_eq!(decide(&ws, true).to_import, 1);
+    // The record says nothing of damage, so the file is read again to tell.
+    let read = crate::import::steady::faults::bytes_read(&photo);
+    let plan = decide(&ws, true);
+    assert_eq!(plan.counts.to_import, 1);
+    assert_eq!(plan.suspects.len(), 1, "it is no photo");
+    assert!(crate::import::steady::faults::bytes_read(&photo) > read);
 }
 
 /// The record is the history of the run, so a purge does not reach into it. A user who wants the

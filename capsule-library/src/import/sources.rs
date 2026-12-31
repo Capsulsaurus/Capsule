@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::domain::MemberRole;
+use capsule_core::import::group::is_media;
 use capsule_core::import::scan::{ImportCandidate, SourceRoot};
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
@@ -22,6 +23,7 @@ use crate::import::relocate::{LeftInPlace, Volume};
 use crate::import::roots::{gone, unless_gone};
 use crate::import::stages::StageObserver;
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
+use crate::import::suspects::{Looked, Looks, RunEnd, Suspect};
 use crate::library::LibraryGone;
 use crate::library::volume::{Trouble, is_of_the_device, trouble};
 use crate::lifecycle::ahead::{Allowance, Results};
@@ -33,11 +35,14 @@ use crate::progress::Progress;
 /// How much of the start of a file tells it from others of its size.
 const HEAD: u64 = 64 * 1024;
 
+/// What came of taking one source file.
+pub(crate) type TakenFile = Result<Taken, ReadError>;
+
 /// A source file whose bytes are known.
 pub(crate) enum Taken {
     /// Only the hash is at hand: an earlier run recorded it, or the copy was let go.
     Hashed(SeenSource),
-    Staged(StagedSource, Watched),
+    Staged(Box<StagedSource>, Watched),
     /// Decoded as well.
     Read(SeenSource, Box<ReadSource>),
 }
@@ -50,6 +55,7 @@ impl Taken {
                 stat: Some(staged.stat),
                 hash: Some(staged.hash),
                 only_zeros: staged.only_zeros,
+                damage: staged.damage,
             },
         }
     }
@@ -105,7 +111,19 @@ pub(crate) struct Reader<'a> {
     stayed: Mutex<HashMap<PathBuf, io::Result<(Hash32, FileTimes)>>>,
     /// The library.
     root: PathBuf,
+    /// Whether a damaged file is imported like any other.
+    include_damaged: bool,
+    /// What the reads told of the photos and videos.
+    looks: Mutex<Vec<(PathBuf, SourceStat, Looked)>>,
+    /// The photos and videos of a kind that is not checked for damage.
+    not_checked: Mutex<HashSet<PathBuf>>,
     progress: &'a Progress,
+}
+
+/// The ending of the name of the file at `path`, in lower case.
+fn ending(path: &Path) -> String {
+    let ending = path.extension().unwrap_or_default();
+    ending.to_string_lossy().to_lowercase()
 }
 
 impl<'a> Reader<'a> {
@@ -131,6 +149,9 @@ impl<'a> Reader<'a> {
             order: None,
             stayed: Mutex::default(),
             root: workspace.root().to_path_buf(),
+            include_damaged: config.include_damaged,
+            looks: Mutex::default(),
+            not_checked: Mutex::default(),
             progress: &config.progress,
         }
     }
@@ -183,12 +204,76 @@ impl<'a> Reader<'a> {
                 stat,
                 hash: Some(hash),
                 only_zeros: false,
+                damage: None,
             })
         })
     }
 
-    /// Read the file at `path` whole, to import it: with a copy, or where it is.
+    /// Read the file at `path` whole, to import it: with a copy, or where it is. What the read told of
+    /// it is noted, and that it is damaged is forgotten where such files are imported.
     fn read_whole(
+        &self,
+        path: &Path,
+        keep: bool,
+        over: &dyn Fn(u64) -> bool,
+    ) -> Result<Option<StagedSource>, ReadError> {
+        let mut read = self.read_to_import(path, keep, over)?;
+        if let Some(staged) = &mut read {
+            if is_media(path) && staged.looked.as_ref().is_some_and(Looked::is_not_checked) {
+                let paths = self.not_checked.lock();
+                let mut paths = paths.unwrap_or_else(PoisonError::into_inner);
+                paths.insert(path.to_path_buf());
+            }
+            if self.include_damaged {
+                staged.damage = None;
+            } else if let Some(looked) = staged.looked.take()
+                && is_media(path)
+            {
+                let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+                looks.push((path.to_path_buf(), staged.stat, looked));
+            }
+        }
+        Ok(read)
+    }
+
+    /// Which of the `imported` files were not checked for damage, and how many by the ending of their
+    /// name.
+    pub(crate) fn not_checked<'p>(
+        &self,
+        imported: impl Iterator<Item = &'p Path>,
+    ) -> (BTreeMap<String, usize>, Vec<PathBuf>) {
+        let paths = self.not_checked.lock();
+        let paths = paths.unwrap_or_else(PoisonError::into_inner);
+        let mut kinds = BTreeMap::new();
+        let mut files = Vec::new();
+        for path in imported.filter(|path| paths.contains(*path)) {
+            *kinds.entry(ending(path)).or_insert(0) += 1;
+            files.push(path.to_path_buf());
+        }
+        (kinds, files)
+    }
+
+    /// The files of `outcomes` that were left because they are damaged, and what each is a copy of:
+    /// another file of the run, or a photo of the library.
+    pub(crate) fn damaged(
+        &self,
+        workspace: &Workspace,
+        outcomes: &HashMap<&Path, RunEnd>,
+    ) -> BTreeMap<PathBuf, Suspect> {
+        if !outcomes.values().any(|end| *end == RunEnd::Damaged) {
+            return BTreeMap::new();
+        }
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut looks = mem::take(&mut *looks);
+        looks.sort_by(|(a, ..), (b, ..)| a.cmp(b));
+        let mut all = Looks::default();
+        for (path, stat, looked) in &looks {
+            all.add(path, Some(*stat), looked);
+        }
+        all.of_run(workspace, outcomes)
+    }
+
+    fn read_to_import(
         &self,
         path: &Path,
         keep: bool,
@@ -246,14 +331,14 @@ impl<'a> Reader<'a> {
     }
 
     /// Read the file at `path`, with a copy if `keep`.
-    fn read(&self, path: &Path, keep: bool) -> Result<Taken, ReadError> {
+    fn read(&self, path: &Path, keep: bool) -> TakenFile {
         if let Some(recorded) = self.recorded(path) {
             return Ok(recorded);
         }
         let watched = watched_from_now(self.observer.as_deref());
         let staged = self.read_whole(path, keep, &|read| self.is_never_over(path, read))?;
         let staged = staged.expect("a read that nothing ends is whole");
-        Ok(Taken::Staged(staged, watched))
+        Ok(Taken::Staged(Box::new(staged), watched))
     }
 
     /// Read the file at `path`, which is job number `job`, ahead of its turn, and decode it unless
@@ -264,7 +349,7 @@ impl<'a> Reader<'a> {
         path: &Path,
         previews: Previews,
         allowance: &dyn Allowance,
-    ) -> Option<Result<Taken, ReadError>> {
+    ) -> Option<TakenFile> {
         if let Some(rejoined) = self.rejoined.seen(path) {
             return Some(Ok(Taken::Hashed(rejoined)));
         }
@@ -290,14 +375,16 @@ impl<'a> Reader<'a> {
             Ok(staged) => staged,
             Err(error) => return Some(Err(error)),
         };
-        // There is nothing to decode where every byte is zero.
-        if staged.copy.is_err() || staged.only_zeros || self.is_likely_held(staged.hash, job) {
-            return Some(Ok(Taken::Staged(staged, watched)));
+        // There is nothing to decode where every byte is zero, and a damaged file stays.
+        let stays = staged.only_zeros || staged.damage.is_some();
+        if staged.copy.is_err() || stays || self.is_likely_held(staged.hash, job) {
+            return Some(Ok(Taken::Staged(Box::new(staged), watched)));
         }
         let seen = SeenSource {
             stat: Some(staged.stat),
             hash: Some(staged.hash),
             only_zeros: staged.only_zeros,
+            damage: None,
         };
         let read = ReadSource::read_ahead(staged, path, previews, watched, allowance)?;
         Some(
@@ -329,7 +416,7 @@ impl<'a> Reader<'a> {
         let seen = taken.seen();
         let (staged, watched) = match taken {
             Taken::Read(_, source) => return Ok(*source),
-            Taken::Staged(staged, watched) if staged.copy.is_ok() => (staged, watched),
+            Taken::Staged(staged, watched) if staged.copy.is_ok() => (*staged, watched),
             Taken::Hashed(_) | Taken::Staged(..) => {
                 tracing::info!(path = %path.display(), "import: a file that has no staged copy is read again");
                 let watched = watched_from_now(self.observer.as_deref());
@@ -541,7 +628,7 @@ pub(crate) struct Sources<'r, 'p, 's> {
     order: &'r Order<'p>,
     roots: &'r [SourceRoot],
     /// What was read ahead. `None` reads each file in its turn.
-    results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+    results: Option<Results<'s, Option<TakenFile>>>,
     next: usize,
     /// How many files were read, and how many failed as those of a dead disk do.
     read: usize,
@@ -550,7 +637,7 @@ pub(crate) struct Sources<'r, 'p, 's> {
     /// recorded it, or the library on the same disk.
     answers: bool,
     /// Files read before their turn, for their hash.
-    aside: HashMap<&'p Path, Result<Taken, ReadError>>,
+    aside: HashMap<&'p Path, TakenFile>,
     met: HashSet<Hash32>,
     /// The files that wait and may have copies, by their bytes, with the reason for a copy to wait.
     waiting: HashMap<Hash32, String>,
@@ -564,7 +651,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         reader: &'r Reader<'r>,
         order: &'r Order<'p>,
         roots: &'r [SourceRoot],
-        results: Option<Results<'s, Option<Result<Taken, ReadError>>>>,
+        results: Option<Results<'s, Option<TakenFile>>>,
         room: u64,
     ) -> Self {
         Self {
@@ -596,7 +683,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
         index: usize,
         candidate: &ImportCandidate,
         copies: &mut RunCopies<'p>,
-    ) -> (Vec<Result<Taken, ReadError>>, Option<ImportStop>) {
+    ) -> (Vec<TakenFile>, Option<ImportStop>) {
         let mut lost = None;
         for job in self.next..self.order.ends[index] {
             if lost.is_some() {
@@ -662,12 +749,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 
     /// `taken`, the file at `path`, unless it is a copy of one that waits. One that the library holds
     /// is a duplicate either way.
-    fn unless_copy_waits(
-        &self,
-        path: &Path,
-        role: MemberRole,
-        taken: Taken,
-    ) -> Result<Taken, ReadError> {
+    fn unless_copy_waits(&self, path: &Path, role: MemberRole, taken: Taken) -> TakenFile {
         let copied = taken
             .seen()
             .hash
@@ -691,7 +773,7 @@ impl<'r, 'p, 's> Sources<'r, 'p, 's> {
 
     /// Why the run ends, if `taken`, the file at `path`, did not read because a disk is gone. One that
     /// changed was read, so its source is there.
-    fn lost_with(&mut self, path: &Path, taken: &Result<Taken, ReadError>) -> Option<ImportStop> {
+    fn lost_with(&mut self, path: &Path, taken: &TakenFile) -> Option<ImportStop> {
         match taken {
             Err(ReadError::Io(error)) => {
                 self.failed += usize::from(is_of_the_device(error));

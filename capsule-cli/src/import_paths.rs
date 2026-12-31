@@ -61,8 +61,9 @@ struct Details {
     paths: Vec<WrongPath>,
     /// Every folder and file that was given to import.
     sources: Vec<String>,
-    /// The library that was given.
-    library: String,
+    /// The library that was given, if the command takes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library: Option<String>,
     /// What to do next.
     next_step: String,
 }
@@ -208,7 +209,23 @@ pub(crate) fn check(sources: &[PathBuf], library: &Path, relocates: bool) -> Res
     if wrong.is_empty() {
         return Ok(());
     }
-    Err(refusal(wrong, sources, library).into())
+    Err(refusal(wrong, sources, Some(library)).into())
+}
+
+/// Refuse to look at `sources`, for `capsule inspect`, if one of them is wrong, with each that is.
+///
+/// # Errors
+///
+/// A [`Failure`] of the kind [`Kind::Usage`], before any file was looked at.
+pub(crate) fn check_sources(sources: &[PathBuf]) -> Result<()> {
+    let wrong = sources
+        .iter()
+        .filter_map(|source| WrongPath::missing(source, GivenAs::Source));
+    let wrong: Vec<WrongPath> = wrong.collect();
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(wrong, sources, None).into())
 }
 
 /// What is wrong with `source`, of which `refused` says why nothing of it can be relocated.
@@ -251,14 +268,19 @@ fn not_relocatable(source: &Path, library: &Path, refused: CannotRelocate) -> Re
     Ok(WrongPath::new(source, GivenAs::Source, problem, reason))
 }
 
-fn refusal(mut wrong: Vec<WrongPath>, sources: &[PathBuf], library: &Path) -> Failure {
+fn refusal(mut wrong: Vec<WrongPath>, sources: &[PathBuf], library: Option<&Path>) -> Failure {
     // A library that cannot be looked at is found once for each source.
     wrong.dedup();
     let several = sources.len() > 1;
     let next_step = next_step(&wrong, several);
+    let done = if library.is_some() {
+        "imported"
+    } else {
+        "looked at"
+    };
     let mut said = vec![match wrong.len() {
-        1 => "Nothing was imported, because a path is wrong:".to_owned(),
-        count => format!("Nothing was imported, because {count} paths are wrong:"),
+        1 => format!("Nothing was {done}, because a path is wrong:"),
+        count => format!("Nothing was {done}, because {count} paths are wrong:"),
     }];
     said.extend(wrong.iter().map(WrongPath::line));
     if several {
@@ -275,7 +297,7 @@ fn refusal(mut wrong: Vec<WrongPath>, sources: &[PathBuf], library: &Path) -> Fa
     let details = Details {
         paths: wrong,
         sources: sources.iter().map(|path| text(path)).collect(),
-        library: text(library),
+        library: library.map(text),
         next_step,
     };
     Failure::new(Kind::Usage, said.join("\n")).with_details(&details)

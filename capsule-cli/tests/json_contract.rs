@@ -48,6 +48,7 @@
 //!   not; exit 8 with the document when a newer version wrote a run's record.
 //! - `import_json_skips_an_unchanged_file_unread_only_when_told_to` — `--skip-unchanged`.
 //! - `import_dry_run_json_says_what_would_become_of_each_file` — exit 0, one JSON document.
+//! - `inspect_json_says_what_each_file_is_and_needs_no_library` — exit 0, one JSON document.
 //! - `import_json_with_a_pattern_that_is_no_glob_is_a_usage_error` — exit 2, and no library is
 //!   opened.
 //! - `import_json_with_push_is_a_usage_error` — the parser's exit status 2.
@@ -378,11 +379,29 @@ fn without_log(stderr: &str) -> String {
     lines.collect::<Vec<_>>().join("\n").trim_end().to_owned()
 }
 
+/// `text` with the name of each report that an import kept redacted, which has the id of its run.
+fn without_run_id(text: &str) -> String {
+    const FOLDER: &str = "/.library/imports/";
+    let mut parts = text.split(FOLDER);
+    let mut redacted = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let rest = part
+            .split_once(".report.txt")
+            .expect("only reports are named")
+            .1;
+        redacted.push_str(FOLDER);
+        redacted.push_str("[RUN].report.txt");
+        redacted.push_str(rest);
+    }
+    redacted
+}
+
 /// A finished run as the snapshot sees it: its exit status, stdout and stderr, scratch paths
 /// redacted and the log's left out.
 fn render(scratch: &Scratch, out: &Output) -> String {
     let redact = |text: &[u8]| {
-        strip_ansi(&String::from_utf8_lossy(text)).replace(path(&scratch.0), "[SCRATCH]")
+        let text = strip_ansi(&String::from_utf8_lossy(text));
+        without_run_id(&text.replace(path(&scratch.0), "[SCRATCH]"))
     };
     let stderr = without_log(&redact(&out.stderr));
     format!(
@@ -616,7 +635,7 @@ fn import_json_reports_every_file_and_its_deferred_derivatives() {
     let source = scratch.0.join("source");
     std::fs::create_dir_all(&source).expect("create source dir");
     let mut heic = vec![0, 0, 0, 0x18];
-    heic.extend_from_slice(b"ftypheic\0\0\0\0heicmif1");
+    heic.extend_from_slice(b"ftypheic\0\0\0\0heicmif1\0\0\0\x0Cmeta\0\0\0\0");
     std::fs::write(source.join("iphone.heic"), heic).expect("write heic");
     let mut mp4 = vec![0, 0, 0, 0x18];
     mp4.extend_from_slice(b"ftypmp42\0\0\0\0mp42isom");
@@ -714,6 +733,12 @@ fn import_json_under_debug_logging_keeps_stdout_one_document() {
     );
 }
 
+/// Where the library keeps the report of the run `run_id`.
+fn report_of(scratch: &Scratch, run_id: &str) -> PathBuf {
+    let folder = scratch.library().join(".library/imports");
+    folder.join(format!("{run_id}.report.txt"))
+}
+
 /// What a run did is asked of a later process: from a path to its asset, from an asset to every
 /// path that had its bytes, and by the run's id.
 #[test]
@@ -744,6 +769,41 @@ fn imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset() {
 
     // The source may be gone by the time anyone asks.
     std::fs::remove_file(&copy).unwrap();
+    // The report is kept too, that of the last run when none is named.
+    for named in [&["imports", "report"][..], &["imports", "report", second]] {
+        let report = run_json(&scratch, named);
+        assert_eq!(report["run_id"], second);
+        let text = report["text"].as_str().unwrap();
+        assert!(
+            text.contains("Every file:") && text.contains(path(&copy)),
+            "{text}"
+        );
+        let file = std::fs::read_to_string(report["file"].as_str().unwrap()).unwrap();
+        assert_eq!(file, text);
+    }
+
+    // The last run may have none, as after a kill. That is said, and the one before is printed.
+    let first = runs[0]["run_id"].as_str().unwrap();
+    std::fs::remove_file(report_of(&scratch, second)).unwrap();
+    let library = scratch.library();
+    let args = [
+        "imports",
+        "report",
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+    ];
+    let out = spawn(&scratch, &args, "off");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(first),
+        "{out:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(second),
+        "{out:?}"
+    );
+
     let found = run_json(&scratch, &["imports", "find", path(&copy)]);
     let files = found["files"].as_array().unwrap();
     assert_eq!(files.len(), 1);
@@ -831,6 +891,23 @@ fn import_dry_run_json_says_what_would_become_of_each_file() {
             "--json",
         ],
     )));
+}
+
+#[test]
+fn inspect_json_says_what_each_file_is_and_needs_no_library() {
+    let scratch = Scratch::new();
+    let source = scratch.0.join("source");
+    std::fs::create_dir_all(&source).expect("create source");
+    for (name, bytes) in [
+        ("clip.mp4", &b"\0\0\0\x18ftypisom\0\0\0\0"[..]),
+        ("named.jpg", b"not a photo"),
+        ("scan.pdf", b"%PDF-1.4 contract"),
+        ("start.png", b"\xFF\xD8\xFF\xE0\0\x10JFIF\0"),
+        ("start.png.xmp", b"<x/>"),
+    ] {
+        std::fs::write(source.join(name), bytes).expect("write file");
+    }
+    insta::assert_snapshot!(run(&scratch, &["inspect", path(&source), "--json"]));
 }
 
 #[test]
@@ -3310,7 +3387,7 @@ fn an_album_is_created_and_imported_into() {
     let album = created["album_id"].as_str().expect("an id");
 
     let photo = scratch.0.join("fjord.jpg");
-    std::fs::write(&photo, b"\xFF\xD8\xFF a fjord").expect("a photo");
+    std::fs::write(&photo, b"\xFF\xD8\xFF\xD9 a fjord").expect("a photo");
     let args = |album: &str| -> Vec<String> {
         [
             "import",
@@ -3467,6 +3544,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
     assert_eq!(dry["files"], 3);
     assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
     assert_eq!(dry["renamed"], json!([]));
+    assert_eq!(dry["xmp_aside"], json!(0));
     assert!(!out.exists(), "a dry run writes nothing");
 
     let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
@@ -3475,6 +3553,7 @@ fn export_json_plans_writes_and_exits_by_what_is_left_out() {
         (&json!(true), &json!(3))
     );
     assert_eq!(report["renamed"], json!([]));
+    assert_eq!(report["xmp_aside"], json!(0));
     assert!(out.join("capsule-export.zip").is_file());
 
     // One file needs no archive.

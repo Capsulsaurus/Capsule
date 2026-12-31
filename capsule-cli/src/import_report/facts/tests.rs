@@ -43,6 +43,8 @@ fn the_first_files_that_need_a_look_are_named_and_where_the_others_are() {
     facts.named([], "they are above");
     facts.attention(1, "is cut", "are cut");
     facts.named(["/f"], "it is above");
+    facts.attention(0, "is damaged", "are damaged");
+    facts.named(["/g"], "they are above");
     assert_eq!(
         facts.lines(true),
         [

@@ -64,6 +64,7 @@ use crate::exif::{
 };
 use crate::export::place::move_to_free_name;
 use crate::import::archive::{FileTimes, SourceFile};
+use crate::import::inspect::{Recognised, recognise};
 use crate::import::relocate::HeldOpen;
 use crate::import::relocate::steps::{Step, reach};
 use crate::import::staging::{Kept, ReadError, StagedSource, Staging};
@@ -289,7 +290,7 @@ const SNIFF_LEN: u64 = 64;
 /// megapixels, four 16-bit channels per pixel. A phone's photo of 200 megapixels is far smaller.
 /// A file over this that names itself a still by its header is streamed like any other original and
 /// gets no derivatives.
-pub(super) const MAX_HELD_STILL_BYTES: u64 = 128_000_000 * 8;
+pub(crate) const MAX_HELD_STILL_BYTES: u64 = 128_000_000 * 8;
 
 /// How much of a JPEG is held after the end of its picture: more than what belongs to a picture and
 /// lies behind it, such as a gain map or a larger preview, and less than a video.
@@ -371,7 +372,7 @@ pub(crate) fn scan_embedded(
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
-pub(super) fn read_head<R: Read + Seek>(file: &mut R) -> io::Result<Vec<u8>> {
+pub(crate) fn read_head<R: Read + Seek>(file: &mut R) -> io::Result<Vec<u8>> {
     let mut head = Vec::with_capacity(SNIFF_LEN as usize);
     Read::by_ref(file).take(SNIFF_LEN).read_to_end(&mut head)?;
     file.seek(SeekFrom::Start(0))?;
@@ -597,6 +598,14 @@ pub(super) const TYPES_BY_EXTENSION: [(&str, &str); 7] = [
     ("avi", "video/x-msvideo"),
 ];
 
+/// The media type of a video whose original ends in `ext`, for the endings an import takes for one.
+pub(crate) fn video_type_of(ext: &str) -> Option<&'static str> {
+    let known = TYPES_BY_EXTENSION.iter().find(|(known, _)| *known == ext);
+    known
+        .map(|(_, content_type)| *content_type)
+        .filter(|it| is_video(it))
+}
+
 /// Whether `content_type` is that of a video.
 fn is_video(content_type: &str) -> bool {
     content_type.starts_with("video/")
@@ -635,6 +644,8 @@ pub(crate) struct FileOutlook {
     pub(crate) times: FileTimes,
     /// Whether it is a picture or a video in a format this build has no codec for.
     pub(crate) previews_deferred: bool,
+    /// What it was recognised as.
+    pub(crate) recognised: Recognised,
 }
 
 /// Look at `src` as [`commit_signed_create`](Workspace::commit_signed_create) will, without
@@ -660,6 +671,7 @@ pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
         container_dated: video.container_time.is_some(),
         times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
+        recognised: recognise(&head, &ext),
     })
 }
 
@@ -804,7 +816,7 @@ fn derive_bytes(width: u32, height: u32, previews: Previews) -> u64 {
 
 /// Take memory from `allowance` for decoding `bytes`, and return how much. `None` where the run is
 /// over. A still whose header does not read takes nothing, because its decoder stops there too.
-pub(super) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
+pub(crate) fn allow_decode(bytes: &[u8], ext: &str, allowance: &dyn Allowance) -> Option<u64> {
     let probed = guarded("probe", || SystemDecoder.probe(bytes, ext));
     let pixels = probed.map_or(0, |still| {
         let (width, height) = still.stored_dimensions;

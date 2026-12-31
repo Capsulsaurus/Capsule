@@ -181,6 +181,11 @@ pub(crate) enum Commands {
         /// stayed the same is reported as a duplicate and not imported
         #[arg(long, conflicts_with = "force")]
         skip_unchanged: bool,
+        /// Import photos and videos that are damaged too, as they are. Without it, a file that is cut
+        /// short or was written twice stays where it is, and the report names its whole copy if it
+        /// finds one
+        #[arg(long)]
+        include_damaged: bool,
         /// Make no previews, only thumbnails. The import needs less time and room, and
         /// `capsule library previews` makes the previews later, for which it reads every photo again
         #[arg(long, conflicts_with = "stream")]
@@ -611,6 +616,33 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Say which files Capsule makes previews of, which it cannot decode here, and which it does not
+    /// recognise
+    ///
+    /// Looks at the start of each file and imports nothing. No library is needed, and nothing is
+    /// compared, so it is much faster than `capsule import --dry-run`. Exits non-zero when a file could
+    /// not be read.
+    Inspect {
+        /// File or folder to look at. Repeatable
+        #[arg(required = true, value_name = "PATH", num_args = 1..)]
+        paths: Vec<PathBuf>,
+        /// Leave out what matches this pattern, as `capsule import --exclude` does. Repeatable
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
+        /// Read every photo and video whole and decode the photos. It finds those that are damaged or in
+        /// a variant that is not decoded, and takes about as long as an import
+        #[arg(long)]
+        decode: bool,
+        /// Name every file that would have no preview, and not only the first of each format
+        #[arg(long)]
+        all: bool,
+        /// How progress is told on stderr
+        #[arg(long, value_enum, value_name = "HOW", default_value_t)]
+        progress: ProgressArg,
+        /// Print one JSON document on stdout, with every file
+        #[arg(long)]
+        json: bool,
+    },
     /// List the keys the server signs its receipts with, and which of them a library trusts. A
     /// new key is trusted by itself when the one before it signed it in
     ServerKeys {
@@ -689,6 +721,18 @@ pub(crate) enum ImportsCommands {
         /// The run, as `capsule imports list` names it
         #[arg(value_name = "RUN_ID")]
         run: Uuid,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Print the report of a run again, with every file by name
+    ///
+    /// An import keeps its report in the library when it ends, also when Ctrl-C stopped it. One that
+    /// was killed has none, and `capsule imports show` lists the files it came to.
+    Report {
+        /// The run, as `capsule imports list` names it. The last one that has a report, if none is
+        /// named
+        #[arg(value_name = "RUN_ID")]
+        run: Option<Uuid>,
         #[command(flatten)]
         args: AlbumArgs,
     },
@@ -1185,8 +1229,9 @@ pub(crate) enum LibraryCommands {
     },
     /// Make the thumbnails and previews the library does not have yet
     ///
-    /// An import makes each photo's thumbnail and leaves its preview to this command. It also makes
-    /// what an older version could not, such as those of a photo in a format it did not read. What
+    /// An import makes both for each photo, and leaves the preview to this command only with
+    /// `--no-previews`. It also makes what could not be written then, and what an older version could
+    /// not make, such as those of a photo in a format it did not read. What
     /// exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from
     /// there. Exits non-zero when a photo could not be done, or not in full.
     Previews {

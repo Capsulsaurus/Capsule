@@ -24,7 +24,8 @@ use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free}
 use super::*;
 use crate::import::executor::tests::{shown_for_good, shown_names};
 use crate::import::executor::{RELOCATION_FLOOR, RELOCATION_PER_FILE};
-use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop};
+use crate::import::folders::FolderAlbums;
+use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind};
 use crate::import::staging::{StagedSource, Staging};
 use crate::import::steady::faults::{self, Op};
 use crate::import::streaming::tests::stream;
@@ -2178,4 +2179,99 @@ fn a_relocated_file_that_cannot_be_stacked_is_named_and_stacked_by_the_next_run(
     assert_eq!(ws.check(true).findings, []);
     assert_eq!(relocate(&mut ws, &fixture.source()).not_joined, []);
     assert_eq!(shown(&ws), (1, vec![2]));
+}
+
+/// Relocate the sources of `fixture` with their folders as albums.
+fn relocate_folders(
+    ws: &mut Workspace,
+    fixture: &Fixture,
+) -> Result<ImportExecutionSummary, Failure> {
+    let sources = [fixture.source()];
+    let scan = scan_paths(&sources)?;
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        folders: Some(FolderAlbums::new(&scan, &sources, &ws.albums())?),
+        ..ImportConfig::default()
+    };
+    let plan = plan(&scan, ws.db(), &config)?;
+    execute(&plan, ws, &config, |_| {}, &CancellationToken::new())
+}
+
+/// The names of the files in each album, and how many files each stack has.
+fn in_albums(ws: &Workspace) -> (BTreeSet<(String, String)>, Vec<usize>) {
+    let mut albums = BTreeSet::new();
+    let mut stacks = BTreeMap::<Uuid, usize>::new();
+    for id in ws.asset_ids() {
+        let asset = ws.asset(&id).unwrap();
+        let album = ws.album_name(&asset.album_id).unwrap().to_owned();
+        albums.insert((album, asset.sidecar.original_filename.clone().unwrap()));
+        if let Some(Some(stack)) = asset.sidecar.stack_membership.get() {
+            *stacks.entry(stack.stack_id).or_default() += 1;
+        }
+    }
+    (albums, stacks.into_values().collect())
+}
+
+/// #2158: a run that failed at any step inside a pair leaves a RAW alone in the source. A newer copy of
+/// it elsewhere is still not taken before it.
+#[test]
+fn a_pair_that_was_cut_is_still_taken_before_a_newer_copy_of_its_raw() {
+    let files: [(&str, &[u8], u64); 4] = [
+        ("norway/1.jpg", b"jpeg", 1),
+        ("norway/1.arw", b"the raw", 1),
+        ("unsorted/copy.arw", b"the raw", 9),
+        ("unsorted/copy.jpg", b"jpeg", 9),
+    ];
+    let albums = ["1.arw", "1.jpg"].map(|name| ("norway".to_owned(), name.to_owned()));
+    let expected = (BTreeSet::from(albums), vec![2]);
+    let mut cuts = 0;
+    for step in 0.. {
+        let fixture = Fixture::new();
+        for (name, bytes, age) in files {
+            // One folder deeper each, so that the two copies are no pair themselves.
+            let name = name
+                .replace("copy.arw", "raws/1.arw")
+                .replace("copy.jpg", "jpegs/1.jpg");
+            fixture.write(&name, bytes, age);
+        }
+        let mut ws = library(&fixture.library());
+        let (_, reached) = cut_at(step, Cut::FailFromHere, || {
+            relocate_folders(&mut ws, &fixture).map(|_| ())
+        });
+        drop(ws);
+        let mut ws = reopen(&fixture.library());
+        let first = in_albums(&ws).0.len();
+        cuts += usize::from(first == 1);
+        let summary = relocate_folders(&mut ws, &fixture).unwrap();
+        assert_eq!(summary.not_joined, [], "failed at step {step}");
+        assert_eq!(in_albums(&ws), expected, "failed at step {step}");
+        if reached.len() <= step {
+            break;
+        }
+    }
+    assert!(cuts > 0, "no failure came between the two files");
+}
+
+/// The RAW of a pair stays in the source, because it has a second name, and a copy of it goes into
+/// another album. The report names that the two are apart.
+#[test]
+fn a_copy_that_stands_in_for_a_file_that_stays_is_named() {
+    let fixture = Fixture::new();
+    fixture.write("norway/1.jpg", b"jpeg", 1);
+    let raw = fixture.write("norway/1.arw", b"the raw", 1);
+    fs::hard_link(&raw, fixture.dir.path().join("second name.arw")).unwrap();
+    fixture.write("unsorted/1.arw", b"the raw", 9);
+    let mut ws = library(&fixture.library());
+    let summary = relocate_folders(&mut ws, &fixture).unwrap();
+    assert_eq!(
+        (summary.imported_count(), summary.left_in_place_count()),
+        (2, 1),
+        "{:?}",
+        summary.outcomes
+    );
+    let [apart] = &summary.not_joined[..] else {
+        panic!("{:?}", summary.not_joined);
+    };
+    assert_eq!(apart.kind, JoinKind::Album);
+    assert!(apart.reason.contains("norway") && apart.reason.contains("unsorted"));
 }

@@ -794,8 +794,101 @@ fn plan_of(ws: &Workspace, options: ExportOptions, to: &Path) -> crate::export::
     ws.plan_export(options, to.to_path_buf(), places).unwrap()
 }
 
-/// Capsule's own XMP may have both names an attached `.xmp` could have. The number it then gets
-/// still says which photo it is of.
+/// Issue #2160: a file that another program wrote leaves under its own name with its own bytes,
+/// because that program looks for it there. The XMP that Capsule writes takes a name that is left,
+/// and an import of the export has the same files on the same photos, and no more.
+#[test]
+fn the_users_files_keep_their_names_beside_capsules_xmp() {
+    // The files, the names of Capsule's own XMP, and for how many it is the last one.
+    let cases: [(&[&str], &[&str], usize); 8] = [
+        (
+            &["a.arw", "a.jpg", "a.arw.xmp"],
+            &["a.arw.capsule.xmp", "a.jpg.xmp"],
+            1,
+        ),
+        (
+            &["a.arw", "a.jpg", "a.arw.XMP", "a.jpg.xmp"],
+            &["a.arw.capsule.xmp", "a.jpg.capsule.xmp"],
+            2,
+        ),
+        (&["a.arw", "a.jpg", "a.xmp"], &["a.arw.xmp", "a.jpg.xmp"], 0),
+        (&["a.arw", "a.arw.xmp"], &["a.xmp"], 0),
+        (&["a.arw", "a.xmp"], &["a.arw.xmp"], 0),
+        (&["a.arw", "a.arw.xmp", "a.xmp"], &["a.arw.capsule.xmp"], 1),
+        (
+            &["a.arw", "a.jpg", "a.dop", "a.arw.dop", "a.jpg.dop"],
+            &["a.arw.xmp", "a.jpg.xmp"],
+            0,
+        ),
+        (
+            &["a.arw", "a.jpg", "a.pp3", "a.arw.pp3", "a.jpg.pp3"],
+            &["a.arw.xmp", "a.jpg.xmp"],
+            0,
+        ),
+    ];
+    for (names, own, aside) in cases {
+        let lib = Fixture::with(names);
+        let out = TempDir::new().unwrap();
+        let options = ExportOptions {
+            container: Container::Folder,
+            ..ExportOptions::archive(Selection::Library)
+        };
+        let planned = plan_of(&lib.ws, options, &out.path().join("planned"));
+        assert_eq!(planned.renamed, [], "{names:?}");
+        assert_eq!(planned.xmp_aside(), aside, "{names:?}");
+
+        let to = archive(&lib, &out);
+        let files: BTreeMap<String, String> = walkdir::WalkDir::new(&to)
+            .into_iter()
+            .map(|entry| entry.unwrap().into_path())
+            .filter(|path| path.is_file())
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, fs::read_to_string(path).unwrap())
+            })
+            .collect();
+        for name in names {
+            assert_eq!(files[*name], *name, "{names:?}");
+        }
+        let head = crate::export::document::XMP_HEAD;
+        let written = files.iter().filter(|(_, text)| text.starts_with(head));
+        let written: Vec<&str> = written.map(|(name, _)| name.as_str()).collect();
+        assert_eq!(written, own, "{names:?}");
+
+        let mut back = Fixture::new();
+        import(&mut back.ws, &to);
+        assert_eq!(back.shown(), lib.shown(), "{names:?}");
+        assert_eq!(back.ws.asset_ids().len(), names.len(), "{names:?}");
+        for photo in ["a.arw", "a.jpg"] {
+            if names.contains(&photo) {
+                let sorted =
+                    |lib: &Fixture| lib.files_of(photo).into_iter().collect::<BTreeSet<_>>();
+                assert_eq!(sorted(&back), sorted(&lib), "{names:?}");
+            }
+        }
+    }
+}
+
+/// Where the photos leave under other names, an editor looks for its file after the photo's.
+#[test]
+fn the_users_xmp_follows_a_photo_with_another_name_before_capsules() {
+    let lib = Fixture::with(&["a.arw", "a.jpg", "a.arw.xmp"]);
+    let options = ExportOptions {
+        names: crate::export::NameScheme::Id,
+        ..ExportOptions::archive(Selection::Library)
+    };
+    let planned = plan_of(&lib.ws, options, Path::new("/nowhere"));
+    let path_of = |text: &str| {
+        let id = lib.holding(text);
+        let entry = planned.entries().find(|entry| entry.asset == id);
+        entry.unwrap().path.clone()
+    };
+    assert_eq!(path_of("a.arw.xmp"), format!("{}.xmp", path_of("a.arw")));
+    assert_eq!(planned.xmp_aside(), 1);
+}
+
+/// Capsule's own XMP may have both names an attached `.xmp` could have. The user's keep them, and an
+/// import still finds the photo of each.
 #[test]
 fn an_exported_xmp_is_attached_again_beside_capsules_own() {
     for names in [

@@ -114,6 +114,17 @@ pub fn scan_watched(
     Ok((scanned, SourceMetadataIndex::from_records(export.records)))
 }
 
+/// The files of `source_paths` with the sidecars of each photo, for who asks only what they are: no
+/// file is opened, so no Live Photo is paired and no export is read.
+pub(crate) fn list(
+    source_paths: &[PathBuf],
+    exclusions: &Exclusions,
+    progress: &Progress,
+) -> Result<ScanResult, SourceGone> {
+    let walked = walk(source_paths, exclusions, progress)?;
+    Ok(walked.group_with(live_photo::Found::default()))
+}
+
 /// What the walk of the sources found.
 struct Walked {
     files: Vec<PathBuf>,
@@ -167,13 +178,19 @@ fn walk(
 impl Walked {
     /// Group the files into candidates.
     fn group(self, progress: &Progress) -> Result<ScanResult, SourceGone> {
+        let found = live_photo::pairs(&self.files, &self.roots, progress)?;
+        Ok(self.group_with(found))
+    }
+
+    /// Group the files into candidates, with the Live Photos that were `found` among them.
+    fn group_with(self, found: live_photo::Found) -> ScanResult {
         let Self {
             files: all_files,
             notes,
             passed_over,
             roots,
         } = self;
-        let live_photo::Found { pairs, unread } = live_photo::pairs(&all_files, &roots, progress)?;
+        let live_photo::Found { pairs, unread } = found;
         let live_photo_pairs: Vec<ImportCandidate> = pairs
             .into_iter()
             .map(|pair| ImportCandidate {
@@ -207,13 +224,13 @@ impl Walked {
         candidates.append(&mut group_by_stem(&media));
         attach_sidecars(&mut candidates, sidecars);
 
-        Ok(ScanResult {
+        ScanResult {
             candidates,
             notes: notes.into_iter().collect(),
             roots,
             passed_over: passed_over.into_iter().collect(),
             unread,
-        })
+        }
     }
 }
 

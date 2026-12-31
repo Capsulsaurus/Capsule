@@ -3354,10 +3354,25 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "可能已损坏，但仍会导入：{count}",
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "无法检查是否损坏：{count}（{kinds}）。{command} 能发现更多问题。",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
+  },
   "app.import_folders.count.damaged": {
     "message": "已导入，但无法读取图像：{count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "将按原样导入的损坏文件：{count}",
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "资料库中已有或文件夹中重复：{count}",
@@ -3399,6 +3414,11 @@
     "origin": "machine",
     "source": "de133856717481d2"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "损坏的文件及其附属文件，保留在原处：{count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "指向文件夹的链接（未跟随）：{count}",
     "origin": "machine",
@@ -3438,6 +3458,41 @@
     "message": "没有对应照片的元数据文件：{count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "已损坏，未找到完整副本",
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "已损坏，已找到完整副本",
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "关闭时，这些文件会留在原处，并会列出是哪些文件。",
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "完整副本在资料库中。",
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "可能已损坏",
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "同时导入损坏的文件",
+    "origin": "machine",
+    "source": "c0920778d3b26043"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "完整副本：{path}",
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "Capsule 会将照片拷贝到资料库。所选文件夹中的内容不会被更改或删除。",

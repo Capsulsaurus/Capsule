@@ -5,6 +5,7 @@ expression: "redact_asset_ids(&run(&scratch,\n&[\"import\", path(&source), \"--l
 status: 0
 --- stdout ---
 {
+  "beside_damaged": 0,
   "beside_empty": 0,
   "by_extension": [
     {
@@ -23,6 +24,7 @@ status: 0
   "candidates": 2,
   "cannot_tell": 0,
   "damaged": 0,
+  "damaged_included": 0,
   "damaged_without_copy": 0,
   "dated_by_filesystem": 1,
   "derivatives_deferred": 0,
@@ -38,6 +40,8 @@ status: 0
   "left_in_place": 0,
   "links_not_followed": 0,
   "lost_photos_imported": 0,
+  "not_checked": 0,
+  "not_checked_kinds": {},
   "originals_put_back": 0,
   "other_empty": 0,
   "outcomes": [
@@ -51,6 +55,7 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/clip.MOV",
+      "recognised": null,
       "status": "excluded",
       "verdict": null,
       "verdict_reason": null
@@ -65,6 +70,7 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/photo-0.jpg",
+      "recognised": null,
       "status": "duplicate",
       "verdict": null,
       "verdict_reason": null
@@ -79,6 +85,11 @@ status: 0
       "error": null,
       "left_because": null,
       "path": "[SCRATCH]/source/scan.pdf",
+      "recognised": {
+        "format": null,
+        "name_differs": false,
+        "support": "unrecognised"
+      },
       "status": "would_import",
       "verdict": null,
       "verdict_reason": null
@@ -90,6 +101,7 @@ status: 0
   "schema": 1,
   "sidecars_without_pair": 0,
   "undated": 0,
+  "unrecognised": 1,
   "would_import": 1
 }
 --- stderr ---

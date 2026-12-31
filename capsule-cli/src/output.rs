@@ -292,6 +292,13 @@ fn keep_error(printed: io::Result<()>) {
     }
 }
 
+/// Whether what reads stdout has ended, so that nobody gets what is [said](say). It shows with the
+/// first line that is not taken.
+pub(crate) fn reader_is_gone() -> bool {
+    let error = UNSAID.get();
+    error.is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
+}
+
 /// Whether stdout took all that was [said](say). A reader that closed the pipe has had enough, as
 /// `head` does, which is no failure.
 ///

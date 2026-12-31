@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::import::{
-    CancellationToken, ImportConfig, SourceAdapter as _, TakeoutAdapter,
+    CancellationToken, DamagedFile, ImportConfig, SourceAdapter as _, TakeoutAdapter,
     execute_with_source_metadata, plan, plan_by_reading, scan_paths,
 };
 use crate::lifecycle::{DerivativeStatus, Workspace};
@@ -35,6 +35,8 @@ fn word(outcome: &ImportOutcome) -> &'static str {
         ImportOutcome::CorruptUnreadable(_) => "unreadable",
         ImportOutcome::Empty(why) if why.is_beside() => "beside an empty file",
         ImportOutcome::Empty(_) => "empty",
+        ImportOutcome::Damaged(DamagedFile::Itself(_)) => "damaged",
+        ImportOutcome::Damaged(DamagedFile::Beside(_)) => "beside a damaged file",
         other => panic!("{other:?}"),
     }
 }
@@ -44,7 +46,7 @@ fn word(outcome: &ImportOutcome) -> &'static str {
 #[test]
 fn the_forecast_is_what_the_import_then_does() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1";
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1\0\0\0\x0Cmeta\0\0\0\0";
     for (name, bytes) in [
         ("pair.ARW", &b"raw"[..]),
         ("pair.JPG", b"jpeg"),
@@ -63,6 +65,8 @@ fn the_forecast_is_what_the_import_then_does() {
         ("alone.xmp", b"<alone/>"),
         ("raw left.jpg", b""),
         ("raw left.arw", b"the raw"),
+        ("torn.mp4", b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x63mdat"),
+        ("torn.xmp", b"<torn/>"),
     ] {
         fs::write(src.path().join(name), bytes).unwrap();
     }
@@ -134,6 +138,8 @@ fn the_forecast_is_what_the_import_then_does() {
         "unreadable",
         "empty",
         "beside an empty file",
+        "damaged",
+        "beside a damaged file",
     ] {
         assert!(done.iter().any(|(_, was)| *was == wanted), "no {wanted}");
     }

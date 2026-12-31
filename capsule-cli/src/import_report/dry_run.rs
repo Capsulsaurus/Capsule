@@ -11,7 +11,7 @@ use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     CopyOf, DefaultAlbumContext, Exclusions, FileForecast, ForeignExports, ForesightError,
     ImportConfig, ImportExecutionSummary, ImportOutcome, ImportRecords, KnownSources, PlanCounts,
-    Suspect, foresee, foresee_relocation, plan_by_reading, plan_relocation,
+    Recognised, Suspect, foresee, foresee_relocation, plan_by_reading, plan_relocation,
 };
 use capsule_library::library::{Library, open_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
@@ -27,6 +27,7 @@ use crate::cli::{ImportProviderArg, ProgressArg};
 use crate::failure::{failed, usage};
 use crate::human_bytes;
 use crate::import_stop::ImportStopper;
+use crate::inspect::is_unrecognised;
 use crate::output::{finish, say_block, tell};
 use crate::progress::Shown;
 
@@ -64,7 +65,11 @@ pub struct DryRunFile {
     pub left_because: Option<&'static str>,
     /// For one that would not, why.
     pub error: Option<String>,
-    /// For a photo or video that would be imported and has something odd, whether it is whole.
+    /// For a file that would be imported and goes with no photo, what it was recognised as, with no
+    /// pixel decoded.
+    pub recognised: Option<Recognised>,
+    /// For a photo or video that would be imported and has something odd or was not checked, whether
+    /// it is whole. `null` for one that was checked and has nothing odd.
     pub verdict: Option<FileVerdict>,
     /// What the verdict goes by.
     pub verdict_reason: Option<String>,
@@ -78,8 +83,10 @@ pub struct DryRunFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVerdict {
-    /// It is, and has bytes after its end, as phones and cameras write them.
+    /// It is, and may have bytes after its end, as phones and cameras write them.
     Sound,
+    /// It could not be checked for damage, so it may be damaged.
+    NotChecked,
     /// It is odd, as some sound files are too.
     CannotTell,
     /// Its container proves that it is not.
@@ -90,6 +97,7 @@ impl From<Verdict> for FileVerdict {
     fn from(verdict: Verdict) -> Self {
         match verdict {
             Verdict::Sound => Self::Sound,
+            Verdict::NotChecked => Self::NotChecked,
             Verdict::CannotTell => Self::CannotTell,
             Verdict::Damaged => Self::Damaged,
         }
@@ -147,12 +155,21 @@ pub struct DryRunReport {
     pub beside_empty: usize,
     /// Files with no bytes that are no photo or video by their name. They would stay where they are.
     pub other_empty: usize,
-    /// Photos and videos that are damaged. An import takes them as it takes any other.
+    /// Photos and videos that are damaged. They would stay where they are, unless `--include-damaged`
+    /// takes them.
     pub damaged: usize,
+    /// Those of them that would be imported all the same.
+    pub damaged_included: usize,
+    /// Sidecars that would stay beside a damaged file, because they belong to it.
+    pub beside_damaged: usize,
     /// Those of them of which no whole copy was found.
     pub damaged_without_copy: usize,
     /// Photos and videos of which it cannot be told whether they are damaged.
     pub cannot_tell: usize,
+    /// Photos and videos that would be imported and could not be checked for damage.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -161,6 +178,8 @@ pub struct DryRunReport {
     pub links_not_followed: usize,
     /// Files that would be imported in a format this build has no codec for.
     pub derivatives_deferred: usize,
+    /// Files that would be imported and are taken for no picture or video, sidecars of a photo apart.
+    pub unrecognised: usize,
     /// Files that would be imported and that nothing says the capture time of, so that they would be
     /// dated by their file.
     pub dated_by_filesystem: usize,
@@ -208,7 +227,9 @@ impl DryRunReport {
                     bytes,
                     capture_source,
                     previews_deferred,
+                    recognised,
                 } => {
+                    report.unrecognised += usize::from(is_unrecognised(recognised));
                     report.would_import += 1;
                     let from = |source| usize::from(capture_source == Some(source));
                     report.dated_by_filesystem += from(CaptureSource::Filesystem);
@@ -231,6 +252,7 @@ impl DryRunReport {
                         derivatives_deferred: Some(previews_deferred),
                         left_because: None,
                         error: None,
+                        recognised,
                         verdict: None,
                         verdict_reason: None,
                         damaged_copy_of: None,
@@ -249,6 +271,7 @@ impl DryRunReport {
                         derivatives_deferred: None,
                         left_because: line.left_because,
                         error: line.error,
+                        recognised: None,
                         verdict: None,
                         verdict_reason: None,
                         damaged_copy_of: None,
@@ -266,6 +289,8 @@ impl DryRunReport {
         report.empty = skipped.empty_count();
         report.beside_empty = skipped.beside_empty_count();
         report.other_empty = skipped.other_empty_count();
+        report.damaged = skipped.damaged_count();
+        report.beside_damaged = skipped.beside_damaged_count();
         report.sidecars_without_pair = skipped.sidecar_without_pair_count();
         report.excluded = skipped.excluded_count();
         report.links_not_followed = skipped.link_not_followed_count();
@@ -274,7 +299,7 @@ impl DryRunReport {
         report
     }
 
-    /// Say of the files that would be imported which of them are not plainly sound.
+    /// Say which of the files that would be imported, or stay because of it, are not plainly sound.
     pub fn judge(&mut self, suspects: &BTreeMap<PathBuf, Suspect>) {
         let by_path: BTreeMap<String, &Suspect> = suspects
             .iter()
@@ -282,13 +307,15 @@ impl DryRunReport {
             .collect();
         for file in &mut self.outcomes {
             let suspect = by_path.get(&file.path);
-            let Some(suspect) = suspect.filter(|_| file.status == DryRunStatus::WouldImport) else {
+            let is_included = file.status == DryRunStatus::WouldImport;
+            let is_left = file.status == DryRunStatus::Not(FileImportStatus::Damaged);
+            let Some(suspect) = suspect.filter(|_| is_included || is_left) else {
                 continue;
             };
             let verdict = suspect.judgement.verdict().into();
             file.verdict = Some(verdict);
             file.verdict_reason = match &suspect.judgement {
-                Judgement::Sound => None,
+                Judgement::Sound | Judgement::NotChecked => None,
                 Judgement::Noted(note) => Some(note.to_string()),
                 Judgement::Damaged(damage) => Some(damage.to_string()),
             };
@@ -298,8 +325,14 @@ impl DryRunReport {
                 None => {}
             }
             self.cannot_tell += usize::from(verdict == FileVerdict::CannotTell);
+            if verdict == FileVerdict::NotChecked {
+                self.not_checked += 1;
+                let kind = crate::inspect::extension(&file.path);
+                *self.not_checked_kinds.entry(kind).or_insert(0) += 1;
+            }
             if verdict == FileVerdict::Damaged {
-                self.damaged += 1;
+                self.damaged += usize::from(is_included);
+                self.damaged_included += usize::from(is_included);
                 self.damaged_without_copy += usize::from(suspect.copy_of.is_none());
             }
         }
@@ -309,9 +342,8 @@ impl DryRunReport {
     /// the ones to look at before a source is cleared.
     fn render_verdicts(&self, out: &mut String) {
         let copy = |file: &DryRunFile| {
-            let asset = file.damaged_copy_of_asset.as_ref();
-            let asset = asset.map(|id| format!("asset {id} in the library"));
-            file.damaged_copy_of.clone().or(asset)
+            let asset = file.damaged_copy_of_asset.as_deref();
+            super::whole_copy(file.damaged_copy_of.as_deref(), asset)
         };
         let damaged = |file: &&DryRunFile| file.verdict == Some(FileVerdict::Damaged);
         let files = || self.outcomes.iter();
@@ -327,11 +359,8 @@ impl DryRunReport {
             .filter(|file| file.verdict == Some(FileVerdict::CannotTell))
             .collect();
         for (title, files) in [
-            (
-                "Damaged, and no whole copy was found, neither here nor by this name in the library:",
-                alone,
-            ),
-            ("Damaged, and there is a whole copy:", copied),
+            (super::DAMAGED_ALONE, alone),
+            (super::DAMAGED_COPIED, copied),
             (
                 "Perhaps damaged. Some sound files are like this too:",
                 unsure,
@@ -390,6 +419,8 @@ impl DryRunReport {
             "would have no previews, because nothing here reads its format",
             "would have no previews, because nothing here reads their format",
         );
+        super::say_unrecognised(&mut facts, self.unrecognised);
+        super::say_not_checked(&mut facts, &self.not_checked_kinds);
         let judged = |verdict: FileVerdict| {
             let files = self.outcomes.iter();
             files
@@ -429,8 +460,15 @@ impl DryRunReport {
             at(FileImportStatus::Empty),
             ABOVE,
         );
+        super::say_damaged(
+            &mut facts,
+            self.damaged - self.damaged_included,
+            self.beside_damaged,
+            at(FileImportStatus::Damaged),
+            ABOVE,
+        );
         facts.attention(
-            self.damaged,
+            self.damaged_included,
             "is damaged, is listed above, and would be imported as it is",
             "are damaged, are listed above, and would be imported as they are",
         );
@@ -480,7 +518,10 @@ impl DryRunReport {
         let mut out = String::new();
         for file in &self.outcomes {
             let why = match file.status {
-                DryRunStatus::WouldImport => continue,
+                // Those are listed below, with their whole copies.
+                DryRunStatus::WouldImport | DryRunStatus::Not(FileImportStatus::Damaged) => {
+                    continue;
+                }
                 DryRunStatus::Not(FileImportStatus::Duplicate) if file.error.is_none() => {
                     super::HELD
                 }
@@ -495,6 +536,7 @@ impl DryRunReport {
                     | FileImportStatus::DuplicateInTrash
                     | FileImportStatus::Empty
                     | FileImportStatus::BesideEmpty
+                    | FileImportStatus::BesideDamaged
                     | FileImportStatus::OtherEmpty,
                 ) => "would stay where it is",
                 DryRunStatus::Not(_) => "not imported",
@@ -506,6 +548,9 @@ impl DryRunReport {
             out.push_str(")\n");
         }
         self.render_verdicts(&mut out);
+        let recognised = self.outcomes.iter();
+        let recognised = recognised.filter_map(|file| Some((file.path.as_str(), file.recognised?)));
+        out.push_str(&crate::inspect::without_previews(recognised));
         for (title, tallies) in [
             ("By extension:", &self.by_extension),
             ("By folder:", &self.by_folder),
@@ -564,6 +609,7 @@ pub(crate) struct Request {
     pub(crate) relocate: bool,
     pub(crate) force: bool,
     pub(crate) skip_unchanged: bool,
+    pub(crate) include_damaged: bool,
     pub(crate) no_previews: bool,
     pub(crate) passphrase_stdin: bool,
     pub(crate) progress: ProgressArg,
@@ -700,6 +746,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         import_mode: crate::import_mode(request.r#move, request.relocate),
         previews: crate::when_previews(request.no_previews),
         force_reimport_duplicates: request.force,
+        include_damaged: request.include_damaged,
         known: if request.skip_unchanged {
             ImportRecords::of(&request.library)
                 .known_sources()

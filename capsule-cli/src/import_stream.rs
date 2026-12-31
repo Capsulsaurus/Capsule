@@ -7,12 +7,14 @@
 //! not, so the window runs on a blocking section of a multi-thread runtime.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    AssetUploader, CancellationToken, EmptyFile, ImportActionPlan, ImportConfig, ImportOutcome,
-    SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
+    AssetUploader, CancellationToken, DamagedFile, EmptyFile, ImportActionPlan, ImportConfig,
+    ImportOutcome, SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming, way_past,
 };
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
@@ -28,9 +30,10 @@ use uuid::Uuid;
 use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    IN_THE_RECORD, IN_TRASH, NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence,
-    not_joined_sentence, original_lost, say_attributes, say_copies, say_empty, say_in_trash,
-    say_lost_before, say_put_back, say_set_aside, say_stand_in_dates,
+    DamagedFileLine, IN_THE_RECORD, IN_TRASH, NotJoinedFile, TextLeft, damaged_files,
+    damaged_sentence, empty_sentence, not_joined_sentences, original_lost, say_apart,
+    say_attributes, say_copies, say_damaged, say_empty, say_in_trash, say_lost_before,
+    say_not_checked, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -90,6 +93,10 @@ pub enum StreamFileStatus {
     BesideEmpty,
     /// It has no bytes, and is no photo or video by its name. It stays where it is.
     OtherEmpty,
+    /// A photo or video that is damaged. It stays where it is.
+    Damaged,
+    /// A sidecar of such a file, which stays beside it.
+    BesideDamaged,
 }
 
 /// The status and the reason of a file that is empty or belongs to one that is.
@@ -122,6 +129,17 @@ pub struct StreamFileOutcome {
     /// The names of the extended attributes that the library does not have, as in the report of an
     /// import without `--stream`.
     pub attributes_not_taken: Vec<String>,
+}
+
+impl StreamFileOutcome {
+    /// It in a line of the kept report.
+    pub(crate) fn line(&self) -> String {
+        let status = serde_json::to_value(self.status).unwrap_or_default();
+        let status = status.as_str().unwrap_or_default().replace('_', " ");
+        let reason = self.reason.as_deref();
+        let reason = reason.map_or_default(|reason| format!(" ({reason})"));
+        format!("  {}: {status}{reason}", self.path)
+    }
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -187,6 +205,16 @@ pub struct StreamImportReport {
     pub beside_empty: usize,
     /// Files with no bytes that are no photo or video by their name.
     pub other_empty: usize,
+    /// Photos and videos that are damaged. They stay where they are.
+    pub damaged: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_damaged: usize,
+    /// The damaged files, as in the report of an import without `--stream`.
+    pub damaged_files: Vec<DamagedFileLine>,
+    /// Imported photos and videos that could not be checked for damage.
+    pub not_checked: usize,
+    /// How many of them have each ending, in lower case.
+    pub not_checked_kinds: BTreeMap<String, usize>,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` left out.
@@ -209,6 +237,13 @@ pub struct StreamImportReport {
     pub not_joined: Vec<NotJoinedFile>,
     /// Files were to be read and each failed as those of a dead disk do.
     pub nothing_read: bool,
+    /// The file of the library that keeps this report for people, with every file of the run by name.
+    pub report_file: Option<String>,
+    /// The run it is kept under.
+    #[serde(skip)]
+    pub(crate) run_id: Option<Uuid>,
+    #[serde(skip)]
+    pub(crate) not_checked_files: Vec<PathBuf>,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
@@ -268,6 +303,13 @@ impl StreamImportReport {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
                 }
                 StreamedState::Empty(why) => empty(why),
+                StreamedState::Damaged(why) => {
+                    let status = match why {
+                        DamagedFile::Itself(_) => StreamFileStatus::Damaged,
+                        DamagedFile::Beside(_) => StreamFileStatus::BesideDamaged,
+                    };
+                    (status, Some(why.to_string()))
+                }
                 StreamedState::OriginalPutBack => (StreamFileStatus::OriginalPutBack, None),
                 StreamedState::OriginalLost { why, needs_repair } => (
                     StreamFileStatus::OriginalLost,
@@ -309,6 +351,11 @@ impl StreamImportReport {
             empty: count(StreamFileStatus::Empty),
             beside_empty: count(StreamFileStatus::BesideEmpty),
             other_empty: count(StreamFileStatus::OtherEmpty),
+            damaged: count(StreamFileStatus::Damaged),
+            beside_damaged: count(StreamFileStatus::BesideDamaged),
+            damaged_files: damaged_files(&run.damaged),
+            not_checked: run.not_checked.values().sum(),
+            not_checked_kinds: run.not_checked.clone(),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
             excluded: count(StreamFileStatus::Excluded),
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
@@ -323,6 +370,9 @@ impl StreamImportReport {
             paused: run.halted.as_ref().map(StreamPause::from),
             not_joined: run.not_joined.iter().map(Into::into).collect(),
             nothing_read: run.nothing_read,
+            report_file: None,
+            run_id: run.run_id,
+            not_checked_files: run.not_checked_files.clone(),
             folder_albums: None,
             outcomes,
             moved_duplicates: None,
@@ -390,8 +440,12 @@ impl StreamImportReport {
         if let Some(sentence) = empty_sentence(self.empty) {
             return Some(sentence);
         }
-        if let Some(sentence) = not_joined_sentence(self.not_joined.len()) {
+        if let Some(sentence) = damaged_sentence(self.damaged) {
             return Some(sentence);
+        }
+        let apart: Vec<String> = not_joined_sentences(&self.not_joined).collect();
+        if !apart.is_empty() {
+            return Some(apart.join(" "));
         }
         let kept = self.retained + self.kept_earlier;
         if kept > 0 {
@@ -429,6 +483,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         "was left out by --exclude",
         "were left out by --exclude",
     );
+    say_not_checked(&mut facts, &report.not_checked_kinds);
     facts.attention(
         report.retained,
         "was imported and is kept on this device",
@@ -460,7 +515,8 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         [],
         "",
     );
-    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
+    say_apart(&mut facts, &report.not_joined);
     say_set_aside(
         &mut facts,
         report.sidecars_without_pair,

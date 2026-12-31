@@ -4559,6 +4559,15 @@
           "takes_value": false
         },
         {
+          "help": "Import photos and videos that are damaged too, as they are. Without it, a file that is cut short or was written twice stays where it is, and the report names its whole copy if it finds one",
+          "id": "include_damaged",
+          "long": "include-damaged",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
           "help": "Make no previews, only thumbnails. The import needs less time and room, and `capsule library previews` makes the previews later, for which it reads every photo again",
           "id": "no_previews",
           "long": "no-previews",
@@ -4788,6 +4797,54 @@
           "name": "paths"
         },
         {
+          "about": "Print the report of a run again, with every file by name",
+          "args": [
+            {
+              "help": "The run, as `capsule imports list` names it. The last one that has a report, if none is named",
+              "id": "run",
+              "positional": true,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "RUN_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Print the report of a run again, with every file by name\n\nAn import keeps its report in the library when it ends, also when Ctrl-C stopped it. One that was killed has none, and `capsule imports show` lists the files it came to.",
+          "name": "report"
+        },
+        {
           "about": "Show one run and every file it came to",
           "args": [
             {
@@ -4835,6 +4892,88 @@
           "name": "show"
         }
       ]
+    },
+    {
+      "about": "Say which files Capsule makes previews of, which it cannot decode here, and which it does not recognise",
+      "args": [
+        {
+          "help": "File or folder to look at. Repeatable",
+          "id": "paths",
+          "positional": true,
+          "repeatable": true,
+          "required": true,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Leave out what matches this pattern, as `capsule import --exclude` does. Repeatable",
+          "id": "exclude",
+          "long": "exclude",
+          "positional": false,
+          "repeatable": true,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "GLOB"
+          ]
+        },
+        {
+          "help": "Read every photo and video whole and decode the photos. It finds those that are damaged or in a variant that is not decoded, and takes about as long as an import",
+          "id": "decode",
+          "long": "decode",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Name every file that would have no preview, and not only the first of each format",
+          "id": "all",
+          "long": "all",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "default_values": [
+            "plain"
+          ],
+          "help": "How progress is told on stderr",
+          "id": "progress",
+          "long": "progress",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "A live line on a terminal, and else a sentence every few seconds",
+              "name": "plain"
+            },
+            {
+              "help": "One JSON event per line",
+              "name": "json"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "HOW"
+          ]
+        },
+        {
+          "help": "Print one JSON document on stdout, with every file",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "long_about": "Say which files Capsule makes previews of, which it cannot decode here, and which it does not recognise\n\nLooks at the start of each file and imports nothing. No library is needed, and nothing is compared, so it is much faster than `capsule import --dry-run`. Exits non-zero when a file could not be read.",
+      "name": "inspect"
     },
     {
       "about": "Add or remove a label on an asset, a region of one, a stack or an album",
@@ -5384,7 +5523,7 @@
               "takes_value": false
             }
           ],
-          "long_about": "Make the thumbnails and previews the library does not have yet\n\nAn import makes each photo's thumbnail and leaves its preview to this command. It also makes what an older version could not, such as those of a photo in a format it did not read. What exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from there. Exits non-zero when a photo could not be done, or not in full.",
+          "long_about": "Make the thumbnails and previews the library does not have yet\n\nAn import makes both for each photo, and leaves the preview to this command only with `--no-previews`. It also makes what could not be written then, and what an older version could not make, such as those of a photo in a format it did not read. What exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from there. Exits non-zero when a photo could not be done, or not in full.",
           "name": "previews"
         },
         {

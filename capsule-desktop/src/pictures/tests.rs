@@ -186,7 +186,9 @@ fn what_is_ahead_never_takes_the_last_reader() {
         bench.pictures.look_at(None, ahead[..at].iter().copied());
         assert_eq!(bench.next(), at as u128);
     }
+    // The other two wait although a reader is free.
     bench.pictures.look_at(None, ahead);
+    bench.settle();
     // So a key press is answered at once.
     bench.pictures.look_at(Some(key(5)), ahead);
     assert_eq!(bench.next(), 5);

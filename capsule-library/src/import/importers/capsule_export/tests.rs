@@ -357,6 +357,60 @@ fn without_a_manifest_an_xmp_is_left_out_only_when_it_is_alone() {
     }
 }
 
+/// The name that only Capsule gives says which XMP is its own, with a manifest and without one. An
+/// export of an earlier version numbered the user's file instead, and that is still the user's.
+#[test]
+fn capsules_xmp_is_known_by_its_own_name_and_a_numbered_one_is_the_users() {
+    let (json, xmp) = (sidecar(json!({})), xmp());
+    let listed = |own: &str, users: &str| {
+        manifest(&[
+            ("a.arw", "original"),
+            ("a.arw.json", "json"),
+            (own, "xmp"),
+            (users, "original"),
+        ])
+    };
+    for (own, users) in [
+        ("a.arw.capsule.xmp", "a.arw.xmp"),
+        ("a.arw.xmp", "a.arw.2.xmp"),
+    ] {
+        let listed = listed(own, users);
+        for manifest in [Some(&listed), None] {
+            let mut files: Vec<(&str, &[u8])> = vec![
+                ("a.arw", b"raw"),
+                ("a.arw.json", &json),
+                (own, &xmp),
+                // One that an earlier export wrote and the user attached.
+                (users, &xmp),
+            ];
+            files.extend(manifest.map(|bytes| (MANIFEST, bytes.as_slice())));
+            let read = read(&folder(&files), &[]);
+            let mut kept = vec!["a.arw", users];
+            kept.sort_unstable();
+            assert_eq!(read.kept, kept, "{own}");
+            assert_eq!(read.notes, []);
+        }
+    }
+    // Also where something wrote over Capsule's, which is then a file like any other.
+    let files: [(&str, &[u8]); 4] = [
+        ("a.arw", b"raw"),
+        ("a.arw.json", &json),
+        ("a.arw.capsule.xmp", b"changed"),
+        ("a.arw.xmp", &xmp),
+    ];
+    let kept = read(&folder(&files), &[]).kept;
+    assert_eq!(kept, ["a.arw", "a.arw.capsule.xmp", "a.arw.xmp"]);
+    // A manifest that calls such a file an original is believed.
+    let files: [(&str, &[u8]); 4] = [
+        ("a.arw", b"raw"),
+        ("a.arw.json", &json),
+        ("a.arw.capsule.xmp", &xmp),
+        (MANIFEST, &listed("a.arw.xmp", "a.arw.capsule.xmp")),
+    ];
+    let read = read(&folder(&files), &[]);
+    assert_eq!(read.kept, ["a.arw", "a.arw.capsule.xmp"]);
+}
+
 /// A manifest of a later format is reported as one, whatever its entries hold, and one of this format
 /// with an entry that cannot be read is reported as that.
 #[test]

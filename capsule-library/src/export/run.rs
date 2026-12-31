@@ -164,6 +164,9 @@ pub struct ExportReport {
     pub search_remarks: Vec<String>,
     /// The originals that have another name than the one they were imported with.
     pub renamed: Vec<Renamed>,
+    /// For how many photos Capsule's own XMP has a name that no other program looks for, because
+    /// neither usual one was left ([`Plan::xmp_aside`]).
+    pub xmp_aside: usize,
     /// How many originals hold the place their camera wrote into them.
     pub with_embedded_location: usize,
     /// How many videos may hold one too, which nothing looked for.
@@ -423,6 +426,7 @@ impl Workspace {
             stripped: BTreeMap::new(),
             search_remarks: plan.search_remarks.clone(),
             renamed: plan.renamed.clone(),
+            xmp_aside: plan.xmp_aside(),
             with_embedded_location: plan.with_embedded_location,
             videos_unexamined: plan.videos_unexamined,
             refused: plan.refused.clone(),

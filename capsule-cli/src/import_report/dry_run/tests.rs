@@ -12,6 +12,7 @@ fn would_import(
         bytes,
         capture_source: Some(source),
         previews_deferred: deferred,
+        recognised: None,
     };
     (path.into(), file)
 }
@@ -137,4 +138,31 @@ fn a_lost_original_is_named_where_it_is_counted() {
     let said = DryRunReport::new(1, 1, &counts, forecast).summary();
     let named = "1 cannot be read or imported\n      /s/last.jpg";
     assert!(said.join("\n").contains(named), "{said:#?}");
+}
+
+/// Nobody may take the silence about such a file for a check that found nothing.
+#[test]
+fn files_that_were_not_checked_are_counted_with_their_kinds() {
+    let mut report = report();
+    let suspect = Suspect {
+        judgement: Judgement::NotChecked,
+        copy_of: None,
+    };
+    let paths = ["/s/b/2.JPG", "/s/a/3.heic", "/s/copy.jpg"];
+    report.judge(&paths.map(|path| (path.into(), suspect.clone())).into());
+    // The copy would not be imported.
+    assert_eq!((report.not_checked, report.cannot_tell), (2, 0));
+    let verdict = |at: &str| {
+        let mut files = report.outcomes.iter();
+        files.find(|file| file.path == at).unwrap().verdict
+    };
+    assert_eq!(verdict("/s/a/3.heic"), Some(FileVerdict::NotChecked));
+    assert_eq!(verdict("/s/a/1.jpg"), None);
+    let text = report.summary().join("\n");
+    assert!(
+        text.contains(
+            "2 could not be checked for damage (.heic: 1, .jpg: 1); 'capsule inspect --decode'"
+        ),
+        "{text}"
+    );
 }

@@ -16,6 +16,15 @@ fn seen(bytes: &[u8]) -> SeenSource {
         }),
         hash: Some(hash),
         only_zeros,
+        damage: None,
+    }
+}
+
+fn said(why: &ImportOutcome) -> String {
+    match why {
+        ImportOutcome::Empty(why) => why.to_string(),
+        ImportOutcome::Damaged(why) => why.to_string(),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -41,9 +50,9 @@ fn left_of(files: &[(&str, &[u8])]) -> (Left, bool, Vec<(String, String)>) {
         .iter()
         .map(|(path, _)| (path.clone(), seen(bytes(path))))
         .collect();
-    let filled = without_empty(candidate, read, |(_, seen)| Some(*seen), |_| false);
-    let empty = filled.empty.iter();
-    let empty = empty.map(|(path, why)| (path.display().to_string(), why.to_string()));
+    let filled = without_unfit(candidate, read, |(_, seen)| Some(*seen), |_| false);
+    let empty = filled.unfit.iter();
+    let empty = empty.map(|(path, why)| (path.display().to_string(), said(why)));
     let empty = empty.collect();
     let Some(left) = filled.candidate else {
         assert!(filled.files.is_empty());
@@ -147,13 +156,13 @@ fn a_held_or_unread_file_is_not_empty() {
     let candidate = &candidates[0];
     assert_eq!(candidate.stack_type, Some(StackType::RawJpeg));
     let read = || vec![Some(seen(b"")), None];
-    let filled = without_empty(
+    let filled = without_unfit(
         candidate,
         read(),
         |seen| *seen,
         |path| path.ends_with("a.jpg"),
     );
-    assert_eq!((filled.files.len(), filled.empty.len()), (2, 0));
-    let filled = without_empty(candidate, read(), |seen| *seen, |_| false);
-    assert_eq!((filled.files.len(), filled.empty.len()), (1, 1));
+    assert_eq!((filled.files.len(), filled.unfit.len()), (2, 0));
+    let filled = without_unfit(candidate, read(), |seen| *seen, |_| false);
+    assert_eq!((filled.files.len(), filled.unfit.len()), (1, 1));
 }

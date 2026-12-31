@@ -215,6 +215,17 @@ pub fn heic_guide() -> String {
     )
 }
 
+/// What is missing here to read a HEIC, and how to get it.
+pub(crate) fn missing(heic: &HeicDecoder) -> String {
+    format!(
+        "What HEIC photos need, in {}:\n  Graphics card: no HEVC decoder found (VAAPI)\n  FFmpeg: \
+         {}\n  How to get one: {}",
+        place(heic),
+        ffmpeg(heic),
+        heic_guide()
+    )
+}
+
 /// What to tell the user at the end of a command that left a HEIC without a picture because nothing
 /// here reads one.
 fn notice(report: &HeicReport) -> String {

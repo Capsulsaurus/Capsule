@@ -3354,10 +3354,25 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Talvez danificados, importados mesmo assim: {count}",
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Não foi possível verificar se estão danificados: {count} ({kinds}). {command} encontra mais.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
+  },
   "app.import_folders.count.damaged": {
     "message": "Importados, mas a imagem não pode ser lida: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "Arquivos danificados importados como estão: {count}",
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "Já na biblioteca ou repetidos nas pastas: {count}",
@@ -3399,6 +3414,11 @@
     "origin": "machine",
     "source": "de133856717481d2"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Arquivos danificados e o que pertence a eles. Ficam onde estão: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "Links para pastas, não seguidos: {count}",
     "origin": "machine",
@@ -3438,6 +3458,41 @@
     "message": "Arquivos de metadados sem a foto: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Danificados, nenhuma cópia íntegra encontrada",
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Danificados, cópia íntegra encontrada",
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "Quando desativado, eles ficam onde estão e você vê quais são.",
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "A cópia íntegra está na biblioteca.",
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Talvez danificados",
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Importar também arquivos danificados",
+    "origin": "machine",
+    "source": "c0920778d3b26043"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "A cópia íntegra é {path}",
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "O Capsule copia suas fotos para a biblioteca. Nada nas pastas escolhidas é alterado ou excluído.",

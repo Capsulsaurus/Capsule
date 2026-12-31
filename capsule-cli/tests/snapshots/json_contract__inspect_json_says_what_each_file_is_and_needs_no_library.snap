@@ -1,0 +1,126 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"inspect\", path(&source), \"--json\"])"
+---
+status: 0
+--- stdout ---
+{
+  "by_format": [
+    {
+      "extension": null,
+      "files": 1,
+      "format": "image/jpeg",
+      "support": "makes_previews"
+    },
+    {
+      "extension": null,
+      "files": 1,
+      "format": "video/mp4",
+      "support": "no_decoder"
+    },
+    {
+      "extension": null,
+      "files": 1,
+      "format": "image/jpeg",
+      "support": "name_only"
+    },
+    {
+      "extension": "pdf",
+      "files": 1,
+      "format": null,
+      "support": "unrecognised"
+    }
+  ],
+  "cannot_tell": 0,
+  "damaged": 0,
+  "decoded": false,
+  "empty": 0,
+  "errors": 0,
+  "excluded": 0,
+  "files": 5,
+  "heic": null,
+  "links_not_followed": 0,
+  "makes_previews": 1,
+  "name_only": 1,
+  "no_decoder": 1,
+  "not_checked": 0,
+  "not_checked_kinds": {},
+  "not_decoded": 0,
+  "outcomes": [
+    {
+      "bytes": 16,
+      "decode": null,
+      "dimensions": null,
+      "error": null,
+      "path": "[SCRATCH]/source/clip.mp4",
+      "recognised": {
+        "format": "video/mp4",
+        "name_differs": false,
+        "support": "no_decoder"
+      },
+      "status": "looked_at",
+      "verdict": null,
+      "verdict_reason": null
+    },
+    {
+      "bytes": 11,
+      "decode": null,
+      "dimensions": null,
+      "error": null,
+      "path": "[SCRATCH]/source/named.jpg",
+      "recognised": {
+        "format": "image/jpeg",
+        "name_differs": false,
+        "support": "name_only"
+      },
+      "status": "looked_at",
+      "verdict": null,
+      "verdict_reason": null
+    },
+    {
+      "bytes": 17,
+      "decode": null,
+      "dimensions": null,
+      "error": null,
+      "path": "[SCRATCH]/source/scan.pdf",
+      "recognised": {
+        "format": null,
+        "name_differs": false,
+        "support": "unrecognised"
+      },
+      "status": "looked_at",
+      "verdict": null,
+      "verdict_reason": null
+    },
+    {
+      "bytes": 11,
+      "decode": null,
+      "dimensions": null,
+      "error": null,
+      "path": "[SCRATCH]/source/start.png",
+      "recognised": {
+        "format": "image/jpeg",
+        "name_differs": true,
+        "support": "makes_previews"
+      },
+      "status": "looked_at",
+      "verdict": null,
+      "verdict_reason": null
+    },
+    {
+      "bytes": 4,
+      "decode": null,
+      "dimensions": null,
+      "error": null,
+      "path": "[SCRATCH]/source/start.png.xmp",
+      "recognised": null,
+      "status": "sidecar",
+      "verdict": null,
+      "verdict_reason": null
+    }
+  ],
+  "schema": 1,
+  "sidecars": 1,
+  "unrecognised": 1
+}
+--- stderr ---

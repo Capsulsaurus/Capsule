@@ -122,8 +122,9 @@ Make the library that you keep. It gets a passphrase of its own at its first imp
 capsule library init ./photos --name "Photos"
 ```
 
-Import in this order, because a photo that comes a second time keeps the album and the flag it got first. Look with
-`--dry-run` before each.
+Import in this order, one run for each, because a photo that comes a second time keeps the album and the flag it got
+first. Within one run the copy that was changed last is taken, whichever folder it is in. Look with `--dry-run` before
+each, and with `capsule inspect --decode` too if you will not keep the old copy.
 
 ```sh
 # Culled before: marked as picks, so you do not review them again
@@ -267,6 +268,9 @@ beside them. Without `--preset archive` it is for somebody else: files named by 
   leave out a file that never reads with `--exclude`.
 - **The check finds a problem.** It prints the command that repairs it. A lost or damaged photo comes back from a copy you
   name: `capsule library check --content --repair --from /mnt/photos --library ./photos`.
+- **You want to read the report of an import again.** `capsule imports report --library ./photos` prints the last one, with
+  every file. To keep the output yourself, end the command with `| tee -i import-1.txt`. Without `-i`, Ctrl-C ends `tee`
+  before the report.
 - **You want to know where a file went.** `capsule imports find /mnt/photos/Norway/IMG_0001.jpg --library ./photos` prints
   the id of the photo it became.
 - **You want to start again.** Delete the library's folder, but never after an import with `--relocate`: it has your photos

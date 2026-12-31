@@ -3,7 +3,8 @@
 //!
 //! All empty files have the same bytes, so by their bytes one is a copy of any other. To say so would
 //! hide that a photo is missing. They are taken out of their candidate before anything is compared, and
-//! the files beside them import as if they were not there.
+//! the files beside them import as if they were not there. So are the files that are damaged
+//! (§ Damaged Files).
 
 use std::borrow::Cow;
 use std::io::{self, ErrorKind, Read};
@@ -13,8 +14,10 @@ use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::domain::MemberRole;
 use capsule_core::import::group::{is_media, is_video, photo_of_sidecar, stands_at};
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::media::whole::Damage;
 use capsule_core::metadata::AssetType;
 
+use crate::import::progress::ImportOutcome;
 use crate::import::record::SeenSource;
 
 /// Why a file is not imported although it reads.
@@ -47,6 +50,17 @@ impl EmptyFile {
     pub const fn is_beside(&self) -> bool {
         matches!(self, Self::Beside(_))
     }
+}
+
+/// Why a file that is not empty stays at its source.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DamagedFile {
+    /// It is damaged.
+    #[error("{0}")]
+    Itself(Damage),
+    /// It is a sidecar of the file at this path, which is damaged, and waits for it.
+    #[error("it belongs to {}, which is damaged, and stays beside it", .0.display())]
+    Beside(PathBuf),
 }
 
 /// Whether the bytes that went by are all zero.
@@ -94,6 +108,13 @@ pub(crate) fn hash_and_watch(mut reader: impl Read) -> io::Result<(Hash32, bool)
     }
 }
 
+/// Whether `reason`, from an import record, says that a file with bytes was left for a whole one to
+/// replace it. One without bytes shows by its size.
+pub(crate) fn waits_for_a_whole_one(reason: &str) -> bool {
+    let is_of_zeros = reason.starts_with("all of its ") && reason.contains(" bytes are zero");
+    is_of_zeros || Damage::is_told_by(reason)
+}
+
 /// Why the file at `path`, of which `seen` is known, is empty, if it is.
 fn emptiness(path: &Path, seen: SeenSource) -> Option<EmptyFile> {
     if seen.hash? == hash_bytes(b"") {
@@ -109,36 +130,43 @@ fn emptiness(path: &Path, seen: SeenSource) -> Option<EmptyFile> {
     }
 }
 
-/// A candidate without its empty files.
+/// Why the file at `path`, of which `seen` is known, is not to be imported, if it is not.
+fn unfitness(path: &Path, seen: SeenSource) -> Option<ImportOutcome> {
+    let empty = emptiness(path, seen).map(ImportOutcome::Empty);
+    let damaged = || Some(ImportOutcome::Damaged(DamagedFile::Itself(seen.damage?)));
+    empty.or_else(damaged)
+}
+
+/// A candidate without its empty and damaged files.
 pub(crate) struct Filled<'c, T> {
     /// What is left to import. `None` when that is nothing.
     pub(crate) candidate: Option<Cow<'c, ImportCandidate>>,
     /// What was given of each member that is left, in their order.
     pub(crate) files: Vec<T>,
     /// The files that are not imported, and why.
-    pub(crate) empty: Vec<(PathBuf, EmptyFile)>,
+    pub(crate) unfit: Vec<(PathBuf, ImportOutcome)>,
 }
 
-/// Take the empty files out of `candidate`, of whose members `files` were read, in their order. `seen`
+/// Take the empty and the damaged files out of `candidate`, of whose members `files` were read, in their order. `seen`
 /// is what is known of one of them, and `is_held` whether an earlier run took the one at a path.
 ///
-/// A sidecar may be empty on purpose, so one beside a photo goes with it. One whose photo is empty
-/// waits for it, unless its name is that of another photo here too. If the primary is empty, the next
-/// photo stands in its place.
-pub(crate) fn without_empty<T>(
+/// A sidecar may be empty on purpose, so one beside a photo goes with it. One whose photo is taken
+/// out waits for it, unless its name is that of another photo here too. If the primary is taken out, the
+/// next photo stands in its place.
+pub(crate) fn without_unfit<T>(
     candidate: &ImportCandidate,
     files: Vec<T>,
     seen: impl Fn(&T) -> Option<SeenSource>,
     is_held: impl Fn(&Path) -> bool,
 ) -> Filled<'_, T> {
     let is_photo = |role: MemberRole| role != MemberRole::Sidecar;
-    let own: Vec<Option<EmptyFile>> = candidate
+    let own: Vec<Option<ImportOutcome>> = candidate
         .members
         .iter()
         .zip(&files)
         .map(|((path, _), file)| {
             seen(file)
-                .and_then(|seen| emptiness(path, seen))
+                .and_then(|seen| unfitness(path, seen))
                 .filter(|_| !is_held(path.as_path()))
         })
         .collect();
@@ -147,7 +175,7 @@ pub(crate) fn without_empty<T>(
         return Filled {
             candidate: Some(Cow::Borrowed(candidate)),
             files,
-            empty: Vec::new(),
+            unfit: Vec::new(),
         };
     }
     let has_photo = candidate.members.iter().any(|(_, role)| is_photo(*role));
@@ -155,30 +183,34 @@ pub(crate) fn without_empty<T>(
         let members = candidate.members.iter().zip(&own);
         members.filter(|((_, role), _)| is_photo(*role))
     };
-    let empty_photo = |path: &PathBuf| photos().any(|((at, _), own)| at == path && own.is_some());
+    let beside = |photo: &PathBuf| {
+        let out = photos().find(|((at, _), _)| at == photo)?.1.as_ref()?;
+        Some(match out {
+            ImportOutcome::Damaged(_) => ImportOutcome::Damaged(DamagedFile::Beside(photo.clone())),
+            _ => ImportOutcome::Empty(EmptyFile::Beside(photo.clone())),
+        })
+    };
     let filled: Vec<&PathBuf> = photos()
         .filter(|(_, own)| own.is_none())
         .map(|((path, _), _)| path)
         .collect();
     let mut members = Vec::new();
     let mut left = Vec::new();
-    let mut empty = Vec::new();
+    let mut unfit = Vec::new();
     for (((path, role), own), file) in candidate.members.iter().zip(&own).zip(files) {
         let why = if is_photo(*role) || !has_photo {
             own.clone()
         } else {
             candidate
                 .photo_of(path)
-                .filter(|photo| empty_photo(photo) && !is_held(path))
+                .filter(|_| !is_held(path))
+                .and_then(beside)
                 .filter(|_| photo_of_sidecar(path, filled.iter().copied()).is_none())
-                .map(|photo| {
-                    let beside = || EmptyFile::Beside(photo.clone());
-                    own.clone().unwrap_or_else(beside)
-                })
+                .map(|beside| own.clone().unwrap_or(beside))
         };
         if let Some(why) = why {
-            tracing::warn!(path = %path.display(), %why, "import: a file stays where it is");
-            empty.push((path.clone(), why));
+            tracing::warn!(path = %path.display(), ?why, "import: a file stays where it is");
+            unfit.push((path.clone(), why));
         } else {
             members.push((path.clone(), *role));
             left.push(file);
@@ -192,7 +224,7 @@ pub(crate) fn without_empty<T>(
             Cow::Owned(of_members(candidate, members))
         }),
         files: left,
-        empty,
+        unfit,
     }
 }
 

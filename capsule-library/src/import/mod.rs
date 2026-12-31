@@ -14,6 +14,7 @@ pub(crate) mod executor_cancellation;
 pub(crate) mod folders;
 mod held;
 pub(crate) mod importers;
+pub(crate) mod inspect;
 pub(crate) mod json_text;
 pub(crate) mod planner;
 pub(crate) mod progress;
@@ -36,7 +37,7 @@ pub use camera::{
 };
 pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
-pub use empty::EmptyFile;
+pub use empty::{DamagedFile, EmptyFile};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions, literally, pattern_of_folder};
 pub use executor::{
@@ -50,6 +51,7 @@ pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, ExtractedRegion, FoldSource, GeoPoint,
     ImportProvider, SourceAdapter, SourceEntry,
 };
+pub use inspect::{Decoded, Found, Inspected, Inspection, Recognised, Support, Tried, inspect};
 pub use planner::{
     HeldMember, Holder, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive,
     PlanCounts, ReadSoFar, ReadingStopped, plan, plan_by_reading, plan_by_reading_while,

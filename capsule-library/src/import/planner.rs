@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat, archive_of};
-use crate::import::empty::{EmptyFile, hash_and_watch, without_empty};
+use crate::import::empty::{hash_and_watch, without_unfit};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
@@ -75,6 +75,9 @@ pub struct ImportConfig {
     /// [`Workspace::make_missing_derivatives`](crate::lifecycle::Workspace::make_missing_derivatives).
     /// A streaming import makes them whatever this says, because its originals leave the device.
     pub previews: Previews,
+    /// Whether a photo or video that is damaged is imported like any other. Without it, one stays
+    /// where it is.
+    pub include_damaged: bool,
     /// Is told how far the run is, or the reading for a dry run.
     pub progress: Progress,
 }
@@ -90,6 +93,7 @@ impl Default for ImportConfig {
             upload_policy: UploadPolicy::Full,
             known: KnownSources::default(),
             previews: Previews::Now,
+            include_damaged: false,
             progress: Progress::default(),
         }
     }
@@ -249,16 +253,16 @@ pub struct ImportActionPlan {
     /// The files the source read reports without importing, carried from
     /// [`ScanResult::notes`] so every executor and every plan-only report names them.
     pub notes: Vec<(PathBuf, ScanNote)>,
-    /// The files that were found to be empty, which are not imported. Only a plan that read the files
+    /// The files that were found to be empty or damaged, which are not imported. Only a plan that read the files
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
-    pub empty: Vec<(PathBuf, EmptyFile)>,
+    pub unfit: Vec<(PathBuf, ImportOutcome)>,
+    /// The photos and videos that are not plainly sound, by path, but for the copies of a file of the
+    /// plan. Only a plan that read the files ([`plan_by_reading`]) knows of any.
+    pub suspects: BTreeMap<PathBuf, Suspect>,
     /// The files whose photo the library knows and whose original it lost or has in its trash, and
     /// what becomes of them. Only [`look_at_held`](Self::look_at_held) finds any.
     pub lost: HashMap<PathBuf, ImportOutcome>,
-    /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
-    /// files ([`plan_by_reading`]) knows of any.
-    pub suspects: BTreeMap<PathBuf, Suspect>,
     /// What was told of each file that such a plan read, for [`KnownSources::read_by`].
     pub looked: HashMap<PathBuf, Looked>,
     /// What the plan saw of each file it looked at, for the record of the run.
@@ -535,7 +539,13 @@ fn read_plan(
                 files.push((plan.seen(path), Err(reason.to_string())));
                 continue;
             }
-            let hash = match config.known.looked_at(path, stat) {
+            // As in the import, only one whose bytes the library holds. Any other would be imported, and
+            // the record does not say whether it is damaged or was checked.
+            let known = match config.known.looked_at(path, stat) {
+                Some(known) if known.is_recorded && !decider.is_held(known.hash, db)? => None,
+                known => known,
+            };
+            let hash = match known {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
                     Ok(known.clone())
@@ -566,6 +576,14 @@ fn read_plan(
                 stat,
                 hash: hash.as_ref().ok().map(|found| found.hash),
                 only_zeros: hash.as_ref().is_ok_and(|found| found.only_zeros),
+                damage: match hash.as_ref().ok().and_then(Looked::damage) {
+                    Some(damage) if !config.include_damaged => {
+                        let read = hash.as_ref().ok().map(|found| found.hash);
+                        let held = read.map(|hash| decider.is_held(hash, db)).transpose()?;
+                        (held != Some(true)).then_some(damage)
+                    }
+                    _ => None,
+                },
             };
             if let Ok(found) = &hash {
                 looks.add(path, stat, found);
@@ -580,8 +598,8 @@ fn read_plan(
         config
             .progress
             .done(far.files - before.files, far.bytes - before.bytes);
-        let filled = without_empty(candidate, files, |(seen, _)| Some(*seen), |_| false);
-        plan.empty.extend(filled.empty);
+        let filled = without_unfit(candidate, files, |(seen, _)| Some(*seen), |_| false);
+        plan.unfit.extend(filled.unfit);
         let Some(candidate) = filled.candidate else {
             continue;
         };
@@ -592,7 +610,7 @@ fn read_plan(
         actions.push((candidate.into_owned(), decision));
     }
     plan.actions = actions;
-    plan.suspects = looks.suspects(&plan, db)?;
+    plan.suspects = looks.of_plan(&plan, db)?;
     if !go_on(far) {
         return Err(Box::new(ReadingStopped));
     }
@@ -682,27 +700,18 @@ fn in_order(
             },
         );
     }
-    let mut ordered: Vec<_> = scan
-        .candidates
-        .iter()
-        .map(|candidate| {
-            let stat = seen
-                .get(candidate.primary_path())
-                .and_then(|seen| seen.stat);
-            (import_priority(candidate, stat), candidate)
-        })
-        .collect();
-    ordered.sort_by(|(a, _), (b, _)| a.cmp(b));
-    let actions = ordered
+    let candidates: Vec<&ImportCandidate> = scan.candidates.iter().collect();
+    let order = import_order(&candidates, &seen, config.folders.as_ref());
+    let actions = order
         .into_iter()
-        .map(|(_, candidate)| (candidate.clone(), ImportDecision::Undecided));
+        .map(|at| (candidates[at].clone(), ImportDecision::Undecided));
 
     Ok(ImportActionPlan {
         actions: actions.collect(),
         counts: PlanCounts::default(),
         notes,
         lost: HashMap::new(),
-        empty: Vec::new(),
+        unfit: Vec::new(),
         suspects: BTreeMap::new(),
         looked: HashMap::new(),
         seen,
@@ -713,15 +722,124 @@ fn in_order(
     })
 }
 
-/// Where a candidate stands in the run (pipeline O2): the most recently modified first, then the
-/// one in the shallower directory, then the smaller, by its primary file. The path settles a tie,
-/// so the order is the same on every run. A file whose metadata cannot be read counts as the
-/// oldest, so it never holds up one that can.
+/// The order of the run (pipeline O2), as places in `candidates`: by [`import_priority`], except that
+/// a candidate with fewer photo files comes after each with more that may hold the same file and goes
+/// into another album of `folders`. Else a newer copy of a JPEG in another folder would take it away
+/// from its RAW, because a stack is in one album.
+///
+/// No file is open yet, so any file of the same size may be the same one. The number of files says
+/// which candidate is the group because an import groups no bursts: a folder of copies is no group.
+pub(crate) fn import_order(
+    candidates: &[&ImportCandidate],
+    seen: &HashMap<PathBuf, SeenSource>,
+    folders: Option<&FolderAlbums>,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by_cached_key(|at| import_priority(candidates[*at], seen));
+    let Some(folders) = folders else {
+        return order;
+    };
+    let mut places: Vec<Place<'_>> = order
+        .into_iter()
+        .enumerate()
+        .map(|(rank, at)| {
+            let (photos, sizes) = photo_files(candidates[at], seen);
+            Place {
+                at,
+                rank,
+                after: rank,
+                photos,
+                sizes,
+                album: folders.of(candidates[at]).map(|(_, album)| &*album.name),
+            }
+        })
+        .collect();
+    places.sort_by_key(|place| (Reverse(place.photos), place.rank));
+    // For each size the last of the larger candidates with such a file, and the last of those that go
+    // into another album than that one.
+    let mut larger: HashMap<u64, [Option<Last<'_>>; 2]> = HashMap::new();
+    for alike in places.chunk_by_mut(|a, b| a.photos == b.photos) {
+        for place in alike.iter_mut() {
+            let last = place.sizes.iter().filter_map(|size| larger.get(size));
+            let others = last.flatten().flatten();
+            let others = others.filter(|(_, album)| *album != place.album);
+            let after = others.map(|(after, _)| *after).max();
+            place.after = place.rank.max(after.unwrap_or_default());
+        }
+        // Not before all of this number of files are placed, or they would wait for each other.
+        for place in alike.iter() {
+            for size in &place.sizes {
+                note_last(larger.entry(*size).or_default(), (place.after, place.album));
+            }
+        }
+    }
+    places.sort_by_key(|place| (place.after, Reverse(place.photos), place.rank));
+    places.into_iter().map(|place| place.at).collect()
+}
+
+/// One candidate while [`import_order`] places it.
+struct Place<'a> {
+    at: usize,
+    /// Where it stands by its priority alone.
+    rank: usize,
+    /// The rank that it does not come before.
+    after: usize,
+    photos: usize,
+    sizes: Vec<u64>,
+    album: Option<&'a str>,
+}
+
+/// The rank a candidate does not come before, and its album.
+type Last<'a> = (usize, Option<&'a str>);
+
+/// Keep in `last` the later of its two and `new`, each of another album.
+fn note_last<'a>(last: &mut [Option<Last<'a>>; 2], new: Last<'a>) {
+    let mut all: Vec<Last<'a>> = last.iter().flatten().copied().chain([new]).collect();
+    all.sort_by_key(|(after, _)| Reverse(*after));
+    let first = all[0];
+    *last = [
+        Some(first),
+        all.into_iter().find(|(_, album)| *album != first.1),
+    ];
+}
+
+/// How many files of `candidate` are photos or videos with bytes, and the sizes of those. One that
+/// an earlier run relocated is no longer there and is not in `seen`: it counts, without a size.
+fn photo_files(
+    candidate: &ImportCandidate,
+    seen: &HashMap<PathBuf, SeenSource>,
+) -> (usize, Vec<u64>) {
+    let mut count = 0;
+    let mut sizes = Vec::new();
+    let members = candidate.members.iter();
+    for (path, _) in members.filter(|(_, role)| *role != MemberRole::Sidecar) {
+        match seen.get(path).map(|seen| seen.stat) {
+            None => count += 1,
+            Some(Some(stat)) if stat.len > 0 => {
+                count += 1;
+                sizes.push(stat.len);
+            }
+            Some(_) => {}
+        }
+    }
+    (count, sizes)
+}
+
+/// Where a candidate stands in the run by itself (pipeline O2): the most recently modified first, then
+/// the one in the shallower directory, then the smaller, by its primary file, or by the first that is
+/// there where an earlier run relocated that one. The path settles a tie, so the order is the same on
+/// every run. A file whose metadata cannot be read counts as the oldest, so it never holds up one that
+/// can.
 fn import_priority(
     candidate: &ImportCandidate,
-    stat: Option<SourceStat>,
+    seen: &HashMap<PathBuf, SeenSource>,
 ) -> (Reverse<Option<std::time::SystemTime>>, usize, u64, PathBuf) {
-    let primary = candidate.primary_path();
+    let there = candidate.members.iter().map(|(path, _)| path);
+    let primary = std::iter::once(candidate.primary_path())
+        .chain(there)
+        .find(|path| seen.contains_key(*path))
+        .unwrap_or_else(|| candidate.primary_path());
+    let stat = seen.get(primary).and_then(|seen| seen.stat);
     (
         Reverse(stat.and_then(|s| s.modified)),
         primary.components().count(),
@@ -872,6 +990,14 @@ impl<'a> Decider<'a> {
     pub(crate) fn is_rejoined(&self, path: &Path) -> bool {
         self.rejoined
             .is_some_and(|files| files.asset(path).is_some())
+    }
+
+    /// Whether the library has a photo with the bytes of `hash`, or had it and lost its original. Such
+    /// a file is settled as that, damaged or not. With `--force` the library is not asked.
+    pub(crate) fn is_held(&self, hash: Hash32, db: &DatabaseDriver) -> rusqlite::Result<bool> {
+        Ok(!self.force
+            && (self.unindexed.contains_key(&(hash, None))
+                || db.find_by_hash(&hash.to_hex())?.is_some()))
     }
 
     /// `decision` over `candidate`, with the files an earlier run relocated held by their assets.

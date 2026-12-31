@@ -6,8 +6,11 @@ status: 0
 --- stdout ---
 {
   "attributes_not_taken": 0,
+  "beside_damaged": 0,
   "beside_empty": 0,
   "candidates": 4,
+  "damaged": 0,
+  "damaged_files": [],
   "dated_by_filesystem": 3,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 2,
@@ -23,6 +26,11 @@ status: 0
   "left_in_place": 0,
   "links_not_followed": 0,
   "lost_photos_imported": 0,
+  "not_checked": 2,
+  "not_checked_kinds": {
+    "heic": 1,
+    "mp4": 1
+  },
   "not_joined": [],
   "not_reached": 0,
   "nothing_read": false,
@@ -92,15 +100,17 @@ status: 0
   ],
   "pictures_not_written": 0,
   "planned": 3,
-  "planned_bytes": 65,
+  "planned_bytes": 77,
   "previews_to_make": 0,
   "relocated": 0,
+  "report_file": "[SCRATCH]/library/.library/imports/[RUN].report.txt",
   "schema": 1,
   "sidecars_without_pair": 0,
   "stopped": null,
   "stranded": [],
   "text_not_taken": 0,
   "undated": 0,
+  "unrecognised": 1,
   "xmp_not_read": 0
 }
 --- stderr ---

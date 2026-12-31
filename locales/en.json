@@ -2691,6 +2691,10 @@
     "message": "In the trash, and gone once it is emptied. They are not imported and stay where they are: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files whose only copy in the library is in its trash. They are not imported again. Whoever deletes them and empties the trash loses the photo. It is used before and after the import."
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are damaged, for example cut short, and of the metadata files that belong to them. They are not imported."
+  },
   "app.import_folders.count.links": {
     "message": "Links to folders, not followed: {count}",
     "context": "Line of the report of a check or an import. A symbolic link to a folder is not opened. {count} is a number of links."
@@ -2798,6 +2802,46 @@
   "app.import_folders.more": {
     "message": "Not shown here: {count}",
     "context": "Last line of a long list of files or folders. {count} is how many more there are."
+  },
+  "app.import_folders.damaged.title": {
+    "message": "Import Damaged Files Too",
+    "context": "Title of a switch on the import page. Damaged files are photos and videos that are cut short or written twice."
+  },
+  "app.import_folders.damaged.description": {
+    "message": "When off, they stay where they are, and you see which ones they are.",
+    "context": "Explains the switch Import Damaged Files Too, as it is when it is off."
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "Damaged, No Whole Copy Found",
+    "context": "Heading over the damaged files of which Capsule found no undamaged copy, neither in the chosen folders nor in the library. The user should look at these before deleting anything."
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "Damaged, Whole Copy Found",
+    "context": "Heading over the damaged files of which Capsule found an undamaged copy."
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "Perhaps Damaged",
+    "context": "Heading over files that look odd, but as some undamaged files do too. They are imported."
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "The whole copy is in the library.",
+    "context": "Below the path of a damaged file: an undamaged copy of it is in the library."
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "The whole copy is {path}",
+    "context": "Below the path of a damaged file. {path} is the path of an undamaged copy of it in the chosen folders."
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "Damaged files that come in as they are: {count}",
+    "context": "Line of the report of a check, when the user chose to import damaged files too. {count} is a number of photos and videos."
+  },
+  "app.import_folders.count.cannot_tell": {
+    "message": "Perhaps damaged, and imported all the same: {count}",
+    "context": "Line of the report of a check. {count} is a number of photos and videos that look odd, as some undamaged files do too. They are imported."
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Could not be checked for damage: {count} ({kinds}). {command} finds more.",
+    "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are imported and may be damaged without Capsule knowing it. {kinds} lists the endings of their names with a number for each, such as .mkv: 2, .png: 1. {command} is a command for the terminal, which decodes the photos, and is not translated."
   },
   "app.import_folders.no_extension": {
     "message": "Without an extension",

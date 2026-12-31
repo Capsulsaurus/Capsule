@@ -9,6 +9,7 @@ use capsule_core::sidecar::CaptureSource;
 use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{RunCopies, file_date};
+use crate::import::inspect::Recognised;
 use crate::import::planner::{Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::{CannotRelocate, LeftInPlace, Volume, volume_for};
@@ -30,6 +31,9 @@ pub enum FileForecast {
         /// later one. Found from the start of the file: a damaged file, or a variant of a format
         /// this build does not decode, only shows when the import decodes it.
         previews_deferred: bool,
+        /// What it was recognised as. `None` for a file that would be attached to a
+        /// photo and is no picture itself.
+        recognised: Option<Recognised>,
     },
     /// It would be reported as this without being imported.
     Skip(ImportOutcome),
@@ -130,8 +134,8 @@ fn forecast(
         .iter()
         .map(|(path, note)| (path.clone(), FileForecast::Skip(note.into())))
         .collect();
-    files.extend(plan.empty.iter().map(|(path, why)| {
-        let outcome = ImportOutcome::Empty(why.clone());
+    files.extend(plan.unfit.iter().map(|(path, outcome)| {
+        let outcome = outcome.clone();
         (path.clone(), FileForecast::Skip(outcome))
     }));
     for (candidate, decision) in &plan.actions {
@@ -216,6 +220,9 @@ fn forecast(
                         })
                     },
                     previews_deferred: file.previews_deferred,
+                    recognised: (candidate.photo_of(path).is_none()
+                        || file.recognised.is_taken_for_media())
+                    .then_some(file.recognised),
                 },
                 Err(error) => {
                     FileForecast::Skip(ImportOutcome::CorruptUnreadable(error.to_string()))

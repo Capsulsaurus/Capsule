@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
@@ -5,11 +6,12 @@ use capsule_core::import::scan::ScanNote;
 use capsule_core::sidecar::CaptureSource;
 use uuid::Uuid;
 
-use crate::import::empty::EmptyFile;
+use crate::import::empty::{DamagedFile, EmptyFile};
 use crate::import::executor::NotEnoughSpace;
 use crate::import::planner::PlanCounts;
 use crate::import::relocate::LeftInPlace;
 use crate::import::roots::SourceGone;
+use crate::import::suspects::Suspect;
 use crate::library::LibraryGone;
 use crate::lifecycle::{DerivativeStatus, StrandedOriginal};
 
@@ -82,6 +84,8 @@ pub enum ImportOutcome {
     LeftInPlace(LeftInPlace),
     /// The file is empty, or belongs to one that is. It stays where it is.
     Empty(EmptyFile),
+    /// The file is damaged, or belongs to one that is. It stays where it is.
+    Damaged(DamagedFile),
     /// The import of the file failed after it was renamed into the library, and it could not be
     /// renamed back. It is whole, in the library, without being a photo of it.
     NotPutBack(Box<StrandedOriginal>),
@@ -178,10 +182,14 @@ pub enum JoinKind {
     Photo,
     /// It is a member of a stack, such as the RAW of a JPEG.
     Stack,
+    /// It is a member of a stack too, but is in another album than the others, and no stack is in two.
+    /// No later import changes that.
+    Album,
 }
 
 /// A file that is in the library but not with the photo beside it, because the record that puts them
-/// together could not be written. It is shown by itself. The next import of both tries again.
+/// together could not be written or because they are in two albums. It is shown by itself. The next
+/// import of both tries again, unless they are in two albums.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotJoined {
     /// The file in the source.
@@ -200,6 +208,16 @@ pub struct ImportExecutionSummary {
     pub outcomes: Vec<(PathBuf, ImportOutcome)>,
     /// The files that could not be put with the photo beside them. Each has its outcome as well.
     pub not_joined: Vec<NotJoined>,
+    /// The damaged files that were left where they are, with their whole copies. Each has its outcome
+    /// as well.
+    pub damaged: BTreeMap<PathBuf, Suspect>,
+    /// How many of the imported files are of a kind that is not checked for damage, by the ending of
+    /// their name in lower case.
+    pub not_checked: BTreeMap<String, usize>,
+    /// Those files, in the order they were imported in.
+    pub not_checked_files: Vec<PathBuf>,
+    /// The id of the run, which its record and its report are kept under.
+    pub run_id: Option<Uuid>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.
@@ -436,6 +454,22 @@ impl ImportExecutionSummary {
         self.outcomes
             .iter()
             .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if why.is_beside()))
+            .count()
+    }
+
+    /// How many files are damaged and were left where they are.
+    pub fn damaged_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Damaged(DamagedFile::Itself(_))))
+            .count()
+    }
+
+    /// How many sidecars were left beside the damaged file they belong to.
+    pub fn beside_damaged_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Damaged(DamagedFile::Beside(_))))
             .count()
     }
 

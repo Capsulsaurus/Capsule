@@ -215,7 +215,7 @@ impl Boxes {
 
     pub(super) fn judge(&self, len: u64) -> Judgement {
         if self.is_other {
-            return Judgement::Sound;
+            return Judgement::NotChecked;
         }
         let indexed = if self.is_image {
             self.has_meta || self.has_moov
@@ -229,6 +229,11 @@ impl Boxes {
             let missing = Some(end - len);
             return Judgement::Damaged(Damage::CutShort { missing });
         }
+        let is_followed_by_more = match &self.state {
+            State::After(_) => true,
+            State::Header(header) => !header.is_empty(),
+            _ => false,
+        };
         match &self.state {
             State::Within { left, .. } => {
                 let held = match &self.kind {
@@ -245,12 +250,16 @@ impl Boxes {
                     self.without_index()
                 }
             }
+            State::Header(_) | State::ToTheEnd if !indexed && !is_followed_by_more => {
+                self.without_index()
+            }
+            // The index may be missing behind what follows, or does not say where the data ends.
+            _ if index == Index::Unknown => Judgement::NotChecked,
             State::After(end) => Judgement::Noted(Note::BytesAfterEnd { end: *end }),
-            State::Header(header) if !header.is_empty() => {
+            State::Header(header) if is_followed_by_more => {
                 let end = self.at - header.len() as u64;
                 Judgement::Noted(Note::BytesAfterEnd { end })
             }
-            State::Header(_) | State::ToTheEnd if !indexed => self.without_index(),
             State::Header(_) | State::ToTheEnd => Judgement::Sound,
         }
     }
@@ -261,7 +270,7 @@ impl Boxes {
         if self.is_image {
             Judgement::Damaged(Damage::NoIndex)
         } else if self.in_fragments || self.has_meta || !self.has_data {
-            Judgement::Sound
+            Judgement::NotChecked
         } else {
             Judgement::Damaged(Damage::Unfinished)
         }

@@ -171,7 +171,7 @@ fn library_and_photos(home: &Path, n: u8) -> (String, String) {
     let photos = home.join("photos");
     std::fs::create_dir(&photos).expect("make the folder");
     for i in 0..n {
-        std::fs::write(photos.join(format!("{i}.jpg")), [0xFF, 0xD8, 0xFF, i])
+        std::fs::write(photos.join(format!("{i}.jpg")), [0xFF, 0xD8, 0xFF, 0xD9, i])
             .expect("write a photo");
     }
     (library, photos.to_str().expect("a UTF-8 path").to_owned())

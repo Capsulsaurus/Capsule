@@ -6,26 +6,28 @@
 //! library only at its start and at its end. It gives the report of `capsule import --dry-run`.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Ended, Import, ImportFailure, Session, all_there};
 use capsule_cli::import_report::FileImportStatus;
-use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus, Tally, filed};
+use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus, FileVerdict, Tally, filed};
 use capsule_cli::import_report::folders::{AlbumRef, FolderReport};
+use capsule_core::media::whole::Judgement;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
-    BadPattern, CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FileForecast,
-    FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportRecords, KnownSources,
-    ReadingStopped, foresee, literally, plan_by_reading_while, scan_paths_watched,
+    BadPattern, CancellationToken, CopyOf, DefaultAlbumContext, Exclusions, ExportFound,
+    FileForecast, FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportRecords,
+    KnownSources, ReadingStopped, Suspect, foresee, literally, plan_by_reading_while,
+    scan_paths_watched,
 };
 use capsule_library::lifecycle::Workspace;
-use capsule_library::progress::{Amount, Pace, Progress, Snapshot};
+use capsule_library::progress::{Amount, Pace, Phase, Progress, Snapshot};
 use uuid::Uuid;
 
 /// What the user asks for, as `capsule import` has it.
@@ -43,6 +45,8 @@ pub struct Request {
     pub as_files: bool,
     /// Whether files that an earlier run recorded are not read again (`--skip-unchanged`).
     pub skip_unchanged: bool,
+    /// Whether damaged files are imported too (`--include-damaged`).
+    pub include_damaged: bool,
 }
 
 impl Request {
@@ -65,6 +69,7 @@ impl Request {
             skip_unchanged: self.skip_unchanged,
             config: ImportConfig {
                 cull: self.flag,
+                include_damaged: self.include_damaged,
                 ..ImportConfig::default()
             },
         })
@@ -110,7 +115,8 @@ pub fn pattern_of_type(extension: &str) -> Option<String> {
 }
 
 /// Whether a file with `status` is listed after a check, as it is after the import: one that would not
-/// come in although it was asked for, or that leaves the library without its photo.
+/// come in although it was asked for, or that leaves the library without its photo. A damaged file is in
+/// [`Doubtful`] in place of this.
 #[must_use]
 pub const fn needs_attention(status: DryRunStatus) -> bool {
     matches!(
@@ -121,8 +127,91 @@ pub const fn needs_attention(status: DryRunStatus) -> bool {
                 | FileImportStatus::Empty
                 | FileImportStatus::BesideEmpty
                 | FileImportStatus::OtherEmpty
+                | FileImportStatus::BesideDamaged
         )
     )
+}
+
+/// A file that is not plainly sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doubt {
+    /// Where it is.
+    pub path: String,
+    /// What it is thought to be damaged by.
+    pub why: String,
+    /// The whole file that it is a damaged copy of, if one was found.
+    pub whole: Option<Whole>,
+}
+
+/// Where the whole copy of a damaged file is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whole {
+    /// It is a photo or video of the library.
+    InLibrary,
+    /// It is the file at this path, among those that were asked for.
+    At(String),
+}
+
+/// The files that are not plainly sound, each kind by path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Doubtful {
+    /// Damaged, and no whole copy was found: what to look at before a source is cleared.
+    pub alone: Vec<Doubt>,
+    /// Damaged, and there is a whole copy.
+    pub copied: Vec<Doubt>,
+    /// Perhaps damaged. Some sound files are like this too.
+    pub perhaps: Vec<Doubt>,
+}
+
+impl Doubtful {
+    /// Those that a check found.
+    #[must_use]
+    pub fn of_check(report: &DryRunReport) -> Self {
+        let mut all = Self::default();
+        for file in &report.outcomes {
+            let in_library = file.damaged_copy_of_asset.as_ref();
+            let whole = in_library.map(|_| Whole::InLibrary);
+            let doubt = Doubt {
+                path: file.path.clone(),
+                why: file.verdict_reason.clone().unwrap_or_default(),
+                whole: whole.or_else(|| file.damaged_copy_of.clone().map(Whole::At)),
+            };
+            match file.verdict {
+                Some(FileVerdict::Damaged) => all.add_damaged(doubt),
+                Some(FileVerdict::CannotTell) => all.perhaps.push(doubt),
+                // Those that were not checked are counted by their kinds.
+                Some(FileVerdict::Sound | FileVerdict::NotChecked) | None => {}
+            }
+        }
+        all
+    }
+
+    /// The damaged files that an import left.
+    #[must_use]
+    pub fn of_import(damaged: &BTreeMap<PathBuf, Suspect>) -> Self {
+        let mut all = Self::default();
+        for (path, suspect) in damaged {
+            if let Judgement::Damaged(damage) = suspect.judgement {
+                all.add_damaged(Doubt {
+                    path: path.display().to_string(),
+                    why: damage.to_string(),
+                    whole: suspect.copy_of.as_ref().map(|copy| match copy {
+                        CopyOf::Asset(_) => Whole::InLibrary,
+                        CopyOf::File(path) => Whole::At(path.display().to_string()),
+                    }),
+                });
+            }
+        }
+        all
+    }
+
+    fn add_damaged(&mut self, doubt: Doubt) {
+        if doubt.whole.is_some() {
+            self.copied.push(doubt);
+        } else {
+            self.alone.push(doubt);
+        }
+    }
 }
 
 /// The folders of `report`, each with the files of all folders in it too: what the pattern of that
@@ -222,7 +311,14 @@ pub fn check(
                 Err(ImportFailure::Other("the check crashed".to_owned()))
             });
             match read {
-                Ok(Some(foretold)) => finish(&library, foretold, tell),
+                Ok(Some(mut foretold)) => {
+                    name_whole_copies(&library, &mut foretold.plan.suspects, &stop, &progress);
+                    if stop.is_cancelled() {
+                        tell(Ok(None));
+                    } else {
+                        finish(&library, foretold, tell);
+                    }
+                }
                 Ok(None) => tell(Ok(None)),
                 Err(failure) => tell(Err(failure)),
             }
@@ -308,6 +404,64 @@ fn read(
     }))
 }
 
+/// Have the library look for what each damaged file is a copy of. It answers others between two of them,
+/// because files are compared for it. Without an answer a file is listed as one without a whole copy of
+/// the library, also where the check has named one: only its record was seen so far.
+fn name_whole_copies(
+    library: &Weak<Session>,
+    suspects: &mut BTreeMap<PathBuf, Suspect>,
+    stop: &CancellationToken,
+    progress: &Progress,
+) {
+    let damaged = suspects
+        .iter_mut()
+        .filter(|(_, suspect)| matches!(suspect.judgement, Judgement::Damaged(_)));
+    let damaged: Vec<_> = damaged.collect();
+    if damaged.is_empty() {
+        return;
+    }
+    tracing::debug!(
+        files = damaged.len(),
+        "looking for whole copies of damaged files"
+    );
+    let total = Amount::of_files(damaged.len());
+    progress.begin(Phase::Originals, Some(total));
+    let asked: Vec<_> = damaged
+        .into_iter()
+        .map(|(path, suspect)| {
+            let as_it_was = suspect.clone();
+            suspect.copy_of.take_if(|of| matches!(of, CopyOf::Asset(_)));
+            (path, suspect, as_it_was)
+        })
+        .collect();
+    for (path, suspect, mut looked) in asked {
+        if stop.is_cancelled() {
+            return;
+        }
+        let (tell, told) = mpsc::channel();
+        let at = path.clone();
+        let look = move |ws: &mut Workspace| {
+            let result = looked.look_for_whole_copy(&at, ws).map(|()| looked);
+            // The check may have crashed.
+            let _ = tell.send(result);
+        };
+        // No handle is held during the wait: the library can be closed meanwhile.
+        let asked = library.upgrade().map(|session| session.run(look));
+        if !matches!(asked, Some(Ok(()))) {
+            return;
+        }
+        match told.recv() {
+            Ok(Ok(looked)) => *suspect = looked,
+            Ok(Err(error)) => {
+                tracing::warn!(path = %path.display(), %error, "a check could not look for a whole copy");
+            }
+            // The library was closed.
+            Err(mpsc::RecvError) => return,
+        }
+        progress.done(1, 0);
+    }
+}
+
 /// Ask the library which albums its duplicates are in, and tell the report.
 fn finish(
     library: &Weak<Session>,
@@ -355,6 +509,7 @@ fn report(foretold: Foretold, ws: &Workspace) -> Checked {
         FolderReport::new(&folders, &plan, &loose, filed, |_| None, of)
     });
     let mut report = DryRunReport::new(candidates, files, &plan.counts, forecast);
+    report.judge(&plan.suspects);
     report.folder_albums = folder_albums;
     report.flag = flag;
     tracing::info!(
@@ -362,6 +517,7 @@ fn report(foretold: Foretold, ws: &Workspace) -> Checked {
         duplicates = report.duplicates,
         duplicates_in_trash = report.duplicates_in_trash,
         errors = report.errors,
+        damaged = report.damaged,
         "a dry run is over"
     );
     Checked {

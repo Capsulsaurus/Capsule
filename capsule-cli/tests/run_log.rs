@@ -32,11 +32,11 @@ impl Home {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
         let photo = dir.path().join("first.jpg");
-        fs::write(&photo, b"\xFF\xD8\xFF the first").unwrap();
+        fs::write(&photo, b"\xFF\xD8\xFF\xD9 the first").unwrap();
         fs::create_dir(dir.path().join("more")).unwrap();
         fs::write(
             dir.path().join("more/second.jpg"),
-            b"\xFF\xD8\xFF the second",
+            b"\xFF\xD8\xFF\xD9 the second",
         )
         .unwrap();
         let library = dir.path().join("library");
@@ -271,7 +271,7 @@ fn the_log_of_an_import_does_not_grow_with_the_files_that_went_well() {
     let count = |files: u8| {
         let home = Home::new();
         for n in 1..files {
-            let bytes = [b"\xFF\xD8\xFF".as_slice(), &[n; 9]].concat();
+            let bytes = [b"\xFF\xD8\xFF\xD9".as_slice(), &[n; 9]].concat();
             fs::write(home.path(&format!("more/{n}.jpg")), bytes).unwrap();
         }
         let out = home.import(None, &["--json"]);

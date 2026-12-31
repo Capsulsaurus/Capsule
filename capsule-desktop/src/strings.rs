@@ -1,5 +1,6 @@
 //! What the app says, from the catalogs under `locales/`, in the user's language.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
+use capsule_cli::import_report::kinds_not_checked;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};
@@ -18,7 +20,7 @@ use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace
 use capsule_library::progress::Phase;
 
 use crate::browse::{Filter, Kind, Photo};
-use crate::import::Far;
+use crate::import::{Doubt, Far, Whole};
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
 use crate::pictures::{NoDecoder, Unreadable};
@@ -497,6 +499,18 @@ impl Strings {
             .collect()
     }
 
+    /// How many files of which `kinds` could not be checked for damage, if there are any.
+    fn not_checked(&self, kinds: &BTreeMap<String, usize>) -> Option<String> {
+        let count = i64::try_from(kinds.values().sum::<usize>()).unwrap_or(i64::MAX);
+        let named = kinds_not_checked(kinds);
+        let args = [
+            ("count", Value::Int(count)),
+            ("kinds", Value::Str(&named)),
+            ("command", Value::Str("capsule inspect --decode")),
+        ];
+        (count > 0).then(|| self.with("app.import_folders.count.not_checked", &args))
+    }
+
     /// What an import would do, a sentence for each thing there is to say.
     #[must_use]
     pub fn dry_run(&self, report: &DryRunReport, size: Size) -> Vec<String> {
@@ -511,6 +525,15 @@ impl Strings {
             ("failed", report.errors),
             ("empty", report.empty + report.beside_empty),
             ("empty_other", report.other_empty),
+            (
+                "left_damaged",
+                report.damaged - report.damaged_included + report.beside_damaged,
+            ),
+            ("damaged_taken", report.damaged_included),
+            ("cannot_tell", report.cannot_tell),
+        ]));
+        said.extend(self.not_checked(&report.not_checked_kinds));
+        said.extend(self.counts(&[
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
@@ -519,6 +542,24 @@ impl Strings {
             ("no_preview", report.derivatives_deferred),
         ]));
         said
+    }
+
+    /// What is said below the path of a file that is not plainly sound: why, and where its whole copy
+    /// is.
+    #[must_use]
+    pub fn doubt(&self, doubt: &Doubt) -> String {
+        let whole = doubt.whole.as_ref().map(|whole| match whole {
+            Whole::InLibrary => self.get("app.import_folders.damaged.in_library"),
+            Whole::At(path) => {
+                let path = [("path", Value::Str(path))];
+                self.with("app.import_folders.damaged.whole_at", &path)
+            }
+        });
+        [Some(doubt.why.clone()), whole]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// What an import did, a sentence for each thing there is to say. Why it stopped comes first.
@@ -551,6 +592,13 @@ impl Strings {
                 summary.empty_count() + summary.beside_empty_count(),
             ),
             ("empty_other", summary.other_empty_count()),
+            (
+                "left_damaged",
+                summary.damaged_count() + summary.beside_damaged_count(),
+            ),
+        ]));
+        said.extend(self.not_checked(&summary.not_checked));
+        said.extend(self.counts(&[
             ("not_joined", summary.not_joined.len()),
             ("excluded", summary.excluded_count()),
             ("links", summary.link_not_followed_count()),
@@ -826,8 +874,9 @@ const fn doing(phase: Phase) -> &'static str {
         Phase::Preparing => "app.progress.preparing",
         Phase::Importing => "app.progress.importing",
         Phase::Previewing => "app.pictures.making",
-        // Not in a check or an import.
-        Phase::Records | Phase::Originals | Phase::Indexing | Phase::Exporting => {
+        // `Originals` is while whole copies of damaged files are looked for. The others are not in a
+        // check or an import.
+        Phase::Originals | Phase::Records | Phase::Indexing | Phase::Exporting => {
             "app.progress.working"
         }
     }

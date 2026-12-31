@@ -21,22 +21,27 @@ use std::sync::Arc;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::import::scan::ImportCandidate;
+use capsule_core::media::whole::Damage;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::import::archive::SourceStat;
+use crate::import::empty::waits_for_a_whole_one;
 use crate::import::planner::ImportActionPlan;
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
 use crate::import::relocate::steps::{Fault, Step, fails, reach};
 use crate::import::suspects::Looked;
-use crate::utils::paths::{sync_dir, write_durable};
+use crate::utils::paths::{sync_dir, tmp_path, write_durable};
 
 /// The directory of the records, relative to the library root.
 pub(crate) const RECORDS_DIR: &str = ".library/imports";
 
 const EXTENSION: &str = "jsonl";
+
+/// What the report of a run ends with. It is for people: nothing reads it but to print it again.
+const REPORT_EXTENSION: &str = "report.txt";
 
 /// The version of the line format of a run that copies.
 const FORMAT: u32 = 1;
@@ -293,6 +298,8 @@ pub struct SeenSource {
     pub(crate) hash: Option<Hash32>,
     /// Whether it has bytes and each of them is zero. Only known where they were read.
     pub(crate) only_zeros: bool,
+    /// What proves that it is damaged, where the run is to leave such files.
+    pub(crate) damage: Option<Damage>,
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -317,6 +324,10 @@ pub(crate) struct RunRecorder {
 }
 
 impl RunRecorder {
+    pub(crate) const fn run_id(&self) -> Uuid {
+        self.run_id
+    }
+
     /// Start the record of a new run.
     ///
     /// # Errors
@@ -465,8 +476,12 @@ impl RunRecorder {
                 reason = Some(why.to_string());
                 RecordedOutcome::LeftInPlace
             }
-            // Readers of this format know no word of its own for it.
+            // Readers of this format know no word of its own for these two.
             ImportOutcome::Empty(why) => {
+                reason = Some(why.to_string());
+                RecordedOutcome::LeftInPlace
+            }
+            ImportOutcome::Damaged(why) => {
                 reason = Some(why.to_string());
                 RecordedOutcome::LeftInPlace
             }
@@ -658,6 +673,41 @@ impl ImportRecords {
         Ok(ids)
     }
 
+    /// Where the report of the run `run_id` is kept.
+    #[must_use]
+    pub fn report_path(&self, run_id: Uuid) -> PathBuf {
+        let dir = self.root.join(RECORDS_DIR);
+        dir.join(format!("{run_id}.{REPORT_EXTENSION}"))
+    }
+
+    /// Keep `text` as the report of the run `run_id`, and return where.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be written. The record of the run does not depend on it.
+    pub fn keep_report(&self, run_id: Uuid, text: &str) -> io::Result<PathBuf> {
+        let path = self.report_path(run_id);
+        write_durable(&path, text.as_bytes()).inspect_err(|_| {
+            // A full disk is a common reason, and this half file would take the last room of it.
+            let _ = fs::remove_file(tmp_path(&path));
+        })?;
+        tracing::debug!(%run_id, bytes = text.len(), "import record: the report is kept");
+        Ok(path)
+    }
+
+    /// The report of the run `run_id`, or `None` when none was kept.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read.
+    pub fn report(&self, run_id: Uuid) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.report_path(run_id)) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The run `run_id`.
     ///
     /// # Errors
@@ -719,6 +769,8 @@ pub(crate) struct RecordedMember {
     modified: Option<Timestamp>,
     /// The asset it is now.
     pub(crate) asset_id: Option<Uuid>,
+    /// The run left it because it is damaged or has only zero bytes.
+    waits: bool,
 }
 
 impl RecordedMember {
@@ -729,15 +781,17 @@ impl RecordedMember {
             size: member.source.size,
             modified: member.source.modified,
             asset_id: member.asset_id,
+            waits: false,
         }
     }
 
     /// Whether the file at its path, of which `stat` is known, is still the one the run looked at. A
     /// sidecar goes by its name alone, because an editor may have written to it since, and so does an
-    /// empty file, which the run left for a whole one to replace.
+    /// empty or damaged file, which the run left for a whole one to replace.
     pub(crate) fn is_still(&self, stat: Option<SourceStat>) -> bool {
         self.role == MemberRole::Sidecar
             || self.size == Some(0)
+            || self.waits
             || stat
                 .is_some_and(|stat| Some(stat.len) == self.size && modified(stat) == self.modified)
     }
@@ -838,18 +892,31 @@ struct Groups {
     known: HashMap<PathBuf, usize>,
     /// Each file last begun, by its asset.
     begun: HashMap<Uuid, (usize, PathBuf)>,
+    /// The files that wait for a whole one. Their lines come before that of their group.
+    waiting: HashSet<PathBuf>,
 }
 
 impl Groups {
     fn see(&mut self, line: &Line) {
         match line {
+            Line::File {
+                source,
+                outcome: RecordedOutcome::LeftInPlace,
+                reason: Some(reason),
+                ..
+            } if waits_for_a_whole_one(reason) => {
+                self.waiting.insert(source.path.to_path());
+            }
             Line::Importing {
                 source,
                 asset_id,
                 group: Some(group),
             } => {
-                let members: Vec<RecordedMember> =
+                let mut members: Vec<RecordedMember> =
                     group.members.iter().map(RecordedMember::of).collect();
+                for member in &mut members {
+                    member.waits = self.waiting.contains(&member.path);
+                }
                 let Some(first) = members.first().map(|member| member.path.clone()) else {
                     return;
                 };

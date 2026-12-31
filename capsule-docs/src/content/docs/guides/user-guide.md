@@ -75,6 +75,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   now and then, and `--progress json` prints it for a script.
 - What needs your attention is at the end of the report, with the first files by name. `capsule imports list
   --library ./photos` names each import, and `capsule imports show` lists all files of one.
+- The whole report, with every file by name, is also kept in a file in the library. The last line of the import
+  names it, and `capsule imports report --library ./photos` prints the last one again.
 - A photo that you threw away is not imported again. If its copy in the library is in the trash, the report
   says so under what needs your attention, and the file stays where it is, also with `--move` and
   `--relocate`. Emptying the trash deletes the library's copy, so keep the file, or bring the photo back with
@@ -83,6 +85,11 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
   taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
+- To see which files Capsule can show, use `capsule inspect /mnt/photos`. It needs no library, imports nothing
+  and is quick, because it reads only the start of each file. It counts the files that get previews by format,
+  and names those that nothing here decodes, such as videos, and those it does not recognise. `--all` names
+  every one of them. A file that is recognised can still be damaged: `--decode` really decodes the photos, which
+  takes about as long as an import. The import keeps every file, whether it can show it or not.
 - A photo or video of 0 bytes, or a file with nothing but zero bytes, is not imported. It is probably a copy
   that failed, for example from a phone. The report lists each one as `empty`, and the file stays where it is.
   Copy it again from where it came from and run the import again: it then takes the whole file. Other files of
@@ -90,10 +97,19 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - The dry run also lists photos and videos that are damaged, such as one that a failed copy cut short or wrote
   twice into one file. It says why, and names the whole copy if it finds one. Look first at those under
   `Damaged, and no whole copy was found`, because the source may have the only one. A file under
-  `Perhaps damaged` is often fine. **For now the import takes damaged files like any other.** To keep the
-  list, add `--json` and write it to a file:
+  `Perhaps damaged` is often fine, and is imported. To keep the list, add `--json` and write it to a file:
   `capsule import <SOURCE> --library <LIBRARY> --dry-run --json > dry-run.json`. Each such file has a `verdict`
   and a `verdict_reason` there.
+- **The check does not find all damage.** It looks at how a file is built and decodes no picture. It checks JPEG, HEIC,
+  MP4, MOV, TIFF and most RAW files. Others, such as PNG, WebP, Canon CR3 and Matroska, are imported without a check,
+  and the report says how many and which. Before you delete the only copy of such files, run
+  `capsule inspect --decode <SOURCE>`. It decodes every photo it can and names those that fail. Only for a PNG
+  without animation does this prove that the photo is whole. A WebP or GIF can decode although a part of it is
+  lost, so it stays in the list of files that could not be checked. Look at such photos yourself. No command decodes
+  videos yet.
+- An import leaves damaged photos and videos where they are, and its report lists them in the same way. Before
+  you delete one, make sure that you have the whole photo or video. If you want the damaged files in the library
+  as they are, for example because nothing better exists, add `--include-damaged`.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
@@ -385,7 +401,7 @@ walk are in the library; once they are gone, so is that context.
     album has a new id there, and earlier records do not name it. So ask for the id it had before as well, which
     `imports find` shows as `asset_id`. Then use `imports find` on each further path this gives.
 
-  Then delete `.library/imports/<run id>.jsonl` in the library for each of them, while Capsule is not running. This
+  Then delete `.library/imports/<run id>.jsonl` and `<run id>.report.txt` in the library for each of them, while Capsule is not running. This
   forgets where every photo of those imports came from, and changes no photo.
 
 ## Something is missing or renamed
