@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">बिना एक्सटेंशन</string>
     <string name="app_import_folders_not_imported">इंपोर्ट नहीं हुईं</string>
     <string name="app_import_folders_not_joined">अपनी फ़ोटो के साथ नहीं</string>
+    <string name="app_import_folders_nothing_read">कुछ भी पढ़ा नहीं जा सका। हो सकता है कि डिस्क खराब हो या कनेक्ट न हो। उसे दोबारा कनेक्ट करें, फिर दोबारा इंपोर्ट करें।</string>
     <string name="app_import_folders_open">इंपोर्ट करें…</string>
     <string name="app_import_folders_planning">फ़ोल्डर देखे जा रहे हैं…</string>
     <string name="app_import_folders_progress">%2$s में से %1$s फ़ाइलें</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">इंपोर्ट करें</string>
     <string name="app_import_folders_stopped_no_space">लाइब्रेरी की डिस्क भर गई है। %1$s चाहिए और %2$s खाली है। जगह बनाएँ, फिर जारी रखें।</string>
     <string name="app_import_folders_stopped_source_gone">%s अब उपलब्ध नहीं है, इसलिए इंपोर्ट आगे नहीं बढ़ सकता। उसे दोबारा कनेक्ट करें, फिर जारी रखें।</string>
+    <string name="app_import_folders_stopped_source_gone_at">यह %s पर या उसके आसपास हुआ। अगर हर बार वहीं होता है, तो उस फ़ाइल या उसके फ़ोल्डर को छोड़ दें।</string>
     <string name="app_import_folders_stopping">मौजूदा फ़ाइल के बाद रुकेगा…</string>
     <string name="app_import_folders_title">फ़ोटो इंपोर्ट करें</string>
     <string name="app_import_folders_unchanged_description">तेज़। फ़ाइल के आकार और तारीख से पहचानता है और उसे दोबारा नहीं पढ़ता, इसलिए दोनों को बनाए रखने वाला बदलाव छूट जाता है।</string>

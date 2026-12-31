@@ -3489,6 +3489,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "何も読み取れませんでした。ディスクが故障しているか、接続が切れている可能性があります。再接続してから、もう一度読み込んでください。",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "読み込む…",
     "origin": "machine",
@@ -3538,6 +3543,11 @@
     "message": "{path}が見つからないため、読み込みを続けられません。再接続してから続けてください。",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "{file}またはその付近で発生しました。毎回そこで発生する場合は、そのファイルまたはフォルダを除外してください。",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "現在のファイルの後に停止します…",

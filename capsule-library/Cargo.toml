@@ -3,6 +3,7 @@ name = "capsule-library"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # All of a client's local state over the stateless `capsule-core`: the SQLite index, the on-disk
@@ -129,4 +130,6 @@ gamut-avif = "3.0.0"
 gamut-core = "4.0.0"
 gamut-jpeg = "1.0.0"
 gamut-png = "1.0.0"
+# The golden library is recorded with the EXIF of a phone (`tests/golden_library.rs`).
+kamadak-exif = "0.6"
 tempfile = "3"

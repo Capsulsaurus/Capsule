@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">Without an extension</string>
     <string name="app_import_folders_not_imported">Not Imported</string>
     <string name="app_import_folders_not_joined">Not with Their Photo</string>
+    <string name="app_import_folders_nothing_read">Nothing could be read. The disk may have failed or be disconnected. Connect it again, then import again.</string>
     <string name="app_import_folders_open">Import…</string>
     <string name="app_import_folders_planning">Looking through the folders…</string>
     <string name="app_import_folders_progress">%1$s of %2$s files</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">Import</string>
     <string name="app_import_folders_stopped_no_space">The library\'s disk is full. This needs %1$s, and %2$s is free. Make room, then continue.</string>
     <string name="app_import_folders_stopped_source_gone">%s is no longer there, so the import can\'t go on. Connect it again, then continue.</string>
+    <string name="app_import_folders_stopped_source_gone_at">It happened at or near %s. If it happens there every time, leave out that file or its folder.</string>
     <string name="app_import_folders_stopping">Stopping after the current file…</string>
     <string name="app_import_folders_title">Import Photos</string>
     <string name="app_import_folders_unchanged_description">Faster. Goes by a file\'s size and date and doesn\'t read it again, so a change that kept both is missed.</string>

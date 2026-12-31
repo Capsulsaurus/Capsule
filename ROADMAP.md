@@ -22,6 +22,13 @@ changes a library only through the code the CLI uses. The order, and what must p
 [#1873](https://github.com/Capsulsaurus/Capsule/issues/1873). Every flow of the app is a CLI command too, except the
 cull screen itself.
 
+**The one exception to synthetic data.** The gate for real photos is
+[#687](https://github.com/Capsulsaurus/Capsule/issues/687). Before it is passed, real photos may be imported into a
+library on the local disk, once the stored formats are approved
+([#1919](https://github.com/Capsulsaurus/Capsule/issues/1919)) and while a checked copy of them, on another disk, stays
+where Capsule never touches it until a server holds a verified copy. The exception covers no upload.
+[The guide](https://capsule.justinchung.net/guides/local-library/) follows it.
+
 ## Then
 
 1. **Core and server**: formats frozen, every path that could lose an original closed. Milestone

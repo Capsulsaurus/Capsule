@@ -3,6 +3,7 @@ name = "ptpip-rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # Capsule's in-house PTP/IP (ISO 15740) initiator: the packet codec, the PTP datasets an importer

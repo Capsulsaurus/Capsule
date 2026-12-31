@@ -8,6 +8,9 @@
 /capsule-swift/Generated/**           linguist-generated
 /capsule-web/src/i18n/messages/**     linguist-generated
 
+# Their hashes are pinned, so no checkout may change their line ends.
+/capsule-library/tests/golden/**      -text
+
 # Translations are produced from en.json; only the three files unset below are authored.
 /locales/*.json                       linguist-generated
 /locales/config.json                  -linguist-generated
