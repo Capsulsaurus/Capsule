@@ -3,6 +3,7 @@ name = "capsule-sandbox"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # The test sandbox's tool and its oracle (development/sandbox). It depends on no `capsule-*` crate,
