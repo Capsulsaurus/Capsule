@@ -924,7 +924,7 @@ impl ExportWalk {
             && let Ok(bytes) = &read
             && let Some(title) = title_of_whole_manifest(bytes)
         {
-            tracing::debug!(path = %path.display(), title, "takeout import: an album's manifest under a translated name");
+            tracing::debug!(path = %path.display(), "takeout import: an album's manifest under a translated name");
             self.add_album(path, folder, title);
             return Ok(());
         }

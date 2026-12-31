@@ -41,21 +41,25 @@ async fn a_streaming_import_that_is_interrupted_stops_and_the_next_goes_on() {
             |line: &str| line.starts_with('✓') && line.contains("uploaded and released");
 
         let mut child = machine.spawn(&args);
-        let stderr = logs(&mut child);
-        let (mut stdin, stdout) = pipes(&mut child);
+        // The summary is short, so its pipe cannot fill up while the progress is read.
+        let progress = BufReader::new(child.stderr.take().expect("stderr is piped"));
+        let (mut stdin, _stdout) = pipes(&mut child);
         stdin.write_all(PASS.as_bytes()).expect("the passphrase");
         drop(stdin);
-        let mut lines = stdout.lines().map(|line| line.expect("UTF-8"));
-        lines
-            .find(|line| is_released(line))
-            .expect("a file is released");
+        let mut lines = progress.lines().map(|line| line.expect("UTF-8"));
+        let mut told: Vec<String> = Vec::new();
+        while !told.last().is_some_and(|line| is_released(line)) {
+            let line = lines.next();
+            told.push(line.unwrap_or_else(|| panic!("no file is released: {told:?}")));
+        }
         let pid = libc::pid_t::try_from(child.id()).expect("a process id");
         // SAFETY: `pid` is a child that has not been waited for, so it names no other process.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-        let released = 1 + lines.filter(|line| is_released(line)).count();
+        told.extend(lines);
+        let released = told.iter().filter(|line| is_released(line)).count();
         let status = child.wait().expect("the import ends");
 
-        let stderr = stderr.join().expect("the log");
+        let stderr = told.join("\n");
         assert_eq!(status.code(), Some(8), "{stderr}");
         assert!(
             stderr.contains("Stopping after the file in hand"),

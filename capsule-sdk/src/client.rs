@@ -249,7 +249,7 @@ impl rest::HttpBackend for RefreshOn401 {
                     return Ok(response);
                 }
             };
-            let Ok(header) =
+            let Ok(mut header) =
                 HeaderValue::from_str(&format!("{BEARER_PREFIX}{}", fresh.expose_secret()))
             else {
                 tracing::warn!(
@@ -257,6 +257,8 @@ impl rest::HttpBackend for RefreshOn401 {
                 );
                 return Ok(response);
             };
+            // So no `Debug` of the request shows it.
+            header.set_sensitive(true);
             replay.headers_mut().insert(AUTHORIZATION, header);
             tracing::info!("the typed client's 401 was refreshed; replaying once");
             inner.execute(replay).await

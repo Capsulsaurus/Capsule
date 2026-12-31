@@ -177,7 +177,7 @@ impl Workspace {
         self.found_album(album_id, name, None)
     }
 
-    #[tracing::instrument(skip_all, fields(album_id = %album_id, name = name, retention_secs))]
+    #[tracing::instrument(skip_all, fields(album_id = %album_id, retention_secs))]
     fn found_album(
         &mut self,
         album_id: Uuid,

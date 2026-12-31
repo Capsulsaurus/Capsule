@@ -55,6 +55,12 @@ impl Drop for ScratchDir {
     }
 }
 
+/// Where a run keeps its log: beside `library`, not in the home of who runs the tests.
+fn home_of(library: &Path) -> [(&'static str, PathBuf); 2] {
+    let home = library.parent().expect("a scratch folder").join("home");
+    [("XDG_STATE_HOME", home.join("state")), ("HOME", home)]
+}
+
 /// The stdout of one `capsule cull` run against `library`, asserting the process exited 0.
 fn cull(library: &Path, args: &[&str]) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_capsule"))
@@ -65,10 +71,9 @@ fn cull(library: &Path, args: &[&str]) -> String {
         .args(args)
         // Colour codes would make the stdout assertions brittle; the CLI honours NO_COLOR.
         .env("NO_COLOR", "1")
-        // The binary's fmt subscriber writes to stdout and defaults to DEBUG in a debug build,
-        // which would interleave log lines into the output under assertion here.
         .env("RUST_LOG", "off")
         .env("LC_ALL", "en_US.UTF-8")
+        .envs(home_of(library))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -219,6 +224,7 @@ fn flagging_an_unknown_asset_fails_the_command() {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "off")
         .env("LC_ALL", "en_US.UTF-8")
+        .envs(home_of(&library))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -260,11 +266,12 @@ fn a_killed_run_leaves_whole_batches_and_the_same_command_finishes() {
             .arg(&library)
             .arg("--passphrase-stdin")
             .args(args)
-            // With --json the log goes to stderr.
+            // RUST_LOG brings the log to stderr.
             .arg("--json")
             .env("NO_COLOR", "1")
             .env("RUST_LOG", log)
             .env("LC_ALL", "en_US.UTF-8")
+            .envs(home_of(&library))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

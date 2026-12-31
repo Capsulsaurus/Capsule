@@ -6,6 +6,7 @@
 //! - [`catalogue`]: what is in it, in the order a screen lists it, read a page at a time;
 //! - [`preview`]: which stored picture stands for a photo, and its pixels;
 //! - [`cull`]: flag a selection and sweep the rejects, in one call, as `capsule cull` does;
+//! - [`logging`]: the log of a run, in a file of its own;
 //! - [`pass`]: the pass from picture to picture, as a value;
 //! - [`edit_folder`]: photos sent to a folder for another program, and what is collected from there;
 //! - [`session`]: the one owner of an open library, writing in order on a thread of its own, while
@@ -17,6 +18,7 @@
 pub mod catalogue;
 pub mod cull;
 pub mod edit_folder;
+pub mod logging;
 pub mod open;
 pub mod pass;
 pub mod preview;

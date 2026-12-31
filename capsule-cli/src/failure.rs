@@ -7,6 +7,7 @@
 //! a sentence for a person, or under `--json` one line of JSON, the last line of stderr.
 
 use std::fmt;
+use std::path::Path;
 
 use capsule_core::backup::BackupError;
 use capsule_library::export::edit::EditError as EditFolderError;
@@ -41,9 +42,11 @@ use crate::edit::EditError;
 use crate::federation::FederationCommandError;
 use crate::metadata_time::TimeBatchError;
 use crate::oidc::OidcLoginError;
+use crate::output::tell;
 use crate::peer::PeerError;
 use crate::remote::RemoteError;
 use crate::repair::RepairError;
+use crate::run_log;
 use crate::server_keys::ServerKeysError;
 use crate::share::ShareCommandError;
 use crate::show::ShowError;
@@ -190,8 +193,8 @@ impl Failure {
         Self::new(Kind::Failed, message)
     }
 
-    /// The JSON line.
-    fn line(&self) -> Value {
+    /// The JSON line, which names the `log` of the run.
+    fn line(&self, log: Option<&Path>) -> Value {
         let mut error = json!({
             "kind": self.kind.as_str(),
             "code": self.code,
@@ -200,6 +203,9 @@ impl Failure {
         });
         if let Some(details) = &self.details {
             error["details"] = details.clone();
+        }
+        if let Some(log) = log {
+            error["log"] = json!(log);
         }
         json!({ "schema": crate::output::SCHEMA, "error": error })
     }
@@ -213,21 +219,49 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// Print `report` on stderr and return the exit status it stands for.
+/// Print `report` on stderr, log it, and return the exit status it stands for.
 pub(crate) fn report(json: bool, report: &eyre::Report) -> u8 {
     let failure = Failure::of(report);
-    tracing::debug!(kind = failure.kind.as_str(), code = ?failure.code, ?report, "the command failed");
-    print(json, &failure);
-    failure.kind.exit_status()
+    tracing::error!(
+        kind = failure.kind.as_str(),
+        code = failure.code,
+        error = failure.message,
+        "the command failed"
+    );
+    tracing::debug!(?report, "where it failed");
+    end(json, &failure)
 }
 
-/// Print `failure`: one line of JSON, or a sentence.
-pub(crate) fn print(json: bool, failure: &Failure) {
+/// End the log and then print `failure`, which stays the last thing on stderr when the log is shown
+/// there too.
+fn end(json: bool, failure: &Failure) -> u8 {
+    let status = failure.kind.exit_status();
+    run_log::end(status);
+    print(json, failure);
+    status
+}
+
+/// End the process at once with `failure`, for work that cannot return one.
+pub(crate) fn exit(json: bool, failure: &Failure) -> ! {
+    tracing::error!(error = failure.message, "the command was cut off");
+    std::process::exit(end(json, failure).into())
+}
+
+/// Print `failure` and where the log of the run is: one line of JSON, or a sentence each.
+fn print(json: bool, failure: &Failure) {
+    let log = run_log::path();
     use colored::Colorize as _;
     if json {
-        eprintln!("{}", failure.line());
+        tell(failure.line(log));
     } else {
-        eprintln!("{} {}", "Error:".red().bold(), failure.message);
+        tell(format_args!(
+            "{} {}",
+            "Error:".red().bold(),
+            failure.message
+        ));
+        if let Some(log) = log {
+            tell(format_args!("The log of this run is {}", log.display()));
+        }
     }
 }
 

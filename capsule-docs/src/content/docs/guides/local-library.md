@@ -257,8 +257,8 @@ beside them. Without `--preset archive` it is for somebody else: files named by 
 
 ## When something is wrong
 
-- **A command failed.** Its last line says why, and running it again is safe. `RUST_LOG=info` in front of it shows each
-  step.
+- **A command failed.** It says why, and running it again is safe. Its last line is the path of the log of that run, which has each
+  step. Logs are kept for a year ([](/guides/troubleshooting/#logs)).
 - **An import could not read files.** It names them and imports the rest. Run it again when the disk or share is back, or
   leave out a file that never reads with `--exclude`.
 - **The check finds a problem.** It prints the command that repairs it. A lost or damaged photo comes back from a copy you

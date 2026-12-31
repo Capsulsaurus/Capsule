@@ -205,3 +205,73 @@ fn the_guard_knows_each_way_around_this_module() {
         assert!(!writes_json(fine), "{fine}");
     }
 }
+
+/// The files that print around this module still, each with how many of its calls do (issue 2115).
+/// A command that is moved here lowers its count, and none may rise.
+const STRAYS: &[(&str, usize)] = &[
+    ("album.rs", 8),
+    ("album/late.rs", 7),
+    ("alerts.rs", 5),
+    ("backup.rs", 11),
+    ("contact.rs", 6),
+    ("cull.rs", 14),
+    ("device.rs", 10),
+    ("diagnostics.rs", 1),
+    ("doctor.rs", 1),
+    ("drop_inbox.rs", 10),
+    ("drop_links.rs", 8),
+    ("duplicates.rs", 6),
+    ("edit_folder.rs", 3),
+    ("lib.rs", 133),
+    ("moderation.rs", 10),
+    ("peer/discover.rs", 1),
+    ("recovery_kit.rs", 12),
+    ("reset.rs", 1),
+    ("share.rs", 8),
+    ("stack.rs", 3),
+    ("status.rs", 29),
+    ("trash.rs", 13),
+    ("two_factor.rs", 3),
+];
+
+/// How many calls in `text` print to a stream themselves.
+fn prints(text: &str) -> usize {
+    let macros = ["print!(", "println!(", "eprint!(", "eprintln!(", "dbg!("];
+    let named = |at: usize| text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+    macros
+        .iter()
+        .flat_map(|print| text.match_indices(print))
+        .filter(|(at, _)| !named(*at))
+        .count()
+}
+
+/// Only this module knows which stream a line belongs on, so a command prints through it.
+#[test]
+fn a_command_prints_through_this_module() {
+    let mut found = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    let strays: std::collections::BTreeMap<_, _> = found
+        .iter()
+        // The binaries: what they print is no command's.
+        .filter(|(name, _)| name != "main.rs" && !name.starts_with("bin/"))
+        .map(|(name, text)| (name.as_str(), prints(text)))
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    let known = STRAYS.iter().copied().collect();
+    assert_eq!(
+        strays, known,
+        "print with say, tell or finish of crate::output, and lower the count of a file that does"
+    );
+}
+
+#[test]
+fn a_print_is_counted_and_a_name_that_ends_in_one_is_not() {
+    assert_eq!(
+        prints("println!(\"a\"); eprintln!(\"b\"); print!(\"c\");"),
+        3
+    );
+    assert_eq!(prints("my_print!(\"a\"); say(\"b\"); // println of it"), 0);
+}

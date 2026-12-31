@@ -10,6 +10,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::time::Instant;
 
 use crate::i18n::error_message;
+use crate::output::tell;
 
 /// Waiting that adds up to this, and that no line has told of, is worth a line. A shorter pause
 /// is over before a person has read about it.
@@ -20,7 +21,7 @@ pub(crate) type Tell = fn(&str);
 
 /// A [`Tell`] onto stderr, so a `--json` document on stdout stays alone.
 pub(crate) fn on_stderr(line: &str) {
-    eprintln!("{line}");
+    tell(line);
 }
 
 /// The waits of one run that had one reason.

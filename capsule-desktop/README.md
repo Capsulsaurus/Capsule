@@ -42,8 +42,8 @@ the next login. To remove the app, delete the three files.
 ## Run it
 
 `capsule-desktop` asks for a folder. `capsule-desktop FOLDER` opens the library in it, and each
-further folder gets a window of its own. The log goes to stderr: warnings in a release build, and
-what `RUST_LOG` asks for when it is set.
+further folder gets a window of its own. Each start writes a log file under
+`~/.local/state/capsule/logs/desktop`, and what `RUST_LOG` asks for goes to stderr too when it is set.
 
 The list beside the grid has all photos, the albums and the months, and a search field that reads what
 `capsule search` does. Press Enter in it to search. Enter or a double click on a photo shows it on its
