@@ -16,8 +16,8 @@ use libadwaita::prelude::*;
 use zeroize::Zeroizing;
 
 use super::{
-    Passphrase, Window, boxed_list, column, field, narrow, notice, page, paragraph, pill,
-    show_notice, spinner,
+    Passphrase, Window, boxed_list, column, field, name_inside, narrow, notice, page, paragraph,
+    pill, show_notice, spinner,
 };
 use crate::library;
 use crate::link::{self, Account, Linker, Next, Refusal, Status};
@@ -202,10 +202,12 @@ impl Window {
             );
             body.append(&paragraph(&description));
             let entry = |key, purpose| {
-                adw::EntryRow::builder()
+                let row = adw::EntryRow::builder()
                     .title(own(key))
                     .input_purpose(purpose)
-                    .build()
+                    .build();
+                name_inside(&row);
+                row
             };
             let server = entry("form.server", gtk4::InputPurpose::Url);
             let email = entry("form.email", gtk4::InputPurpose::Email);
@@ -402,6 +404,7 @@ impl Window {
             .title(own("key.field"))
             .input_purpose(gtk4::InputPurpose::Password)
             .build();
+        name_inside(&typed);
         let list = boxed_list();
         list.append(&typed);
         body.append(&list);

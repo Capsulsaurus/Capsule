@@ -848,7 +848,12 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         "could not be read or imported",
         "could not be read or imported",
     );
-    facts.named(at(FileImportStatus::Failed), IN_THE_RECORD);
+    let unread = [
+        FileImportStatus::Failed,
+        FileImportStatus::OriginalLost,
+        FileImportStatus::NotPutBack,
+    ];
+    facts.named(unread.into_iter().flat_map(&at), IN_THE_RECORD);
     say_empty(
         &mut facts,
         report.empty,

@@ -16,9 +16,15 @@ struct Running {
 
 impl Running {
     fn start(folders: &[&Path]) -> Self {
+        Self::start_in(Path::new("."), folders)
+    }
+
+    /// As from a terminal that is in the folder `from`.
+    fn start_in(from: &Path, folders: &[&Path]) -> Self {
         let state = TempDir::new().expect("a folder for its log");
         let mut child = Command::new(env!("CARGO_BIN_EXE_capsule-desktop"))
             .args(folders)
+            .current_dir(from)
             // Without a session bus the app never hands its folders to one that already runs.
             .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
             .env("RUST_LOG", "capsule_desktop=debug")
@@ -80,4 +86,14 @@ fn each_folder_it_is_given_is_opened_in_a_window() {
         let named = looked.iter().any(|line| line.contains(path));
         assert!(named, "{path} is not in {looked:?}");
     }
+}
+
+#[test]
+fn a_folder_is_looked_for_from_where_the_app_is_started() {
+    let scratch = TempDir::new().unwrap();
+    let from = scratch.path().canonicalize().unwrap();
+    let mut app = Running::start_in(&from, &[Path::new("library")]);
+    let chosen = app.wait_for("a folder was chosen");
+    let whole = from.join("library");
+    assert!(chosen.contains(whole.to_str().unwrap()), "{chosen}");
 }

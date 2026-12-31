@@ -46,12 +46,7 @@ fn main() -> glib::ExitCode {
     });
     app.connect_open(|app, folders, _| {
         for folder in folders {
-            let window = show_window(app);
-            if let Some(path) = folder.path() {
-                window.choose(path, Intent::Open);
-            } else {
-                tracing::warn!(uri = %folder.uri(), "not a local folder");
-            }
+            show_window(app).choose_folder(folder, Intent::Open);
         }
     });
     let ended = app.run();

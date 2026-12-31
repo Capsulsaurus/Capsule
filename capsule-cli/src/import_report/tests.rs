@@ -578,3 +578,16 @@ fn a_file_that_is_not_with_its_photo_makes_the_run_partial() {
         "{lines}"
     );
 }
+
+#[test]
+fn a_lost_original_is_named_where_it_is_counted() {
+    let lost = ImportOutcome::OriginalLost {
+        asset_id: Uuid::from_u128(7),
+        why: "it is another file".to_owned(),
+        needs_repair: false,
+    };
+    let report = ImportReport::new(1, 1, &ran(vec![(PathBuf::from("/src/last.jpg"), lost)]));
+    let said = summary_lines(&report).join("\n");
+    let named = "1 could not be read or imported\n      /src/last.jpg";
+    assert!(said.contains(named), "{said}");
+}

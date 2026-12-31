@@ -22,7 +22,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use self::edit_folder::Editor;
-use self::gallery::{CLOSE, Gallery, labelled};
+use self::gallery::{CLOSE, Gallery, labelled, name, name_parts};
 use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
@@ -348,6 +348,17 @@ impl Window {
         self.imp().toasts.add_toast(toast);
     }
 
+    /// [`choose`](Self::choose) `folder`, as the folder chooser or the command line gives it.
+    pub fn choose_folder(&self, folder: &gio::File, intent: Intent) {
+        if let Some(path) = folder.path() {
+            self.choose(path, intent);
+        } else {
+            // A place that the system does not mount, such as a phone.
+            tracing::warn!(uri = %folder.uri(), "not a local folder");
+            self.say(Some(&Refusal::NoLibrary));
+        }
+    }
+
     /// Do `intent` with the folder at `path`: open the library that this computer remembers, ask for the
     /// passphrase, or say why not.
     pub fn choose(&self, path: PathBuf, intent: Intent) {
@@ -600,11 +611,7 @@ impl Window {
             self,
             async move {
                 match dialog.select_folder_future(Some(&window)).await {
-                    Ok(folder) => match folder.path() {
-                        Some(path) => window.choose(path, intent),
-                        // A place that the system does not mount, such as a phone.
-                        None => window.say(Some(&Refusal::NoLibrary)),
-                    },
+                    Ok(folder) => window.choose_folder(&folder, intent),
                     Err(error) if error.matches(gtk4::DialogError::Dismissed) => {}
                     Err(error) => {
                         tracing::error!(%error, "the folder chooser failed");
@@ -1086,10 +1093,12 @@ impl Form {
             why.and_then(|why| strings.not_opened(why)).as_deref(),
         );
         if let Some(offer) = question.offer {
-            self.offer.set_title(&strings.get(match offer {
+            let title = strings.get(match offer {
                 Offer::Remember => "app.remember.offer",
                 Offer::Replace => "app.remember.replace",
-            }));
+            });
+            self.offer.set_title(&title);
+            name_parts::<gtk4::Switch>(self.offer.upcast_ref(), &title);
         }
         self.offer.set_visible(question.offer.is_some());
     }
@@ -1234,7 +1243,36 @@ fn pill(label: &str) -> gtk4::Button {
 }
 
 fn field(title: &str) -> adw::PasswordEntryRow {
-    adw::PasswordEntryRow::builder().title(title).build()
+    let row = adw::PasswordEntryRow::builder().title(title).build();
+    name_inside(&row);
+    row
+}
+
+/// Name what is inside `row` for a screen reader, which the row leaves to the app: the text, which has
+/// the keys for the row, by its title, and each button, as the one that shows a passphrase, by its
+/// tooltip.
+fn name_inside(row: &impl IsA<adw::EntryRow>) {
+    fn name_buttons(widget: &gtk4::Widget) {
+        let by_tooltip = |button: &gtk4::Button| {
+            if let Some(text) = button.tooltip_text() {
+                name(button, &text);
+            }
+        };
+        if let Some(button) = widget.downcast_ref::<gtk4::Button>() {
+            by_tooltip(button);
+            // It says another thing once it is pressed.
+            button.connect_tooltip_text_notify(by_tooltip);
+        }
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| name_buttons(&child));
+    }
+
+    let row = row.as_ref();
+    let text = row.delegate();
+    if let Some(text) = text.and_then(|text| text.dynamic_cast::<gtk4::Widget>().ok()) {
+        name(&text, &row.title());
+    }
+    name_buttons(row.upcast_ref());
 }
 
 fn paragraph(text: &str) -> gtk4::Label {

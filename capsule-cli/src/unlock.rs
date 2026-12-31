@@ -340,6 +340,45 @@ fn remember_with(
     })
 }
 
+/// Do what `capsule library remember` does for a person who types `passphrase`, on a computer with
+/// `store` and `notes`: how the tests of another client come to a library that the CLI remembered.
+///
+/// # Errors
+///
+/// Those of the command.
+#[cfg(feature = "test-support")]
+pub fn remember_as_typed(
+    library: &Path,
+    passphrase: &str,
+    store: Box<dyn KeyStore>,
+    notes: Notes,
+) -> Result<Uuid> {
+    struct Typist<'a>(&'a str);
+
+    impl Person for Typist<'_> {
+        fn is_there(&self) -> bool {
+            true
+        }
+
+        fn say(&mut self, _: &str) {}
+
+        fn agrees(&mut self, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        fn passphrase(&mut self, _: &Path, _: bool) -> Result<Zeroizing<String>> {
+            Ok(Zeroizing::new(self.0.to_owned()))
+        }
+    }
+
+    let keys = Keys {
+        store: Some(store),
+        asks: true,
+        notes,
+    };
+    remember_with(library, false, &keys, &mut Typist(passphrase)).map(|kept| kept.library_id)
+}
+
 fn not_kept(why: NotRemembered) -> eyre::Report {
     let message = match why {
         NotRemembered::Nothing(why) => format!("This computer can't remember the library: {why}."),

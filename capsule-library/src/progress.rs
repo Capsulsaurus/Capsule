@@ -86,9 +86,10 @@ struct Inner {
     files: AtomicU64,
     /// Of the files that are done.
     bytes: AtomicU64,
-    /// Of those that are read and not done.
+    /// Of the one that is read and not done.
     part: AtomicU64,
-    /// The same for each of them, where more than one is read at a time.
+    /// Of each that is read and not done, for a task that reads files ahead of their turn. Only what is
+    /// read of the file in hand counts as done.
     ahead: Mutex<HashMap<PathBuf, u64>>,
 }
 
@@ -107,13 +108,15 @@ impl Progress {
         // Under the lock, so that the numbers are those of the phase.
         let stage = self.stage();
         let stage = stage.as_ref()?;
+        let ahead = self.ahead();
+        let in_hand = stage.current.as_ref().and_then(|path| ahead.get(path));
         let read = |number: &AtomicU64| number.load(Ordering::Relaxed);
         Some(Snapshot {
             phase: stage.phase,
             turn: stage.turn,
             done: Amount {
                 files: read(&self.0.files),
-                bytes: read(&self.0.bytes) + read(&self.0.part),
+                bytes: read(&self.0.bytes) + read(&self.0.part) + in_hand.unwrap_or(&0),
             },
             total: stage.total,
             current: stage.current.clone(),
@@ -161,18 +164,16 @@ impl Progress {
     }
 
     /// `bytes` of the file at `path` are read so far, for a task that reads files ahead of their turn.
-    /// They count until the file is [`finished`](Self::finished).
+    /// They count while the file is [in hand](Self::at) and not before: the rest of the work on it is
+    /// still to come, and a small source is read whole while its first files are imported.
     pub fn read(&self, path: &Path, bytes: u64) {
         let mut ahead = self.ahead();
-        let before = if let Some(read) = ahead.get_mut(path) {
-            std::mem::replace(read, bytes)
+        if let Some(read) = ahead.get_mut(path) {
+            // One that is read a second time does not go back.
+            *read = bytes.max(*read);
         } else {
             ahead.insert(path.to_path_buf(), bytes);
-            0
-        };
-        // Under the lock, and added first, so that it never goes below nothing.
-        self.0.part.fetch_add(bytes, Ordering::Relaxed);
-        self.0.part.fetch_sub(before, Ordering::Relaxed);
+        }
     }
 
     /// The files at `paths` are done, `files` of them for the first time, of `bytes` together, whatever
@@ -183,13 +184,12 @@ impl Progress {
         files: u64,
         bytes: u64,
     ) {
+        // Kept until the end, so that nobody sees these bytes twice or not at all.
         let mut ahead = self.ahead();
-        let read: u64 = paths
-            .into_iter()
-            .filter_map(|path| ahead.remove(path))
-            .sum();
+        for path in paths {
+            ahead.remove(path);
+        }
         self.0.bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.0.part.fetch_sub(read, Ordering::Relaxed);
         self.0.files.fetch_add(files, Ordering::Relaxed);
     }
 
