@@ -26,9 +26,9 @@
  * are `check-module-paths`'s.
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
+import { git } from './lib/git.mjs';
 import { walkFiles } from './lib/walk.mjs';
 
 /** Where the scoped rules live, relative to the repo root. */
@@ -133,7 +133,7 @@ export function parseRulePaths(text) {
  */
 export function trackedFiles(root) {
     if (!existsSync(join(root, '.git'))) return walkFiles(root, () => true);
-    const listed = execFileSync('git', ['ls-files', '-z'], {
+    const listed = git(['ls-files', '-z'], {
         cwd: root,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'inherit'],

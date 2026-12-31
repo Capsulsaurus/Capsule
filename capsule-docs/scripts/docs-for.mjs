@@ -8,11 +8,11 @@
  *     mise run docs-for -- --diff origin/master
  */
 
-import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { affectedBy } from '../src/lib/docs-graph.mjs';
 import { PAGES } from '../src/lib/docs-map.mjs';
+import { git } from './lib/git.mjs';
 import { pagesGoverning } from './lib/governs.mjs';
 import { pageSources } from './lib/pages.mjs';
 
@@ -22,14 +22,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const paths =
     args[0] === '--diff'
-        ? execFileSync(
-              'git',
-              ['diff', '--name-only', `${args[1] ?? 'origin/master'}...HEAD`],
-              {
-                  cwd: root,
-                  encoding: 'utf8',
-              },
-          )
+        ? git(['diff', '--name-only', `${args[1] ?? 'origin/master'}...HEAD`], {
+              cwd: root,
+              encoding: 'utf8',
+          })
               .split('\n')
               .filter(Boolean)
         : args.map((path) => path.replace(/^\.\//, ''));

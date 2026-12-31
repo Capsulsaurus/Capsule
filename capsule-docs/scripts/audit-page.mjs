@@ -14,7 +14,6 @@
 //
 // Usage: bun run audit-page [--review "<why>"] <page.md>...   (from capsule-docs/)
 //        mise run audit-docs -- [--review "<why>"] <page.md>... (from the root)
-import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +25,7 @@ import {
 } from '../src/lib/page-audit.mjs';
 import { pageBasis } from '../src/lib/page-basis.mjs';
 import { parseMaturity } from '../src/lib/page-maturity.mjs';
+import { git } from './lib/git.mjs';
 import { frontmatterGenerated } from './lib/markdown.mjs';
 
 /**
@@ -42,7 +42,7 @@ import { frontmatterGenerated } from './lib/markdown.mjs';
 const REAL_IO = {
     // Raw output: `git show` must reach the comparison byte for byte.
     git: (args) =>
-        execFileSync('git', args, {
+        git(args, {
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'pipe'],
         }),
