@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "प्रीव्यू नहीं बनाए जा सके: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "डिकोडर कैसे पाएँ",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {{count} फ़ोटो का प्रीव्यू नहीं बनाया जा सका।} other {{count} फ़ोटो के प्रीव्यू नहीं बनाए जा सके।}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "प्रीव्यू बनाएँ",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "प्रीव्यू बनाए जा रहे हैं…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "सिस्टम का डिकोडर लगातार कई HEIC फ़ोटो पर विफल रहा, इसलिए Capsule अगली शुरुआत तक उसका इस्तेमाल नहीं करेगा। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg चाहिए, और वह यहाँ नहीं मिला। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "इस कंप्यूटर पर FFmpeg {version} है। HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg 7, 8 या 9 चाहिए। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "इस कंप्यूटर का FFmpeg HEIC फ़ोटो नहीं पढ़ सकता: {library} में HEVC डिकोडर नहीं है। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "रोकें",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "थंबनेल और प्रीव्यू",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "अनुमानित स्थान",
     "origin": "machine",

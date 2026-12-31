@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use capsule_app::edit_folder::Memory;
+use capsule_app::edit_folder::{Memory, Told};
 use capsule_app::session::Event;
 use capsule_i18n::Value;
 use gtk4::prelude::*;
@@ -24,6 +24,7 @@ use zeroize::Zeroizing;
 use self::edit_folder::Editor;
 use self::gallery::{CLOSE, Gallery, labelled};
 use self::import::Importer;
+use self::previews::Maker;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
 use crate::remember::{Found, Keys, Offer, Question};
@@ -44,6 +45,7 @@ mod edit_folder;
 mod gallery;
 mod import;
 mod link;
+mod previews;
 
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
@@ -93,6 +95,8 @@ mod imp {
         pub(super) importer: RefCell<Option<Rc<super::import::Importer>>>,
         /// Sends photos out of it to be edited, and collects them.
         pub(super) editor: RefCell<Option<Rc<super::edit_folder::Editor>>>,
+        /// Makes the previews that it does not have.
+        pub(super) maker: RefCell<Option<Rc<super::previews::Maker>>>,
         /// Which edit folder each library had. `None` where the system has no place to note that.
         pub(super) edit_folders: RefCell<Option<Memory>>,
         /// The window is closed once the file that is being imported, sent or collected is.
@@ -788,13 +792,15 @@ impl Window {
         let memory = self.imp().edit_folders.borrow().clone();
         let editor = Editor::new(self, &opened.path, memory);
         body.append(&editor.side);
+        let maker = Maker::new(self);
+        body.append(&maker.side);
         let link = self.imp().link.get_or_init(column);
         // It is still on the page of the library that was open before.
         link.unparent();
         body.append(link);
         let session = Arc::new(opened.session);
         let gallery = Gallery::new(self, &name, &session, opened.shelves, &body)?;
-        let listening = listen(self, &gallery, &importer, &editor, opened.events);
+        let listening = listen(self, &gallery, &importer, &editor, &maker, opened.events);
         self.imp().listening.replace(Some(listening));
         let page = adw::NavigationPage::new(&gallery.view, &name);
         page.set_tag(Some(LIBRARY));
@@ -809,6 +815,7 @@ impl Window {
         self.imp().gallery.replace(Some(gallery));
         self.imp().importer.replace(Some(importer));
         self.imp().editor.replace(Some(editor));
+        self.imp().maker.replace(Some(Rc::clone(&maker)));
         self.imp().form.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
@@ -818,6 +825,7 @@ impl Window {
         let is_noted = keys.as_ref().is_some_and(|keys| keys.is_noted(opened.id));
         self.enable_action("forget", is_noted);
         self.show_link_status();
+        maker.begin();
         Ok(())
     }
 
@@ -852,7 +860,7 @@ impl Window {
         self.imp().keys.replace(keys);
     }
 
-    /// Whether a file is being imported, sent or collected.
+    /// Whether a file is being imported, sent or collected, or a preview made.
     fn is_busy(&self) -> bool {
         let importer = self.imp().importer.borrow();
         let editor = self.imp().editor.borrow();
@@ -860,6 +868,12 @@ impl Window {
             .as_ref()
             .is_some_and(|importer| importer.is_writing())
             || editor.as_ref().is_some_and(|editor| editor.is_running())
+            || self
+                .imp()
+                .session
+                .borrow()
+                .as_ref()
+                .is_some_and(|session| session.is_reading_for_pictures())
     }
 
     /// Begin no other file.
@@ -874,6 +888,10 @@ impl Window {
         if let Some(editor) = editor {
             editor.end();
         }
+        let maker = self.imp().maker.borrow().clone();
+        if let Some(maker) = maker {
+            maker.end();
+        }
     }
 
     /// Read no more pictures and begin no other file, so that the session is the library's only owner.
@@ -882,6 +900,7 @@ impl Window {
         self.end_work();
         drop(self.imp().importer.take());
         drop(self.imp().editor.take());
+        drop(self.imp().maker.take());
         let gallery = self.imp().gallery.take();
         if let Some(gallery) = &gallery {
             gallery.let_go();
@@ -999,15 +1018,21 @@ fn listen(
     gallery: &Rc<Gallery>,
     importer: &Rc<Importer>,
     editor: &Rc<Editor>,
+    maker: &Rc<Maker>,
     mut events: UnboundedReceiver<Event>,
 ) -> glib::JoinHandle<()> {
     let window = window.downgrade();
     let (gallery, importer) = (Rc::downgrade(gallery), Rc::downgrade(importer));
-    let editor = Rc::downgrade(editor);
+    let (editor, maker) = (Rc::downgrade(editor), Rc::downgrade(maker));
     glib::spawn_future_local(async move {
         while let Some(event) = events.recv().await {
             let (gallery, importer) = (gallery.upgrade(), importer.upgrade());
-            let editor = editor.upgrade();
+            let (editor, maker) = (editor.upgrade(), maker.upgrade());
+            // Whatever runs now, another may start after it.
+            let is_free = matches!(
+                event,
+                Event::ImportFinished { .. } | Event::EditFolder(Told::Done(_))
+            );
             match event {
                 Event::Ended => {
                     if let Some(gallery) = gallery {
@@ -1018,6 +1043,9 @@ fn listen(
                     }
                     if let Some(editor) = editor {
                         editor.lose_session();
+                    }
+                    if let Some(maker) = &maker {
+                        maker.hear(Event::Ended);
                     }
                 }
                 Event::EditFolder(told) => {
@@ -1032,15 +1060,19 @@ fn listen(
                         importer.hear(event);
                     }
                 }
-                // Nothing in the window starts this yet.
                 Event::PicturesProgress(_) | Event::PicturesMade { .. } => {
-                    tracing::debug!(?event, "missing pictures are made");
+                    if let Some(maker) = &maker {
+                        maker.hear(event);
+                    }
                 }
                 Event::Saved { .. } | Event::NotSaved { .. } | Event::Swept { .. } => {
                     if let Some(gallery) = gallery {
                         gallery.hear(event);
                     }
                 }
+            }
+            if is_free && let Some(maker) = maker {
+                maker.begin();
             }
             if let Some(window) = window.upgrade()
                 && window.imp().is_closing.get()

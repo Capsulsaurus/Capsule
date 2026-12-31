@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "Impossibile creare le anteprime: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "Come ottenere un decodificatore",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {Non è stato possibile creare l’anteprima di {count} foto.} many {Non è stato possibile creare l’anteprima di {count} foto.} other {Non è stato possibile creare l’anteprima di {count} foto.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "Crea anteprime",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "Creazione delle anteprime…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "Il decodificatore del sistema non è riuscito con molte foto HEIC di seguito, quindi Capsule non lo userà più fino al prossimo avvio. Le foto stesse sono al sicuro.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "Per mostrare le foto HEIC, a Capsule serve FFmpeg, che qui non è stato trovato. Le foto stesse sono al sicuro.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "Questo computer ha FFmpeg {version}. Per mostrare le foto HEIC, a Capsule serve FFmpeg 7, 8 o 9. Le foto stesse sono al sicuro.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "L’FFmpeg di questo computer non può leggere le foto HEIC: {library} non ha un decodificatore HEVC. Le foto stesse sono al sicuro.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "Interrompi",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "Miniature e anteprime",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "Posizione approssimativa",
     "origin": "machine",

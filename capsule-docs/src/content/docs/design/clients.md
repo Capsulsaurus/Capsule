@@ -148,7 +148,7 @@ G1. The app is `capsule-desktop`, written in Rust on GTK 4 and libadwaita. It is
 
 G2. Every flow of the app is also a `--json` command of the CLI, and lands there first. The cull screen alone is the app's: the pass from picture to picture, by key. What that screen writes, a flag, a rating or a sweep, is a CLI command like the rest. Opening a video from it (:rule[G4]) is part of looking, changes nothing of the library, and has no command.
 
-G3. The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A HEIC is decoded in a process of its own (:rule[design/thumbnails#B6]), which returns pixels. A photo that cannot be decoded is shown as unreadable with the reason, and can be selected like any other.
+G3. The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A HEIC is decoded in a process of its own (:rule[design/thumbnails#B6]), which returns pixels. A photo that cannot be decoded is shown as unreadable with the reason, and can be selected like any other. Where nothing on the computer reads a HEIC, the app says what it found and leads to the page on how to get a decoder. It makes the pictures that a library lacks by itself (:rule[design/thumbnails#M4]).
 
 G4. A video opens in the system's default player, which gets the path of a copy and never that of the original. A program that runs as the user can change every file of theirs that it is told of, so a read-only mode would protect nothing. The app links no video decoder. A file from a stranger's drop is not opened this way (:rule[D5]).
 

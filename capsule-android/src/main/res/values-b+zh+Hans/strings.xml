@@ -926,6 +926,16 @@
     <string name="app_peering_trust_discovered">未配对</string>
     <string name="app_peering_trust_paired">已配对</string>
     <string name="app_peering_trust_revoked">配对已撤销</string>
+    <string name="app_pictures_failed">无法生成预览：%s</string>
+    <string name="app_pictures_how">如何获取解码器</string>
+    <string name="app_pictures_make">生成预览</string>
+    <string name="app_pictures_making">正在生成预览…</string>
+    <string name="app_pictures_no_decoder_given_up">系统的解码器连续在许多 HEIC 照片上失败，因此 Capsule 在下次启动前不会再使用它。照片本身是安全的。</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">要显示 HEIC 照片，Capsule 需要 FFmpeg，但此处未找到。照片本身是安全的。</string>
+    <string name="app_pictures_no_decoder_unfit">这台电脑上有 FFmpeg %s。要显示 HEIC 照片，Capsule 需要 FFmpeg 7、8 或 9。照片本身是安全的。</string>
+    <string name="app_pictures_no_decoder_without_hevc">这台电脑上的 FFmpeg 无法读取 HEIC 照片：%s 没有 HEVC 解码器。照片本身是安全的。</string>
+    <string name="app_pictures_stop">停止</string>
+    <string name="app_pictures_title">缩略图和预览</string>
     <string name="app_places_approximate">大致位置</string>
     <string name="app_places_empty_description">带有位置信息的照片会显示在这里。</string>
     <string name="app_places_empty_title">无地点</string>
@@ -2638,6 +2648,9 @@
     </plurals>
     <plurals name="app_open_library_photo_count">
         <item quantity="other">%d 张照片和视频</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="other">有 %d 张照片无法生成预览。</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">此地点有 %d 张照片</item>

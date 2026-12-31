@@ -68,7 +68,7 @@ mod contact;
 pub mod crash;
 pub mod cull;
 pub mod db;
-mod decoders;
+pub mod decoders;
 pub mod demo;
 mod device;
 mod diagnostics;

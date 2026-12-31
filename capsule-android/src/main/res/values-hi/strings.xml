@@ -926,6 +926,16 @@
     <string name="app_peering_trust_discovered">पेयर नहीं है</string>
     <string name="app_peering_trust_paired">पेयर किया गया</string>
     <string name="app_peering_trust_revoked">पेयरिंग रद्द की गई</string>
+    <string name="app_pictures_failed">प्रीव्यू नहीं बनाए जा सके: %s</string>
+    <string name="app_pictures_how">डिकोडर कैसे पाएँ</string>
+    <string name="app_pictures_make">प्रीव्यू बनाएँ</string>
+    <string name="app_pictures_making">प्रीव्यू बनाए जा रहे हैं…</string>
+    <string name="app_pictures_no_decoder_given_up">सिस्टम का डिकोडर लगातार कई HEIC फ़ोटो पर विफल रहा, इसलिए Capsule अगली शुरुआत तक उसका इस्तेमाल नहीं करेगा। फ़ोटो खुद सुरक्षित हैं।</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg चाहिए, और वह यहाँ नहीं मिला। फ़ोटो खुद सुरक्षित हैं।</string>
+    <string name="app_pictures_no_decoder_unfit">इस कंप्यूटर पर FFmpeg %s है। HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg 7, 8 या 9 चाहिए। फ़ोटो खुद सुरक्षित हैं।</string>
+    <string name="app_pictures_no_decoder_without_hevc">इस कंप्यूटर का FFmpeg HEIC फ़ोटो नहीं पढ़ सकता: %s में HEVC डिकोडर नहीं है। फ़ोटो खुद सुरक्षित हैं।</string>
+    <string name="app_pictures_stop">रोकें</string>
+    <string name="app_pictures_title">थंबनेल और प्रीव्यू</string>
     <string name="app_places_approximate">अनुमानित स्थान</string>
     <string name="app_places_empty_description">स्थान डेटा वाली फ़ोटो यहाँ दिखाई देंगी।</string>
     <string name="app_places_empty_title">कोई स्थान नहीं</string>
@@ -2654,6 +2664,10 @@
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d फ़ोटो या वीडियो</item>
         <item quantity="other">%d फ़ोटो और वीडियो</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">%d फ़ोटो का प्रीव्यू नहीं बनाया जा सका।</item>
+        <item quantity="other">%d फ़ोटो के प्रीव्यू नहीं बनाए जा सके।</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">इस स्थान पर %d फ़ोटो</item>

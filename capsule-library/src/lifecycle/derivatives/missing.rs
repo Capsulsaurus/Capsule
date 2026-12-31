@@ -6,9 +6,11 @@
 //! library each time, so a run that was stopped, by a kill too, needs no record to go on.
 
 use std::borrow::Borrow;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
@@ -56,7 +58,8 @@ pub struct MissingDerivatives {
     pub maybe_sent: usize,
     /// Photos nothing could be made of, or not everything, and why.
     pub failed: Vec<(Uuid, String)>,
-    /// Photos a cancelled run did not come to.
+    /// Photos a cancelled run did not come to. One that was not even looked at counts, whether or not
+    /// it lacks something.
     pub remaining: usize,
 }
 
@@ -196,30 +199,67 @@ impl Job {
     }
 }
 
-/// Make what `ws` lacks. `between` may change the library before each photo is stored.
+/// How many photos are looked at before somebody else may use the library.
+const LOOKED_AT_ONCE: usize = 32;
+
+/// How long nobody else may use the library while a picture is waited for.
+const PATIENCE: Duration = Duration::from_millis(20);
+
+/// How many photos each thread is given before it is asked again which are wanted first.
+const GIVEN_AT_ONCE: usize = 4;
+
+/// Make what `ws` lacks. `between` may change the library before each photo is stored, and while one
+/// is waited for. Those that `first` names come before the others.
 #[tracing::instrument(skip_all, fields(threads = limits.threads))]
 fn make_missing<W: Borrow<Workspace>>(
     mut ws: W,
     mut between: impl FnMut(&mut W),
+    first: Option<&dyn Fn() -> Vec<Uuid>>,
     limits: Limits,
     cancel: &CancellationToken,
     mut on_event: impl FnMut(MissingEvent),
 ) -> Result<MissingDerivatives> {
-    let (jobs, mut report) = ws.borrow().missing_jobs();
-    on_event(MissingEvent::Found(jobs.len()));
-    ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
-        for (at, job) in jobs.iter().enumerate() {
-            between(&mut ws);
-            if cancel.is_cancelled() {
-                report.remaining = jobs.len() - at;
-                break;
-            }
-            let made = results.take(at).unwrap_or_else(|| job.work(&()));
-            ws.borrow().settle(job, made, &mut report)?;
-            on_event(MissingEvent::Done(job.asset_id));
+    let mut report = MissingDerivatives::default();
+    let mut jobs = Vec::new();
+    let ids = ws.borrow().asset_ids();
+    for (at, ids_now) in ids.chunks(LOOKED_AT_ONCE).enumerate() {
+        between(&mut ws);
+        if cancel.is_cancelled() {
+            report.remaining = jobs.len() + ids.len() - at * LOOKED_AT_ONCE;
+            return Ok(report);
         }
-        Ok(())
-    })?;
+        for asset_id in ids_now {
+            jobs.extend(ws.borrow().missing_job(asset_id, &mut report));
+        }
+    }
+    on_event(MissingEvent::Found(jobs.len()));
+    while !jobs.is_empty() && report.remaining == 0 {
+        let mut now = jobs.len();
+        if let Some(first) = first {
+            let wanted: HashMap<Uuid, usize> = first().into_iter().zip(0..).collect();
+            // Stable, so the others keep their order.
+            jobs.sort_by_key(|job| wanted.get(&job.asset_id).copied().unwrap_or(usize::MAX));
+            now = now.min(limits.threads * GIVEN_AT_ONCE);
+        }
+        let later = jobs.split_off(now);
+        ahead(&jobs, limits, Job::work, |mut results| -> Result<()> {
+            for (at, job) in jobs.iter().enumerate() {
+                between(&mut ws);
+                while !cancel.is_cancelled() && !results.is_ready(at, PATIENCE) {
+                    between(&mut ws);
+                }
+                if cancel.is_cancelled() {
+                    report.remaining = jobs.len() - at + later.len();
+                    break;
+                }
+                let made = results.take(at).unwrap_or_else(|| job.work(&()));
+                ws.borrow().settle(job, made, &mut report)?;
+                on_event(MissingEvent::Done(job.asset_id));
+            }
+            Ok(())
+        })?;
+        jobs = later;
+    }
     tracing::info!(
         complete = report.complete,
         made = report.made,
@@ -251,7 +291,8 @@ impl Workspace {
     }
 
     /// [`make_missing_derivatives`](Self::make_missing_derivatives), letting `interlude` use the
-    /// library between two photos.
+    /// library between two photos and while one is waited for. It takes half of the cores, and the
+    /// photos that `first` names come before the others: it is asked again every few photos.
     ///
     /// # Errors
     ///
@@ -259,6 +300,7 @@ impl Workspace {
     pub fn make_missing_beside(
         &mut self,
         interlude: &mut dyn Interlude,
+        first: &dyn Fn() -> Vec<Uuid>,
         cancel: &CancellationToken,
         on_event: impl FnMut(MissingEvent),
     ) -> Result<MissingDerivatives> {
@@ -269,7 +311,8 @@ impl Workspace {
                     interlude.serve(ws);
                 }
             },
-            Limits::default(),
+            Some(first),
+            Limits::beside_others(),
             cancel,
             on_event,
         )
@@ -281,37 +324,34 @@ impl Workspace {
         cancel: &CancellationToken,
         on_event: impl FnMut(MissingEvent),
     ) -> Result<MissingDerivatives> {
-        make_missing(self, |_| (), limits, cancel, on_event)
+        make_missing(self, |_| (), None, limits, cancel, on_event)
     }
 
-    /// What each photo lacks that this device can make, with those there is nothing to do for
-    /// counted.
-    fn missing_jobs(&self) -> (Vec<Job>, MissingDerivatives) {
-        let mut report = MissingDerivatives::default();
-        let mut jobs = Vec::new();
-        for asset_id in self.asset_ids() {
-            let asset = &self.assets[&asset_id];
-            if asset_is_deleted(asset) {
-                continue;
-            }
-            let lacks = self
-                .derivative_record(asset)
-                .map(|record| self.lacks(asset, &record));
-            if lacks
-                .as_ref()
-                .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
-            {
-                report.complete += 1;
-            } else if !self.may_derive(asset) || !self.has_original(&asset_id) {
-                report.elsewhere += 1;
-            } else {
-                match lacks {
-                    Ok(lacks) => jobs.push(self.job(asset, lacks)),
-                    Err(reason) => report.failed.push(left_alone(asset_id, &reason)),
-                }
+    /// What the photo lacks that this device can make. One that there is nothing to do for is counted
+    /// in `report`.
+    fn missing_job(&self, asset_id: &Uuid, report: &mut MissingDerivatives) -> Option<Job> {
+        // It may have gone since the photos were listed.
+        let asset = self.assets.get(asset_id)?;
+        if asset_is_deleted(asset) {
+            return None;
+        }
+        let lacks = self
+            .derivative_record(asset)
+            .map(|record| self.lacks(asset, &record));
+        if lacks
+            .as_ref()
+            .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
+        {
+            report.complete += 1;
+        } else if !self.may_derive(asset) || !self.has_original(asset_id) {
+            report.elsewhere += 1;
+        } else {
+            match lacks {
+                Ok(lacks) => return Some(self.job(asset, lacks)),
+                Err(reason) => report.failed.push(left_alone(*asset_id, &reason)),
             }
         }
-        (jobs, report)
+        None
     }
 
     /// Store what was made for `job`, and count in `report` what became of it.
