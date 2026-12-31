@@ -689,6 +689,7 @@
     <string name="app_import_folders_no_extension">확장자 없음</string>
     <string name="app_import_folders_not_imported">가져오지 못한 항목</string>
     <string name="app_import_folders_not_joined">사진과 따로 있는 항목</string>
+    <string name="app_import_folders_nothing_read">아무것도 읽을 수 없습니다. 디스크가 고장 났거나 연결이 끊어졌을 수 있습니다. 다시 연결한 후 다시 가져오세요.</string>
     <string name="app_import_folders_open">가져오기…</string>
     <string name="app_import_folders_planning">폴더를 살펴보는 중…</string>
     <string name="app_import_folders_progress">파일 %2$s개 중 %1$s개</string>
@@ -699,6 +700,7 @@
     <string name="app_import_folders_start">가져오기</string>
     <string name="app_import_folders_stopped_no_space">보관함의 디스크가 가득 찼습니다. %1$s이(가) 필요하고 %2$s이(가) 남아 있습니다. 공간을 확보한 후 계속하세요.</string>
     <string name="app_import_folders_stopped_source_gone">%s이(가) 더 이상 없어 가져오기를 계속할 수 없습니다. 다시 연결한 후 계속하세요.</string>
+    <string name="app_import_folders_stopped_source_gone_at">%s 또는 그 근처에서 발생했습니다. 매번 그곳에서 발생하면 해당 파일이나 폴더를 제외하세요.</string>
     <string name="app_import_folders_stopping">현재 파일 이후에 중단합니다…</string>
     <string name="app_import_folders_title">사진 가져오기</string>
     <string name="app_import_folders_unchanged_description">더 빠릅니다. 파일의 크기와 날짜로 판단하고 다시 읽지 않으므로, 둘 다 그대로인 변경은 놓칩니다.</string>

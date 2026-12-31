@@ -3494,6 +3494,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "Не удалось ничего прочитать. Возможно, диск неисправен или отключён. Подключите его снова и повторите импорт.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Импортировать…",
     "origin": "machine",
@@ -3543,6 +3548,11 @@
     "message": "{path} больше не доступен, поэтому импорт не может продолжаться. Подключите его снова и продолжите.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "Это произошло на файле {file} или рядом с ним. Если это происходит там каждый раз, исключите этот файл или его папку.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Остановка после текущего файла…",

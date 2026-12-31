@@ -324,6 +324,8 @@ jobs:
         run: convco changelog -m 1 --unreleased "${NEEDS_DETECT_OUTPUTS_VERSION}" > NOTES.md
         env:
           NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
+          # Since the last release, and not since the tag of an alpha (pre-release.yml).
+          CONVCO_IGNORE_PRERELEASES: "true"
       # The exact version, which the docs domain redirects to its minor's docs, so this link
       # and the one `capsule docs` prints are the same.
       - name: Link this version's docs

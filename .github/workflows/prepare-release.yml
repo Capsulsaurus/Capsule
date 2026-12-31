@@ -20,6 +20,8 @@ permissions:
 # Install convco explicitly (below); never let `mise run` implicitly install [tools].
 env:
   MISE_AUTO_INSTALL: "false"
+  # A release follows the last release: the tag of an alpha would hide the commits before it.
+  CONVCO_IGNORE_PRERELEASES: "true"
 
 jobs:
   prepare:

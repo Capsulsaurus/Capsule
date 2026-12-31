@@ -3494,6 +3494,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "تعذّرت قراءة أي شيء. قد يكون القرص معطلًا أو غير متصل. أعد توصيله ثم استورد مرة أخرى.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "استيراد…",
     "origin": "machine",
@@ -3543,6 +3548,11 @@
     "message": "لم يعد {path} موجودًا، لذا لا يمكن متابعة الاستيراد. أعد توصيله ثم تابع.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "حدث ذلك عند {file} أو بالقرب منه. إذا تكرر ذلك هناك في كل مرة، فاستبعد هذا الملف أو مجلده.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "سيتوقف بعد الملف الحالي…",

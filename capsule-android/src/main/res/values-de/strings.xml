@@ -689,6 +689,7 @@
     <string name="app_import_folders_no_extension">Ohne Endung</string>
     <string name="app_import_folders_not_imported">Nicht importiert</string>
     <string name="app_import_folders_not_joined">Nicht bei ihrem Foto</string>
+    <string name="app_import_folders_nothing_read">Es konnte nichts gelesen werden. Der Datenträger ist vielleicht defekt oder nicht mehr verbunden. Verbinde ihn wieder und importiere dann noch einmal.</string>
     <string name="app_import_folders_open">Importieren …</string>
     <string name="app_import_folders_planning">Ordner werden durchsucht …</string>
     <string name="app_import_folders_progress">%1$s von %2$s Dateien</string>
@@ -699,6 +700,7 @@
     <string name="app_import_folders_start">Importieren</string>
     <string name="app_import_folders_stopped_no_space">Der Datenträger der Mediathek ist voll. Benötigt werden %1$s, frei sind %2$s. Schaffe Platz und setze dann fort.</string>
     <string name="app_import_folders_stopped_source_gone">%s ist nicht mehr da, daher kann der Import nicht weiterlaufen. Verbinde den Ordner wieder und setze dann fort.</string>
+    <string name="app_import_folders_stopped_source_gone_at">Es geschah bei oder nahe %s. Wenn es dort jedes Mal geschieht, lass diese Datei oder ihren Ordner aus.</string>
     <string name="app_import_folders_stopping">Stoppt nach der aktuellen Datei …</string>
     <string name="app_import_folders_title">Fotos importieren</string>
     <string name="app_import_folders_unchanged_description">Schneller. Richtet sich nach Größe und Datum einer Datei und liest sie nicht erneut. Eine Änderung, die beides beibehielt, wird übersehen.</string>

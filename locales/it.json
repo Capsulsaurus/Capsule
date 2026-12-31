@@ -3494,6 +3494,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "Non è stato possibile leggere nulla. Il disco potrebbe essere guasto o scollegato. Ricollegalo, poi importa di nuovo.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Importa…",
     "origin": "machine",
@@ -3543,6 +3548,11 @@
     "message": "{path} non è più disponibile, quindi l’importazione non può proseguire. Ricollegalo, poi continua.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "È successo in {file} o lì vicino. Se succede lì ogni volta, escludi quel file o la sua cartella.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Interruzione dopo il file corrente…",

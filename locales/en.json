@@ -2795,6 +2795,10 @@
     "message": "Not with Their Photo",
     "context": "Heading over the files that were imported but could not be joined to the photo they belong to, each with the reason."
   },
+  "app.import_folders.nothing_read": {
+    "message": "Nothing could be read. The disk may have failed or be disconnected. Connect it again, then import again.",
+    "context": "Shown after an import in which every file failed to read as on a dead disk."
+  },
   "app.import_folders.open": {
     "message": "Import…",
     "context": "Button (verb) in the sidebar of the Linux app. Opens the page that imports photos from folders."
@@ -2834,6 +2838,10 @@
   "app.import_folders.stopped.source_gone": {
     "message": "{path} is no longer there, so the import can't go on. Connect it again, then continue.",
     "context": "Why an import stopped: a network drive or a disk was disconnected. {path} is the folder."
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "It happened at or near {file}. If it happens there every time, leave out that file or its folder.",
+    "context": "Second sentence after the one that says a folder is no longer there, which stopped an import. {file} is the path of a file. \"Leave out\" is what the page's Leave Out button does."
   },
   "app.import_folders.stopping": {
     "message": "Stopping after the current file…",
