@@ -3489,6 +3489,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "Nada pôde ser lido. O disco pode ter falhado ou estar desconectado. Conecte-o de novo e importe outra vez.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Importar…",
     "origin": "machine",
@@ -3538,6 +3543,11 @@
     "message": "{path} não está mais lá, então a importação não pode seguir. Conecte de novo e continue.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "Aconteceu em {file} ou perto dele. Se acontecer ali todas as vezes, deixe de fora esse arquivo ou a pasta dele.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Parando após o arquivo atual…",

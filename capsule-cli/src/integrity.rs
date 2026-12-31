@@ -401,7 +401,9 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
         Damage::RecordUnreadable => "one of the files with its information cannot be read",
         Damage::Misplaced => "its files are in another folder",
         Damage::FilesTwice => "its files are in several folders",
-        Damage::FilesMissing => "Capsule knows this photo, and none of its files is here",
+        Damage::FilesMissing => {
+            "Capsule knows this photo, and the photo, its information and its history are not in their place"
+        }
     }
 }
 
@@ -664,8 +666,10 @@ fn render_way_back(
         ),
         Damage::FilesMissing => writeln!(
             out,
-            "  They may be there under other names: look at the files that belong to no photo, below. \
-             Otherwise put them back from a backup of the library."
+            "  They may be there under other names: look at the files that belong to no photo, below, \
+             and at what a repair set aside, with `capsule library quarantine`. Otherwise put them back \
+             from a backup of the library. If you have the photo elsewhere, import that one file with \
+             `capsule import --force <FILE>`: without `--force` it is taken for a duplicate."
         ),
         Damage::OriginalCorrupt
         | Damage::OriginalMissing

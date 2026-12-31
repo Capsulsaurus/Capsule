@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">Sans extension</string>
     <string name="app_import_folders_not_imported">Non importés</string>
     <string name="app_import_folders_not_joined">Séparés de leur photo</string>
+    <string name="app_import_folders_nothing_read">Rien n’a pu être lu. Le disque est peut-être défaillant ou déconnecté. Reconnectez-le, puis relancez l’importation.</string>
     <string name="app_import_folders_open">Importer…</string>
     <string name="app_import_folders_planning">Parcours des dossiers…</string>
     <string name="app_import_folders_progress">%1$s fichiers sur %2$s</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">Importer</string>
     <string name="app_import_folders_stopped_no_space">Le disque de la photothèque est plein. Il faut %1$s et %2$s sont libres. Libérez de l’espace, puis continuez.</string>
     <string name="app_import_folders_stopped_source_gone">%s n’est plus là : l’importation ne peut pas se poursuivre. Reconnectez-le, puis continuez.</string>
+    <string name="app_import_folders_stopped_source_gone_at">Cela s’est produit à %s ou à proximité. Si cela s’y produit à chaque fois, excluez ce fichier ou son dossier.</string>
     <string name="app_import_folders_stopping">Arrêt après le fichier en cours…</string>
     <string name="app_import_folders_title">Importer des photos</string>
     <string name="app_import_folders_unchanged_description">Plus rapide. Se fie à la taille et à la date du fichier sans le relire : un changement qui conserve les deux passe inaperçu.</string>

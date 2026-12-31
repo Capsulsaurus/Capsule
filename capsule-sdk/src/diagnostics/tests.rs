@@ -8,12 +8,22 @@ use reqwest::header::{HeaderMap, HeaderValue};
 
 use super::*;
 use crate::events::TransferEvents;
+use crate::net::MonotonicClock;
 use crate::net::admission::AdmissionPolicy;
 use crate::net::path::{PathMonitor, PathSample};
 use crate::upload::queue::LaneWindows;
 
+/// A clock that stands still, so that what is left of a deadline is what the sample said.
+struct StoppedClock;
+
+impl MonotonicClock for StoppedClock {
+    fn now_millis(&self) -> u64 {
+        0
+    }
+}
+
 fn of(sample: PathSample, transfers: TransferTally) -> DiagnosticsSnapshot {
-    let path = PathMonitor::new(sample, LaneWindows::default());
+    let path = PathMonitor::new(sample, LaneWindows::default()).with_clock(StoppedClock);
     let admission = Admission::new(Arc::new(path), AdmissionPolicy::default());
     snapshot(&admission, transfers)
 }

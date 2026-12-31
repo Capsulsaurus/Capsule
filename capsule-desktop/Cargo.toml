@@ -3,6 +3,7 @@ name = "capsule-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # The Linux app (ADR-0058). What it decides is ordinary Rust and is built and tested everywhere.

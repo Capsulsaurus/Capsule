@@ -3,6 +3,7 @@ name = "capsule-server-migration"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # The server's schema, as an operator binary and as a library the conformance harness applies.

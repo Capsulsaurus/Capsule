@@ -57,6 +57,8 @@ Frequently used tasks:
   widgets, which the workspace tasks leave out. They need the GTK 4 and libadwaita development packages
   ([capsule-desktop](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md)), and
   CI runs them in its `desktop` job.
+- `install-cli` and `install-desktop`: a release build of the CLI in cargo's `bin` directory, and of the
+  Linux app in `~/.local` with its launcher entry and icon.
 - `rehearse-import`: a whole import of generated files with the release build of the CLI, killed on the way and
   compared byte for byte ([](/development/performance/#validation)). Run it by hand; no gate does.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.

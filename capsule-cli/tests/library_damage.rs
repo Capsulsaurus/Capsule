@@ -618,6 +618,20 @@ fn a_photo_in_the_trash_that_is_lost_fails_the_check() {
     }
 }
 
+/// A record that is left of a lost photo does not hide the loss.
+#[test]
+fn a_photo_of_which_only_its_metadata_is_left_fails_the_check() {
+    let fx = Fixture::new();
+    for ending in ["jpg", "sidecar.cbor", "provenance.cbor"] {
+        std::fs::remove_file(fx.record(ending)).expect("lose it");
+    }
+    let (ok, shown) = fx.check(&[]);
+    assert!(!ok, "{shown}");
+    for part in ["Capsule knows this photo", "library quarantine", "--force"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+}
+
 /// A purge that does not find the thumbnails says so. Once they are there again, a check names them
 /// and only a repair removes them.
 #[test]

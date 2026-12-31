@@ -3,6 +3,7 @@ name = "capsule-wasm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Browser (wasm-bindgen) surface for the Capsule guest web client — the share-link client-side open path and the contribute-only guest drop sealing path."
 

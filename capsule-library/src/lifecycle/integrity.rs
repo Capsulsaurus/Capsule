@@ -31,7 +31,7 @@ use self::originals::{Unclaimed, signed_size};
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
 use super::open::{read_chain, signed_original_extension};
-use super::organize::trash::was_never_purged;
+use super::organize::trash::{purges_begun, was_never_purged};
 use super::original_names::OriginalNames;
 use super::placement::{is_month_folder, month_folder_of};
 use super::record_files::Records;
@@ -85,7 +85,8 @@ pub enum Damage {
     /// The same record of the asset is in several folders. One set may be newer, so neither may be
     /// moved onto the other.
     FilesTwice,
-    /// The index knows the asset, and no file under `media/` has its name.
+    /// The index knows the asset, and `media/` has neither its sidecar nor its chain, nor its original in
+    /// its place. A lesser file, such as its sealed metadata, may be left.
     FilesMissing,
 }
 
@@ -401,8 +402,8 @@ impl Workspace {
 
     /// Whether the files `of_one` of the asset `id` are what a purge leaves. An open takes every chain
     /// that ends in a delete and has neither a sidecar nor an original for that. A photo in the trash
-    /// that lost both looks the same, but its window is open, or its sealed metadata is there, which a
-    /// purge removes.
+    /// that lost both looks the same, but its window is open, or its sealed metadata or its row in the
+    /// index is there, which a purge removes. An index that was deleted and made again has no such row.
     fn is_tombstone(&self, id: &Uuid, of_one: &[(&(Uuid, PathBuf), &Files)]) -> bool {
         let Some(chain) = self
             .purged
@@ -412,7 +413,20 @@ impl Workspace {
             return false;
         };
         let has_metadata = of_one.iter().any(|(_, files)| files.metadata);
-        !was_never_purged(chain, Timestamp::now()) && !has_metadata
+        !was_never_purged(chain, Timestamp::now())
+            && !has_metadata
+            && self.is_indexed_unpurged(id) != Some(true)
+    }
+
+    /// Whether the index has the asset `id` and no purge of it was begun: one that was cut may have left
+    /// the row, and the next open finishes it. `None` when that cannot be told.
+    fn is_indexed_unpurged(&self, id: &Uuid) -> Option<bool> {
+        let row = self.library.db.find_by_uuid(&id.to_string());
+        let row = row.inspect_err(|error| tracing::warn!(%error, asset_id = %id, "integrity: the index does not say whether it has the asset"));
+        if row.ok()?.is_none() {
+            return Some(false);
+        }
+        Some(!purges_begun(&self.root)?.contains(id))
     }
 
     /// Judge the records of asset `id`, which are in the folders of `of_one`. Returns whether they are
@@ -689,7 +703,8 @@ impl Workspace {
             .unwrap_or_else(|| self.root.join("media"))
     }
 
-    /// Add every asset the index has and no file under `media/` is named for. Nothing is added where a
+    /// Add every asset the index has that no sidecar and no chain under `media/` is named for, and of which
+    /// nothing was reported yet. A lesser file that is left, such as its sealed metadata, opens nothing. Nothing is added where a
     /// folder could not be read, because its files may be in there.
     fn find_indexed_without_files(&self, found: &Found, report: &mut IntegrityReport) {
         if !report.unread.is_empty() {
@@ -703,7 +718,11 @@ impl Workspace {
                 return;
             }
         };
-        let named: HashSet<Uuid> = found.keys().map(|(id, _)| *id).collect();
+        let named: HashSet<Uuid> = (found.iter())
+            .filter(|(_, files)| files.names_asset())
+            .map(|((id, _), _)| *id)
+            .chain(report.findings.iter().map(|finding| finding.asset_id))
+            .collect();
         for id in indexed.iter().filter_map(|id| Uuid::parse_str(id).ok()) {
             if named.contains(&id) || self.assets.contains_key(&id) || self.purged.contains_key(&id)
             {

@@ -3489,6 +3489,11 @@
     "origin": "machine",
     "source": "26a8f79868deb3d6"
   },
+  "app.import_folders.nothing_read": {
+    "message": "Rien n’a pu être lu. Le disque est peut-être défaillant ou déconnecté. Reconnectez-le, puis relancez l’importation.",
+    "origin": "machine",
+    "source": "510353107b8b95cd"
+  },
   "app.import_folders.open": {
     "message": "Importer…",
     "origin": "machine",
@@ -3538,6 +3543,11 @@
     "message": "{path} n’est plus là : l’importation ne peut pas se poursuivre. Reconnectez-le, puis continuez.",
     "origin": "machine",
     "source": "8aba1ee1082c57f6"
+  },
+  "app.import_folders.stopped.source_gone_at": {
+    "message": "Cela s’est produit à {file} ou à proximité. Si cela s’y produit à chaque fois, excluez ce fichier ou son dossier.",
+    "origin": "machine",
+    "source": "899ad79ef05f9f86"
   },
   "app.import_folders.stopping": {
     "message": "Arrêt après le fichier en cours…",

@@ -1,0 +1,107 @@
+name: Pre-release
+
+# A pre-release of the command line for Linux, and nothing else: no server, no web client, no image, no
+# frozen docs. It fires on the tag of a pre-release, such as v0.1.0-alpha.1, which the maintainer pushes
+# by hand (CONTRIBUTING.md § Releasing). release.yml owns every other release and never sees such a tag.
+#
+# The version in Cargo.toml stays: v0.1.0-alpha.1 is a pre-release of the 0.1.0 it holds, and
+# `capsule --version` tells the builds apart by their commit.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+-*"]
+
+# Only the publishing job writes, and it builds nothing (supply chain, rule N4).
+permissions:
+  contents: read
+
+env:
+  MISE_AUTO_INSTALL: "false"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  build:
+    name: Build the CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        # Named and not `latest`: a binary needs the glibc of its runner or a newer one, and the notes say which.
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # What is published has been through review and CI as a part of master.
+      - name: Refuse a commit that is not on master
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || {
+            echo "::error::$GITHUB_REF_NAME is not on master"
+            exit 1
+          }
+      # No cache: what is published comes from the commit and the pinned tools alone.
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      # Writes the list of a binary's own dependencies into it, which the SBOM is then read from.
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-auditable@0.7.8
+      - name: Build
+        run: cargo auditable build --locked -p capsule-cli --release --target ${{ matrix.target }}
+      - name: Pack and try it
+        run: scripts/cli-archive.sh "target/$TARGET/release/capsule" "$GITHUB_REF_NAME" "$TARGET" dist
+        env:
+          TARGET: ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capsule-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish the pre-release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: capsule-*
+          merge-multiple: true
+      - name: Download Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Check the archives, list what they hold and write the checksums
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: scripts/release-assets.sh dist
+      # Over every file, the SBOMs and the checksums included.
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      # Never the latest release, which `releases/latest` and the docs point at.
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME" --notes-file .github/pre-release-notes.md dist/*

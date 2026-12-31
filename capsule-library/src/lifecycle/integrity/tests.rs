@@ -122,6 +122,92 @@ fn a_photo_in_the_trash_that_lost_its_files_comes_back_whole() {
     ws.restore(&id).unwrap();
 }
 
+/// What a file of lesser kind says is not that the photo is there: neither that of a live one nor that of
+/// one in the trash. An original that is left by itself is there, and is told once.
+#[test]
+fn a_photo_of_which_only_a_lesser_file_is_left_is_lost() {
+    for left in ["metadata.bin", "derivatives.cbor", "jpg.xmp", "jpg"] {
+        for in_trash in [true, false] {
+            let lib = TempDir::new().unwrap();
+            let (mut ws, id) = library(&lib);
+            if in_trash {
+                ws.soft_delete(&id, 30).unwrap();
+            }
+            let original = ws.original_path(&id).unwrap();
+            let file = |ending: &str| original.with_file_name(format!("{}.{ending}", id.simple()));
+            fs::write(file(left), fs::read(file(left)).unwrap_or_default()).unwrap();
+            for ending in ["jpg", "sidecar.cbor", "provenance.cbor", "metadata.bin"] {
+                if ending != left {
+                    fs::remove_file(file(ending)).unwrap();
+                }
+            }
+            drop(ws);
+            let report = reopen(&lib).check(true);
+            let lost = match left {
+                "jpg" => [(id, Damage::OriginalWithoutRecord)],
+                _ => [(id, Damage::FilesMissing)],
+            };
+            assert_eq!(damage(&report), lost, "{left}, in trash: {in_trash}");
+        }
+    }
+}
+
+/// After the window of its delete, a photo in the trash that kept only its history is still told from a
+/// purged one by its sealed metadata, or by its row in the index.
+#[test]
+fn a_photo_past_its_window_that_lost_its_files_is_told() {
+    for (has_metadata, has_row) in [(true, false), (false, true), (false, false)] {
+        let lib = TempDir::new().unwrap();
+        let (mut ws, id) = library(&lib);
+        ws.soft_delete(&id, 0).unwrap();
+        let chain = ws.asset(&id).unwrap().chain.clone();
+        let ended = ws.trash_entry(&id).unwrap().retention_until.unwrap();
+        assert!(!was_never_purged(&chain, ended));
+        let original = ws.original_path(&id).unwrap();
+        fs::remove_file(sidecar_file(&ws, &id)).unwrap();
+        fs::remove_file(&original).unwrap();
+        if !has_metadata {
+            let metadata = Record::SealedMetadata.path_in(original.parent().unwrap(), &id);
+            fs::remove_file(metadata).unwrap();
+        }
+        drop(ws);
+        let ws = reopen(&lib);
+        let picture = ws.pictures_dir(original.parent().unwrap());
+        let picture = picture.join(format!("{}.thumbnail.webp", id.simple()));
+        fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        fs::write(&picture, "the last picture of it").unwrap();
+        if !has_row {
+            ws.db().purge_asset(&id.to_string()).unwrap();
+        }
+        let report = ws.check(true);
+        let is_told = damage(&report).contains(&(id, Damage::OriginalMissing));
+        assert_eq!(is_told, has_metadata || has_row, "{has_metadata} {has_row}");
+        // No repair removes a picture of a photo that is reported as lost.
+        assert_eq!(report.purged_pictures.is_empty(), is_told);
+        if has_row {
+            let named = IntegrityReport {
+                purged_pictures: report.strays.clone(),
+                ..IntegrityReport::default()
+            };
+            assert_eq!(ws.remove_purged_pictures(&named), Vec::<PathBuf>::new());
+            // Nor where it cannot be told whether a purge was begun.
+            let begun = lib.path().join(".library/purging");
+            fs::write(&begun, "no folder").unwrap();
+            assert_eq!(ws.remove_purged_pictures(&named), Vec::<PathBuf>::new());
+            fs::remove_file(&begun).unwrap();
+        }
+        assert!(picture.exists());
+
+        // A purge that was begun may have left the row.
+        if has_row {
+            let begun = lib.path().join(".library/purging");
+            fs::create_dir_all(&begun).unwrap();
+            fs::write(begun.join(id.simple().to_string()), "").unwrap();
+            assert_eq!(damage(&ws.check(true)), []);
+        }
+    }
+}
+
 /// What a purge left is no damage, whether it was early or in time, and whatever the clock says.
 #[test]
 fn a_purged_photo_is_no_damage() {
@@ -130,7 +216,8 @@ fn a_purged_photo_is_no_damage() {
     let trashed = |ws: &Workspace| ws.asset(&id).unwrap().chain.clone();
     ws.soft_delete(&id, 30).unwrap();
     let in_trash = trashed(&ws);
-    let now = Timestamp::now();
+    let until = ws.trash_entry(&id).unwrap().retention_until.unwrap();
+    let now = until - jiff::SignedDuration::from_hours(24 * 30);
     let days = |days: i64| now + jiff::SignedDuration::from_hours(24 * days);
     assert!(was_never_purged(&in_trash, days(1)));
     assert!(
