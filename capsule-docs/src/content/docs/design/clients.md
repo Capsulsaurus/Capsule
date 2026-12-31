@@ -218,7 +218,7 @@ Background upload and scheduled sync come after v1. In v1 transfers run while th
 
 ## Client Standards
 
-Each standard has a core half, exported once, and a native half that only draws.
+Each standard has a core half, exported once, and a native half that only draws. What a client logs, and where, is on [](/design/apps/shared/client-logs/).
 
 :::rules[Native shell]{complete}
 

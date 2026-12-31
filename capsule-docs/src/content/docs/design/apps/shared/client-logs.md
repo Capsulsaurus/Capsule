@@ -1,0 +1,110 @@
+---
+title: Client Logs
+description: What a client writes down about each run, where it keeps it and for how long, and what never goes into it
+audit: none
+governs:
+  - capsule-app/src/logging.rs
+  - capsule-cli/src/run_log.rs
+  - capsule-cli/src/main.rs
+  - capsule-cli/src/output.rs
+  - capsule-desktop/src/main.rs
+---
+
+A photo that is missing today may have been lost by an import eleven months ago. Nobody saw it happen, and the only witness is what the program wrote down. So each client keeps an account of each run, on the device, long enough to be read when the question comes up.
+
+That account is written for whoever looks for a fault. What a command prints is written for the person who ran it. They are two things, and they never share a stream.
+
+## Risk
+
+A log can do harm in three ways. It can hold what the encryption is there to protect. It can fill the disk, or fail and take the work down with it. And it can be missing on the day it is needed, because a later run wrote over it.
+
+## One File for Each Run
+
+Each start of a client opens a file of its own, in a folder of its own:
+
+| Client                     | Folder on Linux                       |
+| -------------------------- | ------------------------------------- |
+| `capsule` and a command    | `~/.local/state/capsule/logs/cli`     |
+| `capsule` with its screens | `~/.local/state/capsule/logs/tui`     |
+| The Linux app              | `~/.local/state/capsule/logs/desktop` |
+
+`XDG_STATE_HOME` moves them. On macOS they are under `~/Library/Logs/Capsule`. A name says which client ran, when it started and which run it was: `cli-20261230T101530Z-019b6e5a-….jsonl`. The id is a UUIDv7, so names sort by time.
+
+:::rules[The file]{open="the Android and Apple apps"}
+
+L1. Each run of a client writes a log file of its own, which is made for it and opened by no other run. Files are never combined, appended to by a later run, or written over. So two runs at once cannot mix, and a long search reads the runs apart.
+
+L2. A file is JSON lines: one object for each event, with its time, level, place in the code, fields and the spans it happened in. The first line names the client, its version and commit, the command and the run id. The last one has the exit status. A file without a last line is of a run that was killed.
+
+L3. A file holds every event of `INFO` and above, whatever `RUST_LOG` says. `RUST_LOG` only adds to it.
+
+L4. An event is written when it happens and not held in memory, so a killed process loses none.
+
+L5. A file is kept for 365 days. Each start deletes the files whose run started, and that were last written to, longer ago. It deletes by the exact form of our own names, in our own folders, and follows no link.
+
+L6. Only the owner can read a log: the folders are 0700 and the files 0600.
+
+L7. A log never stops or fails the work. When its file cannot be opened or written, the client says so once and goes on. After a full disk has room again, later events are written on lines of their own.
+
+L8 (planned #2116). The Android and Apple apps follow the same rules, with the core's events and the app's own in one file, in the app's private storage and out of the system's backups.
+
+:::
+
+The web client has no log file. A page can keep nothing that the browser may not throw away, so it logs to the browser's console alone.
+
+## What Goes In
+
+`INFO` is what recovery needs: what a run was asked for, what it decided, what it left undone, and each file it could not import, with the reason. A duplicate is in the import record ([](/design/import/pipeline/#import-record)), not here. `DEBUG` is each step. An import of a whole archive has hundreds of thousands of files, so an event for each file that went well is `DEBUG`.
+
+:::rules[Content]{complete}
+
+C1. No log holds a key, a passphrase, a token, a recovery code, or the text of a caption or label, at any level. A type that carries one has a `Debug` that hides it.
+
+C2. The command line is never logged as it was typed, only the names of the command. An argument can be a link with its secret, a join code or a search. A command may log an argument that it knows to be a path or a flag.
+
+C3. A dependency that sees secrets or messages on the wire is capped at a level at which it writes none, whatever `RUST_LOG` asks for.
+
+C4. File paths, file names, ids, server addresses and counts are logged. A log that does not name the file is no help in finding it. The log stays on the device, and no client sends it anywhere by itself.
+
+C5. An event for each file that an import handles as asked is below `INFO`.
+
+:::
+
+So a log tells whoever reads it which files a person has and where. It lies beside a library whose originals are plaintext too ([](/design/filesystem/client/)), and has the same protection: the account of the operating system, and its disk encryption. Someone who passes a log on should read it first ([](/guides/troubleshooting/#logs)).
+
+## What the Terminal Shows
+
+:::rules[The terminal]{open="the commands that still print by themselves (#2115)"}
+
+T1. A command shows no log line unless it is asked to, in a debug build too. `--verbose` or a `RUST_LOG` that is set brings the log to stderr, beside the file. The TUI never shows it, because it would be drawn over the screen.
+
+T2. Results go to stdout. Progress, warnings and failures go to stderr, with `--json` and without.
+
+T3. A command that fails names its log file: on the last line, or as `log` in the JSON object ([](/reference/cli/#in-a-script)).
+
+T4. A command prints through one module, `output`, which knows the streams. A test counts the calls that still go around it, and refuses a new one.
+
+:::
+
+## Failure Handling
+
+| What happens                            | What the client does                                              |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| The folder cannot be made or written to | Says once that this run writes no log, and works                  |
+| The disk is full                        | Says once that the log is incomplete, and keeps trying each event |
+| `RUST_LOG` does not read                | Says so, and logs as if it was not set                            |
+| The process is killed                   | The file ends at the last event                                   |
+| A thread panics                         | The message and the place are logged before anything else         |
+| Another run deletes the same old file   | Nothing: it is gone, as it should be                              |
+
+## Validation
+
+- The file: :rule[L1]: `capsule-app/src/logging/tests.rs::runs_that_start_together_have_a_file_each`, `capsule-app/src/logging/tests.rs::a_file_that_is_there_is_never_opened_again`. :rule[L2]: `capsule-app/src/logging/tests.rs::a_line_says_when_where_and_within_what`, `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[L3]: `capsule-app/src/logging/tests.rs::the_file_holds_info_whatever_is_asked_for`. :rule[L5]: `capsule-app/src/logging/tests.rs::a_log_is_deleted_after_365_days_and_nothing_else_is`. :rule[L6]: `capsule-app/src/logging/tests.rs::only_the_owner_reads_a_log`. :rule[L7]: `capsule-app/src/logging/tests.rs::a_full_disk_is_told_once_and_the_next_line_is_whole`, `capsule-app/src/logging/tests.rs::a_log_that_cannot_be_written_is_told_once_and_stops_nothing`, `capsule-cli/tests/run_log.rs::a_run_that_cannot_log_says_so_once_and_does_its_work`.
+- :rule[L4]: `capsule-app/src/logging/tests.rs::an_event_is_in_the_file_as_soon_as_it_is_logged`.
+- Content: :rule[C1]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, `capsule-cli/tests/with_server/main.rs::escrow_and_two_factor_run_without_a_terminal`. :rule[C2]: `capsule-cli/tests/run_log.rs::no_secret_and_no_caption_is_logged`, whose search and caption are arguments. :rule[C3]: `capsule-app/src/logging/tests.rs::a_dependency_that_sees_secrets_is_capped_whatever_is_asked_for`. :rule[C4]: `capsule-cli/tests/run_log.rs::a_file_that_is_not_imported_is_named_in_the_log`. :rule[C5]: `capsule-cli/tests/run_log.rs::the_log_of_an_import_does_not_grow_with_the_files_that_went_well`.
+- The terminal: :rule[T1]: `capsule-app/src/logging/tests.rs::the_terminal_shows_what_is_asked_for_and_never_draws_over_a_screen`, `capsule-cli/tests/run_log.rs::verbose_and_rust_log_show_the_log_on_stderr`. :rule[T2]: `capsule-cli/tests/run_log.rs::a_run_shows_its_output_and_logs_to_a_file_of_its_own`. :rule[T3]: `capsule-cli/tests/run_log.rs::a_failure_names_its_log`. :rule[T4]: `capsule-cli/src/output/tests.rs::a_command_prints_through_this_module`.
+- Not tested: that no secret is logged by a path these tests do not take, and the folder on macOS.
+
+## Gaps
+
+The Android and Apple apps [#2116](https://github.com/Capsulsaurus/Capsule/issues/2116), commands that print by themselves [#2115](https://github.com/Capsulsaurus/Capsule/issues/2115).
