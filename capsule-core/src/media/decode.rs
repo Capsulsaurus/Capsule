@@ -83,8 +83,9 @@
 //!   placeholder and the thumbnail is composited onto a grid — but a caller must not *assume*
 //!   transparency survived, so a test pins the flattening rather than leaving it to be
 //!   discovered.
-//! - **16-bit is narrowed to 8**, where a JPEG has none to begin with, for everything but [`decode_frame`], which keeps the decoder's
-//!   own depth for tools that measure. `(sample >> 8) as u8` is the exact inverse of the crate's own
+//! - **16-bit is narrowed to 8** for everything but [`decode_frame`], which keeps the decoder's
+//!   own depth for tools that measure. A JPEG has 8 to begin with, and [`RawshiftDecoder`] does not
+//!   widen it on the way. `(sample >> 8) as u8` is the exact inverse of the crate's own
 //!   `u8_to_u16` widening (`v * 257`), so an 8-bit source round-trips bit-exactly and only a
 //!   genuinely deeper source loses its low byte. That is the same narrowing every encode
 //!   backend in the crate performs anyway.
@@ -1501,7 +1502,7 @@ fn jpeg_rgba8(bytes: &[u8], orientation: u16) -> Result<RgbaImage, MediaError> {
 
 /// Packed, opaque RGBA8 of the `width` by `height` RGB8 frame `rgb`, turned upright from the EXIF
 /// `orientation` on the way, so that no second frame is needed to turn it.
-pub(super) fn upright_rgba8(rgb: &[u8], width: u32, height: u32, orientation: u16) -> RgbaImage {
+fn upright_rgba8(rgb: &[u8], width: u32, height: u32, orientation: u16) -> RgbaImage {
     let (pixels, _) = rgb.as_chunks::<3>();
     let (w, h) = (width as usize, height as usize);
     let turned = matches!(orientation, 5..=8);

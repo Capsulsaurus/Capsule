@@ -286,7 +286,7 @@ pub(super) fn sync_dir_entries(dir: &Path) -> Result<()> {
 const SNIFF_LEN: u64 = 64;
 
 /// The largest still an import holds in memory for the decoder: an uncompressed frame of 128
-/// megapixels, four 16-bit channels per pixel. A phone's photo of 200 megapixels is a fifth of it.
+/// megapixels, four 16-bit channels per pixel. A phone's photo of 200 megapixels is far smaller.
 /// A file over this that names itself a still by its header is streamed like any other original and
 /// gets no derivatives.
 pub(super) const MAX_HELD_STILL_BYTES: u64 = 128_000_000 * 8;
