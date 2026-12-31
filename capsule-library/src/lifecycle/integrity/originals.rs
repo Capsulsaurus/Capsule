@@ -314,12 +314,14 @@ impl Workspace {
     }
 
     /// Whether `asset_id` was purged, and nothing of it is held here. A photo in the trash that lost all
-    /// its files but the chain looks like a purged one, but its window is open.
+    /// its files but the chain looks like a purged one, but its window is open or the index still has it.
+    /// A picture goes by this answer, so where the index does not say, it was not purged.
     fn is_purged(&self, asset_id: &Uuid) -> bool {
         let chain = self.purged.get(asset_id);
         chain.is_some_and(|chain| may_be_purged_at(chain, Timestamp::now()))
             && !self.assets.contains_key(asset_id)
             && !self.keeps_newer_files(asset_id)
+            && self.is_indexed_unpurged(asset_id) == Some(false)
     }
 
     /// The assets that have more records under `media/` than the one chain a purge leaves. Such a photo
