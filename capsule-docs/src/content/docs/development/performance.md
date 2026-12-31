@@ -152,6 +152,22 @@ two builds taking turns, at a load between 11 and 47 from other builds.
 In three more runs of each, half of the photos had their early thumbnail 1.0 to 1.5 s after the start, against 23 to
 27 s, and the first came after 0.8 to 0.9 s, against 4.9 to 7.4 s.
 
+An import with both tiers whose allowance is half of the available memory (:rule[design/import/pipeline#E8]), against the
+fixed 4 GiB before it. The photos have 50 megapixels and were made by a program: 240 JPEGs of 14 MB, and 48 HEICs of 22 MB
+that FFmpeg decoded. Release builds, two runs each with the two builds taking turns (one each for the copy), on the same
+machine at a load of 3 to 10. It had 25 GB available, so the new allowance was about 12 GB. The files were in the page cache
+and the disk was that of a virtual machine, so a slow disk is not measured. The memory is that of all processes, and what they share counts more
+than once.
+
+| 50 megapixels      | Photos a second, 4 GiB | Half of the memory | Cores in use | Peak memory         |
+| ------------------ | ---------------------- | ------------------ | ------------ | ------------------- |
+| JPEG, `--relocate` | 4.5                    | 8.0 to 8.3         | 5.5 to 14.8  | 3.8 GB, now 12.5 GB |
+| JPEG, copied       | 4.3                    | 7.5                | 5.4 to 13.4  | 5.6 GB, now 11.9 GB |
+| HEIC, `--relocate` | 1.4                    | 2.6 to 2.7         | 4.5 to 12.8  | 5.6 GB, now 14.4 GB |
+
+The HEICs that nothing decoded went in at 13 photos and 280 MB a second, which is about what the one thread that seals and
+writes can do on this disk.
+
 The app build's 3,072 pixel preview, encoded as AVIF in pure Rust from a decoded 24 megapixel frame, on the same machine
 under a load of about 30: the thumbnail alone took a median of 43 ms, and both tiers 3.2 s, in five runs each. The
 preview is therefore most of what an app import costs, and a phone will be slower. It has not been measured on one.
