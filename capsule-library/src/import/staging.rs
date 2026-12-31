@@ -175,10 +175,20 @@ impl Staging {
             return Ok(None);
         }
         let passed = passing.end();
-        // In the copy, if there is one, because the source may be on a slow disk.
-        let looked = match &copy {
-            Ok((copy, _)) => judged(src, passed, stat.len, &mut File::open(copy.path())?)?,
-            Err(_) => judged(src, passed, stat.len, &mut file)?,
+        // In the copy, if there is one, because the source may be on a slow disk. That a copy does not
+        // read says nothing of the source.
+        let in_copy = copy.as_ref().ok().and_then(|(copy, _)| {
+            let looked = File::open(copy.path())
+                .and_then(|mut copy| judged(src, &passed, stat.len, &mut copy));
+            looked
+                .inspect_err(|error| {
+                    tracing::warn!(path = %src.display(), %error, "import: a staged copy does not read; its source is judged");
+                })
+                .ok()
+        });
+        let looked = match in_copy {
+            Some(looked) => looked,
+            None => judged(src, &passed, stat.len, &mut file)?,
         };
         // Where the source cannot be looked at any more, what was read of it is whole all the same.
         let changed = SourceStat::of(src).is_ok_and(|now| now != stat);

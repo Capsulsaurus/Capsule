@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::import::archive::SourceStat;
+use crate::import::empty::waits_for_a_whole_one;
 use crate::import::planner::ImportActionPlan;
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
@@ -724,6 +725,8 @@ pub(crate) struct RecordedMember {
     modified: Option<Timestamp>,
     /// The asset it is now.
     pub(crate) asset_id: Option<Uuid>,
+    /// The run left it because it is damaged or has only zero bytes.
+    waits: bool,
 }
 
 impl RecordedMember {
@@ -734,15 +737,17 @@ impl RecordedMember {
             size: member.source.size,
             modified: member.source.modified,
             asset_id: member.asset_id,
+            waits: false,
         }
     }
 
     /// Whether the file at its path, of which `stat` is known, is still the one the run looked at. A
     /// sidecar goes by its name alone, because an editor may have written to it since, and so does an
-    /// empty file, which the run left for a whole one to replace.
+    /// empty or damaged file, which the run left for a whole one to replace.
     pub(crate) fn is_still(&self, stat: Option<SourceStat>) -> bool {
         self.role == MemberRole::Sidecar
             || self.size == Some(0)
+            || self.waits
             || stat
                 .is_some_and(|stat| Some(stat.len) == self.size && modified(stat) == self.modified)
     }
@@ -843,18 +848,31 @@ struct Groups {
     known: HashMap<PathBuf, usize>,
     /// Each file last begun, by its asset.
     begun: HashMap<Uuid, (usize, PathBuf)>,
+    /// The files that wait for a whole one. Their lines come before that of their group.
+    waiting: HashSet<PathBuf>,
 }
 
 impl Groups {
     fn see(&mut self, line: &Line) {
         match line {
+            Line::File {
+                source,
+                outcome: RecordedOutcome::LeftInPlace,
+                reason: Some(reason),
+                ..
+            } if waits_for_a_whole_one(reason) => {
+                self.waiting.insert(source.path.to_path());
+            }
             Line::Importing {
                 source,
                 asset_id,
                 group: Some(group),
             } => {
-                let members: Vec<RecordedMember> =
+                let mut members: Vec<RecordedMember> =
                     group.members.iter().map(RecordedMember::of).collect();
+                for member in &mut members {
+                    member.waits = self.waiting.contains(&member.path);
+                }
                 let Some(first) = members.first().map(|member| member.path.clone()) else {
                     return;
                 };

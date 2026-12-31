@@ -520,3 +520,19 @@ fn a_small_file_cannot_ask_for_much_work() {
     let _ = judged(&tiff(&[&below], &vec![1; 4 << 20]), "dng");
     assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());
 }
+
+/// An import record holds a damage as its text, and a later run has to know it again.
+#[test]
+fn the_text_of_each_damage_is_known_again() {
+    for damage in [
+        Damage::CutShort { missing: None },
+        Damage::CutShort { missing: Some(7) },
+        Damage::Unfinished,
+        Damage::NoIndex,
+        Damage::BlankStart,
+        Damage::WrittenTwice { half: 7 },
+    ] {
+        assert!(Damage::is_told_by(&damage.to_string()), "{damage}");
+    }
+    assert!(!Damage::is_told_by("it is not a plain file"));
+}

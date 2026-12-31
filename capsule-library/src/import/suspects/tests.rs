@@ -369,3 +369,87 @@ fn what_is_beside_a_damaged_file_is_imported_without_it() {
     assert_eq!(done.damaged.len(), 2);
     assert!(done.damaged.values().all(|file| file.copy_of.is_none()));
 }
+
+/// After a run that relocates, the record alone tells what a file belongs to. A whole copy in the place
+/// of a damaged one, or of one with only zero bytes, still joins its RAW.
+#[cfg(unix)]
+#[test]
+fn a_whole_copy_in_the_place_of_a_damaged_file_joins_what_was_relocated() {
+    let whole = jpeg(640, 480, None);
+    let twice = [&whole[..], &whole].concat();
+    for bad in [&whole[..whole.len() / 2], &twice, &[0; 9_000]] {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("source");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("pair.arw"), b"the raw").unwrap();
+        fs::write(src.join("pair.jpg"), bad).unwrap();
+        let mut workspace = fast_workspace(&dir.path().join("library"));
+        let config = ImportConfig {
+            import_mode: ImportMode::Relocate,
+            ..ImportConfig::default()
+        };
+        assert_eq!(run(&src, &mut workspace, &config).imported_count(), 1);
+        assert_eq!(run(&src, &mut workspace, &config).imported_count(), 0);
+
+        fs::write(src.join("pair.jpg"), &whole).unwrap();
+        let done = run(&src, &mut workspace, &config);
+        assert_eq!((done.imported_count(), done.not_joined), (1, vec![]));
+        let stack = |id| {
+            let asset = workspace.asset(id).unwrap();
+            asset.sidecar.stack_membership.get().cloned().flatten()
+        };
+        let ids = workspace.asset_ids();
+        let stacks: Vec<_> = ids.iter().map(|id| stack(id).unwrap().stack_id).collect();
+        assert_eq!(stacks.len(), 2);
+        assert_eq!(stacks[0], stacks[1]);
+    }
+}
+
+/// Only what is whole is named, because a person may delete the damaged file for it. An original that
+/// was cut short or changed in the library is not.
+#[test]
+fn an_original_that_was_cut_short_is_no_whole_copy() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = video();
+    let config = ImportConfig::default();
+    let good = src.path().join("a.mp4");
+    fs::write(&good, &whole).unwrap();
+    assert_eq!(run(src.path(), &mut workspace, &config).imported_count(), 1);
+    let original = workspace.original_path(&workspace.asset_ids()[0]).unwrap();
+    let mut permissions = fs::metadata(&original).unwrap().permissions();
+    #[expect(clippy::permissions_set_readonly_false, reason = "a file of the test")]
+    permissions.set_readonly(false);
+    fs::set_permissions(&original, permissions).unwrap();
+
+    // Of the right length with other bytes, no copy is named without the source, before and after a run.
+    let mut rotten = whole.clone();
+    rotten[5_000] ^= 1;
+    let twice = src.path().join("twice.mp4");
+    fs::write(&twice, [&whole[..], &whole].concat()).unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let away = elsewhere.path().join("a.mp4");
+    fs::rename(&good, &away).unwrap();
+    for bad in [&rotten[..], &whole[..20_000]] {
+        fs::write(&original, bad).unwrap();
+        assert_eq!(suspects(src.path(), &workspace)["twice.mp4"].copy_of, None);
+        let done = run(src.path(), &mut workspace, &config);
+        assert_eq!(done.damaged[&twice].copy_of, None);
+    }
+
+    // With the good file there the import repairs the original, which then is a whole copy.
+    fs::rename(&away, &good).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(fs::read(&original).unwrap(), whole);
+    assert_eq!(done.damaged[&twice].copy_of, asset(&workspace));
+
+    // A longer part of the same video holds all of a shorter one and is not whole either.
+    fs::remove_file(&twice).unwrap();
+    fs::write(&original, &whole[..20_000]).unwrap();
+    fs::write(&good, &whole[..9_000]).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(done.damaged[&good].copy_of, None);
+    fs::write(&original, &whole).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(done.damaged[&good].copy_of, asset(&workspace));
+}
