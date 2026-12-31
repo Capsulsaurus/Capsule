@@ -19,6 +19,8 @@ governs:
   - capsule-app/src/remember.rs
   - capsule-app/src/remember/**
   - capsule-cli/src/unlock.rs
+  - capsule-desktop/src/remember.rs
+  - capsule-desktop/src/remember/**
 ---
 
 Someone who loses every device must get every photo back, and a server that holds all the ciphertext must learn nothing. Both follow from one shape: a hierarchy of keys with a single root that only the user can open.
@@ -190,7 +192,7 @@ M5. A passphrase that a caller sends goes first, and the key store is then not a
 
 M6. The key store's own question to unlock it is shown for the app, and for a command that has a terminal and runs on the person's own screen and not over a remote login. Each call has a time limit, and the wait for that question can be ended.
 
-M7. An item that does not open the library is left as it is until the passphrase has opened the library. Then Capsule offers to replace it. A command that got its passphrase on stdin or that answers in JSON offers nothing and replaces nothing.
+M7. An item that does not open the library is left as it is until the passphrase has opened the library. Capsule offers to replace it, and replaces it only then. A command that got its passphrase on stdin or that answers in JSON offers nothing and replaces nothing.
 
 M8. Forgetting a library deletes every item with its id, whether the library is still there or not. If one cannot be deleted, because the key store is locked or refuses, forgetting fails and says so. A listing shows the label and the id of each item, also of a library that is gone or that got a new id by a recovery or an enrollment. Deleting the item in the system's password app does the same.
 
@@ -448,18 +450,18 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
 - Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
 - Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_and_restore_go_on_after_the_account_ended`, `capsule-server/tests/hand_off.rs::an_ended_account_hands_nothing_off`, `capsule-cli/tests/with_server/ended_account.rs`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
-- A remembered library is opted into and told its cost, :rule[M1]: `capsule-cli/src/unlock/tests.rs::remembering_says_what_it_costs_and_takes_only_the_right_passphrase`.
+- A remembered library is opted into and told its cost, :rule[M1]: `capsule-cli/src/unlock/tests.rs::remembering_says_what_it_costs_and_takes_only_the_right_passphrase`, `capsule-desktop/tests/smoke.rs::a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten`.
 - Only the unlock key is stored, :rule[M2]: `capsule-app/src/remember/tests.rs::only_the_unlock_key_is_stored`, `capsule-core/src/crypto/keys/keystore/tests.rs::an_unlock_key_opens_only_the_file_it_was_made_for`.
 - A library is known by its id, :rule[M3]: `capsule-app/src/remember/tests.rs::a_moved_library_opens_and_another_at_its_place_does_not`, `capsule-library/src/lifecycle/open/tests.rs::a_library_created_from_the_master_key_opens_as_the_account`, `binding_the_server_account_id_persists_and_re_signs_the_directory`, `capsule-library/src/lifecycle/key_rotation/tests.rs::new_keys_end_what_an_unlock_key_opens`.
 - One item for each library, :rule[M4]: `capsule-app/src/remember/tests.rs::every_item_of_a_library_is_tried_and_only_one_is_left`, `a_remembered_library_opens_until_it_is_forgotten`, `capsule-app/src/remember/secret_service/tests.rs::a_real_key_store_keeps_finds_replaces_and_deletes_an_item`. The last runs by hand against the key store of a session, and was tried with GNOME Keyring only.
-- What opens a library, in which order, and why the passphrase is asked for, :rule[M5]: `capsule-cli/src/unlock/tests.rs::a_passphrase_from_stdin_leaves_the_key_store_alone`, `the_prompt_says_why_it_comes_and_mentions_remembering`, `capsule-app/src/remember/tests.rs::a_remembered_library_is_noted_by_its_id_until_it_is_forgotten`, `capsule-app/src/remember/tests.rs::a_key_store_that_does_not_work_says_why`, `capsule-library/src/lifecycle/open/tests.rs::an_unlock_key_makes_no_account`.
-- When the key store asks, and how long it may take, :rule[M6]: `capsule-app/src/remember/tests.rs::a_locked_key_store_asks_once_and_only_where_it_may`, `capsule-cli/src/unlock/tests.rs::the_key_store_asks_only_on_the_persons_own_screen`, `capsule-app/src/remember/secret_service/tests.rs::a_call_that_does_not_end_is_ended`. Not tried: a key store's real question.
-- An item that does not fit, :rule[M7]: `capsule-cli/src/unlock/tests.rs::a_key_that_does_not_fit_is_replaced_only_when_the_person_wants_it`.
+- What opens a library, in which order, and why the passphrase is asked for, :rule[M5]: `capsule-cli/src/unlock/tests.rs::a_passphrase_from_stdin_leaves_the_key_store_alone`, `the_prompt_says_why_it_comes_and_mentions_remembering`, `capsule-app/src/remember/tests.rs::a_remembered_library_is_noted_by_its_id_until_it_is_forgotten`, `capsule-app/src/remember/tests.rs::a_key_store_that_does_not_work_says_why`, `capsule-library/src/lifecycle/open/tests.rs::an_unlock_key_makes_no_account`, `capsule-desktop/tests/smoke.rs::a_key_store_that_fails_is_told_only_to_whom_it_concerns`.
+- When the key store asks, and how long it may take, :rule[M6]: `capsule-app/src/remember/tests.rs::a_locked_key_store_asks_once_and_only_where_it_may`, `capsule-cli/src/unlock/tests.rs::the_key_store_asks_only_on_the_persons_own_screen`, `capsule-app/src/remember/secret_service/tests.rs::a_call_that_does_not_end_is_ended`, `capsule-desktop/tests/smoke.rs::a_slow_key_store_is_not_waited_for_by_who_types_or_goes_back`. Not tried: a key store's real question.
+- An item that does not fit, :rule[M7]: `capsule-cli/src/unlock/tests.rs::a_key_that_does_not_fit_is_replaced_only_when_the_person_wants_it`, `capsule-desktop/tests/smoke.rs::a_key_that_does_not_fit_is_replaced_only_when_the_user_wants_it`.
 - Forgetting, :rule[M8]: `capsule-app/src/remember/tests.rs::forgetting_fails_while_an_item_is_left`, `capsule-cli/src/unlock/tests.rs::a_library_that_is_gone_is_forgotten_by_its_id`.
 - Every command opens, :rule[M9]: `capsule-cli/src/unlock/tests.rs::a_remembered_library_opens_with_nobody_there`.
 
 ## Gaps
 
-- [#2117](https://github.com/Capsulsaurus/Capsule/issues/2117): the Linux app and the forms of the text interface still ask for the passphrase of a remembered library. A key store is used on Linux only.
+- [#2117](https://github.com/Capsulsaurus/Capsule/issues/2117): the forms of the text interface still ask for the passphrase of a remembered library. A key store is used on Linux only.
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1386](https://github.com/Capsulsaurus/Capsule/issues/1386): sponsored accounts.

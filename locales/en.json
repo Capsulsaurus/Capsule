@@ -3467,6 +3467,86 @@
     "message": "That passphrase doesn't open this library.",
     "context": "Error after a wrong passphrase. The user can type it again."
   },
+  "app.remember.offer": {
+    "message": "Remember on This Computer",
+    "context": "Switch in the Linux app where a library's passphrase is asked for, off by default. When on, the computer keeps what opens this library, and the passphrase is not asked for the next time."
+  },
+  "app.remember.cost": {
+    "message": "Any program you run on this computer, and anyone who can sign in as you, could then open this library.",
+    "context": "Below the switch that has the computer remember a library: what that costs."
+  },
+  "app.remember.replace": {
+    "message": "Replace What This Computer Remembers",
+    "context": "The same switch, off by default, when what the computer remembers does not open the library any more. When on, the new one is kept in its place once the passphrase has opened the library."
+  },
+  "app.remember.asking": {
+    "message": "Waiting for the key store…",
+    "context": "Shown beside a spinner while the system's key store (such as GNOME Keyring) is asked for what opens a library. The passphrase can be typed meanwhile."
+  },
+  "app.remember.outdated": {
+    "message": "What this computer remembers does not open this library any more.",
+    "context": "Above the passphrase field: why the passphrase of a remembered library is asked for after all."
+  },
+  "app.remember.not_now": {
+    "message": "This computer remembers this library, but can’t open it now.",
+    "context": "Why the passphrase of a remembered library is asked for after all. A sentence with the reason follows."
+  },
+  "app.remember.store.absent": {
+    "message": "No key store answers.",
+    "context": "Reason, a sentence of its own after one that says what did not work. The key store is the system's, such as GNOME Keyring."
+  },
+  "app.remember.store.locked": {
+    "message": "The key store is locked.",
+    "context": "Reason, a sentence of its own after one that says what did not work. The key store is the system's, such as GNOME Keyring."
+  },
+  "app.remember.store.no_collection": {
+    "message": "The key store has no default keyring.",
+    "context": "Reason, a sentence of its own after one that says what did not work. The key store is the system's, such as GNOME Keyring. New keys go to its default keyring."
+  },
+  "app.remember.store.timed_out": {
+    "message": "The key store did not answer in time.",
+    "context": "Reason, a sentence of its own after one that says what did not work. The key store is the system's, such as GNOME Keyring."
+  },
+  "app.remember.store.refused": {
+    "message": "The key store refused: {detail}",
+    "context": "Reason, a sentence of its own after one that says what did not work. The key store is the system's, such as GNOME Keyring. {detail} is technical and in English."
+  },
+  "app.remember.done": {
+    "message": "This computer remembers “{name}”.",
+    "context": "Message after the computer was asked to remember a library. {name} is the name of the library's folder."
+  },
+  "app.remember.failed": {
+    "message": "This computer does not remember “{name}”.",
+    "context": "Message after the computer was asked to remember a library and did not. A sentence with the reason follows. {name} is the name of the library's folder."
+  },
+  "app.remember.unsure": {
+    "message": "This computer may remember “{name}” now, but not all went well.",
+    "context": "Message after the computer was asked to remember a library and it is not sure that it did. A sentence with the reason follows. {name} is the name of the library's folder."
+  },
+  "app.remember.forget": {
+    "message": "Forget on This Computer…",
+    "context": "Item (verb) in the main menu of the Linux app, for a library this computer remembers. The ellipsis says that a question follows."
+  },
+  "app.remember.forget.title": {
+    "message": "Forget “{name}” on This Computer?",
+    "context": "Question before the computer forgets what opens a library. {name} is the name of the library's folder."
+  },
+  "app.remember.forget.message": {
+    "message": "From then on you need its passphrase to open it. Nothing in the library changes.",
+    "context": "Below that question."
+  },
+  "app.remember.forget.confirm": {
+    "message": "Forget",
+    "context": "Button (verb) that answers that question with yes."
+  },
+  "app.remember.forgotten": {
+    "message": "This computer has forgotten “{name}”.",
+    "context": "Message after the computer forgot a library. {name} is the name of the library's folder."
+  },
+  "app.remember.not_forgotten": {
+    "message": "This computer may still remember “{name}”.",
+    "context": "Message when the computer could not forget a library. A sentence with the reason follows. {name} is the name of the library's folder."
+  },
   "app.open_library.unlock.action": {
     "message": "Unlock",
     "context": "Button (verb) that opens the library with the passphrase that was typed."

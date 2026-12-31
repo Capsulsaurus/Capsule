@@ -4,6 +4,7 @@ use std::io::Write as _;
 
 use capsule_app::logging::{self, Client, Options, Shown};
 use capsule_desktop::library::Intent;
+use capsule_desktop::remember::Keys;
 use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
 use gtk4::prelude::*;
@@ -64,6 +65,7 @@ fn show_window(app: &adw::Application) -> Window {
         gtk4::TextDirection::Ltr
     });
     let window = Window::new(strings);
+    window.remember_with(Keys::of_this_user());
     window.set_application(Some(app));
     window.present();
     tracing::debug!("window shown");

@@ -5519,6 +5519,106 @@
     "origin": "machine",
     "source": "56b7689e9ca393e2"
   },
+  "app.remember.asking": {
+    "message": "Ожидание хранилища ключей…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "Тогда эту медиатеку сможет открыть любая программа, которую вы запускаете на этом компьютере, и любой, кто может войти под вашим именем.",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "Этот компьютер запомнил «{name}».",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "Этот компьютер не запомнил «{name}».",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "Забыть на этом компьютере…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "Забыть",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "После этого для открытия понадобится парольная фраза. В самой медиатеке ничего не изменится.",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "Забыть «{name}» на этом компьютере?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "Этот компьютер забыл «{name}».",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "Возможно, этот компьютер всё ещё помнит «{name}».",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "Этот компьютер помнит эту медиатеку, но сейчас не может её открыть.",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "Запомнить на этом компьютере",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "То, что помнит этот компьютер, больше не открывает эту медиатеку.",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "Заменить то, что помнит этот компьютер",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "Ни одно хранилище ключей не отвечает.",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "Хранилище ключей заблокировано.",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "В хранилище ключей нет связки по умолчанию.",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "Хранилище ключей отказало: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "Хранилище ключей не ответило вовремя.",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "Возможно, этот компьютер запомнил «{name}», но не всё прошло успешно.",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
+  },
   "app.restore.commit.confirm.action": {
     "message": "Применить восстановление",
     "origin": "machine",

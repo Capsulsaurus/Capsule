@@ -5519,6 +5519,106 @@
     "origin": "machine",
     "source": "56b7689e9ca393e2"
   },
+  "app.remember.asking": {
+    "message": "キーストアの応答を待っています…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "このコンピュータで実行するすべてのプログラムと、あなたとしてサインインできるすべての人が、このライブラリを開けるようになります。",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "このコンピュータは「{name}」を記憶しました。",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "このコンピュータは「{name}」を記憶していません。",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "このコンピュータの記憶から消去…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "消去",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "以後、開くにはパスフレーズが必要です。ライブラリの内容は変わりません。",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "このコンピュータの記憶から「{name}」を消去しますか？",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "このコンピュータの記憶から「{name}」を消去しました。",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "このコンピュータはまだ「{name}」を記憶している可能性があります。",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "このコンピュータはこのライブラリを記憶していますが、今は開けません。",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "このコンピュータに記憶する",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "このコンピュータの記憶では、このライブラリを開けなくなりました。",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "このコンピュータの記憶を置き換える",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "応答するキーストアがありません。",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "キーストアがロックされています。",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "キーストアに既定のキーリングがありません。",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "キーストアが拒否しました: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "キーストアが時間内に応答しませんでした。",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "このコンピュータは「{name}」を記憶した可能性がありますが、一部の処理がうまくいきませんでした。",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
+  },
   "app.restore.commit.confirm.action": {
     "message": "復元を適用",
     "origin": "machine",

@@ -5519,6 +5519,106 @@
     "origin": "machine",
     "source": "56b7689e9ca393e2"
   },
+  "app.remember.asking": {
+    "message": "की-स्टोर की प्रतीक्षा हो रही है…",
+    "origin": "machine",
+    "source": "558aa257791fa53e"
+  },
+  "app.remember.cost": {
+    "message": "तब इस कंप्यूटर पर आपका चलाया कोई भी प्रोग्राम, और आपके रूप में साइन इन कर सकने वाला कोई भी व्यक्ति, यह लाइब्रेरी खोल सकेगा।",
+    "origin": "machine",
+    "source": "2af65d121c08a1b6"
+  },
+  "app.remember.done": {
+    "message": "इस कंप्यूटर को “{name}” याद है।",
+    "origin": "machine",
+    "source": "9e2d491ed7f117e5"
+  },
+  "app.remember.failed": {
+    "message": "इस कंप्यूटर ने “{name}” को याद नहीं रखा।",
+    "origin": "machine",
+    "source": "c0783d93fa16d82f"
+  },
+  "app.remember.forget": {
+    "message": "इस कंप्यूटर पर भूल जाएँ…",
+    "origin": "machine",
+    "source": "31e1a4158fab5ee3"
+  },
+  "app.remember.forget.confirm": {
+    "message": "भूल जाएँ",
+    "origin": "machine",
+    "source": "a6bd489d95504499"
+  },
+  "app.remember.forget.message": {
+    "message": "इसके बाद इसे खोलने के लिए पासफ़्रेज़ चाहिए होगा। लाइब्रेरी में कुछ नहीं बदलता।",
+    "origin": "machine",
+    "source": "a17d0c066f9e68ce"
+  },
+  "app.remember.forget.title": {
+    "message": "इस कंप्यूटर पर “{name}” को भूल जाएँ?",
+    "origin": "machine",
+    "source": "1fb4be5b2b031d6c"
+  },
+  "app.remember.forgotten": {
+    "message": "यह कंप्यूटर “{name}” को भूल गया है।",
+    "origin": "machine",
+    "source": "d41761820a776c70"
+  },
+  "app.remember.not_forgotten": {
+    "message": "हो सकता है इस कंप्यूटर को “{name}” अब भी याद हो।",
+    "origin": "machine",
+    "source": "b0f8d056191b4522"
+  },
+  "app.remember.not_now": {
+    "message": "इस कंप्यूटर को यह लाइब्रेरी याद है, लेकिन अभी इसे खोल नहीं सकता।",
+    "origin": "machine",
+    "source": "6ba1151d23734a83"
+  },
+  "app.remember.offer": {
+    "message": "इस कंप्यूटर पर याद रखें",
+    "origin": "machine",
+    "source": "c8eeb5c3ec671ea7"
+  },
+  "app.remember.outdated": {
+    "message": "इस कंप्यूटर को जो याद है उससे यह लाइब्रेरी अब नहीं खुलती।",
+    "origin": "machine",
+    "source": "306f635c91eea6ff"
+  },
+  "app.remember.replace": {
+    "message": "इस कंप्यूटर को जो याद है उसे बदलें",
+    "origin": "machine",
+    "source": "cf5f0b921201887d"
+  },
+  "app.remember.store.absent": {
+    "message": "कोई की-स्टोर उत्तर नहीं दे रहा।",
+    "origin": "machine",
+    "source": "b222606416f07f73"
+  },
+  "app.remember.store.locked": {
+    "message": "की-स्टोर लॉक है।",
+    "origin": "machine",
+    "source": "bd9be170516f2ae9"
+  },
+  "app.remember.store.no_collection": {
+    "message": "की-स्टोर में कोई डिफ़ॉल्ट कीरिंग नहीं है।",
+    "origin": "machine",
+    "source": "a91b89619db9a01e"
+  },
+  "app.remember.store.refused": {
+    "message": "की-स्टोर ने मना कर दिया: {detail}",
+    "origin": "machine",
+    "source": "ed4a8233203e969f"
+  },
+  "app.remember.store.timed_out": {
+    "message": "की-स्टोर ने समय पर उत्तर नहीं दिया।",
+    "origin": "machine",
+    "source": "af603f199eb6a585"
+  },
+  "app.remember.unsure": {
+    "message": "हो सकता है इस कंप्यूटर को अब “{name}” याद हो, लेकिन सब कुछ ठीक नहीं हुआ।",
+    "origin": "machine",
+    "source": "0abe9706adca2a14"
+  },
   "app.restore.commit.confirm.action": {
     "message": "रीस्टोर लागू करें",
     "origin": "machine",

@@ -6,13 +6,14 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use capsule_app::open::{OpenError, Opener, sync_store_path};
+use capsule_app::open::{Credential, OpenError, Opener, sync_store_path};
 use capsule_app::session::{Event, Session};
 use capsule_core::crypto::CryptoError;
 use capsule_library::library::{LibraryError, init_library};
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use uuid::Uuid;
 
 use crate::browse::Shelves;
 
@@ -189,6 +190,8 @@ pub struct Opened {
     pub events: UnboundedReceiver<Event>,
     /// Where it is.
     pub path: PathBuf,
+    /// What a computer remembers it by, wherever it is.
+    pub id: Uuid,
     /// Its photos and albums.
     pub shelves: Shelves,
 }
@@ -200,8 +203,8 @@ pub fn name_of(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// Open the library at `path` with the `passphrase` that `asked` asked for, making it first where
-/// that was the question. The folder is looked at again, because it can have changed meanwhile, and
+/// Open the library at `path` with the passphrase that `asked` asked for, making it first where that
+/// was the question, or with the key that this computer remembers. The folder is looked at again, because it can have changed meanwhile, and
 /// because an attempt that stopped half-way left a library that only needs its passphrase.
 ///
 /// # Errors
@@ -209,11 +212,16 @@ pub fn name_of(path: &Path) -> String {
 /// [`Refusal`]. A library that was made and not opened stays, and [`next_step`] asks for a
 /// passphrase for it the next time.
 #[tracing::instrument(skip_all, fields(path = %path.display(), ?asked))]
-pub fn enter(path: &Path, asked: Step, passphrase: &str) -> Result<Opened, Refusal> {
+pub fn enter<'a>(
+    path: &Path,
+    asked: Step,
+    credential: impl Into<Credential<'a>>,
+) -> Result<Opened, Refusal> {
+    let credential = credential.into();
     let opened = match (asked, look(path, Intent::Create)) {
-        (Step::Create, Ok(Step::Create)) => create(path, passphrase),
+        (Step::Create, Ok(Step::Create)) => create(path, credential),
         (_, Ok(Step::Unlock)) | (Step::Create | Step::Protect, Ok(Step::Protect)) => {
-            unlock(path, passphrase)
+            unlock(path, credential)
         }
         // The library went away. A passphrase typed to open one never makes one.
         (Step::Unlock, Ok(Step::Protect)) => Err(Refusal::KeysMissing { file: ACCOUNT_FILE }),
@@ -228,19 +236,20 @@ pub fn enter(path: &Path, asked: Step, passphrase: &str) -> Result<Opened, Refus
 }
 
 /// The two steps of the CLI: `capsule library init`, and the first command to use the library.
-fn create(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
+fn create(path: &Path, credential: Credential<'_>) -> Result<Opened, Refusal> {
     init_library(path, &name_of(path))?.close()?;
     tracing::info!("library made");
-    unlock(path, passphrase)
+    unlock(path, credential)
 }
 
-fn unlock(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
+fn unlock(path: &Path, credential: Credential<'_>) -> Result<Opened, Refusal> {
     let opener = Opener {
         client_id: CLIENT_ID,
         client_version: env!("CARGO_PKG_VERSION"),
         sync_store: sync_store_path(),
     };
-    let workspace = opener.open(path, passphrase)?;
+    let workspace = opener.open(path, credential)?;
+    let id = workspace.device_id();
     let shelves = Shelves::read(&workspace);
     let (tell, events) = unbounded_channel();
     let session = Session::start(workspace, move |event| {
@@ -252,6 +261,7 @@ fn unlock(path: &Path, passphrase: &str) -> Result<Opened, Refusal> {
         session,
         events,
         path: path.to_owned(),
+        id,
         shelves,
     })
 }

@@ -18,6 +18,7 @@ use gtk4::{Align, gdk, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use tokio::sync::mpsc::UnboundedReceiver;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use self::edit_folder::Editor;
@@ -25,6 +26,7 @@ use self::gallery::{CLOSE, Gallery, labelled};
 use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
+use crate::remember::{Found, Keys, Offer, Question};
 use crate::strings::Strings;
 
 /// The product's name, which is the same in every language (`verbatim` in `locales/glossary.json`).
@@ -54,8 +56,10 @@ mod imp {
     use capsule_app::session::Session;
     use gtk4::{self as gtk, glib};
     use libadwaita as adw;
+    use uuid::Uuid;
 
     use crate::link::{Hold, Linker};
+    use crate::remember::Keys;
     use crate::strings::Strings;
 
     #[derive(Debug, Default)]
@@ -72,6 +76,15 @@ mod imp {
         pub(super) notice: OnceCell<gtk::Label>,
         /// What the passphrase page holds, while it is shown.
         pub(super) form: RefCell<Option<super::Form>>,
+        /// The key store. `None` where nothing is remembered and nothing is said of it.
+        pub(super) keys: RefCell<Option<Keys>>,
+        /// Counts what the user did about opening a library. An answer of the key store to what was
+        /// asked before comes too late.
+        pub(super) turn: Cell<u64>,
+        /// The library is opening with what the key store had.
+        pub(super) is_opening: Cell<bool>,
+        /// What the open library is remembered by.
+        pub(super) library: Cell<Option<Uuid>>,
         /// The open library. The gallery's reader has the other handle, until it lets go.
         pub(super) session: RefCell<Option<Arc<Session>>>,
         /// Shows its photos.
@@ -135,6 +148,7 @@ mod imp {
                 gtk::prelude::WidgetExt::set_visible(&*self.obj(), false);
                 return glib::Propagation::Stop;
             }
+            self.obj().next_turn();
             // Waits until what was asked of the library is on disk, for no server and no picture.
             drop(self.hold.take());
             drop(self.obj().let_gallery_go());
@@ -178,7 +192,9 @@ impl Window {
             #[weak]
             window,
             move |_, page| {
-                window.imp().form.take();
+                if window.imp().form.take().is_some() {
+                    window.next_turn();
+                }
                 window.forget_link_pages();
                 let gallery = window.imp().gallery.borrow().clone();
                 if let Some(gallery) = gallery {
@@ -222,15 +238,20 @@ impl Window {
             }
         });
         action("close-library", Self::close_library);
+        action("forget", Self::ask_to_forget);
     }
 
     /// Whether there is a library that they can be asked of.
     fn enable_actions(&self, is_open: bool) {
         for name in ["import", "keys", "close-library"] {
-            let action = self.lookup_action(name);
-            if let Some(action) = action.and_downcast::<gio::SimpleAction>() {
-                action.set_enabled(is_open);
-            }
+            self.enable_action(name, is_open);
+        }
+    }
+
+    fn enable_action(&self, name: &str, is_enabled: bool) {
+        let action = self.lookup_action(name);
+        if let Some(action) = action.and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(is_enabled);
         }
     }
 
@@ -327,20 +348,199 @@ impl Window {
         self.imp().toasts.add_toast(toast);
     }
 
-    /// Do `intent` with the folder at `path`: ask for the passphrase, or say why not.
+    /// Do `intent` with the folder at `path`: open the library that this computer remembers, ask for the
+    /// passphrase, or say why not.
     pub fn choose(&self, path: PathBuf, intent: Intent) {
+        let turn = self.next_turn();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
             self,
             async move {
                 let folder = path.clone();
                 let step = off_thread(move || library::next_step(&folder, intent)).await;
+                if window.imp().turn.get() != turn {
+                    return;
+                }
                 window.say(step.as_ref().err());
-                if let Ok(step) = step {
-                    window.imp().pages.push(&window.passphrase(path, step));
+                match step {
+                    Ok(Step::Unlock) => window.open_remembered(path, turn).await,
+                    Ok(step) => window.imp().pages.push(&window.passphrase(path, step)),
+                    Err(_) => {}
                 }
             }
         ));
+    }
+
+    /// Whatever was asked of a key store before is not waited for any more.
+    fn next_turn(&self) -> u64 {
+        let turn = self.imp().turn.get() + 1;
+        self.imp().turn.set(turn);
+        self.imp().is_opening.set(false);
+        turn
+    }
+
+    /// Open the library at `path` with what this computer remembers of it, and ask for its passphrase
+    /// when that does not open it. The page that asks is there [`SOON`] in any case, and the passphrase
+    /// can be typed while the key store is waited for.
+    async fn open_remembered(&self, path: PathBuf, turn: u64) {
+        let keys = self.imp().keys.borrow().clone();
+        let mut question = Question::default();
+        let mut refused = None;
+        if let Some(keys) = keys {
+            self.ask_soon(path.clone(), turn);
+            let folder = path.clone();
+            let found = off_thread(move || Ok(keys.find(&folder))).await;
+            if self.imp().turn.get() != turn {
+                return;
+            }
+            match found {
+                Ok(Found::Key(key)) => {
+                    self.imp().is_opening.set(true);
+                    self.show_waiting();
+                    let folder = path.clone();
+                    let entered =
+                        off_thread(move || library::enter(&folder, Step::Unlock, &key)).await;
+                    if self.imp().turn.get() != turn {
+                        // Nobody wants it any more, and closing it can take a moment.
+                        let _ = off_thread(move || {
+                            drop(entered);
+                            Ok(())
+                        })
+                        .await;
+                        return;
+                    }
+                    match entered.and_then(|opened| self.show_library(opened)) {
+                        Ok(()) => {
+                            self.next_turn();
+                            // It is, also where the note of it was lost.
+                            self.enable_action("forget", true);
+                            return;
+                        }
+                        Err(refusal) => refused = Some(refusal),
+                    }
+                }
+                Ok(Found::Nothing(asked)) => question = asked,
+                Err(refusal) => refused = Some(refusal),
+            }
+            self.next_turn();
+        }
+        if self.imp().form.borrow().is_none() {
+            let page = self.passphrase(path, Step::Unlock);
+            self.imp().pages.push(&page);
+        }
+        self.show_waiting();
+        if let Some(form) = &*self.imp().form.borrow() {
+            form.put(&question, self.strings());
+            if let Some(refusal) = refused {
+                show_notice(&form.notice, Some(&self.strings().refusal(&refusal)));
+            }
+            form.first.grab_focus();
+        }
+    }
+
+    /// Show the page that asks for the passphrase when the answer to `turn` is not here [`SOON`].
+    fn ask_soon(&self, path: PathBuf, turn: u64) {
+        glib::timeout_add_local_once(
+            SOON,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move || {
+                    if window.imp().turn.get() == turn {
+                        let page = window.passphrase(path, Step::Unlock);
+                        if let Some(form) = &*window.imp().form.borrow() {
+                            form.asking.set_visible(true);
+                        }
+                        window.show_waiting();
+                        window.imp().pages.push(&page);
+                    }
+                }
+            ),
+        );
+    }
+
+    /// Have the page of the passphrase, if it is shown, say what is waited for: the library while it
+    /// opens with a key, else nothing but the key store where that is still asked.
+    fn show_waiting(&self) {
+        if let Some(form) = &*self.imp().form.borrow() {
+            let is_opening = self.imp().is_opening.get();
+            form.set_working(is_opening);
+            if !is_opening {
+                form.edited();
+            }
+        }
+    }
+
+    /// Have this computer remember the open library, which `passphrase` has opened, and say how that
+    /// went.
+    async fn remember(&self, passphrase: Zeroizing<String>) {
+        let keys = self.imp().keys.borrow().clone();
+        let Some((keys, id)) = keys.zip(self.imp().library.get()) else {
+            return;
+        };
+        let path = self.imp().path.borrow().clone();
+        let name = library::name_of(&path);
+        let kept = off_thread(move || Ok(keys.keep(id, &path, &passphrase))).await;
+        let Ok(done) = kept else {
+            return;
+        };
+        let told = self.strings().remembered(&name, &done);
+        if done.is_ok() {
+            self.tell(&told);
+        } else {
+            self.tell_trouble(&told);
+        }
+        self.offer_to_forget(id);
+    }
+
+    /// Have the menu offer to forget the library `id` where that is remembered and still open.
+    fn offer_to_forget(&self, id: Uuid) {
+        if self.imp().library.get() == Some(id) {
+            let keys = self.imp().keys.borrow();
+            let is_noted = keys.as_ref().is_some_and(|keys| keys.is_noted(id));
+            self.enable_action("forget", is_noted);
+        }
+    }
+
+    /// Forget the open library on this computer, when the user means it.
+    fn ask_to_forget(&self) {
+        let keys = self.imp().keys.borrow().clone();
+        let Some((keys, id)) = keys.zip(self.imp().library.get()) else {
+            return;
+        };
+        let name = library::name_of(&self.imp().path.borrow());
+        let strings = self.strings();
+        let title = strings.with("app.remember.forget.title", &[("name", Value::Str(&name))]);
+        let answered = glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move || {
+                glib::spawn_future_local(async move {
+                    let forgotten = off_thread(move || Ok(keys.forget(id))).await;
+                    let Ok(done) = forgotten else {
+                        return;
+                    };
+                    let told = window.strings().forgotten(&name, &done);
+                    if done.is_ok() {
+                        window.tell(&told);
+                        window.offer_to_forget(id);
+                    } else {
+                        window.tell_trouble(&told);
+                    }
+                });
+            }
+        );
+        ask(
+            self,
+            strings,
+            &title,
+            "app.remember.forget.message",
+            (
+                "app.remember.forget.confirm",
+                adw::ResponseAppearance::Suggested,
+            ),
+            answered,
+        );
     }
 
     fn strings(&self) -> &Strings {
@@ -432,10 +632,16 @@ impl Window {
         let first = field(&strings.get("app.open_library.passphrase.field"));
         let second = is_new.then(|| field(&strings.get("app.open_library.passphrase.repeat")));
         let list = boxed_list();
+        list.update_property(&[gtk4::accessible::Property::Label(&title)]);
         list.append(&first);
         if let Some(second) = &second {
             list.append(second);
         }
+        let offer = adw::SwitchRow::builder()
+            .subtitle(strings.get("app.remember.cost"))
+            .visible(false)
+            .build();
+        list.append(&offer);
         body.append(&list);
         let notice = notice();
         body.append(&notice);
@@ -445,6 +651,8 @@ impl Window {
         body.append(&submit);
         let working = spinner(&strings.get("app.open_library.working"));
         body.append(&working);
+        let asking = spinner(&strings.get("app.remember.asking"));
+        body.append(&asking);
 
         let page = page(
             Some(&strings.get("common.back")),
@@ -458,9 +666,11 @@ impl Window {
             step,
             first,
             second,
+            offer,
             notice,
             submit,
             working,
+            asking,
         };
         self.connect(&form);
         self.imp().form.replace(Some(form));
@@ -529,16 +739,25 @@ impl Window {
             second.grab_focus();
             return;
         }
+        // Whoever types it does not wait for the key store any more.
+        self.next_turn();
+        form.asking.set_visible(false);
         form.set_working(true);
+        let to_remember = form.wants_to_remember().then(|| passphrase.clone());
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
             self,
             async move {
                 let (path, asked) = (form.path.clone(), form.step);
-                let entered = off_thread(move || library::enter(&path, asked, &passphrase)).await;
+                let entered =
+                    off_thread(move || library::enter(&path, asked, passphrase.as_str())).await;
                 form.set_working(false);
                 match entered.and_then(|opened| window.show_library(opened)) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        if let Some(passphrase) = to_remember {
+                            window.remember(passphrase).await;
+                        }
+                    }
                     Err(refusal) => {
                         show_notice(&form.notice, Some(&window.strings().refusal(&refusal)));
                         form.first.grab_focus();
@@ -582,6 +801,10 @@ impl Window {
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
         self.enable_actions(true);
+        self.imp().library.set(Some(opened.id));
+        let keys = self.imp().keys.borrow();
+        let is_noted = keys.as_ref().is_some_and(|keys| keys.is_noted(opened.id));
+        self.enable_action("forget", is_noted);
         self.show_link_status();
         Ok(())
     }
@@ -610,6 +833,11 @@ impl Window {
         if let Some(editor) = &*self.imp().editor.borrow() {
             editor.use_folder(folder);
         }
+    }
+
+    /// Remember libraries in `keys`, or offer nothing of that.
+    pub fn remember_with(&self, keys: Option<Keys>) {
+        self.imp().keys.replace(keys);
     }
 
     /// Whether a file is being imported, sent or collected.
@@ -653,6 +881,8 @@ impl Window {
     /// not save is told.
     fn close_library(&self) {
         self.enable_actions(false);
+        self.enable_action("forget", false);
+        self.imp().library.set(None);
         self.imp().is_letting_go.set(true);
         self.imp().pages.set_sensitive(false);
         let closing = adw::Toast::builder()
@@ -711,6 +941,43 @@ impl Window {
             }
         ));
     }
+}
+
+/// Ask `question` over `window`, with the string at `body` below it, and do `then` when the answer is
+/// `yes`.
+fn ask(
+    window: &Window,
+    strings: &Strings,
+    question: &str,
+    body: &str,
+    (yes, appearance): (&str, adw::ResponseAppearance),
+    then: impl FnOnce() + 'static,
+) {
+    const NO: &str = "no";
+    const YES: &str = "yes";
+    let body = strings.get(body);
+    let dialog = adw::AlertDialog::new(Some(question), Some(&body));
+    // An older libadwaita gives it none of the three.
+    let told: &gtk4::Widget = dialog.upcast_ref();
+    told.set_accessible_role(gtk4::AccessibleRole::AlertDialog);
+    told.update_property(&[
+        gtk4::accessible::Property::Label(question),
+        gtk4::accessible::Property::Description(&body),
+    ]);
+    dialog.add_response(NO, &strings.get("common.cancel"));
+    dialog.add_response(YES, &strings.get(yes));
+    dialog.set_response_appearance(YES, appearance);
+    dialog.set_default_response(Some(NO));
+    dialog.set_close_response(NO);
+    dialog.choose(
+        Some(window),
+        gio::Cancellable::NONE,
+        move |answer: glib::GString| {
+            if answer == YES {
+                then();
+            }
+        },
+    );
 }
 
 /// Pass on to the parts of the library's page what its session has to tell, until the session is over.
@@ -777,9 +1044,13 @@ struct Form {
     step: Step,
     first: adw::PasswordEntryRow,
     second: Option<adw::PasswordEntryRow>,
+    /// Whether this computer is to remember the library.
+    offer: adw::SwitchRow,
     notice: gtk4::Label,
     submit: gtk4::Button,
     working: gtk4::Box,
+    /// Shown while the key store is waited for.
+    asking: gtk4::Box,
 }
 
 impl Form {
@@ -794,11 +1065,32 @@ impl Form {
             .set_sensitive(self.fields().all(|field| !field.text().is_empty()));
     }
 
+    fn wants_to_remember(&self) -> bool {
+        self.offer.is_visible() && self.offer.is_active()
+    }
+
+    /// Say why the passphrase is asked for, and offer what `question` has.
+    fn put(&self, question: &Question, strings: &Strings) {
+        let why = question.why.as_ref();
+        show_notice(
+            &self.notice,
+            why.and_then(|why| strings.not_opened(why)).as_deref(),
+        );
+        if let Some(offer) = question.offer {
+            self.offer.set_title(&strings.get(match offer {
+                Offer::Remember => "app.remember.offer",
+                Offer::Replace => "app.remember.replace",
+            }));
+        }
+        self.offer.set_visible(question.offer.is_some());
+    }
+
     /// Show that the library is opening. The page stays until the answer is here.
     fn set_working(&self, working: bool) {
         self.working.set_visible(working);
         self.submit.set_sensitive(!working);
         self.page.set_can_pop(!working);
+        self.offer.set_sensitive(!working);
         for field in self.fields() {
             field.set_sensitive(!working);
         }

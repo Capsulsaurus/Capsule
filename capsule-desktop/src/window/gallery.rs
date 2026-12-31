@@ -404,6 +404,10 @@ impl Gallery {
         first.append_item(&item("app.import_folders.open", "win.import", ""));
         first.append_item(&item("app.culling.shortcuts", "win.keys", HELP));
         let last = gio::Menu::new();
+        let forget = item("app.remember.forget", "win.forget", "");
+        // There is nothing to forget of the others.
+        forget.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        last.append_item(&forget);
         last.append_item(&item("app.open_library.close", "win.close-library", CLOSE));
         let menu = gio::Menu::new();
         menu.append_section(None, &first);
@@ -1231,33 +1235,22 @@ impl Gallery {
         (yes, appearance): (&str, adw::ResponseAppearance),
         then: impl FnOnce(&Rc<Self>) + 'static,
     ) {
-        const NO: &str = "no";
-        const YES: &str = "yes";
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let body = self.strings.get(body);
-        let dialog = adw::AlertDialog::new(Some(question), Some(&body));
-        // An older libadwaita gives it none of the three.
-        let told: &gtk4::Widget = dialog.upcast_ref();
-        told.set_accessible_role(gtk4::AccessibleRole::AlertDialog);
-        viewer::name(told, question);
-        told.update_property(&[gtk4::accessible::Property::Description(&body)]);
-        dialog.add_response(NO, &self.strings.get("common.cancel"));
-        dialog.add_response(YES, &self.strings.get(yes));
-        dialog.set_response_appearance(YES, appearance);
-        dialog.set_default_response(Some(NO));
-        dialog.set_close_response(NO);
         let answered = glib::clone!(
             #[weak(rename_to = gallery)]
             self,
-            move |answer: glib::GString| {
-                if answer == YES {
-                    then(&gallery);
-                }
-            }
+            move || then(&gallery)
         );
-        dialog.choose(Some(&window), gio::Cancellable::NONE, answered);
+        super::ask(
+            &window,
+            &self.strings,
+            question,
+            body,
+            (yes, appearance),
+            answered,
+        );
     }
 
     fn decide(self: &Rc<Self>, places: &[usize], give: Give, confirmed: bool) {

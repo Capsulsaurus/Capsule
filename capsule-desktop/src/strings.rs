@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
+use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::foreign_export;
 use capsule_cli::import_report::dry_run::DryRunReport;
@@ -88,6 +89,55 @@ impl Strings {
                 &[("detail", Value::Str(detail))],
             ),
         }
+    }
+}
+
+impl Strings {
+    /// Why the passphrase of a library that this computer remembers is asked for. `None` for one that it
+    /// does not.
+    #[must_use]
+    pub fn not_opened(&self, why: &NotOpened) -> Option<String> {
+        match why {
+            NotOpened::NotRemembered => None,
+            NotOpened::DoesNotFit => Some(self.get("app.remember.outdated")),
+            NotOpened::KeyStore(why) => Some(self.and_why(&self.get("app.remember.not_now"), why)),
+        }
+    }
+
+    /// That the library called `name` is remembered, or why it is not.
+    #[must_use]
+    pub fn remembered(&self, name: &str, done: &Result<(), NotRemembered>) -> String {
+        let say = |key| self.with(key, &[("name", Value::Str(name))]);
+        match done {
+            Ok(()) => say("app.remember.done"),
+            Err(NotRemembered::Nothing(why)) => self.and_why(&say("app.remember.failed"), why),
+            Err(NotRemembered::Unsure(why)) => self.and_why(&say("app.remember.unsure"), why),
+        }
+    }
+
+    /// That the library called `name` is forgotten, or why it may not be.
+    #[must_use]
+    pub fn forgotten(&self, name: &str, done: &Result<(), KeyStoreError>) -> String {
+        let say = |key| self.with(key, &[("name", Value::Str(name))]);
+        match done {
+            Ok(()) => say("app.remember.forgotten"),
+            Err(why) => self.and_why(&say("app.remember.not_forgotten"), why),
+        }
+    }
+
+    /// `said`, and as a sentence of its own what the key store did.
+    fn and_why(&self, said: &str, why: &KeyStoreError) -> String {
+        let why = match why {
+            KeyStoreError::Absent => self.get("app.remember.store.absent"),
+            KeyStoreError::Locked => self.get("app.remember.store.locked"),
+            KeyStoreError::NoCollection => self.get("app.remember.store.no_collection"),
+            KeyStoreError::TimedOut => self.get("app.remember.store.timed_out"),
+            KeyStoreError::Refused(detail) => self.with(
+                "app.remember.store.refused",
+                &[("detail", Value::Str(detail))],
+            ),
+        };
+        format!("{said} {why}")
     }
 }
 
