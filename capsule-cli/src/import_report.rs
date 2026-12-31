@@ -12,8 +12,8 @@ use std::path::Path;
 use capsule_core::exif::LeftOut;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace, NotJoined,
-    way_past,
+    EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace,
+    NotJoined, way_past,
 };
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -49,6 +49,8 @@ pub enum FileImportStatus {
     Empty,
     /// A sidecar of such a file, which stays beside it.
     BesideEmpty,
+    /// It has no bytes, and is no photo or video by its name. It stays where it is.
+    OtherEmpty,
     /// `--relocate` could not move it, and it stays where it is, untouched; `error` says why.
     LeftInPlace,
     /// `--relocate` moved it, its import failed, and it could not be moved back. It is whole at the
@@ -256,6 +258,9 @@ pub struct ImportReport {
     pub empty: usize,
     /// Sidecars that stay beside such a file, because they belong to it.
     pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name, such as `.nomedia`. They stay
+    /// where they are, and nothing is missing.
+    pub other_empty: usize,
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
@@ -327,6 +332,7 @@ impl ImportReport {
             errors: summary.error_count(),
             empty: summary.empty_count(),
             beside_empty: summary.beside_empty_count(),
+            other_empty: summary.other_empty_count(),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
@@ -582,10 +588,10 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             line.error = Some(reason.to_string());
         }
         ImportOutcome::Empty(why) => {
-            line.status = if why.is_beside() {
-                FileImportStatus::BesideEmpty
-            } else {
-                FileImportStatus::Empty
+            line.status = match why {
+                EmptyFile::NoBytes | EmptyFile::OnlyZeros(_) => FileImportStatus::Empty,
+                EmptyFile::Beside(_) => FileImportStatus::BesideEmpty,
+                EmptyFile::OtherNoBytes => FileImportStatus::OtherEmpty,
             };
             line.error = Some(why.to_string());
         }
@@ -672,7 +678,12 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
         "could not be read or imported",
         "could not be read or imported",
     );
-    say_empty(&mut facts, report.empty, report.beside_empty);
+    say_empty(
+        &mut facts,
+        report.empty,
+        report.beside_empty,
+        report.other_empty,
+    );
     facts.attention(
         report.left_in_place,
         "could not be moved in place and is where it was",
@@ -705,7 +716,7 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     say_attributes(&mut facts, report.attributes_not_taken);
     say_stand_in_dates(&mut facts, report.dated_by_filesystem, report.undated);
     let mut lines = vec![head];
-    lines.extend(facts.lines());
+    lines.extend(facts.lines(report.stopped.is_none()));
     lines
 }
 
@@ -720,8 +731,14 @@ pub(crate) fn say_copies(facts: &mut Facts, copies: usize) {
     );
 }
 
-/// Say how many files are empty, and how many belong to one that is.
-pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize) {
+/// Say how many files are empty photos and videos, how many belong to one, and how many are `other`
+/// empty files, of which nothing is missing.
+pub(crate) fn say_empty(facts: &mut Facts, empty: usize, beside: usize, other: usize) {
+    facts.plain(
+        other,
+        "is empty (0 bytes) and by its name no photo or video, and stays where it is",
+        "are empty (0 bytes) and by their names no photos or videos, and stay where they are",
+    );
     facts.attention(
         empty,
         "is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \

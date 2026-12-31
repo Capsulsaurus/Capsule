@@ -666,6 +666,7 @@
   "app.import_folders.count.damaged": "已导入，但无法读取图像：{count}",
   "app.import_folders.count.duplicates": "资料库中已有或文件夹中重复：{count}",
   "app.import_folders.count.empty": "空文件（可能是复制失败）及其附属文件，保留在原处：{count}",
+  "app.import_folders.count.empty_other": "从名称看不是照片或视频的空文件，保留在原处：{count}",
   "app.import_folders.count.excluded": "按你的要求排除：{count}",
   "app.import_folders.count.failed": "无法读取或导入：{count}",
   "app.import_folders.count.import_time": "没有日期，已使用导入时间：{count}",

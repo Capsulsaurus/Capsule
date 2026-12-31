@@ -80,14 +80,16 @@ pub enum StreamFileStatus {
     Empty,
     /// A sidecar of such a file, which stays beside it.
     BesideEmpty,
+    /// It has no bytes, and is no photo or video by its name. It stays where it is.
+    OtherEmpty,
 }
 
 /// The status and the reason of a file that is empty or belongs to one that is.
 fn empty(why: &EmptyFile) -> (StreamFileStatus, Option<String>) {
-    let status = if why.is_beside() {
-        StreamFileStatus::BesideEmpty
-    } else {
-        StreamFileStatus::Empty
+    let status = match why {
+        EmptyFile::NoBytes | EmptyFile::OnlyZeros(_) => StreamFileStatus::Empty,
+        EmptyFile::Beside(_) => StreamFileStatus::BesideEmpty,
+        EmptyFile::OtherNoBytes => StreamFileStatus::OtherEmpty,
     };
     (status, Some(why.to_string()))
 }
@@ -166,6 +168,8 @@ pub struct StreamImportReport {
     pub empty: usize,
     /// Sidecars that stay beside such a file, because they belong to it.
     pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name.
+    pub other_empty: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` left out.
@@ -275,6 +279,7 @@ impl StreamImportReport {
             errors: count(StreamFileStatus::Failed),
             empty: count(StreamFileStatus::Empty),
             beside_empty: count(StreamFileStatus::BesideEmpty),
+            other_empty: count(StreamFileStatus::OtherEmpty),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
             excluded: count(StreamFileStatus::Excluded),
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
@@ -408,7 +413,12 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         "could not be read or imported",
         "could not be read or imported",
     );
-    say_empty(&mut facts, report.empty, report.beside_empty);
+    say_empty(
+        &mut facts,
+        report.empty,
+        report.beside_empty,
+        report.other_empty,
+    );
     facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
     say_set_aside(
         &mut facts,
@@ -422,8 +432,9 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
     text.say(&mut facts);
     say_attributes(&mut facts, report.attributes_not_taken);
     say_stand_in_dates(&mut facts, report.dated_by_filesystem, report.undated);
-    let mut lines = vec!["Done:".to_owned()];
-    lines.extend(facts.lines());
+    let ended = report.paused.is_none();
+    let mut lines = vec![if ended { "Done:" } else { "Stopped:" }.to_owned()];
+    lines.extend(facts.lines(ended));
     lines
 }
 

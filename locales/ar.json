@@ -3334,6 +3334,11 @@
     "origin": "machine",
     "source": "f3713f7eda01eaad"
   },
+  "app.import_folders.count.empty_other": {
+    "message": "ملفات فارغة ليست صورًا أو مقاطع فيديو بحسب أسمائها. تبقى في مكانها: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "مستبعدة بناءً على طلبك: {count}",
     "origin": "machine",

@@ -119,6 +119,20 @@ fn a_link_that_leads_nowhere_is_named_as_that() {
     assert!(failure.message.contains("a link that leads nowhere"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_source_that_is_no_file_and_no_folder_is_named_as_that() {
+    let dir = folder();
+    let socket = dir.path().join("p.jpg");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let failure = refused(&[socket], &dir.path().join("library"), false);
+    assert!(failure.message.contains("neither a file nor a folder"));
+    assert_eq!(
+        failure.details.unwrap()["paths"][0]["problem"],
+        "not_a_file"
+    );
+}
+
 /// What `--relocate` cannot take is asked of each source, and an import that copies is not asked.
 #[cfg(unix)]
 #[test]

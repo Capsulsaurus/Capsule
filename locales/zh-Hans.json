@@ -3334,6 +3334,11 @@
     "origin": "machine",
     "source": "f3713f7eda01eaad"
   },
+  "app.import_folders.count.empty_other": {
+    "message": "从名称看不是照片或视频的空文件，保留在原处：{count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "按你的要求排除：{count}",
     "origin": "machine",

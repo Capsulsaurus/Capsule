@@ -103,9 +103,9 @@ reset it, and no command changes it. It protects the library's keys, not the pho
 library's `media/` folder. Without it you keep the photos and lose their albums and flags.
 
 The import ends with `Done:` and how many files were imported or are copies of another one. Below `Needs attention:` it
-says what to look at, such as files it could not read. Empty files are there too. They are probably failed copies, so
-they stay where they are: look for whole ones, and import again. The check reads every
-photo back. It has to say `0 problem(s) found`, for as many photos as were imported.
+says what to look at, such as files it could not read. Empty photos and videos are there too. They are probably
+failed copies, so they stay where they are: look for whole ones, and import again. The check reads every photo back. It
+has to say `0 problem(s) found`, for as many photos as were imported.
 
 To see that an import can be stopped, import another folder and press Ctrl-C. Run the same command again, and the rest
 comes in. That holds after a crash or a power cut too.

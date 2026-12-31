@@ -101,6 +101,8 @@ pub struct DryRunReport {
     pub empty: usize,
     /// Sidecars that would stay beside such a file, because they belong to it.
     pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name. They would stay where they are.
+    pub other_empty: usize,
     /// Exporter metadata sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` leaves out. `files` does not count them.
@@ -202,6 +204,7 @@ impl DryRunReport {
         report.left_in_place = skipped.left_in_place_count();
         report.empty = skipped.empty_count();
         report.beside_empty = skipped.beside_empty_count();
+        report.other_empty = skipped.other_empty_count();
         report.sidecars_without_pair = skipped.sidecar_without_pair_count();
         report.excluded = skipped.excluded_count();
         report.links_not_followed = skipped.link_not_followed_count();
@@ -237,7 +240,7 @@ impl DryRunReport {
             "would have no previews until a build has their codec",
         );
         facts.attention(self.errors, "cannot be read", "cannot be read");
-        super::say_empty(&mut facts, self.empty, self.beside_empty);
+        super::say_empty(&mut facts, self.empty, self.beside_empty, self.other_empty);
         facts.attention(
             self.left_in_place,
             "cannot be moved in place and would stay where it is",
@@ -259,7 +262,7 @@ impl DryRunReport {
             "have no usable date and would get the time of the import",
         );
         let mut lines = vec!["This was a dry run, and nothing was imported:".to_owned()];
-        lines.extend(facts.lines());
+        lines.extend(facts.lines(true));
         match self.flag {
             CullFlag::Neutral => {}
             CullFlag::Pick => lines.push("Each new file would be marked pick.".to_owned()),
@@ -286,7 +289,8 @@ impl DryRunReport {
                 DryRunStatus::Not(
                     FileImportStatus::LeftInPlace
                     | FileImportStatus::Empty
-                    | FileImportStatus::BesideEmpty,
+                    | FileImportStatus::BesideEmpty
+                    | FileImportStatus::OtherEmpty,
                 ) => "would stay where it is",
                 DryRunStatus::Not(_) => "not imported",
             };

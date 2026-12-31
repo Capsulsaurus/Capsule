@@ -39,15 +39,18 @@ impl Facts {
         }
     }
 
-    /// The lines, with the numbers right above each other.
-    pub(crate) fn lines(&self) -> Vec<String> {
+    /// The lines, with the numbers right above each other. Only of a run that `ended`, and was not
+    /// stopped, can it be said that nothing needs a look.
+    pub(crate) fn lines(&self, ended: bool) -> Vec<String> {
         let all = self.plain.iter().chain(&self.attention);
         let width = all.map(|(count, _)| count.to_string().len()).max();
         let width = width.unwrap_or_default();
         let line = |(count, what): &Fact| format!("  {count:>width$} {what}");
         let mut lines: Vec<String> = self.plain.iter().map(line).collect();
         if self.attention.is_empty() {
-            lines.push("Nothing needs attention.".to_owned());
+            if ended {
+                lines.push("Nothing needs attention.".to_owned());
+            }
         } else {
             lines.push(NEEDS_ATTENTION.to_owned());
             lines.extend(self.attention.iter().map(line));

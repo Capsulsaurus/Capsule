@@ -3334,6 +3334,11 @@
     "origin": "machine",
     "source": "f3713f7eda01eaad"
   },
+  "app.import_folders.count.empty_other": {
+    "message": "Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Wie gewünscht ausgelassen: {count}",
     "origin": "machine",

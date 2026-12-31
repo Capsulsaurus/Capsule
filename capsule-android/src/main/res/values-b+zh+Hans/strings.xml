@@ -660,6 +660,7 @@
     <string name="app_import_folders_count_damaged">已导入，但无法读取图像：%s</string>
     <string name="app_import_folders_count_duplicates">资料库中已有或文件夹中重复：%s</string>
     <string name="app_import_folders_count_empty">空文件（可能是复制失败）及其附属文件，保留在原处：%s</string>
+    <string name="app_import_folders_count_empty_other">从名称看不是照片或视频的空文件，保留在原处：%s</string>
     <string name="app_import_folders_count_excluded">按你的要求排除：%s</string>
     <string name="app_import_folders_count_failed">无法读取或导入：%s</string>
     <string name="app_import_folders_count_import_time">没有日期，已使用导入时间：%s</string>

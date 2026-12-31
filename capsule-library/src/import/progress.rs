@@ -375,11 +375,19 @@ impl ImportExecutionSummary {
             .count()
     }
 
-    /// How many files are empty, or have only zero bytes.
+    /// How many files are probably failed copies, because they have no bytes, or only zero bytes.
     pub fn empty_count(&self) -> usize {
         self.outcomes
             .iter()
-            .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if !why.is_beside()))
+            .filter(|(_, o)| matches!(o, ImportOutcome::Empty(why) if why.is_failed_copy()))
+            .count()
+    }
+
+    /// How many files have no bytes and are no photo or video by their name.
+    pub fn other_empty_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Empty(EmptyFile::OtherNoBytes)))
             .count()
     }
 

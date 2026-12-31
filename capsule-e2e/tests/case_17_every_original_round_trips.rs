@@ -3,7 +3,7 @@
 //!
 //! A fixture corpus with one file per kind no codec in the build handles, or that Capsule does
 //! not recognise at all — three video containers, a HEIC, a RAW, a document, an unknown suffix,
-//! a file with no extension, a zero-byte file and a file spanning several STREAM chunks and
+//! a file with no extension, a zero-byte sidecar and a file spanning several STREAM chunks and
 //! several restore windows — goes through the real pipeline end to end:
 //!
 //! 1. **Import** through the scanner, planner and executor `capsule import` runs: every file
@@ -78,8 +78,8 @@ fn corpus() -> Vec<(&'static str, Vec<u8>, DerivativeStatus)> {
             NotAKnownStill,
         ),
         ("README", bytes(b"no extension ", 8, 500), NotAKnownStill),
-        // Zero bytes is an original like any other.
-        ("empty.dat", Vec::new(), NotAKnownStill),
+        // Zero bytes is an original like any other, where it may be empty on purpose.
+        ("shot.xmp", Vec::new(), NotAKnownStill),
         // Many STREAM chunks and more than two restore windows.
         (
             "huge.bin",

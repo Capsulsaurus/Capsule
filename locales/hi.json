@@ -3334,6 +3334,11 @@
     "origin": "machine",
     "source": "f3713f7eda01eaad"
   },
+  "app.import_folders.count.empty_other": {
+    "message": "खाली फ़ाइलें, जो नाम से फ़ोटो या वीडियो नहीं हैं। वे अपनी जगह पर रहती हैं: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "आपके कहने पर छोड़ी गईं: {count}",
     "origin": "machine",

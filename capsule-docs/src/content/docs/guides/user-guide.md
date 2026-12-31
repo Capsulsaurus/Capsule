@@ -70,9 +70,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   extension and by folder, and which files are duplicates, are empty, cannot be read, do not say when they were
   taken, or can get no preview. With `--json` it lists every file. To find duplicates it reads the whole source,
   and the import reads it again, so on a slow share you may prefer to import at once.
-- A file of 0 bytes, or with nothing but zero bytes, is not imported. It is probably a copy that failed, for
-  example from a phone. The report lists each one as `empty`, and the file stays where it is. Copy it again
-  from where it came from and run the import again: it then takes the whole file.
+- A photo or video of 0 bytes, or a file with nothing but zero bytes, is not imported. It is probably a copy
+  that failed, for example from a phone. The report lists each one as `empty`, and the file stays where it is.
+  Copy it again from where it came from and run the import again: it then takes the whole file. Other files of
+  0 bytes, such as a `.nomedia`, stay too. Nothing is missing there, and they are listed as `other_empty`.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not

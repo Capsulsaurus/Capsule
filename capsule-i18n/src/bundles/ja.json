@@ -666,6 +666,7 @@
   "app.import_folders.count.damaged": "読み込み済みだが画像を読み取れないもの: {count}",
   "app.import_folders.count.duplicates": "ライブラリに既にあるか、フォルダ内で重複: {count}",
   "app.import_folders.count.empty": "空のファイル（コピーの失敗と思われます）とその付属ファイル。元の場所に残ります: {count}",
+  "app.import_folders.count.empty_other": "名前からは写真でも動画でもない空のファイル。元の場所に残ります: {count}",
   "app.import_folders.count.excluded": "指定どおり除外: {count}",
   "app.import_folders.count.failed": "読み取りまたは読み込みができなかったもの: {count}",
   "app.import_folders.count.import_time": "日付がなく、読み込み日時を付けたもの: {count}",
