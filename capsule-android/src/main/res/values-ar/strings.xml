@@ -672,6 +672,7 @@
     <string name="app_import_folders_count_failed">تعذّرت قراءتها أو استيرادها: %s</string>
     <string name="app_import_folders_count_import_time">بلا تاريخ، لذا أخذت وقت الاستيراد: %s</string>
     <string name="app_import_folders_count_imported">المستوردة: %s</string>
+    <string name="app_import_folders_count_in_trash">موجودة في سلة المهملات وتُحذف عند إفراغها. لا تُستورد وتبقى في مكانها: %s</string>
     <string name="app_import_folders_count_left_damaged">ملفات تالفة، وما يخصّها. تبقى في مكانها: %s</string>
     <string name="app_import_folders_count_links">روابط إلى مجلدات لم تُتبع: %s</string>
     <string name="app_import_folders_count_lost_before">صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: %s</string>
@@ -702,6 +703,7 @@
     <string name="app_import_folders_flag">علامة الصور الجديدة</string>
     <string name="app_import_folders_folders_add">إضافة مجلدات…</string>
     <string name="app_import_folders_folders_choose">اختيار مجلدات للاستيراد</string>
+    <string name="app_import_folders_in_trash">في سلة المهملات فقط</string>
     <string name="app_import_folders_loose">ملفات خارج أي مجلد</string>
     <string name="app_import_folders_more">غير معروضة هنا: %s</string>
     <string name="app_import_folders_no_extension">بلا امتداد</string>

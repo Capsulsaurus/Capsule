@@ -2687,6 +2687,10 @@
     "message": "Imported: {count}",
     "context": "Line of the report of an import. {count} is a number of files."
   },
+  "app.import_folders.count.in_trash": {
+    "message": "In the trash, and gone once it is emptied. They are not imported and stay where they are: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of files whose only copy in the library is in its trash. They are not imported again. Whoever deletes them and empties the trash loses the photo. It is used before and after the import."
+  },
   "app.import_folders.count.left_damaged": {
     "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are damaged, for example cut short, and of the metadata files that belong to them. They are not imported."
@@ -2838,6 +2842,10 @@
   "app.import_folders.no_extension": {
     "message": "Without an extension",
     "context": "Stands for the files whose name has no extension such as .jpg."
+  },
+  "app.import_folders.in_trash": {
+    "message": "Only in the Trash",
+    "context": "Heading over the files whose only copy in the library is in its trash."
   },
   "app.import_folders.not_imported": {
     "message": "Not Imported",

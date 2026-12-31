@@ -468,6 +468,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::DuplicateSkipped { .. } => {
             format!("= {msg} ({})", import_report::HELD).yellow()
         }
+        ImportOutcome::DuplicateInTrash { .. } => {
+            format!("= {msg} ({})", import_report::IN_TRASH).yellow()
+        }
         ImportOutcome::OriginalPutBack { .. } => {
             format!("✓ {msg} ({})", import_report::PUT_BACK).green()
         }

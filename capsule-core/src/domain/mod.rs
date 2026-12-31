@@ -11,6 +11,8 @@ pub(crate) mod stack_type;
 pub use capture_time::{CaptureTime, InvalidCaptureTime};
 pub use capture_tz_source::CaptureTzSource;
 pub use detection_method::DetectionMethod;
+// `exif`, which reads positions from files, is its only user and is `native`-gated.
+#[cfg(feature = "native")]
 pub(crate) use gps_datum::storable;
 pub use gps_datum::{BD09_FOLD_BOUND_METRES, DatumFoldError, EntryDatum, GpsDatum, StorableFix};
 pub use import_mode::ImportMode;

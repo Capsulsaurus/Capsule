@@ -126,8 +126,10 @@ pub struct DryRunReport {
     pub planned_bytes: u64,
     /// Files that would be imported: `imported` in the report of the import.
     pub would_import: usize,
-    /// Files the library already holds, or that the source holds twice.
+    /// Files the library already holds outside its trash, or that the source holds twice.
     pub duplicates: usize,
+    /// Files the library has only in its trash. They would stay where they are.
+    pub duplicates_in_trash: usize,
     /// Files whose copy would become the original that the library has lost.
     pub originals_put_back: usize,
     /// Photos among those to import that the library has lost with all their files, so that they would
@@ -262,6 +264,7 @@ impl DryRunReport {
         }
         report.outcomes.sort_by(|a, b| a.path.cmp(&b.path));
         report.duplicates = skipped.duplicate_count();
+        report.duplicates_in_trash = skipped.in_trash_count();
         report.originals_put_back = skipped.put_back_count();
         report.errors = skipped.error_count();
         report.left_in_place = skipped.left_in_place_count();
@@ -416,6 +419,14 @@ impl DryRunReport {
             FileImportStatus::NotPutBack,
         ];
         facts.named(unread.into_iter().flat_map(&at), ABOVE);
+        facts.attention(
+            self.duplicates_in_trash,
+            "has its copy in the library's trash, which goes when the trash is emptied; it would not \
+             be imported and would stay where it is",
+            "have their copies in the library's trash, which go when the trash is emptied; they would \
+             not be imported and would stay where they are",
+        );
+        facts.named(at(FileImportStatus::DuplicateInTrash), ABOVE);
         super::say_empty(
             &mut facts,
             self.empty,
@@ -497,6 +508,7 @@ impl DryRunReport {
                 DryRunStatus::Not(FileImportStatus::Failed) => "unreadable",
                 DryRunStatus::Not(
                     FileImportStatus::LeftInPlace
+                    | FileImportStatus::DuplicateInTrash
                     | FileImportStatus::Empty
                     | FileImportStatus::BesideEmpty
                     | FileImportStatus::BesideDamaged

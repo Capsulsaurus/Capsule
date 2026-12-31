@@ -57499,6 +57499,88 @@
         }
       }
     },
+    "app.import_folders.count.in_trash": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "موجودة في سلة المهملات وتُحذف عند إفراغها. لا تُستورد وتبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Papierkorb und weg, sobald er geleert wird. Sie werden nicht importiert und bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the trash, and gone once it is emptied. They are not imported and stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En la papelera, y desaparecen al vaciarla. No se importan y se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dans la corbeille, et perdus dès qu’elle est vidée. Ils ne sont pas importés et restent où ils sont : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ट्रैश में हैं और उसे ख़ाली करने पर चली जाएँगी। ये आयात नहीं होतीं और अपनी जगह रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nel cestino, e spariscono quando viene svuotato. Non vengono importati e restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱にあり、ゴミ箱を空にすると失われます。読み込まれず、元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "휴지통에 있으며 휴지통을 비우면 사라집니다. 가져오지 않고 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na lixeira, e somem quando ela for esvaziada. Não são importados e ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В корзине и исчезнут, когда её очистят. Они не импортируются и остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在废纸篓中，清空后即消失。这些文件不会导入，仍留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在垃圾桶中，清空後即消失。這些檔案不會輸入，仍留在原處：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.left_damaged": {
       "localizations": {
         "ar": {
@@ -59955,6 +60037,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇要匯入的檔案夾"
+          }
+        }
+      }
+    },
+    "app.import_folders.in_trash": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في سلة المهملات فقط"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur im Papierkorb"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only in the Trash"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo en la papelera"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seulement dans la corbeille"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "केवल ट्रैश में"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo nel cestino"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゴミ箱のみ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "휴지통에만 있음"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só na lixeira"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только в корзине"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在废纸篓中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅在垃圾桶中"
           }
         }
       }

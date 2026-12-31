@@ -3404,6 +3404,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "휴지통에 있으며 휴지통을 비우면 사라집니다. 가져오지 않고 원래 위치에 그대로 둡니다: {count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.left_damaged": {
     "message": "손상된 파일과 그에 딸린 파일. 원래 위치에 그대로 둡니다: {count}",
     "origin": "machine",
@@ -3553,6 +3558,11 @@
     "message": "가져올 폴더 선택",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "휴지통에만 있음",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, other {약 #일 남음}}",

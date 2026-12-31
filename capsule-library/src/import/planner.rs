@@ -260,8 +260,8 @@ pub struct ImportActionPlan {
     /// The photos and videos that are not plainly sound, by path, but for the copies of a file of the
     /// plan. Only a plan that read the files ([`plan_by_reading`]) knows of any.
     pub suspects: BTreeMap<PathBuf, Suspect>,
-    /// The files whose photo the library knows and whose original it lost, and what becomes of them.
-    /// Only [`look_at_held`](Self::look_at_held) finds any.
+    /// The files whose photo the library knows and whose original it lost or has in its trash, and
+    /// what becomes of them. Only [`look_at_held`](Self::look_at_held) finds any.
     pub lost: HashMap<PathBuf, ImportOutcome>,
     /// What was told of each file that such a plan read, for [`KnownSources::read_by`].
     pub looked: HashMap<PathBuf, Looked>,
@@ -785,7 +785,9 @@ fn held_sidecar(
     same.retain(|file| !made.contains(&file.uuid));
     let photos: Vec<String> = photos.iter().map(Hash32::to_hex).collect();
     let is_of = |photo: &Option<String>| photo.as_ref().is_some_and(|hash| photos.contains(hash));
-    if let Some(own) = same.iter().find(|file| is_of(&file.photo_hash)) {
+    // A photo that was moved to another album left its files in the trash, and has them there too.
+    let own = same.iter().filter(|file| is_of(&file.photo_hash));
+    if let Some(own) = own.min_by_key(|file| file.is_deleted) {
         return Ok(Some(own.uuid.clone()));
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();

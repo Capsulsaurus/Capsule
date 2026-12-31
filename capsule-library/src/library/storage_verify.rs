@@ -237,6 +237,9 @@ pub enum RetainReason {
     /// hashes to the asset's signed original. Deleting the source could lose the only copy of
     /// those bytes, so it is kept whatever the server says.
     ReadBackMismatch,
+    /// The asset of a Move source is in the trash, so the library's copy and the server's go when the
+    /// trash is emptied.
+    InTrash,
 }
 
 impl RetainReason {
@@ -252,6 +255,7 @@ impl RetainReason {
             Self::VerifyUnavailable => "verify_unavailable",
             Self::ReceiptUnavailable => "receipt_unavailable",
             Self::ReadBackMismatch => "read_back_mismatch",
+            Self::InTrash => "in_trash",
         }
     }
 }

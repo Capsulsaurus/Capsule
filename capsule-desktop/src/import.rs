@@ -514,6 +514,7 @@ fn report(foretold: Foretold, ws: &Workspace) -> Checked {
     tracing::info!(
         would_import = report.would_import,
         duplicates = report.duplicates,
+        duplicates_in_trash = report.duplicates_in_trash,
         errors = report.errors,
         damaged = report.damaged,
         "a dry run is over"

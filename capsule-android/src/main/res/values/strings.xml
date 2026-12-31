@@ -672,6 +672,7 @@
     <string name="app_import_folders_count_failed">Could not be read or imported: %s</string>
     <string name="app_import_folders_count_import_time">Without a date, so they got the time of the import: %s</string>
     <string name="app_import_folders_count_imported">Imported: %s</string>
+    <string name="app_import_folders_count_in_trash">In the trash, and gone once it is emptied. They are not imported and stay where they are: %s</string>
     <string name="app_import_folders_count_left_damaged">Damaged files, and what belongs to them. They stay where they are: %s</string>
     <string name="app_import_folders_count_links">Links to folders, not followed: %s</string>
     <string name="app_import_folders_count_lost_before">Photos that the library had lost and that come in as new ones, without their old album, edits and rating: %s</string>
@@ -702,6 +703,7 @@
     <string name="app_import_folders_flag">Flag for New Photos</string>
     <string name="app_import_folders_folders_add">Add Folders…</string>
     <string name="app_import_folders_folders_choose">Choose Folders to Import</string>
+    <string name="app_import_folders_in_trash">Only in the Trash</string>
     <string name="app_import_folders_loose">Files in no folder</string>
     <string name="app_import_folders_more">Not shown here: %s</string>
     <string name="app_import_folders_no_extension">Without an extension</string>

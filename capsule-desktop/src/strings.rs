@@ -505,6 +505,7 @@ impl Strings {
         let mut said = vec![self.with("app.import_folders.check.result", &files)];
         said.extend(self.counts(&[
             ("duplicates", report.duplicates),
+            ("in_trash", report.duplicates_in_trash),
             ("put_back", report.originals_put_back),
             ("lost_before", report.lost_photos_imported),
             ("failed", report.errors),
@@ -565,6 +566,7 @@ impl Strings {
         said.extend(self.counts(&[
             ("not_reached", summary.not_reached),
             ("duplicates", summary.duplicate_count()),
+            ("in_trash", summary.in_trash_count()),
             ("put_back", summary.put_back_count()),
             ("lost_before", summary.decided.lost_before),
             ("failed", summary.error_count()),

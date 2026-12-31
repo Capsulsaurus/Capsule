@@ -3404,6 +3404,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "Na lixeira, e somem quando ela for esvaziada. Não são importados e ficam onde estão: {count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.left_damaged": {
     "message": "Arquivos danificados e o que pertence a eles. Ficam onde estão: {count}",
     "origin": "machine",
@@ -3553,6 +3558,11 @@
     "message": "Escolher pastas para importar",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "Só na lixeira",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, one {Cerca de # dia restante} other {Cerca de # dias restantes}}",

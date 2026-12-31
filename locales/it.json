@@ -3404,6 +3404,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "Nel cestino, e spariscono quando viene svuotato. Non vengono importati e restano dove sono: {count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.left_damaged": {
     "message": "File danneggiati e ciò che appartiene loro. Restano dove sono: {count}",
     "origin": "machine",
@@ -3553,6 +3558,11 @@
     "message": "Scegli le cartelle da importare",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "Solo nel cestino",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, one {Circa # giorno rimanente} other {Circa # giorni rimanenti}}",

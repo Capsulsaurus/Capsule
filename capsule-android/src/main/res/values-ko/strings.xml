@@ -672,6 +672,7 @@
     <string name="app_import_folders_count_failed">읽거나 가져올 수 없음: %s</string>
     <string name="app_import_folders_count_import_time">날짜가 없어 가져온 시간이 지정된 항목: %s</string>
     <string name="app_import_folders_count_imported">가져옴: %s</string>
+    <string name="app_import_folders_count_in_trash">휴지통에 있으며 휴지통을 비우면 사라집니다. 가져오지 않고 원래 위치에 그대로 둡니다: %s</string>
     <string name="app_import_folders_count_left_damaged">손상된 파일과 그에 딸린 파일. 원래 위치에 그대로 둡니다: %s</string>
     <string name="app_import_folders_count_links">폴더 링크(따라가지 않음): %s</string>
     <string name="app_import_folders_count_lost_before">라이브러리에서 없어졌다가 이전 앨범, 편집, 별점 없이 새 사진으로 들어오는 사진: %s</string>
@@ -702,6 +703,7 @@
     <string name="app_import_folders_flag">새 사진의 깃발</string>
     <string name="app_import_folders_folders_add">폴더 추가…</string>
     <string name="app_import_folders_folders_choose">가져올 폴더 선택</string>
+    <string name="app_import_folders_in_trash">휴지통에만 있음</string>
     <string name="app_import_folders_loose">폴더에 없는 파일</string>
     <string name="app_import_folders_more">여기에 표시되지 않음: %s</string>
     <string name="app_import_folders_no_extension">확장자 없음</string>

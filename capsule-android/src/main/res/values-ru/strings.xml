@@ -672,6 +672,7 @@
     <string name="app_import_folders_count_failed">Не удалось прочитать или импортировать: %s</string>
     <string name="app_import_folders_count_import_time">Без даты, поэтому получили время импорта: %s</string>
     <string name="app_import_folders_count_imported">Импортировано: %s</string>
+    <string name="app_import_folders_count_in_trash">В корзине и исчезнут, когда её очистят. Они не импортируются и остаются на месте: %s</string>
     <string name="app_import_folders_count_left_damaged">Повреждённые файлы и то, что к ним относится. Они остаются на месте: %s</string>
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
     <string name="app_import_folders_count_lost_before">Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: %s</string>
@@ -702,6 +703,7 @@
     <string name="app_import_folders_flag">Отметка для новых фото</string>
     <string name="app_import_folders_folders_add">Добавить папки…</string>
     <string name="app_import_folders_folders_choose">Выберите папки для импорта</string>
+    <string name="app_import_folders_in_trash">Только в корзине</string>
     <string name="app_import_folders_loose">Файлы вне папок</string>
     <string name="app_import_folders_more">Здесь не показано: %s</string>
     <string name="app_import_folders_no_extension">Без расширения</string>
