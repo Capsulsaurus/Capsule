@@ -37,20 +37,28 @@ use std::fmt;
 
 use rawshift_image::formats::{StandardFormat, detect_standard_format};
 
-/// The decode budget in pixels, refused **before** the decoder allocates.
+/// The decode budget of a photo that is no RAW, in pixels, refused **before** the decoder allocates.
 ///
-/// **128 Mpx**, which admits every real camera — a 102 Mpx medium-format frame has ~25%
-/// headroom — while bounding what one still can ask the process for.
+/// Phones write 200 megapixels, so a 64-bit desktop takes 256, which leaves room for a panorama and
+/// stays below the 2^28 of the codecs' own default. A 200-megapixel JPEG peaks at 7 bytes a pixel,
+/// 1.4 GB, and a HEIC at 16, in the process that reads it. `capsule-library`'s decoder reads one such
+/// picture at a time.
 ///
-/// The bound is worth stating honestly, because the naive figure is a large understatement. A
-/// frame at this ceiling costs, in sequence and with overlap: 0.77 GB for the decoder's `u16`
-/// samples, another 0.77 GB where it reallocates to drop an alpha channel, 0.51 GB for
-/// Capsule's RGBA8 copy, and 0.77 GB again when the encode path widens a tier-sized frame back
-/// to RGB `u16`. Peak is on the order of **2.5 GB**, not the ~1 GB a single buffer suggests.
-/// Since `media` is implied by `native`, that peak happens on a phone as well as a workstation,
-/// where it is an OOM kill rather than an error — which is the reason this is not simply set as
-/// high as an allocation bomb would require.
-pub const MAX_DECODE_PIXELS: u64 = 128_000_000;
+/// A phone and a 32-bit build take 128, because that peak is an end by the system there and not an
+/// error.
+pub const MAX_DECODE_PIXELS: u64 = if cfg!(all(
+    target_pointer_width = "64",
+    not(any(target_os = "android", target_os = "ios"))
+)) {
+    256_000_000
+} else {
+    MAX_RAW_PIXELS
+};
+
+/// The decode budget of a RAW, in pixels, on every device. Developing one takes about twice the memory
+/// of a JPEG and has no turn of its own, and 128 megapixels are a quarter more than the 102 of the
+/// largest sensor in a camera to date.
+pub const MAX_RAW_PIXELS: u64 = 128_000_000;
 
 /// The closed set of still-image formats Capsule models.
 ///

@@ -184,6 +184,101 @@ fn a_phones_photo_gets_its_pictures() {
     assert_pictures(home.path());
 }
 
+/// The photo of 12 megapixels made into one of 200, which is as many as phones write: its 48 tiles
+/// stand in the grid sixteen times over.
+fn photo_of_200_megapixels() -> Vec<u8> {
+    const TIMES: usize = 16;
+    let (width, height) = (16_320_u32, 12_240_u32);
+    let mut photo = std::fs::read(fixture("large.heic")).unwrap();
+    let find = |photo: &[u8], what: &[u8]| {
+        let mut at = photo.windows(what.len());
+        at.position(|it| it == what).unwrap()
+    };
+    let grow = |photo: &mut [u8], name: &[u8], by: usize| {
+        let at = find(photo, name) - 4;
+        let size: [u8; 4] = photo[at..at + 4].try_into().unwrap();
+        let size = u32::from_be_bytes(size) + u32::try_from(by).unwrap();
+        photo[at..at + 4].copy_from_slice(&size.to_be_bytes());
+    };
+
+    // The size the file states of the whole.
+    let stated = find(
+        &photo,
+        &[4032_u32.to_be_bytes(), 3024_u32.to_be_bytes()].concat(),
+    );
+    photo[stated..stated + 8]
+        .copy_from_slice(&[width.to_be_bytes(), height.to_be_bytes()].concat());
+
+    // The grid: 24 rows and 32 columns, for 6 and 8.
+    let old = [
+        &[0, 0, 5, 7][..],
+        &4032_u16.to_be_bytes(),
+        &3024_u16.to_be_bytes(),
+    ]
+    .concat();
+    let grid = find(&photo, &old);
+    let sides = [width, height].map(|side| u16::try_from(side).unwrap().to_be_bytes());
+    photo[grid..grid + 8].copy_from_slice(&[&[0, 0, 23, 31][..], &sides.concat()].concat());
+
+    // The tiles in it, each of them named by a number of two bytes.
+    let names = find(&photo, b"dimg") + 8;
+    let tiles = photo[names..names + 48 * 2].to_vec();
+    let more = tiles.repeat(TIMES - 1);
+    let count = u16::try_from(48 * TIMES).unwrap();
+    photo[names - 2..names].copy_from_slice(&count.to_be_bytes());
+    for around in [&b"dimg"[..], b"iref", b"meta"] {
+        grow(&mut photo, around, more.len());
+    }
+
+    // What comes after them has moved: where the bytes of each item are.
+    let places = find(&photo, b"iloc") + 10;
+    let items = u16::from_be_bytes([photo[places], photo[places + 1]]);
+    for item in 0..usize::from(items) {
+        let at = places + 2 + item * 14 + 6;
+        let offset: [u8; 4] = photo[at..at + 4].try_into().unwrap();
+        let offset = u32::from_be_bytes(offset) + u32::try_from(more.len()).unwrap();
+        photo[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+    }
+    let end = names + tiles.len();
+    photo.splice(end..end, more);
+    photo
+}
+
+/// With `CAPSULE_LARGE_PHOTOS` naming a folder, the photo is left there.
+#[test]
+#[ignore = "needs an FFmpeg 7, 8 or 9 with HEVC on this machine, and 4 GB of memory"]
+fn a_photo_of_200_megapixels_gets_its_pictures() {
+    let home = home_with_library();
+    let photo = photo_of_200_megapixels();
+    if let Some(folder) = std::env::var_os("CAPSULE_LARGE_PHOTOS") {
+        std::fs::write(Path::new(&folder).join("photo.heic"), &photo).unwrap();
+    }
+    let photos = home.path().join("large");
+    std::fs::create_dir(&photos).unwrap();
+    std::fs::write(photos.join("photo.heic"), &photo).unwrap();
+    let args = ["import", photos.to_str().unwrap()];
+    let imported = document(&with_library(home.path(), "", &args));
+    assert_eq!(imported["imported"], 1, "{imported}");
+    assert_eq!(
+        imported["outcomes"][0]["derivatives"], "generated",
+        "{imported}"
+    );
+
+    let mut pictures = Vec::new();
+    files_under(&home.path().join("library/derivatives"), &mut pictures);
+    pictures.retain(|path| path.extension().is_some_and(|ext| ext == "jpg"));
+    let mut edges: Vec<u32> = pictures
+        .iter()
+        .map(|path| {
+            let picture = std::fs::read(path).unwrap();
+            let picture = decode_guarded(&RawshiftDecoder, &picture, "jpg").unwrap();
+            picture.width().max(picture.height())
+        })
+        .collect();
+    edges.sort_unstable();
+    assert_eq!(edges, [256, 3072]);
+}
+
 /// The thumbnail and the preview of both photos are there, upright and in their colours.
 fn assert_pictures(home: &Path) {
     let mut pictures = Vec::new();

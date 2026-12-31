@@ -455,6 +455,27 @@ fn a_job_takes_memory_for_the_file_and_the_decode() {
     }
 }
 
+/// The import and a later run say of a picture that it is too large, not that it is damaged.
+#[test]
+fn a_picture_over_the_limit_is_said_to_be_too_large() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let mut wall = jpeg(16, 16, None);
+    let frame = wall.windows(2).position(|it| it == [0xFF, 0xC0]).unwrap();
+    // 30,000 by 30,000.
+    wall[frame + 5..frame + 9].copy_from_slice(&[0x75, 0x30, 0x75, 0x30]);
+    let path = dir.path().join("wall.jpg");
+    fs::write(&path, &wall).unwrap();
+    let options = SignedImportOptions::default();
+    let imported = ws.import_asset_with(album, &path, &options).unwrap();
+    let why = imported.not_decoded.expect("the reason");
+    assert!(why.starts_with("the picture has 900 megapixels"), "{why}");
+
+    let report = run(&ws);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].1, why);
+}
+
 /// What a run cannot make is counted by its reason, and costs nothing else.
 #[test]
 fn what_cannot_be_made_is_said_and_stops_nothing() {

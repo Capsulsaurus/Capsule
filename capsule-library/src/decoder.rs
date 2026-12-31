@@ -6,6 +6,8 @@
 //! a decoder, or that it never finishes, then costs its picture and nothing else. A program that did
 //! not call [`start`] has no such process, and to it a HEIC is a format without a codec.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use capsule_core::media::{
     DecodedImage, Decoder, MediaError, MediaMetadata, RawshiftDecoder, StillFormat,
 };
@@ -20,7 +22,35 @@ mod place;
 pub use self::helper::Helper;
 pub use self::place::Place;
 
-/// The decoder of every still a program shows, imports or exports.
+/// A picture of more pixels than this is decoded alone. Cameras stay below it but for the medium
+/// format, and a HEIC of 200 megapixels takes 3 GB.
+const LARGE_PIXELS: u64 = 64_000_000;
+
+/// Who decodes a large picture. Nothing waits for anything else while it holds this, so whoever wants
+/// it gets it.
+static LARGE: Mutex<()> = Mutex::new(());
+
+/// The turn to decode `bytes`, for as long as the answer lives. Waits while another thread decodes a
+/// large picture and this one is large too. A RAW has none: to know its size a DNG would have to be
+/// decoded, and its budget is smaller.
+fn turn(bytes: &[u8], ext: &str) -> Option<MutexGuard<'static, ()>> {
+    if StillFormat::detect(bytes, ext).is_none_or(StillFormat::is_raw) {
+        return None;
+    }
+    let (width, height) = SystemDecoder.probe(bytes, ext).ok()?.stored_dimensions;
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels <= LARGE_PIXELS {
+        return None;
+    }
+    tracing::debug!(pixels, "decoder: a large picture waits for its turn");
+    // A decoder that panicked left nothing behind the lock.
+    let turn = LARGE.lock().unwrap_or_else(PoisonError::into_inner);
+    tracing::debug!(pixels, "decoder: a large picture has its turn");
+    Some(turn)
+}
+
+/// The decoder of every still a program shows, imports or exports. It decodes one large picture at a
+/// time, whichever threads ask.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemDecoder;
 
@@ -34,6 +64,7 @@ impl Decoder for SystemDecoder {
     }
 
     fn decode(&self, bytes: &[u8], ext: &str) -> Result<DecodedImage, MediaError> {
+        let _turn = turn(bytes, ext);
         #[cfg(feature = "media-heic-decode")]
         if helper::is_heic(bytes, ext) {
             return helper::decode(bytes, ext);
@@ -136,3 +167,6 @@ pub fn heic_turned_away() -> Option<HeicReport> {
     #[cfg(not(feature = "media-heic-decode"))]
     None
 }
+
+#[cfg(test)]
+mod tests;

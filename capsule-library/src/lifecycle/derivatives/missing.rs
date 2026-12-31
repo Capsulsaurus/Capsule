@@ -197,7 +197,8 @@ impl Job {
             Err(DerivativeStatus::DeferredNoCodec) => Made::NoCodec,
             Err(DerivativeStatus::NotAKnownStill) => Made::NotAPicture,
             Err(DerivativeStatus::Decoded | DerivativeStatus::DecodeFailed) => {
-                Made::Failed("the original does not decode".to_owned())
+                let why = still.not_decoded;
+                Made::Failed(why.unwrap_or_else(|| "the original does not decode".to_owned()))
             }
         })
     }
