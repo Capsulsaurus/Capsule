@@ -236,6 +236,9 @@ pub struct PlanCounts {
     /// same file already reports as a `SkipError`, so it is not double-charged as import bytes.
     /// Where the files were not read, a file counts unless an original in the library has its size.
     pub total_size: u64,
+    /// The photos to import that the library had and of which nothing is left, so that they come in as
+    /// new ones. After a run, those of them that are in the library again.
+    pub lost_before: usize,
 }
 
 /// Output of Phase 2 (plan).
@@ -250,8 +253,8 @@ pub struct ImportActionPlan {
     /// ([`plan_by_reading`]) knows of any, and its `actions` have them no more. An import finds the
     /// others as it reads them.
     pub unfit: Vec<(PathBuf, ImportOutcome)>,
-    /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
-    /// files ([`plan_by_reading`]) knows of any.
+    /// The photos and videos that are not plainly sound, by path, but for the copies of a file of the
+    /// plan. Only a plan that read the files ([`plan_by_reading`]) knows of any.
     pub suspects: BTreeMap<PathBuf, Suspect>,
     /// The files whose photo the library knows and whose original it lost, and what becomes of them.
     /// Only [`look_at_held`](Self::look_at_held) finds any.

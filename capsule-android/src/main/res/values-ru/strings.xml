@@ -665,7 +665,9 @@
     <string name="app_import_folders_count_failed">Не удалось прочитать или импортировать: %s</string>
     <string name="app_import_folders_count_import_time">Без даты, поэтому получили время импорта: %s</string>
     <string name="app_import_folders_count_imported">Импортировано: %s</string>
+    <string name="app_import_folders_count_left_damaged">Повреждённые файлы и то, что к ним относится. Они остаются на месте: %s</string>
     <string name="app_import_folders_count_links">Ссылки на папки, не открывались: %s</string>
+    <string name="app_import_folders_count_lost_before">Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: %s</string>
     <string name="app_import_folders_count_no_preview">В формате, который Capsule пока не показывает: %s</string>
     <string name="app_import_folders_count_not_joined">Импортировано, но показано отдельно от своего фото: %s</string>
     <string name="app_import_folders_count_not_reached">Не обработано до остановки: %s</string>

@@ -3339,11 +3339,6 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
-  "app.import_folders.count.left_damaged": {
-    "message": "損壞的檔案及其附屬檔案，保留在原處：{count}",
-    "origin": "machine",
-    "source": "78a86c24b469ce69"
-  },
   "app.import_folders.count.excluded": {
     "message": "依你的要求排除：{count}",
     "origin": "machine",
@@ -3364,10 +3359,20 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "損壞的檔案及其附屬檔案，保留在原處：{count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "指向檔案夾的連結（未跟隨）：{count}",
     "origin": "machine",
     "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.lost_before": {
+    "message": "圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：{count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
   },
   "app.import_folders.count.no_preview": {
     "message": "Capsule 尚無法顯示的格式：{count}",

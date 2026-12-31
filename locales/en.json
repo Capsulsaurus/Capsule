@@ -2671,10 +2671,6 @@
     "message": "Empty files that are no photos or videos by their names. They stay where they are: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files that have no content and are not photos or videos, such as marker files. They are not imported, and nothing is wrong."
   },
-  "app.import_folders.count.left_damaged": {
-    "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
-    "context": "Line of the report of a check or an import. {count} is a number of files that have no content and are not photos or videos, such as marker files. They are not imported, and nothing is wrong."
-  },
   "app.import_folders.count.excluded": {
     "message": "Left out as you asked: {count}",
     "context": "Line of the report of a check or an import. {count} is a number of files."
@@ -2691,6 +2687,10 @@
     "message": "Imported: {count}",
     "context": "Line of the report of an import. {count} is a number of files."
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are damaged, for example cut short, and of the metadata files that belong to them. They are not imported."
+  },
   "app.import_folders.count.links": {
     "message": "Links to folders, not followed: {count}",
     "context": "Line of the report of a check or an import. A symbolic link to a folder is not opened. {count} is a number of links."
@@ -2706,6 +2706,10 @@
   "app.import_folders.count.not_reached": {
     "message": "Not reached before it stopped: {count}",
     "context": "Line of the report of an import that stopped early. {count} is a number of files."
+  },
+  "app.import_folders.count.lost_before": {
+    "message": "Photos that the library had lost and that come in as new ones, without their old album, edits and rating: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of photos that the library knew and of which no file was left. The import takes them for new photos. It is used before and after the import."
   },
   "app.import_folders.count.put_back": {
     "message": "Originals that the library had lost and that come back from these files: {count}",

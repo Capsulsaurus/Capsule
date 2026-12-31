@@ -22,6 +22,7 @@ fn report() -> DryRunReport {
         duplicates: 1,
         errors: 1,
         total_size: 160,
+        lost_before: 0,
     };
     let forecast = vec![
         (

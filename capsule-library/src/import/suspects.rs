@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat};
-use crate::import::planner::ImportActionPlan;
+use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
 use crate::lifecycle::Workspace;
 
 /// The most files that one damaged file is compared with.
@@ -161,16 +161,20 @@ impl Looks {
         }
     }
 
-    /// The suspects among the files that `plan` imports or leaves because they are damaged. A copy of
-    /// a file that is imported or held is told of as that.
+    /// The suspects among the files of `plan`, but for the copies of another file of it. One that the
+    /// library knows is among them, because the library may have lost it, and then it is imported.
     pub(crate) fn of_plan(
         &self,
         plan: &ImportActionPlan,
         db: &DatabaseDriver,
     ) -> Result<BTreeMap<PathBuf, Suspect>, rusqlite::Error> {
-        let imports = plan.actions.iter().filter(|(_, d)| d.imports());
-        let wanted: HashSet<&Path> = imports
-            .flat_map(|(c, d)| c.source_paths.iter().filter(|path| !d.holds(path)))
+        let copies = |d: &ImportDecision, path: &Path| {
+            let by = |held: &HeldMember| matches!(held.by, Holder::EarlierFile { .. });
+            d.held().iter().any(|held| held.path == path && by(held))
+        };
+        let files = plan.actions.iter();
+        let wanted: HashSet<&Path> = files
+            .flat_map(|(c, d)| c.source_paths.iter().filter(|path| !copies(d, path)))
             .chain(plan.unfit.iter().map(|(path, _)| path))
             .map(PathBuf::as_path)
             .collect();

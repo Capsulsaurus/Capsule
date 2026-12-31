@@ -3339,11 +3339,6 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
-  "app.import_folders.count.left_damaged": {
-    "message": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: {count}",
-    "origin": "machine",
-    "source": "78a86c24b469ce69"
-  },
   "app.import_folders.count.excluded": {
     "message": "Wie gewünscht ausgelassen: {count}",
     "origin": "machine",
@@ -3364,10 +3359,20 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "Verknüpfungen zu Ordnern, nicht verfolgt: {count}",
     "origin": "machine",
     "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.lost_before": {
+    "message": "Fotos, die der Bibliothek verloren gingen und als neue hereinkommen, ohne ihr früheres Album, ihre Bearbeitungen und ihre Bewertung: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
   },
   "app.import_folders.count.no_preview": {
     "message": "In einem Format, das Capsule noch nicht anzeigen kann: {count}",

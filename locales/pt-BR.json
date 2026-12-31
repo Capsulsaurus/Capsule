@@ -3339,11 +3339,6 @@
     "origin": "machine",
     "source": "78a86c24b469ce69"
   },
-  "app.import_folders.count.left_damaged": {
-    "message": "Arquivos danificados e o que pertence a eles. Ficam onde estão: {count}",
-    "origin": "machine",
-    "source": "78a86c24b469ce69"
-  },
   "app.import_folders.count.excluded": {
     "message": "Deixados de fora como você pediu: {count}",
     "origin": "machine",
@@ -3364,10 +3359,20 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Arquivos danificados e o que pertence a eles. Ficam onde estão: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "Links para pastas, não seguidos: {count}",
     "origin": "machine",
     "source": "cb9b20f92b309851"
+  },
+  "app.import_folders.count.lost_before": {
+    "message": "Fotos que a biblioteca tinha perdido e que entram como novas, sem o álbum, as edições e a classificação de antes: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
   },
   "app.import_folders.count.no_preview": {
     "message": "Em um formato que o Capsule ainda não mostra: {count}",

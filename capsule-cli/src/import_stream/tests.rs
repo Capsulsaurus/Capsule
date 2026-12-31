@@ -48,6 +48,7 @@ fn the_report_names_what_was_not_taken() {
         halted: None,
         not_joined: Vec::new(),
         nothing_read: false,
+        lost_before: 0,
     };
     run.outcomes[0].attributes = vec!["user.xdg.tags".to_owned()];
     let report = StreamImportReport::new(&plan, &run);
@@ -171,6 +172,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         halted: None,
         not_joined: Vec::new(),
         nothing_read: false,
+        lost_before: 0,
     };
     let report = StreamImportReport::new(&plan, &run);
     assert_eq!((report.released, report.duplicates), (1, 1));

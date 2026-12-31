@@ -665,7 +665,9 @@
     <string name="app_import_folders_count_failed">无法读取或导入：%s</string>
     <string name="app_import_folders_count_import_time">没有日期，已使用导入时间：%s</string>
     <string name="app_import_folders_count_imported">已导入：%s</string>
+    <string name="app_import_folders_count_left_damaged">损坏的文件及其附属文件，保留在原处：%s</string>
     <string name="app_import_folders_count_links">指向文件夹的链接（未跟随）：%s</string>
+    <string name="app_import_folders_count_lost_before">资料库丢失后作为新照片导入、不带原来的相簿、编辑和评分的照片：%s</string>
     <string name="app_import_folders_count_no_preview">Capsule 尚无法显示的格式：%s</string>
     <string name="app_import_folders_count_not_joined">已导入，但与所属照片分开显示：%s</string>
     <string name="app_import_folders_count_not_reached">停止前未处理：%s</string>
