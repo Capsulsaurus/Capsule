@@ -192,7 +192,14 @@ impl Job {
         Ok(match still.decoded {
             Ok(decoded) => match encode_still_derivatives(&decoded, &self.lacks.wanted) {
                 Ok(encoded) => Made::Encoded(encoded),
-                Err(error) => Made::Failed(error.to_string()),
+                Err(error) => {
+                    tracing::warn!(
+                        path = %self.original.display(),
+                        %error,
+                        "derivatives: a picture that was read could not be encoded"
+                    );
+                    Made::Failed(error.in_plain_words())
+                }
             },
             Err(DerivativeStatus::DeferredNoCodec) => Made::NoCodec,
             Err(DerivativeStatus::NotAKnownStill) => Made::NotAPicture,

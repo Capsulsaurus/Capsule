@@ -57,14 +57,17 @@ fn a_preview_is_decoded_and_downscaled_to_the_edge() {
 #[test]
 fn a_panicking_codec_costs_the_preview_only() {
     let reason = decode_preview(&Panicking, own(b"bytes", "jpg"), 100).expect_err("no preview");
-    assert_eq!(reason, MediaError::DecoderPanic.to_string());
+    assert_eq!(reason, MediaError::DecoderPanic.in_plain_words());
 }
 
 #[test]
 fn bytes_that_are_no_image_say_why() {
     let reason =
         decode_preview(&RawshiftDecoder, own(b"not an image", "jpg"), 100).expect_err("no preview");
-    assert!(!reason.is_empty());
+    assert!(
+        reason.starts_with("the picture could not be read"),
+        "{reason}"
+    );
 }
 
 /// A 16x8 baseline JPEG, flat orange: the embedded preview the pane tests stand in for one a

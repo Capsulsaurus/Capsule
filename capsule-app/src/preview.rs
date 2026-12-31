@@ -86,7 +86,10 @@ impl Original<'_> {
                 "it came through an upload link, and {format} stills from there are not decoded"
             ));
         }
-        media::decode_guarded(decoder, self.bytes, self.ext).map_err(|e| e.to_string())
+        media::decode_guarded(decoder, self.bytes, self.ext).map_err(|error| {
+            tracing::warn!(ext = self.ext, %error, "preview: an original was not decoded");
+            error.in_plain_words()
+        })
     }
 }
 
