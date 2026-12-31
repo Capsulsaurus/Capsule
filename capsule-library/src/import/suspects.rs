@@ -323,7 +323,11 @@ fn look_in_library(
             let named: Option<Uuid> = id.parse().ok();
             let mut found = named.filter(|id| holds(workspace, id, path, damage));
             if found.is_none() {
-                tracing::debug!(path = %path.display(), asset = %id, "import: a photo is no whole copy; it is in the trash or its original does not have the bytes");
+                if named.is_some_and(|id| workspace.is_trashed(&id)) {
+                    tracing::debug!(path = %path.display(), asset = %id, "import: a photo in the trash is no whole copy");
+                } else {
+                    tracing::warn!(path = %path.display(), asset = %id, "import: the original of a photo is not here, is damaged, or does not have the bytes that its record says");
+                }
                 let hash = named.and_then(|id| workspace.asset(&id));
                 let same = match hash {
                     Some(asset) => workspace.db().ids_by_hash(&asset.sidecar.hash.to_hex())?,
