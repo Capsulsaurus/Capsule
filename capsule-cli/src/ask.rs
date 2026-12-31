@@ -4,6 +4,7 @@ use std::io::{BufRead as _, IsTerminal as _};
 use std::path::Path;
 
 use capsule_library::lifecycle::Workspace;
+use dialoguer::console::Term;
 use dialoguer::{Confirm, Password};
 use eyre::{Result, eyre};
 use zeroize::Zeroizing;
@@ -105,9 +106,49 @@ pub(crate) fn new_secret(prompt: &str, repeat: &str, mismatch: &str) -> Result<Z
     Password::new()
         .with_prompt(prompt)
         .with_confirmation(repeat, mismatch)
-        .interact()
+        .interact_on(&terminal())
         .map(Zeroizing::new)
-        .map_err(|e| eyre!("Failed to read password: {e}"))
+        .map_err(|error| not_read(&error))
+}
+
+/// Where a secret is asked for: stderr, or the terminal itself where stderr is piped away and somebody
+/// still types there, as with `2>&1 | tee`.
+pub(crate) fn terminal() -> Term {
+    if !std::io::stderr().is_terminal()
+        && std::io::stdin().is_terminal()
+        && let Some(term) = own_terminal()
+    {
+        return term;
+    }
+    Term::stderr()
+}
+
+#[cfg(unix)]
+fn own_terminal() -> Option<Term> {
+    let tty = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/tty");
+    let tty = tty.inspect_err(|error| tracing::debug!(%error, "there is no terminal to ask at"));
+    let tty = tty.ok()?;
+    Some(Term::read_write_pair(tty.try_clone().ok()?, tty))
+}
+
+#[cfg(not(unix))]
+fn own_terminal() -> Option<Term> {
+    None
+}
+
+/// Why no secret was read, with what to do without a terminal.
+pub(crate) fn not_read(error: &dialoguer::Error) -> eyre::Report {
+    let dialoguer::Error::IO(cause) = error;
+    if cause.kind() == std::io::ErrorKind::NotConnected {
+        return eyre!(
+            "Failed to read password: there is no terminal to ask at. Pipe it in and add the option \
+             for that, --passphrase-stdin for the passphrase of a library."
+        );
+    }
+    eyre!("Failed to read password: {error}")
 }
 
 /// Whether the first passphrase given to the library at `library` becomes its own. Not where there

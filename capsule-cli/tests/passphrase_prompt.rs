@@ -23,7 +23,11 @@ const CHOSEN: &str = "a passphrase typed twice alike";
 const BOUND: Duration = Duration::from_secs(90);
 
 fn capsule(home: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_capsule"));
+    program(env!("CARGO_BIN_EXE_capsule"), home, args)
+}
+
+fn program(name: &str, home: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(name);
     command
         .args(args)
         .env("NO_COLOR", "1")
@@ -136,6 +140,45 @@ fn a_new_passphrase_is_typed_twice_before_anything_is_imported() {
     let screen = at_a_terminal(home, &list, &[("Library passphrase", CHOSEN)]);
     assert!(!screen.contains("New library passphrase"), "{screen}");
     assert!(screen.contains("jpg"), "{screen}");
+}
+
+/// `2>&1 | tee` takes stderr away from the terminal, and the passphrase is asked for there all the same.
+/// Without a terminal the option is named. `setsid` gives the shell the test's terminal as its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_passphrase_is_asked_for_at_the_terminal_when_the_output_is_piped() {
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let home = scratch.path();
+    let library = home.join("library");
+    let at = library.to_str().expect("scratch paths are UTF-8");
+    let photo = home.join("photo.jpg");
+    std::fs::write(&photo, b"\xFF\xD8\xFF\xD9").expect("write a photo");
+    let made = capsule(home, &["library", "init", at]).output();
+    assert!(made.expect("run capsule").status.success());
+    let import = r#""$0" import "$1" --library "$2" 2>&1 | cat"#;
+    let args = [
+        "--ctty",
+        "sh",
+        "-c",
+        import,
+        env!("CARGO_BIN_EXE_capsule"),
+        photo.to_str().expect("scratch paths are UTF-8"),
+        at,
+    ];
+    let answers = [
+        ("New library passphrase", CHOSEN),
+        ("Repeat the library passphrase", CHOSEN),
+    ];
+    let screen = typed_into(program("setsid", home, &args), &answers);
+    assert!(screen.contains("1 file was imported"), "{screen}");
+
+    let nobody = capsule(home, &["library", "list", "--library", at])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run capsule");
+    let said = String::from_utf8_lossy(&nobody.stderr);
+    assert!(!nobody.status.success(), "{said}");
+    assert!(said.contains("--passphrase-stdin"), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

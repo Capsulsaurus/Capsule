@@ -596,6 +596,26 @@ fn a_file_that_is_not_with_its_photo_makes_the_run_partial() {
     );
 }
 
+/// A file that is in another album than the one beside it is told of apart, because running the same
+/// import again changes nothing.
+#[test]
+fn a_file_in_another_album_than_the_one_beside_it_makes_the_run_partial() {
+    let mut summary = summary();
+    summary.outcomes.pop();
+    summary.not_joined.push(NotJoined {
+        path: "/src/a.arw".into(),
+        asset_id: Uuid::from_u128(9),
+        kind: JoinKind::Album,
+        reason: "it is elsewhere".to_owned(),
+    });
+    let report = ImportReport::new(6, 6, &summary);
+    assert_eq!(report.shortfall().unwrap().kind, Kind::Partial);
+    let told = report.left_undone().unwrap();
+    assert!(told.starts_with("1 file(s) are in another album"), "{told}");
+    assert!(!told.contains("run the same command again"), "{told}");
+    assert_eq!(report.not_joined[0].kind, "album");
+}
+
 #[test]
 fn a_lost_original_is_named_where_it_is_counted() {
     let lost = ImportOutcome::OriginalLost {

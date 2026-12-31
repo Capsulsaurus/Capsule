@@ -236,18 +236,21 @@ impl<'a> Reader<'a> {
         Ok(read)
     }
 
-    /// How many of the `imported` files were not checked for damage, by the ending of their name.
+    /// Which of the `imported` files were not checked for damage, and how many by the ending of their
+    /// name.
     pub(crate) fn not_checked<'p>(
         &self,
         imported: impl Iterator<Item = &'p Path>,
-    ) -> BTreeMap<String, usize> {
+    ) -> (BTreeMap<String, usize>, Vec<PathBuf>) {
         let paths = self.not_checked.lock();
         let paths = paths.unwrap_or_else(PoisonError::into_inner);
         let mut kinds = BTreeMap::new();
+        let mut files = Vec::new();
         for path in imported.filter(|path| paths.contains(*path)) {
             *kinds.entry(ending(path)).or_insert(0) += 1;
+            files.push(path.to_path_buf());
         }
-        kinds
+        (kinds, files)
     }
 
     /// The files of `outcomes` that were left because they are damaged, and what each is a copy of:

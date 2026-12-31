@@ -34,8 +34,8 @@ use crate::import::attributes;
 use crate::import::empty::{DamagedFile, EmptyFile};
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor::{
-    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, filled_of, held_sizes, record_unfit,
-    seen_size, trouble_behind, volume_trouble,
+    Decided, Held, HeldAssets, NotEnoughSpace, RunCopies, filled_of, held_sizes, in_other_albums,
+    record_unfit, seen_size, trouble_behind, volume_trouble,
 };
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -253,6 +253,10 @@ pub struct StreamingReport {
     pub damaged: BTreeMap<PathBuf, Suspect>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
     pub not_checked: BTreeMap<String, usize>,
+    /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
+    pub not_checked_files: Vec<PathBuf>,
+    /// The id of the run. `None` when it had nothing to start.
+    pub run_id: Option<Uuid>,
     /// Set when the window halted before draining the plan; `None` on a clean drain.
     pub halted: Option<StreamHalt>,
     /// As that of an [`ImportExecutionSummary`](crate::import::ImportExecutionSummary).
@@ -481,7 +485,10 @@ where
     for (path, note) in &plan.notes {
         record.skipped(path, plan.seen(path), &ImportOutcome::from(note));
     }
-    let mut report = StreamingReport::default();
+    let mut report = StreamingReport {
+        run_id: Some(record.run_id()),
+        ..StreamingReport::default()
+    };
     let empty = record_unfit(&mut record, &plan.unfit, |path| plan.seen(path));
     report.outcomes.extend(empty.into_iter().map(settled));
     crate::import::steady::begin();
@@ -571,11 +578,19 @@ where
         Some((outcome.source_path.as_path(), end))
     });
     report.damaged = reader.damaged(workspace, &ends.collect());
-    let imported = report.outcomes.iter().filter(|outcome| {
+    let is_made = |outcome: &StreamedOutcome| {
         use StreamedState::{Released, Retained, UploadHalted};
         matches!(outcome.state, Released | Retained(_) | UploadHalted)
+    };
+    let became = report.outcomes.iter().filter_map(|outcome| {
+        let became = (outcome.asset_id?, is_made(outcome));
+        Some((outcome.source_path.as_path(), became))
     });
-    report.not_checked = reader.not_checked(imported.map(|it| it.source_path.as_path()));
+    let apart = in_other_albums(workspace, plan, &copies, &rejoined, &became.collect());
+    report.not_joined.extend(apart);
+    let imported = report.outcomes.iter().filter(|outcome| is_made(outcome));
+    (report.not_checked, report.not_checked_files) =
+        reader.not_checked(imported.map(|it| it.source_path.as_path()));
     tracing::info!(
         damaged = report.damaged.len(),
         not_checked = report.not_checked.values().sum::<usize>(),

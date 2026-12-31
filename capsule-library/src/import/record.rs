@@ -40,6 +40,9 @@ pub(crate) const RECORDS_DIR: &str = ".library/imports";
 
 const EXTENSION: &str = "jsonl";
 
+/// What the report of a run ends with. It is for people: nothing reads it but to print it again.
+const REPORT_EXTENSION: &str = "report.txt";
+
 /// The version of the line format of a run that copies.
 const FORMAT: u32 = 1;
 
@@ -321,6 +324,10 @@ pub(crate) struct RunRecorder {
 }
 
 impl RunRecorder {
+    pub(crate) const fn run_id(&self) -> Uuid {
+        self.run_id
+    }
+
     /// Start the record of a new run.
     ///
     /// # Errors
@@ -664,6 +671,38 @@ impl ImportRecords {
         }
         ids.sort_unstable();
         Ok(ids)
+    }
+
+    /// Where the report of the run `run_id` is kept.
+    #[must_use]
+    pub fn report_path(&self, run_id: Uuid) -> PathBuf {
+        let dir = self.root.join(RECORDS_DIR);
+        dir.join(format!("{run_id}.{REPORT_EXTENSION}"))
+    }
+
+    /// Keep `text` as the report of the run `run_id`, and return where.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be written. The record of the run does not depend on it.
+    pub fn keep_report(&self, run_id: Uuid, text: &str) -> io::Result<PathBuf> {
+        let path = self.report_path(run_id);
+        write_durable(&path, text.as_bytes())?;
+        tracing::debug!(%run_id, bytes = text.len(), "import record: the report is kept");
+        Ok(path)
+    }
+
+    /// The report of the run `run_id`, or `None` when none was kept.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read.
+    pub fn report(&self, run_id: Uuid) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.report_path(run_id)) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// The run `run_id`.

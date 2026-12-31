@@ -278,7 +278,7 @@ fn run_batches(
         ImportMode::Copy | ImportMode::Move => None,
     };
     let groups = recorded_groups(workspace);
-    let (plan, rejoined) = rejoin(plan, workspace, &groups);
+    let (plan, rejoined) = rejoin(plan, workspace, &groups, config.folders.as_ref());
     let plan = plan.as_ref();
     let available = ensure_space(plan, workspace, config)?;
     // What waits in staging must leave most of a small volume to the files that are kept.
@@ -304,6 +304,7 @@ fn run_batches(
     crate::import::steady::begin();
     let mut summary = ImportExecutionSummary {
         not_joined: in_catalog_batch(workspace, |workspace| join_apart(workspace, &groups))?,
+        run_id: Some(record.run_id()),
         ..ImportExecutionSummary::default()
     };
     drop(groups);
@@ -472,9 +473,23 @@ fn run_batches(
     let ends = summary.outcomes.iter();
     let ends = ends.filter_map(|(path, outcome)| Some((path.as_path(), run_end(outcome)?)));
     summary.damaged = reader.damaged(workspace, &ends.collect());
+    let became = summary.outcomes.iter().filter_map(|(path, outcome)| {
+        let became = match outcome {
+            ImportOutcome::Imported { asset_id, .. } => (*asset_id, true),
+            ImportOutcome::DuplicateSkipped { existing_uuid } => {
+                (existing_uuid.parse().ok()?, false)
+            }
+            ImportOutcome::OriginalPutBack { asset_id } => (*asset_id, false),
+            _ => return None,
+        };
+        Some((path.as_path(), became))
+    });
+    let apart = in_other_albums(workspace, plan, &copies, &rejoined, &became.collect());
+    summary.not_joined.extend(apart);
     let imported = summary.outcomes.iter();
     let imported = imported.filter(|(_, it)| matches!(it, ImportOutcome::Imported { .. }));
-    summary.not_checked = reader.not_checked(imported.map(|(path, _)| path.as_path()));
+    (summary.not_checked, summary.not_checked_files) =
+        reader.not_checked(imported.map(|(path, _)| path.as_path()));
     on_event(ImportProgressEvent::ImportCompleted {
         summary: summary.clone(),
     });
@@ -879,6 +894,11 @@ impl<'a> RunCopies<'a> {
             own.fill_from(record);
         }
         folded
+    }
+
+    /// The bytes of the file at `path`, if it was read and is no sidecar.
+    fn hash_of(&self, path: &Path) -> Option<Hash32> {
+        self.hashes.get(path).copied()
     }
 
     /// The files with the bytes of `path`, itself left out.
@@ -1454,6 +1474,72 @@ fn execute_candidate(
     not_joined.append(&mut held.not_joined);
 
     Ok(outcomes)
+}
+
+/// The photo files of a run that are in another album than a file beside them, which one stack would
+/// have held otherwise. `became` says which asset has the bytes of each file, and whether this run made
+/// it. A group of which the run made nothing is not told of again.
+///
+/// A file that was not imported is known by its bytes, since a copy may stand in for it. One that could
+/// not be read is not known, so nobody learns here that a copy of it went into another album.
+pub(crate) fn in_other_albums(
+    workspace: &Workspace,
+    plan: &ImportActionPlan,
+    copies: &RunCopies<'_>,
+    rejoined: &Rejoined,
+    became: &HashMap<&Path, (Uuid, bool)>,
+) -> Vec<NotJoined> {
+    let made: HashMap<Uuid, Hash32> = became
+        .values()
+        .filter(|(_, is_made)| *is_made)
+        .filter_map(|(id, _)| Some((*id, workspace.asset(id)?.sidecar.hash)))
+        .collect();
+    let by_hash: HashMap<Hash32, Uuid> = made.iter().map(|(id, hash)| (*hash, *id)).collect();
+    let mut told = HashSet::new();
+    let mut apart = Vec::new();
+    for (candidate, _) in &plan.actions {
+        let photos = candidate.members.iter();
+        let photos = photos.filter(|(_, role)| *role != MemberRole::Sidecar);
+        let photos: Vec<(&Path, Uuid, Uuid)> = photos
+            .filter_map(|(path, _)| {
+                let id = became.get(&**path).map(|(id, _)| *id);
+                let id = id.or_else(|| rejoined.asset(path));
+                let id = id.or_else(|| by_hash.get(&copies.hash_of(path)?).copied())?;
+                let asset = workspace
+                    .asset(&id)
+                    .filter(|_| !workspace.is_trashed(&id))?;
+                Some((&**path, id, asset.album_id))
+            })
+            .collect();
+        let Some((first, _, album)) = photos.first() else {
+            continue;
+        };
+        if !photos.iter().any(|(_, id, _)| made.contains_key(id)) {
+            continue;
+        }
+        let name = |album: &Uuid| {
+            let name = workspace.album_name(album);
+            name.map_or_else(|| album.to_string(), |name| format!("{name:?}"))
+        };
+        for (path, asset_id, other) in &photos {
+            if other == album || !told.insert(*asset_id) {
+                continue;
+            }
+            tracing::warn!(path = %path.display(), %asset_id, beside = %first.display(), "import: two files of one photo are in two albums");
+            apart.push(NotJoined {
+                path: path.to_path_buf(),
+                asset_id: *asset_id,
+                kind: JoinKind::Album,
+                reason: format!(
+                    "it is in the album {}, and {} is in the album {}",
+                    name(other),
+                    first.display(),
+                    name(album)
+                ),
+            });
+        }
+    }
+    apart
 }
 
 /// The size of the member `path` when it was read.

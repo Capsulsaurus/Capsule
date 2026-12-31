@@ -202,14 +202,15 @@ pub struct StrandedFile {
 }
 
 /// A file that is in the library but could not be put with the photo beside it. It is shown by itself,
-/// and the same command tries again.
+/// and the same command tries again, unless the two are in two albums.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotJoinedFile {
     /// The source file.
     pub path: String,
     /// The asset that holds it.
     pub asset_id: String,
-    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like.
+    /// What it could not join: `photo` for a sidecar, `stack` for the RAW of a JPEG and the like,
+    /// `album` for one of those that is in another album than the file beside it.
     pub kind: &'static str,
     /// Why.
     pub error: String,
@@ -223,6 +224,7 @@ impl From<&NotJoined> for NotJoinedFile {
             kind: match file.kind {
                 JoinKind::Photo => "photo",
                 JoinKind::Stack => "stack",
+                JoinKind::Album => "album",
             },
             error: file.reason.clone(),
         }
@@ -240,12 +242,30 @@ impl NotJoinedFile {
 }
 
 /// What is said of files that are not with the photo beside them.
-pub(crate) const NOT_JOINED: &str = "file(s) are in the library but could not be put with the photo beside \
+const NOT_JOINED: &str = "file(s) are in the library but could not be put with the photo beside \
      them, so they are shown by themselves; run the same command again to try again";
 
+/// What is said of files that are in another album than the file beside them.
+const PARTED: &str = "file(s) are in another album than the file beside them, such as the RAW of a \
+     JPEG, so the two are no stack";
+
+/// How many of `files` could not be put with the photo beside them, and how many are in another album.
+fn apart(files: &[NotJoinedFile]) -> [(usize, &'static str); 2] {
+    let parted = files.iter().filter(|file| file.kind == "album").count();
+    [(files.len() - parted, NOT_JOINED), (parted, PARTED)]
+}
+
+/// Say how many `files` are not with the photo beside them.
+pub(crate) fn say_apart(facts: &mut Facts, files: &[NotJoinedFile]) {
+    for (count, what) in apart(files) {
+        facts.attention(count, what, what);
+    }
+}
+
 /// How many files are not with the photo beside them, and what to do.
-pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
-    (count > 0).then(|| format!("{count} {NOT_JOINED}."))
+pub(crate) fn not_joined_sentences(files: &[NotJoinedFile]) -> impl Iterator<Item = String> {
+    let apart = apart(files).into_iter().filter(|(count, _)| *count > 0);
+    apart.map(|(count, what)| format!("{count} {what}."))
 }
 
 /// A damaged file that was not imported.
@@ -409,6 +429,8 @@ pub struct ImportReport {
     pub not_reached: usize,
     /// Files were to be read and each failed as those of a dead disk do.
     pub nothing_read: bool,
+    /// The file of the library that keeps this report for people, with every file of the run by name.
+    pub report_file: Option<String>,
     /// The originals of earlier imports that are in the library without being photos of it.
     pub stranded: Vec<StrandedFile>,
     /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
@@ -478,6 +500,7 @@ impl ImportReport {
             stopped: summary.stopped.as_ref().map(StoppedEarly::from),
             not_reached: summary.not_reached,
             nothing_read: summary.nothing_read,
+            report_file: None,
             stranded: Vec::new(),
             not_joined: summary.not_joined.iter().map(Into::into).collect(),
             outcomes,
@@ -523,7 +546,7 @@ impl ImportReport {
         parts.extend(empty_sentence(self.empty));
         parts.extend(damaged_sentence(self.damaged));
         parts.extend(stranded_sentence(self.stranded.len()));
-        parts.extend(not_joined_sentence(self.not_joined.len()));
+        parts.extend(not_joined_sentences(&self.not_joined));
         let to_go = self.not_reached;
         match &self.stopped {
             None => {}
@@ -925,7 +948,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     );
     facts.named(at(FileImportStatus::LeftInPlace), IN_THE_RECORD);
     facts.attention(report.stranded.len(), STRANDED, STRANDED);
-    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_apart(&mut facts, &report.not_joined);
     say_set_aside(
         &mut facts,
         report.sidecars_without_pair,

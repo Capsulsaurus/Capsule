@@ -3424,3 +3424,254 @@ fn the_first_imported_member_stands_for_the_stack() {
         assert_eq!(role_in_stack(is_stacked, declared, imported), role);
     }
 }
+
+/// Import `sources` with their folders as albums, and stop after `candidates` of them.
+fn import_folders_until(
+    ws: &mut Workspace,
+    sources: &[PathBuf],
+    candidates: usize,
+) -> ImportExecutionSummary {
+    let scanned = scan(sources).unwrap();
+    let config = ImportConfig {
+        folders: Some(FolderAlbums::new(&scanned, sources, &ws.albums()).unwrap()),
+        ..ImportConfig::default()
+    };
+    let planned = plan(&scanned, ws.db(), &config).unwrap();
+    let token = CancellationToken::new();
+    let done = std::cell::Cell::new(0);
+    let on_event = |event| {
+        if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+            done.set(done.get() + 1);
+            if done.get() == candidates {
+                token.cancel();
+            }
+        }
+    };
+    execute(&planned, ws, &config, on_event, &token).unwrap()
+}
+
+/// The name of the album of each file by the name it had, and how many files each stack has.
+fn albums_and_stacks(ws: &Workspace) -> (Vec<(String, String)>, Vec<usize>) {
+    let mut albums = Vec::new();
+    let mut stacks: HashMap<Uuid, usize> = HashMap::new();
+    for id in ws.asset_ids() {
+        let asset = ws.asset(&id).unwrap();
+        let album = ws.album_name(&asset.album_id).unwrap().to_owned();
+        albums.push((asset.sidecar.original_filename.clone().unwrap(), album));
+        if let Some(Some(stack)) = asset.sidecar.stack_membership.get() {
+            *stacks.entry(stack.stack_id).or_default() += 1;
+        }
+    }
+    albums.sort_unstable();
+    (albums, stacks.into_values().collect())
+}
+
+fn owned(albums: &[(&str, &str)]) -> Vec<(String, String)> {
+    let albums = albums.iter();
+    albums
+        .map(|(file, album)| ((*file).to_owned(), (*album).to_owned()))
+        .collect()
+}
+
+/// #2158: a newer copy of one file of a pair, in another folder, does not take it away from the other:
+/// in any order of the sources, and also when the import is stopped after any candidate.
+#[test]
+fn a_newer_copy_in_another_folder_does_not_part_a_pair() {
+    for copied in ["1.jpg", "1.arw"] {
+        for reversed in [false, true] {
+            for stop_after in [1, 2, 3, usize::MAX] {
+                let src = TempDir::new().unwrap();
+                let lib_dir = TempDir::new().unwrap();
+                let copy = format!("unsorted/copies/{copied}");
+                let bytes: &[u8] = if copied == "1.jpg" {
+                    b"jpeg"
+                } else {
+                    b"the raw"
+                };
+                write_files(
+                    src.path(),
+                    &[
+                        ("sorted/norway/1.arw", b"the raw"),
+                        ("sorted/norway/1.jpg", b"jpeg"),
+                        (&copy, bytes),
+                        ("unsorted/copies/2.jpg", b"another"),
+                    ],
+                );
+                plan_in_order(src.path(), &["unsorted/copies", "sorted/norway"]);
+                let mut sources = ["sorted", "unsorted"].map(|name| src.path().join(name));
+                if reversed {
+                    sources.reverse();
+                }
+                let mut ws = signed_workspace(lib_dir.path());
+                let first = import_folders_until(&mut ws, &sources, stop_after);
+                let second = import_folders_until(&mut ws, &sources, usize::MAX);
+                let when = format!("{copied}, {reversed}, stopped after {stop_after}");
+                assert_eq!(first.not_joined, [], "{when}");
+                assert_eq!(second.not_joined, [], "{when}");
+                let expected = [
+                    ("1.arw", "norway"),
+                    ("1.jpg", "norway"),
+                    ("2.jpg", "copies"),
+                ];
+                assert_eq!(
+                    albums_and_stacks(&ws),
+                    (owned(&expected), vec![2]),
+                    "{when}"
+                );
+            }
+        }
+    }
+}
+
+/// A pair that is parted all the same is named once: the copy came in before, two groups share a file,
+/// or a copy stands in for a file of the pair that could not be imported.
+#[test]
+fn a_pair_that_is_parted_is_named_once() {
+    let parted = |ws: &mut Workspace, src: &Path, spoil: &dyn Fn()| {
+        let sources = [src.to_path_buf()];
+        let scanned = scan(&sources).unwrap();
+        let config = ImportConfig {
+            folders: Some(folders_of(ws, src)),
+            ..ImportConfig::default()
+        };
+        let planned = plan(&scanned, ws.db(), &config).unwrap();
+        spoil();
+        let token = CancellationToken::new();
+        let summary = execute(&planned, ws, &config, noop_event, &token).unwrap();
+        let named: Vec<_> = summary
+            .not_joined
+            .iter()
+            .map(|it| (it.path.clone(), it.kind))
+            .collect();
+        let again = import_folders(ws, src, CullFlag::Neutral);
+        assert_eq!(again.not_joined, [], "told once");
+        named
+    };
+
+    // The copy is in the library.
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(src.path(), &[("b/1.jpg", b"jpeg")]);
+    import_folders(&mut ws, src.path(), CullFlag::Neutral);
+    write_files(src.path(), &[("a/1.jpg", b"jpeg"), ("a/1.arw", b"the raw")]);
+    let named = parted(&mut ws, src.path(), &|| {});
+    assert_eq!(named, [(src.path().join("a/1.arw"), JoinKind::Album)]);
+
+    // It is in the trash, where the user put it.
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::rename(src.path().join("a"), lib_dir.path().join("away")).unwrap();
+    import_folders(&mut ws, src.path(), CullFlag::Neutral);
+    let held = ws.asset_ids()[0];
+    ws.soft_delete(&held, 30).unwrap();
+    fs::rename(lib_dir.path().join("away"), src.path().join("a")).unwrap();
+    assert_eq!(parted(&mut ws, src.path(), &|| {}), []);
+
+    // Two pairs have one JPEG.
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(
+        src.path(),
+        &[
+            ("a/1.jpg", b"jpeg"),
+            ("a/1.arw", b"the raw"),
+            ("b/1.jpg", b"jpeg"),
+            ("b/1.arw", b"another raw"),
+        ],
+    );
+    plan_in_order(src.path(), &["a", "b"]);
+    let named = parted(&mut ws, src.path(), &|| {});
+    assert_eq!(named, [(src.path().join("b/1.arw"), JoinKind::Album)]);
+
+    // The files of a pair both came from other folders, into two albums, so nothing of it is new.
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    write_files(
+        src.path(),
+        &[
+            ("a/1.jpg", b"jpeg"),
+            ("a/1.arw", b"the raw"),
+            ("b/1.heic", b"heic"),
+            ("b/1.arw", b"another raw"),
+            ("c/1.jpg", b"jpeg"),
+            ("c/1.arw", b"another raw"),
+        ],
+    );
+    plan_in_order(src.path(), &["a", "b", "c"]);
+    let named = parted(&mut ws, src.path(), &|| {});
+    assert_eq!(named, [(src.path().join("c/1.arw"), JoinKind::Album)]);
+}
+
+/// The order of the run with folders as albums does not depend on that of the scan, and without them it
+/// is that of the dates alone.
+#[test]
+fn a_group_comes_before_what_may_be_a_copy_of_its_files_in_any_scan_order() {
+    let src = TempDir::new().unwrap();
+    // `3` has three files, `2a` and `2b` have two, and an empty RAW makes no pair.
+    let files: [(&str, &[u8]); 12] = [
+        ("alone/x.jpg", b"jpeg"),
+        ("alone/y.jpg", b"of no other size"),
+        ("empty/x.jpg", b"jpeg"),
+        ("empty/x.arw", b""),
+        ("2a/x.jpg", b"jpeg"),
+        ("2a/x.arw", b"raw"),
+        ("2b/x.jpg", b"jpeg"),
+        ("2b/x.arw", b"raw"),
+        ("3/x.jpg", b"jpeg"),
+        ("3/x.arw", b"raw"),
+        ("3/x.heic", b"heic."),
+        ("3/other.jpg", b"jpeg"),
+    ];
+    write_files(src.path(), &files);
+    plan_in_order(src.path(), &["alone", "empty", "2a", "2b", "3"]);
+    let sources = [src.path().to_path_buf()];
+    let ws_dir = TempDir::new().unwrap();
+    let ws = signed_workspace(ws_dir.path());
+    let mut scanned = scan(&sources).unwrap();
+    let order_of = |scanned: &capsule_core::import::scan::ScanResult, folders| {
+        let config = ImportConfig {
+            folders,
+            ..ImportConfig::default()
+        };
+        let planned = plan(scanned, ws.db(), &config).unwrap();
+        let names = planned.actions.iter().map(|(candidate, _)| {
+            let path = candidate.primary_path().strip_prefix(src.path()).unwrap();
+            path.to_string_lossy().into_owned()
+        });
+        names.collect::<Vec<_>>()
+    };
+    for _ in 0..scanned.candidates.len() {
+        scanned.candidates.rotate_left(1);
+        for _ in 0..2 {
+            scanned.candidates.reverse();
+            let folders = Some(folders_of(&ws, src.path()));
+            assert_eq!(
+                order_of(&scanned, folders),
+                [
+                    "alone/y.jpg",
+                    "3/x.jpg",
+                    "2a/x.jpg",
+                    "2b/x.jpg",
+                    "alone/x.jpg",
+                    "empty/x.jpg",
+                    "3/other.jpg",
+                ]
+            );
+            assert_eq!(
+                order_of(&scanned, None),
+                [
+                    "alone/x.jpg",
+                    "alone/y.jpg",
+                    "empty/x.jpg",
+                    "2a/x.jpg",
+                    "2b/x.jpg",
+                    "3/other.jpg",
+                    "3/x.jpg",
+                ]
+            );
+        }
+    }
+}

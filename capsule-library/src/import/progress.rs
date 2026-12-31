@@ -182,10 +182,14 @@ pub enum JoinKind {
     Photo,
     /// It is a member of a stack, such as the RAW of a JPEG.
     Stack,
+    /// It is a member of a stack too, but is in another album than the others, and no stack is in two.
+    /// No later import changes that.
+    Album,
 }
 
 /// A file that is in the library but not with the photo beside it, because the record that puts them
-/// together could not be written. It is shown by itself. The next import of both tries again.
+/// together could not be written or because they are in two albums. It is shown by itself. The next
+/// import of both tries again, unless they are in two albums.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotJoined {
     /// The file in the source.
@@ -210,6 +214,10 @@ pub struct ImportExecutionSummary {
     /// How many of the imported files are of a kind that is not checked for damage, by the ending of
     /// their name in lower case.
     pub not_checked: BTreeMap<String, usize>,
+    /// Those files, in the order they were imported in.
+    pub not_checked_files: Vec<PathBuf>,
+    /// The id of the run, which its record and its report are kept under.
+    pub run_id: Option<Uuid>,
     /// What the run decided of the candidates it came to, before it imported each.
     pub decided: PlanCounts,
     /// Why the run stopped early. `None` when it went through its whole plan.

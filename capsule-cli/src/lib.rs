@@ -16,9 +16,10 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig, ImportOutcome,
-    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
-    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan, scan_paths_watched,
+    DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig,
+    ImportExecutionSummary, ImportOutcome, ImportProgressEvent, ImportRecords, ImportStop,
+    KnownSources, ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter,
+    execute_with_source_metadata, plan, scan_paths_watched,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
@@ -50,6 +51,8 @@ use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
 use crate::import_report::folders::{Filed, FolderReport, map_folders};
 use crate::import_stop::ImportStopper;
+use crate::import_stream::StreamFileOutcome;
+use crate::kept_report::Kept;
 use crate::output::{Done, finish, print_json, print_json_list, say, say_block, tell};
 use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
@@ -93,6 +96,7 @@ mod imports;
 pub mod info;
 mod inspect;
 pub mod integrity;
+mod kept_report;
 mod left_behind;
 mod library;
 mod lost_records;
@@ -325,17 +329,86 @@ fn folder_report(
     Some(FolderReport::of_run(folders, plan, ws, loose, files))
 }
 
-/// Print which album each folder went into.
-fn print_folders(report: Option<&FolderReport>) {
-    for line in report.map_or_default(FolderReport::lines) {
-        say(&line);
+/// Which album each folder went into.
+fn folder_lines(report: Option<&FolderReport>) -> impl Iterator<Item = ColoredString> {
+    let lines = report.map_or_default(FolderReport::lines);
+    lines.into_iter().map(|line| line.as_str().normal())
+}
+
+/// The report of an import as a person reads it.
+fn import_lines(report: &import_report::ImportReport, nothing: bool) -> Vec<ColoredString> {
+    let mut lines: Vec<ColoredString> = folder_lines(report.folder_albums.as_ref()).collect();
+    if nothing {
+        lines.push("Nothing to import.".yellow());
     }
+    lines.extend(damaged_lines(&report.damaged_files));
+    lines.extend(summary_lines(&import_report::summary_lines(report)));
+    lines.extend(not_joined_lines(&report.not_joined));
+    lines
+}
+
+/// [`import_lines`] for an import with `--stream`.
+fn stream_lines(report: &import_stream::StreamImportReport) -> Vec<ColoredString> {
+    let with_reason = report.outcomes.iter().filter_map(|file| {
+        let reason = file.reason.as_deref()?;
+        Some(format!("  {}: {reason}", file.path).yellow())
+    });
+    let mut lines: Vec<ColoredString> = with_reason.collect();
+    lines.extend(folder_lines(report.folder_albums.as_ref()));
+    lines.extend(damaged_lines(&report.damaged_files));
+    lines.extend(summary_lines(&import_stream::summary_lines(report)));
+    lines.extend(not_joined_lines(&report.not_joined));
+    if let Some(moved) = &report.moved_duplicates {
+        lines.push(remote::move_release_line(moved).green());
+        let kept = moved.outcomes.iter().filter(|o| !o.released);
+        lines.extend(kept.map(|outcome| remote::kept_source_line(outcome).yellow()));
+    }
+    lines
+}
+
+/// Keep the report of the run that ended with `summary` in the library at `root`.
+fn keep_import_report(
+    root: &Path,
+    about: String,
+    lines: &[ColoredString],
+    summary: &ImportExecutionSummary,
+) -> Option<PathBuf> {
+    let mut files: Vec<_> = summary.outcomes.iter().collect();
+    files.sort_by_key(|(path, _)| path);
+    let files = files.into_iter();
+    Kept {
+        run_id: summary.run_id,
+        about,
+        lines,
+        not_checked: &summary.not_checked_files,
+        files: files
+            .map(|(path, outcome)| (*progress_line(path, outcome)).to_owned())
+            .collect(),
+    }
+    .keep(root)
+}
+
+/// What an import was asked for, in one line, with those of its `flags` that were given.
+fn about_import(paths: &[PathBuf], library: &Path, flags: &[(&str, bool)]) -> String {
+    let given = flags.iter().filter(|(_, is_given)| *is_given);
+    let given: Vec<&str> = given.map(|(flag, _)| *flag).collect();
+    let how = if given.is_empty() {
+        String::new()
+    } else {
+        format!(", with {}", given.join(" "))
+    };
+    format!(
+        "Import of {} into the library {}{how}",
+        display_paths(paths),
+        library.display()
+    )
 }
 
 /// The offer `capsule import` makes when the import would fill the library's volume, or not fit.
 fn stream_offer_line() -> &'static str {
-    "The library's volume has little or no room to spare for this import. Re-run with --stream to \
-     upload each file as it is imported and keep no local original."
+    "The library's volume has little or no room to spare for this import. Make room, or run it again \
+     with --stream if this library is on a server: it uploads each file as it is imported and keeps no \
+     local original."
 }
 
 /// `capsule import --stream` ([`import_stream`]) over a confirmed plan.
@@ -345,6 +418,7 @@ async fn import_streaming(
     config: &ImportConfig,
     source: &SourceMetadataIndex,
     stopper: &ImportStopper,
+    about: &str,
     json: bool,
 ) -> Result<()> {
     use capsule_library::import::StreamingEvent;
@@ -378,51 +452,44 @@ async fn import_streaming(
         }
     })?;
     report.folder_albums = folder_report(config, plan, ws, report.filed());
-    finish(json, &report, |report| {
-        for line in report
+    let lines = stream_lines(&report);
+    let kept = Kept {
+        run_id: report.run_id,
+        about: about.to_owned(),
+        lines: &lines,
+        not_checked: &report.not_checked_files,
+        files: report
             .outcomes
             .iter()
-            .filter(|o| o.reason.is_some())
-            .map(|o| format!("  {}: {}", o.path, o.reason.as_deref().unwrap_or_default()))
-        {
-            say(line.yellow());
-        }
-        print_folders(report.folder_albums.as_ref());
-        print_damaged(&report.damaged_files);
-        print_summary(&import_stream::summary_lines(report));
-        print_not_joined(&report.not_joined);
-        if let Some(moved) = &report.moved_duplicates {
-            say(remote::move_release_line(moved).green());
-            for outcome in moved.outcomes.iter().filter(|o| !o.released) {
-                say(remote::kept_source_line(outcome).yellow());
-            }
-        }
+            .map(StreamFileOutcome::line)
+            .collect(),
+    };
+    let kept = kept.keep(ws.root());
+    report.report_file = kept.as_ref().map(|path| path.display().to_string());
+    finish(json, &report, |_| {
+        kept_report::print(&lines, kept.as_deref())
     })
 }
 
-/// Print the summary of an import, whose first line says how it ended.
-fn print_summary(lines: &[String]) {
-    for (at, line) in lines.iter().enumerate() {
-        match line.as_str() {
-            _ if at == 0 => say(line.green()),
-            import_report::NEEDS_ATTENTION => say(line.yellow()),
-            line => say(line),
-        }
-    }
+/// The summary of an import, whose first line says how it ended.
+fn summary_lines(lines: &[String]) -> impl Iterator<Item = ColoredString> {
+    let lines = lines.iter().enumerate();
+    lines.map(|(at, line)| match line.as_str() {
+        line if at == 0 => line.green(),
+        import_report::NEEDS_ATTENTION => line.yellow(),
+        line => line.normal(),
+    })
 }
 
-/// Name each damaged file that an import left where it is, and its whole copy.
-fn print_damaged(files: &[import_report::DamagedFileLine]) {
-    for line in import_report::damaged_lines(files) {
-        say(line.yellow());
-    }
+/// Each damaged file that an import left where it is, and its whole copy.
+fn damaged_lines(files: &[import_report::DamagedFileLine]) -> impl Iterator<Item = ColoredString> {
+    let lines = import_report::damaged_lines(files).into_iter();
+    lines.map(|line| line.as_str().yellow())
 }
 
-/// Name each file that an import could not put with the photo beside it.
-fn print_not_joined(files: &[import_report::NotJoinedFile]) {
-    for file in files {
-        say(format!("✗ {}", file.line()).red());
-    }
+/// Each file that an import could not put with the photo beside it.
+fn not_joined_lines(files: &[import_report::NotJoinedFile]) -> impl Iterator<Item = ColoredString> {
+    files.iter().map(|file| format!("✗ {}", file.line()).red())
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -918,6 +985,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                     json,
                 });
             }
+            let about = about_import(
+                &paths,
+                &library,
+                &[
+                    ("--relocate", relocate),
+                    ("--move", r#move),
+                    ("--stream", stream),
+                    ("--folders-as-albums", folders_as_albums),
+                ],
+            );
             if human {
                 tell(
                     format!(
@@ -1001,6 +1078,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     &config,
                     &source_metadata,
                     &stopper,
+                    &about,
                     json,
                 )
                 .await;
@@ -1072,15 +1150,13 @@ async fn dispatch(command: Commands) -> Result<()> {
             report.folder_albums = folder_report(&config, &plan_result, &ws, report.filed());
             // A Move of files the library holds may still release them, below.
             let nothing = report.planned == 0 && report.stopped.is_none() && !r#move;
+            // First kept in a file, since whatever reads the output may be gone.
+            let lines = import_lines(&report, nothing);
+            let kept = keep_import_report(ws.root(), about, &lines, &summary);
+            report.report_file = kept.as_ref().map(|path| path.display().to_string());
             // Kept for the end: what was imported is still pushed when a file was not.
-            let imported = finish(json, &report, |report| {
-                print_folders(report.folder_albums.as_ref());
-                if nothing {
-                    say("Nothing to import.".yellow());
-                }
-                print_damaged(&report.damaged_files);
-                print_summary(&import_report::summary_lines(report));
-                print_not_joined(&report.not_joined);
+            let imported = finish(json, &report, |_| {
+                kept_report::print(&lines, kept.as_deref());
             });
 
             // The executor never deletes a Move source: the local copy is not custody
@@ -1988,8 +2064,8 @@ fn read_password(stdin_flag: Option<&str>, prompt: String) -> Result<String> {
     }
     Password::new()
         .with_prompt(prompt)
-        .interact()
-        .map_err(|e| eyre!("Failed to read password: {e}"))
+        .interact_on(&ask::terminal())
+        .map_err(|error| ask::not_read(&error))
 }
 
 /// The stdin half of [`read_password`]: the first line of `reader`, with only the trailing

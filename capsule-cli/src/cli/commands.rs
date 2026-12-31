@@ -724,6 +724,18 @@ pub(crate) enum ImportsCommands {
         #[command(flatten)]
         args: AlbumArgs,
     },
+    /// Print the report of a run again, with every file by name
+    ///
+    /// An import keeps its report in the library when it ends, also when Ctrl-C stopped it. One that
+    /// was killed has none, and `capsule imports show` lists the files it came to.
+    Report {
+        /// The run, as `capsule imports list` names it. The last one that has a report, if none is
+        /// named
+        #[arg(value_name = "RUN_ID")]
+        run: Option<Uuid>,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
     /// Find the asset a source file became, in every run that came to it.
     ///
     /// The path is compared as it was recorded: absolute, and with no link followed. The file need
@@ -1217,8 +1229,9 @@ pub(crate) enum LibraryCommands {
     },
     /// Make the thumbnails and previews the library does not have yet
     ///
-    /// An import makes each photo's thumbnail and leaves its preview to this command. It also makes
-    /// what an older version could not, such as those of a photo in a format it did not read. What
+    /// An import makes both for each photo, and leaves the preview to this command only with
+    /// `--no-previews`. It also makes what could not be written then, and what an older version could
+    /// not make, such as those of a photo in a format it did not read. What
     /// exists is not made again. It uses all cores. Ctrl-C stops it, and the next run goes on from
     /// there. Exits non-zero when a photo could not be done, or not in full.
     Previews {

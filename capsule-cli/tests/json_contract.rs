@@ -379,11 +379,29 @@ fn without_log(stderr: &str) -> String {
     lines.collect::<Vec<_>>().join("\n").trim_end().to_owned()
 }
 
+/// `text` with the name of each report that an import kept redacted, which has the id of its run.
+fn without_run_id(text: &str) -> String {
+    const FOLDER: &str = "/.library/imports/";
+    let mut parts = text.split(FOLDER);
+    let mut redacted = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let rest = part
+            .split_once(".report.txt")
+            .expect("only reports are named")
+            .1;
+        redacted.push_str(FOLDER);
+        redacted.push_str("[RUN].report.txt");
+        redacted.push_str(rest);
+    }
+    redacted
+}
+
 /// A finished run as the snapshot sees it: its exit status, stdout and stderr, scratch paths
 /// redacted and the log's left out.
 fn render(scratch: &Scratch, out: &Output) -> String {
     let redact = |text: &[u8]| {
-        strip_ansi(&String::from_utf8_lossy(text)).replace(path(&scratch.0), "[SCRATCH]")
+        let text = strip_ansi(&String::from_utf8_lossy(text));
+        without_run_id(&text.replace(path(&scratch.0), "[SCRATCH]"))
     };
     let stderr = without_log(&redact(&out.stderr));
     format!(
@@ -745,6 +763,19 @@ fn imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset() {
 
     // The source may be gone by the time anyone asks.
     std::fs::remove_file(&copy).unwrap();
+    // The report is kept too, that of the last run when none is named.
+    for named in [&["imports", "report"][..], &["imports", "report", second]] {
+        let report = run_json(&scratch, named);
+        assert_eq!(report["run_id"], second);
+        let text = report["text"].as_str().unwrap();
+        assert!(
+            text.contains("Every file:") && text.contains(path(&copy)),
+            "{text}"
+        );
+        let file = std::fs::read_to_string(report["file"].as_str().unwrap()).unwrap();
+        assert_eq!(file, text);
+    }
+
     let found = run_json(&scratch, &["imports", "find", path(&copy)]);
     let files = found["files"].as_array().unwrap();
     assert_eq!(files.len(), 1);

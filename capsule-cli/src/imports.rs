@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::album::open;
 use crate::cli::{AlbumArgs, ImportsCommands};
 use crate::failure::{Failure, usage};
-use crate::output::{Report, finish, say};
+use crate::output::{Report, finish, say, say_block};
 
 /// One run.
 #[derive(Debug, Serialize)]
@@ -170,7 +170,16 @@ struct Shown {
     files: Vec<Entry>,
 }
 
-crate::output::complete!(Shown);
+/// What `capsule imports report` found.
+#[derive(Debug, Serialize)]
+struct KeptReport {
+    run_id: Uuid,
+    /// The file it is kept in.
+    file: String,
+    text: String,
+}
+
+crate::output::complete!(Shown, KeptReport);
 
 /// Go through every run, oldest first, one in memory at a time. Those that cannot be read are
 /// returned.
@@ -225,6 +234,28 @@ fn show(ws: &Workspace, run_id: Uuid) -> Result<Shown> {
     })
 }
 
+fn report(ws: &Workspace, run_id: Option<Uuid>) -> Result<KeptReport> {
+    let records = ImportRecords::of(ws.root());
+    let runs = match run_id {
+        Some(run_id) => vec![run_id],
+        None => records.run_ids()?,
+    };
+    for run_id in runs.into_iter().rev() {
+        if let Some(text) = records.report(run_id)? {
+            let file = records.report_path(run_id).display().to_string();
+            return Ok(KeptReport { run_id, file, text });
+        }
+    }
+    Err(usage(match run_id {
+        Some(run_id) => format!(
+            "This library has no report of an import run {run_id}. 'capsule imports show {run_id}' \
+             lists the files it came to."
+        ),
+        None => "This library has no report of an import. 'capsule imports list' lists the runs."
+            .to_owned(),
+    }))
+}
+
 fn run_line(run: &Run) -> String {
     let counts: Vec<String> = run
         .counts
@@ -272,6 +303,11 @@ pub(crate) fn run(command: ImportsCommands) -> Result<()> {
             finish(args.json, &show(&open(&args)?, run)?, |shown| {
                 say(run_line(&shown.run));
                 print_files(&shown.files);
+            })
+        }
+        ImportsCommands::Report { run, args } => {
+            finish(args.json, &report(&open(&args)?, run)?, |report| {
+                say_block(&report.text);
             })
         }
         ImportsCommands::Find { paths, args } => {

@@ -20,7 +20,8 @@ use capsule_core::metadata::AssetType;
 use uuid::Uuid;
 
 use crate::import::executor::{ExecError, join_as_recorded};
-use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
+use crate::import::folders::FolderAlbums;
+use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision, import_order};
 use crate::import::progress::NotJoined;
 use crate::import::record::{ImportRecords, ReadRecords, RecordedGroup, SeenSource, recorded_path};
 use crate::lifecycle::Workspace;
@@ -59,11 +60,12 @@ pub(crate) fn recorded_groups(workspace: &Workspace) -> Vec<RecordedGroup> {
 /// `plan` with each of `groups` whole again that an earlier relocating run took a part of.
 ///
 /// Only a file that is unchanged since then is joined, and only to an asset that `workspace` still
-/// has and shows.
+/// has and shows. With `folders` the order is settled again, now that these are groups.
 pub(crate) fn rejoin<'p>(
     plan: &'p ImportActionPlan,
     workspace: &Workspace,
     groups: &[RecordedGroup],
+    folders: Option<&FolderAlbums>,
 ) -> (Cow<'p, ImportActionPlan>, Rejoined) {
     let nothing = || (Cow::Borrowed(plan), Rejoined::default());
     let groups: Vec<&RecordedGroup> = groups.iter().filter(|group| group.is_parted()).collect();
@@ -121,8 +123,15 @@ pub(crate) fn rejoin<'p>(
             None if merged.contains(&index) => None,
             None => Some(action.clone()),
         });
+    let mut actions: Vec<_> = actions.collect();
+    // The plan did not know these for groups, so a copy of a file of one could come before it.
+    if folders.is_some() {
+        let candidates: Vec<&ImportCandidate> = actions.iter().map(|(it, _)| it).collect();
+        let order = import_order(&candidates, &plan.seen, folders);
+        actions = order.into_iter().map(|at| actions[at].clone()).collect();
+    }
     let plan = ImportActionPlan {
-        actions: actions.collect(),
+        actions,
         counts: plan.counts.clone(),
         notes: plan.notes.clone(),
         lost: plan.lost.clone(),

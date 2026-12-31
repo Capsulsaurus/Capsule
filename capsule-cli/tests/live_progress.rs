@@ -213,6 +213,48 @@ fn an_import_goes_on_showing_it_below_what_it_prints() {
     );
 }
 
+/// #2157: Ctrl-C also ends the `tee` that an import is piped into. The report is told on the terminal
+/// then, and is in a file that is named there.
+#[test]
+fn the_report_of_an_import_outlives_what_it_is_piped_into() {
+    let home = home(0);
+    let (photos, library) = (home.path().join("photos"), home.path().join("library"));
+    let args = [
+        "import",
+        photos.to_str().unwrap(),
+        "--library",
+        library.to_str().unwrap(),
+        "--passphrase-stdin",
+    ];
+    let mut import = capsule(home.path(), &args);
+    import
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = import.spawn().unwrap();
+    // Nobody reads it from here on.
+    drop(child.stdout.take());
+    writeln!(child.stdin.take().unwrap(), "a passphrase").unwrap();
+    let ended = child.wait_with_output().unwrap();
+    let told = String::from_utf8(ended.stderr).unwrap();
+    assert_eq!(
+        ended.status.code(),
+        Some(8),
+        "an empty photo is left: {told}"
+    );
+    let (_, report) = told.split_once("its report follows here.\n").expect(&told);
+    assert!(report.contains("Needs attention:"), "{told}");
+    let (_, named) = told.split_once("The whole report is in ").expect(&told);
+    let file = named.split_once(".report.txt").unwrap().0;
+    let kept = std::fs::read_to_string(format!("{file}.report.txt")).unwrap();
+    let begins = report.lines().next().unwrap();
+    assert!(
+        kept.contains(begins) && kept.contains("empty.jpg"),
+        "{kept}"
+    );
+    assert!(kept.contains("Every file:"), "{kept}");
+}
+
 #[test]
 fn a_narrow_window_gets_lines_that_fit() {
     let home = home(LARGE);

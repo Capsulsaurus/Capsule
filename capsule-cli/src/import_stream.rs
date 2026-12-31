@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sidecar::CaptureSource;
@@ -29,10 +30,10 @@ use uuid::Uuid;
 use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    DamagedFileLine, IN_THE_RECORD, IN_TRASH, NOT_JOINED, NotJoinedFile, TextLeft, damaged_files,
-    damaged_sentence, empty_sentence, not_joined_sentence, original_lost, say_attributes,
-    say_copies, say_damaged, say_empty, say_in_trash, say_lost_before, say_not_checked,
-    say_put_back, say_set_aside, say_stand_in_dates,
+    DamagedFileLine, IN_THE_RECORD, IN_TRASH, NotJoinedFile, TextLeft, damaged_files,
+    damaged_sentence, empty_sentence, not_joined_sentences, original_lost, say_apart,
+    say_attributes, say_copies, say_damaged, say_empty, say_in_trash, say_lost_before,
+    say_not_checked, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -130,6 +131,17 @@ pub struct StreamFileOutcome {
     pub attributes_not_taken: Vec<String>,
 }
 
+impl StreamFileOutcome {
+    /// It in a line of the kept report.
+    pub(crate) fn line(&self) -> String {
+        let status = serde_json::to_value(self.status).unwrap_or_default();
+        let status = status.as_str().unwrap_or_default().replace('_', " ");
+        let reason = self.reason.as_deref();
+        let reason = reason.map_or_default(|reason| format!(" ({reason})"));
+        format!("  {}: {status}{reason}", self.path)
+    }
+}
+
 /// Why a run stopped before the last file. The same command goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamPause {
@@ -225,6 +237,13 @@ pub struct StreamImportReport {
     pub not_joined: Vec<NotJoinedFile>,
     /// Files were to be read and each failed as those of a dead disk do.
     pub nothing_read: bool,
+    /// The file of the library that keeps this report for people, with every file of the run by name.
+    pub report_file: Option<String>,
+    /// The run it is kept under.
+    #[serde(skip)]
+    pub(crate) run_id: Option<Uuid>,
+    #[serde(skip)]
+    pub(crate) not_checked_files: Vec<PathBuf>,
     /// Which album each folder went into, for an import with `--folders-as-albums`.
     pub folder_albums: Option<FolderReport>,
     /// One entry per source file the run reached, sorted by path.
@@ -351,6 +370,9 @@ impl StreamImportReport {
             paused: run.halted.as_ref().map(StreamPause::from),
             not_joined: run.not_joined.iter().map(Into::into).collect(),
             nothing_read: run.nothing_read,
+            report_file: None,
+            run_id: run.run_id,
+            not_checked_files: run.not_checked_files.clone(),
             folder_albums: None,
             outcomes,
             moved_duplicates: None,
@@ -421,8 +443,9 @@ impl StreamImportReport {
         if let Some(sentence) = damaged_sentence(self.damaged) {
             return Some(sentence);
         }
-        if let Some(sentence) = not_joined_sentence(self.not_joined.len()) {
-            return Some(sentence);
+        let apart: Vec<String> = not_joined_sentences(&self.not_joined).collect();
+        if !apart.is_empty() {
+            return Some(apart.join(" "));
         }
         let kept = self.retained + self.kept_earlier;
         if kept > 0 {
@@ -493,7 +516,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         "",
     );
     say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
-    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_apart(&mut facts, &report.not_joined);
     say_set_aside(
         &mut facts,
         report.sidecars_without_pair,

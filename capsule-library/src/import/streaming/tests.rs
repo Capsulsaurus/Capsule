@@ -1793,3 +1793,33 @@ fn a_streamed_photo_takes_the_place_of_one_of_which_nothing_is_left() {
     assert!(row.is_none(), "its row is gone");
     assert_eq!(ws.check(false).findings, []);
 }
+
+/// #2158, through the window: a newer copy does not part a pair, and one that came before is named.
+#[test]
+fn a_newer_copy_does_not_part_a_streamed_pair() {
+    let copy: (&str, &[u8]) = ("b/1.jpg", b"the jpeg");
+    let pair: [(&str, &[u8]); 2] = [("a/1.arw", b"the raw"), ("a/1.jpg", b"the jpeg")];
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_newest_first(src.path(), &[copy, pair[0], pair[1]]);
+    let mut ws = signed_workspace(lib.path());
+    let report = stream_folders(&mut ws, src.path(), || ());
+    assert_eq!((report.released_count(), report.not_joined), (2, vec![]));
+    for id in ws.asset_ids() {
+        let asset = ws.asset(&id).unwrap();
+        assert_eq!(ws.album_name(&asset.album_id), Some("a"));
+    }
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    write_newest_first(src.path(), &[copy]);
+    stream_folders(&mut ws, src.path(), || ());
+    write_newest_first(src.path(), &pair);
+    let report = stream_folders(&mut ws, src.path(), || ());
+    let [apart] = &report.not_joined[..] else {
+        panic!("{:?}", report.not_joined);
+    };
+    assert_eq!(apart.path, src.path().join("a/1.arw"));
+    assert_eq!(stream_folders(&mut ws, src.path(), || ()).not_joined, []);
+}

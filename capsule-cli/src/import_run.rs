@@ -79,8 +79,12 @@ pub(crate) fn import_scanned(
         &CancellationToken::new(),
     )
     .map_err(|e| failed("The import failed", workspace.root(), &e))?;
-    let report = ImportReport::new(candidates, files, &summary)
+    let mut report = ImportReport::new(candidates, files, &summary)
         .with_stranded(workspace.stranded_originals());
+    let lines = crate::import_lines(&report, false);
+    let about = format!("Import into the library {}", workspace.root().display());
+    let kept = crate::keep_import_report(workspace.root(), about, &lines, &summary);
+    report.report_file = kept.map(|path| path.display().to_string());
     tracing::info!(
         imported = report.imported,
         duplicates = report.duplicates,
