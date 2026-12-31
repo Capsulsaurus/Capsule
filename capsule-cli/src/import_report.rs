@@ -37,6 +37,12 @@ pub enum FileImportStatus {
     /// The library already holds these bytes, and `asset_id` names the asset that does; or the
     /// source has them twice, and `error` names the file that stands for both.
     Duplicate,
+    /// The library knew the photo and had lost its original, which a copy of this file now is.
+    /// `asset_id` names the photo.
+    OriginalPutBack,
+    /// The library knows the photo, has lost its original, and this file did not take its place.
+    /// It may be the last copy. `error` says what to do.
+    OriginalLost,
     /// The file could not be read or committed; `error` says why.
     Failed,
     /// An exporter's metadata sidecar that describes no file of the export; `error` says so.
@@ -251,7 +257,13 @@ pub struct ImportReport {
     pub left_in_place: usize,
     /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
-    /// Files that could not be read or committed.
+    /// Files whose copy is now the original that the library had lost.
+    pub originals_put_back: usize,
+    /// Photos among the imported ones that the library had lost with all their files, so that they are
+    /// new ones, without the album, the edits and the rating they had.
+    pub lost_photos_imported: usize,
+    /// Files that could not be read or committed, and those whose original the library lost and could
+    /// not take from them.
     pub errors: usize,
     /// Files with no bytes, or with only zero bytes, which are probably failed copies. They stay where
     /// they are.
@@ -329,6 +341,8 @@ impl ImportReport {
             relocated: 0,
             left_in_place: summary.left_in_place_count(),
             duplicates: summary.duplicate_count(),
+            originals_put_back: summary.put_back_count(),
+            lost_photos_imported: summary.decided.lost_before,
             errors: summary.error_count(),
             empty: summary.empty_count(),
             beside_empty: summary.beside_empty_count(),
@@ -450,7 +464,7 @@ impl ImportReport {
         let filed = self.outcomes.iter().filter_map(|line| {
             let filed = match line.status {
                 FileImportStatus::Imported => Filed::Imported,
-                FileImportStatus::Duplicate => {
+                FileImportStatus::Duplicate | FileImportStatus::OriginalPutBack => {
                     Filed::HeldBy(line.asset_id.as_deref()?.parse().ok()?)
                 }
                 _ => return None,
@@ -522,6 +536,22 @@ fn stranded_sentence(count: usize) -> Option<String> {
     (count > 0).then(|| format!("{count} {STRANDED}."))
 }
 
+/// What is said of a file whose copy is the original that the library had lost.
+pub(crate) const PUT_BACK: &str = "the library had lost its original of this photo, which is back \
+     from this file";
+
+/// What is said of the file at `path`, whose original the library has lost for the reason `why`.
+pub(crate) fn original_lost(path: &Path, why: &str, needs_repair: bool) -> String {
+    if !needs_repair {
+        return format!("{why}. Keep this file");
+    }
+    let folder = path.parent().unwrap_or(path);
+    format!(
+        "{why}. Keep this file, and run: capsule library check --library <LIBRARY> --repair --from {}",
+        crate::foreign_export::quoted(folder)
+    )
+}
+
 /// What the line of a file says whose bytes the library has.
 pub(crate) const HELD: &str = "a copy of what the library has";
 
@@ -573,6 +603,19 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
             line.status = FileImportStatus::Duplicate;
             line.asset_id = Some(existing_uuid.clone());
+        }
+        ImportOutcome::OriginalPutBack { asset_id } => {
+            line.status = FileImportStatus::OriginalPutBack;
+            line.asset_id = Some(asset_id.to_string());
+        }
+        ImportOutcome::OriginalLost {
+            asset_id,
+            why,
+            needs_repair,
+        } => {
+            line.status = FileImportStatus::OriginalLost;
+            line.asset_id = Some(asset_id.to_string());
+            line.error = Some(original_lost(path, why, *needs_repair));
         }
         ImportOutcome::CopySkipped { of } => {
             line.status = FileImportStatus::Duplicate;
@@ -655,6 +698,8 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
         "were moved into the library, which now has their only copy on this disk",
     );
     say_copies(&mut facts, report.duplicates);
+    say_put_back(&mut facts, report.originals_put_back);
+    say_lost_before(&mut facts, report.lost_photos_imported);
     facts.plain(
         report.excluded,
         "was left out by --exclude",
@@ -662,8 +707,8 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     );
     facts.plain(
         report.derivatives_deferred,
-        "has no previews until a build has its codec",
-        "have no previews until a build has their codec",
+        "has no previews, because nothing here reads its format",
+        "have no previews, because nothing here reads their format",
     );
     // Those that could not be written may lack the thumbnail too, and have a line of their own.
     let left = report.outcomes.iter();
@@ -718,6 +763,26 @@ pub fn summary_lines(report: &ImportReport) -> Vec<String> {
     let mut lines = vec![head];
     lines.extend(facts.lines(report.stopped.is_none()));
     lines
+}
+
+/// Say how many originals the library had lost and has again.
+pub(crate) fn say_put_back(facts: &mut Facts, count: usize) {
+    facts.plain(
+        count,
+        "original that the library had lost is back, from a file that stays where it is",
+        "originals that the library had lost are back, from files that stay where they are",
+    );
+}
+
+/// Say how many photos came in as new ones because the library had lost all of them.
+pub(crate) fn say_lost_before(facts: &mut Facts, count: usize) {
+    facts.plain(
+        count,
+        "photo that the library had lost came in as a new one, without the album, the edits and the \
+         rating it had",
+        "photos that the library had lost came in as new ones, without the albums, the edits and the \
+         ratings they had",
+    );
 }
 
 /// Say how many files the library or the source has twice.

@@ -82,7 +82,7 @@ E4. Editing or purging an asset the client cannot fully represent is refused beh
 
 ## Sandboxed Decoder
 
-Decoding is the largest attack surface a client has, and encryption puts it there: no server can check a file it cannot read. Image formats are complex, and the codecs an operating system supplies are not all memory-safe. The contract below is fixed, and **no platform implements it**. Until one does, what limits a hostile file is the core's bounds on frame size and header work, a caught panic, and the memory safety of the core's codecs. None of that covers the operating system's codecs, which the Apple app uses and the core's optional AVIF decoder hands frames to.
+Decoding is the largest attack surface a client has, and encryption puts it there: no server can check a file it cannot read. Image formats are complex, and the codecs an operating system supplies are not all memory-safe. The contract below is fixed, and **no platform implements it**. Until one does, what limits a hostile file is the core's bounds on frame size and header work, a caught panic, and the memory safety of the core's codecs. None of that covers the operating system's codecs, which the Apple app uses and the core's optional AVIF decoder hands frames to. The Linux programs read a HEIC with such a codec in a process of its own (:rule[design/thumbnails#B6]). That is a part of the contract and not the whole: a crash costs one photo, only pixels come back, and the process can still reach the disk and the network. It gets no file from a guest.
 
 :::rules[Isolation]{complete planned="#1614"}
 
@@ -148,7 +148,7 @@ G1. The app is `capsule-desktop`, written in Rust on GTK 4 and libadwaita. It is
 
 G2. Every flow of the app is also a `--json` command of the CLI, and lands there first. The cull screen alone is the app's: the pass from picture to picture, by key. What that screen writes, a flag, a rating or a sweep, is a CLI command like the rest. Opening a video from it (:rule[G4]) is part of looking, changes nothing of the library, and has no command.
 
-G3. The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A photo the core cannot decode, HEIC today, is shown as unreadable with the reason, and can be selected like any other.
+G3. The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A HEIC is decoded in a process of its own (:rule[design/thumbnails#B6]), which returns pixels. A photo that cannot be decoded is shown as unreadable with the reason, and can be selected like any other.
 
 G4. A video opens in the system's default player, which gets the path of a copy and never that of the original. A program that runs as the user can change every file of theirs that it is told of, so a read-only mode would protect nothing. The app links no video decoder. A file from a stranger's drop is not opened this way (:rule[D5]).
 

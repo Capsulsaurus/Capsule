@@ -30,6 +30,7 @@ use crate::import::planner::ImportActionPlan;
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
 use crate::import::relocate::steps::{Fault, Step, fails, reach};
+use crate::import::suspects::Looked;
 use crate::utils::paths::{sync_dir, write_durable};
 
 /// The directory of the records, relative to the library root.
@@ -435,6 +436,18 @@ impl RunRecorder {
                 asset_id = Uuid::parse_str(existing_uuid).ok();
                 RecordedOutcome::Duplicate
             }
+            // The library has the bytes now. Readers of this format know no other word for it.
+            ImportOutcome::OriginalPutBack { asset_id: id } => {
+                asset_id = Some(*id);
+                RecordedOutcome::Duplicate
+            }
+            ImportOutcome::OriginalLost {
+                asset_id: id, why, ..
+            } => {
+                asset_id = Some(*id);
+                reason = Some(why.clone());
+                RecordedOutcome::Failed
+            }
             ImportOutcome::CopySkipped { of } => {
                 copy_of = Some(PathText::of(&absolute(of)));
                 RecordedOutcome::Duplicate
@@ -678,7 +691,7 @@ impl ImportRecords {
                     && let Some(hash) = file.sha256.and_then(|h| Hash32::from_hex(&h).ok())
                     && let (Some(size), Some(modified)) = (file.size, file.modified)
                 {
-                    known.insert(file.path, (size, modified, hash));
+                    known.insert(file.path, (size, modified, Looked::known(hash)));
                 }
             }
         }
@@ -878,9 +891,10 @@ fn groups_of(path: &Path) -> Result<Vec<RecordedGroup>, RecordError> {
     Ok(groups.found)
 }
 
-/// Source files earlier runs read, by path, with the hash of the bytes they had.
+/// Source files earlier runs read, by path, with the hash of the bytes they had, and what a dry run
+/// told of them.
 #[derive(Debug, Clone, Default)]
-pub struct KnownSources(Arc<HashMap<PathBuf, (u64, Timestamp, Hash32)>>);
+pub struct KnownSources(Arc<HashMap<PathBuf, (u64, Timestamp, Looked)>>);
 
 impl KnownSources {
     /// The files that `plan` read whole, by [`plan_by_reading`](crate::import::plan_by_reading).
@@ -888,9 +902,9 @@ impl KnownSources {
     /// read before. They are not for an import.
     #[must_use]
     pub fn read_by(plan: &ImportActionPlan) -> Self {
-        let read = plan.seen.iter().filter_map(|(path, seen)| {
-            let (stat, hash) = (seen.stat?, seen.hash?);
-            Some((absolute(path), (stat.len, modified(stat)?, hash)))
+        let read = plan.looked.iter().filter_map(|(path, looked)| {
+            let stat = plan.seen(path).stat?;
+            Some((absolute(path), (stat.len, modified(stat)?, looked.clone())))
         });
         Self(Arc::new(read.collect()))
     }
@@ -902,18 +916,29 @@ impl KnownSources {
             return self;
         }
         let mut known = Arc::unwrap_or_clone(self.0);
-        known.extend(newer.0.iter().map(|(path, file)| (path.clone(), *file)));
+        known.extend(
+            newer
+                .0
+                .iter()
+                .map(|(path, file)| (path.clone(), file.clone())),
+        );
         Self(Arc::new(known))
     }
 
     /// The hash of the file at `path`, if a run read it when it had this size and modification
     /// time. Bytes that changed while both stayed the same are not noticed.
     pub(crate) fn hash_of(&self, path: &Path, stat: Option<SourceStat>) -> Option<Hash32> {
+        self.looked_at(path, stat).map(|looked| looked.hash)
+    }
+
+    /// What was told of the file at `path`, under the same condition. The record of an import has
+    /// only its hash.
+    pub(crate) fn looked_at(&self, path: &Path, stat: Option<SourceStat>) -> Option<&Looked> {
         if self.0.is_empty() {
             return None;
         }
-        let (stat, (size, at, hash)) = (stat?, self.0.get(&absolute(path))?);
-        (stat.len == *size && modified(stat)? == *at).then_some(*hash)
+        let (stat, (size, at, looked)) = (stat?, self.0.get(&absolute(path))?);
+        (stat.len == *size && modified(stat)? == *at).then_some(looked)
     }
 }
 

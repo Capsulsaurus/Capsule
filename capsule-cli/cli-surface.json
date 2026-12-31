@@ -1830,6 +1830,33 @@
       "name": "cull"
     },
     {
+      "about": "Say what reads HEIC photos on this computer: the graphics card, or the FFmpeg library",
+      "args": [
+        {
+          "help": "Also read this photo, as an import would, and say how long it took",
+          "id": "file",
+          "positional": true,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "FILE"
+          ]
+        },
+        {
+          "help": "Print what was found as one JSON document on stdout",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "long_about": "Say what reads HEIC photos on this computer: the graphics card, or the FFmpeg library\n\nCapsule reads them with a decoder of the system and has none of its own. A container, such as a toolbox, has other libraries than the computer it runs on, so run this where Capsule runs. No library is needed. Exits non-zero when FILE could not be read.",
+      "name": "decoders"
+    },
+    {
       "about": "Run the offline end-to-end data-plane showcase (real cryptography, no network)",
       "args": [
         {

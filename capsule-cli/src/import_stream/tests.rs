@@ -13,6 +13,9 @@ fn the_report_names_what_was_not_taken() {
         counts: PlanCounts::default(),
         notes: vec![],
         empty: vec![],
+        lost: Default::default(),
+        suspects: std::collections::BTreeMap::new(),
+        looked: std::collections::HashMap::new(),
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -44,6 +47,7 @@ fn the_report_names_what_was_not_taken() {
         halted: None,
         not_joined: Vec::new(),
         nothing_read: false,
+        lost_before: 0,
     };
     run.outcomes[0].attributes = vec!["user.xdg.tags".to_owned()];
     let report = StreamImportReport::new(&plan, &run);
@@ -140,6 +144,9 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         counts: PlanCounts::default(),
         notes: vec![],
         empty: vec![],
+        lost: Default::default(),
+        suspects: std::collections::BTreeMap::new(),
+        looked: std::collections::HashMap::new(),
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -163,6 +170,7 @@ fn a_copy_of_a_streamed_file_names_its_asset() {
         halted: None,
         not_joined: Vec::new(),
         nothing_read: false,
+        lost_before: 0,
     };
     let report = StreamImportReport::new(&plan, &run);
     assert_eq!((report.released, report.duplicates), (1, 1));
@@ -190,6 +198,9 @@ fn an_excluded_file_and_a_link_are_reported_and_are_no_failure() {
             ("/src/link".into(), ScanNote::LinkedFolder),
         ],
         empty: vec![],
+        lost: Default::default(),
+        suspects: std::collections::BTreeMap::new(),
+        looked: std::collections::HashMap::new(),
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -237,6 +248,9 @@ fn an_empty_file_is_not_streamed_and_makes_the_run_partial() {
         counts: PlanCounts::default(),
         notes: vec![],
         empty: vec![],
+        lost: Default::default(),
+        suspects: std::collections::BTreeMap::new(),
+        looked: std::collections::HashMap::new(),
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,
@@ -271,6 +285,9 @@ fn a_streamed_file_that_is_not_with_its_photo_makes_the_run_partial() {
         counts: PlanCounts::default(),
         notes: vec![],
         empty: vec![],
+        lost: Default::default(),
+        suspects: std::collections::BTreeMap::new(),
+        looked: std::collections::HashMap::new(),
         seen: std::collections::HashMap::new(),
         streaming_recommended: None,
         album: None,

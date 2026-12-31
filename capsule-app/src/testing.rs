@@ -70,6 +70,16 @@ impl Scratch {
     }
 }
 
+/// A PNG of one colour.
+pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("encode a PNG");
+    bytes.into_inner()
+}
+
 pub(crate) fn open(library: &Path) -> Workspace {
     Workspace::open(library, PASSPHRASE.as_bytes(), FAST).expect("the library opens")
 }

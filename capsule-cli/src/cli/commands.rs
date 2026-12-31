@@ -595,6 +595,19 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Say what reads HEIC photos on this computer: the graphics card, or the FFmpeg library
+    ///
+    /// Capsule reads them with a decoder of the system and has none of its own. A container, such as a
+    /// toolbox, has other libraries than the computer it runs on, so run this where Capsule runs. No
+    /// library is needed. Exits non-zero when FILE could not be read.
+    Decoders {
+        /// Also read this photo, as an import would, and say how long it took
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// Print what was found as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// List the keys the server signs its receipts with, and which of them a library trusts. A
     /// new key is trusted by itself when the one before it signed it in
     ServerKeys {

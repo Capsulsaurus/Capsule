@@ -671,9 +671,11 @@
     <string name="app_import_folders_count_import_time">Sin fecha, así que recibieron la hora de la importación: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
     <string name="app_import_folders_count_links">Enlaces a carpetas, no seguidos: %s</string>
+    <string name="app_import_folders_count_lost_before">Fotos que la biblioteca había perdido y que entran como nuevas, sin su álbum, sus ediciones ni su valoración anteriores: %s</string>
     <string name="app_import_folders_count_no_preview">En un formato que Capsule aún no puede mostrar: %s</string>
     <string name="app_import_folders_count_not_joined">Importados, pero se muestran separados de su foto: %s</string>
     <string name="app_import_folders_count_not_reached">Sin procesar antes de detenerse: %s</string>
+    <string name="app_import_folders_count_put_back">Originales que la biblioteca había perdido y que vuelven desde estos archivos: %s</string>
     <string name="app_import_folders_count_undated">Sin fecha, así que recibirían la hora de la importación: %s</string>
     <string name="app_import_folders_count_unpaired">Archivos de metadatos sin su foto: %s</string>
     <string name="app_import_folders_description">Capsule copia tus fotos en la fototeca. No se cambia ni se elimina nada en las carpetas que elijas.</string>

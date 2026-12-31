@@ -38,6 +38,7 @@ fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
             duplicates: 1,
             errors: 0,
             total_size: 1234,
+            lost_before: 0,
         },
         ..ImportExecutionSummary::default()
     }
@@ -371,7 +372,7 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     assert_eq!(
         summary_line(&report),
         "Done:\n  5 files were imported\n  1 is a byte-for-byte copy of a file in the library or earlier in \
-         this import, and stays where it is\n  2 have no previews until a build has their codec\n\
+         this import, and stays where it is\n  2 have no previews, because nothing here reads their format\n\
          Needs attention:\n  1 could not be read or imported\n  1 in a supported format did not decode; its original is kept"
     );
 

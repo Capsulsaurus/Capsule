@@ -823,6 +823,7 @@ dependencies = [
  "jiff",
  "kamadak-exif",
  "libm",
+ "memchr",
  "ml-dsa",
  "ml-kem",
  "openmls",
@@ -834,6 +835,7 @@ dependencies = [
  "proptest",
  "rawshift-image",
  "rawshift-image-metadata",
+ "rawshift-libav",
  "rawshift-video",
  "ring",
  "schemars",
@@ -6184,6 +6186,7 @@ dependencies = [
  "gamut-core",
  "gamut-dng",
  "gamut-exif",
+ "gamut-heic",
  "gamut-ifd",
  "gamut-jpeg",
  "gamut-jxl",
@@ -6334,6 +6337,7 @@ dependencies = [
  "rawshift-hwdec",
  "rawshift-image-core",
  "rawshift-image-metadata",
+ "rawshift-libav",
 ]
 
 [[package]]
@@ -6464,6 +6468,17 @@ dependencies = [
  "gamut-webp",
  "rawshift-image-core",
  "rawshift-image-metadata",
+]
+
+[[package]]
+name = "rawshift-libav"
+version = "0.1.1"
+source = "git+https://github.com/visualcommons/rawshift?rev=5f70406a400526763ad8683246dfce2f92cb0e35#5f70406a400526763ad8683246dfce2f92cb0e35"
+dependencies = [
+ "gamut-color",
+ "gamut-core",
+ "libloading",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

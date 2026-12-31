@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use capsule_app::pass::{Give, Verb};
 use capsule_app::session::{Event, Session, Sweep};
-use capsule_core::media::RawshiftDecoder;
 use capsule_i18n::Value;
+use capsule_library::decoder::SystemDecoder;
 use capsule_library::lifecycle::BULK_CAP;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
@@ -193,7 +193,7 @@ impl Gallery {
         below: &impl IsA<gtk4::Widget>,
     ) -> std::io::Result<Rc<Self>> {
         let strings = window.strings().clone();
-        let reader = Arc::new(Reader::new(Arc::clone(session), RawshiftDecoder));
+        let reader = Arc::new(Reader::new(Arc::clone(session), SystemDecoder));
         let pictures = Pictures::start(
             pictures::KEPT,
             {
@@ -1401,11 +1401,13 @@ impl Gallery {
                 browser.pass_mut().revert_unsaved();
                 is_lost
             }
-            // For the pages of the import and of the edit folder.
+            // For the pages of the import and of the edit folder, and for nobody yet.
             Event::ImportPlanned(_)
             | Event::ImportProgress(_)
             | Event::ImportFinished { .. }
-            | Event::EditFolder(_) => {
+            | Event::EditFolder(_)
+            | Event::PicturesProgress(_)
+            | Event::PicturesMade { .. } => {
                 return;
             }
         };

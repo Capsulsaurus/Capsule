@@ -3399,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "라이브러리에서 없어졌다가 이전 앨범, 편집, 별점 없이 새 사진으로 들어오는 사진: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "Capsule이 아직 표시할 수 없는 형식: {count}",
     "origin": "machine",
@@ -3413,6 +3418,11 @@
     "message": "중단 전에 처리하지 못함: {count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "라이브러리에서 없어졌다가 이 파일들로 복구되는 원본: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "날짜가 없어 가져온 시간이 지정될 항목: {count}",

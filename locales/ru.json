@@ -3399,6 +3399,11 @@
     "origin": "machine",
     "source": "cb9b20f92b309851"
   },
+  "app.import_folders.count.lost_before": {
+    "message": "Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: {count}",
+    "origin": "machine",
+    "source": "2595d8d63b1462d7"
+  },
   "app.import_folders.count.no_preview": {
     "message": "В формате, который Capsule пока не показывает: {count}",
     "origin": "machine",
@@ -3413,6 +3418,11 @@
     "message": "Не обработано до остановки: {count}",
     "origin": "machine",
     "source": "68198fe020c159f9"
+  },
+  "app.import_folders.count.put_back": {
+    "message": "Оригиналы, утраченные медиатекой, которые восстанавливаются из этих файлов: {count}",
+    "origin": "machine",
+    "source": "a953260b6d024cf3"
   },
   "app.import_folders.count.undated": {
     "message": "Без даты, поэтому получат время импорта: {count}",

@@ -22,8 +22,10 @@ build that made it until its photos are imported again.
 The alpha cannot do this yet:
 
 - **Upload or sync.** It is for one library on one computer.
-- **Show videos or HEIC photos.** They are imported whole, without a thumbnail. RAW files have one, with colours that are
-  off for most cameras.
+- **Show videos.** They are imported whole, without a thumbnail. RAW files have one, with colours that are off for most
+  cameras.
+- **Show HEIC photos by itself.** It needs a decoder of your system. `capsule decoders` says whether there is one, and
+  [](/guides/troubleshooting/#heic-photos-have-no-pictures) how to get one.
 - **Show photos in the terminal.** Use the Linux app, which you
   [build from source](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md), or an image viewer
   (step 7).

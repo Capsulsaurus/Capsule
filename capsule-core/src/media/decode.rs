@@ -120,6 +120,9 @@ use super::srgb::ToSrgb;
 use super::tiff_bounds::{IfdRefusal, IfdWalk, MAX_IFD_DEPTH, check_ifd_bounds};
 use crate::lqip::{Gamut, RgbaImage};
 
+#[cfg(feature = "media-heic-decode")]
+pub(super) mod heic;
+
 /// The EXIF orientation value meaning "already upright".
 const ORIENTATION_NORMAL: u16 = 1;
 
@@ -302,46 +305,7 @@ impl Decoder for RawshiftDecoder {
         if format.is_raw() {
             return open_raw(bytes, format).map(|(_, metadata)| metadata);
         }
-        let probe = probe_standard_image(bytes).map_err(|e| MediaError::Decode {
-            format,
-            detail: format!("header probe: {e}"),
-        })?;
-        let (width, height) = (probe.size.width(), probe.size.height());
-        if width == 0 || height == 0 {
-            return Err(MediaError::ZeroDimension { width, height });
-        }
-        let pixels = u64::from(width) * u64::from(height);
-        if pixels > MAX_DECODE_PIXELS {
-            tracing::warn!(
-                %format,
-                width,
-                height,
-                pixels,
-                limit = MAX_DECODE_PIXELS,
-                "media: refusing an oversized still before the decoder allocates"
-            );
-            return Err(MediaError::PixelBudgetExceeded {
-                pixels,
-                limit: MAX_DECODE_PIXELS,
-            });
-        }
-        let metadata = MediaMetadata {
-            format,
-            stored_dimensions: (width, height),
-            orientation: orientation_of(bytes, format),
-            bit_depth: probe.bit_depth,
-            gamut: gamut_of(probe.color_space),
-        };
-        tracing::debug!(
-            %format,
-            width,
-            height,
-            orientation = ?metadata.orientation,
-            bit_depth = ?metadata.bit_depth,
-            gamut = ?metadata.gamut,
-            "media: probed a still"
-        );
-        Ok(metadata)
+        probe_standard(bytes, format)
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(bytes = bytes.len(), ext))]
@@ -355,6 +319,50 @@ impl Decoder for RawshiftDecoder {
             format: probed.format,
         })
     }
+}
+
+/// [`Decoder::probe`] for a format that is no RAW.
+fn probe_standard(bytes: &[u8], format: StillFormat) -> Result<MediaMetadata, MediaError> {
+    let probe = probe_standard_image(bytes).map_err(|e| MediaError::Decode {
+        format,
+        detail: format!("header probe: {e}"),
+    })?;
+    let (width, height) = (probe.size.width(), probe.size.height());
+    if width == 0 || height == 0 {
+        return Err(MediaError::ZeroDimension { width, height });
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > MAX_DECODE_PIXELS {
+        tracing::warn!(
+            %format,
+            width,
+            height,
+            pixels,
+            limit = MAX_DECODE_PIXELS,
+            "media: refusing an oversized still before the decoder allocates"
+        );
+        return Err(MediaError::PixelBudgetExceeded {
+            pixels,
+            limit: MAX_DECODE_PIXELS,
+        });
+    }
+    let metadata = MediaMetadata {
+        format,
+        stored_dimensions: (width, height),
+        orientation: orientation_of(bytes, format),
+        bit_depth: probe.bit_depth,
+        gamut: gamut_of(probe.color_space),
+    };
+    tracing::debug!(
+        %format,
+        width,
+        height,
+        orientation = ?metadata.orientation,
+        bit_depth = ?metadata.bit_depth,
+        gamut = ?metadata.gamut,
+        "media: probed a still"
+    );
+    Ok(metadata)
 }
 
 /// Decode a still to upright RGB at the decoder's own depth, with what its header said.
@@ -1394,8 +1402,12 @@ fn standard_format(format: StillFormat) -> StandardFormat {
 }
 
 /// The EXIF orientation tag, where the format carries one. Only JPEG, TIFF, WebP, PNG and AVIF
-/// have an EXIF block the crate's parser reads; the others return `None` rather than guessing.
+/// have an EXIF block the crate's parser reads; the others return `None` rather than guessing. A
+/// HEIC's container turns the picture, and its decoder has done that.
 fn orientation_of(bytes: &[u8], format: StillFormat) -> Option<u16> {
+    if format == StillFormat::Heic {
+        return None;
+    }
     let metadata = read_standard_image_metadata(bytes, standard_format(format));
     // Only the eight defined values are honoured. `apply_orientation` warns and no-ops on
     // anything else, which would leave `orientation_applied` claiming a transform that never

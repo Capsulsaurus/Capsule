@@ -114,7 +114,7 @@ fn render(report: &PreviewsReport) -> String {
     };
     say(
         report.no_codec,
-        "without one until a build has their codec.",
+        "without one, because nothing here reads their format.",
     );
     say(report.not_pictures, "that are no pictures.");
     say(
