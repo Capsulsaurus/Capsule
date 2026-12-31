@@ -791,7 +791,7 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
 /// What decoding a pixel and encoding its tiers may allocate, at most: the decoder's 16-bit RGB, the
 /// 8-bit RGBA made of it, and what a RAW is developed through. A JPEG takes less. An estimate to share
 /// memory by, not a bound on a hostile file, which `MAX_DECODE_PIXELS` is. A photo of 256 megapixels
-/// takes nearly the whole allowance.
+/// takes nearly the whole of the smallest allowance.
 const DECODE_BYTES_PER_PIXEL: u64 = 16;
 
 /// What is left of that once a frame is decoded: its RGBA. Beside it the placeholder takes about a
