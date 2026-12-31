@@ -3354,10 +3354,20 @@
     "origin": "machine",
     "source": "c034621b595d077f"
   },
+  "app.import_folders.count.cannot_tell": {
+    "message": "ربما تالفة، وتُستورد مع ذلك: {count}",
+    "origin": "machine",
+    "source": "35091f3cbc324fd7"
+  },
   "app.import_folders.count.damaged": {
     "message": "استُوردت لكن تعذّرت قراءة الصورة: {count}",
     "origin": "machine",
     "source": "53c7b64a49ce7654"
+  },
+  "app.import_folders.count.damaged_taken": {
+    "message": "ملفات تالفة تُستورد كما هي: {count}",
+    "origin": "machine",
+    "source": "589883059a7bc8f5"
   },
   "app.import_folders.count.duplicates": {
     "message": "موجودة في المكتبة أو مكررة في المجلدات: {count}",
@@ -3443,6 +3453,41 @@
     "message": "ملفات بيانات وصفية بلا صورتها: {count}",
     "origin": "machine",
     "source": "6530aa5b95927368"
+  },
+  "app.import_folders.damaged.alone": {
+    "message": "تالفة، ولم يُعثر على نسخة سليمة",
+    "origin": "machine",
+    "source": "d07ffa53782f58fc"
+  },
+  "app.import_folders.damaged.copied": {
+    "message": "تالفة، وعُثر على نسخة سليمة",
+    "origin": "machine",
+    "source": "ded1157aa0ed733c"
+  },
+  "app.import_folders.damaged.description": {
+    "message": "عند الإيقاف تبقى في مكانها وترى أي ملفات هي.",
+    "origin": "machine",
+    "source": "13e72d19c7b2953f"
+  },
+  "app.import_folders.damaged.in_library": {
+    "message": "النسخة السليمة موجودة في المكتبة.",
+    "origin": "machine",
+    "source": "c0a6b3b5ebc7e5b0"
+  },
+  "app.import_folders.damaged.perhaps": {
+    "message": "ربما تالفة",
+    "origin": "machine",
+    "source": "2b6f8403ad80344c"
+  },
+  "app.import_folders.damaged.title": {
+    "message": "استيراد الملفات التالفة أيضًا",
+    "origin": "machine",
+    "source": "c0920778d3b26043"
+  },
+  "app.import_folders.damaged.whole_at": {
+    "message": "النسخة السليمة: {path}",
+    "origin": "machine",
+    "source": "70ea1e9c83dee883"
   },
   "app.import_folders.description": {
     "message": "ينسخ Capsule صورك إلى المكتبة. لا يتغيّر ولا يُحذف أي شيء في المجلدات التي تختارها.",

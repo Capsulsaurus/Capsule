@@ -324,11 +324,27 @@ fn look_in_library(
     suspects: &mut BTreeMap<PathBuf, Suspect>,
     workspace: &Workspace,
 ) -> Result<(), rusqlite::Error> {
-    for (path, suspect) in suspects {
-        let Judgement::Damaged(damage) = suspect.judgement else {
-            continue;
+    suspects
+        .iter_mut()
+        .try_for_each(|(path, suspect)| suspect.look_for_whole_copy(path, workspace))
+}
+
+impl Suspect {
+    /// [`ImportActionPlan::look_for_whole_copies`] for this one, the file at `path`. Files are read for
+    /// it, so whoever shares the library with others gives it back between two.
+    ///
+    /// # Errors
+    ///
+    /// The index could not be read.
+    pub fn look_for_whole_copy(
+        &mut self,
+        path: &Path,
+        workspace: &Workspace,
+    ) -> Result<(), rusqlite::Error> {
+        let Judgement::Damaged(damage) = self.judgement else {
+            return Ok(());
         };
-        if let Some(CopyOf::Asset(id)) = &suspect.copy_of {
+        if let Some(CopyOf::Asset(id)) = &self.copy_of {
             let named: Option<Uuid> = id.parse().ok();
             let mut found = named.filter(|id| holds(workspace, id, path, damage));
             if found.is_none() {
@@ -345,10 +361,10 @@ fn look_in_library(
                 let mut same = same.iter().filter_map(|id| id.parse().ok());
                 found = same.find(|id| holds(workspace, id, path, damage));
             }
-            suspect.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
+            self.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
         }
-        if suspect.copy_of.is_some() {
-            continue;
+        if self.copy_of.is_some() {
+            return Ok(());
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let named = workspace.db().assets_named(&name, MAX_COMPARED)?;
@@ -356,9 +372,9 @@ fn look_in_library(
             let original = kept_original(workspace, id);
             original.is_some_and(|original| begins_with(&original, path) && !is_damaged(&original))
         });
-        suspect.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
+        self.copy_of = found.map(|id| CopyOf::Asset(id.to_string()));
+        Ok(())
     }
-    Ok(())
 }
 
 /// Whether the file at `path` is damaged too, or does not read. It is read whole for that, which only

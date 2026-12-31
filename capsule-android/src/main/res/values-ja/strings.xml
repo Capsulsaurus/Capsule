@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">この確認の後に選択が変更されました。何が読み込まれるかを見るには、もう一度確認してください。</string>
     <string name="app_import_folders_check_stop">確認を停止</string>
     <string name="app_import_folders_count_by_file">撮影日時がなく、ファイルの日付を使うもの: %s</string>
+    <string name="app_import_folders_count_cannot_tell">破損の可能性はあるが読み込まれるファイル：%s</string>
     <string name="app_import_folders_count_damaged">読み込み済みだが画像を読み取れないもの: %s</string>
+    <string name="app_import_folders_count_damaged_taken">破損したまま読み込まれるファイル：%s</string>
     <string name="app_import_folders_count_duplicates">ライブラリに既にあるか、フォルダ内で重複: %s</string>
     <string name="app_import_folders_count_empty">空のファイル（コピーの失敗と思われます）とその付属ファイル。元の場所に残ります: %s</string>
     <string name="app_import_folders_count_empty_other">名前からは写真でも動画でもない空のファイル。元の場所に残ります: %s</string>
@@ -680,6 +682,13 @@
     <string name="app_import_folders_count_put_back">ライブラリから失われ、これらのファイルから元に戻るオリジナル: %s</string>
     <string name="app_import_folders_count_undated">日付がなく、読み込み日時が付くもの: %s</string>
     <string name="app_import_folders_count_unpaired">写真が見つからないメタデータファイル: %s</string>
+    <string name="app_import_folders_damaged_alone">破損：完全なコピーが見つかりません</string>
+    <string name="app_import_folders_damaged_copied">破損：完全なコピーがあります</string>
+    <string name="app_import_folders_damaged_description">オフの場合、元の場所に残り、どのファイルかが表示されます。</string>
+    <string name="app_import_folders_damaged_in_library">完全なコピーはライブラリにあります。</string>
+    <string name="app_import_folders_damaged_perhaps">破損の可能性あり</string>
+    <string name="app_import_folders_damaged_title">破損したファイルも読み込む</string>
+    <string name="app_import_folders_damaged_whole_at">完全なコピー：%s</string>
     <string name="app_import_folders_description">Capsuleは写真をライブラリにコピーします。選択したフォルダの中身は変更も削除もされません。</string>
     <string name="app_import_folders_exclude_action">除外</string>
     <string name="app_import_folders_exclude_bad">このパターンは使用できません: %s</string>

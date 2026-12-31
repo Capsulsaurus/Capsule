@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">Вы изменили выбор после этой проверки. Проверьте ещё раз, чтобы увидеть, что будет импортировано.</string>
     <string name="app_import_folders_check_stop">Остановить проверку</string>
     <string name="app_import_folders_count_by_file">С датой своего файла, так как время съёмки в них не указано: %s</string>
+    <string name="app_import_folders_count_cannot_tell">Возможно, повреждены, но всё равно импортируются: %s</string>
     <string name="app_import_folders_count_damaged">Импортировано, но изображение не читается: %s</string>
+    <string name="app_import_folders_count_damaged_taken">Повреждённые файлы, которые импортируются как есть: %s</string>
     <string name="app_import_folders_count_duplicates">Уже в медиатеке или повторяются в папках: %s</string>
     <string name="app_import_folders_count_empty">Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: %s</string>
     <string name="app_import_folders_count_empty_other">Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: %s</string>
@@ -680,6 +682,13 @@
     <string name="app_import_folders_count_put_back">Оригиналы, утраченные медиатекой, которые восстанавливаются из этих файлов: %s</string>
     <string name="app_import_folders_count_undated">Без даты, поэтому получат время импорта: %s</string>
     <string name="app_import_folders_count_unpaired">Файлы метаданных без своего фото: %s</string>
+    <string name="app_import_folders_damaged_alone">Повреждены, целая копия не найдена</string>
+    <string name="app_import_folders_damaged_copied">Повреждены, целая копия найдена</string>
+    <string name="app_import_folders_damaged_description">Если выключено, они остаются на месте, а вы видите, какие это файлы.</string>
+    <string name="app_import_folders_damaged_in_library">Целая копия есть в медиатеке.</string>
+    <string name="app_import_folders_damaged_perhaps">Возможно, повреждены</string>
+    <string name="app_import_folders_damaged_title">Импортировать и повреждённые файлы</string>
+    <string name="app_import_folders_damaged_whole_at">Целая копия: %s</string>
     <string name="app_import_folders_description">Capsule копирует фото в медиатеку. В выбранных папках ничего не меняется и не удаляется.</string>
     <string name="app_import_folders_exclude_action">Не импортировать</string>
     <string name="app_import_folders_exclude_bad">Этот шаблон нельзя использовать: %s</string>

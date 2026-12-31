@@ -29,7 +29,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use super::gallery::{choice, name, name_parts};
 use super::{Window, boxed_list, column, notice, page, paragraph, pill, show_notice};
-use crate::import::{self, Request, Watch};
+use crate::import::{self, Doubtful, Request, Watch};
 use crate::strings::Strings;
 
 /// The flags of the choice, in its order.
@@ -93,6 +93,7 @@ pub(super) struct Importer {
     albums: adw::SwitchRow,
     flag: adw::ComboRow,
     unchanged: adw::SwitchRow,
+    damaged: adw::SwitchRow,
     notice: gtk4::Label,
     check: gtk4::Button,
     start: gtk4::Button,
@@ -167,6 +168,7 @@ impl Importer {
             albums: switch("albums"),
             flag: choice(&say("flag"), &flags),
             unchanged: switch("unchanged"),
+            damaged: switch("damaged"),
             notice: notice(),
             check: pill(&say("check.action")),
             start: pill(&say("start")),
@@ -219,6 +221,7 @@ impl Importer {
             self.albums.upcast_ref(),
             self.flag.upcast_ref(),
             self.unchanged.upcast_ref(),
+            self.damaged.upcast_ref(),
         ] {
             options.append(row);
         }
@@ -290,7 +293,7 @@ impl Importer {
             self,
             move |_| show_notice(&importer.notice, None)
         ));
-        for row in [&self.albums, &self.unchanged] {
+        for row in [&self.albums, &self.unchanged, &self.damaged] {
             row.connect_active_notify(glib::clone!(
                 #[weak(rename_to = importer)]
                 self,
@@ -419,6 +422,7 @@ impl Importer {
             let mut request = self.request.borrow_mut();
             request.folders_as_albums = self.albums.is_active();
             request.skip_unchanged = self.unchanged.is_active();
+            request.include_damaged = self.damaged.is_active();
             let flag = FLAGS.get(self.flag.selected() as usize);
             request.flag = flag.copied().unwrap_or_default();
         }
@@ -877,6 +881,7 @@ impl Importer {
         if title == STOPPED {
             self.offer_to_go_on();
         }
+        self.draw_doubtful(&Doubtful::of_import(&summary.damaged));
         let changed = self.say("changed");
         let failed = summary.outcomes.iter().filter_map(|(path, outcome)| {
             let why = match outcome {
@@ -884,6 +889,8 @@ impl Importer {
                     why.clone()
                 }
                 ImportOutcome::Empty(why) => why.to_string(),
+                // It is listed above.
+                ImportOutcome::Damaged(_) if summary.damaged.contains_key(path) => return None,
                 ImportOutcome::Damaged(why) => why.to_string(),
                 ImportOutcome::OriginalLost { why, .. } => why.clone(),
                 ImportOutcome::ChangedSincePlan => changed.clone(),
@@ -913,6 +920,7 @@ impl Importer {
         for sentence in self.strings.dry_run(report, size) {
             self.result.append(&paragraph(&sentence));
         }
+        self.draw_doubtful(&Doubtful::of_check(report));
         let albums = report.folder_albums.iter().flat_map(|found| &found.folders);
         self.draw_group("by_album", albums, |line| {
             let folder = line.folder.clone().unwrap_or_else(|| self.say("loose"));
@@ -950,6 +958,19 @@ impl Importer {
         let is_in_trash = DryRunStatus::Not(FileImportStatus::DuplicateInTrash);
         let in_trash = in_trash.filter(|file| file.status == is_in_trash);
         self.draw_group("in_trash", in_trash, |file| row(&file.path, ""));
+    }
+
+    /// List the files that are not plainly sound. Those that may be the last copy come first.
+    fn draw_doubtful(&self, doubtful: &Doubtful) {
+        for (key, files) in [
+            ("damaged.alone", &doubtful.alone),
+            ("damaged.copied", &doubtful.copied),
+            ("damaged.perhaps", &doubtful.perhaps),
+        ] {
+            self.draw_group(key, files.iter(), |file| {
+                row(&file.path, &self.strings.doubt(file))
+            });
+        }
     }
 
     /// The row of a type or a folder, with a button that leaves it out where `pattern` can say so.

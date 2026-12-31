@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">इस जाँच के बाद आपने चुनाव बदला है। क्या इंपोर्ट होगा, यह देखने के लिए दोबारा जाँचें।</string>
     <string name="app_import_folders_check_stop">जाँच रोकें</string>
     <string name="app_import_folders_count_by_file">फ़ाइल की तारीख वाली, क्योंकि इनमें खींचे जाने का समय नहीं है: %s</string>
+    <string name="app_import_folders_count_cannot_tell">शायद क्षतिग्रस्त, फिर भी इंपोर्ट होंगी: %s</string>
     <string name="app_import_folders_count_damaged">इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: %s</string>
+    <string name="app_import_folders_count_damaged_taken">क्षतिग्रस्त फ़ाइलें जो जैसी हैं वैसी ही इंपोर्ट होंगी: %s</string>
     <string name="app_import_folders_count_duplicates">पहले से लाइब्रेरी में, या फ़ोल्डर में दो बार: %s</string>
     <string name="app_import_folders_count_empty">खाली फ़ाइलें, शायद अधूरी कॉपी, और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %s</string>
     <string name="app_import_folders_count_empty_other">खाली फ़ाइलें, जो नाम से फ़ोटो या वीडियो नहीं हैं। वे अपनी जगह पर रहती हैं: %s</string>
@@ -680,6 +682,13 @@
     <string name="app_import_folders_count_put_back">मूल फ़ाइलें जो लाइब्रेरी से खो गई थीं और इन फ़ाइलों से वापस आती हैं: %s</string>
     <string name="app_import_folders_count_undated">बिना तारीख, इसलिए इंपोर्ट का समय मिलेगा: %s</string>
     <string name="app_import_folders_count_unpaired">बिना फ़ोटो वाली मेटाडेटा फ़ाइलें: %s</string>
+    <string name="app_import_folders_damaged_alone">क्षतिग्रस्त, कोई पूरी कॉपी नहीं मिली</string>
+    <string name="app_import_folders_damaged_copied">क्षतिग्रस्त, पूरी कॉपी मिली</string>
+    <string name="app_import_folders_damaged_description">बंद होने पर वे अपनी जगह पर रहती हैं और आपको दिखता है कि वे कौन-सी हैं।</string>
+    <string name="app_import_folders_damaged_in_library">पूरी कॉपी लाइब्रेरी में है।</string>
+    <string name="app_import_folders_damaged_perhaps">शायद क्षतिग्रस्त</string>
+    <string name="app_import_folders_damaged_title">क्षतिग्रस्त फ़ाइलें भी इंपोर्ट करें</string>
+    <string name="app_import_folders_damaged_whole_at">पूरी कॉपी: %s</string>
     <string name="app_import_folders_description">Capsule आपकी फ़ोटो लाइब्रेरी में कॉपी करता है। चुने गए फ़ोल्डर में कुछ भी बदला या हटाया नहीं जाता।</string>
     <string name="app_import_folders_exclude_action">छोड़ें</string>
     <string name="app_import_folders_exclude_bad">इस पैटर्न का उपयोग नहीं हो सकता: %s</string>

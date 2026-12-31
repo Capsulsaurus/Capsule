@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">Du hast die Auswahl nach dieser Prüfung geändert. Prüfe erneut, um zu sehen, was importiert würde.</string>
     <string name="app_import_folders_check_stop">Prüfung stoppen</string>
     <string name="app_import_folders_count_by_file">Nach ihrer Datei datiert, weil sie keine Aufnahmezeit nennen: %s</string>
+    <string name="app_import_folders_count_cannot_tell">Vielleicht beschädigt und trotzdem importiert: %s</string>
     <string name="app_import_folders_count_damaged">Importiert, aber das Bild ist nicht lesbar: %s</string>
+    <string name="app_import_folders_count_damaged_taken">Beschädigte Dateien, die so importiert werden, wie sie sind: %s</string>
     <string name="app_import_folders_count_duplicates">Bereits in der Mediathek oder doppelt in den Ordnern: %s</string>
     <string name="app_import_folders_count_empty">Leere Dateien, wohl misslungene Kopien, und ihre Begleitdateien. Sie bleiben, wo sie sind: %s</string>
     <string name="app_import_folders_count_empty_other">Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: %s</string>
@@ -680,6 +682,13 @@
     <string name="app_import_folders_count_put_back">Originale, die der Bibliothek fehlten und aus diesen Dateien zurückkommen: %s</string>
     <string name="app_import_folders_count_undated">Ohne Datum, bekämen daher die Zeit des Imports: %s</string>
     <string name="app_import_folders_count_unpaired">Metadatendateien ohne ihr Foto: %s</string>
+    <string name="app_import_folders_damaged_alone">Beschädigt, keine vollständige Kopie gefunden</string>
+    <string name="app_import_folders_damaged_copied">Beschädigt, vollständige Kopie gefunden</string>
+    <string name="app_import_folders_damaged_description">Wenn aus, bleiben sie, wo sie sind, und du siehst, welche es sind.</string>
+    <string name="app_import_folders_damaged_in_library">Die vollständige Kopie ist in der Mediathek.</string>
+    <string name="app_import_folders_damaged_perhaps">Vielleicht beschädigt</string>
+    <string name="app_import_folders_damaged_title">Auch beschädigte Dateien importieren</string>
+    <string name="app_import_folders_damaged_whole_at">Die vollständige Kopie ist %s</string>
     <string name="app_import_folders_description">Capsule kopiert deine Fotos in die Mediathek. In den ausgewählten Ordnern wird nichts geändert oder gelöscht.</string>
     <string name="app_import_folders_exclude_action">Auslassen</string>
     <string name="app_import_folders_exclude_bad">Dieses Muster kann nicht verwendet werden: %s</string>

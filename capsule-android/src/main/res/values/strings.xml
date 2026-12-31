@@ -662,7 +662,9 @@
     <string name="app_import_folders_check_stale">You changed the choice after this check. Check again to see what would be imported.</string>
     <string name="app_import_folders_check_stop">Stop Checking</string>
     <string name="app_import_folders_count_by_file">Dated by their file, because they do not say when they were taken: %s</string>
+    <string name="app_import_folders_count_cannot_tell">Perhaps damaged, and imported all the same: %s</string>
     <string name="app_import_folders_count_damaged">Imported, but the picture can\'t be read: %s</string>
+    <string name="app_import_folders_count_damaged_taken">Damaged files that come in as they are: %s</string>
     <string name="app_import_folders_count_duplicates">Already in the library, or twice in the folders: %s</string>
     <string name="app_import_folders_count_empty">Empty files, probably failed copies, and their sidecars. They stay where they are: %s</string>
     <string name="app_import_folders_count_empty_other">Empty files that are no photos or videos by their names. They stay where they are: %s</string>
@@ -680,6 +682,13 @@
     <string name="app_import_folders_count_put_back">Originals that the library had lost and that come back from these files: %s</string>
     <string name="app_import_folders_count_undated">Without a date, so they would get the time of the import: %s</string>
     <string name="app_import_folders_count_unpaired">Metadata files without their photo: %s</string>
+    <string name="app_import_folders_damaged_alone">Damaged, No Whole Copy Found</string>
+    <string name="app_import_folders_damaged_copied">Damaged, Whole Copy Found</string>
+    <string name="app_import_folders_damaged_description">When off, they stay where they are, and you see which ones they are.</string>
+    <string name="app_import_folders_damaged_in_library">The whole copy is in the library.</string>
+    <string name="app_import_folders_damaged_perhaps">Perhaps Damaged</string>
+    <string name="app_import_folders_damaged_title">Import Damaged Files Too</string>
+    <string name="app_import_folders_damaged_whole_at">The whole copy is %s</string>
     <string name="app_import_folders_description">Capsule copies your photos into the library. Nothing in the folders you choose is changed or deleted.</string>
     <string name="app_import_folders_exclude_action">Leave Out</string>
     <string name="app_import_folders_exclude_bad">This pattern can\'t be used: %s</string>

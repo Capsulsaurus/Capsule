@@ -18,7 +18,7 @@ use capsule_library::import::{ImportExecutionSummary, ImportStop, NotEnoughSpace
 use capsule_library::progress::Phase;
 
 use crate::browse::{Filter, Kind, Photo};
-use crate::import::Far;
+use crate::import::{Doubt, Far, Whole};
 use crate::library::Refusal;
 use crate::link::{self, Account, Left, Status};
 use crate::pictures::{NoDecoder, Unreadable};
@@ -515,6 +515,8 @@ impl Strings {
                 "left_damaged",
                 report.damaged - report.damaged_included + report.beside_damaged,
             ),
+            ("damaged_taken", report.damaged_included),
+            ("cannot_tell", report.cannot_tell),
             ("excluded", report.excluded),
             ("links", report.links_not_followed),
             ("unpaired", report.sidecars_without_pair),
@@ -523,6 +525,24 @@ impl Strings {
             ("no_preview", report.derivatives_deferred),
         ]));
         said
+    }
+
+    /// What is said below the path of a file that is not plainly sound: why, and where its whole copy
+    /// is.
+    #[must_use]
+    pub fn doubt(&self, doubt: &Doubt) -> String {
+        let whole = doubt.whole.as_ref().map(|whole| match whole {
+            Whole::InLibrary => self.get("app.import_folders.damaged.in_library"),
+            Whole::At(path) => {
+                let path = [("path", Value::Str(path))];
+                self.with("app.import_folders.damaged.whole_at", &path)
+            }
+        });
+        [Some(doubt.why.clone()), whole]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// What an import did, a sentence for each thing there is to say. Why it stopped comes first.
@@ -834,8 +854,9 @@ const fn doing(phase: Phase) -> &'static str {
         Phase::Preparing => "app.progress.preparing",
         Phase::Importing => "app.progress.importing",
         Phase::Previewing => "app.pictures.making",
-        // Not in a check or an import.
-        Phase::Records | Phase::Originals | Phase::Indexing | Phase::Exporting => {
+        // `Originals` is while whole copies of damaged files are looked for. The others are not in a
+        // check or an import.
+        Phase::Originals | Phase::Records | Phase::Indexing | Phase::Exporting => {
             "app.progress.working"
         }
     }
