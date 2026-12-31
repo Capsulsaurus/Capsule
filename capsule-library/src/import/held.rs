@@ -165,26 +165,28 @@ impl HeldCheck {
     }
 
     /// A photo with these `bytes` that is not in the trash, such as the entry in another album of one
-    /// that was moved there.
+    /// that was moved there. One that lost its original is taken only if no other has it.
     fn outside_trash(
         &self,
         workspace: &Workspace,
         bytes: Hash32,
     ) -> Result<Option<(Uuid, HeldOriginal)>, rusqlite::Error> {
+        let mut lost = None;
         for id in workspace.db().ids_by_hash(&bytes.to_hex())? {
             let Ok(id) = Uuid::parse_str(&id) else {
                 continue;
             };
             let state = self.state(workspace, &id);
-            let is_known = matches!(
-                state,
-                HeldOriginal::Here | HeldOriginal::Away | HeldOriginal::Lost
-            );
-            if is_known && !is_in_trash(workspace, &id)? {
+            let has_it = matches!(state, HeldOriginal::Here | HeldOriginal::Away);
+            if !(has_it || state == HeldOriginal::Lost) || is_in_trash(workspace, &id)? {
+                continue;
+            }
+            if has_it {
                 return Ok(Some((id, state)));
             }
+            lost.get_or_insert((id, state));
         }
-        Ok(None)
+        Ok(lost)
     }
 
     /// Take the photos of which nothing is left out of the index, where a photo with their bytes is

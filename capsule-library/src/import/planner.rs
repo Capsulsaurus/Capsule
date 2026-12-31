@@ -773,7 +773,9 @@ fn held_sidecar(
     same.retain(|file| !made.contains(&file.uuid));
     let photos: Vec<String> = photos.iter().map(Hash32::to_hex).collect();
     let is_of = |photo: &Option<String>| photo.as_ref().is_some_and(|hash| photos.contains(hash));
-    if let Some(own) = same.iter().find(|file| is_of(&file.photo_hash)) {
+    // A photo that was moved to another album left its files in the trash, and has them there too.
+    let own = same.iter().filter(|file| is_of(&file.photo_hash));
+    if let Some(own) = own.min_by_key(|file| file.is_deleted) {
         return Ok(Some(own.uuid.clone()));
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();

@@ -99,6 +99,18 @@ impl Fixture {
     }
 }
 
+/// Have the index give `first`, and not one of `others`, for the bytes they share. It gives the row that
+/// was written first, and each write of a row makes it the last.
+fn found_first(ws: &Workspace, first: &Uuid, others: &[Uuid]) {
+    let row = |id: &Uuid| ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+    for other in others {
+        ws.db().upsert_asset(&row(other)).unwrap();
+    }
+    let hash = row(first).hash_sha256;
+    let found = ws.db().find_by_hash(&hash).unwrap().unwrap();
+    assert_eq!(found.uuid, first.to_string());
+}
+
 /// Nothing is wrong with the library, and it has `photos`.
 fn assert_sound(ws: &Workspace, photos: usize) {
     let report = ws.check(true);
@@ -256,18 +268,73 @@ fn a_file_with_a_copy_outside_the_trash_too_is_an_ordinary_duplicate() {
     let mut ws = fx.open();
     let album = ws.create_album("Trip").unwrap();
     let moved = ws.move_to_album(&fx.asset, album).unwrap().asset_id;
-    for trashed in [None, Some(moved)] {
-        if let Some(trashed) = trashed {
-            // Then the first entry is the only one outside it.
-            ws.soft_delete(&trashed, 30).unwrap();
-            ws.restore(&fx.asset).unwrap();
-        }
+    for (first, other) in [(fx.asset, moved), (moved, fx.asset)] {
+        found_first(&ws, &first, &[other]);
         let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
         let [(_, ImportOutcome::DuplicateSkipped { existing_uuid })] = &summary.outcomes[..] else {
             panic!("{:?}", summary.outcomes);
         };
-        let kept = if trashed.is_some() { fx.asset } else { moved };
-        assert_eq!(*existing_uuid, kept.to_string());
+        assert_eq!(*existing_uuid, moved.to_string());
+    }
+}
+
+/// The move to another album takes the sidecar along as it takes the photo, and leaves both in the trash.
+/// In the trash with their photo, both are told apart.
+#[test]
+fn a_sidecar_is_in_the_trash_only_if_its_photo_is() {
+    let fx = fixture();
+    fs::write(fx.source.path().join("a.jpg.xmp"), b"<x:xmpmeta/>").unwrap();
+    let mut ws = fx.open();
+    let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+    assert_eq!(summary.imported_count(), 1, "{:?}", summary.outcomes);
+    let album = ws.create_album("Trip").unwrap();
+    let moved = ws.move_to_album(&fx.asset, album).unwrap().asset_id;
+    for (duplicates, in_trash) in [(2, 0), (0, 2)] {
+        if in_trash > 0 {
+            ws.soft_delete(&moved, 30).unwrap();
+        }
+        let foretold = fx.foretold(&ws);
+        let told = |file: &&FileForecast| {
+            matches!(
+                file,
+                FileForecast::Skip(ImportOutcome::DuplicateInTrash { .. })
+            )
+        };
+        assert_eq!(
+            foretold.iter().filter(told).count(),
+            in_trash,
+            "{foretold:?}"
+        );
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Move);
+        assert_eq!(
+            (summary.duplicate_count(), summary.in_trash_count()),
+            (duplicates, in_trash),
+            "{:?}",
+            summary.outcomes
+        );
+        assert_eq!(summary.held_sources().len(), duplicates);
+    }
+}
+
+/// With three entries of one photo, the one that has its original stands for it, not one that lost it.
+#[test]
+fn an_entry_that_has_its_original_goes_before_one_that_lost_it() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    let entries = ["One", "Two"].map(|name| {
+        let album = ws.create_album(name).unwrap();
+        ws.add_to_album(&fx.asset, album).unwrap().asset_id
+    });
+    ws.soft_delete(&fx.asset, 30).unwrap();
+    for lost in entries {
+        found_first(&ws, &fx.asset, &entries);
+        let original = ws.original_path(&lost).unwrap();
+        let aside = original.with_extension("aside");
+        fs::rename(&original, &aside).unwrap();
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+        assert_eq!(summary.duplicate_count(), 1, "{:?}", summary.outcomes);
+        assert!(!original.exists(), "nothing had to be put back");
+        fs::rename(&aside, &original).unwrap();
     }
 }
 
